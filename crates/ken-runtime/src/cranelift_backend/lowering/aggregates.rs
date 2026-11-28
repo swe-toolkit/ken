@@ -3600,7 +3600,8 @@ impl<'a> Lowering<'a> {
                         }
                         EffectSeatNeed::ConstructorTag
                         | EffectSeatNeed::CapabilityTokenScalar
-                        | EffectSeatNeed::ExactIntU64 => {
+                        | EffectSeatNeed::ExactIntU64
+                        | EffectSeatNeed::BoolScalar => {
                             let (pointer, len, outcome) =
                                 self.observe_carried_bytes_span(builder, record.into(), *word)?;
                             let valid = builder.ins().icmp_imm(

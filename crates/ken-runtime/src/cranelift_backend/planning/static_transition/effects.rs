@@ -60,6 +60,8 @@ pub(in crate::cranelift_backend) enum EffectSeatOperation {
     ObserveCapabilityToken,
     /// Narrow an exact `Int` to a checked `u64`.
     NarrowExactInt,
+    /// Observe a `Bool` as its wire value 0 or 1.
+    ObserveBool,
 }
 
 /// **Which slot of one effect occurrence a seat is.**
@@ -110,6 +112,12 @@ pub(in crate::cranelift_backend) enum EffectSeatNeed {
     CapabilityTokenScalar,
     /// An exact `Int`'s magnitude as a checked `u64`.
     ExactIntU64,
+    /// A `Bool`'s scalar, 0 or 1.
+    ///
+    /// Deliberately not [`Self::ConstructorTag`]. A carried `Bool` is the
+    /// `ImmediateBool` immediate, not a constructor node, so it carries no
+    /// constructor identity for a closed-set dispatcher to read.
+    BoolScalar,
 }
 
 /// **The phases in which a seat's [`EffectSeatNeed`] can actually be
@@ -677,17 +685,17 @@ fn host_effect_seat_contract(
         Need::ExactIntU64,
         Avail::EITHER_PHASE,
     );
+    let carried_bool = (Semantic::ObserveBool, Need::BoolScalar, Avail::EITHER_PHASE);
     match (operation, ordinal) {
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
         | (Op::NetShutdown, 1) => Some(tag),
         (Op::NetAccept | Op::NetShutdown, 0) => Some(phase_bearing_resource),
         // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A: the stream is NetShutdown's
         // resource seat, the StreamOption a closed tag, and `enabled` a Bool
-        // tag on FsRemoveDirectory's recursive-Bool pattern.
+        // seat, readable in either phase.
         (Op::NetStreamOptionSet | Op::NetStreamOptionGet, 0) => Some(phase_bearing_resource),
-        (Op::NetStreamOptionSet | Op::NetStreamOptionGet, 1) | (Op::NetStreamOptionSet, 2) => {
-            Some(tag)
-        }
+        (Op::NetStreamOptionSet | Op::NetStreamOptionGet, 1) => Some(tag),
+        (Op::NetStreamOptionSet, 2) => Some(carried_bool),
         (Op::ConsoleRead, 0)
         | (Op::ConsoleWrite, 0)
         | (Op::ConsoleFlush, 0)

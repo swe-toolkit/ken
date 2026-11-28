@@ -2944,6 +2944,41 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// Read one `Bool` seat in either phase as its wire value 0 or 1. A
+    /// carried word takes the carried `Bool` match's guard: the `ImmediateBool`
+    /// tag, then a payload of exactly 0 or 1.
+    fn wire_bool_seat(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        seats: &ClaimedEffectSeats<'_>,
+        slot: EffectSeatSlot,
+        malformed: &'static str,
+    ) -> Result<cranelift_codegen::ir::Value, CraneliftBackendError> {
+        let (_, operand) = seats.operand(slot)?;
+        match operand {
+            LoweringOperand::Specialized(Lowered::Bool { value, known: None }) => Ok(*value),
+            LoweringOperand::Specialized(lowered) => bool_tag(lowered)
+                .map(|wire| builder.ins().iconst(types::I64, wire))
+                .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "Effect", malformed)),
+            LoweringOperand::Carried(word) => {
+                let (pair, _) = self.merge_scalar_operand(
+                    builder,
+                    LoweringOperand::Carried(*word),
+                    Some(ScalarMergeKind::Bool),
+                    None,
+                    "a carried Bool effect seat",
+                )?;
+                Self::require_one_of_i64(builder, pair.payload, &[0, 1]);
+                Ok(pair.payload)
+            }
+            LoweringOperand::Residual(_) => Err(
+                CraneliftBackendError::ResidualRepresentationRequired {
+                    site: "a host-effect Bool seat",
+                },
+            ),
+        }
+    }
+
     ///
     /// **`RT-RESOURCE-RELEASE-CARRIED-OBSERVE` `D1` -- generalized to `owner` so
     /// there is ONE guarded resource-token observation, not two copies.** The
@@ -4442,7 +4477,7 @@ impl<'a> Lowering<'a> {
                 builder.ins().stack_store(token[0], request, request_offset(0));
             }
             // NetShutdown's Target plus closed-tag request; OptionSet adds the
-            // `enabled` Bool on FsRemoveDirectory's recursive-Bool route.
+            // `enabled` Bool, read in either phase by `wire_bool_seat`.
             ken_host::HostOpV1::NetStreamOptionSet | ken_host::HostOpV1::NetStreamOptionGet => {
                 let token = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
                     "stream option operation", "stream")?;
@@ -4450,11 +4485,10 @@ impl<'a> Lowering<'a> {
                 let option = self.wire_socket_constructor_seat(builder, &seats, SEAT_1)?;
                 builder.ins().stack_store(option[0], request, request_offset(1));
                 if operation == ken_host::HostOpV1::NetStreamOptionSet {
-                    let enabled = self.wire_constructor_tag_seat(
+                    let enabled = self.wire_bool_seat(
                         builder,
                         &seats,
                         SEAT_2,
-                        bool_tag,
                         "stream option set has a malformed enabled Bool",
                     )?;
                     builder.ins().stack_store(enabled, request, request_offset(2));
