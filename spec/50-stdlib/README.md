@@ -904,8 +904,11 @@ CI, publication, landing or landed trust. Earlier D0 alone established
 no CI or landed trust measurement. Sections 1.9 and 3.9 specify
 `argmin_map` and `argmax_map`: selecting over mapped `NonEmpty`
 candidates equals mapping the choice made under `cost ∘ f`, including
-for non-injective `f`. No Option-form theorem is exported by this
-extension. Continuous or implicit search,
+for non-injective `f`. No Option-form theorem is exported by that
+extension. Section 4.9 (SPEC-OPTIMIZATION-ARGMIN-OPTION-MAP) specifies
+`argmin_option_map` and `argmax_option_map` for lists, preserving `None`
+and mapping the chosen value in `Some` under the composed cost.
+Continuous or implicit search,
 heuristics, approximation, arbitrary-order or
 multi-objective costs, greatest-cost top-k and complexity claims remain
 deferred. The LEAST-K candidate delivers `least_k` and eight checked laws.
