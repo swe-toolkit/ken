@@ -5505,6 +5505,8 @@ pub struct FSIds {
     pub px11_datagram_ids: [GlobalId; 4],
     /// `NoDelay`, `KeepAlive`: option codes 0 and 1, matched by checked id.
     pub px11_option_ids: [GlobalId; 2],
+    /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
+    pub resolve_op_id: GlobalId,
     pub px10_exit_ids: [GlobalId; 2],
     pub private_resource_release_id: GlobalId,
     pub private_bracket_release_id: GlobalId,
@@ -5601,6 +5603,7 @@ impl FSIds {
             px11_how_ids: prelude.px11_how_ids,
             px11_datagram_ids: prelude.px11_datagram_ids,
             px11_option_ids: prelude.px11_option_ids,
+            resolve_op_id: prelude.resolve_op_id,
             px10_exit_ids: prelude.px10_exit_ids,
             private_resource_release_id: prelude.private_resource_release_id,
             private_bracket_release_id: prelude.private_bracket_release_id,
@@ -6936,6 +6939,18 @@ fn fs_dispatch<H: HostHandler>(
             (ken_host::HostOpV1::NetStreamOptionGet,
              ken_host::CanonicalRequestV1::NetStreamOptionGet { option }, fs.op_metadata_id)
         }
+    } else if op_id == fs.resolve_op_id {
+        // Spec 38 §1.13.3: the capability is args[1], the name args[2] and
+        // the UInt16 port args[3]; anything else is a malformed node.
+        let name = match args.get(2) {
+            Some(EvalVal::Bytes(name)) => name.clone(),
+            _ => return Some(Err(())),
+        };
+        let Some(port) = args.get(3).and_then(eval_to_bigint).and_then(|port| port.to_u16()) else {
+            return Some(Err(()));
+        };
+        (ken_host::HostOpV1::ResolveName,
+         ken_host::CanonicalRequestV1::ResolveName { name, port }, fs.op_metadata_id)
     } else if op_id == fs.private_resource_release_id || op_id == fs.private_bracket_release_id {
         (
             ken_host::HostOpV1::ResourceRelease,
@@ -7292,6 +7307,22 @@ fn reify_host_reply_v1(
         }) => EvalVal::ResourceToken(resource_token.ok_or(())?),
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddress(address)) => {
             socket_address_value_v1(address, fs, store)
+        },
+        // PX11-INJECTED-RESOLVER: a checked `List SocketAddress`, built as
+        // DirectoryEntries builds its list; the FS success arm wraps it in Ok.
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddresses(addresses)) => {
+            let address_type = globals
+                .constructor(fs.px11_address_ids[2])
+                .and_then(|(decl, index)| decl.constructors.get(index))
+                .map(|ctor| checked_type_value(checked_codomain(&ctor.type_), globals, store))
+                .ok_or(())?;
+            addresses.into_iter().rev().fold(
+                make_ctor(fs.nil_id, vec![address_type.clone()], store),
+                |tail, address| {
+                    let value = socket_address_value_v1(address, fs, store);
+                    make_ctor(fs.cons_id, vec![address_type.clone(), value, tail], store)
+                },
+            )
         },
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::DatagramReceipt(receipt)) => {
             // The sender's `Option` is indexed by the checked SocketAddress type.
@@ -8503,6 +8534,7 @@ mod px5b_effect_observation_tests {
             px11_how_ids: std::array::from_fn(|_| id()),
             px11_datagram_ids: std::array::from_fn(|_| id()),
             px11_option_ids: std::array::from_fn(|_| id()),
+            resolve_op_id: id(),
             px10_exit_ids: std::array::from_fn(|_| id()),
             private_resource_release_id: id(),
             private_bracket_release_id: id(),

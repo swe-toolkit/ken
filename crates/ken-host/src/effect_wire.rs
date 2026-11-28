@@ -322,6 +322,9 @@ fn put_request(
             put_u8(out, 57); put_u64(out, *option); put_u8(out, u8::from(*enabled));
         }
         CanonicalRequestV1::NetStreamOptionGet { option } => { put_u8(out, 58); put_u64(out, *option); }
+        CanonicalRequestV1::ResolveName { name, port } => {
+            put_u8(out, 59); put_bytes(out, name)?; put_u16(out, *port);
+        }
     }
     Ok(())
 }
@@ -461,6 +464,19 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
         CanonicalReplyV1::SocketAddress(address) => {
             put_u8(out, 16);
             put_socket_address(out, address)?;
+        }
+        // Spec 38 §1.13.3: a resolver answer is never empty and never Unix.
+        CanonicalReplyV1::SocketAddresses(addresses) => {
+            if addresses.is_empty()
+                || addresses.iter().any(|address| matches!(address, crate::SocketAddressV1::Unix { .. }))
+            {
+                return Err(EffectTraceWireError);
+            }
+            put_u8(out, 19);
+            put_u64(out, u64::try_from(addresses.len()).map_err(|_| EffectTraceWireError)?);
+            for address in addresses {
+                put_socket_address(out, address)?;
+            }
         }
         CanonicalReplyV1::DatagramReceipt(receipt) => {
             put_u8(out, 18);
@@ -1039,6 +1055,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         56 => CanonicalRequestV1::NetListenReusable { address: get_socket_address(cursor)? },
         57 => CanonicalRequestV1::NetStreamOptionSet { option: cursor.u64()?, enabled: get_bool(cursor)? },
         58 => CanonicalRequestV1::NetStreamOptionGet { option: cursor.u64()? },
+        59 => CanonicalRequestV1::ResolveName { name: cursor.bytes()?, port: cursor.u16()? },
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1227,6 +1244,22 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
                 _ => return Err(EffectTraceWireError),
             };
             CanonicalReplyV1::DatagramReceipt(receipt)
+        }
+        19 => {
+            // Seven bytes is the shortest IP address encoding.
+            let count = usize::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)?;
+            if count == 0 || count > cursor.remaining() / 7 {
+                return Err(EffectTraceWireError);
+            }
+            let mut addresses = Vec::with_capacity(count);
+            for _ in 0..count {
+                let address = get_socket_address(cursor)?;
+                if matches!(address, crate::SocketAddressV1::Unix { .. }) {
+                    return Err(EffectTraceWireError);
+                }
+                addresses.push(address);
+            }
+            CanonicalReplyV1::SocketAddresses(addresses)
         }
         _ => return Err(EffectTraceWireError),
     })
@@ -2072,6 +2105,68 @@ mod tests {
             put_reply(&mut bytes, &reply).unwrap();
             assert_eq!(bytes, [1, u8::from(value)]);
             assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Ok(reply));
+        }
+    }
+
+    /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.3.
+    /// Promise class: normative compatibility vector. MEASURED: the resolver
+    /// request takes tag 59 after the option tags and is the tag, the
+    /// length-prefixed name bytes and the little-endian u16 port; it
+    /// round-trips, including an empty name. The answer reply takes tag 19,
+    /// a u64 count and each address in the socket-address codec; it
+    /// round-trips mixed IPv4 and IPv6 answers; a zero count, a count
+    /// beyond the bytes present, a bad family byte and a Unix answer are
+    /// rejected, and an empty or Unix answer does not encode. CLAIMED: the
+    /// resolver wire extends both tag tables without renumbering and fails
+    /// closed. THE GAP: the capability token travels outside the request,
+    /// covered by dispatch tests.
+    #[test]
+    fn px11_resolver_wire_tags_extend_without_renumbering_and_fail_closed() {
+        for request in [
+            CanonicalRequestV1::ResolveName { name: b"svc".to_vec(), port: 0x0102 },
+            CanonicalRequestV1::ResolveName { name: Vec::new(), port: 0 },
+        ] {
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, &request).unwrap();
+            assert_eq!(bytes[0], 59, "{request:?} tag");
+            let mut cursor = Cursor { bytes: &bytes, position: 0 };
+            assert_eq!(get_request(&mut cursor), Ok(request));
+            assert_eq!(cursor.position, bytes.len());
+        }
+        let mut svc = Vec::new();
+        put_request(&mut svc, &CanonicalRequestV1::ResolveName { name: b"svc".to_vec(), port: 0x0102 })
+            .unwrap();
+        assert_eq!(svc, [59, 3, 0, 0, 0, 0, 0, 0, 0, b's', b'v', b'c', 2, 1]);
+        let mut loopback6 = [0u8; 16];
+        loopback6[15] = 1;
+        let reply = CanonicalReplyV1::SocketAddresses(vec![
+            crate::SocketAddressV1::Inet4 { octets: [127, 0, 0, 3], port: 9 },
+            crate::SocketAddressV1::Inet6 { octets: loopback6, port: 9 },
+        ]);
+        let mut bytes = Vec::new();
+        put_reply(&mut bytes, &reply).unwrap();
+        assert_eq!(&bytes[..9], [19, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&bytes[9..16], [0, 127, 0, 0, 3, 9, 0]);
+        let mut cursor = Cursor { bytes: &bytes, position: 0 };
+        assert_eq!(get_reply(&mut cursor), Ok(reply));
+        assert_eq!(cursor.position, bytes.len());
+        let mut zero = bytes.clone();
+        zero[1] = 0;
+        assert_eq!(get_reply(&mut Cursor { bytes: &zero, position: 0 }), Err(EffectTraceWireError));
+        let mut inflated = bytes.clone();
+        inflated[1] = 3;
+        assert_eq!(get_reply(&mut Cursor { bytes: &inflated, position: 0 }), Err(EffectTraceWireError));
+        let mut bad_family = bytes.clone();
+        bad_family[9] = 7;
+        assert_eq!(get_reply(&mut Cursor { bytes: &bad_family, position: 0 }), Err(EffectTraceWireError));
+        let mut unix = vec![19, 1, 0, 0, 0, 0, 0, 0, 0];
+        put_socket_address(&mut unix, &crate::SocketAddressV1::Unix { path: b"/x".to_vec() }).unwrap();
+        assert_eq!(get_reply(&mut Cursor { bytes: &unix, position: 0 }), Err(EffectTraceWireError));
+        for refused in [
+            CanonicalReplyV1::SocketAddresses(Vec::new()),
+            CanonicalReplyV1::SocketAddresses(vec![crate::SocketAddressV1::Unix { path: b"/x".to_vec() }]),
+        ] {
+            assert_eq!(put_reply(&mut Vec::new(), &refused), Err(EffectTraceWireError));
         }
     }
 

@@ -36,6 +36,7 @@ fn px11_native_net_layout_matches_c_and_stream_offsets_pairwise() {
     record!(NetDatagramReceiveFromRequestV1; socket, buffer, buffer_start, length);
     record!(NetStreamOptionSetRequestV1; stream, option, enabled);
     record!(NetStreamOptionGetRequestV1; stream, option);
+    record!(ResolveNameRequestV1; capability, name, port);
     for field in ["stream", "buffer", "buffer_start", "length"] {
         assert_eq!(
             fact(&format!("OFFSET_NetReceiveRequestV1_{field}")),
@@ -469,6 +470,68 @@ fn px11_native_abi_refuses_every_option_family_operation_at_run_time() {
         assert_eq!(crate::StreamOptionV1::from_code(option.code()), Some(option));
     }
     assert_eq!(crate::StreamOptionV1::from_code(2), None);
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.3 (Native refusal).
+/// Promise class: normative compatibility vector. MEASURED: ResolveName is
+/// RepresentedUnavailable and `require_native_operation_v1` refuses it; a
+/// well-sized, aligned ResolveNameRequestV1 decodes to the default
+/// `Err(-3)`; its catalog row is `ResolveName`, code 0x0801, `unavailable`,
+/// request record ResolveNameRequestV1, and the record's C layout is the
+/// capability, the name slice and the port; a native success reply carrying
+/// a resolver answer fails closed as the Unsupported error tag. CLAIMED:
+/// the native ABI keeps refusing resolution at run time. THE GAP: build-time
+/// refusal is measured by the CLI suite; this row is the run-time second
+/// guard.
+#[test]
+fn px11_native_abi_refuses_resolve_name_at_run_time() {
+    let name = *b"svc";
+    let request = ResolveNameRequestV1 {
+        capability: 3,
+        name: SliceV1 { data: name.as_ptr(), len: name.len() },
+        port: 80,
+    };
+    assert_eq!(unsafe { decode(HostOpV1::ResolveName, &request) }.err(), Some(-3));
+    assert_eq!(HostOpV1::ResolveName as u16, 0x0801);
+    assert_eq!(
+        HostOpV1::ResolveName.availability(),
+        crate::HostOpAvailabilityV1::RepresentedUnavailable
+    );
+    assert!(require_native_operation_v1(HostOpV1::ResolveName).is_err());
+    let row = crate::HOST_EFFECT_ABI_V1_CATALOG
+        .iter()
+        .find(|row| row.1 == HostOpV1::ResolveName as u16)
+        .expect("ResolveName has a catalog row");
+    assert_eq!((row.0, row.2, row.3), ("ResolveName", "unavailable", "ResolveNameRequestV1"));
+    let mut context = initialize_process_context(
+        RootPath::new(std::env::current_dir().unwrap()).unwrap(),
+        FsRootSpec::default(),
+        AUTH_FULL,
+        47,
+        false,
+        crate::NetScopeV1::default(),
+        &[],
+        establish_process_posture_v1(Ok(EffectiveUidSnapshotV1::scripted(1000)), true),
+        Some(EffectiveUidSnapshotV1::scripted(1000)),
+    )
+    .unwrap();
+    let mut reply = HostReplyV1 {
+        tag: 0,
+        detail: 0,
+        bytes: SliceV1 { data: std::ptr::null(), len: 0 },
+        resource_error: ResourceErrorReplyV1::default(),
+        effective_request: 0,
+        metadata: FileMetadataReplyV1::default(),
+    };
+    set_reply(
+        &mut reply,
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(vec![
+            SocketAddressV1::Inet4 { octets: [127, 0, 0, 3], port: 80 },
+        ])),
+        &mut context,
+    );
+    assert_eq!(reply.tag, REPLY_ERROR);
+    assert_eq!(reply.detail, io_error_tag(crate::IoErrorIdentityV1::Unsupported));
 }
 
 /// Promise class: normative compatibility vector. MEASURED: reply tag,

@@ -986,7 +986,8 @@ fn collect_checked_perform_nodes(
                             crate::export::HostOpFamilyV1::Clock => self.clock_family.clone(),
                             crate::export::HostOpFamilyV1::Console => self.console_family.clone(),
                             crate::export::HostOpFamilyV1::Fs | crate::export::HostOpFamilyV1::Process
-                            | crate::export::HostOpFamilyV1::Net => self.fs_family.clone(),
+                            | crate::export::HostOpFamilyV1::Net
+                            | crate::export::HostOpFamilyV1::Resolve => self.fs_family.clone(),
                             crate::export::HostOpFamilyV1::Entropy => self.entropy_family.clone(),
                         };
                         self.nodes.insert(CheckedPerformNodeV1::Host {
@@ -4376,6 +4377,7 @@ fn checked_host_operation_pairs(
         (prelude.px11_op_ids[11], ken_host::HostOpV1::NetListenReusable),
         (prelude.px11_op_ids[12], ken_host::HostOpV1::NetStreamOptionSet),
         (prelude.px11_op_ids[13], ken_host::HostOpV1::NetStreamOptionGet),
+        (prelude.resolve_op_id, ken_host::HostOpV1::ResolveName),
     ]
     .into_iter()
 }

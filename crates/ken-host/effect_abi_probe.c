@@ -72,6 +72,7 @@ struct NetDatagramSendToRequestV1 { uint64_t socket; uint64_t buffer; uint64_t b
 struct NetDatagramReceiveFromRequestV1 { uint64_t socket; uint64_t buffer; uint64_t buffer_start; uint64_t length; };
 struct NetStreamOptionSetRequestV1 { uint64_t stream; uint64_t option; uint64_t enabled; };
 struct NetStreamOptionGetRequestV1 { uint64_t stream; uint64_t option; };
+struct ResolveNameRequestV1 { uint64_t capability; struct SliceV1 name; uint64_t port; };
 struct ResourceErrorReplyV1 {
     uint64_t schema_version;
     uint64_t resource_kind;
@@ -162,6 +163,7 @@ int main(void) {
     FACT_SIZE(NetDatagramReceiveFromRequestV1); FACT_ALIGN(NetDatagramReceiveFromRequestV1); FACT_OFFSET(NetDatagramReceiveFromRequestV1, socket); FACT_OFFSET(NetDatagramReceiveFromRequestV1, buffer); FACT_OFFSET(NetDatagramReceiveFromRequestV1, buffer_start); FACT_OFFSET(NetDatagramReceiveFromRequestV1, length);
     FACT_SIZE(NetStreamOptionSetRequestV1); FACT_ALIGN(NetStreamOptionSetRequestV1); FACT_OFFSET(NetStreamOptionSetRequestV1, stream); FACT_OFFSET(NetStreamOptionSetRequestV1, option); FACT_OFFSET(NetStreamOptionSetRequestV1, enabled);
     FACT_SIZE(NetStreamOptionGetRequestV1); FACT_ALIGN(NetStreamOptionGetRequestV1); FACT_OFFSET(NetStreamOptionGetRequestV1, stream); FACT_OFFSET(NetStreamOptionGetRequestV1, option);
+    FACT_SIZE(ResolveNameRequestV1); FACT_ALIGN(ResolveNameRequestV1); FACT_OFFSET(ResolveNameRequestV1, capability); FACT_OFFSET(ResolveNameRequestV1, name); FACT_OFFSET(ResolveNameRequestV1, port);
     FACT_SIZE(ResourceErrorReplyV1); FACT_ALIGN(ResourceErrorReplyV1); FACT_OFFSET(ResourceErrorReplyV1, schema_version); FACT_OFFSET(ResourceErrorReplyV1, resource_kind); FACT_OFFSET(ResourceErrorReplyV1, identity); FACT_OFFSET(ResourceErrorReplyV1, io); FACT_OFFSET(ResourceErrorReplyV1, required); FACT_OFFSET(ResourceErrorReplyV1, held); FACT_OFFSET(ResourceErrorReplyV1, expected_kind); FACT_OFFSET(ResourceErrorReplyV1, actual_kind);
     FACT_SIZE(FileMetadataReplyV1); FACT_ALIGN(FileMetadataReplyV1);
     FACT_OFFSET(FileMetadataReplyV1, present);

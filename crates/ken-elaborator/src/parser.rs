@@ -2561,7 +2561,7 @@ impl Parser {
             let mut declarations = Vec::new();
             loop {
                 let (family, family_span) = self.expect_con()?;
-                if family != "FS" && family != "Process" && family != "Net" {
+                if family != "FS" && family != "Process" && family != "Net" && family != "Resolve" {
                     return Err(ElabError::UnknownCapabilityFamily {
                         family,
                         span: family_span,
@@ -2628,6 +2628,36 @@ impl Parser {
                         current = self.expect_con()?;
                     }
                     (String::new(), None, classes)
+                } else if family == "Resolve" {
+                    // Spec 38 §1.13.3: `Resolve Table "<path>"`. `Table` is
+                    // the only trust source; its path takes the FS-root
+                    // declared forms. The runner, not the program, reads it.
+                    let (source, source_span) = self.expect_con()?;
+                    if source != "Table" {
+                        return Err(ElabError::InvalidCapabilityAuthority {
+                            family,
+                            authority: source,
+                            span: source_span,
+                        });
+                    }
+                    let Token::Str(path) = self.peek().clone() else {
+                        return Err(ElabError::ParseError {
+                            msg: "Resolve Table needs a table path".to_string(),
+                            span: self.peek_span().clone(),
+                        });
+                    };
+                    let path_span = self.peek_span().clone();
+                    self.advance();
+                    let bytes = path.into_bytes();
+                    if ken_host::FsRootSpec::parse_declared(&bytes).is_none() {
+                        return Err(ElabError::ParseError {
+                            msg: "Resolve table path must be absolute or begin with './' or '~/'"
+                                .to_string(),
+                            span: path_span,
+                        });
+                    }
+                    end = path_span.end;
+                    (source, Some(bytes), Vec::new())
                 } else {
                     // Process is an explicit grant, not a second authority family.
                     end = family_span.end;

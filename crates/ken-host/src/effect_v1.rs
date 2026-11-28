@@ -109,6 +109,8 @@ pub enum HostOpV1 {
     NetListenReusable = 0x070C,
     NetStreamOptionSet = 0x070D,
     NetStreamOptionGet = 0x070E,
+    /// Spec 38 §1.13.3: the first operation of the `Resolve` family.
+    ResolveName = 0x0801,
 }
 
 impl HostOpV1 {
@@ -224,7 +226,8 @@ impl HostOpV1 {
             Self::NetDatagramLocalAddress => Some(Self::NetListenReusable),
             Self::NetListenReusable => Some(Self::NetStreamOptionSet),
             Self::NetStreamOptionSet => Some(Self::NetStreamOptionGet),
-            Self::NetStreamOptionGet => None,
+            Self::NetStreamOptionGet => Some(Self::ResolveName),
+            Self::ResolveName => None,
         }
     }
 
@@ -305,6 +308,9 @@ impl HostOpV1 {
             Self::NetListenReusable
             | Self::NetStreamOptionSet
             | Self::NetStreamOptionGet => HostOpAvailabilityV1::RepresentedUnavailable,
+            // PX11-INJECTED-RESOLVER: interpreter only; a native build of a
+            // caller refuses by the same typed cause.
+            Self::ResolveName => HostOpAvailabilityV1::RepresentedUnavailable,
         }
     }
 
@@ -323,6 +329,7 @@ impl HostOpV1 {
                     | Self::NetListenReusable
                     | Self::NetStreamOptionSet
                     | Self::NetStreamOptionGet
+                    | Self::ResolveName
             ),
         }
     }
@@ -373,6 +380,7 @@ impl HostOpV1 {
             Self::NetDatagramBind | Self::NetDatagramSendTo | Self::NetDatagramReceiveFrom
             | Self::NetDatagramLocalAddress => false,
             Self::NetListenReusable | Self::NetStreamOptionSet | Self::NetStreamOptionGet => false,
+            Self::ResolveName => false,
         }
     }
 }
@@ -884,6 +892,10 @@ pub fn host_effect_wire_layout_v1(
             checked_u32(field("stream")?)?,
             checked_u32(field("option")?)?,
         ],
+        HostOpV1::ResolveName => {
+            let name = slice("name")?;
+            vec![checked_u32(field("capability")?)?, name[0], name[1], checked_u32(field("port")?)?]
+        }
         // Every operation has a wire layout above. There is deliberately no
         // wildcard: a new operation is a build break here until it gets one.
     };
@@ -3171,6 +3183,9 @@ enum CapabilityRequirementV1 {
     Fixed(crate::FsCapabilityOperation, crate::Authority),
     FsOpen,
     Net,
+    /// Spec 38 §1.13.3: the token and revocation lease, as for `Net`, then
+    /// the Cap's resolver grant.
+    Resolve,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3237,6 +3252,7 @@ impl HostOpV1 {
             Self::FsOpen => CapabilityRequirementV1::FsOpen,
             Self::NetListen | Self::NetConnect | Self::NetDatagramBind
             | Self::NetListenReusable => CapabilityRequirementV1::Net,
+            Self::ResolveName => CapabilityRequirementV1::Resolve,
             Self::ProcessPlanOpen => CapabilityRequirementV1::Fixed(
                 crate::FsCapabilityOperation::Spawn,
                 crate::AUTH_FULL,
@@ -3333,6 +3349,7 @@ impl HostOpV1 {
             | Self::NetConnect
             | Self::NetDatagramBind
             | Self::NetListenReusable
+            | Self::ResolveName
             | Self::ResourceRelease
             | Self::BufferAllocate
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
@@ -3438,8 +3455,11 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         (CapabilityRequirementV1::Net, _) => return Err(TerminalErrorV1::MalformedHostAbiField),
         _ => None,
     };
+    let required_resolve = operation.capability_requirement() == CapabilityRequirementV1::Resolve;
     let required = match operation.capability_requirement() {
-        CapabilityRequirementV1::None | CapabilityRequirementV1::Net => None,
+        CapabilityRequirementV1::None
+        | CapabilityRequirementV1::Net
+        | CapabilityRequirementV1::Resolve => None,
         CapabilityRequirementV1::Fixed(operation, authority) => Some((operation, authority)),
         CapabilityRequirementV1::FsOpen => {
             let CanonicalRequestV1::FsOpen { mode, .. } = request else {
@@ -3456,6 +3476,24 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
         }
     };
     let (grant, _admission_lease) = match (required, capability) {
+        // Spec 38 §1.13.3 checks 1 and 2: the originating grant's revocation
+        // first, then the Cap's resolver grant. Both fail closed.
+        (None, Some(token)) if required_resolve => {
+            let grant = match capabilities.resolve(token) {
+                Ok(grant) => grant,
+                Err(_) => return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))),
+            };
+            let Some(lease) = revocation.admit(grant.revocation_node) else {
+                return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::Revoked)));
+            };
+            if grant.capability.resolver().is_none() {
+                return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied)));
+            }
+            (Some(grant), Some(lease))
+        }
+        (None, None) if required_resolve => {
+            return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied)));
+        }
         (None, None) if required_net.is_none() => (None, None),
         (None, None) => return Ok(error_denied(SemanticErrorV1::Io(IoErrorIdentityV1::CapabilityDenied))),
         (None, Some(token)) if required_net.is_some() => {
@@ -3554,7 +3592,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::NetListen
                     | HostOpV1::NetConnect
                     | HostOpV1::NetDatagramBind
-                    | HostOpV1::NetListenReusable,
+                    | HostOpV1::NetListenReusable
+                    | HostOpV1::ResolveName,
                 ResourceInputsV1::None
             )
     );
@@ -3647,6 +3686,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::NetListenReusable, CanonicalRequestV1::NetListenReusable { .. })
             | (HostOpV1::NetStreamOptionSet, CanonicalRequestV1::NetStreamOptionSet { .. })
             | (HostOpV1::NetStreamOptionGet, CanonicalRequestV1::NetStreamOptionGet { .. })
+            | (HostOpV1::ResolveName, CanonicalRequestV1::ResolveName { .. })
             | (
                 HostOpV1::FsHandleMetadata,
                 CanonicalRequestV1::FsHandleMetadata
@@ -4329,6 +4369,16 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 .map_err(SemanticErrorV1::Io)
             })()
         }
+        // Spec 38 §1.13.3 checks 3 to 6, computed from the grant's table.
+        // There is no backend leaf: resolution makes no syscall and
+        // creates no socket.
+        (HostOpV1::ResolveName, CanonicalRequestV1::ResolveName { name, port }) => {
+            let grant = grant.expect("validated resolver grant");
+            let table = grant.capability.resolver().expect("validated resolver grant");
+            crate::resolve_name_v1(table, name, *port)
+                .map(CanonicalReplyV1::SocketAddresses)
+                .map_err(SemanticErrorV1::Io)
+        }
         (HostOpV1::NetLocalAddress, CanonicalRequestV1::NetLocalAddress) => {
             let ResourceInputsV1::Target(token) = resource else { unreachable!("validated resource shape") };
             (|| {
@@ -4920,6 +4970,8 @@ pub enum CanonicalRequestV1 {
     /// refuses `InvalidInput` in the executor before any syscall.
     NetStreamOptionSet { option: u64, enabled: bool },
     NetStreamOptionGet { option: u64 },
+    /// Spec 38 §1.13.3: the name bytes as given and the requested port.
+    ResolveName { name: Vec<u8>, port: u16 },
     ResourceRelease,
 }
 
@@ -5032,6 +5084,8 @@ pub enum CanonicalReplyV1 {
     SocketAddress(crate::SocketAddressV1),
     MonotonicInstant(Vec<u8>),
     DatagramReceipt(DatagramReceiptV1),
+    /// Spec 38 §1.13.3: a resolver answer, in table order.
+    SocketAddresses(Vec<crate::SocketAddressV1>),
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -5194,6 +5248,7 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::ChildExit(_)
                 | CanonicalReplyV1::SocketAddress(_)
                 | CanonicalReplyV1::MonotonicInstant(_)
+                | CanonicalReplyV1::SocketAddresses(_)
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -5482,6 +5537,9 @@ mod px11_datagram_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod px11_option_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod px11_resolver_tests;
 
 #[cfg(test)]
 mod tests {
@@ -5919,6 +5977,7 @@ mod tests {
             HostOpV1::NetConnect,
             HostOpV1::NetDatagramBind,
             HostOpV1::NetListenReusable,
+            HostOpV1::ResolveName,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6398,12 +6457,17 @@ mod tests {
             HostOpV1::NetStreamOptionSet,
             HostOpV1::NetStreamOptionGet,
         ];
+        // Spec 38 §1.13.3: resolution is answered from the grant's table in
+        // dispatch with no backend leaf, so this backend never records it;
+        // px11_resolver_tests measure its dispatch.
+        let px11_resolve = [HostOpV1::ResolveName];
         let pre_resource = HostOpV1::ALL
             .into_iter()
             .filter(|operation| {
                 !RESOURCE_BEARING.contains(operation)
                     && !px10_process.contains(operation)
                     && !px11_net.contains(operation)
+                    && !px11_resolve.contains(operation)
             })
             .collect::<Vec<_>>();
         assert_eq!(backend.0, requested, "every listed request uses the shared dispatch");
@@ -6704,16 +6768,17 @@ mod tests {
 
     /// SOURCE: spec/40-runtime/45-native-backend.md §3; spec/40-runtime/42-evaluation.md §6;
     /// spec/30-surface/38-ffi-io.md §1.13.1.
-    /// spec/30-surface/38-ffi-io.md §1.13.2.
+    /// spec/30-surface/38-ffi-io.md §1.13.2; §1.13.3.
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// exactly the four datagram operations and the three option-family
-    /// operations. CLAIMED: no other native-unavailable operation gains
-    /// executor admission. THE GAP: the shared dispatcher must use
-    /// executor_admits for each operation. The sentinel half is retired by
-    /// the native-parity nodes for datagrams and option families, which
-    /// promote the seven and empty the exception.
+    /// exactly the four datagram operations, the three option-family
+    /// operations and the resolver operation. CLAIMED: no other
+    /// native-unavailable operation gains executor admission. THE GAP: the
+    /// shared dispatcher must use executor_admits for each operation. The
+    /// sentinel half is retired by the native-parity nodes for datagrams,
+    /// option families and the resolver, which promote the eight and empty
+    /// the exception.
     #[test]
     fn executor_admits_exactly_native_tested_plus_px11_interpreter_set() {
         use std::collections::BTreeSet;
@@ -6725,6 +6790,7 @@ mod tests {
             HostOpV1::NetListenReusable,
             HostOpV1::NetStreamOptionSet,
             HostOpV1::NetStreamOptionGet,
+            HostOpV1::ResolveName,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();

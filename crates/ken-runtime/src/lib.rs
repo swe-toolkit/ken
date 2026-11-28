@@ -60,6 +60,10 @@ pub use ken_host::{
     WriteProgressV1, admit_root_execution, decode_linked_effect_trace, encode_linked_effect_trace,
     observe_effective_uid_v1,
 };
+/// The runner's one grant-time read of a declared `Resolve Table` (spec 38
+/// §1.13.3).
+#[cfg(target_os = "linux")]
+pub use ken_host::load_resolver_table_v1;
 pub use native_execution_differential::*;
 pub use ken_runtime_support::native_int::*;
 #[doc(hidden)]

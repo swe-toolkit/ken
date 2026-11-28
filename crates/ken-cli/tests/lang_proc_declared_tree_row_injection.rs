@@ -156,7 +156,7 @@ fn expected_host_trees(op: ken_host::HostOpV1) -> (HostTree, HostTree) {
         | NetListen | NetAccept | NetConnect | NetReceive | NetSend | NetShutdown
         | NetLocalAddress | NetDatagramBind | NetDatagramSendTo | NetDatagramReceiveFrom
         | NetDatagramLocalAddress | NetListenReusable | NetStreamOptionSet
-        | NetStreamOptionGet => (HostTree::Fs, HostTree::Console),
+        | NetStreamOptionGet | ResolveName => (HostTree::Fs, HostTree::Console),
     }
 }
 

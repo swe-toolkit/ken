@@ -459,6 +459,17 @@ struct NetStreamOptionGetRequestV1 {
     option: u64,
 }
 
+// PX11-INJECTED-RESOLVER: the same dead-code posture as the option records.
+// ResolveName is RepresentedUnavailable, so the record is attested against
+// the C probe but has no native decoder arm.
+#[repr(C)]
+#[cfg_attr(not(test), allow(dead_code))]
+struct ResolveNameRequestV1 {
+    capability: u64,
+    name: SliceV1,
+    port: u64,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ResourceErrorReplyV1 {
@@ -1608,6 +1619,13 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             // refuses every datagram operation before dispatch. The tag is
             // reserved; the native parity node defines this reply's payload.
             reply.tag = REPLY_DATAGRAM_RECEIPT;
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_)) => {
+            // Unreachable from native code: `require_native_operation_v1`
+            // refuses ResolveName before dispatch, and no native reply tag
+            // carries a resolver answer, so this fails closed as Unsupported.
+            reply.tag = REPLY_ERROR;
+            reply.detail = io_error_tag(crate::IoErrorIdentityV1::Unsupported);
         }
         CanonicalOutcomeV1::Error(crate::SemanticErrorV1::Resource(error)) => {
             reply.tag = REPLY_RESOURCE_ERROR;

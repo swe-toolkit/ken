@@ -606,6 +606,8 @@ fn host_effect_seat_contract(
                 // PX11-SOCKET-OPTION-FAMILIES: the same posture as the
                 // datagram four.
                 Op::NetListenReusable | Op::NetStreamOptionSet | Op::NetStreamOptionGet => None,
+                // PX11-INJECTED-RESOLVER: the same posture again.
+                Op::ResolveName => None,
             };
         }
         EffectSeatSlot::Argument(ordinal) => ordinal,
@@ -852,7 +854,9 @@ fn host_effect_seat_contract(
             // PX11-SOCKET-OPTION-FAMILIES: no native seat either.
             | Op::NetListenReusable
             | Op::NetStreamOptionSet
-            | Op::NetStreamOptionGet,
+            | Op::NetStreamOptionGet
+            // PX11-INJECTED-RESOLVER: no native seat either.
+            | Op::ResolveName,
             _,
         ) => None,
     }

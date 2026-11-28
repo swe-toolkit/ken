@@ -397,7 +397,16 @@ where
     ) {
         Ok(cap) => {
             let cap = if admitted.process_declared { cap.with_declared_process_grant() } else { cap };
-            ken_interp::EvalVal::Cap(cap.with_declared_net_grant(&admitted.net_classes))
+            let cap = cap.with_declared_net_grant(&admitted.net_classes);
+            // Spec 38 §1.13.3: the declared table is read once, here, and
+            // its parsed contents or load failure are fixed for the run.
+            let cap = match &admitted.resolve_table {
+                Some(table) => cap.with_declared_resolver(
+                    ken_runtime::load_resolver_table_v1(table, effective_uid),
+                ),
+                None => cap,
+            };
+            ken_interp::EvalVal::Cap(cap)
         }
         Err(error) => {
             let Some(failure) = error

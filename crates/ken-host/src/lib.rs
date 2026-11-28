@@ -40,6 +40,8 @@ mod net_v1;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod process_v1;
 #[cfg(target_os = "linux")]
+mod resolve_v1;
+#[cfg(target_os = "linux")]
 mod resource_close_v1;
 mod revocation_v1;
 
@@ -56,6 +58,11 @@ pub use effect_v1::*;
 pub use net_v1::{
     DatagramReceivedV1, DatagramSocketV1, SocketAddressV1, SocketFamilyV1, StreamOptionV1,
     DATAGRAM_PAYLOAD_MAX_V1,
+};
+#[cfg(target_os = "linux")]
+pub use resolve_v1::{
+    load_resolver_table_v1, resolve_name_v1, resolver_name_is_valid_v1, ResolverGrantV1,
+    ResolverTableV1, RESOLVER_NAME_MAX_BYTES_V1, RESOLVER_TABLE_MAX_BYTES_V1,
 };
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 pub use process_v1::{ChildExitV1, ChildProcessV1, ChildStdioV1, SpawnPlanV1};

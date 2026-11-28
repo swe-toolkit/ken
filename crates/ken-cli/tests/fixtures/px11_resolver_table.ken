@@ -1,0 +1,132 @@
+program capabilities FS APartial, Net Loopback, Resolve Table "./px11-resolver.hosts"
+
+import Capability.Net.Stream (SocketAddress, with_socket_connection)
+
+import Capability.Net.Resolve (resolve_name)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk)
+
+import Data.Numeric.FixedWidth (intToUInt8, intToUInt16)
+
+-- Resolves a name through the declared table with the requested port, then
+-- connects to the selected element of the answer. Exit 20 + the answer's
+-- length when that connection is made; 40 when the name is not found; 41 on
+-- any other resolution error; 42 when the selected element is absent; 43
+-- when the connection fails.
+
+fn connected_body (_stream : Resource ResourceKind.SocketStream)
+    : HostIO APartial (ResourceBodyResult Unit Unit) =
+  host_pure APartial (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+
+fn decimal (digits : List UInt8) (acc : Int) : Int =
+  match digits {
+    Nil ↦ acc;
+    Cons digit rest ↦
+      decimal rest (add_int (mul_int acc (10 : Int)) (sub_int (uint8_to_int digit) (48 : Int)))
+  }
+
+fn address_count (addresses : List SocketAddress) : Int =
+  match addresses {
+    Nil ↦ (0 : Int);
+    Cons _ rest ↦ add_int (1 : Int) (address_count rest)
+  }
+
+fn address_at (addresses : List SocketAddress) (index : Int) : Option SocketAddress =
+  match addresses {
+    Nil ↦ None SocketAddress;
+    Cons first rest ↦
+      match eq_int index (0 : Int) {
+        True ↦ Some SocketAddress first;
+        False ↦ address_at rest (sub_int index (1 : Int))
+      }
+  }
+
+fn count_exit (count : Int) : ExitCode =
+  match intToUInt8 (add_int (20 : Int) count) {
+    None ↦ ExitCode.Failure 49;
+    Some code ↦ ExitCode.Failure code
+  }
+
+fn connected_exit
+      (count : Int) (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
+    : ExitCode =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ count_exit count;
+    Ok _ ↦ ExitCode.Failure 44;
+    Err _ ↦ ExitCode.Failure 43
+  }
+
+proc connect_selected
+      (cap : Cap APartial) (index : Int) (addresses : List SocketAddress)
+    : HostIO APartial ExitCode
+    visits [Net] =
+  match address_at addresses index {
+    None ↦ host_pure APartial ExitCode (ExitCode.Failure 42);
+    Some address ↦
+      host_bind
+        APartial
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (with_socket_connection APartial Unit Unit cap address connected_body)
+        (λoutcome. host_pure APartial ExitCode (connected_exit (address_count addresses) outcome))
+  }
+
+proc resolve_then_connect
+      (cap : Cap APartial) (index : Int) (name : Bytes) (port : UInt16)
+    : HostIO APartial ExitCode
+    visits [Net, Resolve] =
+  host_bind
+    APartial
+    (Result ResourceError (List SocketAddress))
+    ExitCode
+    (resolve_name APartial cap name port)
+    (λresolved.
+      match resolved {
+        Err (ResourceError.ResourceHostIO IOError.NotFound) ↦
+          host_pure APartial ExitCode (ExitCode.Failure 40);
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 41);
+        Ok addresses ↦ connect_selected cap index addresses
+      })
+
+fn reversed_arguments (arguments : List Bytes) (reversed : List Bytes) : List Bytes =
+  match arguments {
+    Nil ↦ reversed;
+    Cons first rest ↦ reversed_arguments rest (Cons Bytes first reversed)
+  }
+
+-- Arguments are read from the end: the element index, the port in decimal,
+-- then the name.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Net, Resolve] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match reversed_arguments arguments (Nil Bytes) {
+        Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 73);
+        Cons name rest ↦
+          match rest {
+            Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 74);
+            Cons port_digits rest_two ↦
+              match rest_two {
+                Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 75);
+                Cons index_digits _ ↦
+                  match intToUInt16 (decimal (bytes_to_list port_digits) (0 : Int)) {
+                    None ↦ host_pure APartial ExitCode (ExitCode.Failure 76);
+                    Some port ↦
+                      match caps {
+                        ProgramCaps.MkProgramCaps cap ↦
+                          resolve_then_connect
+                            cap
+                            (decimal (bytes_to_list index_digits) (0 : Int))
+                            name
+                            port
+                      }
+                  }
+              }
+          }
+      }
+  }

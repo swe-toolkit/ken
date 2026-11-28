@@ -23073,7 +23073,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         "Console" => return Some(RowSummand::Console),
         "Clock" => return Some(RowSummand::Clock),
         "Entropy" => return Some(RowSummand::Entropy),
-        "FS" | "Process" | "Net" => return Some(RowSummand::HostAuth),
+        "FS" | "Process" | "Net" | "Resolve" => return Some(RowSummand::HostAuth),
         _ => {}
     }
     let op = ken_host::HostOpV1::ALL
@@ -23094,7 +23094,8 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | ProcessWait | ProcessSignal | NetListen | NetAccept | NetConnect
         | NetReceive | NetSend | NetShutdown | NetLocalAddress | NetDatagramBind
         | NetDatagramSendTo | NetDatagramReceiveFrom | NetDatagramLocalAddress
-        | NetListenReusable | NetStreamOptionSet | NetStreamOptionGet => RowSummand::HostAuth,
+        | NetListenReusable | NetStreamOptionSet | NetStreamOptionGet
+        | ResolveName => RowSummand::HostAuth,
     })
 }
 

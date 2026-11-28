@@ -335,6 +335,7 @@ pub fn empty_prelude_env() -> PreludeEnv {
         private_mapping_acquire_file_id: z,
         px10_op_ids: [z; 9],
         px11_op_ids: [z; 14],
+        resolve_op_id: z,
         px10_kind_ids: [z; 4],
         px11_kind_ids: [z; 3],
         px11_address_ids: [z; 3],
@@ -518,6 +519,9 @@ pub struct PreludeEnv {
     pub private_mapping_acquire_file_id: GlobalId,
     pub px10_op_ids: [GlobalId; 9],
     pub px11_op_ids: [GlobalId; 14],
+    /// `PrivateResolveName` (spec 38 §1.13.3). Kept apart from
+    /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
+    pub resolve_op_id: GlobalId,
     pub px10_kind_ids: [GlobalId; 4],
     pub px11_kind_ids: [GlobalId; 3],
     pub px11_address_ids: [GlobalId; 3],
@@ -919,6 +923,7 @@ struct PreludeOperationIds {
     private_mapping_acquire_file_id: GlobalId,
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
+    resolve_op_id: GlobalId,
 }
 
 struct PreludeResourceIds {
@@ -940,6 +945,7 @@ struct PreludeResourceIds {
     private_mapping_acquire_file_id: GlobalId,
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
+    resolve_op_id: GlobalId,
     px10_kind_ids: [GlobalId; 4],
     px10_exit_ids: [GlobalId; 2],
     px11_kind_ids: [GlobalId; 3],
@@ -2479,6 +2485,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let socket_address_t = Term::indformer(elab.globals["SocketAddress"], vec![]);
     let socket_shutdown_t = Term::indformer(elab.globals["SocketShutdown"], vec![]);
     let stream_option_t = Term::indformer(elab.globals["StreamOption"], vec![]);
+    let uint16_t = Term::const_(elab.globals["UInt16"], vec![]);
     let socket_target_t = Term::indformer(elab.globals["SocketTarget"], vec![]);
     let mapping_prot_t = elab
         .globals
@@ -2604,6 +2611,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![cap_a(), socket_address_t.clone()]),
                 named(vec![resource_socket_stream_t.clone(), stream_option_t.clone(), bool_t]),
                 named(vec![resource_socket_stream_t.clone(), stream_option_t]),
+                // PX11-INJECTED-RESOLVER: the capability, the name, and the
+                // port as SocketAddress carries it (UInt16).
+                named(vec![cap_a(), bytes_t.clone(), uint16_t]),
             ]
         },
     })
@@ -2666,6 +2676,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetListenReusable",
         "PrivateNetStreamOptionSet",
         "PrivateNetStreamOptionGet",
+        "PrivateResolveName",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2701,6 +2712,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetDatagramLocalAddress", "PrivateNetListenReusable", "PrivateNetStreamOptionSet",
         "PrivateNetStreamOptionGet",
     ].map(|name| elab.globals[name]);
+    let resolve_op_id = elab.globals["PrivateResolveName"];
     Ok(PreludeOperationIds {
         private_fs_open_id,
         private_fs_open_directory_id,
@@ -2720,6 +2732,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         private_mapping_acquire_file_id,
         px10_op_ids,
         px11_op_ids,
+        resolve_op_id,
     })
 }
 
@@ -2750,6 +2763,7 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         private_mapping_acquire_file_id: op.private_mapping_acquire_file_id,
         px10_op_ids: op.px10_op_ids,
         px11_op_ids: op.px11_op_ids,
+        resolve_op_id: op.resolve_op_id,
         px10_kind_ids: seed.px10_kind_ids,
         px11_kind_ids: seed.px11_kind_ids,
         px11_address_ids: ["PrivateSocketIPv4", "PrivateSocketIPv6", "PrivateSocketUnix"]
@@ -2834,7 +2848,8 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateNetDatagramLocalAddress socket |-> Result ResourceError SocketAddress; \
            PrivateNetListenReusable cap address |-> Result ResourceError (Resource ResourceKind.SocketListener); \
            PrivateNetStreamOptionSet stream option enabled |-> Result ResourceError Unit; \
-           PrivateNetStreamOptionGet stream option |-> Result ResourceError Bool \
+           PrivateNetStreamOptionGet stream option |-> Result ResourceError Bool; \
+           PrivateResolveName cap name port |-> Result ResourceError (List SocketAddress) \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3363,6 +3378,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateNetListenReusable",
         "PrivateNetStreamOptionSet",
         "PrivateNetStreamOptionGet",
+        "PrivateResolveName",
         "private_net_error",
         "private_net_after_acquire",
         "SpawnPlan.PrivateSpawnPlan",
@@ -3811,6 +3827,7 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         private_mapping_acquire_file_id: fs_ids.private_mapping_acquire_file_id,
         px10_op_ids: fs_ids.px10_op_ids,
         px11_op_ids: fs_ids.px11_op_ids,
+        resolve_op_id: fs_ids.resolve_op_id,
         px10_kind_ids: fs_ids.px10_kind_ids,
         px11_kind_ids: fs_ids.px11_kind_ids,
         px11_address_ids: fs_ids.px11_address_ids,
