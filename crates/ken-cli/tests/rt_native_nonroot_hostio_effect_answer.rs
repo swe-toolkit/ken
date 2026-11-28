@@ -10,18 +10,21 @@
 //! `Vis` would be data with no static response owner.
 //!
 //! Every row runs through the `ken` binary. The native artifact is built
-//! with the PX11 parity profile and run with no arguments; the interpreter
-//! runs `ken run <fixture> -- x`, so both lanes take the `Cons argv0` arm.
-//! Rows:
-//! - **Fixed rows** (`e0`, `v1_single_zero`, `s1`, `v5`, `v6`): the first
-//!   unfolding's taken arm performs. `e0` is the two-parameter walk at
-//!   `Zero`, `v1` a one-parameter walk, `s1` performs in the `Suc` arm before
-//!   recursing, `v5` reaches the walk through a non-root caller, and `v6`
-//!   computes the fuel through a function.
-//! - **Controls** (`e1`, `e2`, `v1_single_suc`, `w`, `d`, `k`, `be`, `bw`):
-//!   the walk at `Suc` fuel, effect-free walks, a non-recursive effectful
-//!   proc, a root-level `host_bind`, and `host_bind` inspecting an effectful
-//!   (`be`) or `ITree.Ret`-wrapped (`bw`) helper answer.
+//! with the PX11 parity profile and run with argv0 set to `ARGV0`, and the
+//! interpreter runs `ken run <fixture> -- ARGV0`, so both lanes take the
+//! `Cons argv0` arm on the same bytes; `a1` and `a2` exit with argv0's
+//! length, so a lane that saw other bytes disagrees. Rows:
+//! - **Fixed rows** (`e0`, `a1_argv_len_zero`, `v1_single_zero`, `s1`, `v5`,
+//!   `v6`): the first unfolding's taken arm performs. `e0` is the
+//!   two-parameter walk at `Zero`, `a1` the same walk answering argv0's
+//!   length, `v1` a one-parameter walk, `s1` performs in the `Suc` arm
+//!   before recursing, `v5` reaches the walk through a non-root caller, and
+//!   `v6` computes the fuel through a function.
+//! - **Controls** (`e1`, `e2`, `a2_argv_len_suc`, `v1_single_suc`, `w`, `d`,
+//!   `k`, `be`, `bw`): the walk at `Suc` fuel, effect-free walks, a
+//!   non-recursive effectful proc, a root-level `host_bind`, and `host_bind`
+//!   inspecting an effectful (`be`) or `ITree.Ret`-wrapped (`bw`) helper
+//!   answer.
 //! - **Refusal rows** (`o1`): an over-applied member, refused at build time
 //!   with the existing E0074 arity cause and no artifact.
 //!
@@ -30,14 +33,22 @@
 //! full-arity HostIO-answer call to an admitted recursive member performs its
 //! answer's effects natively and exits as the interpreter does; shapes the
 //! routing does not admit keep their existing lowering or typed refusal.
-//! THE GAP: the population is these 28 programs, one recursive group each,
-//! over literal and function-computed fuel, arity one and two, an effect in
-//! either arm, a root or non-root caller and a `host_bind` consumer. An
-//! answer that is a partial application, a closure value, or a call to a
-//! member of a mutually recursive group is not exercised here.
+//! THE GAP: the population is these 30 programs (9 fixed rows, 19 controls,
+//! 2 refusals), one recursive group each, over literal and
+//! function-computed fuel, arity one and two, an effect in either arm, a
+//! root or non-root caller and a `host_bind` consumer. An answer that is a
+//! partial application, a closure value, or a call to a member of a mutually
+//! recursive group is not pinned here; the Architect's D0 measured all three
+//! at parity with the routing and trapping without it. Other shapes outside
+//! a direct application spine remain unclaimed.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+
+/// The argv0 both lanes receive. Four bytes, so a length-dependent row
+/// exits 4, distinct from the trap's status 1 and from `Failure 0`'s 1.
+const ARGV0: &str = "abcd";
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
@@ -56,7 +67,7 @@ fn interpret(name: &str, cwd: &Path) -> Output {
         .arg("run")
         .arg(fixture(name))
         .arg("--")
-        .arg("x")
+        .arg(ARGV0)
         .output()
         .expect("run checked Ken source")
 }
@@ -93,6 +104,7 @@ fn assert_parity(name: &str, expected: i32, stdout: &str) {
         "{name}: {artifact:?}"
     );
     let native = Command::new(&artifact)
+        .arg0(ARGV0)
         .current_dir(work.path())
         .output()
         .unwrap();
@@ -150,6 +162,9 @@ parity_rows! {
     /// Promise class: durable invariant. As `e0_three`, answering `Failure 0`,
     /// which both lanes report as status 1.
     e0_zero => (1, "w");
+    /// Promise class: durable invariant. As `e0_zero`, answering
+    /// `Failure |argv0|`, so both lanes exit 4 only if both saw `ARGV0`.
+    a1_argv_len_zero => (4, "w");
     /// Promise class: durable invariant. A one-parameter walk at `Zero`.
     v1_single_zero => (3, "w");
     /// Promise class: durable invariant. The effect is in the `Suc` arm, so
@@ -180,6 +195,9 @@ parity_rows! {
     e2_five => (5, "w");
     /// Promise class: durable invariant. Control, as `e2_three`.
     e2_zero => (1, "w");
+    /// Promise class: durable invariant. Control: `a1_argv_len_zero` at
+    /// `Suc Zero`, exiting with argv0's length.
+    a2_argv_len_suc => (4, "w");
     /// Promise class: durable invariant. Control: the one-parameter walk at
     /// `Suc Zero`.
     v1_single_suc => (3, "w");
