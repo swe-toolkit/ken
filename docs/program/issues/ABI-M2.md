@@ -1,7 +1,7 @@
 ---
 id: ABI-M2
 title: "Program 10 §4 requires host-facility availability to be probed per operation at run time and unavailability to be a stable named result, but only the pidfd trio is probed: a kernel or seccomp policy that lacks statx, /proc/self/fd or SOCK_CLOEXEC reaches the program as PermissionDenied, CapabilityDenied or Other(errno), and Unsupported names no operation. Probe each kernel-dependent facility once per process and refuse its operations with one named unavailability result before dispatch"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

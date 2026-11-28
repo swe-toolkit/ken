@@ -1,7 +1,7 @@
 ---
 id: SPEC-TIME-SORT-IDEMPOTENT
 title: "Spec 69 §§21-24 rewrite merges and windows into stable time sort, but no public law says that sorting is idempotent or that it leaves an ordered trace unchanged: the fixed-point fact exists only as EventTrace's private trace_ordered_sort_fixed, so a client holding sort (sort tr) or an ordered trace under sort must re-derive it. Rule from a checked D0 at zero trust that stable time sort is idempotent, and state it with a seed whose accepted row is open"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T1
