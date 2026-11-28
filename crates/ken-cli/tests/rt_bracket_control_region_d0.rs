@@ -200,6 +200,7 @@ fn normalize_outcome(
                 | CanonicalReplyV1::MonotonicInstant(_)
                 | CanonicalReplyV1::ChildExit(_)
                 | CanonicalReplyV1::SocketAddress(_)
+                | CanonicalReplyV1::SocketAddresses(_)
                 | CanonicalReplyV1::DatagramReceipt(_) => {
                     NormalizedReply::Other(reply.clone())
                 }
