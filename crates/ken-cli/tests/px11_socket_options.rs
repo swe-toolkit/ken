@@ -5,11 +5,14 @@
 //! The native rows (PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A) build a fixture
 //! once per test process and run the artifact with argv0 `ARGV0`, against
 //! the interpreter's `ken run <fixture> -- ARGV0 <args>`, each lane in its
-//! own fresh root. Readback parity is carried by the straight-line
-//! `px11_option_inline.ken` and its Unix mirror `px11_option_inline_unix.ken`,
-//! each with one performing branch; `px11_option_readback.ken` passes `HostIO`
-//! continuations as arguments and its native build is refused until
-//! PX10-NATIVE-SPAWN-PARITY Increment B2 (`ProducerHasAlternativeSet`).
+//! own fresh root. Readback parity is carried by straight-line fixtures:
+//! `px11_option_inline.ken` and its Unix mirror `px11_option_inline_unix.ken`
+//! each have one performing branch, and their literal `enabled` reaches the
+//! native seat specialized; `px11_option_carried_enabled.ken` computes
+//! `enabled` from a host response, so it reaches the seat carried.
+//! `px11_option_readback.ken` passes `HostIO` continuations as arguments, and
+//! its native build is refused until PX10-NATIVE-SPAWN-PARITY Increment B2
+//! (`ProducerHasAlternativeSet`).
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -278,6 +281,7 @@ fn native_artifact(name: &'static str, cell: &'static OnceLock<PathBuf>) -> &'st
 
 static INLINE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static INLINE_UNIX_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static CARRIED_ENABLED_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static REUSE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 
 /// Runs `name` natively and on the interpreter with `selector` and a Unix
@@ -333,9 +337,9 @@ fn assert_lane_parity(
 /// the accepted stream and the False set are interpreter-only here (the
 /// readback rows above). Here `enabled` reaches the seat as a specialized
 /// literal: flipping that arm of `wire_bool_seat` makes the native lane exit
-/// 14, and flipping its carried arm does not, so the carried arm and an
-/// option operation inside a `HostIO` continuation passed as an argument are
-/// not pinned.
+/// 14, and flipping its carried arm does not. The carried arm is the
+/// carried-`enabled` rows below; an option operation inside a `HostIO`
+/// continuation passed as an argument is not pinned.
 #[test]
 fn px11_option_ipv4_stream_reads_back_a_set_option_on_both_lanes() {
     assert_lane_parity("px11_option_inline.ken", &INLINE_ARTIFACT, "l.sock", "4", 0);
@@ -347,6 +351,43 @@ fn px11_option_ipv4_stream_reads_back_a_set_option_on_both_lanes() {
 #[test]
 fn px11_option_ipv6_stream_reads_back_a_set_option_on_both_lanes() {
     assert_lane_parity("px11_option_inline.ken", &INLINE_ARTIFACT, "l.sock", "6", 0);
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native readback).
+/// Promise class: durable invariant. MEASURED: on an IPv4 loopback outbound
+/// stream, the fixture reads NoDelay False and then sets it to `not_bool` of
+/// that read, so `enabled` is computed from a host response and reaches the
+/// native OptionSet seat as a carried word; it then reads NoDelay True.
+/// Native and interpreter both exit 0 with empty stdout. CLAIMED: the native
+/// lowering writes a carried `enabled` with the value the program computed.
+/// THE GAP: NoDelay on the outbound stream only, and only the True direction
+/// of the carried value. AC-2's direction mutant, the carried arm of
+/// `wire_bool_seat` returning the flipped payload, makes the native lane
+/// exit 14 here, while the straight-line literal rows stay green.
+#[test]
+fn px11_option_ipv4_stream_sets_a_carried_enabled_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_carried_enabled.ken",
+        &CARRIED_ENABLED_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native readback).
+/// Promise class: durable invariant. The IPv6 loopback form of the IPv4
+/// carried-`enabled` row, with the same MEASURED/CLAIMED/GAP statement for
+/// `::1`.
+#[test]
+fn px11_option_ipv6_stream_sets_a_carried_enabled_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_carried_enabled.ken",
+        &CARRIED_ENABLED_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
 }
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native R4).
