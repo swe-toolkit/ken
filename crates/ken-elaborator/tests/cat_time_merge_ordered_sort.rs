@@ -157,22 +157,6 @@ fn exact_trust_and_owned_open_ordered_merge_sort() {
     cites_law(&env, "open_ordered_merge_sort");
 }
 
-/// Source: §22's private ordered-sort support, ruled by Architect AC-0.
-/// Promise class: durable invariant for the public/private boundary.
-/// MEASURED: the rooted module loads, but a selective import refuses at
-/// the helper's qualified name. CLAIMED: clients cannot use that helper.
-/// THE GAP: the check does not require any specific private proof staging.
-/// Private refactors are compatible; publishing the helper is breaking.
-#[test]
-fn ordered_sort_helper_is_not_importable() {
-    let mut env = loaded();
-    const HELPER: &str = "trace_ordered_sort_fixed";
-    match env.elaborate_file(&format!("import {TRACE} ({HELPER})")) {
-        Err(ElabError::UnboundName { name, .. }) if name == format!("{TRACE}.{HELPER}") => {}
-        other => panic!("private helper must refuse selective import: {other:?}"),
-    }
-}
-
 /// Source: §22's interleaved input and plain-append refusal, seed AC-2.
 /// Promise class: durable invariant. MEASURED: acceptance through the owned
 /// law and elaborator refusal at the changed row's own closing Refl.

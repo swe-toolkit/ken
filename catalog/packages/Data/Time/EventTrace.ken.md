@@ -49,8 +49,9 @@ The all-in-window identity follows it and reuses the existing private
 The no-member window law follows the identity with the same membership
 premise shape and an empty-list conclusion, without another helper.
 The singleton insert and sort laws are followed by `trace_merge_ordered_sort`
-and `trace_merge_all_ordered_sort`, then `trace_window_sort`. The private
-insert cons-case proof comes next, then `trace_ordered_sort_fixed` and
+and `trace_merge_all_ordered_sort`, then `trace_window_sort`,
+`trace_sort_idempotent` and the ordered fixed point `trace_ordered_sort_fixed`
+it applies. The private insert cons-case proof comes next, then
 `trace_sort_append_sorted_suffix`. The nine window-sort helpers close the
 definition fence.
 Windowing includes the lower bound
@@ -4048,6 +4049,61 @@ pub theorem trace_window_sort
         Refl
   }
 
+pub theorem trace_sort_idempotent
+      (p : Type) (tr : List (Event p))
+    : Equal
+        (List (Event p))
+        (sort (Event p) (event_before p) (sort (Event p) (event_before p) tr))
+        (sort (Event p) (event_before p) tr) =
+  trace_ordered_sort_fixed
+    p
+    (sort (Event p) (event_before p) tr)
+    ((proof sorted for sort)
+      (Event p)
+      (event_before p)
+      (λe. λf. (proof total for leq_nat) (event_time p e) (event_time p f))
+      tr)
+
+pub theorem trace_ordered_sort_fixed
+      (p : Type) (tr : List (Event p))
+    : time_ordered p tr → Equal (List (Event p)) (sort (Event p) (event_before p) tr) tr =
+  match tr {
+    Nil ↦ λordered. Proved;
+    Cons h t ↦
+      λordered.
+        trans
+          (List (Event p))
+          (insert (Event p) (event_before p) h (sort (Event p) (event_before p) t))
+          (insert (Event p) (event_before p) h t)
+          (Cons (Event p) h t)
+          (cong
+            (List (Event p))
+            (List (Event p))
+            (sort (Event p) (event_before p) t)
+            t
+            (insert (Event p) (event_before p) h)
+            (trace_ordered_sort_fixed
+              p
+              t
+              (list_sorted_tail (Event p) (event_before p) h t ordered)))
+          (trans
+            (List (Event p))
+            (insert (Event p) (event_before p) h t)
+            (trace_merge p (Cons (Event p) h (Nil (Event p))) t)
+            (Cons (Event p) h t)
+            (sym
+              (List (Event p))
+              (trace_merge p (Cons (Event p) h (Nil (Event p))) t)
+              (insert (Event p) (event_before p) h t)
+              (trace_merge_single_insert p h t))
+            (trace_merge_cons_left
+              p
+              h
+              (Nil (Event p))
+              t
+              (list_sorted_head (Event p) (event_before p) h t ordered)))
+  }
+
 theorem trace_merge_single_insert_cons
       (p : Type)
       (x : Event p)
@@ -4110,46 +4166,6 @@ theorem trace_merge_single_insert_cons
             (Cons (Event p) y)
             ih)
           (sym Bool (event_before p x y) False comparison)
-  }
-
-theorem trace_ordered_sort_fixed
-      (p : Type) (tr : List (Event p))
-    : time_ordered p tr → Equal (List (Event p)) (sort (Event p) (event_before p) tr) tr =
-  match tr {
-    Nil ↦ λordered. Proved;
-    Cons h t ↦
-      λordered.
-        trans
-          (List (Event p))
-          (insert (Event p) (event_before p) h (sort (Event p) (event_before p) t))
-          (insert (Event p) (event_before p) h t)
-          (Cons (Event p) h t)
-          (cong
-            (List (Event p))
-            (List (Event p))
-            (sort (Event p) (event_before p) t)
-            t
-            (insert (Event p) (event_before p) h)
-            (trace_ordered_sort_fixed
-              p
-              t
-              (list_sorted_tail (Event p) (event_before p) h t ordered)))
-          (trans
-            (List (Event p))
-            (insert (Event p) (event_before p) h t)
-            (trace_merge p (Cons (Event p) h (Nil (Event p))) t)
-            (Cons (Event p) h t)
-            (sym
-              (List (Event p))
-              (trace_merge p (Cons (Event p) h (Nil (Event p))) t)
-              (insert (Event p) (event_before p) h t)
-              (trace_merge_single_insert p h t))
-            (trace_merge_cons_left
-              p
-              h
-              (Nil (Event p))
-              t
-              (list_sorted_head (Event p) (event_before p) h t ordered)))
   }
 
 theorem trace_sort_append_sorted_suffix
@@ -4789,10 +4805,11 @@ order. The structural equality lets a client use Derived's sort laws on the
 merge result.
 
 The proof inducts on the left trace, keeping the right trace fixed. When the
-left trace is empty, private `trace_ordered_sort_fixed` shows that sorting the
-already ordered right trace leaves it unchanged. In the step, the ordered
-left head merges unchanged with its own tail. Associativity moves that head,
-as a singleton, outside the merge of the left tail with the right trace.
+left trace is empty, the public fixed-point law `trace_ordered_sort_fixed`
+shows that sorting the already ordered right trace leaves it unchanged.
+In the step, the ordered left head merges unchanged with its own tail.
+Associativity moves that head, as a singleton, outside the merge of the
+left tail with the right trace.
 The singleton-insertion law turns that outer merge into an insertion; the
 induction hypothesis identifies the inner merge with the sort of the left
 tail appended to the right trace.
@@ -4821,6 +4838,18 @@ tail if it is in the window, and leave that tail alone otherwise. When
 filtering drops a head that the new event precedes, transitivity shows that
 the new event also precedes the surviving tail. The induction hypothesis
 then identifies the filtered sorted tail with the sort of the filtered tail.
+
+### Sorting twice
+
+`trace_ordered_sort_fixed` says that sorting a time-ordered trace returns
+exactly the same events in the same order, including ties. The proof inducts
+on the trace: the induction hypothesis removes the sort on the ordered tail,
+and singleton insertion reduces to a merge that keeps the ordered head
+first. The ordering premise matters: sorting a trace with timestamps
+`[3, 1]` gives `[1, 3]`, not the original trace.
+
+`trace_sort_idempotent` needs no premise. The first sort produces an ordered
+trace, so the fixed-point law shows that the second sort changes nothing.
 
 ## 5. Design notes
 
@@ -4854,10 +4883,11 @@ merging, not window multiplicity.
 
 1. **Public API.** `Event`, `MkEvent`, its two projections, the time
    comparison, ordering predicate, window predicate, `trace_window`,
-   `trace_merge`, `trace_merge_all`, `event_singleton`, and the thirty-five
+   `trace_merge`, `trace_merge_all`, `event_singleton`, and the thirty-seven
    checked laws form the package surface. The nine public functions are
    unchanged by `trace_merge_ordered_sort`, `trace_merge_all_ordered_sort`,
-   and `trace_window_sort`.
+   `trace_window_sort`, `trace_sort_idempotent`, and the promotion of
+   `trace_ordered_sort_fixed`.
 2. **Source map.** [Definition](#2-definition) contains every public
    declaration and private support; [Using it](#3-using-it) shows an
    observable tie; [Laws & proofs](#4-laws--proofs) traces the proof families.
@@ -4917,14 +4947,18 @@ merging, not window multiplicity.
    laws reuse Derived's `insert`, `sort` and `map`; only the cons-case proof
    `trace_merge_single_insert_cons` is private. Neither law takes a premise.
    The ordered merge equation reuses singleton insertion, merge
-   associativity, and ordered left-head selection. Its sole new helper,
-   `trace_ordered_sort_fixed`, is private; no new import is needed.
+   associativity, and ordered left-head selection. Its former helper,
+   `trace_ordered_sort_fixed`, is now the public fixed-point law. Idempotence
+   applies that fixed point to the sorted output, with Derived's sortedness
+   proof for `sort` and natural-order totality on event times. Neither law
+   adds a helper or import. Derived's generic `derived_sort_sorted_fixed`
+   remains private; promoting it is a separate factoring decision.
    The list form `trace_merge_all_ordered_sort` inducts on the batches,
    reuses the two-trace equation and `trace_merge_all_ordered`, and replaces
    the sorted merge of the remaining batches by the sort of their
    concatenation through its sole new helper, the private
    `trace_sort_append_sorted_suffix`; no new import is needed.
-4. **Trusted-base delta.** Zero: all thirty-five exported laws have checked
+4. **Trusted-base delta.** Zero: all thirty-seven exported laws have checked
    proof bodies, and this package adds no `Axiom` or primitive. Imported logical,
    numeric and collection providers retain their inherited trust.
 5. **Validation.** The
@@ -4996,8 +5030,14 @@ merging, not window multiplicity.
    open trace and refuses the equation that drops the sort on the right.
    The `cat_time_window_sort` package test checks these actual seed fences,
    verifies that computation alone cannot close the open equation, and
-   checks a closed usage example that can compute without the law. These
-   package tests are not conformance-runner execution.
+   checks a closed usage example that can compute without the law. The
+   [sort-idempotence seed] applies both public sort laws to open traces.
+   The `cat_time_sort_idempotent` package test checks the two open rows,
+   their computation-only refusals, the isolated premise-free identity
+   refusal, and the closed `[3, 1]` reorder control. It also checks both
+   public imports and the remaining private suffix helper. These package
+   tests are not conformance-runner execution.
 
+[sort-idempotence seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-sort-idempotent.md
 [ordered batches seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-merge-all-ordered-sort.md
 [window-sort seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-window-sort-commute.md
