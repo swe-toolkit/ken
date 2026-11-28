@@ -1835,8 +1835,9 @@ an equal timestamp, left-trace events precede right-trace events, and
 within each trace their original order is preserved. The equation lets
 clients transport Derived's sort properties to the merge result.
 
-For the empty left input, a private proof shows that sorting an already
-ordered right input leaves it unchanged. For a nonempty left input, its
+For the empty left input, the §25 fixed-point law
+`trace_ordered_sort_fixed` shows that sorting an already ordered right
+input leaves it unchanged. For a nonempty left input, its
 ordered head merges unchanged with its own tail. Merge associativity
 moves the singleton head outside the merge of that tail with the right
 input. The §21 singleton-insertion law turns the outer merge into an
@@ -1943,3 +1944,54 @@ assembled AC-T, official conformance, CI or landing.
 
 Section 24 adds one theorem (thirty-five in total) and leaves the nine public
 functions and all §§1–23 operation and law types unchanged.
+
+## 25. Sorting a trace twice is sorting it once
+
+> **Section 25 status: DRAFT v0 (SPEC-TIME-SORT-IDEMPOTENT).**
+
+`Data.Time.EventTrace` must export these two public Transparent checked
+theorems, in this order, immediately after `trace_window_sort` and before
+the private `trace_merge_single_insert_cons`:
+
+```ken
+pub theorem trace_sort_idempotent
+      (p : Type) (tr : List (Event p))
+    : Equal
+        (List (Event p))
+        (sort (Event p) (event_before p) (sort (Event p) (event_before p) tr))
+        (sort (Event p) (event_before p) tr)
+
+pub theorem trace_ordered_sort_fixed
+      (p : Type) (tr : List (Event p))
+    : time_ordered p tr → Equal (List (Event p)) (sort (Event p) (event_before p) tr) tr
+```
+
+Sorting a time-ordered trace returns the same list: the same events in the
+same order, including the original order of events with tied timestamps.
+The fixed-point law needs its ordering premise. Sorting the trace with
+timestamps `[3, 1]` gives `[1, 3]`, so `sort tr` and `tr` differ for an
+unordered trace. The idempotence law has no premise: a sorted trace is
+time-ordered, so sorting it again changes nothing.
+
+The fixed-point proof inducts on the trace. The tail is ordered, so the
+induction hypothesis removes the inner sort. The §21 singleton-insertion
+law turns inserting the head into a singleton merge, and that merge keeps
+an ordered head first. The idempotence proof applies the fixed point to
+`sort tr`. Its premise is Derived's sortedness proof for `sort`, with
+totality of `leq_nat` on event times. `trace_ordered_sort_fixed` was the
+private helper of §22's and §23's proofs; its type and proof are unchanged,
+and it is now public under the same name. No new import, helper, `Axiom`,
+or change to Derived is required.
+
+Architect AC-0 checked both theorems on `46c1a6471` in scratch, with exact
+trusted `GlobalId` sets unchanged. Its open clients cite each law, and
+neither `Refl` nor `Proved` closes either open statement alone. The twin
+that drops the inner sort, claiming `sort tr = tr` with no ordering
+premise, refuses with `KernelRejected(TypeMismatch)`. Sorting `[3, 1]`
+gives `[1, 3]` by computation, and the claim that it gives `[3, 1]`
+refuses. These scratch checks do not establish assembled AC-T, official
+conformance, CI or landing.
+
+Section 25 adds one theorem and makes one existing theorem public
+(thirty-seven public theorems in total). It leaves the nine public
+functions and all §§1–24 operation and law types unchanged.

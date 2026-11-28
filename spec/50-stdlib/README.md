@@ -745,7 +745,7 @@ or landing. Signed arithmetic, division, `Float` and
 rounding remain deferred.
 
 The **finite event-trace contract** is pinned in
-**`69-time-and-events.md`** §§1–24 (SPEC-TIME-EVENT-TRACE-CONTRACT;
+**`69-time-and-events.md`** §§1–25 (SPEC-TIME-EVENT-TRACE-CONTRACT;
 SPEC-TIME-WINDOW-MEMBERSHIP; SPEC-TIME-WINDOW-MERGE-DISTRIBUTION;
 SPEC-TIME-MERGE-MEMBERSHIP; SPEC-TIME-WINDOW-COMPOSITION;
 SPEC-TIME-MERGE-ASSOCIATIVITY; SPEC-TIME-WINDOW-ADJACENT-SPLIT;
@@ -765,7 +765,8 @@ SPEC-TIME-MERGE-DISTINCT-TIMES-COMMUTE §20;
 SPEC-TIME-MERGE-SINGLETONS-SORT §21;
 SPEC-TIME-MERGE-ORDERED-SORT-APPEND §22;
 SPEC-TIME-MERGE-ALL-ORDERED-SORT-CONCAT §23;
-SPEC-TIME-WINDOW-SORT-COMMUTE §24).
+SPEC-TIME-WINDOW-SORT-COMMUTE §24;
+SPEC-TIME-SORT-IDEMPOTENT §25).
 `Data.Time.EventTrace` uses ordinary `Event p` values in plain
 `List (Event p)` traces, non-decreasing `Nat` times, half-open
 windows and left-biased merging at ties. Its five §1–2 checked laws,
@@ -844,9 +845,12 @@ time sort commute as structural list equality on any finite trace.
 The §24 catalog export, package test and authored seed accompany this
 section. Architect AC-0 checked the law in scratch with identical
 trusted `GlobalId` sets (114 → 114); that is not assembled AC-T,
-official conformance or CI evidence. Clock effects, durations,
-causality, infinite streams and premise-free structural window/merge
-distribution remain deferred.
+official conformance or CI evidence.
+Section 25 specifies `trace_sort_idempotent`: sorting twice gives the
+same list as sorting once, and the promoted `trace_ordered_sort_fixed`
+law identifies the sort of a time-ordered trace with the trace itself.
+Clock effects, durations, causality, infinite streams and premise-free
+structural window/merge distribution remain deferred.
 
 The **finite candidate-selection contract** is pinned in
 **`72-optimization.md`** §1 (SPEC-OPTIMIZATION-SEARCH-CONTRACT;
