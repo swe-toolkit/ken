@@ -440,12 +440,10 @@ struct NetDatagramReceiveFromRequestV1 {
     length: u64,
 }
 
-// PX11-SOCKET-OPTION-FAMILIES: the same dead-code posture as the datagram
-// records. NetListenReusable reuses `NetListenRequestV1`; the two option
-// records are attested but have no native decoder arm, because all three
-// operations are RepresentedUnavailable.
+// PX11-SOCKET-OPTION-FAMILIES: NetListenReusable reuses
+// `NetListenRequestV1`. PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A decodes the
+// two option records natively.
 #[repr(C)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct NetStreamOptionSetRequestV1 {
     stream: u64,
     option: u64,
@@ -453,7 +451,6 @@ struct NetStreamOptionSetRequestV1 {
 }
 
 #[repr(C)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct NetStreamOptionGetRequestV1 {
     stream: u64,
     option: u64,
@@ -2513,6 +2510,22 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::NetListen { address },
             )
         }
+        HostOpV1::NetListenReusable
+            if request_size == std::mem::size_of::<NetListenRequestV1>() =>
+        {
+            if !request.cast::<NetListenRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<NetListenRequestV1>() };
+            let Some(address) = (unsafe { decode_native_socket_address_v1(&wire.address) }) else {
+                return Err(-1);
+            };
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::NetListenReusable { address },
+            )
+        }
         HostOpV1::NetAccept if request_size == std::mem::size_of::<NetAcceptRequestV1>() => {
             if !request.cast::<NetAcceptRequestV1>().is_aligned() {
                 return Err(-1);
@@ -2586,6 +2599,43 @@ unsafe fn decode_native_request_v1(
                     wire.stream,
                 )),
                 CanonicalRequestV1::NetShutdown { how: wire.how },
+            )
+        }
+        // The option code passes through unchanged: the shared executor's
+        // InvalidInput check is the only check on it. The decode is structural.
+        HostOpV1::NetStreamOptionSet
+            if request_size == std::mem::size_of::<NetStreamOptionSetRequestV1>() =>
+        {
+            if !request.cast::<NetStreamOptionSetRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<NetStreamOptionSetRequestV1>() };
+            let enabled = match wire.enabled {
+                0 => false,
+                1 => true,
+                _ => return Err(-1),
+            };
+            (
+                None,
+                crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(
+                    wire.stream,
+                )),
+                CanonicalRequestV1::NetStreamOptionSet { option: wire.option, enabled },
+            )
+        }
+        HostOpV1::NetStreamOptionGet
+            if request_size == std::mem::size_of::<NetStreamOptionGetRequestV1>() =>
+        {
+            if !request.cast::<NetStreamOptionGetRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<NetStreamOptionGetRequestV1>() };
+            (
+                None,
+                crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(
+                    wire.stream,
+                )),
+                CanonicalRequestV1::NetStreamOptionGet { option: wire.option },
             )
         }
         HostOpV1::NetLocalAddress

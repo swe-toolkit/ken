@@ -388,8 +388,9 @@ mod tests {
         );
         assert!(native.is_disjoint(&unavailable));
         // Transition sentinel: the deferred population is exactly the four
-        // PX11 datagram operations, the three option-family operations and
-        // the resolver operation until their native-parity nodes land.
+        // Transition sentinel: datagrams remain deferred until
+        // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc B, and ResolveName until
+        // its own native parity lands.
         assert_eq!(
             unavailable,
             [
@@ -397,9 +398,6 @@ mod tests {
                 HostOpV1::NetDatagramSendTo,
                 HostOpV1::NetDatagramReceiveFrom,
                 HostOpV1::NetDatagramLocalAddress,
-                HostOpV1::NetListenReusable,
-                HostOpV1::NetStreamOptionSet,
-                HostOpV1::NetStreamOptionGet,
                 HostOpV1::ResolveName,
             ]
             .into_iter()

@@ -259,6 +259,8 @@ enum EffectSeatConstructorRole {
     ShutdownRead,
     ShutdownWrite,
     ShutdownBoth,
+    StreamOptionNoDelay,
+    StreamOptionKeepAlive,
 }
 
 impl EffectSeatConstructorRole {
@@ -283,6 +285,8 @@ impl EffectSeatConstructorRole {
             Self::ShutdownRead => "::SocketShutdown::ShutdownRead",
             Self::ShutdownWrite => "::SocketShutdown::ShutdownWrite",
             Self::ShutdownBoth => "::SocketShutdown::ShutdownBoth",
+            Self::StreamOptionNoDelay => "::StreamOption::NoDelay",
+            Self::StreamOptionKeepAlive => "::StreamOption::KeepAlive",
         }
     }
 }
@@ -312,7 +316,7 @@ fn field_path_contracts(operation: ken_host::HostOpV1, slot: EffectSeatSlot) -> 
         },
     });
     match (operation, slot) {
-        (Op::NetListen | Op::NetConnect, EffectSeatSlot::Argument(0)) => [
+        (Op::NetListen | Op::NetConnect | Op::NetListenReusable, EffectSeatSlot::Argument(0)) => [
             path(Role::SocketIPv4, 0, BytesPointerLength, Some(ExactIntU64)),
             path(Role::SocketIPv6, 1, BytesPointerLength, Some(ExactIntU64)),
             path(Role::SocketUnix, 2, BytesPointerLength, None),
@@ -378,6 +382,20 @@ pub(in crate::cranelift_backend) struct PlannedEffectSeat {
 impl PlannedEffectSeat {
     pub(in crate::cranelift_backend) fn field_contracts_match(self) -> bool {
         self.field_paths == field_path_contracts(self.operation, self.slot)
+    }
+
+    /// Whether this seat's planned field paths are the `SocketAddress`
+    /// constructors. `field_path_contracts` is the only authority for which
+    /// seats carry an address; lowering asks this instead of naming operations.
+    pub(in crate::cranelift_backend) fn carries_socket_address(self) -> bool {
+        self.field_paths.iter().flatten().any(|path| {
+            matches!(
+                path.role,
+                EffectSeatConstructorRole::SocketIPv4
+                    | EffectSeatConstructorRole::SocketIPv6
+                    | EffectSeatConstructorRole::SocketUnix
+            )
+        })
     }
 
     /// A seat record for a control, with a caller-chosen `need`.
@@ -470,7 +488,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 47] = [
+    [ken_host::HostOpV1; 50] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -486,6 +504,9 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::NetSend,
     ken_host::HostOpV1::NetShutdown,
     ken_host::HostOpV1::NetLocalAddress,
+    ken_host::HostOpV1::NetListenReusable,
+    ken_host::HostOpV1::NetStreamOptionSet,
+    ken_host::HostOpV1::NetStreamOptionGet,
     ken_host::HostOpV1::ConsoleRead,
     ken_host::HostOpV1::ConsoleWrite,
     ken_host::HostOpV1::ConsoleFlush,
@@ -558,7 +579,8 @@ fn host_effect_seat_contract(
                 | Op::FsOpen
                 | Op::ProcessPlanOpen
                 | Op::NetListen
-                | Op::NetConnect => Some((
+                | Op::NetConnect
+                | Op::NetListenReusable => Some((
                     Semantic::ObserveCapabilityToken,
                     Need::CapabilityTokenScalar,
                     // Both phases: the emitter reads a specialized
@@ -596,17 +618,16 @@ fn host_effect_seat_contract(
                 | Op::EntropyRandomBytes
                 | Op::NetAccept
                 | Op::NetReceive | Op::NetSend | Op::NetShutdown
-                | Op::NetLocalAddress => None,
+                | Op::NetLocalAddress
+                | Op::NetStreamOptionSet
+                | Op::NetStreamOptionGet => None,
                 // PX11-DATAGRAM-SOCKETS: RepresentedUnavailable, no native
                 // seat. Native lowering refuses them before any seat exists.
                 Op::NetDatagramBind
                 | Op::NetDatagramSendTo
                 | Op::NetDatagramReceiveFrom
                 | Op::NetDatagramLocalAddress => None,
-                // PX11-SOCKET-OPTION-FAMILIES: the same posture as the
-                // datagram four.
-                Op::NetListenReusable | Op::NetStreamOptionSet | Op::NetStreamOptionGet => None,
-                // PX11-INJECTED-RESOLVER: the same posture again.
+                // PX11-INJECTED-RESOLVER: no native capability seat.
                 Op::ResolveName => None,
             };
         }
@@ -657,9 +678,16 @@ fn host_effect_seat_contract(
         Avail::EITHER_PHASE,
     );
     match (operation, ordinal) {
-        (Op::NetListen | Op::NetConnect | Op::NetLocalAddress, 0)
+        (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
         | (Op::NetShutdown, 1) => Some(tag),
         (Op::NetAccept | Op::NetShutdown, 0) => Some(phase_bearing_resource),
+        // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A: the stream is NetShutdown's
+        // resource seat, the StreamOption a closed tag, and `enabled` a Bool
+        // tag on FsRemoveDirectory's recursive-Bool pattern.
+        (Op::NetStreamOptionSet | Op::NetStreamOptionGet, 0) => Some(phase_bearing_resource),
+        (Op::NetStreamOptionSet | Op::NetStreamOptionGet, 1) | (Op::NetStreamOptionSet, 2) => {
+            Some(tag)
+        }
         (Op::ConsoleRead, 0)
         | (Op::ConsoleWrite, 0)
         | (Op::ConsoleFlush, 0)
@@ -851,7 +879,6 @@ fn host_effect_seat_contract(
             | Op::NetDatagramSendTo
             | Op::NetDatagramReceiveFrom
             | Op::NetDatagramLocalAddress
-            // PX11-SOCKET-OPTION-FAMILIES: no native seat either.
             | Op::NetListenReusable
             | Op::NetStreamOptionSet
             | Op::NetStreamOptionGet
@@ -1109,6 +1136,10 @@ impl<'src> StaticTransitionPlan<'src> {
                 (Role::ShutdownWrite, 1),
                 (Role::ShutdownBoth, 2),
             ])?,
+            (
+                Op::NetStreamOptionSet | Op::NetStreamOptionGet,
+                EffectSeatSlot::Argument(1),
+            ) => roots(&[(Role::StreamOptionNoDelay, 0), (Role::StreamOptionKeepAlive, 1)])?,
             (
                 Op::ConsoleWrite | Op::ConsoleFlush | Op::ConsoleIsTerminal,
                 EffectSeatSlot::Argument(0),

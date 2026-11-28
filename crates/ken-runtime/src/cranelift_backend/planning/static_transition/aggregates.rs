@@ -3679,6 +3679,14 @@ impl SynthesizedAggregateNode {
         }
     }
 
+    /// A `Bool` scalar: an immediate with no spill, exactly `{NoReferent}`.
+    pub(in crate::cranelift_backend::planning::static_transition) const fn bool() -> Self {
+        Self::Scalar {
+            tag: BoundaryTag::ImmediateBool,
+            spill: None,
+        }
+    }
+
     /// A native `Int` scalar.
     pub(in crate::cranelift_backend) const fn native_int() -> Self {
         Self::Scalar {
@@ -4105,9 +4113,16 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::NetListen | Op::NetConnect | Op::NetAccept => (RESOURCE_SURFACE, N::Absent),
         Op::NetShutdown => (RESOURCE_SURFACE, UNIT),
         Op::NetLocalAddress => (RESOURCE_SURFACE, SOCKET_ADDRESS),
-        // Not an admitted consumer; `lower_process_host_effect` refuses it
-        // before any synthesized producer runs.
-        _ => (N::Absent, N::Absent),
+        Op::NetListenReusable => (RESOURCE_SURFACE, N::Absent),
+        Op::NetStreamOptionSet => (RESOURCE_SURFACE, UNIT),
+        Op::NetStreamOptionGet => (RESOURCE_SURFACE, N::bool()),
+        // Not admitted consumers; `lower_process_host_effect` refuses them
+        // before any synthesized producer runs. Listed rather than `_`, so a
+        // newly admitted consumer with no tree is a compile error here.
+        Op::NetDatagramBind
+        | Op::NetDatagramSendTo
+        | Op::NetDatagramReceiveFrom
+        | Op::NetDatagramLocalAddress => (N::Absent, N::Absent),
     };
     SynthesizedHostResultTree { error, ok }
 }

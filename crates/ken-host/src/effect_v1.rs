@@ -303,11 +303,10 @@ impl HostOpV1 {
             | Self::NetDatagramSendTo
             | Self::NetDatagramReceiveFrom
             | Self::NetDatagramLocalAddress => HostOpAvailabilityV1::RepresentedUnavailable,
-            // PX11-SOCKET-OPTION-FAMILIES: host and interpreter lanes only,
-            // refused natively by the same typed cause as the datagram four.
+            // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A: native with parity rows.
             Self::NetListenReusable
             | Self::NetStreamOptionSet
-            | Self::NetStreamOptionGet => HostOpAvailabilityV1::RepresentedUnavailable,
+            | Self::NetStreamOptionGet => HostOpAvailabilityV1::NativeTested,
             // PX11-INJECTED-RESOLVER: interpreter only; a native build of a
             // caller refuses by the same typed cause.
             Self::ResolveName => HostOpAvailabilityV1::RepresentedUnavailable,
@@ -326,9 +325,6 @@ impl HostOpV1 {
                     | Self::NetDatagramSendTo
                     | Self::NetDatagramReceiveFrom
                     | Self::NetDatagramLocalAddress
-                    | Self::NetListenReusable
-                    | Self::NetStreamOptionSet
-                    | Self::NetStreamOptionGet
                     | Self::ResolveName
             ),
         }
@@ -405,7 +401,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 47] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 50] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -453,6 +449,9 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 47] = [
     HostOpV1::NetSend,
     HostOpV1::NetShutdown,
     HostOpV1::NetLocalAddress,
+    HostOpV1::NetListenReusable,
+    HostOpV1::NetStreamOptionSet,
+    HostOpV1::NetStreamOptionGet,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -6772,13 +6771,11 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// exactly the four datagram operations, the three option-family
-    /// operations and the resolver operation. CLAIMED: no other
-    /// native-unavailable operation gains executor admission. THE GAP: the
-    /// shared dispatcher must use executor_admits for each operation. The
-    /// sentinel half is retired by the native-parity nodes for datagrams,
-    /// option families and the resolver, which promote the eight and empty
-    /// the exception.
+    /// exactly the four datagram operations and ResolveName. CLAIMED: no
+    /// other native-unavailable operation gains executor admission. THE GAP:
+    /// the shared dispatcher must use executor_admits for each operation.
+    /// The exception shrinks when Inc B promotes datagrams and empties
+    /// when native parity also lands for the resolver.
     #[test]
     fn executor_admits_exactly_native_tested_plus_px11_interpreter_set() {
         use std::collections::BTreeSet;
@@ -6787,9 +6784,6 @@ mod tests {
             HostOpV1::NetDatagramSendTo,
             HostOpV1::NetDatagramReceiveFrom,
             HostOpV1::NetDatagramLocalAddress,
-            HostOpV1::NetListenReusable,
-            HostOpV1::NetStreamOptionSet,
-            HostOpV1::NetStreamOptionGet,
             HostOpV1::ResolveName,
         ]
         .into_iter()
@@ -6818,6 +6812,9 @@ mod tests {
             HostOpV1::NetSend,
             HostOpV1::NetShutdown,
             HostOpV1::NetLocalAddress,
+            HostOpV1::NetListenReusable,
+            HostOpV1::NetStreamOptionSet,
+            HostOpV1::NetStreamOptionGet,
         ] {
             assert!(NATIVE_TESTED_TARGETS_V1.contains(&op), "missing {op:?}");
             assert!(op.executor_admits(), "unavailable {op:?}");
