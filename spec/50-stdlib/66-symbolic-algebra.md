@@ -23,7 +23,9 @@
 > SPEC-SYMBOLIC-ALGEBRA-EVAL-COINCIDENCE §21;
 > SPEC-SYMBOLIC-ALGEBRA-SUBSTITUTE-COINCIDENCE §22;
 > SPEC-SYMBOLIC-ALGEBRA-SUBSTITUTE-FRESH §23;
-> SPEC-SYMBOLIC-ALGEBRA-DERIV-FRESH §24).**
+> SPEC-SYMBOLIC-ALGEBRA-DERIV-FRESH §24;
+> SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR §25;
+> SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR-RIGHT §26).**
 > The §1–9 catalog
 > operations, checked laws and authored seeds are present on this base;
 > historical scratch D0 and package checks do not establish official
@@ -1108,6 +1110,7 @@ to prove the right-factor `IsTrue (poly_eq …)` result. This is **not**
 a consequence of treating `poly_eq_mul` as commutativity:
 `poly_eq_mul` supplies congruence of a fixed multiplication order,
 not a swap, and no factor-reordering theorem is introduced.
+Section 26 states the law for a general absent right factor.
 
 The CV-owned closed seed can apply `deriv_const_factor Zero two`
 where `two = Suc (Suc Zero)` to `EVar Zero` and to
@@ -1938,3 +1941,54 @@ not claim official runner execution.
 Section 25 raises the public theorem count from forty-three to forty-four.
 The fifteen public operations and all §§1–24 operation and law types are
 unchanged.
+
+## 26. A right factor without the variable leaves the derivative
+
+> **Section 26 status: DRAFT v0
+> (SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR-RIGHT).**
+> Architect AC-0 on `bdf5caa40` checked the law in scratch with no added
+> `Axiom` and unchanged exact trusted `GlobalId` sets (114 → 114). This
+> is not assembled AC-T, official runner execution, CI or landing.
+
+`Algorithm.SymbolicAlgebra.NatPolynomial` must export this public
+Transparent theorem immediately after `deriv_absent_factor` and before
+`normalize_poly_eq`:
+
+```ken
+pub theorem deriv_absent_factor_right
+      (v : Nat) (c : Expr) (e : Expr) (absent : Equal Bool (occurs v c) False)
+    : IsTrue (poly_eq (deriv v (EMul e c)) (EMul (deriv v e) c))
+```
+
+The sole premise is syntactic absence of `v` from the right factor `c`.
+There is no occurrence restriction on `e`, no nonzero premise, and no
+requirement that `c` be a literal. The law preserves the factor order
+and gives equality as decided by `poly_eq`, not structural `Equal Expr`.
+
+The proof applies `poly_eq_complete` to equality of evaluations in
+an arbitrary environment. In the product rule's second summand, `cong`
+uses §14's `deriv_absent` to replace the evaluation of `deriv v c` with
+`Zero`. Nat multiplication and addition recurse on their second
+arguments: `add (mul d c') (mul e' Zero)` reduces first to
+`add (mul d c') Zero`, then to `mul d c'`, where `d`, `c'` and `e'` are
+the evaluations of `deriv v e`, `c` and `e`. Unlike §25's left-factor
+proof, these right-zero steps need no separate proof terms. Unlike
+§12's literal corollary, an open `c` leaves `eval env (deriv v c)`
+neutral, so `(λenv. Refl)` alone does not give the general proof.
+The export names a composition of existing public laws for symmetry
+and convenience; it needs no helper, import, export outside this
+package, kernel rule or surface change.
+
+In Architect's scratch check, the open client at `v = Zero` and
+`c = EVar (Suc Zero)` supplies `Proved` for absence and cites the law.
+Neither `Proved` alone nor the left-factor law closes that statement.
+With the same form on a fresh accepted prefix, `c = EVar Zero` makes
+its absence premise unsatisfiable; the twin refuses with
+`KernelRejected(TypeMismatch)` within its own declaration. The separate
+closed control with `e = EConst (Suc Zero)` shows why the unguarded
+conclusion is false: the derivative of `1·x` is `1`, but `0·x` is `0`.
+That control computes without the new law.
+
+The fifteen public operations and all §§1–25 operation and law types
+are unchanged. Section 26 raises the public theorem count from
+forty-four to forty-five.

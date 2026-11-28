@@ -518,9 +518,11 @@ absence of a variable is preserved by differentiation in any variable.
 Section 25 (SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR) specifies
 `deriv_absent_factor`: a left factor in which the variable does not occur
 leaves the derivative, up to `poly_eq`; `deriv_const_factor` becomes its
-literal case. The second-derivative zero result is a client composition,
-not another public law. A sorted-list normal form and signed/field arithmetic remain
-deferred.
+literal case. Section 26 (SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR-RIGHT)
+specifies `deriv_absent_factor_right`, the mirror for a right factor in
+which the variable does not occur. The second-derivative zero result is
+a client composition, not another public law. A sorted-list normal form
+and signed/field arithmetic remain deferred.
 
 The **exact natural-geometry contract** is pinned in
 **`67-geometry.md`** §§1–9 (SPEC-GEOMETRY-EXACT-CONTRACT;
