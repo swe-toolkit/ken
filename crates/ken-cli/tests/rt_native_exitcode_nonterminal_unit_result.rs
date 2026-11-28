@@ -37,8 +37,9 @@
 //! `ExitCode` result into the process status; only the root's terminal
 //! result does. THE GAP: the rows cover tail, join and carried-code helper
 //! results, one continuation context and one `HostIO` helper answer wrapped
-//! in `ITree.Ret`. A `host_bind` that inspects such an answer is outside this
-//! WP (a separate Runtime carry). Another non-root producer shape
+//! in `ITree.Ret`. A `host_bind` that inspects such an answer, effectful or
+//! `ITree.Ret`-wrapped, is covered by the `be` and `bw` rows of
+//! `rt_native_nonroot_hostio_effect_answer`. Another non-root producer shape
 //! is covered only by the shared `terminal_result_origins` predicate, which
 //! every projecting seat reads.
 

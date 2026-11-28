@@ -435,13 +435,16 @@ fn admitted_recursive_member(
     })
 }
 
-/// A computational match's scrutinee that is a full-arity direct call to an
-/// emitted recursive member is lowered as a call to that one emission, never
-/// as an inlined first unfolding: a performing member returns its payload, so
-/// inlining its body would run a pure tree beside its performing emission.
-/// Performing calls are consumed in direct style before match planning;
-/// pure members keep this single emitted call form.
-fn lower_emitted_member_scrutinee(
+/// A full-arity direct call to an emitted recursive member, in a computational
+/// match's scrutinee or as a checked HostIO computation's answer, is lowered
+/// as a call to that one emission, never as an inlined first unfolding: a
+/// performing member returns its payload, so inlining its body would run a
+/// pure tree beside its performing emission, and a `Vis` in that unfolding
+/// would become data with no static response owner. Performing calls are
+/// consumed in direct style before match planning; pure members keep this
+/// single emitted call form. Any other shape returns `None`, leaving the
+/// caller's existing lowering or refusal in place.
+fn lower_emitted_member_call(
     term: &CheckedCoreBodyTerm,
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
     semantic: &checked_core::CheckedCoreSemanticInputs,
@@ -597,7 +600,7 @@ fn performed_bind_call(
         ));
     };
     native_plans.retire_performed_bind_match(&owner, view)?;
-    let call = lower_emitted_member_scrutinee(
+    let call = lower_emitted_member_call(
         &view.scrutinee,
         declarations,
         semantic,
@@ -3824,7 +3827,7 @@ fn lower_body_term_with_plans(
             let mut scrutinee_path = path.to_vec();
             scrutinee_path.push(19);
             let emitted_call = if computational {
-                lower_emitted_member_scrutinee(
+                lower_emitted_member_call(
                     &view.scrutinee,
                     declarations,
                     semantic,
@@ -4181,7 +4184,7 @@ fn lower_checked_host_computation(
             let mut scrutinee_path = path.to_vec();
             scrutinee_path.push(0);
             let emitted_call = if computational {
-                lower_emitted_member_scrutinee(
+                lower_emitted_member_call(
                     &view.scrutinee,
                     declarations,
                     semantic,
@@ -4438,6 +4441,22 @@ fn lower_checked_host_computation(
             }
         }
         if admitted_recursive_member(semantic, symbol) {
+            if let Some(plans) = native_plans.as_deref_mut() {
+                if let Some(call) = lower_emitted_member_call(
+                    term,
+                    declarations,
+                    semantic,
+                    stack,
+                    root,
+                    context_depth,
+                    branch_remap,
+                    path,
+                    plans,
+                    parent_oriented_frame,
+                )? {
+                    return Ok(call);
+                }
+            }
             return if let Some(plans) = native_plans.as_deref_mut() {
                 lower_body_term_with_plans(
                     term,
