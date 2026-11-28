@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NONROOT-HOSTIO-EFFECT-ANSWER
 title: "A native root whose non-root HostIO helper answers with an unstepped effect tree (the taken arm is a host_bind, not a bare host_pure) traps 'malformed borrowed process input' with exit 1 and never performs the effect, while the interpreter performs it and exits with the answered code; and a root host_bind that inspects a helper's ITree.Ret-wrapped ExitCode answer is outside the landed EXITCODE fragment. Drive a carried non-root HostIO answer natively, effects included, with interpreter-equal stdout and exit status, or refuse the shape at build time by a typed cause that names it"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
