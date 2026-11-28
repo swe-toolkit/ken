@@ -73,8 +73,9 @@ substitutions produce equal expressions at every occurring index.
 `substitute_fresh` shows that a variable absent from all replacements used
 in the expression is absent from the substituted result. `deriv_fresh`
 follows it and preserves absence under differentiation.
-`deriv_absent_factor` pulls a factor in which the variable does not occur
+`deriv_absent_factor` pulls a left factor in which the variable does not occur
 out of a derivative, up to `poly_eq`; `deriv_const_factor` is its literal case.
+`deriv_absent_factor_right` gives the corresponding law for a right factor.
 Three further public laws state that ordered normalization is transparent to
 `poly_eq` itself, to differentiation, and to substitution. The latter two
 follow from the first and the existing `poly_eq`-preservation laws.
@@ -1604,6 +1605,21 @@ pub theorem deriv_absent_factor
               (deriv_absent v c env absent))
             ((proof zero_l for mul) (eval env e))))
         ((proof zero_l for add) (mul (eval env c) (eval env (deriv v e)))))
+
+pub theorem deriv_absent_factor_right
+      (v : Nat) (c : Expr) (e : Expr) (absent : Equal Bool (occurs v c) False)
+    : IsTrue (poly_eq (deriv v (EMul e c)) (EMul (deriv v e) c)) =
+  poly_eq_complete
+    (deriv v (EMul e c))
+    (EMul (deriv v e) c)
+    (λenv.
+      cong
+        Nat
+        Nat
+        (eval env (deriv v c))
+        Zero
+        (λt. add (mul (eval env (deriv v e)) (eval env c)) (mul (eval env e) t))
+        (deriv_absent v c env absent))
 
 pub theorem normalize_poly_eq (e : Expr) : IsTrue (poly_eq (normalize e) e) =
   poly_eq_complete (normalize e) e (λenv. normalize_sound env e)
@@ -3629,10 +3645,18 @@ a zero-left product that does not reduce for a variable environment;
 `zero_l for mul` removes it, and `zero_l for add` finishes the `trans` chain.
 `deriv_const_factor` is its literal case: `occurs v (EConst k)` computes to
 `False`, so its premise is `Proved`.
-The right-constant-factor form is a one-call consequence of
-`poly_eq_complete` with a reflexive evaluation, not a separate export: its
-zero-right product and sum reduce definitionally. Neither form claims that the
-expression trees are structurally equal.
+
+For the right-factor mirror, `deriv_absent_factor_right` uses `cong` to
+replace the evaluated derivative of the right factor with `Zero`. This puts
+`Zero` on the right of the second product. That product reduces to `Zero`,
+then the sum with `Zero` on the right reduces to its first summand. Neither
+step needs a `zero_l` proof: natural multiplication and addition recurse on
+their second argument.
+
+For a literal right factor, the derivative already reduces to zero, so
+`poly_eq_complete` with a reflexive evaluation suffices. For a general absent
+right factor, §26's law uses `deriv_absent` to establish that zero before those
+reductions. None of these laws equates the expression trees structurally.
 
 The power-rule and exponent-addition proofs induct on the exponent at the
 evaluation level and close through `poly_eq_complete`. The non-trivial
@@ -3701,7 +3725,7 @@ for coefficient equality, not a new trusted equality primitive.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–25 and
+The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–26 and
 its [distributed seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial.md),
 [canonical-equality seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-canonical-equality.md),
 [substitution seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-substitution.md),
@@ -3730,7 +3754,7 @@ specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
 `Expr`, `Monomial`, `Poly`, their exported constructors, fifteen operations,
-and forty-four checked theorems; Horner, substitution and differentiation
+and forty-five checked theorems; Horner, substitution and differentiation
 expose no additional helper beyond those named operations and laws. Definition
 locates the implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
@@ -3754,7 +3778,12 @@ constant-factor seed's complete accepted client before its isolated
 the refused claim drops it. The §25 package test applies the generic
 absence-only law under a selective import, checks its owner, Transparent
 body and exact trusted identities, and checks both accepted rows of the
-actual absent-factor seed before its isolated refusal.
+actual absent-factor seed before its isolated refusal. The §26 package test
+checks the right-factor law's selective import, owned Transparent body and
+unchanged trusted identities, then checks the [right-factor seed][right-factor-seed]
+and confirms that neither `Proved` nor the left-factor law closes its open row.
+
+[right-factor-seed]: ../../../../conformance/stdlib/symbolic-algebra/seed-derivative-absent-factor-right.md
 
 The §13 package test applies the pointwise law under a selective import at
 arbitrary substitutions and expression, checks its owner and unchanged
