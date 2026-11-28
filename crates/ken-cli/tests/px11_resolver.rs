@@ -146,14 +146,19 @@ fn px11_resolver_absent_name_is_not_found() {
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.3 (AC-1 admission twin).
 /// Promise class: durable invariant. MEASURED: `px11_resolver_no_grant.ken`,
 /// which declares only `FS APartial` and whose main visits Resolve, exits 1
-/// with `error[X0008]` invalid entrypoint 'main'. Its twin, byte-identical
-/// but for `, Resolve Table "./t.hosts"`, passes admission and exits 22
-/// (20 + the two `svc` lines of its table) with no X0008. With the table
-/// absent the twin exits 40, the fixed NotFound load failure; with a
-/// malformed table it exits 41. CLAIMED: a program without the resolver
-/// grant never reaches main. THE GAP: the twin's exit is computed from the
-/// answer, so a twin that ran and failed is distinguishable from one that
-/// was admitted and resolved.
+/// with `error[X0008]` invalid entrypoint 'main'. So does
+/// `px11_resolver_net_no_resolve.ken`, byte-identical but for
+/// `, Net Loopback`. The twin, byte-identical but for
+/// `, Resolve Table "./t.hosts"` and declaring no Net class, passes
+/// admission and exits 22 (20 + the two `svc` lines of its table) with no
+/// X0008. With the table absent the twin exits 40, the fixed NotFound load
+/// failure; with a malformed table it exits 41. CLAIMED: a program without
+/// the resolver grant never reaches main, whatever Net class it declares,
+/// and the resolver needs no Net class. THE GAP: the twin's exit is
+/// computed from the answer, so a twin that ran and failed is
+/// distinguishable from one that was admitted and resolved. An admission
+/// mutant that grants `Resolve` whenever a Net class is declared reddens
+/// the Net-only arm.
 #[test]
 fn px11_resolver_program_without_grant_is_refused_before_main() {
     let (_root, cwd) = root_with_table("t.hosts", b"10.0.0.1 svc\n# x\n10.0.0.2 SVC\n");
@@ -168,6 +173,18 @@ fn px11_resolver_program_without_grant_is_refused_before_main() {
     let admitted = run("px11_resolver_no_grant_twin.ken", &cwd, &[]);
     assert_eq!(admitted.status.code(), Some(22), "the twin reaches main: {}", describe(&admitted));
     assert!(!String::from_utf8_lossy(&admitted.stderr).contains("X0008"), "{}", describe(&admitted));
+
+    // The opposite authority axis: a Net class does not stand in for the
+    // Resolve family. Byte-identical to the no-grant program but for
+    // `, Net Loopback`, and refused at admission the same way.
+    let net_only = run("px11_resolver_net_no_resolve.ken", &cwd, &[]);
+    let net_stderr = String::from_utf8_lossy(&net_only.stderr);
+    assert_eq!(net_only.status.code(), Some(1), "Net only: {}", describe(&net_only));
+    assert!(
+        net_stderr.contains("error[X0008]") && net_stderr.contains("invalid entrypoint 'main'"),
+        "Net without Resolve is refused by entrypoint admission: {}",
+        describe(&net_only)
+    );
 
     std::fs::remove_file(cwd.join("t.hosts")).unwrap();
     let missing = run("px11_resolver_no_grant_twin.ken", &cwd, &[]);
