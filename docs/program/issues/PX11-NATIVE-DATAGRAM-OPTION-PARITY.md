@@ -1,7 +1,7 @@
 ---
 id: PX11-NATIVE-DATAGRAM-OPTION-PARITY
 title: "PX11's datagram and socket-option slices run only on the interpreter: the four datagram operations and the three option operations are RepresentedUnavailable, executor_admits names them as an interpreter-only exception, and a native build of any program using them refuses with N0001, so under the campaign bar (an operation counts only with native parity) those slices deliver no value yet. Lower the seven natively with interpreter parity, promote them to NativeTested and shrink the exception to what remains"
-status: ready
+status: active
 owner: runtime
 size: L
 tier: T1

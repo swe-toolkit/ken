@@ -1,7 +1,7 @@
 ---
 id: SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR-RIGHT
 title: "Spec 66 §25 lets a left factor without the derivative variable pass through deriv (deriv_absent_factor), but its right-factor mirror is missing: deriv v (EMul e c) with v absent from c has no public law, so a client holding the factor on the right must re-derive it through poly_eq_complete and the product rule. Rule from a checked D0 at zero trust that a right factor without the variable leaves the derivative up to poly_eq, and state it with a seed whose accepted row is open"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T1
