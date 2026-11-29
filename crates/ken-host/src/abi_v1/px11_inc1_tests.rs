@@ -411,51 +411,99 @@ fn px11_native_abi_refuses_every_datagram_operation_at_run_time() {
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2.
 /// Promise class: normative compatibility vector. MEASURED: each of the
-/// three option-family operations is RepresentedUnavailable,
-/// `require_native_operation_v1` refuses it, and a well-sized, aligned record
-/// for it decodes to the default `Err(-3)`; the catalog rows are
-/// `unavailable` with request records NetListenRequestV1,
-/// NetStreamOptionSetRequestV1 and NetStreamOptionGetRequestV1, and the
-/// `stream_option` tags are 0 for no-delay and 1 for keep-alive, agreeing
-/// with the host's own code mapping. CLAIMED: the native ABI keeps refusing
-/// option-family requests at run time, and the option code is one contract
-/// across the catalog and the executor. THE GAP: build-time refusal is
-/// measured by the CLI suite; this row is the run-time second guard.
+/// three option-family operations is NativeTested and
+/// `require_native_operation_v1` admits it; NetListenReusable decodes a
+/// NetListenRequestV1 to its capability and address, NetStreamOptionSet and
+/// NetStreamOptionGet decode to the stream target with the option code passed
+/// through unchanged (including an out-of-range code 7), `enabled` 0 and 1
+/// decode to false and true, and `enabled` 2 and a malformed address fail
+/// with -1; the catalog rows are `native` with request records
+/// NetListenRequestV1, NetStreamOptionSetRequestV1 and
+/// NetStreamOptionGetRequestV1, and the `stream_option` tags are 0 for
+/// no-delay and 1 for keep-alive, agreeing with the host's own code mapping.
+/// CLAIMED: the native decode is structural only, so the shared executor's
+/// option-code check is the only check on the code, and the option code is
+/// one contract across the catalog and the executor. THE GAP: these calls
+/// isolate request decoding from dispatch; native parity is measured by the
+/// CLI option rows.
 #[test]
-fn px11_native_abi_refuses_every_option_family_operation_at_run_time() {
+fn px11_native_option_family_request_decode_known_answers() {
     let ip = [127, 0, 0, 1];
     let address = SocketAddressRecordV1 {
         family: 0,
         bytes: SliceV1 { data: ip.as_ptr(), len: ip.len() },
-        port: 0,
+        port: 4242,
     };
+    let bad_address = SocketAddressRecordV1 {
+        family: 0,
+        bytes: SliceV1 { data: ip.as_ptr(), len: 3 },
+        port: 4242,
+    };
+    let cap = 0x0000_0002_0000_0003;
     let stream = 0x0000_0004_0000_0005;
-    let decoded = [
-        unsafe { decode(HostOpV1::NetListenReusable, &NetListenRequestV1 { capability: 3, address }) }.err(),
+    assert_eq!(
+        unsafe { decode(HostOpV1::NetListenReusable, &NetListenRequestV1 { capability: cap, address }) }
+            .unwrap(),
+        (
+            Some(CapabilityTokenV1::from_erased_identity(cap)),
+            ResourceInputsV1::None,
+            CanonicalRequestV1::NetListenReusable {
+                address: SocketAddressV1::Inet4 { octets: ip, port: 4242 },
+            },
+        )
+    );
+    assert_eq!(
         unsafe {
-            decode(HostOpV1::NetStreamOptionSet, &NetStreamOptionSetRequestV1 {
-                stream, option: 0, enabled: 1,
-            })
+            decode(HostOpV1::NetListenReusable, &NetListenRequestV1 { capability: cap, address: bad_address })
         }
         .err(),
+        Some(-1)
+    );
+    for (option, wire_enabled, enabled) in [(0, 1, true), (1, 0, false), (7, 1, true)] {
+        assert_eq!(
+            unsafe {
+                decode(HostOpV1::NetStreamOptionSet, &NetStreamOptionSetRequestV1 {
+                    stream, option, enabled: wire_enabled,
+                })
+            }
+            .unwrap(),
+            (
+                None,
+                ResourceInputsV1::Target(token(stream)),
+                CanonicalRequestV1::NetStreamOptionSet { option, enabled },
+            )
+        );
+    }
+    assert_eq!(
         unsafe {
-            decode(HostOpV1::NetStreamOptionGet, &NetStreamOptionGetRequestV1 { stream, option: 1 })
+            decode(HostOpV1::NetStreamOptionSet, &NetStreamOptionSetRequestV1 { stream, option: 0, enabled: 2 })
         }
         .err(),
-    ];
-    assert_eq!(decoded, [Some(-3); 3]);
+        Some(-1)
+    );
+    for option in [0, 1, 7] {
+        assert_eq!(
+            unsafe { decode(HostOpV1::NetStreamOptionGet, &NetStreamOptionGetRequestV1 { stream, option }) }
+                .unwrap(),
+            (
+                None,
+                ResourceInputsV1::Target(token(stream)),
+                CanonicalRequestV1::NetStreamOptionGet { option },
+            )
+        );
+    }
     for (op, name, record) in [
         (HostOpV1::NetListenReusable, "NetListenReusable", "NetListenRequestV1"),
         (HostOpV1::NetStreamOptionSet, "NetStreamOptionSet", "NetStreamOptionSetRequestV1"),
         (HostOpV1::NetStreamOptionGet, "NetStreamOptionGet", "NetStreamOptionGetRequestV1"),
     ] {
-        assert_eq!(op.availability(), crate::HostOpAvailabilityV1::RepresentedUnavailable);
-        assert!(require_native_operation_v1(op).is_err(), "{op:?} is refused natively");
+        assert_eq!(op.availability(), crate::HostOpAvailabilityV1::NativeTested);
+        assert!(require_native_operation_v1(op).is_ok(), "{op:?} is native tested");
         let row = crate::HOST_EFFECT_ABI_V1_CATALOG
             .iter()
             .find(|row| row.1 == op as u16)
             .unwrap_or_else(|| panic!("{op:?} has a catalog row"));
-        assert_eq!((row.0, row.2, row.3), (name, "unavailable", record));
+        assert_eq!((row.0, row.2, row.3), (name, "native", record));
     }
     let binding = |name: &str| {
         crate::HOST_EFFECT_ABI_V1_BINDINGS

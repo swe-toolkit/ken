@@ -3981,13 +3981,13 @@ mod tests {
 
     /// Promise class: transition sentinel, named for the PX11
     /// interpreter-only boundary. MEASURED: the RepresentedUnavailable host
-    /// operations are exactly the four PX11 datagram operations, the three
-    /// option-family operations and the resolver operation. CLAIMED: the
-    /// effect-policy population this report classifies as unavailable is
-    /// that set. THE GAP: the datagram, option-family and resolver
-    /// native-parity nodes retire this row by promoting the eight.
+    /// operations are exactly the PX11 datagram operations and ResolveName.
+    /// CLAIMED: this is the unavailable input set for the effect-policy
+    /// report. THE GAP: this tests classification, not report behavior per
+    /// operation. The roster narrows as datagram and resolver native parity
+    /// land.
     #[test]
-    fn represented_unavailable_host_operations_are_exactly_the_px11_interpreter_eight() {
+    fn represented_unavailable_host_operations_match_the_px11_interpreter_boundary() {
         let unavailable = ken_host::HostOpV1::ALL
             .into_iter()
             .filter(|op| {
@@ -4001,9 +4001,6 @@ mod tests {
                 ken_host::HostOpV1::NetDatagramSendTo,
                 ken_host::HostOpV1::NetDatagramReceiveFrom,
                 ken_host::HostOpV1::NetDatagramLocalAddress,
-                ken_host::HostOpV1::NetListenReusable,
-                ken_host::HostOpV1::NetStreamOptionSet,
-                ken_host::HostOpV1::NetStreamOptionGet,
                 ken_host::HostOpV1::ResolveName,
             ]
             .into_iter()

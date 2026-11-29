@@ -1,12 +1,28 @@
 //! Spec 38 §1.13.2, PX11 typed socket option families. Each interpreter row
 //! reaches the checked Ken surface, the reference interpreter and the shared
-//! Linux socket leaves. The native lane refuses every option-family
-//! operation at build time; the stream-only control is
-//! `px11_stream_only_program_still_builds_and_runs_natively` in the datagram
-//! suite, which builds the same stream fixture natively.
+//! Linux socket leaves.
+//!
+//! The native rows (PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A) build a fixture
+//! once per test process and run the artifact with argv0 `ARGV0`, against
+//! the interpreter's `ken run <fixture> -- ARGV0 <args>`, each lane in its
+//! own fresh root. Readback parity is carried by straight-line fixtures:
+//! `px11_option_inline.ken` and its Unix mirror `px11_option_inline_unix.ken`
+//! each have one performing branch, and their literal `enabled` reaches the
+//! native seat specialized; `px11_option_carried_enabled.ken` computes
+//! `enabled` from a host response, so it reaches the seat carried. The
+//! option-chain and stream-only InvocationReturn fixtures exercise a carried
+//! `HostIO` continuation selected by a match on a computed value.
+//! The original `px11_option_readback.ken` still meets the distinct
+//! producer-alternative-set refusal pinned below.
 
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::OnceLock;
+
+/// The argv0 both native-parity lanes receive. The fixtures read their
+/// arguments from the end, so it is not an input to any row's result.
+const ARGV0: &str = "A0";
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
@@ -244,50 +260,379 @@ fn px11_option_call_on_listener_fails_elaboration() {
     assert_eq!(produced, 0, "a refused build emits no artifact");
 }
 
-fn assert_native_refusal(name: &str) {
+/// Builds `name` natively once per test process and returns the artifact.
+fn native_artifact(name: &'static str, cell: &'static OnceLock<PathBuf>) -> &'static Path {
+    cell.get_or_init(|| {
+        let work = tempfile::tempdir().unwrap().keep();
+        let (output, build_dir) = native_build(name, &work);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{name}: {}",
+            describe(&output)
+        );
+        let artifact = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+        assert!(
+            artifact.starts_with(&build_dir) && artifact.is_file(),
+            "{name}: {artifact:?}"
+        );
+        artifact
+    })
+}
+
+static INLINE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_UNIX_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_FALSE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_KEEPALIVE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_ACCEPTED_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_UNIX_KEEPALIVE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static CARRIED_ENABLED_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static OPTION_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static STREAM_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static REUSE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Runs `name` natively and on the interpreter with `selector` and a Unix
+/// path named `leaf`, each lane in a fresh root. Asserts the two lanes agree
+/// on exit status, stdout, stderr and whether an inode exists at the path, and that
+/// the status is `expected`. Returns whether the inode exists.
+fn assert_lane_parity(
+    name: &'static str,
+    cell: &'static OnceLock<PathBuf>,
+    leaf: &str,
+    selector: &str,
+    expected: i32,
+) -> bool {
+    let artifact = native_artifact(name, cell);
+    let (_native_root, native_cwd, native_path) = root_with_path(leaf);
+    let native = Command::new(artifact)
+        .arg0(ARGV0)
+        .current_dir(&native_cwd)
+        .args([selector, native_path.to_str().unwrap()])
+        .output()
+        .expect("run the native artifact");
+    let (_interp_root, interp_cwd, interp_path) = root_with_path(leaf);
+    let interp = run(
+        name,
+        &interp_cwd,
+        &[ARGV0, selector, interp_path.to_str().unwrap()],
+    );
+    let native_inode = std::fs::symlink_metadata(&native_path).is_ok();
+    let interp_inode = std::fs::symlink_metadata(&interp_path).is_ok();
+    assert_eq!(
+        (native.status.code(), &native.stdout, &native.stderr, native_inode),
+        (interp.status.code(), &interp.stdout, &interp.stderr, interp_inode),
+        "{name} {selector}: native {} / interpreter {}",
+        describe(&native),
+        describe(&interp)
+    );
+    assert_eq!(
+        interp.status.code(),
+        Some(expected),
+        "{name} {selector}: {}",
+        describe(&interp)
+    );
+    interp_inode
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native readback).
+/// Promise class: durable invariant. MEASURED: on an IPv4 loopback outbound
+/// stream, the straight-line fixture reads NoDelay False, sets it True with
+/// a literal passed through `set_stream_option`, and reads it True; native
+/// and interpreter both exit 0 with empty stdout. CLAIMED: the native
+/// OptionGet and OptionSet lowering writes and reads the host's value as the
+/// interpreter does. THE GAP: NoDelay on the outbound stream only; KeepAlive,
+/// the accepted stream and the False set are interpreter-only here (the
+/// readback rows above). Here `enabled` reaches the seat as a specialized
+/// literal: flipping that arm of `wire_bool_seat` makes the native lane exit
+/// 14, and flipping its carried arm does not. The carried arm is the
+/// carried-`enabled` rows below. The InvocationReturn rows separately pin
+/// the option-chain shape.
+#[test]
+fn px11_option_ipv4_stream_reads_back_a_set_option_on_both_lanes() {
+    assert_lane_parity("px11_option_inline.ken", &INLINE_ARTIFACT, "l.sock", "4", 0);
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native readback).
+/// Promise class: durable invariant. The IPv6 loopback form of the IPv4
+/// row, with the same MEASURED/CLAIMED/GAP statement for `::1`.
+#[test]
+fn px11_option_ipv6_stream_reads_back_a_set_option_on_both_lanes() {
+    assert_lane_parity("px11_option_inline.ken", &INLINE_ARTIFACT, "l.sock", "6", 0);
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and the readback seed.
+/// Promise class: durable invariant. MEASURED: a fresh IPv4 outbound NoDelay
+/// reads False, then True after a True set, and False after a False set.
+/// CLAIMED: the native lane clears the option when asked, as the interpreter
+/// does. THE GAP: this pins a specialized False on one stream and option,
+/// not carried False. Omitting the False set or encoding it as 1 leaves
+/// the preceding True in force and fails the last readback (exit 17).
+#[test]
+fn px11_option_ipv4_stream_reads_back_a_cleared_option_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_false.ken",
+        &INLINE_FALSE_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and the readback seed.
+/// Promise class: durable invariant. MEASURED: outbound IPv4 KeepAlive
+/// reads False when fresh and True after a True set, on both lanes.
+/// CLAIMED: the KeepAlive request and response survive native lowering.
+/// THE GAP: a consistent swap with NoDelay can pass this round trip. The
+/// host test `stream_options_read_back_the_kernel_value_on_every_ip_stream`
+/// distinguishes the kernel option identities independently.
+#[test]
+fn px11_option_ipv4_stream_reads_back_keepalive_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_keepalive.ken",
+        &INLINE_KEEPALIVE_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// Same durable invariant and identity boundary as the IPv4 row, on `::1`.
+#[test]
+fn px11_option_ipv6_stream_reads_back_keepalive_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_keepalive.ken",
+        &INLINE_KEEPALIVE_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and the readback seed.
+/// Promise class: durable invariant. MEASURED: the IPv4 listener's accepted
+/// stream reads NoDelay False, sets it True and reads True, on both lanes.
+/// CLAIMED: the native lane admits and uses an accepted resource for set
+/// and get. THE GAP: NoDelay and IPv4 only; this does not independently
+/// detect a consistent substitution of the other end of the stream pair.
+#[test]
+fn px11_option_accepted_ipv4_stream_reads_back_nodelay_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_accepted.ken",
+        &INLINE_ACCEPTED_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1 R4).
+/// Promise class: durable invariant. MEASURED: the Unix pair is bound and
+/// KeepAlive get and set each return ResourceHostIO InvalidInput.
+/// CLAIMED: the native lane preserves the typed refusal, not the host OS's
+/// Unix SO_KEEPALIVE behavior. THE GAP: outbound only, and the host fit
+/// test, not this CLI test, establishes that no syscall was attempted.
+#[test]
+fn px11_option_unix_stream_refuses_keepalive_on_both_lanes() {
+    let bound = assert_lane_parity(
+        "px11_option_inline_unix_keepalive.ken",
+        &INLINE_UNIX_KEEPALIVE_ARTIFACT,
+        "l.sock",
+        "unix",
+        0,
+    );
+    assert!(bound, "the Unix listener was bound");
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native readback).
+/// Promise class: durable invariant. MEASURED: on an IPv4 loopback outbound
+/// stream, the fixture reads NoDelay False and then sets it to `not_bool` of
+/// that read, so `enabled` is computed from a host response and reaches the
+/// native OptionSet seat as a carried word; it then reads NoDelay True.
+/// Native and interpreter both exit 0 with empty stdout. CLAIMED: the native
+/// lowering writes a carried `enabled` with the value the program computed.
+/// THE GAP: NoDelay on the outbound stream only, and only the True direction
+/// of the carried value. AC-2's direction mutant, the carried arm of
+/// `wire_bool_seat` returning the flipped payload, makes the native lane
+/// exit 14 here, while the straight-line literal rows stay green.
+#[test]
+fn px11_option_ipv4_stream_sets_a_carried_enabled_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_carried_enabled.ken",
+        &CARRIED_ENABLED_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native readback).
+/// Promise class: durable invariant. The IPv6 loopback form of the IPv4
+/// carried-`enabled` row, with the same MEASURED/CLAIMED/GAP statement for
+/// `::1`.
+#[test]
+fn px11_option_ipv6_stream_sets_a_carried_enabled_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_carried_enabled.ken",
+        &CARRIED_ENABLED_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and wall (b) AC-0.
+/// Promise class: durable invariant. MEASURED: after reading NoDelay False,
+/// a computed match returns a continuation that sets it to True and reads
+/// it back on an IPv4 loopback stream. Both lanes exit 0 with equal output.
+/// CLAIMED: the native lane runs the selected continuation as the interpreter
+/// does. THE GAP: NoDelay on the outbound stream only; the fixture must
+/// reach InvocationReturn rather than the value Construct arm. Removing the
+/// producer record call discriminates those routes.
+#[test]
+fn px11_option_ipv4_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_invocation_return.ken",
+        &OPTION_INVOCATION_RETURN_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// Same durable invariant and discriminator as the IPv4 row, on `::1`.
+#[test]
+fn px11_option_ipv6_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_invocation_return.ken",
+        &OPTION_INVOCATION_RETURN_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13 and wall (b) AC-0.
+/// Promise class: durable invariant. MEASURED: after the IPv4 loopback local
+/// address query succeeds, a computed match returns a continuation that runs
+/// further queries; both lanes exit 0 with equal output, without an option
+/// operation. CLAIMED: InvocationReturn preserves the pending continuation
+/// independently of socket options. THE GAP: this pins only the measured
+/// computed-match route; it says nothing about the Active or terminal-exit
+/// arms. Removing the producer record call discriminates that route.
+#[test]
+fn px11_stream_ipv4_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_stream_invocation_return.ken",
+        &STREAM_INVOCATION_RETURN_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// Same durable invariant and discriminator as the IPv4 row, on `::1`.
+#[test]
+fn px11_stream_ipv6_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_stream_invocation_return.ken",
+        &STREAM_INVOCATION_RETURN_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native R4).
+/// Promise class: durable invariant. MEASURED: on a Unix outbound stream,
+/// the straight-line mirror fixture's get and then set of NoDelay each
+/// return ResourceHostIO InvalidInput; native and interpreter both exit 0
+/// and both leave the listener's inode, so the streams were real. CLAIMED:
+/// the native lane carries the host's typed refusal of an option on a Unix
+/// stream as the interpreter does. THE GAP: NoDelay on the outbound stream
+/// only; a get or set that succeeded, or refused by another cause, would
+/// exit 20, 24, or the refusal's code.
+#[test]
+fn px11_option_unix_stream_refuses_get_and_set_on_both_lanes() {
+    let bound = assert_lane_parity(
+        "px11_option_inline_unix.ken",
+        &INLINE_UNIX_ARTIFACT,
+        "l.sock",
+        "unix",
+        0,
+    );
+    assert!(bound, "the Unix listener was bound");
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native R2 and R3).
+/// Promise class: durable invariant. MEASURED: the reuse fixture's native
+/// artifact and the interpreter agree on every IPv4 mode: rr 0, pp 98,
+/// pr 98 and live 98. CLAIMED: the native NetListenReusable lowering sets
+/// address reuse exactly as the interpreter does. THE GAP: the interpreter
+/// rows' TIME_WAIT premise stands; IPv4 only.
+#[test]
+fn px11_option_reusable_listener_modes_agree_on_both_lanes() {
+    for (mode, expected) in [("rr", 0), ("pp", 98), ("pr", 98), ("live", 98)] {
+        assert_lane_parity(
+            "px11_option_reuse.ken",
+            &REUSE_ARTIFACT,
+            "reusable.sock",
+            mode,
+            expected,
+        );
+    }
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native R5).
+/// Promise class: durable invariant. MEASURED: a reusable listener on a Unix
+/// path exits 22 on both lanes, and neither lane leaves an inode. CLAIMED:
+/// the native reusable acquisition refuses a Unix address before any bind,
+/// as the interpreter does. THE GAP: the zero-leaf order is the host-unit
+/// row.
+#[test]
+fn px11_option_reusable_listener_refuses_unix_on_both_lanes() {
+    let bound = assert_lane_parity(
+        "px11_option_reuse.ken",
+        &REUSE_ARTIFACT,
+        "reusable.sock",
+        "unix",
+        22,
+    );
+    assert!(
+        !bound,
+        "a refused reusable Unix listen must not create an inode"
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2; PX10-NATIVE-BRANCH-ALTERNATIVES
+/// AC-2b and AC-2g.
+/// Promise class: transition sentinel, retired when PX10-NATIVE-SPAWN-PARITY
+/// Increment B2 removes the producer-alternative-set containment, after which
+/// this fixture's native build is expected to succeed and this row turns red
+/// for review. MEASURED: native-building `px11_option_readback.ken`, whose
+/// procs take a `next : HostIO` continuation and call it from match arms,
+/// exits 1 with the typed N0003 `PendingCallAdmission` refusal
+/// `ProducerHasAlternativeSet`, empty stdout and no artifact. CLAIMED: the
+/// native lane refuses this shape at build time by a typed cause and never
+/// miscompiles it. THE GAP: the producer named is incidental and not pinned.
+#[test]
+fn px11_option_readback_native_build_refuses_producer_alternative_set() {
     let work = tempfile::tempdir().unwrap();
-    let (output, build_dir) = native_build(name, work.path());
+    let (output, build_dir) = native_build("px11_option_readback.ken", work.path());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_ne!(output.status.code(), Some(0), "{name}: {}", describe(&output));
+    assert_eq!(output.status.code(), Some(1), "{}", describe(&output));
     let refusal = stderr
         .lines()
         .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("{name}: no diagnostic: {stderr}"));
-    assert!(refusal.starts_with("error[N0001]"), "{name}: typed lowering code: {refusal}");
-    let reason = refusal
-        .split_once("unsupported runtime-IR lowering: Effect: effect ")
-        .unwrap_or_else(|| panic!("{name}: construct Effect: {refusal}"))
-        .1;
-    let named = reason
-        .strip_suffix(" is a represented unavailable lane")
-        .unwrap_or_else(|| panic!("{name}: represented-unavailable reason: {refusal}"));
-    // The family spelling is incidental; the operation is its host-family code.
-    let code = named
-        .rsplit_once('.')
-        .and_then(|(_, code)| code.parse::<u16>().ok())
-        .unwrap_or_else(|| panic!("{name}: no operation code: {refusal}"));
+        .unwrap_or_else(|| panic!("no diagnostic: {stderr}"));
     assert!(
-        (0x070C..=0x070E).contains(&code),
-        "{name}: the refusal names an option-family operation, 1804 to 1806: {refusal}"
+        refusal.starts_with("error[N0003]")
+            && refusal.contains("PendingCallAdmission")
+            && refusal.ends_with("ProducerHasAlternativeSet"),
+        "the typed producer-alternative-set refusal: {refusal}"
     );
+    assert!(output.stdout.is_empty(), "{}", describe(&output));
     let produced = std::fs::read_dir(&build_dir)
         .map(|entries| entries.count())
         .unwrap_or(0);
-    assert_eq!(produced, 0, "{name}: a refused build emits no artifact");
-}
-
-/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-2).
-/// Promise class: durable invariant. MEASURED: native-building each AC-1
-/// fixture that calls a new operation fails with N0001 "is a represented
-/// unavailable lane" naming one of the option-family host-family codes 1804
-/// to 1806, and leaves no artifact. CLAIMED: the native lane refuses the
-/// option-family operations at build time by a typed cause and never
-/// miscompiles. THE GAP: which operation lowering reaches first is
-/// incidental to source order and is not pinned; the stream-only control is
-/// in the datagram suite.
-#[test]
-fn px11_option_programs_refuse_native_build_by_typed_cause() {
-    for name in ["px11_option_readback.ken", "px11_option_reuse.ken"] {
-        assert_native_refusal(name);
-    }
+    assert_eq!(produced, 0, "a refused build emits no artifact");
 }

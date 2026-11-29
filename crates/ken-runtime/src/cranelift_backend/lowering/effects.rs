@@ -2680,7 +2680,7 @@ impl<'a> Lowering<'a> {
                 let operand = field(self, builder, 0)?;
                 Ok(vec![self.lower_resource_token_seat(builder, &operand, "NetLocalAddress", "target field")?])
             }
-            (Op::NetListen | Op::NetConnect, 1 | 2) => {
+            (_, 1 | 2) if seat.carries_socket_address() => {
                 let bytes = authorize(0, EffectSeatNeed::BytesPointerLength)?;
                 let (pointer, length, outcome) = match field(self, builder, 0)? {
                     LoweringOperand::Specialized(bytes) => {
@@ -2796,8 +2796,7 @@ impl<'a> Lowering<'a> {
         let done = builder.create_block();
         builder.append_block_param(done, types::I64);
 
-        if field_seat.is_some_and(|seat| matches!(seat.operation,
-            ken_host::HostOpV1::NetListen | ken_host::HostOpV1::NetConnect)) {
+        if field_seat.is_some_and(PlannedEffectSeat::carries_socket_address) {
             let pointer_type = builder.func.dfg.value_type(self.carrier_arena()?);
             for ty in [pointer_type, types::I64, types::I64, types::I64, types::I8] {
                 builder.append_block_param(done, ty);
@@ -2940,6 +2939,41 @@ impl<'a> Lowering<'a> {
             LoweringOperand::Residual(_) => Err(
                 CraneliftBackendError::ResidualRepresentationRequired {
                     site: "a host-effect constructor tag seat",
+                },
+            ),
+        }
+    }
+
+    /// Read one `Bool` seat in either phase as its wire value 0 or 1. A
+    /// carried word takes the carried `Bool` match's guard: the `ImmediateBool`
+    /// tag, then a payload of exactly 0 or 1.
+    fn wire_bool_seat(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        seats: &ClaimedEffectSeats<'_>,
+        slot: EffectSeatSlot,
+        malformed: &'static str,
+    ) -> Result<cranelift_codegen::ir::Value, CraneliftBackendError> {
+        let (_, operand) = seats.operand(slot)?;
+        match operand {
+            LoweringOperand::Specialized(Lowered::Bool { value, known: None }) => Ok(*value),
+            LoweringOperand::Specialized(lowered) => bool_tag(lowered)
+                .map(|wire| builder.ins().iconst(types::I64, wire))
+                .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "Effect", malformed)),
+            LoweringOperand::Carried(word) => {
+                let (pair, _) = self.merge_scalar_operand(
+                    builder,
+                    LoweringOperand::Carried(*word),
+                    Some(ScalarMergeKind::Bool),
+                    None,
+                    "a carried Bool effect seat",
+                )?;
+                Self::require_one_of_i64(builder, pair.payload, &[0, 1]);
+                Ok(pair.payload)
+            }
+            LoweringOperand::Residual(_) => Err(
+                CraneliftBackendError::ResidualRepresentationRequired {
+                    site: "a host-effect Bool seat",
                 },
             ),
         }
@@ -4398,7 +4432,9 @@ impl<'a> Lowering<'a> {
                     .ins()
                     .stack_store(span_origin, request, request_offset(4));
             }
-            ken_host::HostOpV1::NetListen | ken_host::HostOpV1::NetConnect => {
+            ken_host::HostOpV1::NetListen
+            | ken_host::HostOpV1::NetConnect
+            | ken_host::HostOpV1::NetListenReusable => {
                 let (_, operand) = seats.operand(EffectSeatSlot::Capability)?;
                 let token = match operand {
                     LoweringOperand::Specialized(Lowered::CapabilityToken { value }) => *value,
@@ -4439,6 +4475,24 @@ impl<'a> Lowering<'a> {
             ken_host::HostOpV1::NetLocalAddress => {
                 let token = self.wire_socket_constructor_seat(builder, &seats, SEAT_0)?;
                 builder.ins().stack_store(token[0], request, request_offset(0));
+            }
+            // NetShutdown's Target plus closed-tag request; OptionSet adds the
+            // `enabled` Bool, read in either phase by `wire_bool_seat`.
+            ken_host::HostOpV1::NetStreamOptionSet | ken_host::HostOpV1::NetStreamOptionGet => {
+                let token = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
+                    "stream option operation", "stream")?;
+                builder.ins().stack_store(token, request, request_offset(0));
+                let option = self.wire_socket_constructor_seat(builder, &seats, SEAT_1)?;
+                builder.ins().stack_store(option[0], request, request_offset(1));
+                if operation == ken_host::HostOpV1::NetStreamOptionSet {
+                    let enabled = self.wire_bool_seat(
+                        builder,
+                        &seats,
+                        SEAT_2,
+                        "stream option set has a malformed enabled Bool",
+                    )?;
+                    builder.ins().stack_store(enabled, request, request_offset(2));
+                }
             }
             ken_host::HostOpV1::ProcessPlanPush => {
                 if capability.is_some() {
@@ -4794,6 +4848,7 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::BufferAllocate
                 | ken_host::HostOpV1::NetListen
                 | ken_host::HostOpV1::NetConnect
+                | ken_host::HostOpV1::NetListenReusable
                 | ken_host::HostOpV1::NetAccept
                 | ken_host::HostOpV1::MappingAllocate
                 | ken_host::HostOpV1::MappingAcquireFile => {
@@ -4806,6 +4861,7 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend => wire.reply_write_progress_tag,
                 ken_host::HostOpV1::ProcessWait => wire.reply_child_exit_tag,
                 ken_host::HostOpV1::NetLocalAddress => wire.reply_socket_address_tag,
+                ken_host::HostOpV1::NetStreamOptionGet => wire.reply_bool_tag,
                 _ => wire.reply_unit_tag,
             } as i64;
             let accepted_tags = match operation {
@@ -4841,6 +4897,9 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::NetAccept
                 | ken_host::HostOpV1::NetShutdown
                 | ken_host::HostOpV1::NetLocalAddress
+                | ken_host::HostOpV1::NetListenReusable
+                | ken_host::HostOpV1::NetStreamOptionSet
+                | ken_host::HostOpV1::NetStreamOptionGet
                 | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                 | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                 | ken_host::HostOpV1::MappingAllocate
@@ -5126,6 +5185,9 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::NetAccept
                     | ken_host::HostOpV1::NetShutdown
                     | ken_host::HostOpV1::NetLocalAddress
+                    | ken_host::HostOpV1::NetListenReusable
+                    | ken_host::HostOpV1::NetStreamOptionSet
+                    | ken_host::HostOpV1::NetStreamOptionGet
                     | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                     | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                     | ken_host::HostOpV1::ProcessPlanOpen
@@ -5559,10 +5621,21 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::NetListen
                     | ken_host::HostOpV1::NetAccept
                     | ken_host::HostOpV1::NetConnect
+                    | ken_host::HostOpV1::NetListenReusable
                     | ken_host::HostOpV1::MappingAllocate
                     | ken_host::HostOpV1::MappingAcquireFile
             ) {
                 Lowered::ResourceToken { value: detail }
+            } else if operation == ken_host::HostOpV1::NetStreamOptionGet {
+                // REPLY_BOOL's detail is the option value; anything above 1
+                // under success is a malformed reply, not a third value.
+                let valid = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
+                    detail,
+                    1,
+                );
+                Self::require_when(builder, success, valid);
+                Lowered::Bool { value: detail, known: None }
             } else if matches!(
                 operation,
                 ken_host::HostOpV1::BufferFreeze | ken_host::HostOpV1::MappingReadView

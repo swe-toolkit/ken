@@ -134,7 +134,7 @@ operation|NetDatagramBind|0708|unavailable|NetDatagramBindRequestV1|2|HostReplyV
 operation|NetDatagramSendTo|0709|unavailable|NetDatagramSendToRequestV1|6|HostReplyV1|1
 operation|NetDatagramReceiveFrom|070A|unavailable|NetDatagramReceiveFromRequestV1|4|HostReplyV1|1
 operation|NetDatagramLocalAddress|070B|unavailable|NetLocalAddressRequestV1|1|HostReplyV1|1
-operation|NetListenReusable|070C|unavailable|NetListenRequestV1|2|HostReplyV1|1
-operation|NetStreamOptionSet|070D|unavailable|NetStreamOptionSetRequestV1|3|HostReplyV1|1
-operation|NetStreamOptionGet|070E|unavailable|NetStreamOptionGetRequestV1|2|HostReplyV1|1
+operation|NetListenReusable|070C|native|NetListenRequestV1|2|HostReplyV1|1
+operation|NetStreamOptionSet|070D|native|NetStreamOptionSetRequestV1|3|HostReplyV1|1
+operation|NetStreamOptionGet|070E|native|NetStreamOptionGetRequestV1|2|HostReplyV1|1
 operation|ResolveName|0801|unavailable|ResolveNameRequestV1|3|HostReplyV1|1

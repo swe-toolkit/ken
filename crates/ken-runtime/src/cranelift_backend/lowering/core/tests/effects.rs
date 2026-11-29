@@ -3800,8 +3800,7 @@ fn d7_non_unit_fixed_role_reaches_ordinary_aggregate_allocation() {
 /// are exactly `0..n`; ClockWallNow alone is zero-arity, other native-tested
 /// operations have `n >= 1`, and only the eleven FS-path operations,
 /// ProcessPlanOpen, NetListen and NetConnect carry a capability slot. A
-/// represented-unavailable operation, if any, has no seat contract; since
-/// PX11 Inc2 there is none, so that loop is vacuous until one exists.
+/// represented-unavailable operation has no seat contract.
 ///
 /// CLAIMED: no native-tested operation is missing a seat contract.
 /// THE GAP: the ledger's per-body occurrence completeness law, not this
@@ -3828,6 +3827,7 @@ fn every_native_tested_host_operation_has_a_gapless_seat_contract_derived_from_i
         ken_host::HostOpV1::ProcessPlanOpen,
         ken_host::HostOpV1::NetListen,
         ken_host::HostOpV1::NetConnect,
+        ken_host::HostOpV1::NetListenReusable,
     ];
     assert_eq!(
         host_effect_seat_contract_of(
@@ -3937,9 +3937,7 @@ fn every_native_tested_host_operation_has_a_gapless_seat_contract_derived_from_i
             "{operation:?} argument seats are not a gapless 0..n range"
         );
     }
-    // Vacuous while every operation is NativeTested (PX11 Inc2); the
-    // emptiness row in this module names that. Keyed on availability, so
-    // it regains a population without an edit.
+    // Check each currently unavailable operation, not a snapshot of the roster.
     for operation in ken_host::HostOpV1::ALL.into_iter().filter(|op|
         op.availability() == ken_host::HostOpAvailabilityV1::RepresentedUnavailable
     ) {
@@ -6354,26 +6352,20 @@ fn console_read_rejects_a_response_referent_misclassified_as_a_scalar() {
 /// Promise class: transition sentinel, named for the PX11 interpreter-only
 /// boundary. MEASURED: the RepresentedUnavailable host operations, and the
 /// host operations absent from `CRANELIFT_HOST_EFFECT_CONSUMERS_V1`, are each
-/// exactly the four PX11 datagram operations, the three option-family
-/// operations and the resolver operation. CLAIMED: native lowering has a
-/// typed refusal seat for exactly those eight and a consumer for every other
-/// operation. THE GAP: the datagram, option-family and resolver
-/// native-parity nodes retire this row by promoting them, which must edit
-/// this inventory; the refusal itself is measured by
-/// `px11_datagram_programs_refuse_native_build_by_typed_cause`,
-/// `px11_option_programs_refuse_native_build_by_typed_cause` and
-/// `px11_resolver_program_refuses_native_build_by_typed_cause`.
+/// exactly the PX11 datagram operations and ResolveName. CLAIMED: the
+/// native consumer roster excludes those operations and no others.
+/// THE GAP: actual build refusals are measured by
+/// `px11_datagram_programs_refuse_native_build_by_typed_cause` and
+/// `px11_resolver_program_refuses_native_build_by_typed_cause`. The roster
+/// narrows as datagram and resolver native parity land.
 #[test]
-fn represented_unavailable_and_non_consumer_host_operations_are_exactly_the_px11_eight() {
+fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_boundary() {
     use std::collections::BTreeSet;
-    let datagram = [
+    let interpreter_only = [
         ken_host::HostOpV1::NetDatagramBind,
         ken_host::HostOpV1::NetDatagramSendTo,
         ken_host::HostOpV1::NetDatagramReceiveFrom,
         ken_host::HostOpV1::NetDatagramLocalAddress,
-        ken_host::HostOpV1::NetListenReusable,
-        ken_host::HostOpV1::NetStreamOptionSet,
-        ken_host::HostOpV1::NetStreamOptionGet,
         ken_host::HostOpV1::ResolveName,
     ]
     .into_iter()
@@ -6382,14 +6374,14 @@ fn represented_unavailable_and_non_consumer_host_operations_are_exactly_the_px11
         .into_iter()
         .filter(|op| op.availability() == ken_host::HostOpAvailabilityV1::RepresentedUnavailable)
         .collect::<BTreeSet<_>>();
-    assert_eq!(unavailable, datagram, "exact RepresentedUnavailable population");
+    assert_eq!(unavailable, interpreter_only, "exact RepresentedUnavailable population");
     let non_consumers = ken_host::HostOpV1::ALL
         .into_iter()
         .filter(|op| !CRANELIFT_HOST_EFFECT_CONSUMERS_V1.contains(op))
         .collect::<BTreeSet<_>>();
-    assert_eq!(non_consumers, datagram, "exact non-consumer population");
+    assert_eq!(non_consumers, interpreter_only, "exact non-consumer population");
     assert_eq!(
-        CRANELIFT_HOST_EFFECT_CONSUMERS_V1.len() + datagram.len(),
+        CRANELIFT_HOST_EFFECT_CONSUMERS_V1.len() + interpreter_only.len(),
         ken_host::HostOpV1::ALL.len(),
         "the consumer roster has no duplicate"
     );
