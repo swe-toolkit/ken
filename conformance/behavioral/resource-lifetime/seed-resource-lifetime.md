@@ -270,13 +270,17 @@ event(ResourceRelease)
 
 - promise class: durable invariant.
 - spec: `38 §1.16.2` and `71 §2.3`.
-- given: one admitted set with trace identity `s`; successful
-  `LevelTriggered` registrations for a listener with `ReadableInterest`,
-  a stream with `ReadableInterest`, a datagram with `ReadableInterest`,
-  and an Inc B child with `ChildExitedInterest`, using distinct valid
-  tags. Their distinct `ResourceTraceIdentityV1` identities are named
-  `listener`, `stream`, `datagram`, and `child`. Separately attempt
-  step-2 registration of an `FsHandle` with a fresh tag in the same set.
+- given: one live, admitted set with trace identity `s`; live, admitted
+  listener, stream, datagram, and Inc B child members, each with a valid
+  originating grant. Register them with distinct valid tags, using
+  `LevelTriggered` and respectively `ReadableInterest`, `ReadableInterest`,
+  `ReadableInterest`, and `ChildExitedInterest`. Their distinct
+  `ResourceTraceIdentityV1` identities are named `listener`, `stream`,
+  `datagram`, and `child`. Also hold a live, admitted `FsHandle` under a
+  valid originating grant; attempt its step-2 registration with a fresh
+  tag in the same set. Then deregister each of the four successful tags.
+  Finally call `ReadinessWait` on the still-live empty set with deadline
+  zero.
 - expect: each successful `ReadinessRegister`'s
   `EffectEvent.resource_bindings` is exactly:
 
@@ -287,12 +291,16 @@ SocketDatagram -> [(Target, s), (Member, datagram)]
 ChildProcess -> [(Target, s), (Member, child)]
 ```
 
-- expect: the step-2 `FsHandle` refusal is
-  `ResourceHostIO IOError.Unsupported`; its
+- expect: the live/admitted step-2 `FsHandle` registration refuses with
+  `ResourceHostIO IOError.Unsupported`; its own
   `EffectEvent.resource_bindings` is exactly `[(Target, s)]`, with no
   Member entry because step 2 did not accept that kind.
-- expect: `ReadinessDeregister` and `ReadinessWait` events carry only
+- expect: each `ReadinessDeregister` of a known successful tag returns
+  `Ok Unit`; each event's own `EffectEvent.resource_bindings` is exactly
   `[(Target, s)]`.
+- expect: after all four tags are deregistered, the empty-set wait with
+  deadline zero returns `ReadinessExpired`; its own
+  `EffectEvent.resource_bindings` is exactly `[(Target, s)]`.
 - distinction: `MemberReady` is a readiness-result constructor, not a
   `ResourceBindingRole.Member` binding.
 - gap: these cases pin the exported plan and runtime trace, not an
@@ -319,7 +327,7 @@ Ward monitor execution remains delegated.
 | PX7-T AC4: correlation-only; Temporal route unchanged | RL-F |
 | PX7-T AC5: file-only operation set and I3 closure | RL-D, RL-G |
 | PX12: four member-kind plans and Target-only set plan | RL-H |
-| PX12: successful and step-2-refused binding order | RL-I |
+| PX12: registration, refusal, deregister and wait bindings | RL-I |
 
 ## Cross-case and reachability sweep
 
@@ -331,8 +339,10 @@ Ward monitor execution remains delegated.
 - **PX12 plan coverage is non-vacuous.** RL-H places all four member kinds
   in the fixture's `Σ` and checks each plan independently. A missing plan
   cannot be hidden by another kind's registration.
-- **PX12 binding order is observable.** RL-I checks all four successful
-  registrations and a separate step-2 `FsHandle` refusal. The refusal
+- **PX12 bindings are directly reached.** RL-I checks four successful
+  registrations, the live/admitted step-2 refusal, deregistration of each
+  known tag, and a wait on the empty set. The refusal, each deregistration,
+  and the wait have separate Target-only binding expectations. The refusal
   only pins the pre-fit boundary; it is not evidence for successful Member
   binding.
 - **The runtime identity flip is isolated.** RL-C holds operations, order, and
