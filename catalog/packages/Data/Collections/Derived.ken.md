@@ -1902,6 +1902,10 @@ Thus even tied elements follow the same insertion decisions. Inserting into
 mixed comparisons and uses the tail equality when both comparisons are
 false. Sorting then uses `insert::map` at each step; its `Nil` equality
 reduces and closes with `Proved`.
+`sort::sorted_fixed` shows that sorting an already sorted list leaves it
+unchanged, without assuming totality or transitivity. The proof fixes the
+sorted tail by induction, then uses the head-order fact to show that
+insertion keeps the head in place.
 `list_sorted_head_bounded` makes the transitivity premise
 explicit when extending an adjacent order fact to a later list member.
 
@@ -2362,6 +2366,32 @@ pub proof map for sort
           (sort b le2 (map a b f t))
           (insert b le2 (f h))
           ((proof map for sort) a b f le1 le2 same_le t))
+  }
+
+pub proof sorted_fixed for sort
+      (a : Type) (le : a → a → Bool) (xs : List a)
+    : is_sorted a le xs → Equal (List a) (sort a le xs) xs =
+  match xs {
+    Nil ↦ λsorted_xs. Proved;
+    Cons h t ↦
+      λsorted_xs.
+        trans
+          (List a)
+          (sort a le (Cons a h t))
+          (insert a le h t)
+          (Cons a h t)
+          (cong
+            (List a)
+            (List a)
+            (sort a le t)
+            t
+            (insert a le h)
+            ((proof sorted_fixed for sort)
+              a
+              le
+              t
+              (derived_sort_sorted_tail a le h t sorted_xs)))
+          (derived_insert_head_ordered a le h t (derived_sort_sorted_head a le h t sorted_xs))
   }
 
 theorem derived_meet
@@ -2865,28 +2895,6 @@ theorem derived_sort_append_sorted_left
           (derived_sort_insert_append a le total transitive h (sort a le t) zs))
   }
 
-theorem derived_sort_sorted_fixed
-      (a : Type) (le : a → a → Bool) (xs : List a)
-    : is_sorted a le xs → Equal (List a) (sort a le xs) xs =
-  match xs {
-    Nil ↦ λsorted_xs. Proved;
-    Cons h t ↦
-      λsorted_xs.
-        trans
-          (List a)
-          (sort a le (Cons a h t))
-          (insert a le h t)
-          (Cons a h t)
-          (cong
-            (List a)
-            (List a)
-            (sort a le t)
-            t
-            (insert a le h)
-            (derived_sort_sorted_fixed a le t (derived_sort_sorted_tail a le h t sorted_xs)))
-          (derived_insert_head_ordered a le h t (derived_sort_sorted_head a le h t sorted_xs))
-  }
-
 theorem derived_sort_append_sort_right
       (a : Type)
       (le : a → a → Bool)
@@ -2903,7 +2911,11 @@ theorem derived_sort_append_sort_right
         (List a)
         (sort a le (sort a le ys))
         (sort a le ys)
-        (derived_sort_sorted_fixed a le (sort a le ys) ((proof sorted for sort) a le total ys));
+        ((proof sorted_fixed for sort)
+          a
+          le
+          (sort a le ys)
+          ((proof sorted for sort) a le total ys));
     Cons h t ↦
       cong
         (List a)
@@ -3067,7 +3079,7 @@ theorem derived_take_sort_cut_right
             (sort a le (take a k (sort a le ys)))
             (take a k (sort a le ys))
             (take a k)
-            (derived_sort_sorted_fixed
+            ((proof sorted_fixed for sort)
               a
               le
               (take a k (sort a le ys))
@@ -3192,7 +3204,11 @@ theorem derived_sort_append_head
             J
               (λlist _. derived_sort_head_ordered a le p list)
               p_before_zs
-              (sym (List a) (sort a le zs) zs (derived_sort_sorted_fixed a le zs sorted_zs));
+              (sym
+                (List a)
+                (sort a le zs)
+                zs
+                ((proof sorted_fixed for sort) a le zs sorted_zs));
     Cons q rest ↦
       λsorted_l.
         λsorted_zs.
@@ -3266,7 +3282,7 @@ theorem derived_sort_append_right_first
                   (sort a le (Cons a z zs))
                   (Cons a z zs)
                   (insert a le p)
-                  (derived_sort_sorted_fixed a le (Cons a z zs) sorted_z))
+                  ((proof sorted_fixed for sort) a le (Cons a z zs) sorted_z))
                 (derived_insert_cons_false a le p z zs p_after_z))
               (cong
                 (List a)
@@ -3274,7 +3290,7 @@ theorem derived_sort_append_right_first
                 (sort a le zs)
                 zs
                 (λsorted_rest. Cons a z (insert a le p sorted_rest))
-                (derived_sort_sorted_fixed
+                ((proof sorted_fixed for sort)
                   a
                   le
                   zs
@@ -3350,7 +3366,7 @@ theorem derived_take_sort_append_nil
         (sort a le l)
         l
         (take a k)
-        (derived_sort_sorted_fixed a le l sorted_l))
+        ((proof sorted_fixed for sort) a le l sorted_l))
 
 theorem derived_take_sort_cut_left_cons_case
       (a : Type)
@@ -5906,15 +5922,16 @@ reference implementation.
    `map::append`,
    `map::fusion`, `map::id`, `filter::append`, `filter::length`,
    `filter::empty_if_none`, `take::length`, `take::member`, `take::sorted`,
-   `take::filter_prefix`, `take::prefix`, `take::saturated`,
+   `take::filter_prefix`, `take::prefix`, `take::saturated`, `take::map`,
    `nth::at_or_beyond_is_none`,
    `nth::some_below_length`, `reverse::involutive`, `reverse::perm`.
    Generic sorting adds
    the operations `Perm`, `insert`, and `sort`, with attached proofs
    `insert::sorted`, `insert::count`, `insert::member`, `insert::length`,
-   `insert::stable_class`, `insert::comparator_cong`, `sort::sorted`,
-   `sort::perm`, `sort::length`, `sort::member`, `sort::stable_class`,
-   `sort::comparator_cong`, and `sort::take_append`. The public
+   `insert::stable_class`, `insert::comparator_cong`, `insert::map`,
+   `sort::sorted`, `sort::perm`, `sort::length`, `sort::member`,
+   `sort::stable_class`, `sort::comparator_cong`, `sort::take_append`,
+   `sort::map`, and `sort::sorted_fixed`. The public
    `list_sorted_head_bounded` carries its transitivity premise. All other
    definitions in this package are package-local;
    `cat_derived_pub_export.rs` is the authoritative inventory, and

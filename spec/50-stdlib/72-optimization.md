@@ -2240,3 +2240,56 @@ values compute without the laws and do not replace the open witnesses.
 
 Section 4.9 adds two public theorems (49 → 51, or 55 → 57 public
 declarations) and changes no existing operation or law type.
+
+### 4.10 Narrowing a least-cost shortlist
+
+`Algorithm.Optimization.Argmin` must export this public Transparent
+checked theorem immediately after `least_k_map` and before `argmax`:
+
+```ken
+pub theorem least_k_shortlist
+      (a : Type) (cost : a → Nat) (k : Nat) (m : Nat) (xs : List a)
+    : Equal (List a) (least_k a cost k (least_k a cost (add k m) xs)) (least_k a cost k xs)
+```
+
+Selecting the least `k` from the least `k + m` gives the same list as
+selecting the least `k` directly. There is no premise on the input or
+bounds. The equality is structural and preserves the earliest tied
+candidates, including at the shortlist and final cutoffs.
+
+`Data.Collections.Derived` must publish the attached law
+`sort::sorted_fixed` immediately after `sort::map` and before
+`derived_meet`:
+
+```ken
+pub proof sorted_fixed for sort
+      (a : Type) (le : a → a → Bool) (xs : List a)
+    : is_sorted a le xs → Equal (List a) (sort a le xs) xs
+```
+
+The attached law requires `is_sorted` but no totality or transitivity
+premise on `le`. It replaces the private `derived_sort_sorted_fixed`;
+no parallel name is retained. Its supporting helpers stay private.
+
+For the shortlist theorem, unfold the outer `least_k` to `take` after
+sorting. Apply `least_k_sorted` to the shortlist and use
+`sort::sorted_fixed` under `take` to remove the re-sort. The remaining
+`take` of the shortlist equals direct selection by symmetry of
+`least_k_prefix`. No totality or transitivity premise is required.
+The existing `sort` import provides the attached law; Argmin adds no
+import, and nothing outside Argmin and Derived becomes public.
+
+Architect AC-0 (`evt_4v7m17epkxbn6`) checked both laws in scratch on
+`944ac7e20` without adding `Axiom`. The exact `trusted_base()` identity
+sets were equal before loading Derived, after loading Derived and after
+loading Argmin. Neither `Refl` nor the prefix law alone closes the open
+shortlist claim. On `[1, 2]` with identity cost and `k = m = 1`, widening
+an already narrowed list gives `[1]`, not the direct `[1, 2]`. With
+candidates `A, B, C, D` at costs `2, 1, 2, 3`, the least three are
+`[B, A, C]`; narrowing to two gives `[B, A]`, not `[B, C]`. These are
+scratch results, not assembled AC-T, official seed execution, CI or
+landing evidence.
+
+Section 4.10 adds one public theorem (51 → 52, or 57 → 58 public
+declarations) and one public Derived attached law, and changes no
+existing operation or law type.

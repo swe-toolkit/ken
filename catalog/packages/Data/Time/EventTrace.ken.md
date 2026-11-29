@@ -5023,8 +5023,8 @@ merging, not window multiplicity.
    `trace_ordered_sort_fixed`, is now the public fixed-point law. Idempotence
    applies that fixed point to the sorted output, with Derived's sortedness
    proof for `sort` and natural-order totality on event times. Neither law
-   adds a helper or import. Derived's generic `derived_sort_sorted_fixed`
-   remains private; promoting it is a separate factoring decision.
+   adds a helper or import. Derived's generic fixed point is now the
+   public `sort::sorted_fixed`. EventTrace retains its own fixed-point proof.
    The list form `trace_merge_all_ordered_sort` inducts on the batches,
    reuses the two-trace equation and `trace_merge_all_ordered`, and replaces
    the sorted merge of the remaining batches by the sort of their

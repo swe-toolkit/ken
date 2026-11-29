@@ -263,7 +263,7 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
         let attached = format!("{subject}::{proof_name}");
         let theorem = if matches!(
             attached.as_str(),
-            "insert::sorted" | "sort::sorted" | "take::sorted"
+            "insert::sorted" | "sort::sorted" | "sort::sorted_fixed" | "take::sorted"
         ) || subject == "is_sorted"
         {
             catalog_or::rename_sorted_token(theorem, false)
@@ -316,6 +316,9 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
                 "import Data.Collections.Derived (list_append, take)\n\
                  import Core.Classes.LawfulClasses (bool_or)\n"
             }
+            "sort::sorted_fixed" => {
+                "import Data.Collections.Derived (is_sorted as catalog_is_sorted)\n"
+            }
             "insert::sorted" | "sort::sorted" | "take::sorted" => {
                 "import Data.Collections.Derived (is_sorted as catalog_is_sorted)\n\
                  import Core.Classes.LawfulClasses (bool_or)\n"
@@ -347,10 +350,9 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
 /// collection operations (including list_concat and list_all), two `nth`
 /// bound proofs, five `list_append` attached
 /// proofs, three `map` proofs, `reverse::involutive` and `reverse::perm`,
-/// three generic sort
-/// operations (`Perm`, `insert`, `sort`), their six attached sort proofs,
-/// structural `is_sorted`, public `take` and its six attached laws, the
-/// generic insert/sort laws, public `zip`, and Ω-list membership with checked
+/// three generic sort operations (`Perm`, `insert`, `sort`), the attached
+/// insert laws and nine attached sort proofs, structural `is_sorted`, public
+/// `take` and its seven attached laws, public `zip`, and Ω-list membership with checked
 /// lemmas.
 /// THE GAP: none
 /// within the loader's publication forms represented by Derived's parsed
@@ -465,6 +467,7 @@ fn derived_loader_publishes_exactly_its_authorized_export_surface() {
             "sort".to_owned(),
             "sort::perm".to_owned(),
             "sort::sorted".to_owned(),
+            "sort::sorted_fixed".to_owned(),
             "sort::length".to_owned(),
             "sort::member".to_owned(),
             "sort::stable_class".to_owned(),
