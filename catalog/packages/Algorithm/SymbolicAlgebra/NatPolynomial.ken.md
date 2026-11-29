@@ -72,7 +72,8 @@ Likewise, `substitute_coincidence` gives structurally equal results when two
 substitutions produce equal expressions at every occurring index.
 `substitute_fresh` shows that a variable absent from all replacements used
 in the expression is absent from the substituted result. `deriv_fresh`
-follows it and preserves absence under differentiation.
+follows it and preserves absence under differentiation. `normalize_fresh`
+follows and preserves absence under normalization.
 `deriv_absent_factor` pulls a left factor in which the variable does not occur
 out of a derivative, up to `poly_eq`; `deriv_const_factor` is its literal case.
 `deriv_absent_factor_right` gives the corresponding law for a right factor.
@@ -1505,6 +1506,11 @@ pub theorem deriv_fresh
             (bool_or_false_left (occurs u a) (occurs u b) absent)
             (deriv_fresh u v b (bool_or_false_right (occurs u a) (occurs u b) absent)))
   }
+
+pub theorem normalize_fresh
+      (v : Nat) (e : Expr)
+    : Equal Bool (occurs v e) False → Equal Bool (occurs v (normalize e)) False =
+  monomials_fresh v e
 
 pub theorem deriv_substitute
       (v : Nat)
@@ -3078,6 +3084,194 @@ theorem bool_or_false_right
     False ↦ λnone. none
   }
 
+theorem monomials_fresh
+      (v : Nat) (e : Expr)
+    : Equal Bool (occurs v e) False → Equal Bool (occurs v (reify (monomials e))) False =
+  match e {
+    EConst c ↦
+      match c {
+        Zero ↦ λabsent. Proved;
+        Suc k ↦ λabsent. Proved
+      };
+    EVar w ↦
+      λabsent.
+        bool_or_false_both
+          (bool_or (nat_same v w) False)
+          False
+          (bool_or_false_both (nat_same v w) False absent Proved)
+          Proved;
+    EAdd a b ↦
+      λabsent.
+        reify_append_fresh
+          v
+          (monomials a)
+          (monomials b)
+          (monomials_fresh v a (bool_or_false_left (occurs v a) (occurs v b) absent))
+          (monomials_fresh v b (bool_or_false_right (occurs v a) (occurs v b) absent));
+    EMul a b ↦
+      λabsent.
+        monomials_product_fresh
+          v
+          (monomials a)
+          (monomials b)
+          (monomials_fresh v a (bool_or_false_left (occurs v a) (occurs v b) absent))
+          (monomials_fresh v b (bool_or_false_right (occurs v a) (occurs v b) absent))
+  }
+
+theorem reify_append_fresh
+      (v : Nat) (ms : List Monomial) (ns : List Monomial)
+    : Equal Bool (occurs v (reify ms)) False
+      → Equal Bool (occurs v (reify ns)) False
+      → Equal Bool (occurs v (reify (list_append Monomial ms ns))) False =
+  match ms {
+    Nil ↦ λleft. λright. right;
+    Cons m rest ↦
+      match m {
+        Mono k vs ↦
+          λleft.
+            λright.
+              bool_or_false_both
+                (occurs v (monomial_expr k vs))
+                (occurs v (reify (list_append Monomial rest ns)))
+                (bool_or_false_left
+                  (occurs v (monomial_expr k vs))
+                  (occurs v (reify rest))
+                  left)
+                (reify_append_fresh
+                  v
+                  rest
+                  ns
+                  (bool_or_false_right
+                    (occurs v (monomial_expr k vs))
+                    (occurs v (reify rest))
+                    left)
+                  right)
+      }
+  }
+
+theorem monomials_product_fresh
+      (v : Nat) (ms : List Monomial) (ns : List Monomial)
+    : Equal Bool (occurs v (reify ms)) False
+      → Equal Bool (occurs v (reify ns)) False
+      → Equal Bool (occurs v (reify (monomials_product ms ns))) False =
+  match ms {
+    Nil ↦ λleft. λright. Proved;
+    Cons m rest ↦
+      match m {
+        Mono a vs ↦
+          λleft.
+            λright.
+              reify_append_fresh
+                v
+                (scale_monomials (Mono a vs) ns)
+                (monomials_product rest ns)
+                (scale_monomials_fresh
+                  v
+                  a
+                  vs
+                  ns
+                  (bool_or_false_left
+                    (occurs v (monomial_expr a vs))
+                    (occurs v (reify rest))
+                    left)
+                  right)
+                (monomials_product_fresh
+                  v
+                  rest
+                  ns
+                  (bool_or_false_right
+                    (occurs v (monomial_expr a vs))
+                    (occurs v (reify rest))
+                    left)
+                  right)
+      }
+  }
+
+theorem scale_monomials_fresh
+      (v : Nat) (a : Nat) (vs : List Nat) (ns : List Monomial)
+    : Equal Bool (occurs v (monomial_expr a vs)) False
+      → Equal Bool (occurs v (reify ns)) False
+      → Equal Bool (occurs v (reify (scale_monomials (Mono a vs) ns))) False =
+  match ns {
+    Nil ↦ λhead. λtail. Proved;
+    Cons n rest ↦
+      match n {
+        Mono b ws ↦
+          λhead.
+            λtail.
+              bool_or_false_both
+                (occurs v (monomial_expr (coefficient_product a b) (list_append Nat vs ws)))
+                (occurs v (reify (scale_monomials (Mono a vs) rest)))
+                (monomial_expr_append_fresh
+                  v
+                  a
+                  b
+                  (coefficient_product a b)
+                  vs
+                  ws
+                  head
+                  (bool_or_false_left
+                    (occurs v (monomial_expr b ws))
+                    (occurs v (reify rest))
+                    tail))
+                (scale_monomials_fresh
+                  v
+                  a
+                  vs
+                  rest
+                  head
+                  (bool_or_false_right
+                    (occurs v (monomial_expr b ws))
+                    (occurs v (reify rest))
+                    tail))
+      }
+  }
+
+theorem monomial_expr_append_fresh
+      (v : Nat) (k : Nat) (j : Nat) (c : Nat) (vs : List Nat) (ws : List Nat)
+    : Equal Bool (occurs v (monomial_expr k vs)) False
+      → Equal Bool (occurs v (monomial_expr j ws)) False
+      → Equal Bool (occurs v (monomial_expr c (list_append Nat vs ws))) False =
+  match vs {
+    Nil ↦ λleft. λright. monomial_expr_coefficient_fresh v j c ws right;
+    Cons w rest ↦
+      λleft.
+        λright.
+          bool_or_false_both
+            (nat_same v w)
+            (occurs v (monomial_expr c (list_append Nat rest ws)))
+            (bool_or_false_left (nat_same v w) (occurs v (monomial_expr k rest)) left)
+            (monomial_expr_append_fresh
+              v
+              k
+              j
+              c
+              rest
+              ws
+              (bool_or_false_right (nat_same v w) (occurs v (monomial_expr k rest)) left)
+              right)
+  }
+
+theorem monomial_expr_coefficient_fresh
+      (v : Nat) (k : Nat) (j : Nat) (ws : List Nat)
+    : Equal Bool (occurs v (monomial_expr k ws)) False
+      → Equal Bool (occurs v (monomial_expr j ws)) False =
+  match ws {
+    Nil ↦ λabsent. Proved;
+    Cons w rest ↦
+      λabsent.
+        bool_or_false_both
+          (nat_same v w)
+          (occurs v (monomial_expr j rest))
+          (bool_or_false_left (nat_same v w) (occurs v (monomial_expr k rest)) absent)
+          (monomial_expr_coefficient_fresh
+            v
+            k
+            j
+            rest
+            (bool_or_false_right (nat_same v w) (occurs v (monomial_expr k rest)) absent))
+  }
+
 fn bump_at (b : Bool) (x : Nat) (t : Nat) : Nat =
   match b {
     True ↦ add x t;
@@ -3631,6 +3825,18 @@ A client can pass the result to `deriv_absent` to show that a second
 derivative in the absent variable evaluates to zero. The converse need
 not hold: differentiating a lone variable produces a constant.
 
+`normalize_fresh` applies the private `monomials_fresh` induction: if `v`
+is absent from the source, it is absent from the expression rebuilt by
+`reify (monomials e)`. Constants contribute no indices, and a variable
+contributes only its own. For sums, `reify_append_fresh` carries absence
+through list append. For products, `monomials_product_fresh` uses the same
+append step to join lists made by `scale_monomials_fresh`.
+`monomial_expr_append_fresh` combines the factors' index lists, and
+`monomial_expr_coefficient_fresh` accounts for the change of coefficient:
+`occurs` does not read it. All six helpers are private. The converse fails:
+`EMul (EConst Zero) (EVar Zero)` contains variable `Zero`, but the zero
+factor leaves no monomials, so normalization gives `EConst Zero`.
+
 For derivative after substitution, induction on the expression uses the two
 pointwise derivative premises on a variable. The product case reuses
 `eval_substitute` for its underived factors, then lifts the induction
@@ -3725,7 +3931,7 @@ for coefficient equality, not a new trusted equality primitive.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–26 and
+The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–27 and
 its [distributed seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial.md),
 [canonical-equality seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-canonical-equality.md),
 [substitution seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-substitution.md),
@@ -3754,8 +3960,8 @@ specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
 `Expr`, `Monomial`, `Poly`, their exported constructors, fifteen operations,
-and forty-five checked theorems; Horner, substitution and differentiation
-expose no additional helper beyond those named operations and laws. Definition
+and forty-six checked theorems; Horner, substitution, differentiation and
+normalization expose no additional helper beyond those operations and laws. Definition
 locates the implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
 representations and limits.
@@ -3782,8 +3988,13 @@ actual absent-factor seed before its isolated refusal. The §26 package test
 checks the right-factor law's selective import, owned Transparent body and
 unchanged trusted identities, then checks the [right-factor seed][right-factor-seed]
 and confirms that neither `Proved` nor the left-factor law closes its open row.
+The §27 package test checks the [normalization-freshness seed], including the
+open law application, the zero-factor controls and checked refutation, and
+the refusal of the converse, without adding any trusted identities.
 
 [right-factor-seed]: ../../../../conformance/stdlib/symbolic-algebra/seed-derivative-absent-factor-right.md
+[normalization-freshness seed]:
+ ../../../../conformance/stdlib/symbolic-algebra/seed-normalize-fresh.md
 
 The §13 package test applies the pointwise law under a selective import at
 arbitrary substitutions and expression, checks its owner and unchanged
