@@ -258,11 +258,9 @@ impl ResourceTableV1 {
         let (owner, identity, _) = self
             .typed_owner(member, kind)
             .map_err(SemanticErrorV1::Resource)?;
-        bindings.extend([
-            (ResourceBindingRole::Target, set_identity),
-            (ResourceBindingRole::Member, identity),
-        ]);
+        bindings.push((ResourceBindingRole::Target, set_identity));
         interest.check_fit(kind)?;
+        bindings.push((ResourceBindingRole::Member, identity));
         if registrations.contains_key(&tag) || registrations.values().any(|r| r.member == member) {
             return Err(SemanticErrorV1::Io(IoErrorIdentityV1::AlreadyExists));
         }

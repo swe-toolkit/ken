@@ -1,0 +1,154 @@
+//! The checked target exports the member's own lifetime, not the set's.
+
+use ken_elaborator::compiler_driver::{compile_checked_target_denotation, CompilerSource};
+use ken_elaborator::export::{emit_checked_target_export, ResourceLifetimeBindingPoint};
+use ken_host::{HostOpV1, ResourceBindingRole, ResourceKindV1};
+
+const SOURCE: &str = r#"
+program capabilities FS AFull, Net Unix, Process, RootExecution Allow
+
+import Capability.Net.Stream (SocketAddress, socket_unix_path, with_socket_listener, with_socket_connection)
+import Capability.Net.Datagram (with_datagram_socket)
+import Capability.Process.Child (spawn_plan, withChild)
+import Capability.Process.Exit (host_bind, host_pure)
+import Capability.System.Readiness (with_readiness_set, readiness_register, ReadableInterest, ChildExitedInterest, LevelTriggered)
+import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk)
+
+proc after_register
+      (action : HostIO AFull (Result ResourceError Unit))
+      (next : HostIO AFull (ResourceBodyResult Unit Unit))
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  host_bind AFull (Result ResourceError Unit) (ResourceBodyResult Unit Unit) action
+    (λobserved. match observed {
+      Ok _ ↦ next;
+      Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+    })
+
+proc as_body (action : HostIO AFull (Result ResourceError (ResourceBracketResult Unit Unit)))
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) (ResourceBodyResult Unit Unit) action
+    (λobserved. match observed {
+      Ok (ResourceBracketOk _) ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+      Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit);
+      Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+    })
+
+proc all_members (cap : Cap AFull) (stream_address : SocketAddress) (datagram_address : SocketAddress)
+      (set : Resource ResourceKind.ReadinessSet)
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  as_body (with_socket_listener AFull Unit Unit cap stream_address
+    (λlistener. after_register
+      (readiness_register AFull set ResourceKind.SocketListener listener ReadableInterest LevelTriggered (1 : UInt16))
+      (as_body (with_socket_connection AFull Unit Unit cap stream_address
+        (λstream. after_register
+          (readiness_register AFull set ResourceKind.SocketStream stream ReadableInterest LevelTriggered (2 : UInt16))
+          (as_body (with_datagram_socket AFull Unit Unit cap datagram_address
+            (λdatagram. after_register
+              (readiness_register AFull set ResourceKind.SocketDatagram datagram ReadableInterest LevelTriggered (3 : UInt16))
+              (as_body (withChild AFull Unit Unit cap
+                (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "true") (Nil Bytes)))
+                (λchild. after_register
+                  (readiness_register AFull set ResourceKind.ChildProcess child ChildExitedInterest LevelTriggered (4 : UInt16))
+                  (host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))))))))))))
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Net, Process] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦ match socket_unix_path (bytes_encode "./stream.sock") {
+      Ok stream_address ↦ match socket_unix_path (bytes_encode "./datagram.sock") {
+        Ok datagram_address ↦ host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+          (with_readiness_set AFull Unit Unit (all_members cap stream_address datagram_address))
+          (λoutcome. match outcome {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+          });
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (73 : UInt8))
+      };
+      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (74 : UInt8))
+    }
+  }
+"#;
+
+/// Durable invariant. MEASURED: the checked export has the member-use site
+/// just before settlement in each relevant plan, not in the set's plan.
+/// CLAIMED: a registration correlates to the lifetime of its member. GAP:
+/// the export is a static template; the host tests pin the emitted bindings.
+#[test]
+fn exported_lifetime_plans_bind_each_registrable_member_kind() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+    // This exact export completed on a stated 8 MiB worker. Provision that
+    // completing bound (not a measured peak) plus 8 MiB of local headroom.
+    let obligation = std::thread::Builder::new()
+        .name("px12-readiness-member-export".into())
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || {
+            let target = compile_checked_target_denotation(
+                "px12_readiness_member_export",
+                CompilerSource::new("src/main.ken", SOURCE).with_roots(vec![root]),
+                "main",
+            )
+            .expect("alias-free checked readiness denotation");
+            emit_checked_target_export(&target, &[], &Default::default(), vec![], vec![])
+                .expect("checked readiness export")
+                .resource_lifetime_obligation
+                .expect("readiness resource-lifetime obligation")
+        })
+        .expect("stated readiness export stack")
+        .join()
+        .expect("readiness export completes");
+    let plans = obligation.plans;
+    let kinds = [
+        ResourceKindV1::SocketListener,
+        ResourceKindV1::SocketStream,
+        ResourceKindV1::SocketDatagram,
+        ResourceKindV1::ChildProcess,
+    ];
+    for kind in kinds {
+        assert!(
+            plans.iter().any(|p| p.resource_kind == kind),
+            "missing {kind:?} lifetime plan"
+        );
+    }
+    let set = plans
+        .iter()
+        .find(|p| p.resource_kind == ResourceKindV1::ReadinessSet)
+        .expect("readiness set lifetime plan");
+    let expected = [
+        ResourceLifetimeBindingPoint {
+            operation: HostOpV1::ReadinessRegister,
+            role: ResourceBindingRole::Member,
+        },
+        ResourceLifetimeBindingPoint {
+            operation: HostOpV1::ResourceRelease,
+            role: ResourceBindingRole::Target,
+        },
+    ];
+    let mut violations = Vec::new();
+    for p in plans.iter().filter(|p| kinds.contains(&p.resource_kind)) {
+        if !p.require_same_at.ends_with(&expected) {
+            violations.push(format!(
+                "{:?}: missing final Member then release sites",
+                p.resource_kind
+            ));
+        }
+    }
+    if set
+        .require_same_at
+        .iter()
+        .any(|site| site.role == ResourceBindingRole::Member)
+    {
+        violations.push("ReadinessSet must have no Member site".into());
+    }
+    let member_count = plans
+        .iter()
+        .flat_map(|p| &p.require_same_at)
+        .filter(|site| site.role == ResourceBindingRole::Member)
+        .count();
+    if member_count == 0 {
+        violations.push("Member-site count must be at least 1, got 0".into());
+    }
+    assert!(
+        violations.is_empty(),
+        "member lifetime-plan assertions: {violations:?}"
+    );
+}

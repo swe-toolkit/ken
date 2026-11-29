@@ -2488,6 +2488,13 @@ Registration checks and acts in this order:
    or a child whose exit is already recorded, is registered without
    `EPOLL_CTL_ADD` and is reported by the wait sweep.
 
+**Bindings.** The event's `resource_bindings` starts with `(Target, set)`
+once the set is admitted. `(Member, member)` is appended only after step 2
+accepts the member's kind and interest. A step-2 refusal therefore carries
+`[(Target, set)]`, and a step-3 or step-4 outcome, refusal or success,
+carries `[(Target, set), (Member, member)]` in that order. Deregistration
+and wait carry `[(Target, set)]`.
+
 Deregistration admits only the set, not the member, so it can remove a
 member whose originating grant is revoked. An unknown or retired tag
 returns `ResourceHostIO IOError.NotFound`. For a registered tag, perform
