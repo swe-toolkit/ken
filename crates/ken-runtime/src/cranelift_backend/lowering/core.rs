@@ -23,7 +23,7 @@ pub(in crate::cranelift_backend) use super::*;
 // `compile_expr_into_module` still touches the static directly to reset it,
 // and the `core/tests` glob chain still reaches the accessor by bare name,
 // matching the `boundary`/`source` imports' own re-export shape).
-use super::joins::{join_once_suffix, joined_value_continues};
+use super::joins::joined_value_continues;
 use crate::cranelift_backend::surface::LoweringCause;
 #[cfg(test)]
 use super::calls::{recursive_position_unit_calls, RECURSIVE_POSITION_UNIT_CALLS};
@@ -4404,7 +4404,7 @@ impl<'a> Lowering<'a> {
                         )
                         .map(ProducerTrampolineStep::ordinary);
                 }
-                let (arm_suffix, after_join) = join_once_suffix(eliminators);
+                let (arm_suffix, after_join) = self.join_once_suffix(eliminators);
                 let join_plan = self.branch_join_plan_token(static_origin, after_join.is_some())?;
                 let then_block = builder.create_block();
                 let else_block = builder.create_block();
@@ -5068,7 +5068,7 @@ impl<'a> Lowering<'a> {
                     ));
                 };
                 let remaining = &eliminators[1..];
-                let (arm_suffix, after_join) = join_once_suffix(remaining);
+                let (arm_suffix, after_join) = self.join_once_suffix(remaining);
                 let join_plan =
                     self.consumed_composed_join_plan_token(frame.static_origin, arm_suffix)?;
                 let ok_block = builder.create_block();
@@ -5161,7 +5161,7 @@ impl<'a> Lowering<'a> {
                     }
                     .map(ProducerTrampolineStep::ordinary);
                 }
-                let (arm_suffix, after_join) = join_once_suffix(remaining);
+                let (arm_suffix, after_join) = self.join_once_suffix(remaining);
                 let join_plan =
                     self.consumed_composed_join_plan_token(frame.static_origin, arm_suffix)?;
                 let true_block = builder.create_block();
@@ -7276,7 +7276,7 @@ impl<'a> Lowering<'a> {
                     );
                 }
                 // Use local value lanes when the suffix follows the join.
-                let (arm_suffix, after_join) = join_once_suffix(eliminators);
+                let (arm_suffix, after_join) = self.join_once_suffix(eliminators);
                 let join_plan =
                     self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
                 let true_block = builder.create_block();
@@ -7333,7 +7333,7 @@ impl<'a> Lowering<'a> {
                 err_constructor,
                 ok_constructor,
             } => {
-                let (arm_suffix, after_join) = join_once_suffix(eliminators);
+                let (arm_suffix, after_join) = self.join_once_suffix(eliminators);
                 let join_plan =
                     self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
                 let ok_block = builder.create_block();
@@ -8692,7 +8692,7 @@ impl<'a> Lowering<'a> {
         remaining: &[EliminatorFrame<'_>],
         join_plan: &JoinPlanToken,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        if let (_, Some(after_join)) = join_once_suffix(remaining) {
+        if let (_, Some(after_join)) = self.join_once_suffix(remaining) {
             return self.lower_bounded_nat_selection_then_continue(
                 builder,
                 nat,

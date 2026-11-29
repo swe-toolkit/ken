@@ -521,7 +521,7 @@ impl<'a> Lowering<'a> {
             env: &[LoweringEnvironmentBinding],
         composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
-            let (arm_suffix, after_join) = join_once_suffix(composed_suffix.unwrap_or(&[]));
+            let (arm_suffix, after_join) = self.join_once_suffix(composed_suffix.unwrap_or(&[]));
             // Only a continuing suffix takes the extra frame; an empty or
             // non-ordinary suffix lowers in this frame, as before.
             if let Some(after_join) = after_join {
@@ -1523,7 +1523,7 @@ impl<'a> Lowering<'a> {
         let (mode, after_join) = match mode {
             OptionSelectionMode::OrdinaryJoin => (mode, None),
             OptionSelectionMode::ComposedContinuation { eliminators } => {
-                let (arm_suffix, after_join) = join_once_suffix(eliminators);
+                let (arm_suffix, after_join) = self.join_once_suffix(eliminators);
                 (OptionSelectionMode::ComposedContinuation { eliminators: arm_suffix }, after_join)
             }
         };
@@ -1773,7 +1773,7 @@ impl<'a> Lowering<'a> {
             join_plan: &JoinPlanToken,
             composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
-            let (arm_suffix, after_join) = join_once_suffix(composed_suffix.unwrap_or(&[]));
+            let (arm_suffix, after_join) = self.join_once_suffix(composed_suffix.unwrap_or(&[]));
             if let Some(after_join) = after_join {
                 return self.lower_bounded_nat_match_with_plan_then_continue(
                     builder, nat, structural, cases, _default, static_origin, env, after_join,
@@ -1892,7 +1892,7 @@ impl<'a> Lowering<'a> {
             };
             let (arm_suffix, after_join, join_plan) = match continuation {
                 DynamicConstructorContinuation::Producer { eliminators, .. } => {
-                    let (arm_suffix, after_join) = join_once_suffix(eliminators);
+                    let (arm_suffix, after_join) = self.join_once_suffix(eliminators);
                     let join_plan = self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
                     (arm_suffix, after_join, join_plan)
                 }
@@ -2435,17 +2435,34 @@ impl<'a> Lowering<'a> {
     }
 }
 
-/// Splits the suffix a runtime branch's arms would otherwise each lower.
-/// After an ordinary eliminator the arms lower to the branch's own join and
-/// the suffix is lowered once from the joined value, so which arm ran does
-/// not name the code after it. Other heads keep the per-arm form: their
-/// continuation is specialized per producer alternative.
-pub(super) fn join_once_suffix<'s, 'f>(
-    suffix: &'s [EliminatorFrame<'f>],
-) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
-    match suffix.first() {
-        Some(EliminatorFrame::Ordinary(_)) => (&[], Some(suffix)),
-        _ => (suffix, None),
+impl<'a> Lowering<'a> {
+    /// Splits the suffix a runtime branch's arms would otherwise each lower.
+    /// After an ordinary eliminator the arms lower to the branch's own join and
+    /// the suffix is lowered once from the joined value, so which arm ran does
+    /// not name the code after it. Other heads keep the per-arm form: their
+    /// continuation is specialized per producer alternative. So does an
+    /// ordinary head over the ExitCode family: an ExitCode join carries only
+    /// the process exit status, which does not record the constructor
+    /// (`Success` and `Failure 0` are both status 0), so that head needs its
+    /// constructor in each arm.
+    pub(super) fn join_once_suffix<'s, 'f>(
+        &self,
+        suffix: &'s [EliminatorFrame<'f>],
+    ) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
+        match suffix.first() {
+            Some(EliminatorFrame::Ordinary(frame)) if !self.scrutinizes_exit_code(frame.cases) => {
+                (&[], Some(suffix))
+            }
+            _ => (suffix, None),
+        }
+    }
+
+    fn scrutinizes_exit_code(&self, cases: &[crate::RuntimeMatchCase]) -> bool {
+        let symbols = &self.process_symbols;
+        !cases.is_empty()
+            && cases.iter().all(|case| {
+                case.constructor == symbols.exit_success || case.constructor == symbols.exit_failure
+            })
     }
 }
 
