@@ -497,7 +497,7 @@ fn lower_emitted_member_call(
         }
         let mut child_path = path.to_vec();
         child_path.extend([11, index as u64]);
-        args.push(lower_body_term_with_plans(
+        let argument = lower_body_term_with_plans(
             argument,
             declarations,
             semantic,
@@ -508,7 +508,11 @@ fn lower_emitted_member_call(
             &child_path,
             native_plans,
             parent_oriented_frame,
-        )?);
+        )?;
+        refuse_performing_argument(
+            root, &argument, &child_path, native_plans.performed_members.as_ref(),
+        )?;
+        args.push(argument);
     }
     Ok(Some(RuntimeExpr::Call {
         callee: Box::new(RuntimeExpr::DeclarationRef {
@@ -670,6 +674,105 @@ fn is_performed_call_scrutinee(expression: &RuntimeExpr, performing: &BTreeSet<S
         | RuntimeExpr::Effect { .. }
         | RuntimeExpr::Trap(_) => false,
     }
+}
+
+/// Whether evaluating `expression` runs a host effect before any closure is
+/// invoked: an `Effect`, a call of a performing member's emission, or a host
+/// computational-IH invocation. A closure body runs only when it is invoked,
+/// so it is not visited; a lexical closure's captures are. Keep the match
+/// exhaustive so a new RuntimeExpr form must be classified here.
+fn runtime_expression_performs(expression: &RuntimeExpr, performing: &BTreeSet<String>) -> bool {
+    fn any(items: &[RuntimeExpr], performing: &BTreeSet<String>) -> bool {
+        items
+            .iter()
+            .any(|item| runtime_expression_performs(item, performing))
+    }
+    match expression {
+        RuntimeExpr::Effect { .. } => true,
+        RuntimeExpr::CheckedComputationalIHInvocation { kind, body, .. } => {
+            !matches!(
+                kind,
+                ken_runtime::CheckedComputationalIHInvocationKind::OrdinaryApplication
+            ) || runtime_expression_performs(body, performing)
+        }
+        RuntimeExpr::Call { callee, args } => {
+            matches!(
+                callee.as_ref(),
+                RuntimeExpr::DeclarationRef { symbol } if performing.contains(symbol)
+            ) || runtime_expression_performs(callee, performing)
+                || any(args, performing)
+        }
+        RuntimeExpr::CheckedBracketFinalizer { body, .. }
+        | RuntimeExpr::CheckedJoinSite { body, .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
+        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
+            runtime_expression_performs(body, performing)
+        }
+        RuntimeExpr::Let { value, body } => {
+            runtime_expression_performs(value, performing)
+                || runtime_expression_performs(body, performing)
+        }
+        RuntimeExpr::If { scrutinee, then_expr, else_expr } => {
+            runtime_expression_performs(scrutinee, performing)
+                || runtime_expression_performs(then_expr, performing)
+                || runtime_expression_performs(else_expr, performing)
+        }
+        RuntimeExpr::Match { scrutinee, cases, .. } => {
+            runtime_expression_performs(scrutinee, performing)
+                || cases.iter().any(|case| runtime_expression_performs(&case.body, performing))
+        }
+        RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
+            runtime_expression_performs(scrutinee, performing)
+                || cases.iter().any(|case| runtime_expression_performs(&case.body, performing))
+        }
+        RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
+            any(args, performing)
+        }
+        RuntimeExpr::Record { fields } => fields
+            .iter()
+            .any(|(_, value)| runtime_expression_performs(value, performing)),
+        RuntimeExpr::Project { record, .. } => runtime_expression_performs(record, performing),
+        RuntimeExpr::LexicalClosure { captures, .. } => any(captures, performing),
+        RuntimeExpr::Closure { .. }
+        | RuntimeExpr::Value(_)
+        | RuntimeExpr::Var(_)
+        | RuntimeExpr::DeclarationRef { .. }
+        | RuntimeExpr::ImportedDeclarationRef { .. }
+        | RuntimeExpr::Trap(_) => false,
+    }
+}
+
+/// A HostIO computation in an argument position would run when the call is
+/// made, but the interpreter runs it only where the callee uses it: never,
+/// once, or many times. Refuse an argument whose evaluation performs. The
+/// classification trial has no performing authority and is not checked; the
+/// lowering that follows it always is.
+fn refuse_performing_argument(
+    root: &StableSymbol,
+    argument: &RuntimeExpr,
+    path: &[u64],
+    authority: Option<&PerformedMemberAuthority>,
+) -> Result<(), ErasureError> {
+    let Some(authority) = authority else {
+        return Ok(());
+    };
+    let performing = authority
+        .members
+        .iter()
+        .map(ToString::to_string)
+        .collect::<BTreeSet<_>>();
+    if runtime_expression_performs(argument, &performing) {
+        return Err(expression_lowering_error(
+            root,
+            "host_computation_argument",
+            format!(
+                "the call argument at checked path {path:?} performs a HostIO computation \
+                 when the call is made; native code cannot defer it to where the callee uses it"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// A performed call left in a computational-match scrutinee indicates that
@@ -947,6 +1050,7 @@ fn collect_runtime_declaration_refs(expr: &RuntimeExpr, output: &mut BTreeSet<St
 /// as the entrypoint plan.  No source spelling is accepted at this boundary.
 #[derive(Clone, Debug)]
 pub(crate) struct CheckedHostSpineV1 {
+    pub host_io: StableSymbol,
     pub ret: StableSymbol,
     pub vis: StableSymbol,
     pub in_l: StableSymbol,
@@ -4011,6 +4115,47 @@ fn lower_unreachable(owner: &StableSymbol) -> RuntimeExpr {
     })
 }
 
+/// A non-performing member's HostIO result is a tree, not the payload
+/// expected by the answer route. Value-returning members keep their call.
+fn refuse_unperformed_host_answer(
+    root: &StableSymbol,
+    callee: &StableSymbol,
+    arity: usize,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    spine: &CheckedHostSpineV1,
+    authority: Option<&PerformedMemberAuthority>,
+) -> Result<(), ErasureError> {
+    let Some(authority) = authority else {
+        return Ok(());
+    };
+    if authority.members.contains(callee) {
+        return Ok(());
+    }
+    let Some(declaration) = declarations.get(callee) else {
+        return Ok(());
+    };
+    let type_error =
+        |reason: String| expression_lowering_error(root, "host_answer_member_type", reason);
+    let head = match checked_core::checked_pi_codomain(&declaration.checked_type, arity)
+        .map_err(type_error)?
+    {
+        Some(answer) => checked_core::checked_type_head_symbol(&answer).map_err(type_error)?,
+        None => None,
+    };
+    if head.as_ref() == Some(&spine.host_io) {
+        return Err(expression_lowering_error(
+            root,
+            "host_answer_member_not_performed",
+            format!(
+                "{callee} answers a HostIO computation, but its native emission is not \
+                 direct-style; it returns the computation as data, which this call would \
+                 read as its answer"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 fn lower_checked_host_computation(
     term: &CheckedCoreBodyTerm,
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
@@ -4068,11 +4213,12 @@ fn lower_checked_host_computation(
                     "checked computational IH has no runtime binder",
                 )
             })?;
+        let authority = plans.performed_members.clone();
         let mut args = Vec::with_capacity(arguments.len());
         for (argument_index, argument) in arguments.into_iter().enumerate() {
             let mut argument_path = path.to_vec();
             argument_path.extend([3, argument_index as u64]);
-            args.push(lower_checked_host_value(
+            let argument = lower_checked_host_value(
                 argument,
                 declarations,
                 semantic,
@@ -4084,7 +4230,9 @@ fn lower_checked_host_computation(
                 &argument_path,
                 Some(&mut *plans),
                 parent_oriented_frame,
-            )?);
+            )?;
+            refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+            args.push(argument);
         }
         let callee = RuntimeExpr::Var(u32::try_from(runtime_index).map_err(|_| {
             expression_lowering_error(
@@ -4377,6 +4525,7 @@ fn lower_checked_host_computation(
                 && !stack.contains(symbol)
                 && !admitted_recursive_member(semantic, symbol)
             {
+                let authority = native_plans.as_deref().and_then(|plans| plans.performed_members.clone());
                 let mut values = Vec::new();
                 for (argument_index, (argument, erased)) in
                     arguments.iter().zip(&erased_parameters).enumerate()
@@ -4393,7 +4542,7 @@ fn lower_checked_host_computation(
                     }
                     let mut argument_path = path.to_vec();
                     argument_path.extend([4, argument_index as u64]);
-                    values.push(lower_checked_host_value(
+                    let argument = lower_checked_host_value(
                         argument,
                         declarations,
                         semantic,
@@ -4405,7 +4554,9 @@ fn lower_checked_host_computation(
                         &argument_path,
                         native_plans.as_deref_mut(),
                         parent_oriented_frame,
-                    )?);
+                    )?;
+                    refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                    values.push(argument);
                 }
                 let mut inner_remap = branch_remap.cloned().unwrap_or_default();
                 for erased in &erased_parameters {
@@ -4454,6 +4605,14 @@ fn lower_checked_host_computation(
                     plans,
                     parent_oriented_frame,
                 )? {
+                    refuse_unperformed_host_answer(
+                        root,
+                        symbol,
+                        arguments.len(),
+                        declarations,
+                        spine,
+                        plans.performed_members.as_ref(),
+                    )?;
                     return Ok(call);
                 }
             }
@@ -4789,12 +4948,13 @@ fn lower_checked_host_computation(
             })
             .transpose()?;
         let callee = lower_recursive_declaration_call(view, declarations, root)?;
+        let authority = native_plans.as_deref().and_then(|plans| plans.performed_members.clone());
         let args = recursive_runtime_arguments(view, arguments, declarations, root)?
             .into_iter()
             .map(|(argument_index, argument)| {
                 let mut argument_path = path.to_vec();
                 argument_path.extend([5, argument_index as u64]);
-                lower_checked_host_value(
+                let argument = lower_checked_host_value(
                     argument,
                     declarations,
                     semantic,
@@ -4806,9 +4966,11 @@ fn lower_checked_host_computation(
                     &argument_path,
                     native_plans.as_deref_mut(),
                     parent_oriented_frame,
-                )
+                )?;
+                refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                Ok(argument)
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, ErasureError>>()?;
         let call = RuntimeExpr::Call {
             callee: Box::new(callee),
             args,
@@ -9618,6 +9780,7 @@ mod px7l_tests {
         let in_r = StableSymbol::constructor(&coproduct, "InR");
         let read = StableSymbol::constructor(&fs_family, "ReadFile");
         CheckedHostSpineV1 {
+            host_io: family("HostIO"),
             ret: StableSymbol::constructor(&family("ITree"), "Ret"),
             vis: StableSymbol::constructor(&family("ITree"), "Vis"),
             in_l,
@@ -10042,6 +10205,7 @@ mod d1b_role_b_decoder_alignment {
     #[test]
     fn every_role_decodes_into_the_field_it_was_encoded_from() {
         let spine = CheckedHostSpineV1 {
+            host_io: sentinel("host_io"),
             ret: sentinel("ret"),
             vis: sentinel("vis"),
             in_l: sentinel("in_l"),
