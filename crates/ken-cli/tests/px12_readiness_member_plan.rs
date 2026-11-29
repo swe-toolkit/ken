@@ -76,11 +76,12 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull Exit
 #[test]
 fn exported_lifetime_plans_bind_each_registrable_member_kind() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
-    // This exact export completed on a stated 8 MiB worker. Provision that
-    // completing bound (not a measured peak) plus 8 MiB of local headroom.
+    // Stack watermarking on x86_64 Linux (test profile) measured a peak of
+    // 1,876,992 bytes (1.790 MiB) from the worker stack top through elaboration
+    // and export. Provision 4 MiB: 2,317,312 bytes (2.210 MiB) of headroom.
     let obligation = std::thread::Builder::new()
         .name("px12-readiness-member-export".into())
-        .stack_size(16 * 1024 * 1024)
+        .stack_size(4 * 1024 * 1024)
         .spawn(move || {
             let target = compile_checked_target_denotation(
                 "px12_readiness_member_export",
