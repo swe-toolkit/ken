@@ -1,7 +1,7 @@
 ---
 id: SPEC-GRAPHS-UNION-EDGELESS-UNIT
 title: "Spec 62 proves that a union with an included graph adds no reachability (§19, graph_union_reachable_absorb) and states that the edgeless graph is the bottom of the inclusion order (§23), but no law says that a union with the edgeless graph on the right has the other operand's reachability: bool_or (edge q g s t) False does not reduce for an open edge, so a client removing a right edgeless operand must rebuild the inclusion itself. Rule from a checked D0 at zero trust that graph_union q g (graph_edgeless q) has the reachability of g, state that the left orientation holds by conversion, and give a seed whose accepted row is open"
-status: active
+status: merged
 owner: spec
 size: S
 tier: T1
