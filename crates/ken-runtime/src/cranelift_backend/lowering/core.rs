@@ -3825,6 +3825,20 @@ impl<'a> Lowering<'a> {
         }))
     }
 
+    #[inline(never)]
+    fn finish_planned_join_step<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        merge: cranelift_codegen::ir::Block,
+        join_plan: &JoinPlanToken,
+        merge_kind: Option<ScalarMergeKind>,
+        join: &'static str,
+        after_join: Option<&[EliminatorFrame<'b>]>,
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, join)?;
+        Ok(self.continue_joined_step(joined, after_join))
+    }
+
     fn continue_joined_step<'b>(
         &mut self,
         joined: LoweringOperand,
@@ -4423,10 +4437,9 @@ impl<'a> Lowering<'a> {
                         LoweringOperand::Specialized(Lowered::Trap(trap)),
                     ));
                 };
-                let joined = self.finish_planned_join(
-                    builder, merge, &join_plan, merge_kind, "ComputationalMatch",
-                )?;
-                Ok(self.continue_joined_step(joined, after_join))
+                self.finish_planned_join_step(
+                    builder, merge, &join_plan, merge_kind, "ComputationalMatch", after_join,
+                )
             }
             _ => {
                 // Everything this producer dispatcher does not special-case is
@@ -5088,10 +5101,9 @@ impl<'a> Lowering<'a> {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone())),
                     ));
                 };
-                let joined = self.finish_planned_join(
-                    builder, merge, &join_plan, merge_kind, "ComputationalMatch",
-                )?;
-                return Ok(self.continue_joined_step(joined, after_join));
+                return self.finish_planned_join_step(
+                    builder, merge, &join_plan, merge_kind, "ComputationalMatch", after_join,
+                );
             }
             MatchScrutinee::Bool { value, known } => {
                 let EliminatorFrame::Ordinary(frame) = eliminator else {
@@ -5176,10 +5188,9 @@ impl<'a> Lowering<'a> {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone())),
                     ));
                 };
-                let joined = self.finish_planned_join(
-                    builder, merge, &join_plan, merge_kind, "ComputationalMatch",
-                )?;
-                return Ok(self.continue_joined_step(joined, after_join));
+                return self.finish_planned_join_step(
+                    builder, merge, &join_plan, merge_kind, "ComputationalMatch", after_join,
+                );
             }
             MatchScrutinee::DynamicConstructor(dynamic) => {
                 let EliminatorFrame::Ordinary(frame) = eliminator else {
@@ -7299,10 +7310,9 @@ impl<'a> Lowering<'a> {
                         producer_default.clone(),
                     )));
                 };
-                let joined = self.finish_planned_join(
-                    builder, merge, &join_plan, merge_kind, "ComputationalMatch",
-                )?;
-                return self.continue_joined_operand(builder, joined, after_join);
+                return self.finish_planned_join_then(
+                    builder, merge, &join_plan, merge_kind, "ComputationalMatch", after_join,
+                );
             }
             MatchScrutinee::HostResult {
                 success,
@@ -7370,10 +7380,9 @@ impl<'a> Lowering<'a> {
                         producer_default.clone(),
                     )));
                 };
-                let joined = self.finish_planned_join(
-                    builder, merge, &join_plan, merge_kind, "ComputationalMatch",
-                )?;
-                return self.continue_joined_operand(builder, joined, after_join);
+                return self.finish_planned_join_then(
+                    builder, merge, &join_plan, merge_kind, "ComputationalMatch", after_join,
+                );
             }
             MatchScrutinee::BorrowedOption {
                 present,
@@ -8766,8 +8775,7 @@ impl<'a> Lowering<'a> {
             })?;
             return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
         };
-        let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, "BoundedNat")?;
-        self.continue_joined_operand(builder, joined, after_join)
+        self.finish_planned_join_then(builder, merge, join_plan, merge_kind, "BoundedNat", after_join)
     }
 
     pub(super) fn materialize_eliminator_frame_env(

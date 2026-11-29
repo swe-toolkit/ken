@@ -522,23 +522,13 @@ impl<'a> Lowering<'a> {
         composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             let (arm_suffix, after_join) = join_once_suffix(composed_suffix.unwrap_or(&[]));
-            let joined = self.lower_carried_match_arms(
-                builder, scrutinee, cases, default, static_origin, env, arm_suffix,
-            )?;
-            self.continue_joined_operand(builder, joined, after_join)
-        }
-
-        #[allow(clippy::too_many_arguments)]
-        fn lower_carried_match_arms(
-            &mut self,
-            builder: &mut FunctionBuilder<'_>,
-            scrutinee: CarriedBoundaryWord,
-            cases: &[crate::RuntimeMatchCase],
-            default: &RuntimeTrap,
-            static_origin: StaticOriginId,
-            env: &[LoweringEnvironmentBinding],
-            arm_suffix: &[EliminatorFrame<'_>],
-        ) -> Result<LoweringOperand, CraneliftBackendError> {
+            // Only a continuing suffix takes the extra frame; an empty or
+            // non-ordinary suffix lowers in this frame, as before.
+            if let Some(after_join) = after_join {
+                return self.lower_carried_match_then_continue(
+                    builder, scrutinee, cases, default, static_origin, env, after_join,
+                );
+            }
             let composed_suffix = (!arm_suffix.is_empty()).then_some(arm_suffix);
             let exact_nat_family = cases.len() == 2
                 && cases.iter().any(|case| {
@@ -1636,8 +1626,7 @@ impl<'a> Lowering<'a> {
             };
             return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
         };
-        let joined = self.finish_planned_join(builder, merge, &join_plan, merge_kind, construct)?;
-        self.continue_joined_operand(builder, joined, after_join)
+        self.finish_planned_join_then(builder, merge, &join_plan, merge_kind, construct, after_join)
     }
 }
 
@@ -1885,8 +1874,9 @@ impl<'a> Lowering<'a> {
                 })?;
                 return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
             };
-            let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, "BoundedNat")?;
-            self.continue_joined_operand(builder, joined, after_join)
+            self.finish_planned_join_then(
+                builder, merge, join_plan, merge_kind, "BoundedNat", after_join,
+            )
         }
 }
 
@@ -2012,8 +2002,9 @@ impl<'a> Lowering<'a> {
                     source_default.clone(),
                 )));
             };
-            let joined = self.finish_planned_join(builder, merge, &join_plan, merge_kind, "DynamicConstructor")?;
-            self.continue_joined_operand(builder, joined, after_join)
+            self.finish_planned_join_then(
+                builder, merge, &join_plan, merge_kind, "DynamicConstructor", after_join,
+            )
         }
 }
 
@@ -2345,7 +2336,40 @@ impl<'a> Lowering<'a> {
             self.static_transition_plan.join_plan_token(origin)
         }
 
-    pub(super) fn continue_joined_operand(
+    // Out of line, so the joined value and the continuation's
+    // result occupy this frame, not the recursive lowering frame that calls it.
+    #[inline(never)]
+    pub(super) fn finish_planned_join_then(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        merge: cranelift_codegen::ir::Block,
+        join_plan: &JoinPlanToken,
+        merge_kind: Option<ScalarMergeKind>,
+        join: &'static str,
+        after_join: Option<&[EliminatorFrame<'_>]>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, join)?;
+        self.continue_joined_operand(builder, joined, after_join)
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_carried_match_then_continue(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        scrutinee: CarriedBoundaryWord,
+        cases: &[crate::RuntimeMatchCase],
+        default: &RuntimeTrap,
+        static_origin: StaticOriginId,
+        env: &[LoweringEnvironmentBinding],
+        after_join: &[EliminatorFrame<'_>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let joined =
+            self.lower_carried_match(builder, scrutinee, cases, default, static_origin, env, None)?;
+        self.continue_joined_operand(builder, joined, Some(after_join))
+    }
+
+    fn continue_joined_operand(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         joined: LoweringOperand,
