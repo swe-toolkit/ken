@@ -2090,3 +2090,49 @@ landing evidence.
 
 The roster through §24 is twenty public functions, forty public theorems
 and one public constant. No §§1–23 operation or law type changes.
+
+## 25. The edgeless graph is a unit for union reachability
+
+> **Section 25 status: DRAFT v0 (SPEC-GRAPHS-UNION-EDGELESS-UNIT).**
+> Architect AC-0 (`evt_31sa5tp4e3wc2`) checked the law in scratch on
+> `3282aad61` without adding `Axiom`, with identical exact trusted
+> `GlobalId` sets (114 → 114) after loading the ten providers. This is
+> not assembled AC-T, official seed execution, CI or landing evidence.
+
+`Algorithm.Graphs.Dependency` must export this public Transparent
+checked theorem in the §2 fence, immediately after
+`graph_reachable_edgeless` and before `contains`:
+
+```ken
+pub theorem graph_union_reachable_edgeless
+      (q : Type) (fq : Finite q) (g : Graph q) (s : q) (target : q → Bool)
+    : Equal Bool
+        (graph_reachable q fq (graph_union q g (graph_edgeless q)) s target)
+        (graph_reachable q fq g s target)
+```
+
+With `graph_edgeless q` on the left, union edges have the form
+`bool_or False (edge q g u v)`. Since `bool_or` matches on its first
+argument, this reduces to `edge q g u v`. Reachability reads the graph
+only through `edge`, so that orientation holds by conversion: a client
+can close it by `Refl`, or use the right-unit law after §16's
+`graph_union_reachable_comm`. There is no separate left-unit export.
+
+With `graph_edgeless q` on the right, the edges instead have the form
+`bool_or (edge q g u v) False`, which does not reduce for open `g`.
+The right-unit law applies §19's `graph_union_reachable_absorb` with
+`h := graph_edgeless q`. Its inclusion premise asks for a true edge of
+`g` given a true edge of the edgeless graph. That assumption reduces to
+`Equal Bool False True`, so `absurd` closes the inclusion. No import or
+helper is added.
+
+In D0 the open right-unit client cites the law; neither `Refl` nor
+`Proved` alone closes it. The open left-unit client closes by `Refl`.
+The refused twin cannot replace the edgeless operand with an arbitrary
+graph: a single edge from `V0` to `V1` makes the union reach `V1` from
+`V0`, while the edgeless graph alone does not. The closed controls
+compute those different Booleans without the new law.
+
+The roster through §25 is twenty public functions, forty-one public
+theorems and one public constant. No §§1–24 operation or law type
+changes.
