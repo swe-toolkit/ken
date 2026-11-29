@@ -1,7 +1,7 @@
 ---
 id: SPEC-LINEAR-ALGEBRA-SCALE-ZERO-MATRIX
 title: "Spec 65 proves that scaling the zero vector by any factor gives the zero vector (§11, vector_scale_zero_vector) and that scaling any matrix by zero gives the zero matrix (§16, matrix_scale_zero), but no law says that scaling the zero matrix by any factor gives the zero matrix: a client simplifying matrix_scale over an open-dimension zero matrix must induct on the rows itself. Rule from a checked D0 at zero trust that matrix_scale m n factor (matrix_zero m n) is matrix_zero m n, and state it with a seed whose accepted row is open"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T1

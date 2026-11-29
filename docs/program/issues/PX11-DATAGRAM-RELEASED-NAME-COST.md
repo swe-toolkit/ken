@@ -1,7 +1,7 @@
 ---
 id: PX11-DATAGRAM-RELEASED-NAME-COST
 title: "The Unix datagram released-name record that STALE-NAME added is a list scanned linearly under the global name mutex on every release and on every receive from an in-process sender, and it gains one entry per distinct released (name, address) for the process lifetime: a server binding per-request sockets at unique leaves slows send and receive from 10.6 to 98.4 us over 20000 releases, and its bind-release total grows quadratically. Make release and receive cost independent of how many names were released, keep attribution unchanged, and state the record's memory cost"
-status: active
+status: merged
 owner: language
 size: S
 tier: T1

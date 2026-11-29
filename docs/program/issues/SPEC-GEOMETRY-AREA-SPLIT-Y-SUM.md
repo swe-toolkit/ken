@@ -1,7 +1,7 @@
 ---
 id: SPEC-GEOMETRY-AREA-SPLIT-Y-SUM
 title: "Spec 67 §24 divides a box's area between two columns (area_split_x), but no law divides it between two rows: a client tiling a box into horizontal strips cannot sum their areas without unfolding the private axis span, and §24 left the horizontal twin out unless it followed without a second export, which it does not. Rule from a checked D0 at zero trust that, when ly <= Suc m and m <= hy, the areas of the boxes [ly, m] and [Suc m, hy] on the same x range add to the area of [ly, hy], and state it with a seed whose accepted row is open"
-status: active
+status: merged
 owner: spec
 size: S
 tier: T1
