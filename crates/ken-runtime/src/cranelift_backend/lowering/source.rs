@@ -1364,6 +1364,7 @@ impl<'a> Lowering<'a> {
         let _q1_inner_frame = Q1InnerFrame::enter();
         let mut state = SourceMachineState::Eval { expr, env, control };
         loop {
+            check_function_entity_capacity(builder.func, "source-machine-step")?;
             state = match state {
                 SourceMachineState::Eval { expr, env, control } => {
                     self.step_source_machine_eval(builder, expr, env, control)?

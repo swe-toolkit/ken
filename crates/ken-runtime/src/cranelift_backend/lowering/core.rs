@@ -17560,11 +17560,26 @@ impl<'a> Lowering<'a> {
             if let Some(&(record, identity)) =
                 self.function_local.k_unit_answer_wraps.get(&occurrence.static_origin)
             {
-                let answer = self.lower_expr_occurrence(builder, occurrence, env)?;
-                return self.wrap_k_unit_answer(builder, record, identity, answer);
+                let wrapped = self
+                    .lower_expr_occurrence(builder, occurrence, env)
+                    .and_then(|answer| {
+                        self.wrap_k_unit_answer(builder, record, identity, answer)
+                    });
+                if wrapped.is_ok() {
+                    check_function_entity_capacity(builder.func, "expression-exit")?;
+                }
+                return wrapped;
             }
         }
-        self.lower_expr_occurrence(builder, occurrence, env)
+        // Keep the result intact: unpacking and repacking the large operand
+        // here adds stack cost at every recursive level in debug builds.
+        let lowered = self.lower_expr_occurrence(builder, occurrence, env);
+        // Exit seam: code an occurrence emits after its children return lands
+        // after every entry check beneath it, so check again on the way out.
+        if lowered.is_ok() {
+            check_function_entity_capacity(builder.func, "expression-exit")?;
+        }
+        lowered
     }
 
     /// Entry 17: allocate the planned `ITree::Ret` node around one unit
@@ -17614,6 +17629,7 @@ impl<'a> Lowering<'a> {
         occurrence: SourceOccurrence<'_>,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        check_function_entity_capacity(builder.func, "expression-entry")?;
         let SourceOccurrence {
             expr,
             static_origin,
