@@ -17562,14 +17562,14 @@ impl<'a> Lowering<'a> {
             {
                 let answer = self.lower_expr_occurrence(builder, occurrence, env)?;
                 let wrapped = self.wrap_k_unit_answer(builder, record, identity, answer)?;
-                check_function_entity_capacity(builder.func)?;
+                check_function_entity_capacity(builder.func, "expression-exit")?;
                 return Ok(wrapped);
             }
         }
         let lowered = self.lower_expr_occurrence(builder, occurrence, env)?;
         // Exit seam: code an occurrence emits after its children return lands
         // after every entry check beneath it, so check again on the way out.
-        check_function_entity_capacity(builder.func)?;
+        check_function_entity_capacity(builder.func, "expression-exit")?;
         Ok(lowered)
     }
 
@@ -17620,7 +17620,7 @@ impl<'a> Lowering<'a> {
         occurrence: SourceOccurrence<'_>,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        check_function_entity_capacity(builder.func)?;
+        check_function_entity_capacity(builder.func, "expression-entry")?;
         let SourceOccurrence {
             expr,
             static_origin,

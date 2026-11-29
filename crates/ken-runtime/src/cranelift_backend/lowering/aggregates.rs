@@ -1871,7 +1871,7 @@ impl<'a> Lowering<'a> {
             origin: StaticOriginId,
             value: &Lowered,
         ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
-            check_function_entity_capacity(builder.func)?;
+            check_function_entity_capacity(builder.func, "carrier-transfer")?;
             if let Some(word) = self.emit_outlined_carrier_transfer(builder, origin, value)? {
                 return Ok(word);
             }

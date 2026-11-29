@@ -8643,7 +8643,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         std::mem::swap(&mut ctx.func, &mut func);
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
-        check_function_entity_capacity(&ctx.func)?;
+        check_function_entity_capacity(&ctx.func, "define")?;
         module
             .define_function(id, &mut ctx)
             .map_err(|error| backend_module(LoweringCause::Backend, error.to_string()))?;
@@ -8994,7 +8994,7 @@ pub(super) fn define_root_adapter<M: Module>(
     std::mem::swap(&mut ctx.func, &mut func);
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
-    check_function_entity_capacity(&ctx.func)?;
+    check_function_entity_capacity(&ctx.func, "define")?;
     module
         .define_function(adapter_id, &mut ctx)
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))
@@ -11166,7 +11166,7 @@ fn define_transfer_helper_bodies<M: Module>(
         std::mem::swap(&mut ctx.func, &mut func);
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
-        check_function_entity_capacity(&ctx.func)?;
+        check_function_entity_capacity(&ctx.func, "define")?;
         module
             .define_function(id, &mut ctx)
             .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
@@ -11932,7 +11932,7 @@ fn define_unit_body<M: Module>(
     std::mem::swap(&mut ctx.func, &mut func);
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
-    check_function_entity_capacity(&ctx.func)?;
+    check_function_entity_capacity(&ctx.func, "define")?;
     module
         .define_function(id, &mut ctx)
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
@@ -13347,7 +13347,7 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
         std::mem::swap(&mut ctx.func, &mut body.func);
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
-        check_function_entity_capacity(&ctx.func)?;
+        check_function_entity_capacity(&ctx.func, "define")?;
         module
             .define_function(body.target, &mut ctx)
             .map_err(|error| backend_module(LoweringCause::Backend, error.to_string()))?;

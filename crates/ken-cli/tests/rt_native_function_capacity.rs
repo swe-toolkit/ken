@@ -9,10 +9,17 @@ use std::process::{Command, Output};
 
 const LIMIT_ENV: &str = "KEN_TEST_NATIVE_FUNCTION_ENTITY_LIMIT";
 const SIZE_LOG_ENV: &str = "KEN_TEST_NATIVE_FUNCTION_ENTITY_SIZE_LOG";
+const CHECK_LOG_ENV: &str = "KEN_TEST_NATIVE_FUNCTION_ENTITY_CHECK_LOG";
 const LOW_LIMIT: usize = 64;
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-fn build(root: &Path, row: &str, limit: Option<usize>, log: Option<&Path>) -> (Output, PathBuf) {
+fn build(
+    root: &Path,
+    row: &str,
+    limit: Option<usize>,
+    log: Option<&Path>,
+    check_log: Option<&Path>,
+) -> (Output, PathBuf) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/rt_native_nonroot_hostio_effect_answer/e0_three.ken");
     let artifact_dir = root.join(row);
@@ -26,12 +33,16 @@ fn build(root: &Path, row: &str, limit: Option<usize>, log: Option<&Path>) -> (O
         .arg(&artifact_dir)
         .arg(profile)
         .env_remove(LIMIT_ENV)
-        .env_remove(SIZE_LOG_ENV);
+        .env_remove(SIZE_LOG_ENV)
+        .env_remove(CHECK_LOG_ENV);
     if let Some(limit) = limit {
         command.env(LIMIT_ENV, limit.to_string());
     }
     if let Some(log) = log {
         command.env(SIZE_LOG_ENV, log);
+    }
+    if let Some(check_log) = check_log {
+        command.env(CHECK_LOG_ENV, check_log);
     }
     (
         command.output().expect("run ken native-build"),
@@ -90,7 +101,7 @@ fn assert_capacity<'a>(output: &'a Output, dir: &Path, limit: usize) -> (&'a str
 
 fn final_sizes(root: &Path) -> BTreeMap<String, [usize; 3]> {
     let log = root.join("entity-sizes.log");
-    let (output, dir) = build(root, "record", None, Some(&log));
+    let (output, dir) = build(root, "record", None, Some(&log), None);
     assert_built(&output, &dir);
     let rows = std::fs::read_to_string(log).expect("CLI worker wrote final function sizes");
     let mut sizes = BTreeMap::new();
@@ -121,7 +132,7 @@ fn assert_fixture_run(artifact: &Path, cwd: &Path) {
 #[test]
 fn r_under_preserves_fixture_output_and_exit() {
     let root = tempfile::tempdir().unwrap();
-    let (output, dir) = build(root.path(), "under", None, None);
+    let (output, dir) = build(root.path(), "under", None, None, None);
     assert_fixture_run(&assert_built(&output, &dir), root.path());
 }
 
@@ -131,7 +142,7 @@ fn r_under_preserves_fixture_output_and_exit() {
 #[test]
 fn r_over_refuses_without_artifact() {
     let root = tempfile::tempdir().unwrap();
-    let (output, dir) = build(root.path(), "over", Some(LOW_LIMIT), None);
+    let (output, dir) = build(root.path(), "over", Some(LOW_LIMIT), None, None);
     assert_capacity(&output, &dir, LOW_LIMIT);
 }
 
@@ -149,9 +160,10 @@ fn r_boundary_refuses_at_measured_maximum() {
         "above_max",
         Some(max.checked_add(1).unwrap()),
         None,
+        None,
     );
     assert_fixture_run(&assert_built(&output, &dir), root.path());
-    let (output, dir) = build(root.path(), "at_max", Some(max), None);
+    let (output, dir) = build(root.path(), "at_max", Some(max), None, None);
     let (name, count, kind) = assert_capacity(&output, &dir, max);
     assert_eq!(count, max);
     assert_eq!(sizes[name][kind], max);
@@ -161,12 +173,13 @@ fn r_boundary_refuses_at_measured_maximum() {
 /// the final count of the same function and entity kind. CLAIMED: this
 /// refusal happens before the define backstop. THE GAP: a function that
 /// crosses the bound wholly in its unit result code is covered only by the
-/// backstop. This row does not witness the recursive carrier transfer guard.
+/// backstop. This row does not attribute the refusal to a seam;
+/// r_seam_attribution does.
 #[test]
 fn r_seam_refuses_before_final_size() {
     let root = tempfile::tempdir().unwrap();
     let sizes = final_sizes(root.path());
-    let (output, dir) = build(root.path(), "seam", Some(LOW_LIMIT), None);
+    let (output, dir) = build(root.path(), "seam", Some(LOW_LIMIT), None, None);
     let (name, count, kind) = assert_capacity(&output, &dir, LOW_LIMIT);
     let final_count = sizes[name][kind];
     eprintln!("{name} final count for refused kind: {final_count}");
@@ -174,4 +187,73 @@ fn r_seam_refuses_before_final_size() {
         count < final_count,
         "{name}: refused at {count}, final count {final_count}"
     );
+}
+
+const SEAMS: [&str; 5] = [
+    "expression-entry",
+    "expression-exit",
+    "source-machine-step",
+    "carrier-transfer",
+    "define",
+];
+
+fn checks(log: &Path) -> Vec<(String, String, [usize; 3])> {
+    let rows = std::fs::read_to_string(log).expect("CLI worker wrote entity checks");
+    rows.lines()
+        .map(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            let [seam, name, insts, values, blocks] = fields.as_slice() else {
+                panic!("expected a seam, a function name and three entity counts: {line}");
+            };
+            assert!(SEAMS.contains(seam), "unknown seam: {line}");
+            let counts = [insts, values, blocks].map(|word| word.parse::<usize>().unwrap());
+            ((*seam).to_owned(), (*name).to_owned(), counts)
+        })
+        .collect()
+}
+
+/// Durable invariant. MEASURED: in an unbounded build, take each seam's first
+/// check that reaches a new largest entity count; a build bounded at that
+/// count refuses at that same check. CLAIMED: each such seam's check runs and
+/// its refusal propagates. THE GAP: a seam whose checks never reach a new
+/// largest count on this fixture is not witnessed; expression exit and
+/// carrier transfer are required to be.
+#[test]
+fn r_seam_attribution_refuses_at_each_seams_first_maximum() {
+    let root = tempfile::tempdir().unwrap();
+    let trace = root.path().join("entity-checks.log");
+    let (output, dir) = build(root.path(), "trace", None, None, Some(&trace));
+    assert_built(&output, &dir);
+    let trace = checks(&trace);
+    assert!(!trace.is_empty());
+    let mut largest = 0;
+    let mut first_maximum = BTreeMap::new();
+    for (seam, _, counts) in &trace {
+        let score = *counts.iter().max().unwrap();
+        if score > largest {
+            first_maximum.entry(seam.clone()).or_insert(score);
+            largest = score;
+        }
+    }
+    for required in ["expression-exit", "carrier-transfer"] {
+        assert!(
+            first_maximum.contains_key(required),
+            "{required} never reached a new largest count: {first_maximum:?}"
+        );
+    }
+    for (seam, limit) in first_maximum {
+        let log = root.path().join(format!("{seam}.log"));
+        let (output, dir) = build(root.path(), &seam, Some(limit), None, Some(&log));
+        let (name, count, kind) = assert_capacity(&output, &dir, limit);
+        assert_eq!(count, limit, "{seam}");
+        let refused = checks(&log);
+        let (last_seam, last_name, last_counts) = refused.last().unwrap();
+        assert_eq!(
+            (last_seam.as_str(), last_name.as_str()),
+            (seam.as_str(), name),
+            "{seam}"
+        );
+        assert_eq!(last_counts[kind], count, "{seam}");
+        eprintln!("{seam}: {name} refused at {count}");
+    }
 }

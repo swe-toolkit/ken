@@ -7851,9 +7851,15 @@ fn native_function_entity_limit() -> usize {
 
 /// Refuses, by typed capacity cause, a function under construction whose
 /// instruction, value or block count has reached the native bound.
+/// `seam` names the calling check; only the test log reads it.
 pub(in crate::cranelift_backend) fn check_function_entity_capacity(
     func: &Function,
+    seam: &'static str,
 ) -> Result<(), CraneliftBackendError> {
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    record_native_function_entity_check(func, seam);
+    #[cfg(not(any(test, feature = "px8-ds-test-support")))]
+    let _ = seam;
     let limit = native_function_entity_limit();
     for (kind, count) in [
         ("instructions", func.dfg.num_insts()),
@@ -7872,6 +7878,29 @@ pub(in crate::cranelift_backend) fn check_function_entity_capacity(
         }
     }
     Ok(())
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn record_native_function_entity_check(func: &Function, seam: &str) {
+    use std::io::Write;
+
+    let Some(path) = std::env::var_os("KEN_TEST_NATIVE_FUNCTION_ENTITY_CHECK_LOG") else {
+        return;
+    };
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("open native function entity check log");
+    writeln!(
+        log,
+        "{seam} {} {} {} {}",
+        func.name,
+        func.dfg.num_insts(),
+        func.dfg.num_values(),
+        func.dfg.num_blocks(),
+    )
+    .expect("append native function entity check log");
 }
 
 #[cfg(any(test, feature = "px8-ds-test-support"))]
