@@ -869,9 +869,9 @@ sentinel beside the current contract.
   `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
   `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, and
   `ResourceKind.SocketDatagram`, and `ResourceKind.ReadinessSet`; none is a
-  bare constructor path. An imported   `SpawnPlan` type in type position is distinct from the
-  `ResourceKind.SpawnPlan` constructor. The inductive
-  members and their exact constructors are:
+  bare constructor path. An imported `SpawnPlan` type in type position is
+  distinct from the `ResourceKind.SpawnPlan` constructor. The inductive members
+  and their exact constructors are:
 
   | parent | constructors |
   |---|---|
