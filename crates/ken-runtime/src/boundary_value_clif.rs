@@ -30,7 +30,7 @@
 //! in the constants `boundary_value` publishes — never a change scattered
 //! across projections.
 
-use crate::cranelift_backend::surface::LoweringCause;
+use crate::cranelift_backend::surface::{LoweringCause, define_native_function};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AbiParam, Function, InstBuilder, MemFlags, UserFuncName, types};
 use cranelift_codegen::verify_function;
@@ -469,9 +469,7 @@ fn finish<M: Module>(
     crate::cranelift_backend::scale_b_record_boundary_value(&func);
     let mut ctx = module.make_context();
     std::mem::swap(&mut ctx.func, &mut func);
-    module
-        .define_function(id, &mut ctx)
-        .map_err(|e| backend_module(LoweringCause::Backend, e.to_string()))
+    define_native_function(module, id, &mut ctx)
 }
 
 /// Emit `tag ∈ tags`, where `tags` is a set the plan **derived** from the
