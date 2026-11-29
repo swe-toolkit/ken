@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-DEFINE-CODE-TOO-LARGE-CAPACITY
 title: "Cranelift's regalloc2 virtual-register ceiling refuses a function of about 2^20 values with CodegenError::CodeTooLarge, well below the 2^23 entity guard, and every Ken define site maps that error to LoweringCause::Backend, so a function past the binding native limit refuses as N0006 native.backend instead of N0002 native.capacity naming the function. Classify the define-time code-size refusal as Capacity"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1
@@ -31,8 +31,10 @@ builds unchanged.
   1,048,479-value straight-line function and refuses 1,048,480 (about
   2^20), far below `NATIVE_FUNCTION_ENTITY_LIMIT` = 2^23 (`lowering/mod.rs`
   `:7838`).
-- **The misclassification.** The five lowering define sites
-  (`lowering/units.rs:8649`, `:9000`, `:11172`, `:11938`, `:13353`) run
+- **The misclassification.** The seven lowering define sites
+  (`lowering/units.rs:8649`, `:9000`, `:11172`, `:11938`, `:13353`,
+  `boundary_value_clif.rs:473`, `native_int_clif.rs:198`; Architect
+  `evt_heymwd4r7vsr`) run
   `check_function_entity_capacity` and then map any `define_function` error
   to `backend_module(LoweringCause::Backend, ..)`.
 - **The contract.** Spec 70 §1.2 (`70-diagnostic-codes.md:101`): the family
@@ -46,7 +48,7 @@ base, stop and report the mismatch; do not build around it.
 
 ## Scope
 
-The define-error classification at the five sites, through one shared
+The define-error classification at the seven sites, through one shared
 mapping, its refusal text and the capacity test rows. The
 `NATIVE_FUNCTION_ENTITY_LIMIT` doc comment is corrected to say that it
 bounds CLIF entities, not the binding native limit. No change to the 2^23
