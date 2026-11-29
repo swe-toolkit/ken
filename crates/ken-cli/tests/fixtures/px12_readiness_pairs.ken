@@ -1,0 +1,332 @@
+program capabilities FS AFull, Net Loopback, RootExecution Allow
+
+import Capability.Net.Stream
+  (SocketAddress,
+    socket_ipv4,
+    with_socket_listener,
+    with_socket_accept,
+    with_socket_connection,
+    socket_local_address,
+    ListeningSocket,
+    send_socket)
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow)
+
+import Capability.System.IO (readAt)
+
+import Capability.System.Readiness
+  (ReadinessOutcome,
+    ReadinessReady,
+    ReadinessExpired,
+    MemberReady,
+    MemberReleased,
+    ReadinessInterest,
+    ReadableInterest,
+    WritableInterest,
+    PeerClosedInterest,
+    ChildExitedInterest,
+    LevelTriggered,
+    with_readiness_set,
+    readiness_register,
+    readiness_deregister,
+    readiness_wait)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer,
+    withResource)
+
+import Capability.Time.Monotonic (monotonic_now)
+
+import Data.Vector.Vector (VCons, VNil)
+
+const Socket : Type = Resource ResourceKind.SocketStream
+
+const Listener : Type = Resource ResourceKind.SocketListener
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const address : SocketAddress =
+  socket_ipv4
+    (VCons
+      UInt8
+      (Suc (Suc (Suc Zero)))
+      (127 : UInt8)
+      (VCons
+        UInt8
+        (Suc (Suc Zero))
+        (0 : UInt8)
+        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (0 : UInt16)
+
+const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn fail (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+proc checked
+      (t : Type) (action : HostIO AFull (Result ResourceError t)) (next : t → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError t)
+    Body
+    action
+    (λoutcome.
+      match outcome {
+        Ok value ↦ next value;
+        Err _ ↦ fail (21 : UInt8)
+      })
+
+proc bracket
+      (action : HostIO AFull (Result ResourceError Bracket))
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  checked
+    Bracket
+    action
+    (λobserved.
+      match observed {
+        ResourceBracketOk _ ↦ pass;
+        ResourceBracketBodyError code ↦ fail code;
+        ResourceBracketReleaseError _ ↦ fail (22 : UInt8);
+        ResourceBracketBodyAndReleaseError _ _ ↦ fail (23 : UInt8)
+      })
+
+fn is_readable (interest : ReadinessInterest) : Bool =
+  match interest {
+    ReadableInterest ↦ True;
+    WritableInterest ↦ False;
+    PeerClosedInterest ↦ False;
+    ChildExitedInterest ↦ False
+  }
+
+proc expect
+      (set : Set) (tag : UInt16) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  host_bind
+    AFull
+    MonotonicInstant
+    Body
+    (host_clock AFull MonotonicInstant monotonic_now)
+    (λnow.
+      checked
+        ReadinessOutcome
+        (readiness_wait AFull set (Deadline.MkDeadline now))
+        (λoutcome.
+          match outcome {
+            ReadinessExpired ↦ fail (31 : UInt8);
+            ReadinessReady head tail ↦
+              match tail {
+                Cons _ _ ↦ fail (32 : UInt8);
+                Nil ↦
+                  match head {
+                    MemberReleased _ ↦ fail (33 : UInt8);
+                    MemberReady actual interest ↦
+                      match eq_int (uint16_to_int actual) (uint16_to_int tag) {
+                        False ↦ fail (34 : UInt8);
+                        True ↦
+                          match is_readable interest {
+                            False ↦ fail (35 : UInt8);
+                            True ↦ next
+                          }
+                      }
+                  }
+              }
+          }))
+
+proc observe_pairs
+      (first : Socket)
+      (second : Socket)
+      (peer : Socket)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+      (set : Set)
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  checked
+    Unit
+    (readiness_register
+      AFull
+      set
+      ResourceKind.SocketStream
+      first
+      ReadableInterest
+      LevelTriggered
+      (1 : UInt16))
+    (λ_.
+      checked
+        Unit
+        (readiness_register
+          AFull
+          set
+          ResourceKind.SocketStream
+          second
+          ReadableInterest
+          LevelTriggered
+          (2 : UInt16))
+        (λ_.
+          host_bind
+            AFull
+            MonotonicInstant
+            Body
+            (host_clock AFull MonotonicInstant monotonic_now)
+            (λnow.
+              checked
+                ReadinessOutcome
+                (readiness_wait AFull set (Deadline.MkDeadline now))
+                (λidle.
+                  match idle {
+                    ReadinessReady _ _ ↦ fail (36 : UInt8);
+                    ReadinessExpired ↦
+                      checked
+                        WriteProgress
+                        (send_socket AFull peer buffer span)
+                        (λ_. expect set (2 : UInt16) pass)
+                  }))))
+
+proc second_connection
+      (listener : Listener)
+      (first : Socket)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+      (peer : Socket)
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  bracket
+    (with_socket_accept
+      AFull
+      UInt8
+      Unit
+      listener
+      (λsecond.
+        bracket
+          (with_readiness_set AFull UInt8 Unit (observe_pairs first second peer buffer span))))
+
+proc first_connection
+      (cap : Cap AFull)
+      (listener : Listener)
+      (local : SocketAddress)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+      (set : Set)
+      (_peer : Socket)
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  checked
+    Unit
+    (readiness_register
+      AFull
+      set
+      ResourceKind.SocketListener
+      listener
+      ReadableInterest
+      LevelTriggered
+      (7 : UInt16))
+    (λ_.
+      expect
+        set
+        (7 : UInt16)
+        (checked
+          Unit
+          (readiness_deregister AFull set (7 : UInt16))
+          (λ_.
+            bracket
+              (with_socket_accept
+                AFull
+                UInt8
+                Unit
+                listener
+                (λfirst.
+                  bracket
+                    (with_socket_connection
+                      AFull
+                      UInt8
+                      Unit
+                      cap
+                      local
+                      (second_connection listener first buffer span)))))))
+
+proc listener_body
+      (cap : Cap AFull) (buffer : BufferHandle) (span : BufferSpan) (listener : Listener)
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  checked
+    SocketAddress
+    (socket_local_address AFull (ListeningSocket listener))
+    (λlocal.
+      bracket
+        (with_readiness_set
+          AFull
+          UInt8
+          Unit
+          (λset.
+            bracket
+              (with_socket_connection
+                AFull
+                UInt8
+                Unit
+                cap
+                local
+                (first_connection cap listener local buffer span set)))))
+
+proc buffer_body
+      (cap : Cap AFull) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Net, Clock] =
+  checked
+    ReadProgress
+    (readAt AFull file (0 : Int) buffer (MkBufferWindow (0 : Int) (1 : Int)))
+    (λprogress.
+      match progress {
+        ReadProgress.ReadEof ↦ fail (41 : UInt8);
+        ReadProgress.ReadSome span _ ↦
+          bracket
+            (with_socket_listener AFull UInt8 Unit cap address (listener_body cap buffer span))
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Clock] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result FileError Bracket)
+        ExitCode
+        (withResource
+          AFull
+          UInt8
+          Unit
+          cap
+          (bytes_encode "payload")
+          ResourceOpenMode.ResourceRead
+          (λfile. bracket (withBuffer AFull UInt8 Unit (1 : Int) (buffer_body cap file))))
+        (λobserved.
+          host_pure
+            AFull
+            ExitCode
+            (match observed {
+              Err _ ↦ ExitCode.Failure 42;
+              Ok (ResourceBracketOk _) ↦ ExitCode.Success;
+              Ok (ResourceBracketBodyError code) ↦ ExitCode.Failure code;
+              Ok (ResourceBracketReleaseError _) ↦ ExitCode.Failure 43;
+              Ok (ResourceBracketBodyAndReleaseError _ _) ↦ ExitCode.Failure 44
+            }))
+  }

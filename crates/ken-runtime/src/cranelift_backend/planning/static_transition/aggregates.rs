@@ -4123,7 +4123,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         | Op::NetDatagramSendTo
         | Op::NetDatagramReceiveFrom
         | Op::NetDatagramLocalAddress
-        | Op::ResolveName => (N::Absent, N::Absent),
+        | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+        | Op::ReadinessDeregister | Op::ReadinessWait => (N::Absent, N::Absent),
     };
     SynthesizedHostResultTree { error, ok }
 }

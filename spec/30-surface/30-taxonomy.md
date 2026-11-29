@@ -411,8 +411,8 @@ the exact floor identity. Abstract or constructor-private visibility still appli
 `ResourceKind.Buffer`, `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`,
 `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`,
 `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`,
-`ResourceKind.SocketStream`, and `ResourceKind.SocketDatagram` are the
-ten public constructor paths, not
+`ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, and
+`ResourceKind.ReadinessSet` are the eleven public constructor paths, not
 additional bare names in B. `ExitCode` is scoped:
 `ExitCode.Success` and `ExitCode.Failure` are available, not bare
 `Success`/`Failure`. `ProgramCaps` is scoped: its runner-minted

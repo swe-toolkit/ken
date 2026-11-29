@@ -4378,6 +4378,10 @@ fn checked_host_operation_pairs(
         (prelude.px11_op_ids[12], ken_host::HostOpV1::NetStreamOptionSet),
         (prelude.px11_op_ids[13], ken_host::HostOpV1::NetStreamOptionGet),
         (prelude.resolve_op_id, ken_host::HostOpV1::ResolveName),
+        (prelude.px12_op_ids[0], ken_host::HostOpV1::ReadinessOpen),
+        (prelude.px12_op_ids[1], ken_host::HostOpV1::ReadinessRegister),
+        (prelude.px12_op_ids[2], ken_host::HostOpV1::ReadinessDeregister),
+        (prelude.px12_op_ids[3], ken_host::HostOpV1::ReadinessWait),
     ]
     .into_iter()
 }
@@ -4430,6 +4434,7 @@ fn checked_host_spine_v1(
                 SocketListener => prelude.px11_kind_ids[0],
                 SocketStream => prelude.px11_kind_ids[1],
                 SocketDatagram => prelude.px11_kind_ids[2],
+                ReadinessSet => prelude.px12_kind_ids[0],
             })
         })
         .collect::<Result<Vec<_>, _>>()?

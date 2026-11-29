@@ -53,6 +53,7 @@ fn put_role(out: &mut Vec<u8>, role: ResourceBindingRole) {
             ResourceBindingRole::File => 0,
             ResourceBindingRole::Buffer => 1,
             ResourceBindingRole::Target => 2,
+            ResourceBindingRole::Member => 3,
         },
     );
 }
@@ -325,6 +326,22 @@ fn put_request(
         CanonicalRequestV1::ResolveName { name, port } => {
             put_u8(out, 59); put_bytes(out, name)?; put_u16(out, *port);
         }
+        CanonicalRequestV1::ReadinessOpen => put_u8(out, 60),
+        CanonicalRequestV1::ReadinessRegister { kind, interest, mode, tag } => {
+            put_u8(out, 61);
+            put_resource_kind(out, *kind);
+            put_u8(out, *interest as u8);
+            put_u8(out, *mode as u8);
+            put_u16(out, *tag);
+        }
+        CanonicalRequestV1::ReadinessDeregister { tag } => {
+            put_u8(out, 62);
+            put_u16(out, *tag);
+        }
+        CanonicalRequestV1::ReadinessWait { deadline } => {
+            put_u8(out, 63);
+            put_option(out, *deadline, put_u64);
+        }
     }
     Ok(())
 }
@@ -478,6 +495,35 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
                 put_socket_address(out, address)?;
             }
         }
+        CanonicalReplyV1::Readiness(outcome) => {
+            put_u8(out, 20);
+            match outcome {
+                crate::ReadinessOutcomeV1::Expired => put_u8(out, 0),
+                crate::ReadinessOutcomeV1::Ready(head, tail) => {
+                    put_u8(out, 1);
+                    let count = 1 + tail.len();
+                    if count > usize::from(u16::MAX) + 1 {
+                        return Err(EffectTraceWireError);
+                    }
+                    put_u64(out, count as u64);
+                    let mut last = None;
+                    for &event in std::iter::once(head).chain(tail) {
+                        if last.is_some_and(|prev| prev >= event.tag()) {
+                            return Err(EffectTraceWireError);
+                        }
+                        last = Some(event.tag());
+                        match event {
+                            crate::ReadinessEventV1::MemberReady(tag, interest) => {
+                                put_u8(out, 0); put_u16(out, tag); put_u8(out, interest as u8);
+                            }
+                            crate::ReadinessEventV1::MemberReleased(tag) => {
+                                put_u8(out, 1); put_u16(out, tag);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         CanonicalReplyV1::DatagramReceipt(receipt) => {
             put_u8(out, 18);
             let put_sender = |out: &mut Vec<u8>, sender: &Option<crate::SocketAddressV1>| match sender {
@@ -523,6 +569,7 @@ fn put_resource_kind(out: &mut Vec<u8>, kind: ResourceKindV1) {
         ResourceKindV1::SocketListener => put_u8(out, 7),
         ResourceKindV1::SocketStream => put_u8(out, 8),
         ResourceKindV1::SocketDatagram => put_u8(out, 9),
+        ResourceKindV1::ReadinessSet => put_u8(out, 10),
     }
 }
 
@@ -870,6 +917,7 @@ fn get_role(cursor: &mut Cursor<'_>) -> Result<ResourceBindingRole, EffectTraceW
         0 => Ok(ResourceBindingRole::File),
         1 => Ok(ResourceBindingRole::Buffer),
         2 => Ok(ResourceBindingRole::Target),
+        3 => Ok(ResourceBindingRole::Member),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -1056,6 +1104,18 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         57 => CanonicalRequestV1::NetStreamOptionSet { option: cursor.u64()?, enabled: get_bool(cursor)? },
         58 => CanonicalRequestV1::NetStreamOptionGet { option: cursor.u64()? },
         59 => CanonicalRequestV1::ResolveName { name: cursor.bytes()?, port: cursor.u16()? },
+        60 => CanonicalRequestV1::ReadinessOpen,
+        61 => CanonicalRequestV1::ReadinessRegister {
+            kind: get_resource_kind(cursor)?,
+            interest: get_readiness_interest(cursor)?,
+            mode: match cursor.u8()? {
+                0 => crate::ReadinessModeV1::LevelTriggered,
+                _ => return Err(EffectTraceWireError),
+            },
+            tag: cursor.u16()?,
+        },
+        62 => CanonicalRequestV1::ReadinessDeregister { tag: cursor.u16()? },
+        63 => CanonicalRequestV1::ReadinessWait { deadline: get_option(cursor, Cursor::u64)? },
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1261,8 +1321,40 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
             }
             CanonicalReplyV1::SocketAddresses(addresses)
         }
+        20 => CanonicalReplyV1::Readiness(match cursor.u8()? {
+            0 => crate::ReadinessOutcomeV1::Expired,
+            1 => {
+                let count = usize::try_from(cursor.u64()?).map_err(|_| EffectTraceWireError)?;
+                if count == 0 || count > usize::from(u16::MAX) + 1 || count > cursor.remaining() / 3 {
+                    return Err(EffectTraceWireError);
+                }
+                let head = get_readiness_event(cursor)?;
+                let mut last = head.tag();
+                let mut tail = Vec::with_capacity(count - 1);
+                for _ in 1..count {
+                    let event = get_readiness_event(cursor)?;
+                    if last >= event.tag() { return Err(EffectTraceWireError); }
+                    last = event.tag();
+                    tail.push(event);
+                }
+                crate::ReadinessOutcomeV1::Ready(head, tail)
+            }
+            _ => return Err(EffectTraceWireError),
+        }),
         _ => return Err(EffectTraceWireError),
     })
+}
+
+fn get_readiness_interest(cursor: &mut Cursor<'_>) -> Result<crate::ReadinessInterestV1, EffectTraceWireError> {
+    crate::ReadinessInterestV1::from_code(cursor.u8()?).ok_or(EffectTraceWireError)
+}
+
+fn get_readiness_event(cursor: &mut Cursor<'_>) -> Result<crate::ReadinessEventV1, EffectTraceWireError> {
+    match cursor.u8()? {
+        0 => Ok(crate::ReadinessEventV1::MemberReady(cursor.u16()?, get_readiness_interest(cursor)?)),
+        1 => Ok(crate::ReadinessEventV1::MemberReleased(cursor.u16()?)),
+        _ => Err(EffectTraceWireError),
+    }
 }
 
 fn get_resource_kind(cursor: &mut Cursor<'_>) -> Result<ResourceKindV1, EffectTraceWireError> {
@@ -1277,6 +1369,7 @@ fn get_resource_kind(cursor: &mut Cursor<'_>) -> Result<ResourceKindV1, EffectTr
         7 => Ok(ResourceKindV1::SocketListener),
         8 => Ok(ResourceKindV1::SocketStream),
         9 => Ok(ResourceKindV1::SocketDatagram),
+        10 => Ok(ResourceKindV1::ReadinessSet),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -2413,6 +2506,7 @@ mod tests {
             (ResourceKindV1::SocketListener, "resource_kind.SocketListener", 7),
             (ResourceKindV1::SocketStream, "resource_kind.SocketStream", 8),
             (ResourceKindV1::SocketDatagram, "resource_kind.SocketDatagram", 9),
+            (ResourceKindV1::ReadinessSet, "resource_kind.ReadinessSet", 10),
         ];
         for (kind, name, tag) in kinds {
             match kind {
@@ -2425,7 +2519,7 @@ mod tests {
                 | ResourceKindV1::PipeWrite
                 | ResourceKindV1::SocketListener
                 | ResourceKindV1::SocketStream
-                | ResourceKindV1::SocketDatagram => {}
+                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet => {}
             }
             let catalog_tag = crate::HOST_EFFECT_ABI_V1_BINDINGS
                 .iter()
@@ -2456,6 +2550,43 @@ mod tests {
             };
             assert_eq!(get_resource_kind(&mut cursor), Err(EffectTraceWireError));
         }
+    }
+
+    /// Normative compatibility vector. MEASURED: readiness requests and a
+    /// mixed, ordered result round-trip; unknown mode and reordered tags fail.
+    /// CLAIMED: tags append without weakening the codec's typed bounds.
+    /// GAP: registry/interest semantics are exercised by executor rows.
+    #[test]
+    fn readiness_requests_and_ordered_results_round_trip_fail_closed() {
+        use crate::{ReadinessEventV1 as E, ReadinessInterestV1 as I, ReadinessModeV1 as M, ReadinessOutcomeV1 as O};
+        let register = CanonicalRequestV1::ReadinessRegister {
+            kind: ResourceKindV1::SocketStream, interest: I::PeerClosed, mode: M::LevelTriggered, tag: 258,
+        };
+        for (tag, request) in [
+            (60, CanonicalRequestV1::ReadinessOpen), (61, register.clone()),
+            (62, CanonicalRequestV1::ReadinessDeregister { tag: 65535 }),
+            (63, CanonicalRequestV1::ReadinessWait { deadline: Some(u64::MAX) }),
+            (63, CanonicalRequestV1::ReadinessWait { deadline: None }),
+        ] {
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, &request).unwrap();
+            assert_eq!(bytes[0], tag);
+            let mut cursor = Cursor { bytes: &bytes, position: 0 };
+            assert_eq!(get_request(&mut cursor), Ok(request));
+            assert_eq!(cursor.remaining(), 0);
+        }
+        let mut bytes = Vec::new();
+        put_request(&mut bytes, &register).unwrap();
+        assert_eq!(bytes, [61, 8, 2, 0, 2, 1]);
+        bytes[3] = 1;
+        assert_eq!(get_request(&mut Cursor { bytes: &bytes, position: 0 }), Err(EffectTraceWireError));
+        let mut bytes = Vec::new();
+        let reply = CanonicalReplyV1::Readiness(O::Ready(E::MemberReady(0, I::Readable), vec![E::MemberReleased(65535)]));
+        put_reply(&mut bytes, &reply).unwrap();
+        assert_eq!(bytes[0], 20);
+        assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Ok(reply));
+        bytes[15..17].copy_from_slice(&[0, 0]);
+        assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Err(EffectTraceWireError));
     }
 
     fn representative_trace() -> LinkedEffectTrace {

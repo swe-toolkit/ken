@@ -649,6 +649,8 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::NetStreamOptionSet
         | ken_host::HostOpV1::NetStreamOptionGet => HostOpFamilyV1::Net,
         ken_host::HostOpV1::ResolveName => HostOpFamilyV1::Resolve,
+        ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::ReadinessRegister
+        | ken_host::HostOpV1::ReadinessDeregister | ken_host::HostOpV1::ReadinessWait => HostOpFamilyV1::Fs,
     }
 }
 
@@ -763,6 +765,10 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::NetStreamOptionSet => "NetStreamOptionSet",
         ken_host::HostOpV1::NetStreamOptionGet => "NetStreamOptionGet",
         ken_host::HostOpV1::ResolveName => "ResolveName",
+        ken_host::HostOpV1::ReadinessOpen => "ReadinessOpen",
+        ken_host::HostOpV1::ReadinessRegister => "ReadinessRegister",
+        ken_host::HostOpV1::ReadinessDeregister => "ReadinessDeregister",
+        ken_host::HostOpV1::ReadinessWait => "ReadinessWait",
     }
 }
 
@@ -1090,6 +1096,13 @@ const SOCKET_DATAGRAM_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
 
+const READINESS_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessDeregister, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessWait, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
+];
+
 const MAPPING_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 3] = [
     ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::MappingReadView,
@@ -1218,6 +1231,16 @@ fn validate_resource_use_acquisitions(alphabet: &BTreeSet<String>) -> Result<(),
             });
         }
     }
+    if !alphabet_contains_host_op(alphabet, ken_host::HostOpV1::ReadinessOpen) {
+        if let Some(operation) = first_reachable_operation(alphabet, &[
+            ken_host::HostOpV1::ReadinessRegister, ken_host::HostOpV1::ReadinessDeregister,
+            ken_host::HostOpV1::ReadinessWait,
+        ]) {
+            return Err(ExportError::ResourceLifetimeUseWithoutAcquire {
+                resource_kind: ken_host::ResourceKindV1::ReadinessSet, operation,
+            });
+        }
+    }
     if !alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetDatagramBind) {
         if let Some(operation) = first_reachable_operation(alphabet, &[
             ken_host::HostOpV1::NetDatagramSendTo, ken_host::HostOpV1::NetDatagramReceiveFrom,
@@ -1259,6 +1282,7 @@ fn project_resource_lifetime_obligation(
         || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetConnect)
         || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetAccept)
         || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetDatagramBind)
+        || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::ReadinessOpen)
         || alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetListenReusable)
     {
         Ok(Some(project_resource_lifetime_obligation_body(alphabet)))
@@ -1320,6 +1344,7 @@ fn project_resource_lifetime_obligation_body(
         (ken_host::ResourceKindV1::SocketStream, ken_host::HostOpV1::NetAccept, ken_host::ResourceBindingRole::File, SOCKET_STREAM_REQUIRE_SAME_AT.as_slice()),
         (ken_host::ResourceKindV1::SocketStream, ken_host::HostOpV1::NetConnect, ken_host::ResourceBindingRole::Target, SOCKET_STREAM_REQUIRE_SAME_AT.as_slice()),
         (ken_host::ResourceKindV1::SocketDatagram, ken_host::HostOpV1::NetDatagramBind, ken_host::ResourceBindingRole::Target, SOCKET_DATAGRAM_REQUIRE_SAME_AT.as_slice()),
+        (ken_host::ResourceKindV1::ReadinessSet, ken_host::HostOpV1::ReadinessOpen, ken_host::ResourceBindingRole::Target, READINESS_REQUIRE_SAME_AT.as_slice()),
     ] {
         if alphabet_contains_host_op(alphabet, operation) {
             plans.push(ResourceLifetimePlan {
@@ -1369,10 +1394,11 @@ fn validate_resource_lifetime_selection(
         ken_host::HostOpV1::NetConnect, ken_host::HostOpV1::NetListenReusable].into_iter()
         .any(|operation| alphabet_contains_host_op(alphabet, operation));
     let has_datagram = alphabet_contains_host_op(alphabet, ken_host::HostOpV1::NetDatagramBind);
+    let has_readiness = alphabet_contains_host_op(alphabet, ken_host::HostOpV1::ReadinessOpen);
 
     match value {
         Some(value)
-            if has_buffer || has_file || has_mapping || has_process || has_socket || has_datagram =>
+            if has_buffer || has_file || has_mapping || has_process || has_socket || has_datagram || has_readiness =>
         {
             validate_resource_lifetime_obligation(value, alphabet)
         }
@@ -1393,6 +1419,9 @@ fn validate_resource_lifetime_selection(
         }),
         None if has_datagram => Err(ExportError::MissingResourceLifetimePlan {
             resource_kind: ken_host::ResourceKindV1::SocketDatagram,
+        }),
+        None if has_readiness => Err(ExportError::MissingResourceLifetimePlan {
+            resource_kind: ken_host::ResourceKindV1::ReadinessSet,
         }),
         Some(_) => Err(ExportError::InvalidResourceLifetimeObligation),
         None => Ok(()),
@@ -1417,6 +1446,7 @@ fn validate_resource_lifetime_obligation(
         ken_host::ResourceKindV1::SocketListener,
         ken_host::ResourceKindV1::SocketStream,
         ken_host::ResourceKindV1::SocketDatagram,
+        ken_host::ResourceKindV1::ReadinessSet,
     ] {
         let acquisition = match resource_kind {
             ken_host::ResourceKindV1::FsHandle => ken_host::HostOpV1::FsOpen,
@@ -1428,6 +1458,7 @@ fn validate_resource_lifetime_obligation(
             ken_host::ResourceKindV1::SocketListener => ken_host::HostOpV1::NetListen,
             ken_host::ResourceKindV1::SocketStream => ken_host::HostOpV1::NetConnect,
             ken_host::ResourceKindV1::SocketDatagram => ken_host::HostOpV1::NetDatagramBind,
+            ken_host::ResourceKindV1::ReadinessSet => ken_host::HostOpV1::ReadinessOpen,
         };
         if (alphabet_contains_host_op(alphabet, acquisition)
             || (resource_kind == ken_host::ResourceKindV1::SocketStream
@@ -1472,6 +1503,7 @@ const fn canonical_resource_kind_v1(value: ken_host::ResourceKindV1) -> &'static
         ken_host::ResourceKindV1::SocketListener => "SocketListener",
         ken_host::ResourceKindV1::SocketStream => "SocketStream",
         ken_host::ResourceKindV1::SocketDatagram => "SocketDatagram",
+        ken_host::ResourceKindV1::ReadinessSet => "ReadinessSet",
     }
 }
 
@@ -1480,6 +1512,7 @@ const fn canonical_resource_binding_role(value: ken_host::ResourceBindingRole) -
         ken_host::ResourceBindingRole::File => "File",
         ken_host::ResourceBindingRole::Buffer => "Buffer",
         ken_host::ResourceBindingRole::Target => "Target",
+        ken_host::ResourceBindingRole::Member => "Member",
     }
 }
 

@@ -1602,8 +1602,8 @@ abstract namespace needs its own authority class in a successor.
 re-exports that same `SocketAddress` identity, and provides the socket
 resource operations below and a closed shutdown-direction family.
 `ResourceKind` gains the two scoped cases `ResourceKind.SocketListener`
-and `ResourceKind.SocketStream`; with §1.13.1's
-`ResourceKind.SocketDatagram` there are ten in all. The contract shapes are:
+and `ResourceKind.SocketStream`. The datagram and readiness-set kinds
+follow in §1.13.1 and §1.16. The contract shapes are:
 
 ```ken
 pub fn socket_ipv4 (octets : Vec UInt8 4) (port : UInt16) : SocketAddress
@@ -1782,7 +1782,8 @@ opaque resource kinds; resource release uses the existing operation.
 All seven stream operations are `NativeTested` and execute on both the
 interpreter and native lanes. A declared Net grant no longer triggers a
 native-build refusal. A system resolver source (§1.13.3),
-nonblocking/readiness and abstract Unix names remain subsequent work.
+nonblocking mode and abstract Unix names remain subsequent work.
+Bracketed readiness sets are specified in §1.16.
 No new kernel rule or trusted postulate is authorized. Any required trust
 growth is an operator stop.
 
@@ -1802,8 +1803,8 @@ sender's address. It reuses §1.13's `SocketAddress` identity and smart
 constructors, `Net` classes, FS-root rule and bracket release. The
 `Capability.Net.Datagram` home re-exports `SocketAddress`, `socket_ipv4`,
 `socket_ipv6` and `socket_unix_path`, and provides the operations below.
-`ResourceKind` gains the opaque scoped case `ResourceKind.SocketDatagram`,
-for ten kinds in all. The contract shapes are:
+`ResourceKind` gains the opaque scoped case `ResourceKind.SocketDatagram`.
+The contract shapes are:
 
 ```ken
 pub data DatagramFit = WholeDatagram | TruncatedDatagram

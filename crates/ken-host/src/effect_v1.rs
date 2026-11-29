@@ -7,6 +7,10 @@
 
 use std::io::{self, Read};
 
+#[path = "effect_v1/readiness.rs"]
+mod readiness;
+pub use readiness::{ReadinessEventV1, ReadinessInterestV1, ReadinessModeV1, ReadinessOutcomeV1, ReadinessRegistrationV1};
+
 /// Nanoseconds since this process first reads its monotonic clock.
 pub fn monotonic_nanoseconds_v1() -> u128 {
     static BASELINE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -111,6 +115,10 @@ pub enum HostOpV1 {
     NetStreamOptionGet = 0x070E,
     /// Spec 38 §1.13.3: the first operation of the `Resolve` family.
     ResolveName = 0x0801,
+    ReadinessOpen = 0x0901,
+    ReadinessRegister = 0x0902,
+    ReadinessDeregister = 0x0903,
+    ReadinessWait = 0x0904,
 }
 
 impl HostOpV1 {
@@ -227,7 +235,11 @@ impl HostOpV1 {
             Self::NetListenReusable => Some(Self::NetStreamOptionSet),
             Self::NetStreamOptionSet => Some(Self::NetStreamOptionGet),
             Self::NetStreamOptionGet => Some(Self::ResolveName),
-            Self::ResolveName => None,
+            Self::ResolveName => Some(Self::ReadinessOpen),
+            Self::ReadinessOpen => Some(Self::ReadinessRegister),
+            Self::ReadinessRegister => Some(Self::ReadinessDeregister),
+            Self::ReadinessDeregister => Some(Self::ReadinessWait),
+            Self::ReadinessWait => None,
         }
     }
 
@@ -309,7 +321,11 @@ impl HostOpV1 {
             | Self::NetStreamOptionGet => HostOpAvailabilityV1::NativeTested,
             // PX11-INJECTED-RESOLVER: interpreter only; a native build of a
             // caller refuses by the same typed cause.
-            Self::ResolveName => HostOpAvailabilityV1::RepresentedUnavailable,
+            Self::ResolveName
+            | Self::ReadinessOpen
+            | Self::ReadinessRegister
+            | Self::ReadinessDeregister
+            | Self::ReadinessWait => HostOpAvailabilityV1::RepresentedUnavailable,
         }
     }
 
@@ -326,6 +342,10 @@ impl HostOpV1 {
                     | Self::NetDatagramReceiveFrom
                     | Self::NetDatagramLocalAddress
                     | Self::ResolveName
+                    | Self::ReadinessOpen
+                    | Self::ReadinessRegister
+                    | Self::ReadinessDeregister
+                    | Self::ReadinessWait
             ),
         }
     }
@@ -376,7 +396,11 @@ impl HostOpV1 {
             Self::NetDatagramBind | Self::NetDatagramSendTo | Self::NetDatagramReceiveFrom
             | Self::NetDatagramLocalAddress => false,
             Self::NetListenReusable | Self::NetStreamOptionSet | Self::NetStreamOptionGet => false,
-            Self::ResolveName => false,
+            Self::ResolveName
+            | Self::ReadinessOpen
+            | Self::ReadinessRegister
+            | Self::ReadinessDeregister
+            | Self::ReadinessWait => false,
         }
     }
 }
@@ -895,6 +919,11 @@ pub fn host_effect_wire_layout_v1(
             let name = slice("name")?;
             vec![checked_u32(field("capability")?)?, name[0], name[1], checked_u32(field("port")?)?]
         }
+        HostOpV1::ReadinessOpen => Vec::new(),
+        HostOpV1::ReadinessRegister => ["set", "member", "member_kind", "interest", "mode", "tag"]
+            .into_iter().map(|name| checked_u32(field(name)?)).collect::<Result<_, _>>()?,
+        HostOpV1::ReadinessDeregister => vec![checked_u32(field("set")?)?, checked_u32(field("tag")?)?],
+        HostOpV1::ReadinessWait => vec![checked_u32(field("set")?)?, checked_u32(field("deadline")?)?],
         // Every operation has a wire layout above. There is deliberately no
         // wildcard: a new operation is a build break here until it gets one.
     };
@@ -1170,6 +1199,7 @@ pub enum ResourceKindV1 {
     SocketListener,
     SocketStream,
     SocketDatagram,
+    ReadinessSet,
 }
 
 impl ResourceKindV1 {
@@ -1186,7 +1216,8 @@ impl ResourceKindV1 {
             Self::PipeWrite => ("resource_kind.PipeWrite", Some(Self::SocketListener)),
             Self::SocketListener => ("resource_kind.SocketListener", Some(Self::SocketStream)),
             Self::SocketStream => ("resource_kind.SocketStream", Some(Self::SocketDatagram)),
-            Self::SocketDatagram => ("resource_kind.SocketDatagram", None),
+            Self::SocketDatagram => ("resource_kind.SocketDatagram", Some(Self::ReadinessSet)),
+            Self::ReadinessSet => ("resource_kind.ReadinessSet", None),
         }
     }
 }
@@ -1619,6 +1650,10 @@ pub enum ResourceOwnerV1 {
         socket: crate::net_v1::DatagramSocketV1,
         scope: crate::NetScopeV1,
         root: crate::FsHandle,
+    },
+    ReadinessSet {
+        epoll: std::os::fd::OwnedFd,
+        registrations: std::collections::BTreeMap<u16, ReadinessRegistrationV1>,
     },
 }
 
@@ -2562,7 +2597,7 @@ impl ResourceTableV1 {
             | ResourceOwnerV1::PipeWrite(_)
             | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
-            | ResourceOwnerV1::SocketDatagram { .. } => None,
+            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } => None,
             ResourceOwnerV1::Buffer(buffer) => Some(buffer.capacity() as u64),
             ResourceOwnerV1::Mapping(region) => Some(
                 mapping_accounted_capacity(region.length() as u64)
@@ -2601,7 +2636,7 @@ impl ResourceTableV1 {
             ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
             | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
-            | ResourceOwnerV1::SocketDatagram { .. } => Ok(()),
+            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } => Ok(()),
             ResourceOwnerV1::Child(child) => backend.process_settle(child.process, false),
         };
         match closed {
@@ -2668,7 +2703,7 @@ impl ResourceTableV1 {
                     ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
                     | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
                     | ResourceOwnerV1::SocketStream { .. }
-                    | ResourceOwnerV1::SocketDatagram { .. } => Ok(()),
+                    | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } => Ok(()),
                     ResourceOwnerV1::Child(child) => backend.process_settle(child.process, terminal_error),
                 };
                 Some(match closed {
@@ -2708,7 +2743,7 @@ impl ResourceTableV1 {
                     | ResourceKindV1::SpawnPlan | ResourceKindV1::ChildProcess
                     | ResourceKindV1::PipeRead | ResourceKindV1::PipeWrite
                     | ResourceKindV1::SocketListener | ResourceKindV1::SocketStream
-                    | ResourceKindV1::SocketDatagram => ResourceKindV1::FsHandle,
+                    | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet => ResourceKindV1::FsHandle,
                 },
                 actual: *actual,
             });
@@ -2883,6 +2918,20 @@ pub trait HostEffectBackendV1 {
     ) -> Result<(), IoErrorIdentityV1>;
     fn console_flush(&mut self, stream: ConsoleStreamV1) -> Result<(), IoErrorIdentityV1>;
     fn console_is_terminal(&mut self, stream: ConsoleStreamV1) -> bool;
+    fn readiness_open(&mut self) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
+        readiness::open()
+    }
+    fn readiness_control(
+        &mut self, epoll: std::os::fd::BorrowedFd<'_>, member: std::os::fd::BorrowedFd<'_>,
+        add: Option<(u16, ReadinessInterestV1)>,
+    ) -> Result<(), IoErrorIdentityV1> {
+        readiness::control(epoll, member, add)
+    }
+    fn readiness_poll(
+        &mut self, epoll: std::os::fd::BorrowedFd<'_>, maxevents: usize, timeout: i32,
+    ) -> Result<Vec<(u64, u32)>, IoErrorIdentityV1> {
+        readiness::poll(epoll, maxevents, timeout)
+    }
     fn clock_wall_now(&mut self) -> Vec<u8> {
         Vec::new()
     }
@@ -3146,6 +3195,7 @@ pub struct HostDispatchReplyV1 {
 pub enum ResourceInputsV1 {
     None,
     Target(ResourceTokenV1),
+    ReadinessMember { set: ResourceTokenV1, member: ResourceTokenV1 },
     FileBuffer {
         file: ResourceTokenV1,
         buffer: ResourceTokenV1,
@@ -3193,6 +3243,7 @@ enum ResourceAdmissionRequirementV1 {
     Target,
     FileBuffer,
     FileBufferSpan,
+    ReadinessMember,
 }
 
 impl HostOpV1 {
@@ -3293,6 +3344,10 @@ impl HostOpV1 {
             | Self::NetDatagramLocalAddress
             | Self::NetStreamOptionSet
             | Self::NetStreamOptionGet
+            | Self::ReadinessOpen
+            | Self::ReadinessRegister
+            | Self::ReadinessDeregister
+            | Self::ReadinessWait
             | Self::EntropyRandomBytes => CapabilityRequirementV1::None,
         }
     }
@@ -3317,7 +3372,10 @@ impl HostOpV1 {
             | Self::NetLocalAddress
             | Self::NetDatagramLocalAddress
             | Self::NetStreamOptionSet
-            | Self::NetStreamOptionGet => ResourceAdmissionRequirementV1::Target,
+            | Self::NetStreamOptionGet
+            | Self::ReadinessDeregister
+            | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
+            Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
             Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive
             | Self::NetDatagramReceiveFrom => ResourceAdmissionRequirementV1::FileBuffer,
             Self::FsWriteAt | Self::ResourceStreamWrite | Self::NetSend
@@ -3349,6 +3407,7 @@ impl HostOpV1 {
             | Self::NetDatagramBind
             | Self::NetListenReusable
             | Self::ResolveName
+            | Self::ReadinessOpen
             | Self::ResourceRelease
             | Self::BufferAllocate
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
@@ -3565,6 +3624,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::FsReadAt | HostOpV1::ResourceStreamRead | HostOpV1::NetReceive | HostOpV1::NetDatagramReceiveFrom, ResourceInputsV1::FileBuffer { .. })
             | (HostOpV1::FsWriteAt | HostOpV1::ResourceStreamWrite | HostOpV1::NetSend | HostOpV1::NetDatagramSendTo, ResourceInputsV1::FileBufferSpan { .. })
             | (HostOpV1::ProcessPlanPush | HostOpV1::ProcessSpawn | HostOpV1::ProcessTakePipe | HostOpV1::ProcessWait | HostOpV1::ProcessSignal | HostOpV1::NetAccept | HostOpV1::NetShutdown | HostOpV1::NetLocalAddress | HostOpV1::NetDatagramLocalAddress | HostOpV1::NetStreamOptionSet | HostOpV1::NetStreamOptionGet, ResourceInputsV1::Target(_))
+            | (HostOpV1::ReadinessRegister, ResourceInputsV1::ReadinessMember { .. })
+            | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessWait, ResourceInputsV1::Target(_))
             | (
                 HostOpV1::BufferAllocate
                     | HostOpV1::MappingAllocate
@@ -3592,7 +3653,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::NetConnect
                     | HostOpV1::NetDatagramBind
                     | HostOpV1::NetListenReusable
-                    | HostOpV1::ResolveName,
+                    | HostOpV1::ResolveName
+                    | HostOpV1::ReadinessOpen,
                 ResourceInputsV1::None
             )
     );
@@ -3686,6 +3748,10 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::NetStreamOptionSet, CanonicalRequestV1::NetStreamOptionSet { .. })
             | (HostOpV1::NetStreamOptionGet, CanonicalRequestV1::NetStreamOptionGet { .. })
             | (HostOpV1::ResolveName, CanonicalRequestV1::ResolveName { .. })
+            | (HostOpV1::ReadinessOpen, CanonicalRequestV1::ReadinessOpen)
+            | (HostOpV1::ReadinessRegister, CanonicalRequestV1::ReadinessRegister { .. })
+            | (HostOpV1::ReadinessDeregister, CanonicalRequestV1::ReadinessDeregister { .. })
+            | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
                 CanonicalRequestV1::FsHandleMetadata
@@ -3759,6 +3825,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 ..
             },
         ) => vec![file, target_buffer],
+        (ResourceAdmissionRequirementV1::ReadinessMember, ResourceInputsV1::ReadinessMember { set, member }) => vec![set, member],
         _ => unreachable!("resource shape and admission classification disagree"),
     };
     let resource_admission = if admission_tokens.is_empty() {
@@ -4659,6 +4726,31 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 Err(error) => Err(SemanticErrorV1::Resource(error)),
             }
         }
+        (HostOpV1::ReadinessOpen, CanonicalRequestV1::ReadinessOpen) => {
+            resources.readiness_open(backend).map(|(token, identity)| {
+                minted_resource = Some(token);
+                resource_bindings.push((ResourceBindingRole::Target, identity));
+                CanonicalReplyV1::ResourceAcquired {
+                    schema_version: RESOURCE_OBSERVATION_SCHEMA_VERSION_V1,
+                    resource_kind: ResourceKindV1::ReadinessSet,
+                    identity,
+                }
+            })
+        }
+        (HostOpV1::ReadinessRegister, CanonicalRequestV1::ReadinessRegister { kind, interest, mode, tag }) => {
+            let ResourceInputsV1::ReadinessMember { set, member } = resource else { unreachable!("validated resource shape") };
+            resources.readiness_register(backend, set, readiness::ReadinessRegistrationInput {
+                member, kind: *kind, interest: *interest, mode: *mode, tag: *tag,
+            }, &mut resource_bindings).map(|()| CanonicalReplyV1::Unit)
+        }
+        (HostOpV1::ReadinessDeregister, CanonicalRequestV1::ReadinessDeregister { tag }) => {
+            let ResourceInputsV1::Target(set) = resource else { unreachable!("validated resource shape") };
+            resources.readiness_deregister(backend, set, *tag, &mut resource_bindings).map(|()| CanonicalReplyV1::Unit)
+        }
+        (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { deadline }) => {
+            let ResourceInputsV1::Target(set) = resource else { unreachable!("validated resource shape") };
+            resources.readiness_wait(backend, revocation, set, *deadline, &mut resource_bindings).map(CanonicalReplyV1::Readiness)
+        }
         _ => unreachable!("operation/request shape validated before resource admission"),
     };
     if let Some(lease) = resource_admission {
@@ -4971,6 +5063,12 @@ pub enum CanonicalRequestV1 {
     NetStreamOptionGet { option: u64 },
     /// Spec 38 §1.13.3: the name bytes as given and the requested port.
     ResolveName { name: Vec<u8>, port: u16 },
+    ReadinessOpen,
+    ReadinessRegister { kind: ResourceKindV1, interest: ReadinessInterestV1, mode: ReadinessModeV1, tag: u16 },
+    ReadinessDeregister { tag: u16 },
+    /// `None` represents a well-typed deadline outside the host domain. It
+    /// remains an admitted request so set admission precedes `InvalidInput`.
+    ReadinessWait { deadline: Option<u64> },
     ResourceRelease,
 }
 
@@ -5085,6 +5183,7 @@ pub enum CanonicalReplyV1 {
     DatagramReceipt(DatagramReceiptV1),
     /// Spec 38 §1.13.3: a resolver answer, in table order.
     SocketAddresses(Vec<crate::SocketAddressV1>),
+    Readiness(ReadinessOutcomeV1),
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -5248,6 +5347,7 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::SocketAddress(_)
                 | CanonicalReplyV1::MonotonicInstant(_)
                 | CanonicalReplyV1::SocketAddresses(_)
+                | CanonicalReplyV1::Readiness(_)
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -5279,6 +5379,7 @@ pub enum ResourceBindingRole {
     File,
     Buffer,
     Target,
+    Member,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -5539,6 +5640,10 @@ mod px11_option_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod px11_resolver_tests;
+
+#[cfg(test)]
+#[path = "effect_v1/px12_readiness_tests.rs"]
+mod px12_readiness_tests;
 
 #[cfg(test)]
 mod tests {
@@ -6019,6 +6124,10 @@ mod tests {
             HostOpV1::NetDatagramLocalAddress,
             HostOpV1::NetStreamOptionSet,
             HostOpV1::NetStreamOptionGet,
+            HostOpV1::ReadinessOpen,
+            HostOpV1::ReadinessRegister,
+            HostOpV1::ReadinessDeregister,
+            HostOpV1::ReadinessWait,
         ];
         for operation in HostOpV1::ALL {
             let capability_admitted = expected.contains(&operation);
@@ -6086,6 +6195,9 @@ mod tests {
             HostOpV1::NetDatagramLocalAddress,
             HostOpV1::NetStreamOptionSet,
             HostOpV1::NetStreamOptionGet,
+            HostOpV1::ReadinessRegister,
+            HostOpV1::ReadinessDeregister,
+            HostOpV1::ReadinessWait,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6426,6 +6538,10 @@ mod tests {
             HostOpV1::MappingReadView,
             HostOpV1::MappingWriteView,
             HostOpV1::MappingAcquireFile,
+            HostOpV1::ReadinessOpen,
+            HostOpV1::ReadinessRegister,
+            HostOpV1::ReadinessDeregister,
+            HostOpV1::ReadinessWait,
         ];
         let px10_process = [
             HostOpV1::ResourceStreamRead,
@@ -6771,20 +6887,23 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// exactly the four datagram operations and ResolveName. CLAIMED: no
+    /// the datagram, resolver and readiness operations. CLAIMED: no
     /// other native-unavailable operation gains executor admission. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
-    /// The exception shrinks when Inc B promotes datagrams and empties
-    /// when native parity also lands for the resolver.
+    /// The exception shrinks when native parity lands for each family.
     #[test]
-    fn executor_admits_exactly_native_tested_plus_px11_interpreter_set() {
+    fn executor_admits_exactly_native_tested_plus_interpreter_only_set() {
         use std::collections::BTreeSet;
-        let datagram = [
+        let expected_interpreter_only = [
             HostOpV1::NetDatagramBind,
             HostOpV1::NetDatagramSendTo,
             HostOpV1::NetDatagramReceiveFrom,
             HostOpV1::NetDatagramLocalAddress,
             HostOpV1::ResolveName,
+            HostOpV1::ReadinessOpen,
+            HostOpV1::ReadinessRegister,
+            HostOpV1::ReadinessDeregister,
+            HostOpV1::ReadinessWait,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();
@@ -6795,13 +6914,13 @@ mod tests {
                     && op.availability() == HostOpAvailabilityV1::RepresentedUnavailable
             })
             .collect::<BTreeSet<_>>();
-        assert_eq!(interpreter_only, datagram, "exact PX11 interpreter-only set");
+        assert_eq!(interpreter_only, expected_interpreter_only, "exact interpreter-only set");
         for op in HostOpV1::ALL {
             if op.availability() == HostOpAvailabilityV1::NativeTested {
                 assert!(op.executor_admits(), "executor admission of {op:?}");
             }
         }
-        for op in datagram {
+        for op in expected_interpreter_only {
             assert!(!NATIVE_TESTED_TARGETS_V1.contains(&op), "{op:?} is not native tested");
         }
         for op in [

@@ -440,7 +440,7 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
         assert_region_exit_owners(
             "smoke",
             &owners,
-            &[(ReturnFold, 802, 12), (ReturnedVisSettlement, 802, 837)],
+            &[(ReturnFold, 840, 12), (ReturnedVisSettlement, 840, 875)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -467,7 +467,8 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
 /// four FSOp constructors add 41 per preceding dispatch copy, moving the same
 /// origins by 82 or 41, PX11-SOCKET-OPTION-FAMILIES's three add 28 per
 /// copy, moving them by 56 or 28, and PX11-INJECTED-RESOLVER's one adds 10
-/// per copy, moving them by 20 or 10. The checked fixture
+/// per copy, moving them by 20 or 10. PX12-READINESS-WAIT adds 38 per
+/// copy, moving the same origins by 76 or 38. The checked fixture
 /// paths, owner planes, and detached-result observations are unchanged.
 #[test]
 fn px10_argv_and_live_emit_below_process_gate() {
@@ -477,10 +478,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_argv_env_pipe",
             ARGV_ENV_PIPE,
             &[
-                (ReturnFold, 1518, 750),
-                (ReturnFold, 1763, 1523),
-                (ReturnedVisSettlement, 1518, 2141),
-                (ReturnedVisSettlement, 1763, 1858),
+                (ReturnFold, 1594, 788),
+                (ReturnFold, 1839, 1599),
+                (ReturnedVisSettlement, 1594, 2217),
+                (ReturnedVisSettlement, 1839, 1934),
             ][..],
             None,
         ),
@@ -488,10 +489,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_live_child",
             LIVE_CHILD,
             &[
-                (ReturnFold, 780, 12),
-                (ReturnFold, 1025, 785),
-                (ReturnedVisSettlement, 780, 1479),
-                (ReturnedVisSettlement, 1025, 1198),
+                (ReturnFold, 818, 12),
+                (ReturnFold, 1063, 823),
+                (ReturnedVisSettlement, 818, 1517),
+                (ReturnedVisSettlement, 1063, 1236),
             ][..],
             None,
         ),

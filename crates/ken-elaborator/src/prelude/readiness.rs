@@ -1,0 +1,83 @@
+//! Checked readiness identities on the existing FSOp carrier (spec 38 §1.16).
+
+use crate::{error::ElabError, ElabEnv};
+
+fn checked(elab: &mut ElabEnv, declaration: &str) -> Result<(), ElabError> {
+    elab.elaborate_decl(declaration)
+        .map_err(|error| ElabError::Internal(format!("prelude readiness failed: {error}")))?;
+    Ok(())
+}
+
+pub(super) fn register_types(elab: &mut ElabEnv) -> Result<(), ElabError> {
+    for declaration in [
+        "data ReadinessInterest = ReadableInterest | WritableInterest | PeerClosedInterest | ChildExitedInterest",
+        "data ReadinessMode = LevelTriggered",
+        "data ReadinessEvent = MemberReady UInt16 ReadinessInterest | MemberReleased UInt16",
+        "data ReadinessOutcome = ReadinessReady ReadinessEvent (List ReadinessEvent) | ReadinessExpired",
+    ] {
+        checked(elab, declaration)?;
+    }
+    Ok(())
+}
+
+pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
+    checked(
+        elab,
+        r#"
+      proc private_readiness_after_acquire (a : Auth) (e : Type) (r : Type)
+        (body : Resource ResourceKind.ReadinessSet -> HostIO a (ResourceBodyResult e r))
+        (acquired : Result ResourceError (Resource ResourceKind.ReadinessSet))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        match acquired {
+          Err error |-> Ret (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (ResourceBracketResult e r))
+            (Err ResourceError (ResourceBracketResult e r) error);
+          Ok set |-> bind (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (ResourceBodyResult e r) (Result ResourceError (ResourceBracketResult e r))
+            (body set)
+            (\body_result. Vis (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError (ResourceBracketResult e r))
+              (InL (FSOp a) AmbientOp
+                (PrivateBracketRelease a ResourceKind.ReadinessSet set))
+              (\settled. Ret (Coproduct (FSOp a) AmbientOp)
+                (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                (Result ResourceError (ResourceBracketResult e r))
+                (resource_settle_result_for ResourceError e r body_result settled)))
+        }
+    "#,
+    )?;
+    checked(
+        elab,
+        r#"
+      proc with_readiness_set (a : Auth) (e : Type) (r : Type)
+        (body : Resource ResourceKind.ReadinessSet -> HostIO a (ResourceBodyResult e r))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        Vis (Coproduct (FSOp a) AmbientOp)
+          (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+          (Result ResourceError (ResourceBracketResult e r))
+          (InL (FSOp a) AmbientOp (PrivateReadinessOpen a))
+          (\acquired. private_readiness_after_acquire a e r body acquired)
+    "#,
+    )?;
+    for (name, params, private_op, payload) in [
+        ("readiness_register", "(kind : ResourceKind) (member : Resource kind) (interest : ReadinessInterest) (mode : ReadinessMode) (tag : UInt16)",
+         "PrivateReadinessRegister a set kind member interest mode tag", "Unit"),
+        ("readiness_deregister", "(tag : UInt16)", "PrivateReadinessDeregister a set tag", "Unit"),
+        ("readiness_wait", "(deadline : Deadline)", "PrivateReadinessWait a set deadline", "ReadinessOutcome"),
+    ] {
+        checked(elab, &format!(r#"
+          proc {name} (a : Auth) (set : Resource ResourceKind.ReadinessSet) {params}
+            : HostIO a (Result ResourceError {payload}) visits [FS] =
+            Vis (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError {payload}) (InL (FSOp a) AmbientOp ({private_op}))
+              (\outcome. Ret (Coproduct (FSOp a) AmbientOp)
+                (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                (Result ResourceError {payload}) outcome)
+        "#))?;
+    }
+    Ok(())
+}

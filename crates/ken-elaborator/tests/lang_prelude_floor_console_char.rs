@@ -334,6 +334,27 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
     // Transition sentinel: PX11-INJECTED-RESOLVER adds the checked resolver
     // home. A later deliberate home expansion must update this inventory.
     expected_added.insert(("Capability.Net.Resolve".to_string(), "resolve_name".to_string()));
+    for name in [
+        "ReadinessInterest",
+        "ReadableInterest",
+        "WritableInterest",
+        "PeerClosedInterest",
+        "ChildExitedInterest",
+        "ReadinessMode",
+        "LevelTriggered",
+        "ReadinessEvent",
+        "MemberReady",
+        "MemberReleased",
+        "ReadinessOutcome",
+        "ReadinessReady",
+        "ReadinessExpired",
+        "with_readiness_set",
+        "readiness_register",
+        "readiness_deregister",
+        "readiness_wait",
+    ] {
+        expected_added.insert(("Capability.System.Readiness".to_string(), name.to_string()));
+    }
     for (home, name) in [
         ("Capability.Time.Monotonic", "monotonic_now"),
         ("Capability.Time.Monotonic", "sleep_until"),
