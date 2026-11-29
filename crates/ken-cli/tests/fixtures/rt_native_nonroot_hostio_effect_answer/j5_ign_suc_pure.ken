@@ -18,6 +18,6 @@ proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
   match input {
     MkProcessInput arguments _environment _cwd |-> match arguments {
       Nil |-> host_pure AFull ExitCode ExitCode.Success;
-      Cons argv0 _rest |-> ign (Suc Zero) (walk Zero argv0)
+      Cons argv0 _rest |-> ign (Suc Zero) (host_pure AFull ExitCode (ExitCode.Failure 9))
     }
   }

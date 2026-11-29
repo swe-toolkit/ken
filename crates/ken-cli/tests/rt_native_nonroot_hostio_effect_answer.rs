@@ -5,9 +5,13 @@
 //! the outcome.
 //!
 //! A full-arity call to an admitted recursive member in HostIO-answer
-//! position lowers to a call of the member's own emission
-//! (`lower_emitted_member_call`), never to an inlined first unfolding whose
-//! `Vis` would be data with no static response owner.
+//! position lowers to a call of the member's own emission, not to an inlined
+//! first unfolding whose `Vis` has no static response owner. Once performing
+//! members have been classified, R1 refuses arguments that would perform
+//! while being evaluated, including a performing call in an applied closure.
+//! R2 refuses a non-performing member on the HostIO answer route when its
+//! declared answer type has a direct HostIO head; value answers keep their
+//! calls.
 //!
 //! Every row runs through the `ken` binary. The native artifact is built
 //! with the PX11 parity profile and run with argv0 set to `ARGV0`, and the
@@ -24,23 +28,31 @@
 //!   `k`, `be`, `bw`): the walk at `Suc` fuel, effect-free walks, a
 //!   non-recursive effectful proc, a root-level `host_bind`, and `host_bind`
 //!   inspecting an effectful (`be`) or `ITree.Ret`-wrapped (`bw`) helper
-//!   answer.
-//! - **Refusal rows** (`o1`): an over-applied member, refused at build time
-//!   with the existing E0074 arity cause and no artifact.
+//!   answer. `j5` ignores a pure HostIO argument; `i1` uses its tree twice.
+//! - **Refusal rows**: `o1` keeps the existing E0074 arity cause. `h1`–`h3`,
+//!   `j1`, and `l1` pin E0079 `[host_computation_argument]`; `h6` pins E0079
+//!   `[host_answer_member_not_performed]` without an argument that performs.
 //!
-//! MEASURED: each row's native and interpreter exit status and stdout, and
-//! for `o1` the build's status, cause and output directory. CLAIMED: a
-//! full-arity HostIO-answer call to an admitted recursive member performs its
-//! answer's effects natively and exits as the interpreter does; shapes the
-//! routing does not admit keep their existing lowering or typed refusal.
-//! THE GAP: the population is these 30 programs (9 fixed rows, 19 controls,
-//! 2 refusals), one recursive group each, over literal and
-//! function-computed fuel, arity one and two, an effect in either arm, a
-//! root or non-root caller and a `host_bind` consumer. An answer that is a
-//! partial application, a closure value, or a call to a member of a mutually
-//! recursive group is not pinned here; the Architect's D0 measured all three
-//! at parity with the routing and trapping without it. Other shapes outside
-//! a direct application spine remain unclaimed.
+//! MEASURED: exact exit status and stdout for each interpreter run and each
+//! successful native run; refusal rows also check build exit status, code,
+//! cause, empty stdout and absence of artifacts. CLAIMED: parity or the
+//! specified typed refusal for these shapes, not complete HostIO lowering.
+//! THE GAP: 38 programs (9 fixed rows, 21 controls, 8 refusals), covering
+//! literal and computed fuel, arity one and two, an effect in either arm,
+//! root and non-root callers, and `host_bind` consumers. Partial application,
+//! closure-valued answers and mutually recursive groups remain unpinned.
+//! R1 has witnesses for emitted-member arguments and recursive invocation
+//! (S1/S2), not computational-IH calls or nonrecursive inline routing
+//! (S3/S4). Unapplied closure bodies are excluded; there is no witness for
+//! that exclusion because the probe already refuses with N0001. Calls through
+//! a pure emission that itself performs and HostIO `Ret` payload evaluation
+//! are unclaimed. R1 scans all match arms, so it can refuse an otherwise
+//! working call when only an untaken arm performs (`j3`). It can also refuse
+//! a `host_bind` over a non-performing member earlier than N0001 when its
+//! argument trips R1; the underlying boundary is unchanged.
+//! R2 does not resolve aliases or type-variable answer heads. It cannot
+//! distinguish a runtime `Ret` that works at the root (`h5`) from a `Vis`
+//! that traps (`h6`) at the same declared type; both are refused.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -126,13 +138,17 @@ fn assert_parity(name: &str, expected: i32, stdout: &str) {
 /// The native build refuses with E0074 and the arity cause and writes no
 /// artifact, while the interpreter runs the same program to 3 and `w`.
 fn assert_refuses(name: &str) {
+    assert_build_refuses(name, "E0074", ARITY_REFUSAL, 3, "w");
+}
+
+fn assert_build_refuses(name: &str, code: &str, cause: &str, status: i32, stdout: &str) {
     let work = tempfile::tempdir().unwrap();
     let (build, build_dir) = native_build(name, work.path());
     let stderr = String::from_utf8_lossy(&build.stderr);
     assert_eq!(build.status.code(), Some(1), "{name}: {stderr}");
     assert!(
-        stderr.contains("error[E0074]") && stderr.contains(ARITY_REFUSAL),
-        "{name}: expected E0074 `{ARITY_REFUSAL}`, got: {stderr}"
+        stderr.contains(&format!("error[{code}]")) && stderr.contains(cause),
+        "{name}: expected {code} `{cause}`, got: {stderr}"
     );
     assert!(build.stdout.is_empty(), "{name}: {:?}", build.stdout);
     let written: Vec<_> = std::fs::read_dir(&build_dir).unwrap().collect();
@@ -140,7 +156,7 @@ fn assert_refuses(name: &str) {
     let interp = interpret(name, work.path());
     assert_eq!(
         (interp.status.code(), interp.stdout.as_slice()),
-        (Some(3), b"w".as_slice()),
+        (Some(status), stdout.as_bytes()),
         "{name}: interpreter: {interp:?}"
     );
 }
@@ -229,6 +245,42 @@ parity_rows! {
     bw1_three => (11, "");
     /// Promise class: durable invariant. Control, as `bw0_three` at fuel 2.
     bw2_three => (11, "");
+    /// Promise class: durable invariant. Ignoring a pure HostIO tree does not
+    /// perform it or change the answer.
+    j5_ign_suc_pure => (5, "");
+    /// Promise class: durable invariant. A tree used twice performs twice.
+    i1_twice_walk_zero => (3, "ww");
+}
+
+macro_rules! hostio_refusal_rows {
+    ($($(#[$doc:meta])* $name:ident => ($lane:literal, $status:expr, $stdout:expr);)*) => {
+        $($(#[$doc])* #[test] fn $name() {
+            assert_build_refuses(
+                stringify!($name), "E0079", concat!("[", $lane, "]"), $status, $stdout,
+            );
+        })*
+    };
+}
+
+hostio_refusal_rows! {
+    /// Promise class: transition sentinel, retired by native deferred HostIO
+    /// arguments. The applied unfolding can perform before `rep` uses it.
+    h1_rep_suc_walk_suc => ("host_computation_argument", 3, "rw");
+    /// Promise class: transition sentinel, retired by native deferred HostIO
+    /// arguments or match-sensitive admission. The untaken arm can perform.
+    h2_rep_zero_walk_zero => ("host_computation_argument", 3, "w");
+    /// Promise class: transition sentinel, retired by native deferred HostIO
+    /// arguments. Coincidental parity on this input does not admit the call.
+    h3_rep_zero_walk_suc => ("host_computation_argument", 3, "w");
+    /// Promise class: transition sentinel, retired by native deferred HostIO
+    /// arguments. Eager evaluation would add `w` without changing status.
+    j1_ign_suc_walk_suc => ("host_computation_argument", 5, "");
+    /// Promise class: transition sentinel, retired by native deferred HostIO
+    /// arguments. The recursive call, not the root call, has the argument.
+    l1_ign2_recursive_argument => ("host_computation_argument", 5, "");
+    /// Promise class: transition sentinel, retired by native performance of
+    /// carried HostIO answers. The pure argument does not trigger R1.
+    h6_rep_suc_pure => ("host_answer_member_not_performed", 7, "r");
 }
 
 /// Promise class: normative compatibility vector for the E0074 cause text.

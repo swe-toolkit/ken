@@ -679,13 +679,25 @@ fn is_performed_call_scrutinee(expression: &RuntimeExpr, performing: &BTreeSet<S
 /// Whether evaluating `expression` runs a host effect before any closure is
 /// invoked: an `Effect`, a call of a performing member's emission, or a host
 /// computational-IH invocation. A closure body runs only when it is invoked,
-/// so it is not visited; a lexical closure's captures are. Keep the match
-/// exhaustive so a new RuntimeExpr form must be classified here.
+/// so it is not visited unless the expression applies it; a lexical
+/// closure's captures are. Keep the match exhaustive so a new RuntimeExpr form
+/// must be classified here.
 fn runtime_expression_performs(expression: &RuntimeExpr, performing: &BTreeSet<String>) -> bool {
+    runtime_expression_performs_applied(expression, 0, performing)
+}
+
+/// Whether evaluating `expression` and then applying its result `applied`
+/// times performs. Pure lowering emits an admitted member's first unfolding as
+/// closures applied in place, so an applied closure's body is evaluated here.
+fn runtime_expression_performs_applied(
+    expression: &RuntimeExpr,
+    applied: usize,
+    performing: &BTreeSet<String>,
+) -> bool {
     fn any(items: &[RuntimeExpr], performing: &BTreeSet<String>) -> bool {
         items
             .iter()
-            .any(|item| runtime_expression_performs(item, performing))
+            .any(|item| runtime_expression_performs_applied(item, 0, performing))
     }
     match expression {
         RuntimeExpr::Effect { .. } => true,
@@ -693,13 +705,13 @@ fn runtime_expression_performs(expression: &RuntimeExpr, performing: &BTreeSet<S
             !matches!(
                 kind,
                 ken_runtime::CheckedComputationalIHInvocationKind::OrdinaryApplication
-            ) || runtime_expression_performs(body, performing)
+            ) || runtime_expression_performs_applied(body, applied, performing)
         }
         RuntimeExpr::Call { callee, args } => {
             matches!(
                 callee.as_ref(),
                 RuntimeExpr::DeclarationRef { symbol } if performing.contains(symbol)
-            ) || runtime_expression_performs(callee, performing)
+            ) || runtime_expression_performs_applied(callee, applied + 1, performing)
                 || any(args, performing)
         }
         RuntimeExpr::CheckedBracketFinalizer { body, .. }
@@ -707,35 +719,46 @@ fn runtime_expression_performs(expression: &RuntimeExpr, performing: &BTreeSet<S
         | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
         | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
         | RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
-            runtime_expression_performs(body, performing)
+            runtime_expression_performs_applied(body, applied, performing)
         }
         RuntimeExpr::Let { value, body } => {
-            runtime_expression_performs(value, performing)
-                || runtime_expression_performs(body, performing)
+            runtime_expression_performs_applied(value, 0, performing)
+                || runtime_expression_performs_applied(body, applied, performing)
         }
         RuntimeExpr::If { scrutinee, then_expr, else_expr } => {
-            runtime_expression_performs(scrutinee, performing)
-                || runtime_expression_performs(then_expr, performing)
-                || runtime_expression_performs(else_expr, performing)
+            runtime_expression_performs_applied(scrutinee, 0, performing)
+                || runtime_expression_performs_applied(then_expr, applied, performing)
+                || runtime_expression_performs_applied(else_expr, applied, performing)
         }
         RuntimeExpr::Match { scrutinee, cases, .. } => {
-            runtime_expression_performs(scrutinee, performing)
-                || cases.iter().any(|case| runtime_expression_performs(&case.body, performing))
+            runtime_expression_performs_applied(scrutinee, 0, performing)
+                || cases.iter().any(|case| {
+                    runtime_expression_performs_applied(&case.body, applied, performing)
+                })
         }
         RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
-            runtime_expression_performs(scrutinee, performing)
-                || cases.iter().any(|case| runtime_expression_performs(&case.body, performing))
+            runtime_expression_performs_applied(scrutinee, 0, performing)
+                || cases.iter().any(|case| {
+                    runtime_expression_performs_applied(&case.body, applied, performing)
+                })
         }
         RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
             any(args, performing)
         }
         RuntimeExpr::Record { fields } => fields
             .iter()
-            .any(|(_, value)| runtime_expression_performs(value, performing)),
-        RuntimeExpr::Project { record, .. } => runtime_expression_performs(record, performing),
-        RuntimeExpr::LexicalClosure { captures, .. } => any(captures, performing),
-        RuntimeExpr::Closure { .. }
-        | RuntimeExpr::Value(_)
+            .any(|(_, value)| runtime_expression_performs_applied(value, 0, performing)),
+        RuntimeExpr::Project { record, .. } => {
+            runtime_expression_performs_applied(record, 0, performing)
+        }
+        RuntimeExpr::LexicalClosure { captures, body, .. } => {
+            any(captures, performing)
+                || applied > 0 && runtime_expression_performs_applied(body, applied - 1, performing)
+        }
+        RuntimeExpr::Closure { body, .. } => {
+            applied > 0 && runtime_expression_performs_applied(body, applied - 1, performing)
+        }
+        RuntimeExpr::Value(_)
         | RuntimeExpr::Var(_)
         | RuntimeExpr::DeclarationRef { .. }
         | RuntimeExpr::ImportedDeclarationRef { .. }
