@@ -282,6 +282,10 @@ fn native_artifact(name: &'static str, cell: &'static OnceLock<PathBuf>) -> &'st
 
 static INLINE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static INLINE_UNIX_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_FALSE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_KEEPALIVE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_ACCEPTED_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static INLINE_UNIX_KEEPALIVE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static CARRIED_ENABLED_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static OPTION_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static STREAM_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
@@ -354,6 +358,89 @@ fn px11_option_ipv4_stream_reads_back_a_set_option_on_both_lanes() {
 #[test]
 fn px11_option_ipv6_stream_reads_back_a_set_option_on_both_lanes() {
     assert_lane_parity("px11_option_inline.ken", &INLINE_ARTIFACT, "l.sock", "6", 0);
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and the readback seed.
+/// Promise class: durable invariant. MEASURED: a fresh IPv4 outbound NoDelay
+/// reads False, then True after a True set, and False after a False set.
+/// CLAIMED: the native lane clears the option when asked, as the interpreter
+/// does. THE GAP: this pins a specialized False on one stream and option,
+/// not carried False. Omitting the False set or encoding it as 1 leaves
+/// the preceding True in force and fails the last readback (exit 17).
+#[test]
+fn px11_option_ipv4_stream_reads_back_a_cleared_option_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_false.ken",
+        &INLINE_FALSE_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and the readback seed.
+/// Promise class: durable invariant. MEASURED: outbound IPv4 KeepAlive
+/// reads False when fresh and True after a True set, on both lanes.
+/// CLAIMED: the KeepAlive request and response survive native lowering.
+/// THE GAP: a consistent swap with NoDelay can pass this round trip. The
+/// host test `stream_options_read_back_the_kernel_value_on_every_ip_stream`
+/// distinguishes the kernel option identities independently.
+#[test]
+fn px11_option_ipv4_stream_reads_back_keepalive_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_keepalive.ken",
+        &INLINE_KEEPALIVE_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// Same durable invariant and identity boundary as the IPv4 row, on `::1`.
+#[test]
+fn px11_option_ipv6_stream_reads_back_keepalive_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_keepalive.ken",
+        &INLINE_KEEPALIVE_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and the readback seed.
+/// Promise class: durable invariant. MEASURED: the IPv4 listener's accepted
+/// stream reads NoDelay False, sets it True and reads True, on both lanes.
+/// CLAIMED: the native lane admits and uses an accepted resource for set
+/// and get. THE GAP: NoDelay and IPv4 only; this does not independently
+/// detect a consistent substitution of the other end of the stream pair.
+#[test]
+fn px11_option_accepted_ipv4_stream_reads_back_nodelay_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_inline_accepted.ken",
+        &INLINE_ACCEPTED_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1 R4).
+/// Promise class: durable invariant. MEASURED: the Unix pair is bound and
+/// KeepAlive get and set each return ResourceHostIO InvalidInput.
+/// CLAIMED: the native lane preserves the typed refusal, not the host OS's
+/// Unix SO_KEEPALIVE behavior. THE GAP: outbound only, and the host fit
+/// test, not this CLI test, establishes that no syscall was attempted.
+#[test]
+fn px11_option_unix_stream_refuses_keepalive_on_both_lanes() {
+    let bound = assert_lane_parity(
+        "px11_option_inline_unix_keepalive.ken",
+        &INLINE_UNIX_KEEPALIVE_ARTIFACT,
+        "l.sock",
+        "unix",
+        0,
+    );
+    assert!(bound, "the Unix listener was bound");
 }
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1, native readback).
