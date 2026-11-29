@@ -1,0 +1,55 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Filesystem.Authority (remove_directory)
+
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+
+-- T/F select literal flags; t/f select primitive results.
+fn recursive_flag (selector : UInt8) : Bool =
+  match eq_int (uint8_to_int selector) (84 : Int) {
+    True ↦ True;
+    False ↦
+      match eq_int (uint8_to_int selector) (70 : Int) {
+        True ↦ False;
+        False ↦
+          match eq_int (uint8_to_int selector) (116 : Int) {
+            True ↦ eq_int (1 : Int) (1 : Int);
+            False ↦ eq_int (1 : Int) (2 : Int)
+          }
+      }
+  }
+
+fn remove_exit (removed : Result FileError Unit) : ExitCode =
+  match removed {
+    Ok _ ↦ ExitCode.Success;
+    Err (MkFileError _ _ IOError.NotEmpty) ↦ ExitCode.Failure 21;
+    Err _ ↦ ExitCode.Failure 22
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 90);
+        Cons argument _ ↦
+          match bytes_at argument (0 : Int) {
+            None ↦ host_pure AFull ExitCode (ExitCode.Failure 91);
+            Some selector ↦
+              match caps {
+                ProgramCaps.MkProgramCaps cap ↦
+                  host_bind
+                    AFull
+                    (Result FileError Unit)
+                    ExitCode
+                    (host_fs
+                      AFull
+                      (Result FileError Unit)
+                      (remove_directory AFull cap (recursive_flag selector) (bytes_encode "d")))
+                    (λremoved. host_pure AFull ExitCode (remove_exit removed))
+              }
+          }
+      }
+  }

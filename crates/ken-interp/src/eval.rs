@@ -5817,6 +5817,19 @@ fn decode_stream(value: &EvalVal, ids: &ConsoleIds) -> Option<ConsoleStream> {
     }
 }
 
+/// Decode a host `Bool` operand. A literal `True` or `False` arrives as its
+/// constructor node and a primitive's result (`eq_int`, `not_bool`, ...) as
+/// the `EvalVal::Bool` immediate; both are the same `Bool`. Every other value
+/// is a malformed request.
+fn decode_bool(value: &EvalVal, ids: &ConsoleIds) -> Option<bool> {
+    match value {
+        EvalVal::Bool(b) => Some(*b),
+        EvalVal::Ctor { id, .. } if *id == ids.true_id => Some(true),
+        EvalVal::Ctor { id, .. } if *id == ids.false_id => Some(false),
+        _ => None,
+    }
+}
+
 /// Decode the surface `Deadline` into absolute monotonic nanoseconds.
 ///
 /// Deliberately fails closed on any other shape: a `Deadline` is the only
@@ -6537,10 +6550,8 @@ fn fs_dispatch<H: HostHandler>(
             fs.op_remove_file_id,
         )
     } else if op_id == fs.removedirectory_id {
-        let recursive = match args.get(2) {
-            Some(EvalVal::Ctor { id, .. }) if *id == ids.true_id => true,
-            Some(EvalVal::Ctor { id, .. }) if *id == ids.false_id => false,
-            _ => return Some(Err(())),
+        let Some(recursive) = args.get(2).and_then(|value| decode_bool(value, ids)) else {
+            return Some(Err(()));
         };
         (
             ken_host::HostOpV1::FsRemoveDirectory,
@@ -6928,10 +6939,8 @@ fn fs_dispatch<H: HostHandler>(
             _ => return Some(Err(())),
         };
         if op_id == fs.px11_op_ids[12] {
-            let enabled = match args.get(3) {
-                Some(EvalVal::Ctor { id, .. }) if *id == ids.true_id => true,
-                Some(EvalVal::Ctor { id, .. }) if *id == ids.false_id => false,
-                _ => return Some(Err(())),
+            let Some(enabled) = args.get(3).and_then(|value| decode_bool(value, ids)) else {
+                return Some(Err(()));
             };
             (ken_host::HostOpV1::NetStreamOptionSet,
              ken_host::CanonicalRequestV1::NetStreamOptionSet { option, enabled }, fs.op_metadata_id)
@@ -8491,6 +8500,27 @@ mod px5b_effect_observation_tests {
             other_id: id(),
             unit_id: id(),
             params_len: 0,
+        }
+    }
+
+    // Promise class: durable invariant. MEASURED: immediate and constructor
+    // Bools decode to their values; an Int and a different constructor refuse.
+    // CLAIMED: the host Bool decoder accepts both Bool representations but
+    // does not coerce non-Bools. THE GAP: synthetic IDs, no dispatch or I/O.
+    #[test]
+    fn host_bool_operand_accepts_both_representations_and_refuses_non_bools() {
+        let ids = console_ids();
+        let mut store = EvalStore::new();
+        let cases = [
+            (EvalVal::Bool(true), Some(true)),
+            (EvalVal::Bool(false), Some(false)),
+            (make_ctor(ids.true_id, vec![], &mut store), Some(true)),
+            (make_ctor(ids.false_id, vec![], &mut store), Some(false)),
+            (EvalVal::Int(1), None),
+            (make_ctor(ids.unit_id, vec![], &mut store), None),
+        ];
+        for (value, expected) in cases {
+            assert_eq!(decode_bool(&value, &ids), expected, "{value:?}");
         }
     }
 

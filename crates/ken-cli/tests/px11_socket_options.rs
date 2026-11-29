@@ -113,6 +113,35 @@ fn px11_option_ipv6_streams_read_back_each_option() {
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
 }
 
+fn assert_computed_true_matches_literal(literal_selector: &str, computed_selector: &str) {
+    let (literal, _, _literal_root) = readback(literal_selector);
+    assert_eq!(literal.status.code(), Some(0), "{}", describe(&literal));
+    let (computed, _, _computed_root) = readback(computed_selector);
+    assert_eq!(
+        computed.status.code(),
+        literal.status.code(),
+        "{computed_selector}: {}",
+        describe(&computed)
+    );
+    assert_eq!(computed.stdout, literal.stdout);
+    assert_eq!(computed.stderr, literal.stderr);
+}
+
+/// Promise class: durable invariant. MEASURED: the IPv4 readback cycle exits
+/// and produces the same output when `eq_int` supplies the True set operand.
+/// CLAIMED: the interpreter accepts a primitive result as the option operand.
+/// THE GAP: the kernel readback evidence is the same as in the literal row.
+#[test]
+fn px11_option_ipv4_streams_read_back_computed_true() {
+    assert_computed_true_matches_literal("4", "4c");
+}
+
+/// The IPv6 counterpart to `px11_option_ipv4_streams_read_back_computed_true`.
+#[test]
+fn px11_option_ipv6_streams_read_back_computed_true() {
+    assert_computed_true_matches_literal("6", "6c");
+}
+
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 (AC-1 R4).
 /// Promise class: durable invariant. MEASURED: under Net Unix plus FS AFull,
 /// on the Unix outbound stream and the stream accepted from it, set and get
