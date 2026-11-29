@@ -3825,6 +3825,25 @@ impl<'a> Lowering<'a> {
         }))
     }
 
+    /// The one route for a branch arm under an eliminator suffix. An empty
+    /// suffix (the arm lowers to the branch's own join) takes the ordinary
+    /// expression entry; the producer entry requires a non-empty suffix. Out
+    /// of line, so each recursive branch frame holds one call.
+    #[inline(never)]
+    pub(super) fn lower_join_arm<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        body: SourceOccurrence<'b>,
+        env: &'b [LoweringEnvironmentBinding],
+        suffix: &[EliminatorFrame<'b>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        if suffix.is_empty() {
+            self.lower_expr(builder, body, env)
+        } else {
+            self.lower_computational_producer_expr(builder, body, env, suffix)
+        }
+    }
+
     #[inline(never)]
     fn branch_join_plan_token(
         &self,
@@ -4400,8 +4419,7 @@ impl<'a> Lowering<'a> {
                 let mut terminal_trap = None;
                 for (block, branch) in [(then_block, then_expr), (else_block, else_expr)] {
                     builder.switch_to_block(block);
-                    let lowered =
-                        self.lower_computational_producer_expr(builder, branch, producer_env, arm_suffix)?;
+                    let lowered = self.lower_join_arm(builder, branch, producer_env, arm_suffix)?;
                     match &lowered {
                         LoweringOperand::Specialized(Lowered::Trap(trap)) => {
                             terminal_trap.get_or_insert_with(|| trap.clone());
@@ -5073,11 +5091,7 @@ impl<'a> Lowering<'a> {
                     {
                         let case_env = env_with([payload], frame.env);
                         let body = self.case_body_occurrence(frame.static_origin, index, &case.body)?;
-                        if arm_suffix.is_empty() {
-                            self.lower_expr(builder, body, &case_env)?
-                        } else {
-                            self.lower_computational_producer_expr(builder, body, &case_env, arm_suffix)?
-                        }
+                        self.lower_join_arm(builder, body, &case_env, arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone()))
                     };
@@ -5163,11 +5177,7 @@ impl<'a> Lowering<'a> {
                 for (block, (index, case)) in [(true_block, true_case), (false_block, false_case)] {
                     builder.switch_to_block(block);
                     let body = self.case_body_occurrence(frame.static_origin, index, &case.body)?;
-                    let lowered = if arm_suffix.is_empty() {
-                        self.lower_expr(builder, body, frame.env)?
-                    } else {
-                        self.lower_computational_producer_expr(builder, body, frame.env, arm_suffix)?
-                    };
+                    let lowered = self.lower_join_arm(builder, body, frame.env, arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
                     }
@@ -7284,8 +7294,7 @@ impl<'a> Lowering<'a> {
                 {
                     builder.switch_to_block(block);
                     let body = self.case_body_occurrence(static_origin, index, &producer_case.body)?;
-                    let lowered =
-                        self.lower_computational_producer_expr(builder, body, producer_env, arm_suffix)?;
+                    let lowered = self.lower_join_arm(builder, body, producer_env, arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
                     }
@@ -7348,7 +7357,7 @@ impl<'a> Lowering<'a> {
                         let case_env = env_with([payload], producer_env);
                         let body =
                             self.case_body_occurrence(static_origin, index, &producer_case.body)?;
-                        self.lower_computational_producer_expr(builder, body, &case_env, arm_suffix)?
+                        self.lower_join_arm(builder, body, &case_env, arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(producer_default.clone()))
                     };
@@ -8733,13 +8742,7 @@ impl<'a> Lowering<'a> {
                 match self.materialize_eliminator_frame_env(builder, eliminator, &as_nat(nat.value))? {
                     Ok(frame_env) => {
                         arm_env.extend(frame_env);
-                        if arm_suffix.is_empty() {
-                            self.lower_expr(builder, body, &arm_env)?
-                        } else {
-                            self.lower_computational_producer_expr(
-                                builder, body, &arm_env, arm_suffix,
-                            )?
-                        }
+                        self.lower_join_arm(builder, body, &arm_env, arm_suffix)?
                     }
                     Err(trap) => LoweringOperand::Specialized(Lowered::Trap(trap)),
                 };

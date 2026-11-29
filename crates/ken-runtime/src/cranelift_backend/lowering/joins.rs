@@ -1573,11 +1573,7 @@ impl<'a> Lowering<'a> {
                     let lowered = match mode {
                         OptionSelectionMode::OrdinaryJoin => self.lower_expr(builder, body, &arm_env)?,
                         OptionSelectionMode::ComposedContinuation { eliminators } => {
-                            if eliminators.is_empty() {
-                                self.lower_expr(builder, body, &arm_env)?
-                            } else {
-                                self.lower_computational_producer_expr(builder, body, &arm_env, eliminators)?
-                            }
+                            self.lower_join_arm(builder, body, &arm_env, eliminators)?
                         }
                     };
                     (body.static_origin, lowered)
@@ -1830,11 +1826,7 @@ impl<'a> Lowering<'a> {
                 let mut arm_env = env_with(arm_env, &[]);
                 arm_env.extend_from_slice(env);
                 let body = self.case_body_occurrence(static_origin, index, &case.body)?;
-                let lowered = if arm_suffix.is_empty() {
-                    self.lower_expr(builder, body, &arm_env)?
-                } else {
-                    self.lower_computational_producer_expr(builder, body, &arm_env, arm_suffix)?
-                };
+                let lowered = self.lower_join_arm(builder, body, &arm_env, arm_suffix)?;
                 match &lowered {
                     LoweringOperand::Specialized(Lowered::Trap(trap)) => {
                         terminal_trap.get_or_insert_with(|| trap.clone());
@@ -1963,7 +1955,7 @@ impl<'a> Lowering<'a> {
                         self.lower_expr(builder, body, &arm_env)?
                     }
                     DynamicConstructorContinuation::Producer { .. } => {
-                        self.lower_computational_producer_expr(builder, body, &arm_env, arm_suffix)?
+                        self.lower_join_arm(builder, body, &arm_env, arm_suffix)?
                     }
                 };
                 if self.seal_source_trap_branch(builder, &lowered)? {
