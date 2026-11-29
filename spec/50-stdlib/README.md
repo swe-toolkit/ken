@@ -748,7 +748,7 @@ or landing. Signed arithmetic, division, `Float` and
 rounding remain deferred.
 
 The **finite event-trace contract** is pinned in
-**`69-time-and-events.md`** §§1–25 (SPEC-TIME-EVENT-TRACE-CONTRACT;
+**`69-time-and-events.md`** §§1–26 (SPEC-TIME-EVENT-TRACE-CONTRACT;
 SPEC-TIME-WINDOW-MEMBERSHIP; SPEC-TIME-WINDOW-MERGE-DISTRIBUTION;
 SPEC-TIME-MERGE-MEMBERSHIP; SPEC-TIME-WINDOW-COMPOSITION;
 SPEC-TIME-MERGE-ASSOCIATIVITY; SPEC-TIME-WINDOW-ADJACENT-SPLIT;
@@ -769,7 +769,8 @@ SPEC-TIME-MERGE-SINGLETONS-SORT §21;
 SPEC-TIME-MERGE-ORDERED-SORT-APPEND §22;
 SPEC-TIME-MERGE-ALL-ORDERED-SORT-CONCAT §23;
 SPEC-TIME-WINDOW-SORT-COMMUTE §24;
-SPEC-TIME-SORT-IDEMPOTENT §25).
+SPEC-TIME-SORT-IDEMPOTENT §25;
+SPEC-TIME-MERGE-SORTED-SORT-APPEND §26).
 `Data.Time.EventTrace` uses ordinary `Event p` values in plain
 `List (Event p)` traces, non-decreasing `Nat` times, half-open
 windows and left-biased merging at ties. Its five §1–2 checked laws,
