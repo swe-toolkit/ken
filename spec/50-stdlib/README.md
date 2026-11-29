@@ -914,6 +914,10 @@ for non-injective `f`. No Option-form theorem is exported by that
 extension. Section 4.9 (SPEC-OPTIMIZATION-ARGMIN-OPTION-MAP) specifies
 `argmin_option_map` and `argmax_option_map` for lists, preserving `None`
 and mapping the chosen value in `Some` under the composed cost.
+Section 4.10 (SPEC-OPTIMIZATION-LEAST-K-SHORTLIST) specifies
+`least_k_shortlist`: selecting the least `k` from the least `k + m`
+gives the same stable prefix as direct selection, using Derived's public
+`sort::sorted_fixed` law.
 Continuous or implicit search,
 heuristics, approximation, arbitrary-order or
 multi-objective costs, greatest-cost top-k and complexity claims remain
