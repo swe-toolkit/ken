@@ -103,7 +103,8 @@ that the open client needs the law.
 - given: the two one-event traces in the shared prefix, each stamped at time 1.
 - expect: refuse `twin_swapped` with `KernelRejected TypeMismatch`, bounded to
   its declaration. The same claim with `Proved` refuses with
-  `KernelRejected TypeMismatch`; with `Refl` it refuses with `TypeMismatch` at the `Refl` token.
+  `KernelRejected TypeMismatch`; with `Refl` it refuses with `TypeMismatch`
+  at the `Refl` token.
 - measured: the closed controls produce `a_then_b` for the merge and
   `b_then_a` for sorting the swapped append; the refused law-based twin claims
   these lists equal.
