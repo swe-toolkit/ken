@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-HOSTIO-ARGUMENT-TO-RECURSIVE-MEMBER
 title: "NONROOT lowers a HostIO answer that calls an admitted recursive member to a direct call, but lower_emitted_member_call lowers every argument as a pure value, so a HostIO computation passed as an argument (rep n (walk k)) is not performed as a computation: the native build writes part of the output, drops an effect and traps with malformed borrowed process input, where the interpreter exits 3 with every effect. Lower a HostIO-typed argument to an admitted member so the native run performs exactly the interpreter's effects, or refuse the shape at build time by a typed cause"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1
