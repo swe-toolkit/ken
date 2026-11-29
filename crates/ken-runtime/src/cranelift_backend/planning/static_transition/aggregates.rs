@@ -4122,7 +4122,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::NetDatagramBind
         | Op::NetDatagramSendTo
         | Op::NetDatagramReceiveFrom
-        | Op::NetDatagramLocalAddress => (N::Absent, N::Absent),
+        | Op::NetDatagramLocalAddress
+        | Op::ResolveName => (N::Absent, N::Absent),
     };
     SynthesizedHostResultTree { error, ok }
 }

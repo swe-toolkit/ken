@@ -387,7 +387,6 @@ mod tests {
             all
         );
         assert!(native.is_disjoint(&unavailable));
-        // Transition sentinel: the deferred population is exactly the four
         // Transition sentinel: datagrams remain deferred until
         // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc B, and ResolveName until
         // its own native parity lands.
