@@ -716,6 +716,13 @@ pub theorem graph_reachable_edgeless
         (WalkHere q (graph_edgeless q) s)
         hit)
 
+pub theorem graph_union_reachable_edgeless
+      (q : Type) (fq : Finite q) (g : Graph q) (s : q) (target : q → Bool)
+    : Equal Bool
+        (graph_reachable q fq (graph_union q g (graph_edgeless q)) s target)
+        (graph_reachable q fq g s target) =
+  graph_union_reachable_absorb q fq g (graph_edgeless q) s target (λu. λv. λnone. absurd none)
+
 pub fn contains (q : Type) (d : DecEq q) (x : q) (xs : List q) : Bool =
   match xs {
     Nil ↦ False;
@@ -1246,6 +1253,14 @@ converse, and `bool_eq_from_iff` joins the two directions. The named
 lambda in the type; a client graph with the same body works by conversion.
 Since every edge query on `graph_edgeless` reduces to `False`, it is the
 least graph under edge inclusion and needs no separate public edge law.
+
+`graph_union_reachable_edgeless` puts the edgeless graph on the right of the
+union. It applies `graph_union_reachable_absorb`: the inclusion premise would
+need an edgeless edge to be `True`, so `absurd` discharges it. On the left,
+`bool_or False (edge q g u v)` reduces to `edge q g u v`, and reachability
+reads the graph only through `edge`. That orientation holds by conversion
+and needs no exported law. On the right, `bool_or (edge q g u v) False`
+cannot reduce for an open graph.
 
 For successor lists, `contains` over `list_append` is the `bool_or` of
 membership in the two inputs. Private `contains_append` inducts on the first
@@ -3604,11 +3619,11 @@ constructors (`MkGraph`, `WalkHere`, `WalkStep`, `MkCycle`, `MkReach`,
 `no_duplicates`, `all_vertices`, `all_edges_forward`, `ordered_vertices`,
 `topo_order_edge_antitone`, `topo_order_reverse`, `topo_order_union`,
 `dependency_order_or_cycle`, `graph_from_successors`, and `successors_append`.
-Its one public constant is `graph_edgeless`. Forty kernel-checked theorems
+Its one public constant is `graph_edgeless`. Forty-one kernel-checked theorems
 expose the laws, including the appended-list edge equation,
 `topo_order_reverse_vertices`, `topo_order_union_vertices`,
-`graph_reachable_edgeless`, and `graph_reachable_edge_equiv`. Every other
-helper is private to this package.
+`graph_reachable_edgeless`, `graph_reachable_edge_equiv`, and
+`graph_union_reachable_edgeless`. Every other helper is private to this package.
 
 | Reader task | Section |
 |---|---|
@@ -3665,9 +3680,12 @@ reachability package test checks the generic law and closed clients, refuses
 the complete graph's result on the edgeless graph, and checks trusted
 identity equality and the private helper's import boundary. The edge-equivalence
 package test checks the generic law and the open seed row, refuses the
-one-way-inclusion twin, and checks trusted identity equality. These package
-tests do not stand in for official conformance-runner execution or CI, and do
-not establish execution of the §2 seed.
+one-way-inclusion twin, and checks trusted identity equality. The edgeless
+union package test checks the open right-unit law, left-unit conversion,
+exact trusted identity equality, and refusal of the one-edge twin after
+checking both independent reachability values. These package tests do not
+stand in for official conformance-runner execution or CI, and do not
+establish execution of the §2 seed.
 
 [edgeless-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-edgeless.md
 [edge-equiv-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-edge-equiv.md
