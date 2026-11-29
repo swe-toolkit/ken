@@ -574,15 +574,28 @@ struct BoundDatagramNameV1 {
     address: SocketAddressV1,
 }
 
+/// What this process has released under one exact Unix datagram name: the
+/// single validated address every release of it carried, or the fact that
+/// two releases carried different addresses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ReleasedDatagramNameV1 {
+    One(SocketAddressV1),
+    Conflicting,
+}
+
 /// The per-process table from each live Unix datagram socket's exact bound
 /// name to its validated address. An entry lives from bind to release; a
-/// released entry's name and address are kept for the process lifetime,
-/// because a datagram it sent can still be queued when a later bind reuses
-/// the same descriptor number and leaf.
+/// released entry's name is kept for the process lifetime, keyed to one
+/// address or to a conflict, because a datagram it sent can still be queued
+/// when a later bind reuses the same descriptor number and leaf.
 static BOUND_DATAGRAM_NAMES: std::sync::Mutex<DatagramNameTableV1> =
-    std::sync::Mutex::new((0, Vec::new(), Vec::new()));
+    std::sync::Mutex::new((0, Vec::new(), None));
 
-type DatagramNameTableV1 = (u64, Vec<BoundDatagramNameV1>, Vec<(Vec<u8>, SocketAddressV1)>);
+type DatagramNameTableV1 = (
+    u64,
+    Vec<BoundDatagramNameV1>,
+    Option<std::collections::HashMap<Vec<u8>, ReleasedDatagramNameV1>>,
+);
 
 fn bound_datagram_names() -> std::sync::MutexGuard<'static, DatagramNameTableV1> {
     BOUND_DATAGRAM_NAMES
@@ -618,10 +631,16 @@ impl Drop for DatagramSocketV1 {
             let mut names = bound_datagram_names();
             if let Some(index) = names.1.iter().position(|entry| entry.serial == serial) {
                 let entry = names.1.remove(index);
-                if !names.2.iter().any(|(name, address)| {
-                    *name == entry.name && *address == entry.address
-                }) {
-                    names.2.push((entry.name, entry.address));
+                let released = names.2.get_or_insert_with(Default::default);
+                match released.entry(entry.name) {
+                    std::collections::hash_map::Entry::Vacant(vacant) => {
+                        vacant.insert(ReleasedDatagramNameV1::One(entry.address));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut occupied) => {
+                        if *occupied.get() != ReleasedDatagramNameV1::One(entry.address) {
+                            occupied.insert(ReleasedDatagramNameV1::Conflicting);
+                        }
+                    }
                 }
             }
         }
@@ -862,10 +881,12 @@ fn datagram_sender(
             // A name is attributed only when every bind that has recorded it in
             // this process carries the same validated address.
             if let Some(entry) = names.1.iter().rev().find(|entry| entry.name == name) {
-                if names.2.iter().all(|(released, address)| {
-                    *released != name || *address == entry.address
-                }) {
-                    return Some(entry.address.clone());
+                match names.2.as_ref().and_then(|released| released.get(&name)) {
+                    None => return Some(entry.address.clone()),
+                    Some(ReleasedDatagramNameV1::One(address)) if *address == entry.address => {
+                        return Some(entry.address.clone());
+                    }
+                    Some(_) => {}
                 }
             }
             drop(names);
@@ -1463,6 +1484,78 @@ mod tests {
         datagram_send_to(&d, &root, &b_address, b"rebound").unwrap();
         let rebound = datagram_receive_from(&b, &mut buffer).unwrap();
         assert_eq!(rebound.sender, Some(d_address), "same-address rebind keeps attribution");
+    }
+
+    /// Promise class: durable invariant. MEASURED: after 1000 releases at
+    /// distinct leaves, a datagram from a fresh live leaf arrives with the
+    /// sender's validated address. CLAIMED: unrelated releases do not remove
+    /// live sender attribution. THE GAP: one Unix receiver; this does not
+    /// measure release or receive cost.
+    #[test]
+    fn unix_datagram_live_sender_keeps_attribution_after_many_releases() {
+        let dir = DatagramDir::new("many");
+        let root = dir.root();
+        let receiver_address = dir.unix("many-b.sock");
+        let receiver = datagram_bind(&root, &receiver_address).unwrap();
+        for i in 0..1000 {
+            drop(datagram_bind(&root, &dir.unix(&format!("q{i}.sock"))).unwrap());
+        }
+        let sender_address = dir.unix("many-live.sock");
+        let sender = datagram_bind(&root, &sender_address).unwrap();
+        datagram_send_to(&sender, &root, &receiver_address, b"live").unwrap();
+        let mut buffer = [0; 4];
+        let received = datagram_receive_from(&receiver, &mut buffer).unwrap();
+        assert_eq!(received.sender, Some(sender_address));
+    }
+
+    /// Promise class: durable invariant. MEASURED: two different validated
+    /// addresses release the same kernel-recorded name; a live sender now
+    /// has that name and the second address. The receiver sees the raw name.
+    /// CLAIMED: a conflicting release is not hidden by a later matching
+    /// address. THE GAP: this constructs the collision by descriptor reuse
+    /// in one process; it does not exercise foreign senders.
+    #[test]
+    fn unix_datagram_conflicting_releases_do_not_attribute_the_second_address() {
+        let dir = DatagramDir::new("conflict");
+        let root = dir.root();
+        let receiver_address = dir.unix("conflict-b.sock");
+        let receiver = datagram_bind(&root, &receiver_address).unwrap();
+        let mut collided = None;
+        for attempt in 0..64 {
+            let first = format!("a{attempt}");
+            let second = format!("b{attempt}");
+            std::fs::create_dir(dir.0.join(&first)).unwrap();
+            std::fs::create_dir(dir.0.join(&second)).unwrap();
+            let a = datagram_bind(&root, &dir.unix(&format!("{first}/x.sock"))).unwrap();
+            let name = recorded_unix_name(&a);
+            drop(a);
+
+            let second_path = format!("{second}/x.sock");
+            let second_address = dir.unix(&second_path);
+            let b = datagram_bind(&root, &second_address).unwrap();
+            let second_matches = recorded_unix_name(&b) == name;
+            drop(b);
+            if !second_matches {
+                continue;
+            }
+            std::fs::remove_file(dir.0.join(second_path)).unwrap();
+            let c = datagram_bind(&root, &second_address).unwrap();
+            if recorded_unix_name(&c) == name {
+                collided = Some((name, c, second_address));
+                break;
+            }
+        }
+        let (name, sender, second_address) =
+            collided.expect("two releases and a live bind record the same name");
+        datagram_send_to(&sender, &root, &receiver_address, b"live").unwrap();
+        let mut buffer = [0; 4];
+        let received = datagram_receive_from(&receiver, &mut buffer).unwrap();
+        assert_ne!(
+            received.sender,
+            Some(second_address),
+            "never the second release's address"
+        );
+        assert_eq!(received.sender, Some(SocketAddressV1::Unix { path: name }));
     }
 
     /// Promise class: durable invariant. MEASURED: the sender decoder maps an

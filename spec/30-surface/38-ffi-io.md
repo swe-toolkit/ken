@@ -1905,11 +1905,19 @@ part of the address identity; a sender with a nonzero scope ID is `None`,
 because this slice's `SocketAddress` has no scope. For Unix, the host keeps
 a per-process table from each live datagram socket's exact kernel-recorded
 name to the validated `SocketAddress` it was bound with. An entry is added
-at bind. At release, its name and address move to a per-process record of
-released names, which lasts for the process lifetime. A received Unix
+at bind. At release, its name enters a per-process record of released
+names. The record keys each released name to the one validated address
+every release of that name carried, or marks the name conflicting once
+two releases of it carried different validated addresses. A received Unix
 sender name equal to a live entry is reported as that validated address
-only when every released record of the same name carries the same
-validated address. A later bind can record the same name as a released
+only when the name has no released record or its record carries that
+same address. The record lasts for the process lifetime: a datagram a
+released bind sent can stay queued at a live receiver for as long as that
+receiver lives, so forgetting a name could attribute it to a later bind.
+Its memory grows by one entry per distinct released name, holding the
+name and at most one validated address; releasing a name again under the
+same address adds nothing. Release and receive consult it by name, not
+by scanning it. A later bind can record the same name as a released
 one, because it can reuse the released bind's parent descriptor number
 with the same leaf. A datagram queued before the release still carries
 that name, and the host cannot tell the two senders apart. Otherwise a
