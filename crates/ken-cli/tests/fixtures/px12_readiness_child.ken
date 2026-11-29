@@ -11,7 +11,13 @@ import Capability.System.Readiness
     ReadinessOutcome,
     ReadinessExpired,
     ReadinessReady,
+    ReadinessEvent,
     MemberReady,
+    MemberReleased,
+    ReadinessInterest,
+    ReadableInterest,
+    WritableInterest,
+    PeerClosedInterest,
     ChildExitedInterest,
     LevelTriggered)
 
@@ -57,12 +63,25 @@ proc expect_exit
     (readiness_wait AFull set d)
     (λoutcome.
       match outcome {
-        ReadinessReady (MemberReady tag ChildExitedInterest) Nil ↦
-          match eq_int (uint16_to_int tag) (9 : Int) {
-            True ↦ next;
-            False ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+        ReadinessReady event tail ↦
+          match tail {
+            Nil ↦
+              match event {
+                MemberReady tag interest ↦
+                  match interest {
+                    ChildExitedInterest ↦
+                      match eq_int (uint16_to_int tag) (9 : Int) {
+                        True ↦ next;
+                        False ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+                      };
+                    ReadableInterest ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
+                    WritableInterest ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
+                    PeerClosedInterest ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+                  };
+                MemberReleased _ ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+              };
+            Cons _ _ ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
           };
-        ReadinessReady _ _ ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
         ReadinessExpired ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
       })
 
