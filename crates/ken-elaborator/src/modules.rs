@@ -11325,6 +11325,7 @@ mod cat_numeric_interval_public_export_tests {
             "interval_mul_point_exact",
             "interval_width_point",
             "interval_width_add",
+            "interval_width_add_point",
             "interval_width_mul",
             "interval_width_bounds_sub",
             "interval_width_zero_equiv",
