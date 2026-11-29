@@ -1,7 +1,7 @@
 ---
 id: SPEC-OPTIMIZATION-ARGMIN-OPTION-MAP
 title: "Spec 72 moves argmin and argmax over a NonEmpty map (argmin_map, argmax_map, §4.8's least_k_map), but the List-facing argmin_option and argmax_option have no map law: a client selecting over map f xs for an open list must split on xs and re-derive the Cons case through argmin_map. Rule from a checked D0 at zero trust that argmin_option and argmax_option over map f xs are the mapped choice under cost composed with f, and state both with a seed whose accepted row is open"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1
