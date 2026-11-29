@@ -109,7 +109,8 @@ fn run_plain_recursive_match_census() {
     let native = ken_runtime::run_bound_process_effect_observation(
         &compiled.artifact,
         &ken_runtime::NativeEffectRunOptionsV1 {
-            arguments: Vec::new(),
+            // The Nil/Cons witness needs one program argument on both lanes.
+            arguments: vec!["native-program".into()],
             environment: Vec::new(),
             cwd: output.path().to_owned(),
             plan_hash: compiled.plan_transport_hash,
@@ -117,8 +118,6 @@ fn run_plain_recursive_match_census() {
     )
     .expect("ordinary match executes natively");
     let mut host = ken_interp::PosixHost::new_at(output.path());
-    // The linked process supplies argv0, so present the same nonempty argument
-    // shape explicitly to the interpreter for this Nil/Cons source match.
     let interpreted = ken_cli::run_program_effect_observation(
         PLAIN_MATCH_WITNESS,
         ken_cli::SourceFormat::Ken,

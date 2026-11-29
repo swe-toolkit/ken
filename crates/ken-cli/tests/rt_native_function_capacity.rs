@@ -121,7 +121,11 @@ fn final_sizes(root: &Path) -> BTreeMap<String, [usize; 3]> {
 }
 
 fn assert_fixture_run(artifact: &Path, cwd: &Path) {
-    let ran = Command::new(artifact).current_dir(cwd).output().unwrap();
+    let ran = Command::new(artifact)
+        .arg("x")
+        .current_dir(cwd)
+        .output()
+        .unwrap();
     assert_eq!(ran.status.code(), Some(3), "{ran:?}");
     assert_eq!(ran.stdout, b"w", "{ran:?}");
 }

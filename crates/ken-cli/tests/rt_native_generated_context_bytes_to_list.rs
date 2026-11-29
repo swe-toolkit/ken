@@ -67,7 +67,7 @@ fn assert_row_on_stated_stack(
     .enumerate()
     {
         std::fs::write(dir.path().join("ac0.bin"), contents).expect("FS input");
-        let args = vec![std::ffi::OsString::from_vec(vec![2u8])];
+        let args = vec!["ken".into(), std::ffi::OsString::from_vec(vec![2u8])];
         let native = ken_runtime::run_bound_process_effect_observation(
             &build.artifact,
             &ken_runtime::NativeEffectRunOptionsV1 {

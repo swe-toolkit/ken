@@ -25,8 +25,8 @@ use crate::{
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RawProcessInput {
-    /// Arguments after argv[0]. The runner supplies the exact produced artifact
-    /// path as argv[0] to both lanes.
+    /// Scenario arguments. The differential driver prepends the artifact path
+    /// as an explicit first argument on both lanes for existing fixture shapes.
     pub arguments: Vec<Vec<u8>>,
     pub environment: Vec<(Vec<u8>, Vec<u8>)>,
 }
@@ -782,7 +782,7 @@ impl CanonicalDifferentialRun {
     /// Mutate the real launch binding; the production decoder must fail closed.
     pub fn rejects_wrong_plan_binding(&self) -> bool {
         let options = NativeEffectRunOptionsV1 {
-            arguments: self.process_input_arguments[1..]
+            arguments: self.process_input_arguments
                 .iter()
                 .map(|argument| raw_os_string(argument))
                 .collect::<Result<Vec<_>, _>>()
@@ -864,8 +864,7 @@ fn execute_scenario_on_compiler_stack(
     )
     .map_err(|error| HarnessError::NativeBuild(error.to_string()))?;
 
-    let argv0 = raw_path_bytes(&build.artifact.executable_path)?;
-    let mut arguments = vec![argv0];
+    let mut arguments = vec![raw_path_bytes(&build.artifact.executable_path)?];
     arguments.extend(scenario.process_input.arguments.clone());
     let shared_root = shared.map(|choice| match choice {
         SharedScenarioRoot::MetadataFixture | SharedScenarioRoot::DirectoryFixture => roots.interpreter().to_path_buf(),
@@ -926,9 +925,7 @@ fn execute_scenario_on_compiler_stack(
     };
 
     let options = NativeEffectRunOptionsV1 {
-        arguments: scenario
-            .process_input
-            .arguments
+        arguments: arguments
             .iter()
             .map(|argument| raw_os_string(argument))
             .collect::<Result<Vec<_>, _>>()?,

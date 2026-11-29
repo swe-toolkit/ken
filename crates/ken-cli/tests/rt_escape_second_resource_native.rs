@@ -1477,11 +1477,11 @@ fn computed_bracket_exit_keeps_both_statuses() {
     )
     .expect("computed bracket result native-builds");
     for (extra, expected) in [(None, 0), (Some("extra"), 23)] {
-        let native_arguments: Vec<std::ffi::OsString> = extra.into_iter().map(Into::into).collect();
-        // The linked entry includes argv[0]; the interpreter API takes argv
-        // as supplied, so pass the same executable path before the extra arg.
-        let arguments: Vec<_> = std::iter::once(output.artifact.executable_path.as_os_str())
-            .chain(native_arguments.iter().map(|arg| arg.as_os_str()))
+        // The fixture distinguishes one argument from two; the first is data,
+        // not the executable name supplied by the OS.
+        let native_arguments: Vec<std::ffi::OsString> =
+            std::iter::once("first").chain(extra).map(Into::into).collect();
+        let arguments: Vec<_> = native_arguments.iter()
             .map(|arg| arg.as_encoded_bytes().to_vec())
             .collect();
         let mut host = ken_interp::PosixHost::new_at(root.path());

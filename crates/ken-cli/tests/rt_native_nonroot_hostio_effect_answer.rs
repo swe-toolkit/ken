@@ -14,9 +14,9 @@
 //! calls.
 //!
 //! Every row runs through the `ken` binary. The native artifact is built
-//! with the PX11 parity profile and run with argv0 set to `ARGV0`, and the
-//! interpreter runs `ken run <fixture> -- ARGV0`, so both lanes take the
-//! `Cons argv0` arm on the same bytes; `a1` and `a2` exit with argv0's
+//! with the PX11 parity profile and run with `FIRST_ARGUMENT`, also passed
+//! after `--` to `ken run`. Both lanes take the `Cons argv0` fixture arm on
+//! the same first argument bytes; `a1` and `a2` exit with that argument's
 //! length, so a lane that saw other bytes disagrees. Rows:
 //! - **Fixed rows** (`e0`, `a1_argv_len_zero`, `v1_single_zero`, `s1`, `v5`,
 //!   `v6`): the first unfolding's taken arm performs. `e0` is the
@@ -57,13 +57,12 @@
 //! distinguish a runtime `Ret` that works at the root (`h5`) from a `Vis`
 //! that traps (`h6`) at the same declared type; both are refused.
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// The argv0 both lanes receive. Four bytes, so a length-dependent row
+/// The first program argument is four bytes, so a length-dependent row
 /// exits 4, distinct from the trap's status 1 and from `Failure 0`'s 1.
-const ARGV0: &str = "abcd";
+const FIRST_ARGUMENT: &str = "abcd";
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
@@ -82,7 +81,7 @@ fn interpret(name: &str, cwd: &Path) -> Output {
         .arg("run")
         .arg(fixture(name))
         .arg("--")
-        .arg(ARGV0)
+        .arg(FIRST_ARGUMENT)
         .output()
         .expect("run checked Ken source")
 }
@@ -119,7 +118,7 @@ fn assert_parity(name: &str, expected: i32, stdout: &str) {
         "{name}: {artifact:?}"
     );
     let native = Command::new(&artifact)
-        .arg0(ARGV0)
+        .arg(FIRST_ARGUMENT)
         .current_dir(work.path())
         .output()
         .unwrap();
@@ -182,7 +181,7 @@ parity_rows! {
     /// which both lanes report as status 1.
     e0_zero => (1, "w");
     /// Promise class: durable invariant. As `e0_zero`, answering
-    /// `Failure |argv0|`, so both lanes exit 4 only if both saw `ARGV0`.
+    /// `Failure |argv0|`, so both lanes exit 4 on `FIRST_ARGUMENT`.
     a1_argv_len_zero => (4, "w");
     /// Promise class: durable invariant. A one-parameter walk at `Zero`.
     v1_single_zero => (3, "w");

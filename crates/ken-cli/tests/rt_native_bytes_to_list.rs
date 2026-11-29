@@ -2,7 +2,7 @@
 #![cfg(target_os = "linux")]
 
 use std::ffi::OsStr;
-use std::os::unix::{ffi::OsStrExt, process::CommandExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -67,12 +67,10 @@ fn check_exit(out: Output, expected: i32, lane: &str, name: &str) {
 }
 
 fn run(exe: &Path, root: &Path, argv: &[&[u8]]) -> Command {
-    let (first, rest) = argv.split_first().expect("explicit argv[0]");
     let mut cmd = Command::new(exe);
     cmd.current_dir(root)
         .env_remove("KEN_HOST_OBSERVATION_PATH")
-        .arg0(OsStr::from_bytes(first))
-        .args(rest.iter().map(|arg| OsStr::from_bytes(arg)));
+        .args(argv.iter().map(|arg| OsStr::from_bytes(arg)));
     cmd
 }
 

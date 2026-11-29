@@ -161,12 +161,10 @@ fn assert_agreement(arguments: &[&str], expected_exit: i32) {
     )
     .expect("linked recursive artifact runs");
 
-    let mut argv = vec![b"ken".to_vec()];
-    argv.extend(
-        arguments
-            .iter()
-            .map(|argument| argument.as_bytes().to_vec()),
-    );
+    let argv: Vec<_> = arguments
+        .iter()
+        .map(|argument| argument.as_bytes().to_vec())
+        .collect();
     let mut host = ken_interp::CaptureHost::new(Vec::new());
     let interpreted = ken_cli::run_program_effect_observation(
         PROGRAM,
@@ -216,7 +214,7 @@ fn assert_agreement(arguments: &[&str], expected_exit: i32) {
 // producer plus the computed value, not the mutation.
 #[test]
 fn dynamic_zero_seed_takes_the_base_case() {
-    assert_agreement(&[], 0);
+    assert_agreement(&["first"], 0);
 }
 
 // Readmitted under RT-IGNORED-PASSING-ROWS, rows 2 and 3 of 11.
@@ -251,7 +249,7 @@ fn dynamic_zero_seed_takes_the_base_case() {
 // producer plus the computed value, not the mutation.
 #[test]
 fn dynamic_multistep_seed_preserves_updated_parameter_order() {
-    assert_agreement(&["three"], 7);
+    assert_agreement(&["first", "three"], 7);
 }
 
 #[test]

@@ -210,6 +210,7 @@ fn public_source_observes_raw_argv_environment_cwd_bytes_in_field_order() {
 
     let run = |argument: u8| {
         Command::new(&output.artifact.executable_path)
+            .arg("first")
             .arg(OsString::from_vec(vec![argument]))
             .env_clear()
             .env("K", OsString::from_vec(vec![0xfe]))
@@ -531,6 +532,7 @@ proc main (input : ProcessInput) (_caps : ProgramCaps APartial)
             .expect("checked BrokenPipe observer reaches the linked artifact");
 
     let mut child = Command::new(&output.artifact.executable_path)
+        .arg("first")
         .arg(std::ffi::OsString::from_vec(vec![b'x'; 96 * 1024]))
         .env(
             "KEN_HOST_OBSERVATION_PATH",
@@ -620,7 +622,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     let observation = ken_runtime::run_bound_process_effect_observation(
         &output.artifact,
         &ken_runtime::NativeEffectRunOptionsV1 {
-            arguments: vec!["px5.bin".into(), "retained".into()],
+            arguments: vec!["first".into(), "px5.bin".into(), "retained".into()],
             environment: Vec::new(),
             cwd: dir.clone(),
             plan_hash: output.plan_transport_hash,
@@ -716,7 +718,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps APartial)
     let native = ken_runtime::run_bound_process_effect_observation(
         &output.artifact,
         &ken_runtime::NativeEffectRunOptionsV1 {
-            arguments: vec![std::ffi::OsString::from("shared.bin")],
+            arguments: vec!["ken".into(), "shared.bin".into()],
             environment: Vec::new(),
             cwd: dir.clone(),
             plan_hash: output.plan_transport_hash,
@@ -833,6 +835,7 @@ proc main (input : ProcessInput) (caps : ProgramCaps AFull)
     )
             .expect("checked FS denial program reaches the artifact");
     let ran = Command::new(&output.artifact.executable_path)
+        .arg("first")
         .arg("../escape")
         .current_dir(&dir)
         .output()

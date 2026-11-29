@@ -72,6 +72,7 @@ fn run_row(label: &'static str, payload: &'static str) -> Row {
             )
             .unwrap_or_else(|error| panic!("{label}: native build: {error:?}"));
             let process = std::process::Command::new(&compiled.artifact.executable_path)
+                .arg("native-program")
                 .current_dir(root.path())
                 .output()
                 .unwrap_or_else(|error| panic!("{label}: native run: {error:?}"));

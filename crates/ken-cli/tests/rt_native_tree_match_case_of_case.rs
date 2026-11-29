@@ -210,7 +210,7 @@ fn console_direct_exit_nested_match_uses_existing_route() {
         let native = ken_runtime::run_bound_process_effect_observation(
             &artifact.artifact,
             &ken_runtime::NativeEffectRunOptionsV1 {
-                arguments: vec![std::ffi::OsString::from_vec(vec![byte])],
+                arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![byte])],
                 environment: Vec::new(),
                 cwd: dir.path().to_owned(),
                 plan_hash: artifact.plan_transport_hash,
@@ -326,7 +326,7 @@ fn carrier_root_exit_nested_match_agrees_with_interpreter() {
         let native = ken_runtime::run_bound_process_effect_observation(
             &artifact.artifact,
             &ken_runtime::NativeEffectRunOptionsV1 {
-                arguments: vec![std::ffi::OsString::from_vec(vec![byte])],
+                arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![byte])],
                 environment: Vec::new(),
                 cwd: dir.path().to_owned(),
                 plan_hash: artifact.plan_transport_hash,
@@ -404,7 +404,7 @@ fn shared_bind_exit_code_arm_matches_interpreter(byte: u8, stdout: &[u8], exit: 
     let native = ken_runtime::run_bound_process_effect_observation(
         &artifact.artifact,
         &ken_runtime::NativeEffectRunOptionsV1 {
-            arguments: vec![std::ffi::OsString::from_vec(vec![byte])],
+            arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![byte])],
             environment: Vec::new(),
             cwd: dir.path().to_owned(),
             plan_hash: artifact.plan_transport_hash,
@@ -484,7 +484,7 @@ fn option_outer_family_matches_interpreter_while_exit_code_uses_d1() {
         let native = ken_runtime::run_bound_process_effect_observation(
             &artifact.artifact,
             &ken_runtime::NativeEffectRunOptionsV1 {
-                arguments: vec![std::ffi::OsString::from_vec(vec![byte])],
+                arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![byte])],
                 environment: Vec::new(),
                 cwd: dir.path().to_owned(),
                 plan_hash: artifact.plan_transport_hash,
@@ -558,7 +558,7 @@ fn root_exit_closed_and_runtime_failure_agree_on_both_bytes() {
             let native = ken_runtime::run_bound_process_effect_observation(
                 &artifact.artifact,
                 &ken_runtime::NativeEffectRunOptionsV1 {
-                    arguments: vec![std::ffi::OsString::from_vec(vec![byte])],
+                    arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![byte])],
                     environment: Vec::new(),
                     cwd: dir.path().to_owned(),
                     plan_hash: artifact.plan_transport_hash,
@@ -614,7 +614,7 @@ fn checked_inner_nonexit_result_and_outer_exit_match_interpreter() {
             let native = ken_runtime::run_bound_process_effect_observation(
                 &artifact.artifact,
                 &ken_runtime::NativeEffectRunOptionsV1 {
-                    arguments: vec![std::ffi::OsString::from_vec(vec![byte])],
+                    arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![byte])],
                     environment: Vec::new(),
                     cwd: dir.path().to_owned(),
                     plan_hash: artifact.plan_transport_hash,
@@ -686,7 +686,7 @@ fn root_exit_ret_carried_success_and_failure_zero_match_interpreter() {
         let native = ken_runtime::run_bound_process_effect_observation(
             &artifact.artifact,
             &ken_runtime::NativeEffectRunOptionsV1 {
-                arguments: vec![std::ffi::OsString::from_vec(vec![1])],
+                arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![1])],
                 environment: Vec::new(),
                 cwd: dir.path().to_owned(),
                 plan_hash: artifact.plan_transport_hash,
