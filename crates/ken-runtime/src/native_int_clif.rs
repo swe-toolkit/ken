@@ -4,7 +4,7 @@
 //! knowledge.  The JIT and linked starters own only a zeroed header and its
 //! lifetime; all validation and integer semantics live in the local CLIF graph.
 
-use crate::cranelift_backend::surface::LoweringCause;
+use crate::cranelift_backend::surface::{LoweringCause, define_native_function};
 use cranelift_codegen::ir::{
     types, AbiParam, Function, InstBuilder, MemFlags, StackSlotData, StackSlotKind, UserFuncName,
 };
@@ -194,9 +194,7 @@ fn finish<M: Module>(
     crate::cranelift_backend::scale_b_record_native_int(&func);
     let mut ctx = module.make_context();
     std::mem::swap(&mut ctx.func, &mut func);
-    module
-        .define_function(id, &mut ctx)
-        .map_err(|e| backend_module(LoweringCause::Backend, e.to_string()))
+    define_native_function(module, id, &mut ctx)
 }
 
 fn define_resolve<M: Module>(

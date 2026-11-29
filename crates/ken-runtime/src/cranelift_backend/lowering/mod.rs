@@ -7828,13 +7828,12 @@ impl From<Lowered> for LoweringOperand {
     }
 }
 
-/// Production bound on one generated function's instructions, values and
-/// blocks. Cranelift packs entity indices into 24-bit value records
-/// (`ir/dfg.rs` `encode_narrow_field`) and reserves the all-ones index. A
-/// debug build panics on an out-of-range index; a release build encodes it
-/// unchecked. The 2^23 bound leaves room for emission between seam checks.
-/// A single source occurrence that exhausts that margin can still panic in
-/// debug; the define backstop refuses the oversized function in release.
+/// Bound on one generated function's CLIF instruction, value and block indices.
+/// Cranelift packs entity indices into 24-bit value records (`ir/dfg.rs`
+/// `encode_narrow_field`) and reserves the all-ones index. This is not the binding
+/// native size limit: register allocation refuses a function past `VReg::MAX`
+/// virtual registers at definition, which `define_native_function` reports as
+/// Capacity. The 2^23 bound leaves room for emission between seam checks.
 pub(in crate::cranelift_backend) const NATIVE_FUNCTION_ENTITY_LIMIT: usize = 1 << 23;
 
 fn native_function_entity_limit() -> usize {

@@ -23,7 +23,7 @@
 
 use super::core::{AmbientBodyAuthority, CheckedFrameFunctionScope, CheckedTokenFunctionScope};
 use super::*;
-use crate::cranelift_backend::surface::LoweringCause;
+use crate::cranelift_backend::surface::{LoweringCause, define_native_function};
 // `close_host_effect_seat_ledger`'s own `#[cfg(test)]` mutation check reaches
 // these directly; moved to `effects.rs` at `RT-EMITTER-EFFECTS-SPLIT` `D1`.
 #[cfg(test)]
@@ -8644,9 +8644,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        module
-            .define_function(id, &mut ctx)
-            .map_err(|error| backend_module(LoweringCause::Backend, error.to_string()))?;
+        define_native_function(module, id, &mut ctx)?;
         defined += 1;
     }
     Ok(defined)
@@ -8995,9 +8993,7 @@ pub(super) fn define_root_adapter<M: Module>(
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
     check_function_entity_capacity(&ctx.func, "define")?;
-    module
-        .define_function(adapter_id, &mut ctx)
-        .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))
+    define_native_function(module, adapter_id, &mut ctx)
 }
 
 /// **`D2` — define every declared unit against its declared activation frame.**
@@ -11167,9 +11163,7 @@ fn define_transfer_helper_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        module
-            .define_function(id, &mut ctx)
-            .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
+        define_native_function(module, id, &mut ctx)?;
     }
     Ok(())
 }
@@ -11933,9 +11927,7 @@ fn define_unit_body<M: Module>(
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
     check_function_entity_capacity(&ctx.func, "define")?;
-    module
-        .define_function(id, &mut ctx)
-        .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
+    define_native_function(module, id, &mut ctx)?;
     define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
     // ⛔ Counted HERE, adjacent to `define_function`, and NOT at the call site
     // in the loop above -- where it was first written and where it was
@@ -13348,9 +13340,7 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        module
-            .define_function(body.target, &mut ctx)
-            .map_err(|error| backend_module(LoweringCause::Backend, error.to_string()))?;
+        define_native_function(module, body.target, &mut ctx)?;
     }
     Ok(())
 }

@@ -34,6 +34,81 @@ use cranelift_module::{Linkage, Module};
 use crate::cranelift_backend::lowering::require_i64_for_artifact_tests;
 use crate::cranelift_backend::lowering::verify_cranelift_function_for_artifact_tests as verify_cranelift_function;
 
+// Define-time capacity rows (x86-64): the two chain lengths straddle this
+// shape's register-allocation limit, not a portable or exact threshold.
+// The real object module exercises classification at definition. No Ken
+// source row in CI reaches this refusal; the CLI entity-capacity tests cover
+// propagation for their earlier refusal seam, not this define-time cause.
+// Other define errors, including ImplLimitExceeded, remain Backend.
+#[cfg(target_arch = "x86_64")]
+mod define_size_capacity {
+    use super::*;
+    use crate::cranelift_backend::surface::define_native_function;
+    use cranelift_codegen::Context;
+    use cranelift_module::FuncId;
+
+    fn add_chain(module: &mut impl Module, steps: usize) -> (FuncId, Context) {
+        let mut signature = module.make_signature();
+        signature.params.push(AbiParam::new(types::I64));
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_function("add_chain", Linkage::Local, &signature)
+            .expect("declare add chain");
+        let mut ctx = module.make_context();
+        ctx.func = Function::with_name_signature(UserFuncName::user(9, id.as_u32()), signature);
+        let mut builder_ctx = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut ctx.func, &mut builder_ctx);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        builder.seal_block(entry);
+        let mut sum = builder.block_params(entry)[0];
+        for _ in 0..steps {
+            sum = builder.ins().iadd_imm(sum, 1);
+        }
+        builder.ins().return_(&[sum]);
+        builder.finalize();
+        (id, ctx)
+    }
+
+    /// Durable invariant: a real define-time size refusal reports Capacity
+    /// and names the rejected function, without pinning the threshold.
+    #[test]
+    fn over_limit_defines_as_named_capacity_refusal() {
+        let mut module = new_object_module("define-over-limit").expect("object module");
+        let (id, mut ctx) = add_chain(&mut module, 720_000);
+        let name = ctx.func.name.to_string();
+        let error = define_native_function(&mut module, id, &mut ctx)
+            .expect_err("oversized chain must fail at definition");
+        let reason = error.to_string();
+        assert_eq!(error.code().as_str(), "N0002", "{reason}");
+        assert_eq!(error.cause(), LoweringCause::Capacity);
+        assert!(reason.contains("too large for Cranelift register allocation"), "{reason}");
+        assert!(reason.contains(&name), "expected {name} in {reason}");
+    }
+
+    /// Durable invariant: an admitted function of the same shape still
+    /// defines and computes its result.
+    #[test]
+    fn under_limit_defines_and_runs() {
+        const STEPS: usize = 640_000;
+        let mut object = new_object_module("define-under-limit").expect("object module");
+        let (id, mut ctx) = add_chain(&mut object, STEPS);
+        define_native_function(&mut object, id, &mut ctx).expect("under-limit object definition");
+        drop(ctx);
+        drop(object);
+
+        let mut jit = new_jit_module().expect("JIT module");
+        let (id, mut ctx) = add_chain(&mut jit, STEPS);
+        define_native_function(&mut jit, id, &mut ctx).expect("under-limit JIT definition");
+        jit.finalize_definitions().expect("finalize add chain");
+        // SAFETY: the finalized function has the machine ABI and the one-i64
+        // parameter / one-i64 return signature constructed by add_chain.
+        let add: extern "C" fn(i64) -> i64 = unsafe { mem::transmute(jit.get_finalized_function(id)) };
+        assert_eq!(add(0), STEPS as i64);
+    }
+}
+
 /// Promise: durable invariant. MEASURED: a non-admission failure with an
 /// untouched identity Cell leaves the driver at one attempt and no forced
 /// origins. CLAIMED: only the lowerer's recorded scalar refusal retries.

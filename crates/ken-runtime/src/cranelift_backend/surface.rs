@@ -9,6 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use cranelift_codegen::CodegenError;
+use cranelift_module::{FuncId, Module, ModuleError};
+
 use crate::{
     KenCheckedProofErasureBoundaryReport, RuntimeArtifactValidationError,
     RuntimeArtifactValidationReport, RuntimeGroundValue, RuntimeIrRunReport, RuntimeObservation,
@@ -650,4 +653,25 @@ pub(super) fn backend(failure: BackendFailure) -> CraneliftBackendError {
 
 pub(crate) fn backend_module(cause: LoweringCause, reason: String) -> CraneliftBackendError {
     backend(BackendFailure::Module { reason, cause })
+}
+
+/// Defines `ctx.func` as `id`. Cranelift's refusal of a function as too large
+/// for register allocation is the binding per-function native limit, so it is
+/// a capacity refusal naming the function. Every other define error is Backend.
+pub(crate) fn define_native_function<M: Module>(
+    module: &mut M,
+    id: FuncId,
+    ctx: &mut cranelift_codegen::Context,
+) -> Result<(), CraneliftBackendError> {
+    match module.define_function(id, ctx) {
+        Ok(()) => Ok(()),
+        Err(ModuleError::Compilation(CodegenError::CodeTooLarge)) => Err(backend_module(
+            LoweringCause::Capacity,
+            format!(
+                "function {} is too large for Cranelift register allocation",
+                ctx.func.name
+            ),
+        )),
+        Err(error) => Err(backend_module(LoweringCause::Backend, error.to_string())),
+    }
 }
