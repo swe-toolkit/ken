@@ -689,15 +689,19 @@ fn runtime_expression_performs(expression: &RuntimeExpr, performing: &BTreeSet<S
 /// Whether evaluating `expression` and then applying its result `applied`
 /// times performs. Pure lowering emits an admitted member's first unfolding as
 /// closures applied in place, so an applied closure's body is evaluated here.
+/// A pending application is inherited by every operand that can supply a
+/// node's value (a projected field, a let-bound or matched value, a capture or
+/// an argument reached through a binder), so no flow form can carry an applied
+/// closure past this check. Only a closure that nothing applies is skipped.
 fn runtime_expression_performs_applied(
     expression: &RuntimeExpr,
     applied: usize,
     performing: &BTreeSet<String>,
 ) -> bool {
-    fn any(items: &[RuntimeExpr], performing: &BTreeSet<String>) -> bool {
+    fn any(items: &[RuntimeExpr], applied: usize, performing: &BTreeSet<String>) -> bool {
         items
             .iter()
-            .any(|item| runtime_expression_performs_applied(item, 0, performing))
+            .any(|item| runtime_expression_performs_applied(item, applied, performing))
     }
     match expression {
         RuntimeExpr::Effect { .. } => true,
@@ -712,7 +716,7 @@ fn runtime_expression_performs_applied(
                 callee.as_ref(),
                 RuntimeExpr::DeclarationRef { symbol } if performing.contains(symbol)
             ) || runtime_expression_performs_applied(callee, applied + 1, performing)
-                || any(args, performing)
+                || any(args, applied, performing)
         }
         RuntimeExpr::CheckedBracketFinalizer { body, .. }
         | RuntimeExpr::CheckedJoinSite { body, .. }
@@ -722,7 +726,7 @@ fn runtime_expression_performs_applied(
             runtime_expression_performs_applied(body, applied, performing)
         }
         RuntimeExpr::Let { value, body } => {
-            runtime_expression_performs_applied(value, 0, performing)
+            runtime_expression_performs_applied(value, applied, performing)
                 || runtime_expression_performs_applied(body, applied, performing)
         }
         RuntimeExpr::If { scrutinee, then_expr, else_expr } => {
@@ -731,28 +735,28 @@ fn runtime_expression_performs_applied(
                 || runtime_expression_performs_applied(else_expr, applied, performing)
         }
         RuntimeExpr::Match { scrutinee, cases, .. } => {
-            runtime_expression_performs_applied(scrutinee, 0, performing)
+            runtime_expression_performs_applied(scrutinee, applied, performing)
                 || cases.iter().any(|case| {
                     runtime_expression_performs_applied(&case.body, applied, performing)
                 })
         }
         RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
-            runtime_expression_performs_applied(scrutinee, 0, performing)
+            runtime_expression_performs_applied(scrutinee, applied, performing)
                 || cases.iter().any(|case| {
                     runtime_expression_performs_applied(&case.body, applied, performing)
                 })
         }
         RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
-            any(args, performing)
+            any(args, applied, performing)
         }
         RuntimeExpr::Record { fields } => fields
             .iter()
-            .any(|(_, value)| runtime_expression_performs_applied(value, 0, performing)),
+            .any(|(_, value)| runtime_expression_performs_applied(value, applied, performing)),
         RuntimeExpr::Project { record, .. } => {
-            runtime_expression_performs_applied(record, 0, performing)
+            runtime_expression_performs_applied(record, applied, performing)
         }
         RuntimeExpr::LexicalClosure { captures, body, .. } => {
-            any(captures, performing)
+            any(captures, applied.saturating_sub(1), performing)
                 || applied > 0 && runtime_expression_performs_applied(body, applied - 1, performing)
         }
         RuntimeExpr::Closure { body, .. } => {
@@ -8863,6 +8867,72 @@ mod selected_host_binder_depth_tests;
 #[cfg(test)]
 #[path = "erasure/performed_call_scrutinee_tests.rs"]
 mod performed_call_scrutinee_tests;
+
+#[cfg(test)]
+mod performing_argument_flow_tests {
+    use super::*;
+
+    fn performing_closure() -> RuntimeExpr {
+        RuntimeExpr::LexicalClosure {
+            captures: Vec::new(),
+            params: vec!["arg0".to_string()],
+            body: Box::new(RuntimeExpr::Call {
+                callee: Box::new(RuntimeExpr::DeclarationRef {
+                    symbol: "decl:test::walk".to_string(),
+                }),
+                args: vec![RuntimeExpr::Var(0)],
+            }),
+        }
+    }
+
+    fn applied(callee: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::Call {
+            callee: Box::new(callee),
+            args: vec![RuntimeExpr::Var(0)],
+        }
+    }
+
+    fn record_of(value: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::Record {
+            fields: vec![("run".to_string(), value)],
+        }
+    }
+
+    fn projected(value: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::Project {
+            record: Box::new(record_of(value)),
+            field: "run".to_string(),
+        }
+    }
+
+    fn let_bound(value: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::Let {
+            value: Box::new(value),
+            body: Box::new(RuntimeExpr::Var(0)),
+        }
+    }
+
+    fn performs(expression: &RuntimeExpr) -> bool {
+        runtime_expression_performs(expression, &BTreeSet::from(["decl:test::walk".to_string()]))
+    }
+
+    /// Durable invariant. MEASURED: an applied closure whose body calls a
+    /// performing member performs when it reaches its application directly,
+    /// through a projection, or through a let binding; the same closure that
+    /// nothing applies does not. CLAIMED: every operand that can supply a
+    /// node's value inherits the pending application. THE GAP: a closure bound
+    /// outside the classified expression is not visible here.
+    #[test]
+    fn an_applied_closure_performs_through_every_value_flow() {
+        assert!(performs(&applied(performing_closure())));
+        assert!(performs(&applied(projected(performing_closure()))));
+        assert!(performs(&applied(let_bound(performing_closure()))));
+        assert!(!performs(&performing_closure()));
+        assert!(!performs(&projected(performing_closure())));
+        assert!(!performs(&record_of(performing_closure())));
+        assert!(!performs(&let_bound(performing_closure())));
+    }
+}
 
 #[cfg(test)]
 mod px7l_tests {

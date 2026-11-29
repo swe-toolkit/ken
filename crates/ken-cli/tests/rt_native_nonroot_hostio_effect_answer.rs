@@ -43,11 +43,14 @@
 //! closure-valued answers and mutually recursive groups remain unpinned.
 //! R1 has witnesses for emitted-member arguments and recursive invocation
 //! (S1/S2), not computational-IH calls or nonrecursive inline routing
-//! (S3/S4). Unapplied closure bodies are excluded; there is no witness for
-//! that exclusion because the probe already refuses with N0001. Calls through
-//! a pure emission that itself performs and HostIO `Ret` payload evaluation
-//! are unclaimed. R1 scans all match arms, so it can refuse an otherwise
-//! working call when only an untaken arm performs (`j3`). It can also refuse
+//! (S3/S4). The erasure unit test covers application directly, through a
+//! projection, and through a let, with unapplied controls at IR level only.
+//! A closure bound outside the classified argument and applied inside it is
+//! opaque to R1 as a `Var`; no checked-source witness for that IR gap was
+//! found in the measured flows. Calls through a pure emission that itself
+//! performs and HostIO `Ret` payload evaluation are unclaimed. R1 can refuse
+//! a working call when a pending application reaches an unselected field
+//! or arm (`j3` illustrates the static match-arm cost). It can also refuse
 //! a `host_bind` over a non-performing member earlier than N0001 when its
 //! argument trips R1; the underlying boundary is unchanged.
 //! R2 does not resolve aliases or type-variable answer heads. It cannot
