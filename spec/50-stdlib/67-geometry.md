@@ -23,7 +23,8 @@
 > SPEC-GEOMETRY-ORIENT-TRANSLATE §21;
 > SPEC-GEOMETRY-ORIENT-SCALE §22;
 > SPEC-GEOMETRY-ORIENT-REFLECT-DIAGONAL §23;
-> SPEC-GEOMETRY-AREA-SPLIT-X-SUM §24).** Sections 1–4,
+> SPEC-GEOMETRY-AREA-SPLIT-X-SUM §24;
+> SPEC-GEOMETRY-AREA-SPLIT-Y-SUM §25).** Sections 1–4,
 > their catalog operations and checked laws, and their seeds are present
 > on main.
 > Section 4's package-owned roots-loader test executes its positive
@@ -1905,3 +1906,54 @@ or horizontal split law is added.
 
 NatBox's public checked-theorem count grows from forty-three to
 forty-four. No operation or law type from §§1–23 changes.
+
+## 25. Splitting a box along y preserves the sum of its areas
+
+> **Section 25 status: DRAFT v0 (SPEC-GEOMETRY-AREA-SPLIT-Y-SUM).**
+> Architect AC-0 (`evt_5p442jajheqks`) checked the law and an open client
+> in detached scratch on `4272f3627`, with no added `Axiom` and unchanged
+> exact trusted `GlobalId` identities (114 → 114). This is not assembled
+> AC-T, official runner execution, CI, publication, landing or measured
+> landed trust.
+
+`Algorithm.Geometry.NatBox` must export this public Transparent checked
+theorem immediately after `area_split_x` and before the private
+`axis_within`:
+
+```ken
+pub theorem area_split_y
+      (lx : Nat) (ly : Nat) (m : Nat) (hx : Nat) (hy : Nat)
+    : IsTrue (leq_nat ly (Suc m))
+      → IsTrue (leq_nat m hy)
+      → Equal Nat
+        (add
+          (area (MkBox (MkPoint lx ly) (MkPoint hx m)))
+          (area (MkBox (MkPoint lx (Suc m)) (MkPoint hx hy))))
+        (area (MkBox (MkPoint lx ly) (MkPoint hx hy)))
+```
+
+The lower box ends at row `m` and the upper box starts at `Suc m`.
+The premises, in order, require `ly ≤ Suc m` and `m ≤ hy`. They admit
+an empty lower part at `ly = Suc m` and an empty upper part at `m = hy`.
+There is no x-order or positive-area premise.
+
+Architect's detached D0 checked both counterexamples with `lx = hx = 0`
+(x span one). Dropping the first premise permits
+`(ly, m, hy) = (5, 0, 3)`: the sum is `0 + 3 = 3`, but the whole area is
+`0`. Dropping the second permits `(ly, m, hy) = (0, 5, 2)`: the sum is
+`6 + 0 = 6`, but the whole area is `3`. Each counterexample satisfies
+the other premise. The premises are not an exact characterization of
+when the equality holds: at `(5, 2, 1)` both fail, but the sum and whole
+area are both zero.
+
+The existing private `sub_chain_add ly (Suc m) (Suc hy)` splits the
+inclusive y span: `sub (Suc m) ly` and `sub (Suc hy) (Suc m)` sum to
+`sub (Suc hy) ly`. The premise `leq_nat m hy` converts to
+`leq_nat (Suc m) (Suc hy)`. The two areas share the x span as their left
+factor, so the proof uses `mul_add_distrib_r` in reverse to collect that
+factor, then rewrites the sum of y spans. NatBox widens its existing
+`Data.Numeric.Nat.Arithmetic` import to include `mul_add_distrib_r`. No
+new helper, dependency or export outside NatBox is needed.
+
+NatBox's public checked-theorem count grows from forty-four to
+forty-five. No operation or law type from §§1–24 changes.
