@@ -1995,3 +1995,51 @@ conformance, CI or landing.
 Section 25 adds one theorem and makes one existing theorem public
 (thirty-seven public theorems in total). It leaves the nine public
 functions and all §§1–24 operation and law types unchanged.
+
+## 26. Merging sorted traces is sorting their append
+
+`Data.Time.EventTrace` must export this public Transparent checked
+theorem in the §2 fence, immediately after `trace_ordered_sort_fixed`
+and before the private `trace_merge_single_insert_cons`:
+
+```ken
+pub theorem trace_merge_sorted_sort
+      (p : Type) (xs : List (Event p)) (ys : List (Event p))
+    : Equal
+        (List (Event p))
+        (trace_merge
+          p
+          (sort (Event p) (event_before p) xs)
+          (sort (Event p) (event_before p) ys))
+        (sort (Event p) (event_before p) (list_append (Event p) xs ys))
+```
+
+The law has no ordering premise: `xs` and `ys` may both be unordered
+because each is sorted before merging. This is equality of lists, not
+just equality up to permutation. At equal timestamps, the left-biased
+merge puts events from `xs` before events from `ys`. The stable sort of
+the append preserves that same order, and both sides keep the original
+order within each input at a tie.
+
+The proof inducts on `xs`. With an empty `xs`, both sides reduce to the
+sorted `ys`. For `Cons x xt`, use §21's `trace_merge_single_insert` in
+reverse to turn the insertion of `x` into a singleton merge. Apply
+§6's `trace_merge_assoc` to put that singleton outside the merge of
+the sorted tail and sorted `ys`, then use the singleton-insertion law
+in the forward direction. Congruence under insertion applies the
+induction hypothesis to the tail. Neither §22's ordered merge law nor
+a separate sortedness proof is needed. No helper, new import, Derived
+change, export outside EventTrace or `Axiom` is added.
+
+Architect AC-0 (`evt_3w169g7tz57m8`) checked the law in scratch on
+`5990af398` with unchanged exact trusted `GlobalId` sets (114 → 114).
+The open client needs the law: neither `Refl` nor `Proved` closes it
+alone. In the closed twin, the merge of equal-time singletons with
+distinct payloads gives `[a, b]`, while sorting the swapped append gives
+`[b, a]`. Those controls have the same events but different order, so the
+refusal distinguishes stability, not membership. These are scratch
+results, not assembled AC-T, official seed execution, CI or landing.
+
+Section 26 adds one theorem (thirty-eight public theorems in total) and
+leaves the nine public functions and all §§1–25 operation and law types
+unchanged.
