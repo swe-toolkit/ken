@@ -113,3 +113,10 @@ spec 38 for `epoll`, `eventfd`, `timerfd` and `signalfd`, and found only a
 test's `O_NONBLOCK`. 8 fired. The two-pair row separates a wait that
 reports the ready member from one that reports any member, and the expiry
 row separates a typed expiry from a hang or an error.
+
+## Symptom inventory
+
+1. The AC-0 census omitted tests that hand-enumerate a closed population or
+   the next free tag of an extended enumeration (ResourceKind role list,
+   binding-role byte, an IR byte snapshot downstream of the population).
+   Keyed on: the constructor set of an enumeration the WP extends.
