@@ -1992,3 +1992,54 @@ That control computes without the new law.
 The fifteen public operations and all §§1–25 operation and law types
 are unchanged. Section 26 raises the public theorem count from
 forty-four to forty-five.
+
+## 27. Normalization preserves absence of a variable
+
+`Algorithm.SymbolicAlgebra.NatPolynomial` must export this public
+Transparent checked theorem immediately after `deriv_fresh` and before
+`deriv_substitute`:
+
+```ken
+pub theorem normalize_fresh
+      (v : Nat) (e : Expr)
+    : Equal Bool (occurs v e) False → Equal Bool (occurs v (normalize e)) False
+```
+
+The only premise is syntactic absence of `v` from `e`. Normalization
+introduces no variable: each monomial index comes from an `EVar` in `e`,
+and `reify` rebuilds an expression from just those indices and constants.
+The converse is false. `EMul (EConst Zero) (EVar Zero)` contains the
+variable `Zero`, but the zero coefficient drops that product from the
+monomial list, so normalization yields `EConst Zero`.
+
+The proof inducts on `e` with the invariant
+`Equal Bool (occurs v (reify ms)) False` on the reified monomial list
+`ms`. Constants contribute no indices, and a variable contributes
+only its own index. For sums, `list_append` joins the lists without
+introducing an index. For products, `monomials_product` appends the
+lists produced by `scale_monomials`; each product monomial appends
+the index lists of its factors. Changing a coefficient does not affect
+`occurs`, since it does not read the coefficient. Applying the invariant
+to `monomials e` gives the conclusion by unfolding `normalize`.
+
+The six helpers stay private. In order, `monomials_fresh`,
+`reify_append_fresh`, `monomials_product_fresh`, `scale_monomials_fresh`,
+`monomial_expr_append_fresh` and `monomial_expr_coefficient_fresh` go
+immediately after `bool_or_false_right` and before `fn bump_at`. No new
+function, import, export outside NatPolynomial or `Axiom` is added.
+
+As in §24, a client can pass the result as the absence premise of
+`deriv_absent` (§14) or `substitute_absent` (§20), now on `normalize e`.
+`substitute_absent` still requires its replacement-agreement premise.
+
+Architect AC-0 (`evt_4p4tm7231evxb`) checked the law in scratch on
+`5990af398`, with exact trusted `GlobalId` sets unchanged (114 → 114).
+In the open client, neither `Refl`, `Proved` nor the bare absence premise
+closes the goal. The converse twin refuses; separately, the closed
+zero-factor controls and a checked refutation show that the converse
+is false, not just a different type. These are scratch results, not
+assembled AC-T, official seed execution, CI or landing evidence.
+
+The fifteen public operations and all §§1–26 operation and law types
+are unchanged. Section 27 raises the public theorem count from
+forty-five to forty-six.

@@ -520,9 +520,13 @@ Section 25 (SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR) specifies
 leaves the derivative, up to `poly_eq`; `deriv_const_factor` becomes its
 literal case. Section 26 (SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR-RIGHT)
 specifies `deriv_absent_factor_right`, the mirror for a right factor in
-which the variable does not occur. The second-derivative zero result is
-a client composition, not another public law. A sorted-list normal form
-and signed/field arithmetic remain deferred.
+which the variable does not occur. Section 27
+(SPEC-SYMBOLIC-ALGEBRA-NORMALIZE-FRESH) specifies `normalize_fresh`:
+normalization preserves syntactic absence of a variable; the converse
+fails because a zero coefficient drops its variables. The
+second-derivative zero result is a client composition, not another
+public law. A sorted-list normal form and signed/field arithmetic remain
+deferred.
 
 The **exact natural-geometry contract** is pinned in
 **`67-geometry.md`** §§1–9 (SPEC-GEOMETRY-EXACT-CONTRACT;
