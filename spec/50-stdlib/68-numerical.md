@@ -2163,3 +2163,46 @@ conformance, CI or landing evidence.
 Section 25 raises the public theorem count from sixty-four to sixty-five
 and leaves the public function count at nine. No operation or law type
 from §§1–24 changes.
+
+## 26. Adding a point keeps an interval's width
+
+`Algorithm.Numeric.RationalInterval` must export this public Transparent
+checked theorem in the §2 fence, immediately after `interval_width_add`
+and before `interval_width_mul`:
+
+```ken
+pub theorem interval_width_add_point
+      (i : Interval) (t : Rational)
+    : rational_equiv (interval_width (interval_add i (interval_point t))) (interval_width i)
+```
+
+The law compares widths by Rational value, not by representation. It
+has no endpoint-order premise, unlike §15's `interval_width_add`, which
+requires both operands to be ordered. The law includes inverted
+intervals: their original and shifted widths both truncate to zero.
+
+For ordered endpoints, subtraction distributes over the sum as in §15.
+The point has zero width, so Rational addition's right unit leaves the
+original width. For inverted endpoints, Rational totality gives the
+reverse order and addition preserves it. In each difference the upper
+endpoint is at most the lower endpoint: subtraction monotonicity bounds
+the difference above by the lower endpoint minus itself, and
+nonnegativity bounds it below by zero. Thus both truncated differences
+are equivalent to zero. The two helpers `rational_leq_sub_zero` and
+`rational_sub_add_shift` stay private, immediately after
+`rational_sub_zero_leq` and before `rational_add_leq_shift`. No import,
+export outside RationalInterval or `Axiom` is added.
+
+Architect AC-0 (`evt_63nqfcv7f3jyr`) checked the law in scratch on
+`0e18f4fcd`, with unchanged exact trusted `GlobalId` sets (114 → 114)
+across loading RationalInterval after its seven providers. The client
+open in both endpoints and the shift needs the law: neither `Refl` nor
+`Proved` closes it alone. The multiplication twin instead scales
+`[1, 3]` by the point `2`; closed controls give width `4` rather than
+the original width `2`. A closed addition row alone does not distinguish
+the law from computation. These are AC-0 results, not assembled AC-T,
+official seed execution, CI or landing evidence.
+
+Section 26 raises the public theorem count from sixty-five to sixty-six
+and leaves the public function count at nine. No operation or law type
+from §§1–25 changes.
