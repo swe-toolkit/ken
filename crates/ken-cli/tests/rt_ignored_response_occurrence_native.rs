@@ -167,6 +167,10 @@ fn run_plain_recursive_match_census() {
     // EXITCODE-NONTERMINAL strips one carried `ITree.Ret` before the root
     // exit-code decode: four more slots and a strip prelude in that block,
     // with SSA values renumbered. Capacity routing is unchanged.
+    // PX12-READINESS-WAIT interns ResourceKind.ReadinessSet's canonical name
+    // ahead of ITree.Ret, so the artifact-local name span in
+    // strip_carried_terminal_ret's carrier tag literal moves; no other byte
+    // changes. Capacity routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");

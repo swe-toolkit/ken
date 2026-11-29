@@ -23095,7 +23095,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | NetReceive | NetSend | NetShutdown | NetLocalAddress | NetDatagramBind
         | NetDatagramSendTo | NetDatagramReceiveFrom | NetDatagramLocalAddress
         | NetListenReusable | NetStreamOptionSet | NetStreamOptionGet
-        | ResolveName => RowSummand::HostAuth,
+        | ResolveName | ReadinessOpen | ReadinessRegister | ReadinessDeregister | ReadinessWait => RowSummand::HostAuth,
     })
 }
 

@@ -418,7 +418,8 @@ fn scoped_resource_kind_qualifies_every_arm_and_checks_coverage() {
            ResourceKind.PipeWrite |-> Zero;\
            ResourceKind.SocketListener |-> Zero;\
            ResourceKind.SocketStream |-> Zero;\
-           ResourceKind.SocketDatagram |-> Zero }",
+           ResourceKind.SocketDatagram |-> Zero; \
+           ResourceKind.ReadinessSet |-> Zero }",
     )
     .expect("every checked ResourceKind member qualifies");
     assert_eq!(env.env.constructor(buffer).unwrap().0.id, kind_id);
@@ -428,7 +429,7 @@ fn scoped_resource_kind_qualifies_every_arm_and_checks_coverage() {
             "fn incomplete (k : ResourceKind) : Nat = match k {\
                ResourceKind.Buffer |-> Zero }",
         )
-        .expect_err("the other nine constructors must remain required");
+        .expect_err("the other constructors must remain required");
     assert!(
         matches!(error, ElabError::ExhaustivenessError { .. }),
         "wrong missing-identity refusal: {error:?}"
@@ -436,7 +437,7 @@ fn scoped_resource_kind_qualifies_every_arm_and_checks_coverage() {
     assert_eq!(env.env.trusted_base(), trust);
 }
 
-/// Promise class: durable invariant. MEASURED: nine ResourceKind constructor
+/// Promise class: durable invariant. MEASURED: all scoped ResourceKind constructor
 /// spellings are absent from the bare global map; bare SpawnPlan names the
 /// distinct pure plan type. A bare Buffer expression and pattern each reject;
 /// the qualified positive survives a forged flat display spelling.
@@ -455,6 +456,7 @@ fn scoped_resource_kind_bare_member_neither_resolves_nor_binds() {
         "SocketListener",
         "SocketStream",
         "SocketDatagram",
+        "ReadinessSet",
     ] {
         assert!(
             !env.globals.contains_key(bare),

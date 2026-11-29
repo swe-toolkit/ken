@@ -648,6 +648,10 @@ impl Drop for DatagramSocketV1 {
 }
 
 impl DatagramSocketV1 {
+    pub(crate) fn readiness_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+        std::os::fd::AsFd::as_fd(&self.fd)
+    }
+
     /// The validated address this socket was bound with. An IP port of zero
     /// stays zero here; [`datagram_local_address`] reads the assigned port.
     pub fn bound_address(&self) -> &SocketAddressV1 {

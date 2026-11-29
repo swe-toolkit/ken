@@ -201,6 +201,7 @@ fn normalize_outcome(
                 | CanonicalReplyV1::ChildExit(_)
                 | CanonicalReplyV1::SocketAddress(_)
                 | CanonicalReplyV1::SocketAddresses(_)
+                | CanonicalReplyV1::Readiness(_)
                 | CanonicalReplyV1::DatagramReceipt(_) => {
                     NormalizedReply::Other(reply.clone())
                 }
@@ -285,7 +286,7 @@ fn preregistered_tuple_normalizes_only_by_acquisition_ordinal() {
                 | ResourceKindV1::PipeWrite
                 | ResourceKindV1::SocketListener
                 | ResourceKindV1::SocketStream
-                | ResourceKindV1::SocketDatagram => {
+                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet => {
                     panic!("this control only constructs FS/Buffer/Mapping acquisitions")
                 }
             },
@@ -307,7 +308,7 @@ fn preregistered_tuple_normalizes_only_by_acquisition_ordinal() {
                 | ResourceKindV1::PipeWrite
                 | ResourceKindV1::SocketListener
                 | ResourceKindV1::SocketStream
-                | ResourceKindV1::SocketDatagram => {
+                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet => {
                     panic!("this control only constructs FS/Buffer/Mapping acquisitions")
                 }
             },

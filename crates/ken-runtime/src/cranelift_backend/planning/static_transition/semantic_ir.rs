@@ -163,6 +163,7 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     /// The checked process root strips one carried `ITree.Ret` around its
     /// `ExitCode`. Shares the source constructor identity plane.
     ItreeRet,
+    ResourceKindReadinessSet,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -188,11 +189,12 @@ pub(in crate::cranelift_backend) const fn resource_kind_role(
         Kind::SocketListener => Role::ResourceKindSocketListener,
         Kind::SocketStream => Role::ResourceKindSocketStream,
         Kind::SocketDatagram => Role::ResourceKindSocketDatagram,
+        Kind::ReadinessSet => Role::ResourceKindReadinessSet,
     }
 }
 
 impl SynthesizedFixedConstructorRole {
-    pub(super) const ALL: [Self; 64] = [
+    pub(super) const ALL: [Self; 65] = [
         Self::FileError,
         Self::FileOperationRead,
         Self::FileOperationWrite,
@@ -257,6 +259,7 @@ impl SynthesizedFixedConstructorRole {
         Self::ResourceKindSocketStream,
         Self::ResourceKindSocketDatagram,
         Self::ItreeRet,
+        Self::ResourceKindReadinessSet,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -270,7 +273,8 @@ impl SynthesizedFixedConstructorRole {
             | Self::ResourceKindPipeWrite
             | Self::ResourceKindSocketListener
             | Self::ResourceKindSocketStream
-            | Self::ResourceKindSocketDatagram => {
+            | Self::ResourceKindSocketDatagram
+            | Self::ResourceKindReadinessSet => {
                 let position = RESOURCE_KIND_POPULATION.iter()
                     .position(|&(kind, _)| resource_kind_role(kind) == self)
                     .expect("mapped resource kind role");

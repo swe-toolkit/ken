@@ -465,8 +465,8 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`,
   `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`,
   `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`,
-  `ResourceKind.SocketStream`, and `ResourceKind.SocketDatagram` are its ten
-  public paths. None is a bare
+  `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, and
+  `ResourceKind.ReadinessSet` are its eleven public paths. None is a bare
   reserved name.
   `ExitCode` is scoped: `ExitCode.Success` and `ExitCode.Failure` resolve,
   but bare `Success` and `Failure` do not enter B. `ProgramCaps` is scoped:

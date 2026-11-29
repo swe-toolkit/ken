@@ -37,6 +37,9 @@ fn px11_native_net_layout_matches_c_and_stream_offsets_pairwise() {
     record!(NetStreamOptionSetRequestV1; stream, option, enabled);
     record!(NetStreamOptionGetRequestV1; stream, option);
     record!(ResolveNameRequestV1; capability, name, port);
+    record!(ReadinessRegisterRequestV1; set, member, member_kind, interest, mode, tag);
+    record!(ReadinessDeregisterRequestV1; set, tag);
+    record!(ReadinessWaitRequestV1; set, deadline);
     for field in ["stream", "buffer", "buffer_start", "length"] {
         assert_eq!(
             fact(&format!("OFFSET_NetReceiveRequestV1_{field}")),
@@ -843,4 +846,23 @@ fn px11_native_init_dispatch_confines_unix_listen_to_declared_root() {
             .file_type()
             .is_socket()
     );
+}
+
+/// Transition sentinel until native readiness parity. MEASURED: well-sized
+/// aligned C request records refuse all four operations at both ABI seats.
+/// CLAIMED: an unavailable readiness lane cannot enter native execution by
+/// directly calling the ABI. GAP: source N0001 is separately measured.
+#[test]
+fn readiness_records_are_represented_but_native_decode_refuses() {
+    use HostOpV1 as Op;
+    fn refuse<T>(op: Op, request: &T) {
+        assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
+        assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
+    }
+    refuse(Op::ReadinessOpen, &UnitRequestV1 { reserved: 0 });
+    refuse(Op::ReadinessRegister, &ReadinessRegisterRequestV1 {
+        set: 1, member: 2, member_kind: 8, interest: 0, mode: 0, tag: 7,
+    });
+    refuse(Op::ReadinessDeregister, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
+    refuse(Op::ReadinessWait, &ReadinessWaitRequestV1 { set: 1, deadline: 100 });
 }

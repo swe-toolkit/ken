@@ -1,0 +1,92 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+
+import Capability.System.Readiness
+  (with_readiness_set, readiness_wait, ReadinessOutcome, ReadinessExpired, ReadinessReady)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+import Capability.Time.Monotonic (monotonic_now)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+fn target (start : MonotonicInstant) : MonotonicInstant =
+  match start {
+    MonotonicInstant.MkMonotonicInstant n ↦
+      MonotonicInstant.MkMonotonicInstant (add_int n (20000000 : Int))
+  }
+
+fn reached (limit : MonotonicInstant) (now : MonotonicInstant) : Bool =
+  match limit {
+    MonotonicInstant.MkMonotonicInstant d ↦
+      match now {
+        MonotonicInstant.MkMonotonicInstant n ↦ leq_int d n
+      }
+  }
+
+proc check_expiry
+      (set : Resource ResourceKind.ReadinessSet) (limit : MonotonicInstant)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError ReadinessOutcome)
+    Body
+    (readiness_wait AFull set (Deadline.MkDeadline limit))
+    (λoutcome.
+      match outcome {
+        Ok ReadinessExpired ↦
+          host_bind
+            AFull
+            MonotonicInstant
+            Body
+            (host_clock AFull MonotonicInstant monotonic_now)
+            (λnow.
+              host_pure
+                AFull
+                Body
+                (match reached limit now {
+                  True ↦ ResourceBodyOk Unit Unit MkUnit;
+                  False ↦ ResourceBodyErr Unit Unit MkUnit
+                }));
+        Ok (ReadinessReady _ _) ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
+        Err _ ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+      })
+
+proc empty (set : Resource ResourceKind.ReadinessSet) : HostIO AFull Body visits [FS, Clock] =
+  host_bind
+    AFull
+    MonotonicInstant
+    Body
+    (host_clock AFull MonotonicInstant monotonic_now)
+    (λstart. check_expiry set (target start))
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    ExitCode
+    (with_readiness_set AFull Unit Unit empty)
+    (λoutcome.
+      host_pure
+        AFull
+        ExitCode
+        (match outcome {
+          Ok (ResourceBracketOk _) ↦ ExitCode.Success;
+          Ok (ResourceBracketBodyError _) ↦ ExitCode.Failure 51;
+          Ok (ResourceBracketReleaseError _) ↦ ExitCode.Failure 52;
+          Ok (ResourceBracketBodyAndReleaseError _ _) ↦ ExitCode.Failure 53;
+          Err _ ↦ ExitCode.Failure 54
+        }))

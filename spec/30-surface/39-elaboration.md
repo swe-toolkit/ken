@@ -132,7 +132,8 @@ The loader proceeds as follows:
    `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`,
    `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
    `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, and
-   `ResourceKind.SocketDatagram` use its exact parent; their bare spellings
+   `ResourceKind.SocketDatagram`, and `ResourceKind.ReadinessSet` use its
+   exact parent; their bare spellings
    are not reserved. `ExitCode.Success` and `ExitCode.Failure` are scoped;
    `ProgramCaps.MkProgramCaps` is scoped but remains runner-minted and is not
    made public by qualification.

@@ -1602,8 +1602,8 @@ abstract namespace needs its own authority class in a successor.
 re-exports that same `SocketAddress` identity, and provides the socket
 resource operations below and a closed shutdown-direction family.
 `ResourceKind` gains the two scoped cases `ResourceKind.SocketListener`
-and `ResourceKind.SocketStream`; with §1.13.1's
-`ResourceKind.SocketDatagram` there are ten in all. The contract shapes are:
+and `ResourceKind.SocketStream`. The datagram and readiness-set kinds
+follow in §1.13.1 and §1.16. The contract shapes are:
 
 ```ken
 pub fn socket_ipv4 (octets : Vec UInt8 4) (port : UInt16) : SocketAddress
@@ -1782,7 +1782,8 @@ opaque resource kinds; resource release uses the existing operation.
 All seven stream operations are `NativeTested` and execute on both the
 interpreter and native lanes. A declared Net grant no longer triggers a
 native-build refusal. A system resolver source (§1.13.3),
-nonblocking/readiness and abstract Unix names remain subsequent work.
+nonblocking mode and abstract Unix names remain subsequent work.
+Bracketed readiness sets are specified in §1.16.
 No new kernel rule or trusted postulate is authorized. Any required trust
 growth is an operator stop.
 
@@ -1802,8 +1803,8 @@ sender's address. It reuses §1.13's `SocketAddress` identity and smart
 constructors, `Net` classes, FS-root rule and bracket release. The
 `Capability.Net.Datagram` home re-exports `SocketAddress`, `socket_ipv4`,
 `socket_ipv6` and `socket_unix_path`, and provides the operations below.
-`ResourceKind` gains the opaque scoped case `ResourceKind.SocketDatagram`,
-for ten kinds in all. The contract shapes are:
+`ResourceKind` gains the opaque scoped case `ResourceKind.SocketDatagram`.
+The contract shapes are:
 
 ```ken
 pub data DatagramFit = WholeDatagram | TruncatedDatagram
@@ -2342,6 +2343,269 @@ count, the result is `Err` with `IOError.Unsupported` and no bytes. There is
 no fallback, substitute userspace PRNG, or retry on another source.
 Returned bytes are runtime observations, not a proof of unpredictability
 or a broader cryptographic guarantee.
+
+### 1.16 Bracketed readiness sets and deadline waits
+
+> **Status: contract-pinned (PX12-READINESS-WAIT).** Architect AC-0
+> `evt_3jzm3s5nnjrrb` is a reading ruling on `8a3349741`, not compiled
+> declaration evidence. Clarification `evt_3dp1jsk39tkcg` on `91b0a750`
+> supersedes the wait order, report masks and registration bounds.
+> Neither increment is claimed implemented, tested or landed here.
+
+Inc A covers `SocketStream`, `SocketListener` and `SocketDatagram` on
+the host and checked interpreter. The types already include the child
+interest in Inc A, but registration of a held `ChildProcess` then
+returns `ResourceHostIO IOError.Unsupported` after resource admission.
+Child registration, the known-exit sweep and the system-error context
+below are Inc B, on landed Inc A. The native lane refuses the four new
+operations in both increments.
+
+#### 1.16.1 Public types and operations
+
+In Strict source, import the readiness interface from
+`Capability.System.Readiness`, which exports the checked prelude
+identities. The public contract shapes are:
+
+```ken
+data ReadinessInterest = ReadableInterest | WritableInterest
+  | PeerClosedInterest | ChildExitedInterest
+data ReadinessMode = LevelTriggered
+data ReadinessEvent = MemberReady UInt16 ReadinessInterest | MemberReleased UInt16
+data ReadinessOutcome = ReadinessReady ReadinessEvent (List ReadinessEvent) | ReadinessExpired
+
+proc with_readiness_set (a : Auth) (e : Type) (r : Type)
+  (body : Resource ResourceKind.ReadinessSet -> HostIO a (ResourceBodyResult e r))
+  : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS]
+proc readiness_register (a : Auth) (set : Resource ResourceKind.ReadinessSet)
+  (kind : ResourceKind) (member : Resource kind) (interest : ReadinessInterest)
+  (mode : ReadinessMode) (tag : UInt16)
+  : HostIO a (Result ResourceError Unit) visits [FS]
+proc readiness_deregister (a : Auth) (set : Resource ResourceKind.ReadinessSet) (tag : UInt16)
+  : HostIO a (Result ResourceError Unit) visits [FS]
+proc readiness_wait (a : Auth) (set : Resource ResourceKind.ReadinessSet) (deadline : Deadline)
+  : HostIO a (Result ResourceError ReadinessOutcome) visits [FS]
+```
+
+A readiness set confers no authority of its own. Its operations visit
+`[FS]`, like resource release and the buffer operations; there is no new
+row label, header capability or program admission rule. Acquisition of
+members still visits `[Net]` or `[Process]` as before. A member keeps its
+own bracket and release: registration observes the member, but does not
+own it.
+
+`ResourceKind.ReadinessSet` is appended after `SocketDatagram`, extending
+§1.13's ten-kind inventory. `ResourceKindV1::ReadinessSet` has wire tag
+10. The host owner is `ResourceOwnerV1::ReadinessSet { epoll: OwnedFd,
+registrations: BTreeMap<u16, ReadinessRegistrationV1> }`. Each tag maps
+to a record of the member's full opaque `ResourceTokenV1` (slot and
+generation), trace identity, kind, interest and mode.
+
+The `Readiness` host operation family is `0x09`. Append the four
+operations to `HostOpV1` in this order, after `ResolveName`:
+
+| Host operation | Code | Resource inputs | Request operands |
+|---|---|---|---|
+| `ReadinessOpen` | `0x0901` | none | none |
+| `ReadinessRegister` | `0x0902` | `ReadinessMember { set, member }` | member kind, interest, mode, tag |
+| `ReadinessDeregister` | `0x0903` | `Target(set)` | tag |
+| `ReadinessWait` | `0x0904` | `Target(set)` | deadline nanoseconds |
+
+`ResourceInputsV1::ReadinessMember` is the new two-resource shape for
+registration. `ReadinessOpen` acquires the set with
+`epoll_create1(EPOLL_CLOEXEC)`. `with_readiness_set` acquires through
+`PrivateReadinessOpen` and settles through the existing
+`PrivateBracketRelease a ResourceKind.ReadinessSet`, following the
+existing `private_net_after_acquire` bracket pattern. The host release
+is `ResourceRelease` with kind `ReadinessSet`; no new release operation
+or change to an existing operation or wire encoding is required.
+
+Append the private `FSOp` constructors after `PrivateResolveName`, in
+the same order. Their respective `fs_resp` types are:
+
+| Private `FSOp` constructor and operands | `fs_resp` |
+|---|---|
+| `PrivateReadinessOpen` | `Result ResourceError (Resource ResourceKind.ReadinessSet)` |
+| `PrivateReadinessRegister set kind member interest mode tag` | `Result ResourceError Unit` |
+| `PrivateReadinessDeregister set tag` | `Result ResourceError Unit` |
+| `PrivateReadinessWait set deadline` | `Result ResourceError ReadinessOutcome` |
+
+The prelude registers `ReadinessInterest`, `ReadinessMode`,
+`ReadinessEvent` and `ReadinessOutcome`; `PreludeResourceIds` carries
+checked IDs in `px12_*` arrays beside `px11_*`. Interpreter replies use
+those exact checked constructor identities, not name lookups.
+
+#### 1.16.2 Registration, interests and release
+
+Register one interest per member per set, under a caller-chosen `UInt16`
+tag. Readiness means the corresponding operation will not block; it
+need not succeed. For example, the read interest means that receive on
+a socket or accept on a listener can return. A stream can also report
+peer closure; a child can report exit from Inc B.
+
+| Interest | Admitted kinds | Registered epoll bit | Report mask intersects |
+|---|---|---|---|
+| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
+| `WritableInterest` | `SocketStream`, `SocketDatagram` | `EPOLLOUT` | `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP` |
+| `PeerClosedInterest` | `SocketStream` | `EPOLLRDHUP` | `EPOLLRDHUP`, `EPOLLERR`, `EPOLLHUP` |
+| `ChildExitedInterest` | `ChildProcess` (accepted from Inc B) | `EPOLLIN` on the held pidfd | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
+
+The host requests only the interest's own bit. It reports `EPOLLERR` and
+`EPOLLHUP` for every interest because the kernel can deliver them even
+when they were not requested: the corresponding operation can return
+at once on error or hangup, and a stream in error has lost its peer.
+Ignoring either bit could keep a level-triggered wait seeing the same
+unreported condition until expiry. The ruling has no deterministic
+loopback witness for `EPOLLERR` without `EPOLLHUP` or the registered bit
+on a peer-closure or listener registration; this is a coverage gap.
+
+`LevelTriggered` is the only mode in this slice. An unknown mode code on
+the wire is refused, never coerced. Edge-triggered and one-shot modes
+require the nonblocking successor: otherwise a client can lose a wakeup
+or block after draining a descriptor.
+
+Registration checks and acts in this order:
+
+1. Admit the set and member through existing resource admission, including
+   the member's originating grant. A released set or member is `Closed`;
+   a revoked originating grant is `ResourceHostIO IOError.Revoked`.
+   Existing kind checks apply to the supplied resource tokens.
+2. Refuse a nonregistrable kind with `ResourceHostIO IOError.Unsupported`:
+   `FsHandle`, `Buffer`, `Mapping`, `SpawnPlan`, `PipeRead`, `PipeWrite`
+   and `ReadinessSet`, plus `ChildProcess` in Inc A. Refuse an interest
+   that does not fit an admitted kind with `ResourceHostIO IOError.InvalidInput`.
+3. Refuse a duplicate tag or a duplicate member in this set with
+   `ResourceHostIO IOError.AlreadyExists`. Member identity includes the
+   generation: reusing a slot does not make its new member a duplicate
+   of the old one.
+4. Use the descriptor from the member's owner with
+   `epoll_ctl(EPOLL_CTL_ADD, fd, mask, data = tag)`. The preceding checks
+   occur before any syscall. A syscall failure retains its I/O identity;
+   on success, record the registration and return `Unit`. From Inc B,
+   use the child's held pidfd. A `ReapedAtSpawn` child with no held pidfd,
+   or a child whose exit is already recorded, is registered without
+   `EPOLL_CTL_ADD` and is reported by the wait sweep.
+
+Deregistration admits only the set, not the member, so it can remove a
+member whose originating grant is revoked. An unknown or retired tag
+returns `ResourceHostIO IOError.NotFound`. For a registered tag, perform
+`EPOLL_CTL_DEL` if its member is still live and has a descriptor, then
+retire the tag synchronously and return `Unit`. For a stale member, skip
+`EPOLL_CTL_DEL`. A deregistered registration is never reported.
+
+Releasing a member does not consult the set. Closing the uniquely owned
+descriptor removes it from epoll; the registration remains for the wait
+sweep unless deregistered first. Releasing the set closes the epoll fd
+and drops all registrations without affecting the members. At most one
+registration per live member is allowed in each set. Stale registrations
+count toward the total: the distinct `UInt16` tags bound that total to
+65,536, with no additional limit. A wait reports at most one event per
+registration and no more than the registration count.
+
+#### 1.16.3 Wait, expiry and cancellation
+
+`ReadinessReady` carries a head and a tail, so a ready result cannot be
+empty. The events are in ascending tag order, each tag labeled with its
+registered interest if ready, or with `MemberReleased` if no longer live.
+There is no separate cancellation error: in this single-threaded slice,
+the two normal outcomes other than member readiness are deadline expiry
+(`ReadinessExpired`) and member release (`MemberReleased` inside a ready
+result). Errors still use `ResourceError`. Signal-driven cancellation of
+wait and `sleep_until` is the signalfd successor, not a new outcome form
+here.
+
+After admitting the set, a wait checks and acts in this order:
+
+1. Require the §1.15 deadline's nanosecond operand `d` to satisfy
+   `0 ≤ d < 2^64`. Otherwise return `ResourceHostIO IOError.InvalidInput`
+   without a syscall.
+2. In ascending tag order, classify registrations without a syscall or
+   retirement. A token whose slot is `Closing`, `Retired` or `Vacant`,
+   or whose generation changed, is a released candidate. From Inc B,
+   a live `ChildExitedInterest` member whose exit was recorded by
+   `ProcessWait`, or that is `ReapedAtSpawn` without a pidfd, is a
+   known-exit candidate.
+3. In ascending tag order, re-admit the originating grant of every live
+   member through existing resource admission, including a live child
+   with known exit. Released candidates have no live token to admit.
+   A revoked grant yields `ResourceHostIO IOError.Revoked` before a
+   syscall, sweep result or retirement, leaving the set unchanged.
+4. If the classification found any candidates, return `ReadinessReady`
+   with exactly those events: `MemberReleased tag` or
+   `MemberReady tag ChildExitedInterest`, in tag order. Only now retire
+   the released registrations, so each is reported once. Known-exit
+   children remain registered as level-triggered members.
+5. Otherwise, read the §1.15 monotonic clock. If the first reading is
+   at or past `d`, poll once with `epoll_wait` timeout zero. Return the
+   reported events as `ReadinessReady` or, if none, `ReadinessExpired`;
+   do not poll again. If the reading is before `d`, call `epoll_wait`
+   with timeout `ceil((d - now) / 1 ms)` capped at `i32::MAX`.
+   In either case `maxevents` is the registration count, at least one.
+   Map returned events to their tags and report a tag only if its mask
+   intersects the interest's report set. Return any reportable events
+   sorted by tag. After a timed wait without a reportable event, read
+   the clock again: at or past `d`, expire without another poll;
+   before `d`, repeat with the updated remaining timeout. An empty set
+   obeys the same rule. `ReadinessExpired` never returns before `d`.
+   `EINTR` returns `ResourceHostIO IOError.Interrupted`; this slice has
+   no interrupted-wait retry policy.
+
+Thus a released tag beside a revoked live tag stays registered when the
+wait returns `Revoked`. After deregistering the revoked tag, the next
+wait can report the released tag. A known-exit child also cannot bypass
+admission of either its own grant or another live member's grant.
+
+#### 1.16.4 Lane refusal, integration and successors
+
+The four host operations are nonambient and `RepresentedUnavailable`.
+The shared executor admits them through `executor_admits`. They are not
+in `CRANELIFT_HOST_EFFECT_CONSUMERS_V1` and have no native emitters.
+The existing `represented_unavailable_lane` check in returned-`Vis`
+planning and effect lowering refuses a native build that uses them with
+`N0001` (`native.fragment`, `LoweringCause::Fragment`):
+`effect <owner>::FSOp.<code> is a represented unavailable lane`, with
+respectively decimal codes 2305, 2306, 2307 and 2308. At the C ABI the
+existing `require_native_operation_v1` gate refuses with
+`OperationUnavailable`; the native request decoder still refuses these
+operations (`Err(-3)`). The stream-only native control remains admitted.
+No new native lowering is authorized beyond exhaustive unavailable
+arms (`=> None`) and the resource-kind role arm.
+
+Inc A introduces the host operations and Ken surface together, not in
+a host-first split. The AC-0 consumer census applies to hand lists and
+exhaustive matches: the op inventory and availability/admission tables,
+resource and request shape checks, dispatch and reply reification,
+wire request/reply and kind codecs, C ABI catalog/probe and decoder,
+checked operation pairs, FS row and perform signatures, lifetime plans
+(including the set's release obligation), and native planning and role
+inventories. Extend both the inductive constructor fields and the
+positionally zipped FSOp name list in the same order, together with the
+checked IDs, `fs_resp`, private hide list, Strict package homes and
+origin-offset consumers. Use the normal owner insertion for the set,
+not the socket-owner insertion. Reconcile exact unavailable-operation,
+resource-kind and role rosters, including the Spec and conformance kind
+counts, rather than leaving silent omissions. The native-tested and
+native consumer rosters do not gain any rows here; derive inventories
+where applicable and add no literal operation or kind count pins.
+
+Until Inc B, errors are the `ResourceError` results above, not a new
+system-error context. Inc B extends `Capability.System.Error` with
+`Operation.ReadinessOp ReadinessOperation` and the nullary
+`ResourceRef.ReadinessResource`. `ReadinessOperation` has the cases
+`OpenReadinessSet`, `RegisterReadiness`, `DeregisterReadiness` and
+`WaitReadiness`, in that order. The change to these exported sums must
+sweep their classification laws and consumers; it adds no `IOError`
+case. The child registration and known-exit sweep are also Inc B only.
+
+`PX12-NONBLOCKING` adds nonblocking stream and datagram operations with
+`WouldBlock` before adding `EdgeTriggered` and `OneShot` registration
+and a one-shot re-arm operation. `PX12-EVENTFD`, `PX12-TIMERFD` and
+`PX12-SIGNALFD` add registrable resources with `ReadableInterest`, with
+signalfd supplying cancellation for waits and `sleep_until`.
+`PX12-PIPE-READINESS` adds `PipeRead` (readable and peer closed) and
+`PipeWrite` (writable). `PX12-NATIVE-READINESS-PARITY` adds native
+lowering of the four operations after Inc B. None changes the contract
+of this slice in advance. This slice adds no kernel rule or trusted
+postulate.
 
 ## 2. The FFI surface — the `foreign` declaration
 

@@ -340,7 +340,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 57] = [
 /// Each checked package identity has exactly one explicit-import home. The
 /// pre-source ID is bound only in that home's scope, then published by its
 /// ordinary `export`; it does not become an ambient floor binding.
-pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 208] = [
+pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 225] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -549,6 +549,23 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 208] = [
     ("Capability.Net.Option", "set_stream_option"),
     ("Capability.Net.Option", "stream_option"),
     ("Capability.Net.Resolve", "resolve_name"),
+    ("Capability.System.Readiness", "ReadinessInterest"),
+    ("Capability.System.Readiness", "ReadinessMode"),
+    ("Capability.System.Readiness", "ReadinessEvent"),
+    ("Capability.System.Readiness", "ReadinessOutcome"),
+    ("Capability.System.Readiness", "ReadableInterest"),
+    ("Capability.System.Readiness", "WritableInterest"),
+    ("Capability.System.Readiness", "PeerClosedInterest"),
+    ("Capability.System.Readiness", "ChildExitedInterest"),
+    ("Capability.System.Readiness", "LevelTriggered"),
+    ("Capability.System.Readiness", "MemberReady"),
+    ("Capability.System.Readiness", "MemberReleased"),
+    ("Capability.System.Readiness", "ReadinessReady"),
+    ("Capability.System.Readiness", "ReadinessExpired"),
+    ("Capability.System.Readiness", "with_readiness_set"),
+    ("Capability.System.Readiness", "readiness_register"),
+    ("Capability.System.Readiness", "readiness_deregister"),
+    ("Capability.System.Readiness", "readiness_wait"),
 ];
 
 /// Checked bindings admitted with the exact compiler-bootstrap `Pair` type.

@@ -636,7 +636,8 @@ fn host_effect_seat_contract(
                 | Op::NetDatagramReceiveFrom
                 | Op::NetDatagramLocalAddress => None,
                 // PX11-INJECTED-RESOLVER: no native capability seat.
-                Op::ResolveName => None,
+                Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+                | Op::ReadinessDeregister | Op::ReadinessWait => None,
             };
         }
         EffectSeatSlot::Argument(ordinal) => ordinal,
@@ -891,7 +892,8 @@ fn host_effect_seat_contract(
             | Op::NetStreamOptionSet
             | Op::NetStreamOptionGet
             // PX11-INJECTED-RESOLVER: no native seat either.
-            | Op::ResolveName,
+            | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+            | Op::ReadinessDeregister | Op::ReadinessWait,
             _,
         ) => None,
     }
