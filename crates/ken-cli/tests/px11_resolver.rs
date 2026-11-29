@@ -202,13 +202,12 @@ fn px11_resolver_program_without_grant_is_refused_before_main() {
 /// table path that is not absolute, `./` or `~/`, and a Resolve Table with
 /// no path; the same header with `Resolve Table "./t.hosts"` checks.
 /// CLAIMED: the parser admits exactly the ruled spelling. THE GAP: only
-/// the header is varied; the body is a fixed one-line main.
+/// the header is varied; the body uses just the prelude and does not test
+/// entrypoint admission or catalog discovery.
 #[test]
 fn px11_resolver_declaration_admits_only_the_table_spelling() {
     let dir = tempfile::tempdir().unwrap();
-    let body = "\nimport Capability.Process.Exit (host_pure)\n\n\
-        fn main (input : ProcessInput) (caps : ProgramCaps APartial)\n    \
-        : HostIO APartial ExitCode =\n  host_pure APartial ExitCode ExitCode.Success\n";
+    let body = "const declaration_probe : Nat = Zero\n";
     let check = |header: &str| {
         let path = dir.path().join("header.ken");
         std::fs::write(&path, format!("{header}\n{body}")).unwrap();
