@@ -1,18 +1,21 @@
-# Resource-lifetime obligation conformance — seed cases (PX7-T)
+# Resource-lifetime obligation conformance seeds
 
-Format: `../../README.md`. These cases pin the direct file-only
-`ResourceLifetimeObligation` body carried by the behavioral export's `T`
-channel. The body expresses one correlated resource lifetime for external Ward
-to monitor. It does not make resources affine in Ken, discharge the obligation,
-or promote a Ward result to `proved`.
+Format: `../../README.md`. RL-A–RL-G pin the direct file-only
+`ResourceLifetimeObligation` body in the behavioral export's `T` channel.
+RL-H and RL-I add PX12's readiness-member plans and ordered event bindings.
+These contracts correlate resource lifetimes for external Ward to monitor.
+They do not make resources affine in Ken, discharge the obligation, or
+promote a Ward result to `proved`.
 
-The contract is Spec-owned and is the oracle for the landed PX7-F emitter. The
-PX7-R producer inventory, trace carrier, and PX7-F schema route are real; this
-seed derives its event and identity fields from those producers rather than
-inventing a future source surface. Only RL-C remains deferred to the external
-Ward monitor consumer; it is Ward-delegated and out of Ken.
+The PX7 contract is Spec-owned and is the oracle for the landed PX7-F
+emitter. The PX7-R producer inventory, trace carrier, and PX7-F schema
+route are real; the file-only cases derive their event and identity fields
+from those producers, not a future source surface. RL-C remains deferred
+to the external Ward monitor consumer; it is Ward-delegated and out of
+Ken. The PX12 cases pin the Spec-owned readiness extension, not a Ward
+monitor verdict.
 
-## Producer grounding and locked schema
+## PX7 producer grounding and file-only schema
 
 The landed producer chain is:
 
@@ -230,15 +233,93 @@ event(ResourceRelease)
   accepts both RL-A and RL-G; the denotation-derived route accepts RL-A and
   rejects RL-G.
 
+## RL-H. Readiness member plans
+
+### resource-lifetime/readiness-member-plans
+
+- promise class: durable invariant.
+- spec: `71 §2.3` and `38 §1.16.2`.
+- given: a checked target whose denotation-derived `Σ` contains a
+  readiness-set acquisition, registration, deregistration, wait, and
+  release, plus the acquisition, `ReadinessRegister`, and
+  `ResourceRelease` for one member of each registrable kind:
+  `SocketListener`, `SocketStream`, `SocketDatagram`, and `ChildProcess`.
+- expect: the real checked-target export's `T` body contains these
+  adjacent `require_same_at` pairs, one in each named member-kind plan:
+  - `SocketListener`:
+    `[(ReadinessRegister, Member), (ResourceRelease, Target)]`
+  - `SocketStream`:
+    `[(ReadinessRegister, Member), (ResourceRelease, Target)]`
+  - `SocketDatagram`:
+    `[(ReadinessRegister, Member), (ResourceRelease, Target)]`
+  - `ChildProcess`:
+    `[(ReadinessRegister, Member), (ResourceRelease, Target)]`
+- expect: the `ReadinessSet` plan lists `(ReadinessRegister, Target)`
+  and no Member role. Its `require_same_at` entries are Target-only,
+  matching the `READINESS_REQUIRE_SAME_AT` contract; the set identity
+  remains bound at Target.
+- control: with all four kinds in `Σ`, omitting any one plan, moving its
+  Member point past release, or adding Member to the set plan fails the
+  expected output.
+- why: each kind is asserted independently; no one plan's presence can
+  witness another kind's lifetime.
+
+## RL-I. Readiness event binding order
+
+### resource-lifetime/readiness-registration-event-bindings
+
+- promise class: durable invariant.
+- spec: `38 §1.16.2` and `71 §2.3`.
+- given: one admitted set with trace identity `s`; successful
+  `LevelTriggered` registrations for a listener with `ReadableInterest`,
+  a stream with `ReadableInterest`, a datagram with `ReadableInterest`,
+  and an Inc B child with `ChildExitedInterest`, using distinct valid
+  tags. Their distinct `ResourceTraceIdentityV1` identities are named
+  `listener`, `stream`, `datagram`, and `child`. Separately attempt
+  step-2 registration of an `FsHandle` with a fresh tag in the same set.
+- expect: each successful `ReadinessRegister`'s
+  `EffectEvent.resource_bindings` is exactly:
+
+```text
+SocketListener -> [(Target, s), (Member, listener)]
+SocketStream -> [(Target, s), (Member, stream)]
+SocketDatagram -> [(Target, s), (Member, datagram)]
+ChildProcess -> [(Target, s), (Member, child)]
+```
+
+- expect: the step-2 `FsHandle` refusal is
+  `ResourceHostIO IOError.Unsupported`; its
+  `EffectEvent.resource_bindings` is exactly `[(Target, s)]`, with no
+  Member entry because step 2 did not accept that kind.
+- expect: `ReadinessDeregister` and `ReadinessWait` events carry only
+  `[(Target, s)]`.
+- distinction: `MemberReady` is a readiness-result constructor, not a
+  `ResourceBindingRole.Member` binding.
+- gap: these cases pin the exported plan and runtime trace, not an
+  external Ward monitor's later correlation verdict.
+- why: successful registrations directly witness Member; the refusal
+  is a separate stage control, not positive evidence for that binding.
+
+## PX12 provenance and evidence boundary
+
+The RL-H and RL-I expectations are grounded in `/spec/70-behavioral/71`
+§2.3, `/spec/30-surface/38` §1.16.2, and Architect AC-0
+`evt_2t5ccdbkh6h09`. No reference implementations were consulted; there
+was no copyleft contact. These are authored expectations, not official
+runner results. No tests or builds were run for this child, and external
+Ward monitor execution remains delegated.
+
 ## Coverage map
 
-| PX7-T acceptance criterion | Cases |
+| Acceptance criterion | Cases |
 |---|---|
-| AC1 locked fields, delegated status, Ward template, T hash | RL-A, RL-E |
-| AC2 one correlated obligation, not independent atoms | RL-A, RL-B, RL-C |
-| AC3 positive validates / malformed or uncorrelated rejects | RL-A, RL-B, RL-G |
-| AC4 correlation-only; existing temporal machinery unchanged | RL-F |
-| AC5 exact direct file-only operation set and I3 closure | RL-D, RL-G |
+| PX7-T AC1: locked fields, status, template, and T hash | RL-A, RL-E |
+| PX7-T AC2: one correlated obligation, not independent atoms | RL-A, RL-B, RL-C |
+| PX7-T AC3: positive validates; malformed body rejects | RL-A, RL-B, RL-G |
+| PX7-T AC4: correlation-only; Temporal route unchanged | RL-F |
+| PX7-T AC5: file-only operation set and I3 closure | RL-D, RL-G |
+| PX12: four member-kind plans and Target-only set plan | RL-H |
+| PX12: successful and step-2-refused binding order | RL-I |
 
 ## Cross-case and reachability sweep
 
@@ -247,6 +328,13 @@ event(ResourceRelease)
   monitor-template value fixed. Only the structural correlation descriptor
   changes. Correct route: accept/reject. Operation-name-only route:
   accept/accept.
+- **PX12 plan coverage is non-vacuous.** RL-H places all four member kinds
+  in the fixture's `Σ` and checks each plan independently. A missing plan
+  cannot be hidden by another kind's registration.
+- **PX12 binding order is observable.** RL-I checks all four successful
+  registrations and a separate step-2 `FsHandle` refusal. The refusal
+  only pins the pre-fit boundary; it is not evidence for successful Member
+  binding.
 - **The runtime identity flip is isolated.** RL-C holds operations, order, and
   template fixed and varies only `r1` versus `r2`. It is explicitly staged to
   the external Ward monitor consumer rather than presented as PX7-F emitter
@@ -256,17 +344,17 @@ event(ResourceRelease)
   from the body, so `FsHandleMetadata` disappears from denotation-derived `Σ`.
   The correct route accepts RL-A and reaches the named pre-`T`, pre-hash
   rejection for RL-G.
-- **Producer reachability is explicit.** Runtime produces all three
+- **PX7 producer reachability is explicit.** Runtime produces all three
   `EffectEvent` operations with one `ResourceTraceIdentityV1` in the exact
   `[(Target, r)]` binding. The landed checked PX7-F producer reaches all three
   in denotation-derived `Σ` and creates the `T` body through the real schema
   validator. Monitor execution and verdicts remain delegated to the external
   Ward project and never enter Ken. No case claims an unbuilt consumer is live.
-- **No synthetic PX7-F emitter is accepted as evidence.** The build gate must
-  drive a checked Ken program through the real PX7-F export emitter. A unit test
-  that constructs `ResourceLifetimeObligation` directly is only a schema-unit
-  control and cannot discharge RL-A, RL-D, RL-E, or RL-F.
+- **No synthetic export emitter is accepted as evidence.** The build gate must
+  drive a checked Ken program through the real export route. A unit test that
+  constructs `ResourceLifetimeObligation` directly is only a schema-unit
+  control and cannot discharge RL-A, RL-D, RL-E, RL-F, or RL-H.
 - **Existing routes are preserved.** Ordinary `Temporal` export coverage stays
   in `../temporal/seed-temporal.md`; trace projection and the G-Ward one-way gate
-  stay in `../trace/seed-trace.md`. This seed adds only the correlated lifetime
-  body and references, rather than duplicating those corpora.
+  stay in `../trace/seed-trace.md`. These cases add the correlated lifetime and
+  readiness-member contracts without duplicating those corpora.
