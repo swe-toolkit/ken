@@ -1,7 +1,7 @@
 ---
 id: SPEC-NUMERICAL-INTERVAL-ADD-POINT-WIDTH
 title: "Spec 68 proves that the width of an interval sum is the sum of the widths (interval_width_add), that a point has zero width (interval_width_point), and that adding a point shifts membership exactly (§24, interval_add_point_exact), but no law says that adding a point leaves an interval's width unchanged: a client bounding the width of a translated enclosure must chain the sum law, the point law and a rational unit law itself. Rule from a checked D0 at zero trust that interval_add i (interval_point t) has the width of i, and state it with a seed whose accepted row is open"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1

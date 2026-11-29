@@ -65,8 +65,36 @@ to lowering output below the limit, to the interpreter, or to spec 38.
   artifact. A program just under it builds and runs.
 - **AC-2, mutation.** Remove the guard: the over-threshold row no longer
   refuses by typed cause. Restore byte-identically.
+- **AC-2a, seam attribution (Architect `evt_5d5jrtmk94nd`).** R-over
+  (64), R-boundary (S, S+1), R-under and R-seam (fixed 64, strict
+  same-function and same-kind count below final) stay as they are; a fixed
+  75 bound is rejected as an incidental count. Each capacity check names
+  its seam (expression-entry, expression-exit, source-machine-step,
+  carrier-transfer, define) in a test-support log only, and
+  `r_seam_attribution` derives per seam the first new largest count of an
+  unbounded build, then requires a build bounded there to refuse at that
+  same seam and function with that count. Expression exit and carrier
+  transfer must be witnessed. QA mutation outcomes, PREDICTED until
+  measured, each restored byte-identically:
+  - M1x (both expression exits removed): no expression-exit line, so
+    `r_seam_attribution` reddens; R-seam at 64 stays green.
+  - M4 (the carrier-transfer check removed): no carrier-transfer line, so
+    `r_seam_attribution` reddens.
+  - M5 (exit results discarded): a later non-exit check is the last line,
+    so the seam assertion reddens.
+  - M1 also reddens `r_seam_attribution`; M2 leaves it green and R-boundary's
+    S row carries M2; M3 as before.
+  Residuals: no closure over other value-recursive emitters or over one
+  oversized segment between checks; the root result is a backstop residual;
+  a seam that never sets a new maximum on the fixture is not witnessed.
 - **AC-3.** Every touched target passes on the exact candidate by name
   (COORDINATION §12). Full-workspace CI is green on the exact candidate.
+
+## Symptom inventory
+
+1. "a fixed low bound attributed the refusal to whichever check first
+   crosses it, so a seam-specific mutation was not discriminated. Keyed on
+   emission layout (the order in which checks first cross a bound)."
 
 ## Stop conditions
 
