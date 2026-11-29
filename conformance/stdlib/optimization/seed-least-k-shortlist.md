@@ -8,11 +8,39 @@ Authoring base: `944ac7e2064e58203e96b95d1ec9ccde6c2ec41a`, tree
 
 Architect AC-0 checked the public law and the client probes in scratch on
 that base. Those scratch observations are not execution of this authored
-seed. Cases below pin both the open public-law client and closed values;
+seed. Cases below pin the open public-law clients and closed values;
 refusing an attempted proof method alone is not evidence that the
 proposition is false.
 
-## Open public client
+## Open public clients
+
+### `stdlib/optimization/sort-sorted-fixed-open`
+
+- promise class: durable invariant.
+- spec: §4.10, attached `sort::sorted_fixed`.
+- given: arbitrary `a`, `le`, and `xs`, with
+  `sorted_xs : is_sorted a le xs`; import `is_sorted` and `sort` from
+  Derived.
+- expect: the open client accepts by direct application of the public
+  attached law, with no computation or extra premise.
+- measured (source assertion): the body applies the attached proof to
+  arbitrary `a`, `le`, `xs`, and `sorted_xs`.
+- claimed: a list known sorted by `le` is fixed by `sort`, without a
+  totality or transitivity premise on `le`.
+- gap: this client checks the public law's usability and type, not its
+  proof body or trust delta.
+- why: all inputs stay open; removing or privatizing the attached law
+  makes this direct use unavailable, even if Argmin has a private copy.
+
+```ken
+import Data.Collections.Derived (is_sorted, sort)
+
+theorem sorted_fixed_generic
+      (a : Type) (le : a → a → Bool) (xs : List a)
+      (sorted_xs : is_sorted a le xs)
+    : Equal (List a) (sort a le xs) xs =
+  (proof sorted_fixed for sort) a le xs sorted_xs
+```
 
 ### `stdlib/optimization/least-k-shortlist-open`
 
