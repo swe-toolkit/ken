@@ -325,23 +325,10 @@ fn registration_and_wait_refusals_precede_epoll_syscalls() {
     assert_eq!(h.deregister(set, 6), ok(CanonicalReplyV1::Unit));
     assert_eq!(h.backend.controls, 3);
 
-    let mut plan = crate::SpawnPlanV1::new(b"/bin/true".to_vec()).unwrap();
-    plan.push_argument(b"true".to_vec()).unwrap();
-    let (child, _) = h
-        .resources
-        .insert_child(plan.spawn().unwrap(), grant.revocation_node);
-    assert_eq!(
-        h.register(
-            set,
-            child,
-            ResourceKindV1::ChildProcess,
-            ReadinessInterestV1::ChildExited,
-            9
-        ),
-        io(IoErrorIdentityV1::Unsupported)
-    );
-    assert_eq!(h.backend.controls, 3);
-    h.release(child);
+    h.release(set);
+    h.release(new_a);
+    h.release(b);
+    h.release(c);
 }
 
 /// Durable invariant. MEASURED: datagram write readiness and stream peer
@@ -393,4 +380,288 @@ fn datagram_writable_and_stream_peer_close_keep_their_interests() {
     h.release(set);
     h.release(stream);
     h.release(datagram);
+}
+
+fn child_plan() -> crate::SpawnPlanV1 {
+    let mut plan = crate::SpawnPlanV1::new(b"/bin/cat".to_vec()).unwrap();
+    plan.push_argument(b"cat".to_vec()).unwrap();
+    plan.set_stdio(0, crate::ChildStdioV1::Pipe).unwrap();
+    plan
+}
+
+/// Durable invariant. MEASURED: an idle held child expires, closing its
+/// stdin permits pidfd readiness before ProcessWait, and ProcessWait makes
+/// repeated readiness a syscall-free sweep. Known-at-ADD and known-after-ADD
+/// deregister differently. GAP: the program fixture covers Ken reification.
+#[test]
+fn child_pidfd_then_wait_recorded_exit_are_distinct_ready_routes() {
+    let mut h = Harness::default();
+    let grant = h.grant();
+    let set = h.open();
+    let other = h.open();
+    let mut child = child_plan().spawn().unwrap();
+    let stdin = child.take_pipe(0).unwrap();
+    let (child, _) = h.resources.insert_child(child, grant.revocation_node);
+    let kind = ResourceKindV1::ChildProcess;
+    let interest = ReadinessInterestV1::ChildExited;
+    let event = ready(ReadinessEventV1::MemberReady(8, interest), vec![]);
+    assert_eq!(
+        h.register(set, child, kind, ReadinessInterestV1::Readable, 8),
+        io(IoErrorIdentityV1::InvalidInput)
+    );
+    assert_eq!(h.backend.controls, 0);
+    assert_eq!(
+        h.register(set, child, kind, interest, 8),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(h.backend.controls, 1);
+    assert_eq!(h.wait(set, Some(0)), expired());
+    drop(stdin);
+    let deadline = u64::try_from(monotonic_nanoseconds_v1()).unwrap() + 5_000_000_000;
+    assert_eq!(h.wait(set, Some(deadline)), event);
+    assert_eq!(h.backend.timeouts.len(), 2);
+    assert_eq!(
+        h.dispatch(
+            HostOpV1::ProcessWait,
+            ResourceInputsV1::Target(child),
+            CanonicalRequestV1::ProcessWait
+        )
+        .outcome,
+        ok(CanonicalReplyV1::ChildExit(crate::ChildExitV1::Exited(0)))
+    );
+    assert_eq!(h.wait(set, Some(0)), event);
+    assert_eq!(h.wait(set, Some(0)), event);
+    assert_eq!(
+        h.register(other, child, kind, interest, 8),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(h.wait(other, Some(0)), event);
+    assert_eq!(h.backend.timeouts.len(), 2);
+    assert_eq!(h.backend.controls, 1);
+    assert_eq!(h.deregister(other, 8), ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.backend.controls, 1);
+    assert_eq!(h.deregister(set, 8), ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.backend.controls, 2);
+    h.release(set);
+    h.release(other);
+    h.release(child);
+}
+
+/// Durable invariant. MEASURED: the fd-less state registers and reports in
+/// tag order with a released stream, but neither result bypasses admission.
+/// GAP: the already-reaped owner state is injected; not kernel auto-reap.
+#[test]
+fn child_reaped_at_spawn_sweeps_only_after_all_live_grants_admit() {
+    let mut h = Harness::default();
+    let child_grant = h.grant();
+    let stream_grant = h.grant();
+    let revoked = h.grant();
+    let set = h.open();
+    let (stale, _) = h.stream(&stream_grant);
+    let (blocked, _peer) = h.stream(&revoked);
+    let child = crate::process_v1::reaped_at_spawn_for_test();
+    let (child, _) = h.resources.insert_child(child, child_grant.revocation_node);
+    let child_kind = ResourceKindV1::ChildProcess;
+    let stream_kind = ResourceKindV1::SocketStream;
+    let interest = ReadinessInterestV1::ChildExited;
+    assert_eq!(
+        h.register(set, child, child_kind, interest, 2),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(
+        h.register(set, child, child_kind, interest, 4),
+        io(IoErrorIdentityV1::AlreadyExists)
+    );
+    assert_eq!(h.backend.controls, 0);
+    assert_eq!(
+        h.register(set, stale, stream_kind, ReadinessInterestV1::Readable, 1),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(
+        h.register(set, blocked, stream_kind, ReadinessInterestV1::Readable, 3),
+        ok(CanonicalReplyV1::Unit)
+    );
+    h.release(stale);
+    assert!(revoked.revoke(&mut h.revocation));
+    assert_eq!(h.wait(set, Some(0)), io(IoErrorIdentityV1::Revoked));
+    assert_eq!(h.deregister(set, 3), ok(CanonicalReplyV1::Unit));
+    let child_ready = ReadinessEventV1::MemberReady(2, interest);
+    assert_eq!(
+        h.wait(set, Some(0)),
+        ready(ReadinessEventV1::MemberReleased(1), vec![child_ready])
+    );
+    assert_eq!(h.wait(set, Some(0)), ready(child_ready, vec![]));
+    assert!(child_grant.revoke(&mut h.revocation));
+    assert_eq!(h.wait(set, Some(0)), io(IoErrorIdentityV1::Revoked));
+    assert_eq!(h.deregister(set, 2), ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.backend.controls, 3);
+    assert!(h.backend.timeouts.is_empty());
+    h.release(set);
+    h.release(blocked);
+    // Existing process settlement can report ECHILD here. Readiness does
+    // not change settlement or invent a ChildExit status for this owner.
+    let _ = h.dispatch(
+        HostOpV1::ResourceRelease,
+        ResourceInputsV1::Target(child),
+        CanonicalRequestV1::ResourceRelease,
+    );
+}
+
+/// Durable invariant. Registration correlates only fitting members, after
+/// the set, with identities from acquisition rather than decoded tokens.
+#[test]
+fn registration_binds_target_then_only_a_fitting_member() {
+    use ResourceBindingRole::{Member, Target};
+    fn acquired(
+        reply: HostDispatchReplyV1,
+        kind: ResourceKindV1,
+    ) -> (ResourceTokenV1, ResourceTraceIdentityV1) {
+        let CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceAcquired {
+            resource_kind,
+            identity,
+            ..
+        }) = reply.outcome
+        else {
+            panic!("expected {kind:?} acquisition: {:?}", reply.outcome);
+        };
+        assert_eq!(resource_kind, kind);
+        (reply.resource_token.unwrap(), identity)
+    }
+    let mut h = Harness::default();
+    let grant = CapabilityGrantV1::mint_root(
+        CapabilityTraceIdentity("px12:member-binding".into()),
+        crate::Cap::mint(crate::AUTH_FULL, "FS")
+            .with_declared_process_grant()
+            .with_declared_net_grant(&[crate::NetClassV1::Loopback]),
+        &mut h.revocation,
+    );
+    let node = grant.revocation_node;
+    let cap = h.capabilities.insert(grant);
+    let (set, set_id) = acquired(
+        h.dispatch(
+            HostOpV1::ReadinessOpen,
+            ResourceInputsV1::None,
+            CanonicalRequestV1::ReadinessOpen,
+        ),
+        ResourceKindV1::ReadinessSet,
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (stream, stream_id) = acquired(
+        dispatch_host_op_v1(
+            &mut h.backend,
+            &h.capabilities,
+            &h.revocation,
+            &mut h.resources,
+            HostOpV1::NetConnect,
+            Some(cap),
+            ResourceInputsV1::None,
+            &CanonicalRequestV1::NetConnect {
+                address: crate::SocketAddressV1::Inet4 {
+                    octets: [127, 0, 0, 1],
+                    port: listener.local_addr().unwrap().port(),
+                },
+            },
+        )
+        .unwrap(),
+        ResourceKindV1::SocketStream,
+    );
+    let plan = dispatch_host_op_v1(
+        &mut h.backend,
+        &h.capabilities,
+        &h.revocation,
+        &mut h.resources,
+        HostOpV1::ProcessPlanOpen,
+        Some(cap),
+        ResourceInputsV1::None,
+        &CanonicalRequestV1::ProcessPlanOpen {
+            program: b"/bin/true".to_vec(),
+        },
+    )
+    .unwrap()
+    .resource_token
+    .unwrap();
+    assert_eq!(
+        h.dispatch(
+            HostOpV1::ProcessPlanPush,
+            ResourceInputsV1::Target(plan),
+            CanonicalRequestV1::ProcessPlanPush {
+                field: 0,
+                first: b"true".to_vec(),
+                second: vec![],
+                scalar: 0
+            }
+        )
+        .outcome,
+        ok(CanonicalReplyV1::Unit)
+    );
+    let (child, child_id) = acquired(
+        h.dispatch(
+            HostOpV1::ProcessSpawn,
+            ResourceInputsV1::Target(plan),
+            CanonicalRequestV1::ProcessSpawn,
+        ),
+        ResourceKindV1::ChildProcess,
+    );
+    let root = crate::open_root(&crate::RootPath::new("/dev").unwrap()).unwrap();
+    let file = crate::open_resource_at_v1(
+        &root,
+        &crate::PathComponent::new(b"null").unwrap(),
+        crate::OpenRequest::Read,
+    )
+    .unwrap();
+    let (file, _) = h
+        .resources
+        .insert_fs_handle(file, crate::RightSet::NONE, node);
+    let mut register = |member, kind, interest, tag| {
+        h.dispatch(
+            HostOpV1::ReadinessRegister,
+            ResourceInputsV1::ReadinessMember { set, member },
+            CanonicalRequestV1::ReadinessRegister {
+                kind,
+                interest,
+                tag,
+                mode: ReadinessModeV1::LevelTriggered,
+            },
+        )
+    };
+    let a = register(
+        stream,
+        ResourceKindV1::SocketStream,
+        ReadinessInterestV1::Readable,
+        1,
+    );
+    let b = register(
+        file,
+        ResourceKindV1::FsHandle,
+        ReadinessInterestV1::Readable,
+        2,
+    );
+    let c = register(
+        child,
+        ResourceKindV1::ChildProcess,
+        ReadinessInterestV1::ChildExited,
+        3,
+    );
+    h.release(set);
+    h.release(stream);
+    h.release(file);
+    h.release(child);
+    assert_eq!(a.outcome, ok(CanonicalReplyV1::Unit));
+    assert_eq!(
+        a.resource_bindings,
+        [(Target, set_id), (Member, stream_id)],
+        "stream registration binding order"
+    );
+    assert_eq!(b.outcome, io(IoErrorIdentityV1::Unsupported));
+    assert_eq!(
+        b.resource_bindings,
+        [(Target, set_id)],
+        "unsupported member must not bind"
+    );
+    assert_eq!(c.outcome, ok(CanonicalReplyV1::Unit));
+    assert_eq!(
+        c.resource_bindings,
+        [(Target, set_id), (Member, child_id)],
+        "child registration binding order"
+    );
 }

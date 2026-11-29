@@ -1060,10 +1060,11 @@ const PROCESS_PLAN_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 3] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ProcessSpawn, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
-const PROCESS_CHILD_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
+const PROCESS_CHILD_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 5] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ProcessTakePipe, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ProcessWait, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ProcessSignal, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Member },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
 const PIPE_READ_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 2] = [
@@ -1075,24 +1076,27 @@ const PIPE_WRITE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 2] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
 
-const SOCKET_LISTENER_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 3] = [
+const SOCKET_LISTENER_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetAccept, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetLocalAddress, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Member },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
-const SOCKET_STREAM_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 7] = [
+const SOCKET_STREAM_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 8] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetReceive, role: ken_host::ResourceBindingRole::File },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetSend, role: ken_host::ResourceBindingRole::File },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetShutdown, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetStreamOptionSet, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetStreamOptionGet, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetLocalAddress, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Member },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
-const SOCKET_DATAGRAM_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
+const SOCKET_DATAGRAM_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 5] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetDatagramSendTo, role: ken_host::ResourceBindingRole::File },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetDatagramReceiveFrom, role: ken_host::ResourceBindingRole::File },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::NetDatagramLocalAddress, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Member },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
 

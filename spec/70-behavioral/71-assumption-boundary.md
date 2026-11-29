@@ -204,7 +204,7 @@ representation. The sole `EffectEvent` therefore carries this field:
 resource_bindings:
   [(ResourceBindingRole, ResourceTraceIdentityV1)]
 
-ResourceBindingRole = File | Buffer | Target
+ResourceBindingRole = File | Buffer | Target | Member
 ```
 
 The sequence is ordered, not a map. Its order and roles are canonical for each
@@ -219,6 +219,15 @@ operation:
 | `FsWriteAt` | `[(File, file), (Buffer, buffer)]` |
 | `BufferFreeze` | `[(Target, buffer)]` |
 | `ResourceRelease` | `[(Target, released)]` |
+
+`Member` is used only by `ReadinessRegister` (spec 38 §1.16.2). It labels the
+registered member's identity, which belongs to the member's own resource
+kind. The plan of each registrable kind (`SocketListener`, `SocketStream`,
+`SocketDatagram` and `ChildProcess`) lists `(ReadinessRegister, Member)` in
+its global inventory, immediately before `(ResourceRelease, Target)`. The
+`ReadinessSet` plan lists `ReadinessRegister` only at `Target`. Deregistration
+and wait bind only `(Target, set)`, because each can lawfully succeed after a
+member's settlement.
 
 Here `file`, `buffer`, and `released` stand for runtime-bound
 `ResourceTraceIdentityV1` values, not target-level serialized witnesses. In Ken

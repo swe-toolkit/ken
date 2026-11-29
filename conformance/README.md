@@ -507,13 +507,11 @@ claim with no conformance case is a claim no one can rely on
   refusal controls. An **untrusted one-way projection** of already-verified
   content + instrumentation: adds nothing to the trusted base, proves nothing
   new.
-- `behavioral/resource-lifetime/seed-resource-lifetime.md` — the direct
-  file-only `ResourceLifetimeObligation` body in the `T` channel: the exact
-  `FsOpen` / `FsHandleMetadata` / `ResourceRelease` plan, the
-  `EffectEvent.resource_bindings` correlation policy, the external Ward monitor
-  template, `delegated` status, content-hash participation, a
-  conforming-vs-uncorrelated verdict flip, and the unchanged ordinary-`Temporal`
-  control.
+- `behavioral/resource-lifetime/seed-resource-lifetime.md` — the PX7 file-only
+  `ResourceLifetimeObligation` and PX12 readiness-member extension: correlated
+  `T` plans, Member-role plan sites, ordered `EffectEvent.resource_bindings`,
+  the external Ward template, content-hash participation, and the unchanged
+  ordinary-`Temporal` control.
 - `behavioral/buffer-io/seed-buffer-io.md` — PX8-T's role-labelled
   multi-resource direct schema and positioned-buffer contract: canonical
   File/Buffer bindings, target-specialized per-kind plans, Ward-delegated /

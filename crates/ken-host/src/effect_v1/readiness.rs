@@ -46,12 +46,12 @@ impl ReadinessInterestV1 {
         let fits = match kind {
             K::SocketStream => matches!(self, Self::Readable | Self::Writable | Self::PeerClosed),
             K::SocketListener => self == Self::Readable,
+            K::ChildProcess => self == Self::ChildExited,
             K::SocketDatagram => matches!(self, Self::Readable | Self::Writable),
             K::FsHandle
             | K::Buffer
             | K::Mapping
             | K::SpawnPlan
-            | K::ChildProcess
             | K::PipeRead
             | K::PipeWrite
             | K::ReadinessSet => {
@@ -108,6 +108,7 @@ pub struct ReadinessRegistrationV1 {
     kind: ResourceKindV1,
     interest: ReadinessInterestV1,
     _mode: ReadinessModeV1,
+    installed: bool,
 }
 
 fn last_io() -> IoErrorIdentityV1 {
@@ -177,16 +178,21 @@ fn member_fd(owner: &ResourceOwnerV1) -> Option<BorrowedFd<'_>> {
             Some(fd.as_fd())
         }
         ResourceOwnerV1::SocketDatagram { socket, .. } => Some(socket.readiness_fd()),
+        ResourceOwnerV1::Child(child) => child.process.readiness_pidfd(),
         ResourceOwnerV1::FsHandle(_)
         | ResourceOwnerV1::Directory { .. }
         | ResourceOwnerV1::Buffer(_)
         | ResourceOwnerV1::Mapping(_)
         | ResourceOwnerV1::SpawnPlan(_)
-        | ResourceOwnerV1::Child(_)
         | ResourceOwnerV1::PipeRead(_)
         | ResourceOwnerV1::PipeWrite(_)
         | ResourceOwnerV1::ReadinessSet { .. } => None,
     }
+}
+
+fn known_exit(owner: &ResourceOwnerV1, interest: ReadinessInterestV1) -> bool {
+    interest == ReadinessInterestV1::ChildExited
+        && matches!(owner, ResourceOwnerV1::Child(child) if child.process.readiness_exit_known())
 }
 
 impl ResourceTableV1 {
@@ -252,18 +258,19 @@ impl ResourceTableV1 {
         let (owner, identity, _) = self
             .typed_owner(member, kind)
             .map_err(SemanticErrorV1::Resource)?;
-        bindings.extend([
-            (ResourceBindingRole::Target, set_identity),
-            (ResourceBindingRole::Member, identity),
-        ]);
+        bindings.push((ResourceBindingRole::Target, set_identity));
         interest.check_fit(kind)?;
+        bindings.push((ResourceBindingRole::Member, identity));
         if registrations.contains_key(&tag) || registrations.values().any(|r| r.member == member) {
             return Err(SemanticErrorV1::Io(IoErrorIdentityV1::AlreadyExists));
         }
-        let fd = member_fd(owner).expect("registrable socket owner has a descriptor");
-        backend
-            .readiness_control(epoll.as_fd(), fd, Some((tag, interest)))
-            .map_err(SemanticErrorV1::Io)?;
+        let installed = !known_exit(owner, interest);
+        if installed {
+            let fd = member_fd(owner).expect("registrable live member has a descriptor");
+            backend
+                .readiness_control(epoll.as_fd(), fd, Some((tag, interest)))
+                .map_err(SemanticErrorV1::Io)?;
+        }
         self.readiness_registrations_mut(set).insert(
             tag,
             ReadinessRegistrationV1 {
@@ -272,6 +279,7 @@ impl ResourceTableV1 {
                 kind,
                 interest,
                 _mode: mode,
+                installed,
             },
         );
         Ok(())
@@ -295,7 +303,11 @@ impl ResourceTableV1 {
         let registration = registrations
             .get(&tag)
             .ok_or(SemanticErrorV1::Io(IoErrorIdentityV1::NotFound))?;
-        if let Some(fd) = self.live_readiness_member(registration).and_then(member_fd) {
+        if let Some(fd) = self
+            .live_readiness_member(registration)
+            .filter(|_| registration.installed)
+            .and_then(member_fd)
+        {
             backend
                 .readiness_control(epoll.as_fd(), fd, None)
                 .map_err(SemanticErrorV1::Io)?;
@@ -315,31 +327,34 @@ impl ResourceTableV1 {
         let (_, registrations, identity) = self.readiness_set(set)?;
         bindings.push((ResourceBindingRole::Target, identity));
         let deadline = deadline.ok_or(SemanticErrorV1::Io(IoErrorIdentityV1::InvalidInput))?;
-        let mut released = Vec::new();
+        let mut events = Vec::new();
         let mut live = Vec::new();
         for (&tag, reg) in registrations {
-            if self.live_readiness_member(reg).is_some() {
+            if let Some(owner) = self.live_readiness_member(reg) {
                 live.push(reg.member);
+                if known_exit(owner, reg.interest) {
+                    events.push(ReadinessEventV1::MemberReady(tag, reg.interest));
+                }
             } else {
-                released.push(tag);
+                events.push(ReadinessEventV1::MemberReleased(tag));
             }
         }
-        // Classifying released candidates doesn't mutate the set. Even if an
-        // event is pending, a revoked live member must leave it untouched.
+        // Classification does not mutate the set. Known-exit children remain
+        // live for admission even though they need no poll.
         let lease = self.admit_resources(revocation, &live)?;
-        let result = if released.is_empty() {
+        let result = if events.is_empty() {
             // Reborrow after lease acquisition; neither result branch may
             // return early past finish_admission.
             let (epoll, registrations, _) = self.readiness_set(set).expect("set remains leased");
             wait(backend, epoll.as_fd(), registrations, deadline).map_err(SemanticErrorV1::Io)
         } else {
             let registrations = self.readiness_registrations_mut(set);
-            for tag in &released {
-                registrations.remove(tag);
+            for event in &events {
+                if let ReadinessEventV1::MemberReleased(tag) = event {
+                    registrations.remove(tag);
+                }
             }
-            Ok(ReadinessOutcomeV1::from_sorted(
-                released.into_iter().map(ReadinessEventV1::MemberReleased),
-            ))
+            Ok(ReadinessOutcomeV1::from_sorted(events.into_iter()))
         };
         assert!(
             self.finish_admission(lease).is_empty(),

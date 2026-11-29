@@ -1,0 +1,75 @@
+# Readiness wait: child members and error context
+
+These Inc B seeds extend §1.16 without replacing the socket seeds in
+`seed-readiness-wait.md`. They describe conformance cases, not results from
+an official runner. The native readiness operations remain unavailable.
+
+## Cases
+
+### surface/ffi-io/readiness-child-exit-preserves-wait-status
+
+- promise class: durable invariant.
+- spec: `38 §1.16.2–3` and `38 §1.11`.
+- given: hold a child gated on its stdin and register its held token with
+  `ChildExitedInterest`, `LevelTriggered`, and tag 9. Wait with an expired
+  deadline while stdin is held open. Close stdin, then wait with a bounded
+  future deadline. The child exits normally with a known status. Call
+  `wait_child` and wait for readiness twice more with an expired deadline.
+- expect: the first wait returns `Ok ReadinessExpired`. After stdin closes,
+  each readiness result is `Ok (ReadinessReady (MemberReady 9
+  ChildExitedInterest) [])`. `wait_child` still returns the expected
+  `ChildExit.Exited` status. No readiness result consumes the status.
+- control: `ReadableInterest` on the same child is `ResourceHostIO
+  IOError.InvalidInput` before any epoll control.
+- why: an elapsed deadline and a still-live but not-yet-exited child do not
+  manufacture readiness. Reaping through ProcessWait changes the readiness
+  route, not its event or level-triggered persistence.
+
+### surface/ffi-io/readiness-known-exit-admission-before-report
+
+- promise class: durable invariant.
+- spec: `38 §1.16.2–3`, including admission before any sweep result.
+- given: at the host harness, exercise a child with exit cached by
+  `ProcessWait` while still holding a pidfd and a `ReapedAtSpawn` child
+  without one. Register each after exit is known. For the fd-less case,
+  also release an earlier-tag socket and revoke a still-live socket member.
+- expect: known-at-registration children need no epoll ADD or DEL and are
+  reported without polling when admitted. The mixed wait first returns
+  `ResourceHostIO IOError.Revoked`, with no poll and no retirement.
+  Deregister the revoked live socket; the next wait reports the released
+  tag and `ChildExitedInterest` in tag order. The following wait reports
+  only the child. Revoking the child's own grant now refuses the wait;
+  deregistration can still recover because it admits only the set.
+- control: a child installed before `ProcessWait` still needs DEL on
+  deregistration while live; caching exit does not uninstall the pidfd.
+- gap: the host harness can inject the already-reaped owner state without
+  relying on a scheduling race. This does not witness kernel auto-reap.
+
+### surface/ffi-io/readiness-error-context-keeps-the-cause
+
+- promise class: normative compatibility vector for the exported sums and
+  existing `IOError` identity.
+- spec: `38 §1.8`, `§1.13` and `§1.16`.
+- given: import `ReadinessOperation`, its four constructors, `ReadinessOp`,
+  `ReadinessResource`, `MkSystemError`, and the classification functions
+  from `Capability.System.Error`. Wrap `IOError.Interrupted` for each
+  `ReadinessOperation` with `NoSafeContext`. Check each constructor via an
+  exhaustive match.
+- expect: the envelope carries the original cause, the exact operation and
+  the nullary set reference; it has no token, fd, or member address. All
+  four operation classifications are `NonIdempotent`. A transient wait
+  failure yields `RetryUnsafeNonIdempotent`; `IOError.Revoked` remains
+  `Permanent` and yields `DoNotRetryPermanent`.
+- control: the same `IOError.Interrupted` with
+  `SocketOp LocalSocketAddress` is `RetryAdvised`. Non-host resource errors
+  stay resource errors rather than being translated into new I/O causes.
+
+### surface/ffi-io/readiness-child-native-refusal
+
+- promise class: transition sentinel, retired by native readiness parity.
+- spec: `38 §1.16` native lane.
+- given: build the child readiness client natively and compare with an
+  existing stream-only native client.
+- expect: readiness is refused with `N0001` at a represented unavailable
+  readiness `FSOp` (2305–2308), with no executable. The stream-only client
+  still builds and runs. The child readiness client runs in the interpreter.

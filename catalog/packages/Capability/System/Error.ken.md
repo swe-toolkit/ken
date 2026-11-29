@@ -5,7 +5,7 @@ from a transient error paired with an idempotent operation. The checked
 [converse theorem](#classification-laws) proves the "only from" direction,
 and the [revoked theorem](#classification-laws) proves that
 `error_transience Revoked = Permanent`. The envelope wraps filesystem and
-child-process and socket errors without changing the canonical `IOError`
+child-process, socket and readiness errors without changing the canonical `IOError`
 identities.
 Import this surface as `Capability.System.Error`, beside `Capability.System.IO`.
 
@@ -102,19 +102,33 @@ data SocketOperation =
   | GetSocketOption
   | ResolveName
 
-export Operation, FilesystemOp, ProcessOp, SocketOp
+export ReadinessOperation,
+  OpenReadinessSet,
+  RegisterReadiness,
+  DeregisterReadiness,
+  WaitReadiness
+
+data ReadinessOperation =
+  OpenReadinessSet
+  | RegisterReadiness
+  | DeregisterReadiness
+  | WaitReadiness
+
+export Operation, FilesystemOp, ProcessOp, SocketOp, ReadinessOp
 
 data Operation =
   FilesystemOp FileOperation
   | ProcessOp ProcessOperation
   | SocketOp SocketOperation
+  | ReadinessOp ReadinessOperation
 
-export ResourceRef, FilesystemResource, ProcessResource, SocketResource
+export ResourceRef, FilesystemResource, ProcessResource, SocketResource, ReadinessResource
 
 data ResourceRef =
   FilesystemResource (Option Bytes)
   | ProcessResource (Option Bytes)
   | SocketResource (Option SocketAddress)
+  | ReadinessResource
 
 export SafeContext, NoSafeContext, RedactedSafeContext
 
@@ -236,6 +250,13 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         SetSocketOption ↦ Idempotent;
         GetSocketOption ↦ Idempotent;
         ResolveName ↦ Idempotent
+      };
+    ReadinessOp readiness_operation ↦
+      match readiness_operation {
+        OpenReadinessSet ↦ NonIdempotent;
+        RegisterReadiness ↦ NonIdempotent;
+        DeregisterReadiness ↦ NonIdempotent;
+        WaitReadiness ↦ NonIdempotent
       }
   }
 
@@ -261,6 +282,12 @@ pub fn socket_error_to_system
 ```
 
 ## Using it
+
+A readiness failure with a host I/O cause can be wrapped as
+`MkSystemError (ReadinessOp operation) ReadinessResource cause NoSafeContext`.
+This does not change the original `ResourceError` result. Readiness operations
+are non-idempotent for retry advice: opening acquires a resource, registering
+and deregistering change membership, and waiting can consume a release report.
 
 Classify the error and operation separately, then combine them. This example
 uses the prelude's `IOError.Revoked` constructor without minting another

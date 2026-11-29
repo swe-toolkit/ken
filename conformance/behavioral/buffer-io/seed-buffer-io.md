@@ -40,11 +40,11 @@ the named PX8-R, PX8-F, and external-Ward reachability gates below. These cases
 do not
 hand-feed those missing routes.
 
-The fixed PX8 vocabulary is:
+The PX8 operations below use only `File`, `Buffer`, and `Target` from the
+global `ResourceBindingRole` inventory in `71 §2.3`; readiness uses the
+additional `Member` role.
 
 ```text
-ResourceBindingRole = File | Buffer | Target
-
 resource_bindings:
   [(ResourceBindingRole, ResourceTraceIdentityV1)]
 

@@ -1742,8 +1742,10 @@ pub data SocketOperation = ListenSocket | AcceptSocket | ConnectSocket
   | ResolveName
 pub data Operation = FilesystemOp FileOperation
   | ProcessOp ProcessOperation | SocketOp SocketOperation
+  | ReadinessOp ReadinessOperation
 pub data ResourceRef = FilesystemResource (Option Bytes)
   | ProcessResource (Option Bytes) | SocketResource (Option SocketAddress)
+  | ReadinessResource
 
 pub fn socket_error_to_system
     (operation : SocketOperation) (address : Option SocketAddress)
@@ -2350,7 +2352,8 @@ or a broader cryptographic guarantee.
 > `evt_3jzm3s5nnjrrb` is a reading ruling on `8a3349741`, not compiled
 > declaration evidence. Clarification `evt_3dp1jsk39tkcg` on `91b0a750`
 > supersedes the wait order, report masks and registration bounds.
-> Neither increment is claimed implemented, tested or landed here.
+> Inc A landed at `56b358555`. Inc B is specified below; this contract
+> is not evidence of its implementation or execution.
 
 Inc A covers `SocketStream`, `SocketListener` and `SocketDatagram` on
 the host and checked interpreter. The types already include the child
@@ -2485,12 +2488,21 @@ Registration checks and acts in this order:
    or a child whose exit is already recorded, is registered without
    `EPOLL_CTL_ADD` and is reported by the wait sweep.
 
+**Bindings.** The event's `resource_bindings` starts with `(Target, set)`
+once the set is admitted. `(Member, member)` is appended only after step 2
+accepts the member's kind and interest. A step-2 refusal therefore carries
+`[(Target, set)]`, and a step-3 or step-4 outcome, refusal or success,
+carries `[(Target, set), (Member, member)]` in that order. Deregistration
+and wait carry `[(Target, set)]`.
+
 Deregistration admits only the set, not the member, so it can remove a
 member whose originating grant is revoked. An unknown or retired tag
 returns `ResourceHostIO IOError.NotFound`. For a registered tag, perform
-`EPOLL_CTL_DEL` if its member is still live and has a descriptor, then
-retire the tag synchronously and return `Unit`. For a stale member, skip
-`EPOLL_CTL_DEL`. A deregistered registration is never reported.
+`EPOLL_CTL_DEL` only if its member is still live and the registration
+was installed with `EPOLL_CTL_ADD`, then retire the tag synchronously
+and return `Unit`. Skip `EPOLL_CTL_DEL` for a stale member or a child
+registered with its exit already known. A deregistered registration is
+never reported.
 
 Releasing a member does not consult the set. Closing the uniquely owned
 descriptor removes it from epoll; the registration remains for the wait
@@ -2523,7 +2535,8 @@ After admitting the set, a wait checks and acts in this order:
    or whose generation changed, is a released candidate. From Inc B,
    a live `ChildExitedInterest` member whose exit was recorded by
    `ProcessWait`, or that is `ReapedAtSpawn` without a pidfd, is a
-   known-exit candidate.
+   known-exit candidate. Readiness does not reap the child, consume its
+   exit status, or synthesize a status for `ReapedAtSpawn`.
 3. In ascending tag order, re-admit the originating grant of every live
    member through existing resource admission, including a live child
    with known exit. Released candidates have no live token to admit.
@@ -2592,9 +2605,14 @@ system-error context. Inc B extends `Capability.System.Error` with
 `Operation.ReadinessOp ReadinessOperation` and the nullary
 `ResourceRef.ReadinessResource`. `ReadinessOperation` has the cases
 `OpenReadinessSet`, `RegisterReadiness`, `DeregisterReadiness` and
-`WaitReadiness`, in that order. The change to these exported sums must
-sweep their classification laws and consumers; it adds no `IOError`
-case. The child registration and known-exit sweep are also Inc B only.
+`WaitReadiness`, in that order. All four are non-idempotent for
+retry classification: open acquires a set, register and deregister
+change its membership, and wait can retire a released registration.
+To wrap a `ResourceHostIO` cause use `MkSystemError` with the
+`ReadinessOp`, `ReadinessResource`, the original `IOError` and
+`NoSafeContext`. The set context carries no token or descriptor.
+Other `ResourceError` cases remain resource errors, and no `IOError`
+case is added.
 
 `PX12-NONBLOCKING` adds nonblocking stream and datagram operations with
 `WouldBlock` before adding `EdgeTriggered` and `OneShot` registration
