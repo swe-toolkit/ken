@@ -82,3 +82,13 @@ Checks: 4 fired. I read the helper's argument loop and the admitted-member
 branch on `0c933914e`; arguments lower as values with no HostIO case.
 8 fired. The `rep Zero (walk (Suc Zero))` row agrees on both lanes today,
 so AC-2 separates a repair from a change that only moves the trap.
+
+## Symptom inventory
+
+1. The performing-argument predicate skipped closure bodies, but pure
+   lowering emits an admitted member's first unfolding as closures applied
+   in place, so the performing call was hidden. Keyed on the argument's
+   lowered form (an applied closure, not a call).
+2. The applied-closure count was dropped at Project, so a closure selected
+   from a record and then applied was not visited. Keyed on the value-flow
+   form that carries a closure to its application.

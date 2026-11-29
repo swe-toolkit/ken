@@ -1,7 +1,7 @@
 ---
 id: SPEC-OPTIMIZATION-LEAST-K-SHORTLIST
 title: "Spec 72 proves that the k least candidates are the first k of the k+m least (§4, least_k_prefix), but no law says that selecting k from a shortlist of the k+m least gives the k least: a client that narrows a shortlist must rebuild the stable-sort fixed-point argument itself. Rule from a checked D0 at zero trust that least_k k (least_k (add k m) xs) is least_k k xs, and give a seed whose refused twin swaps the nesting"
-status: ready
+status: active
 owner: spec
 size: M
 tier: T1
