@@ -1,7 +1,7 @@
 ---
 id: PX11-INJECTED-RESOLVER
 title: "PX11 commits an injected resolver capability whose trust source and policy are visible, but no resolver exists: a Ken program can connect only to a literal IPv4, IPv6 or Unix address, and spec 38 §1.13 lists the resolver and DNS boundary as subsequent work. Give checked Ken a resolver that a program receives as a capability, names its trust source in the grant, and returns typed socket addresses, with a hermetic source first so the contract is testable without network access"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1
