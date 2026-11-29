@@ -21,7 +21,8 @@ const SYSTEM_ERROR_IMPORT: &str =
     RetryUnsafeNonIdempotent, DoNotRetryPermanent, Operation, FilesystemOp, \
     ProcessOp, SignalChild, SocketOperation, SocketOp, ConnectSocket, \
     LocalSocketAddress, BindSocket, SetSocketOption, GetSocketOption, ResolveName, SocketResource, \
-    ResourceRef, FilesystemResource, SafeContext, NoSafeContext, RedactedSafeContext, \
+    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, \
+    ResourceRef, FilesystemResource, ReadinessResource, SafeContext, NoSafeContext, RedactedSafeContext, \
     SystemError, MkSystemError, file_error_to_system, error_transience, \
     operation_idempotence, retry_guidance)";
 
@@ -144,6 +145,7 @@ fn fresh_prelude_omits_system_error_and_package_adds_no_trust() {
         "RetryGuidance",
         "Operation",
         "SocketOperation",
+        "ReadinessOperation",
         "ResourceRef",
         "SafeContext",
         "SystemError",
@@ -163,6 +165,12 @@ fn fresh_prelude_omits_system_error_and_package_adds_no_trust() {
         "FilesystemOp",
         "SocketOp",
         "SocketResource",
+        "ReadinessOp",
+        "ReadinessResource",
+        "OpenReadinessSet",
+        "RegisterReadiness",
+        "DeregisterReadiness",
+        "WaitReadiness",
         "FilesystemResource",
         "NoSafeContext",
         "RedactedSafeContext",
@@ -237,7 +245,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
     );
     assert_eq!(
         system_constructor_names(&env, &owned, "Operation"),
-        ["FilesystemOp", "ProcessOp", "SocketOp"]
+        ["FilesystemOp", "ProcessOp", "SocketOp", "ReadinessOp"]
     );
     assert_eq!(
         system_inductive(&env, &owned, "Operation").constructors[0].args,
@@ -277,9 +285,18 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
         ]
     );
     assert_eq!(
-        system_constructor_names(&env, &owned, "ResourceRef"),
-        ["FilesystemResource", "ProcessResource", "SocketResource"]
+        system_constructor_names(&env, &owned, "ReadinessOperation"),
+        ["OpenReadinessSet", "RegisterReadiness", "DeregisterReadiness", "WaitReadiness"]
     );
+    assert_eq!(
+        system_inductive(&env, &owned, "Operation").constructors[3].args,
+        [former(system_id(&env, &owned, "ReadinessOperation"))]
+    );
+    assert_eq!(
+        system_constructor_names(&env, &owned, "ResourceRef"),
+        ["FilesystemResource", "ProcessResource", "SocketResource", "ReadinessResource"]
+    );
+    assert!(system_inductive(&env, &owned, "ResourceRef").constructors[3].args.is_empty());
     assert_eq!(
         system_inductive(&env, &owned, "ResourceRef").constructors[0].args,
         [Term::app(
@@ -410,6 +427,16 @@ theorem px11_bind_socket : Equal Idempotence (operation_idempotence (SocketOp Bi
 theorem px11_set_socket_option : Equal Idempotence (operation_idempotence (SocketOp SetSocketOption)) Idempotent = Proved
 theorem px11_get_socket_option : Equal Idempotence (operation_idempotence (SocketOp GetSocketOption)) Idempotent = Proved
 theorem px11_resolve_name : Equal Idempotence (operation_idempotence (SocketOp ResolveName)) Idempotent = Proved
+theorem px12_readiness_open : Equal Idempotence (operation_idempotence (ReadinessOp OpenReadinessSet)) NonIdempotent = Proved
+theorem px12_readiness_register : Equal Idempotence (operation_idempotence (ReadinessOp RegisterReadiness)) NonIdempotent = Proved
+theorem px12_readiness_deregister : Equal Idempotence (operation_idempotence (ReadinessOp DeregisterReadiness)) NonIdempotent = Proved
+theorem px12_readiness_wait : Equal Idempotence (operation_idempotence (ReadinessOp WaitReadiness)) NonIdempotent = Proved
+const px12_wait_interrupted : SystemError = MkSystemError (ReadinessOp WaitReadiness) ReadinessResource IOError.Interrupted NoSafeContext
+fn px12_retry_from_envelope (error : SystemError) : RetryGuidance =
+  match error {
+    MkSystemError operation _ cause _ ↦ retry_guidance (error_transience cause) (operation_idempotence operation)
+  }
+theorem px12_interrupted_is_not_retry_advice : Equal RetryGuidance (px12_retry_from_envelope px12_wait_interrupted) RetryUnsafeNonIdempotent = Proved
 
 theorem px9_transient_idempotent : Equal RetryGuidance (retry_guidance Transient Idempotent) RetryAdvised = Proved
 theorem px9_transient_nonidempotent : Equal RetryGuidance (retry_guidance Transient NonIdempotent) RetryUnsafeNonIdempotent = Proved
@@ -417,7 +444,7 @@ theorem px9_permanent_idempotent : Equal RetryGuidance (retry_guidance Permanent
 theorem px9_permanent_nonidempotent : Equal RetryGuidance (retry_guidance Permanent NonIdempotent) DoNotRetryPermanent = Proved
 "#),
     )
-    .expect("all 13 identity, 17 operation, and four retry matrix cells must compute");
+    .expect("the error, operation and retry matrix witnesses must compute");
 
     for law in [
         "retry_guidance_transient_idempotent",

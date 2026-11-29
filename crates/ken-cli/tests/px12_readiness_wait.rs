@@ -6,6 +6,7 @@ use std::process::{Command, Output};
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 const PAIRS: &str = "px12_readiness_pairs.ken";
 const EXPIRY: &str = "px12_readiness_expiry.ken";
+const CHILD: &str = "px12_readiness_child.ken";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -52,6 +53,15 @@ fn empty_set_reports_typed_expiry_at_or_after_deadline() {
     assert_success(EXPIRY, &run(EXPIRY, root.path()));
 }
 
+/// Durable invariant. MEASURED: the program sees the expected child tag
+/// and interest, can still wait for exit status, and sees readiness again.
+/// GAP: the CLI cannot distinguish the polling and sweep leaves; host rows do.
+#[test]
+fn child_readiness_preserves_wait_status_and_level_reporting() {
+    let root = tempfile::tempdir().unwrap();
+    assert_success(CHILD, &run(CHILD, root.path()));
+}
+
 fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ken"))
         .args(["native-build"])
@@ -73,7 +83,7 @@ fn readiness_programs_refuse_native_by_typed_cause_but_streams_still_run() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
-    for name in [EXPIRY, PAIRS] {
+    for name in [EXPIRY, PAIRS, CHILD] {
         let out = tempfile::tempdir_in(root.path()).unwrap();
         let output = native_build(name, out.path(), &profile);
         let stderr = String::from_utf8_lossy(&output.stderr);

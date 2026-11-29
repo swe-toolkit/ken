@@ -59,8 +59,9 @@ host's readiness and clock observations are not Ken theorems.
 The set borrows registrations, not ownership of members. A member released
 while registered is reported once, unless deregistered first. Every still-live
 member's originating grant must be admitted before a wait can report anything.
-The three socket kinds are admitted with their fitting interests. A held
-child currently refuses registration with `IOError.Unsupported`.
+The three socket kinds and child processes are admitted with their fitting
+interests. Child readiness uses the held pidfd, or reports a known exit
+without polling. This does not consume the child's exit status.
 
 ## References
 

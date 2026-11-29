@@ -1,0 +1,157 @@
+program capabilities FS AFull, Process, RootExecution Allow
+
+import Capability.Process.Child (spawn_plan, wait_child, withChild)
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+
+import Capability.System.Readiness
+  (with_readiness_set,
+    readiness_register,
+    readiness_wait,
+    ReadinessOutcome,
+    ReadinessExpired,
+    ReadinessReady,
+    MemberReady,
+    ChildExitedInterest,
+    LevelTriggered)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+import Capability.Time.Monotonic (monotonic_now)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Child : Type = Resource ResourceKind.ChildProcess
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+proc check_result
+      (a : Type) (action : HostIO AFull (Result ResourceError a)) (next : a → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError a)
+    Body
+    action
+    (λoutcome.
+      match outcome {
+        Ok value ↦ next value;
+        Err _ ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+      })
+
+proc expect_exit
+      (set : Set) (d : Deadline) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  check_result
+    ReadinessOutcome
+    (readiness_wait AFull set d)
+    (λoutcome.
+      match outcome {
+        ReadinessReady (MemberReady tag ChildExitedInterest) Nil ↦
+          match eq_int (uint16_to_int tag) (9 : Int) {
+            True ↦ next;
+            False ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+          };
+        ReadinessReady _ _ ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
+        ReadinessExpired ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+      })
+
+proc observe_child (child : Child) (set : Set) : HostIO AFull Body visits [FS, Process, Clock] =
+  check_result
+    Unit
+    (readiness_register
+      AFull
+      set
+      ResourceKind.ChildProcess
+      child
+      ChildExitedInterest
+      LevelTriggered
+      (9 : UInt16))
+    (λ_.
+      host_bind
+        AFull
+        MonotonicInstant
+        Body
+        (host_clock AFull MonotonicInstant monotonic_now)
+        (λnow.
+          match now {
+            MonotonicInstant.MkMonotonicInstant n ↦
+              expect_exit
+                set
+                (Deadline.MkDeadline
+                  (MonotonicInstant.MkMonotonicInstant (add_int n (5000000000 : Int))))
+                (check_result
+                  ChildExit
+                  (wait_child AFull child)
+                  (λstatus.
+                    match status {
+                      ChildExit.Exited code ↦
+                        match eq_int (uint8_to_int code) (0 : Int) {
+                          True ↦
+                            expect_exit
+                              set
+                              (Deadline.MkDeadline
+                                (MonotonicInstant.MkMonotonicInstant (0 : Int)))
+                              (host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit));
+                          False ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+                        };
+                      ChildExit.Signaled _ ↦
+                        host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+                    }))
+          }))
+
+proc child_body (child : Child) : HostIO AFull Body visits [FS, Process, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    Body
+    (with_readiness_set AFull Unit Unit (observe_child child))
+    (λoutcome.
+      match outcome {
+        Ok (ResourceBracketOk _) ↦ host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit);
+        Ok (ResourceBracketBodyError _) ↦
+          host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
+        Ok (ResourceBracketReleaseError _) ↦
+          host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+          host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit);
+        Err _ ↦ host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Process, Clock] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withChild
+          AFull
+          Unit
+          Unit
+          cap
+          (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "true") (Nil Bytes)))
+          child_body)
+        (λoutcome.
+          match outcome {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok (ResourceBracketBodyError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 71);
+            Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 72);
+            Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+              host_pure AFull ExitCode (ExitCode.Failure 73);
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74)
+          })
+  }

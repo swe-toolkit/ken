@@ -5,7 +5,7 @@
 
 use std::ffi::{CStr, CString};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChildStdioV1 {
@@ -222,6 +222,19 @@ impl ChildProcessV1 {
         self.pid
     }
 
+    /// Readiness borrows the original pidfd; it must not mint another one
+    /// from the numeric pid or keep the handle alive beyond this owner.
+    pub(crate) fn readiness_pidfd(&self) -> Option<BorrowedFd<'_>> {
+        match &self.identity {
+            ChildIdentityV1::Held(fd) => Some(fd.as_fd()),
+            ChildIdentityV1::ReapedAtSpawn => None,
+        }
+    }
+
+    pub(crate) fn readiness_exit_known(&self) -> bool {
+        self.exit.is_some() || matches!(self.identity, ChildIdentityV1::ReapedAtSpawn)
+    }
+
     pub fn take_pipe(&mut self, fd: u8) -> io::Result<OwnedFd> {
         self.pending
             .get_mut(fd as usize)
@@ -418,6 +431,18 @@ std::thread_local! {
     static PIDFD_FAULT: std::cell::Cell<Option<(PidfdStep, i32)>> = const { std::cell::Cell::new(None) };
     static LAST_MINT_PID: std::cell::Cell<Option<libc::pid_t>> = const { std::cell::Cell::new(None) };
     static PIDFD_SEND_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reaped_at_spawn_for_test() -> ChildProcessV1 {
+    let mut plan = SpawnPlanV1::new(b"/bin/true".to_vec()).unwrap();
+    plan.push_argument(b"true".to_vec()).unwrap();
+    let mut child = plan.spawn().unwrap();
+    child.wait().unwrap();
+    // Model the no-pidfd state after an auto-reap, with no leaked child.
+    child.identity = ChildIdentityV1::ReapedAtSpawn;
+    child.exit = None;
+    child
 }
 
 #[cfg(test)]
