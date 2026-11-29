@@ -7828,6 +7828,75 @@ impl From<Lowered> for LoweringOperand {
     }
 }
 
+/// Production bound on one generated function's instructions, values and
+/// blocks. Cranelift packs entity indices into 24-bit value records
+/// (`ir/dfg.rs` `encode_narrow_field`) and reserves the all-ones index. A
+/// debug build panics on an out-of-range index; a release build encodes it
+/// unchecked. The 2^23 bound leaves room for emission between seam checks.
+/// A single source occurrence that exhausts that margin can still panic in
+/// debug; the define backstop refuses the oversized function in release.
+pub(in crate::cranelift_backend) const NATIVE_FUNCTION_ENTITY_LIMIT: usize = 1 << 23;
+
+fn native_function_entity_limit() -> usize {
+    // Test support only: reach the same guard without a multi-minute build.
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    if let Some(limit) = std::env::var("KEN_TEST_NATIVE_FUNCTION_ENTITY_LIMIT")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+    {
+        return limit;
+    }
+    NATIVE_FUNCTION_ENTITY_LIMIT
+}
+
+/// Refuses, by typed capacity cause, a function under construction whose
+/// instruction, value or block count has reached the native bound.
+pub(in crate::cranelift_backend) fn check_function_entity_capacity(
+    func: &Function,
+) -> Result<(), CraneliftBackendError> {
+    let limit = native_function_entity_limit();
+    for (kind, count) in [
+        ("instructions", func.dfg.num_insts()),
+        ("values", func.dfg.num_values()),
+        ("blocks", func.dfg.num_blocks()),
+    ] {
+        if count >= limit {
+            return Err(unsupported(
+                LoweringCause::Capacity,
+                "NativeFunctionEntities",
+                format!(
+                    "function {} reached {count} {kind}; the native function entity limit is {limit}",
+                    func.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn record_native_function_entity_size(func: &Function) {
+    use std::io::Write;
+
+    let Some(path) = std::env::var_os("KEN_TEST_NATIVE_FUNCTION_ENTITY_SIZE_LOG") else {
+        return;
+    };
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("open native function entity size log");
+    writeln!(
+        log,
+        "{} {} {} {}",
+        func.name,
+        func.dfg.num_insts(),
+        func.dfg.num_values(),
+        func.dfg.num_blocks(),
+    )
+    .expect("append native function entity size log");
+}
+
 /// ⭐ **The ONE-WAY PRODUCER** — `Lowered -> CarriedBoundaryWord`
 /// (`RT-FNSPLIT-C1` `D3`; the seam is ruled in frame `§2g`, its authority for
 /// `(tag, class)` in `§2h` ¶4).
