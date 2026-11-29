@@ -1778,13 +1778,11 @@ impl<'a> Lowering<'a> {
             composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             let (arm_suffix, after_join) = join_once_suffix(composed_suffix.unwrap_or(&[]));
-            let local_join;
-            let join_plan = if after_join.is_some() {
-                local_join = self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
-                &local_join
-            } else {
-                join_plan
-            };
+            if let Some(after_join) = after_join {
+                return self.lower_bounded_nat_match_with_plan_then_continue(
+                    builder, nat, structural, cases, _default, static_origin, env, after_join,
+                );
+            }
             let zero = cases.iter().enumerate().find(|(_, case)| {
                 case.constructor == self.process_symbols.nat_zero && case.binders == 0
             });
@@ -1874,9 +1872,7 @@ impl<'a> Lowering<'a> {
                 })?;
                 return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
             };
-            self.finish_planned_join_then(
-                builder, merge, join_plan, merge_kind, "BoundedNat", after_join,
-            )
+            self.finish_planned_join(builder, merge, join_plan, merge_kind, "BoundedNat")
         }
 }
 
@@ -1962,10 +1958,13 @@ impl<'a> Lowering<'a> {
                 };
                 let arm_env = materialize_dynamic_constructor_env(&alternative, env);
                 let body = self.case_body_occurrence(static_origin, index, &case.body)?;
-                let lowered = if after_join.is_some() || matches!(continuation, DynamicConstructorContinuation::Ordinary { .. }) {
-                    self.lower_expr(builder, body, &arm_env)?
-                } else {
-                    self.lower_computational_producer_expr(builder, body, &arm_env, arm_suffix)?
+                let lowered = match continuation {
+                    DynamicConstructorContinuation::Ordinary { .. } => {
+                        self.lower_expr(builder, body, &arm_env)?
+                    }
+                    DynamicConstructorContinuation::Producer { .. } => {
+                        self.lower_computational_producer_expr(builder, body, &arm_env, arm_suffix)?
+                    }
                 };
                 if self.seal_source_trap_branch(builder, &lowered)? {
                     test_block = next;
@@ -2369,7 +2368,27 @@ impl<'a> Lowering<'a> {
         self.continue_joined_operand(builder, joined, Some(after_join))
     }
 
-    fn continue_joined_operand(
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_bounded_nat_match_with_plan_then_continue(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        nat: BoundedNatV1,
+        structural: bool,
+        cases: &[crate::RuntimeMatchCase],
+        default: &RuntimeTrap,
+        static_origin: StaticOriginId,
+        env: &[LoweringEnvironmentBinding],
+        after_join: &[EliminatorFrame<'_>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let local_join = self.consumed_composed_join_plan_token(static_origin, &[])?;
+        let joined = self.lower_bounded_nat_match_with_plan(
+            builder, nat, structural, cases, default, static_origin, env, &local_join, None,
+        )?;
+        self.continue_joined_operand(builder, joined, Some(after_join))
+    }
+
+    pub(super) fn continue_joined_operand(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         joined: LoweringOperand,

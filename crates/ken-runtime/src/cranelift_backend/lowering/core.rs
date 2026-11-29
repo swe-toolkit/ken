@@ -3826,6 +3826,19 @@ impl<'a> Lowering<'a> {
     }
 
     #[inline(never)]
+    fn branch_join_plan_token(
+        &self,
+        origin: StaticOriginId,
+        joins_once: bool,
+    ) -> Result<JoinPlanToken, CraneliftBackendError> {
+        if joins_once {
+            self.consumed_composed_join_plan_token(origin, &[])
+        } else {
+            self.consumed_join_plan_token(origin)
+        }
+    }
+
+    #[inline(never)]
     fn finish_planned_join_step<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -4373,11 +4386,7 @@ impl<'a> Lowering<'a> {
                         .map(ProducerTrampolineStep::ordinary);
                 }
                 let (arm_suffix, after_join) = join_once_suffix(eliminators);
-                let join_plan = if after_join.is_some() {
-                    self.consumed_composed_join_plan_token(static_origin, arm_suffix)?
-                } else {
-                    self.consumed_join_plan_token(static_origin)?
-                };
+                let join_plan = self.branch_join_plan_token(static_origin, after_join.is_some())?;
                 let then_block = builder.create_block();
                 let else_block = builder.create_block();
                 let merge = join_plan
@@ -4391,11 +4400,8 @@ impl<'a> Lowering<'a> {
                 let mut terminal_trap = None;
                 for (block, branch) in [(then_block, then_expr), (else_block, else_expr)] {
                     builder.switch_to_block(block);
-                    let lowered = if arm_suffix.is_empty() {
-                        self.lower_expr(builder, branch, producer_env)?
-                    } else {
-                        self.lower_computational_producer_expr(builder, branch, producer_env, arm_suffix)?
-                    };
+                    let lowered =
+                        self.lower_computational_producer_expr(builder, branch, producer_env, arm_suffix)?;
                     match &lowered {
                         LoweringOperand::Specialized(Lowered::Trap(trap)) => {
                             terminal_trap.get_or_insert_with(|| trap.clone());
@@ -7278,11 +7284,8 @@ impl<'a> Lowering<'a> {
                 {
                     builder.switch_to_block(block);
                     let body = self.case_body_occurrence(static_origin, index, &producer_case.body)?;
-                    let lowered = if arm_suffix.is_empty() {
-                        self.lower_expr(builder, body, producer_env)?
-                    } else {
-                        self.lower_computational_producer_expr(builder, body, producer_env, arm_suffix)?
-                    };
+                    let lowered =
+                        self.lower_computational_producer_expr(builder, body, producer_env, arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
                     }
@@ -7345,11 +7348,7 @@ impl<'a> Lowering<'a> {
                         let case_env = env_with([payload], producer_env);
                         let body =
                             self.case_body_occurrence(static_origin, index, &producer_case.body)?;
-                        if arm_suffix.is_empty() {
-                            self.lower_expr(builder, body, &case_env)?
-                        } else {
-                            self.lower_computational_producer_expr(builder, body, &case_env, arm_suffix)?
-                        }
+                        self.lower_computational_producer_expr(builder, body, &case_env, arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(producer_default.clone()))
                     };
@@ -8684,14 +8683,18 @@ impl<'a> Lowering<'a> {
         remaining: &[EliminatorFrame<'_>],
         join_plan: &JoinPlanToken,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let (arm_suffix, after_join) = join_once_suffix(remaining);
-        let local_join;
-        let join_plan = if after_join.is_some() {
-            local_join = self.consumed_composed_join_plan_token(join_plan.origin, arm_suffix)?;
-            &local_join
-        } else {
-            join_plan
-        };
+        if let (_, Some(after_join)) = join_once_suffix(remaining) {
+            return self.lower_bounded_nat_selection_then_continue(
+                builder,
+                nat,
+                structural,
+                eliminator,
+                [zero_body, suc_body],
+                join_plan.origin,
+                after_join,
+            );
+        }
+        let arm_suffix = remaining;
         let as_nat = |value| {
             if structural {
                 Lowered::StructuralNat(StructuralNatV1 { value })
@@ -8775,7 +8778,26 @@ impl<'a> Lowering<'a> {
             })?;
             return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
         };
-        self.finish_planned_join_then(builder, merge, join_plan, merge_kind, "BoundedNat", after_join)
+        self.finish_planned_join(builder, merge, join_plan, merge_kind, "BoundedNat")
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_bounded_nat_selection_then_continue(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        nat: BoundedNatV1,
+        structural: bool,
+        eliminator: EliminatorFrame<'_>,
+        bodies: [SourceOccurrence<'_>; 2],
+        join_origin: StaticOriginId,
+        after_join: &[EliminatorFrame<'_>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let local_join = self.consumed_composed_join_plan_token(join_origin, &[])?;
+        let joined = self.lower_bounded_nat_selection(
+            builder, nat, structural, eliminator, bodies, &[], &local_join,
+        )?;
+        self.continue_joined_operand(builder, joined, Some(after_join))
     }
 
     pub(super) fn materialize_eliminator_frame_env(
