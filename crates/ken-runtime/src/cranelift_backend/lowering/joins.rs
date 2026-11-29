@@ -404,6 +404,9 @@ impl<'a> Lowering<'a> {
             match join_plan.representation {
                 JoinResultRepresentation::NativeScalarPair => {
                     if matches!(lowered, LoweringOperand::Carried(_)) {
+                        if let Some(cell) = self.refused_scalar_join {
+                            cell.set(Some(join_plan.origin));
+                        }
                         let planned = self.retained_body_occurrence(join_plan.origin)?;
                         return Err(backend_module(LoweringCause::PlannerInvariant, format!(
                             "{join} source join {:?} ({:?}) planned native scalar lanes but \
@@ -518,6 +521,25 @@ impl<'a> Lowering<'a> {
             env: &[LoweringEnvironmentBinding],
         composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let (arm_suffix, after_join) = join_once_suffix(composed_suffix.unwrap_or(&[]));
+            let joined = self.lower_carried_match_arms(
+                builder, scrutinee, cases, default, static_origin, env, arm_suffix,
+            )?;
+            self.continue_joined_operand(builder, joined, after_join)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn lower_carried_match_arms(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            scrutinee: CarriedBoundaryWord,
+            cases: &[crate::RuntimeMatchCase],
+            default: &RuntimeTrap,
+            static_origin: StaticOriginId,
+            env: &[LoweringEnvironmentBinding],
+            arm_suffix: &[EliminatorFrame<'_>],
+        ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let composed_suffix = (!arm_suffix.is_empty()).then_some(arm_suffix);
             let exact_nat_family = cases.len() == 2
                 && cases.iter().any(|case| {
                     case.constructor == self.process_symbols.nat_zero && case.binders == 0
@@ -1508,6 +1530,13 @@ impl<'a> Lowering<'a> {
         env: &[LoweringEnvironmentBinding],
         mode: OptionSelectionMode<'_, '_>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let (mode, after_join) = match mode {
+            OptionSelectionMode::OrdinaryJoin => (mode, None),
+            OptionSelectionMode::ComposedContinuation { eliminators } => {
+                let (arm_suffix, after_join) = join_once_suffix(eliminators);
+                (OptionSelectionMode::ComposedContinuation { eliminators: arm_suffix }, after_join)
+            }
+        };
         let (join_plan, some_block, none_block, merge, construct, arity_error, merge_error) =
             match mode {
                 OptionSelectionMode::OrdinaryJoin => {
@@ -1607,7 +1636,8 @@ impl<'a> Lowering<'a> {
             };
             return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
         };
-        self.finish_planned_join(builder, merge, &join_plan, merge_kind, construct)
+        let joined = self.finish_planned_join(builder, merge, &join_plan, merge_kind, construct)?;
+        self.continue_joined_operand(builder, joined, after_join)
     }
 }
 
@@ -1758,6 +1788,14 @@ impl<'a> Lowering<'a> {
             join_plan: &JoinPlanToken,
             composed_suffix: Option<&[EliminatorFrame<'_>]>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let (arm_suffix, after_join) = join_once_suffix(composed_suffix.unwrap_or(&[]));
+            let local_join;
+            let join_plan = if after_join.is_some() {
+                local_join = self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
+                &local_join
+            } else {
+                join_plan
+            };
             let zero = cases.iter().enumerate().find(|(_, case)| {
                 case.constructor == self.process_symbols.nat_zero && case.binders == 0
             });
@@ -1805,11 +1843,10 @@ impl<'a> Lowering<'a> {
                 let mut arm_env = env_with(arm_env, &[]);
                 arm_env.extend_from_slice(env);
                 let body = self.case_body_occurrence(static_origin, index, &case.body)?;
-                let lowered = match composed_suffix {
-                    Some(suffix) if !suffix.is_empty() => {
-                        self.lower_computational_producer_expr(builder, body, &arm_env, suffix)?
-                    }
-                    Some(_) | None => self.lower_expr(builder, body, &arm_env)?,
+                let lowered = if arm_suffix.is_empty() {
+                    self.lower_expr(builder, body, &arm_env)?
+                } else {
+                    self.lower_computational_producer_expr(builder, body, &arm_env, arm_suffix)?
                 };
                 match &lowered {
                     LoweringOperand::Specialized(Lowered::Trap(trap)) => {
@@ -1848,7 +1885,8 @@ impl<'a> Lowering<'a> {
                 })?;
                 return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
             };
-            self.finish_planned_join(builder, merge, join_plan, merge_kind, "BoundedNat")
+            let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, "BoundedNat")?;
+            self.continue_joined_operand(builder, joined, after_join)
         }
 }
 
@@ -1874,18 +1912,14 @@ impl<'a> Lowering<'a> {
                 DynamicConstructorContinuation::Ordinary { static_origin, .. }
                 | DynamicConstructorContinuation::Producer { static_origin, .. } => static_origin,
             };
-            let join_plan = match continuation {
-                // Producer arms are lowered under `eliminators`, so each yields
-                // the outermost composed frame's value, not this Match's. Take
-                // that frame's value lanes with this Match's predecessor
-                // topology. With checked-IH transports present,
-                // `consumed_composed_join_plan_token` takes the
-                // process-composed interface exactly as the guarded arm did.
+            let (arm_suffix, after_join, join_plan) = match continuation {
                 DynamicConstructorContinuation::Producer { eliminators, .. } => {
-                    self.consumed_composed_join_plan_token(static_origin, eliminators)?
+                    let (arm_suffix, after_join) = join_once_suffix(eliminators);
+                    let join_plan = self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
+                    (arm_suffix, after_join, join_plan)
                 }
                 DynamicConstructorContinuation::Ordinary { .. } => {
-                    self.consumed_join_plan_token(static_origin)?
+                    (&[][..], None, self.consumed_join_plan_token(static_origin)?)
                 }
             };
             let merge = join_plan.has_continuing_predecessor.then(|| {
@@ -1938,13 +1972,10 @@ impl<'a> Lowering<'a> {
                 };
                 let arm_env = materialize_dynamic_constructor_env(&alternative, env);
                 let body = self.case_body_occurrence(static_origin, index, &case.body)?;
-                let lowered = match continuation {
-                    DynamicConstructorContinuation::Ordinary { .. } => {
-                        self.lower_expr(builder, body, &arm_env)?
-                    }
-                    DynamicConstructorContinuation::Producer { eliminators, .. } => {
-                        self.lower_computational_producer_expr(builder, body, &arm_env, eliminators)?
-                    }
+                let lowered = if after_join.is_some() || matches!(continuation, DynamicConstructorContinuation::Ordinary { .. }) {
+                    self.lower_expr(builder, body, &arm_env)?
+                } else {
+                    self.lower_computational_producer_expr(builder, body, &arm_env, arm_suffix)?
                 };
                 if self.seal_source_trap_branch(builder, &lowered)? {
                     test_block = next;
@@ -1981,7 +2012,8 @@ impl<'a> Lowering<'a> {
                     source_default.clone(),
                 )));
             };
-            self.finish_planned_join(builder, merge, &join_plan, merge_kind, "DynamicConstructor")
+            let joined = self.finish_planned_join(builder, merge, &join_plan, merge_kind, "DynamicConstructor")?;
+            self.continue_joined_operand(builder, joined, after_join)
         }
 }
 
@@ -2313,6 +2345,20 @@ impl<'a> Lowering<'a> {
             self.static_transition_plan.join_plan_token(origin)
         }
 
+    pub(super) fn continue_joined_operand(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        joined: LoweringOperand,
+        after_join: Option<&[EliminatorFrame<'_>]>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        match after_join {
+            Some(suffix) if joined_value_continues(&joined) => {
+                self.lower_computational_match_value_composed(builder, RoutedAnswer::direct(joined), suffix)
+            }
+            _ => Ok(joined),
+        }
+    }
+
     pub(super) fn consumed_composed_join_plan_token(
         &self,
         local_origin: StaticOriginId,
@@ -2352,6 +2398,27 @@ impl<'a> Lowering<'a> {
             None => Ok(local),
         }
     }
+}
+
+/// Splits the suffix a runtime branch's arms would otherwise each lower.
+/// After an ordinary eliminator the arms lower to the branch's own join and
+/// the suffix is lowered once from the joined value, so which arm ran does
+/// not name the code after it. Other heads keep the per-arm form: their
+/// continuation is specialized per producer alternative.
+pub(super) fn join_once_suffix<'s, 'f>(
+    suffix: &'s [EliminatorFrame<'f>],
+) -> (&'s [EliminatorFrame<'f>], Option<&'s [EliminatorFrame<'f>]>) {
+    match suffix.first() {
+        Some(EliminatorFrame::Ordinary(_)) => (&[], Some(suffix)),
+        _ => (suffix, None),
+    }
+}
+
+pub(super) fn joined_value_continues(joined: &LoweringOperand) -> bool {
+    !matches!(
+        joined,
+        LoweringOperand::Specialized(Lowered::Trap(_) | Lowered::RecursiveBackedge)
+    )
 }
 
 impl<'a> Lowering<'a> {
