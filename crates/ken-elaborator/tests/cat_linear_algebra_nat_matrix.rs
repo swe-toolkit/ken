@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use ken_elaborator::parser::parse_decls;
 use ken_elaborator::{
-    extract_ken_md, Decl as SourceDecl, ElabEnv, ElabError, Expr, KenMdFenceRole,
+    extract_ken_md, Decl as SourceDecl, ElabEnv, ElabError, Expr, KenMdFenceRole, Span,
     Type as SourceType,
 };
 use ken_kernel::{Decl, GlobalId, KernelError, Term};
@@ -322,11 +322,11 @@ fn matrix_env() -> ElabEnv {
 /// PROMISE CLASS: transition sentinel for the exact published API: the next
 /// approved public declaration requires a reviewed inventory update. The
 /// trust, ownership and generic-law checks are durable invariants.
-/// MEASURED: the exact set of eighty public identities is selectively
+/// MEASURED: the exact set of eighty-one public identities is selectively
 /// importable, all have transparent bodies, and generic clients instantiate
 /// seventeen earlier propositions; the eight §16 laws have their own clients;
 /// the §14 law has a separate exact generic client in its named test;
-/// the §17, §22, §23 and §25 laws have separate open-dimension clients.
+/// the §17, §22, §23, §25 and §26 laws have separate open-dimension clients.
 /// CLAIMED: the public module exports checked, reusable dimension-safe laws.
 /// Private proof refactoring stays green; missing or extra exports and a
 /// changed trusted identity set fail.
@@ -393,6 +393,7 @@ fn public_operations_and_generic_laws_preserve_provider_trust_set() {
         "matrix_scale_compose",
         "matrix_scale_one",
         "matrix_scale_zero",
+        "matrix_scale_zero_matrix",
         "transpose_scale",
         "matrix_product_scale",
         "matrix_product_scale_right",
@@ -469,7 +470,7 @@ fn public_operations_and_generic_laws_preserve_provider_trust_set() {
     }
     assert_eq!(
         visible, expected,
-        "the exact public set has eighty checked names and no private helper"
+        "the exact public set has eighty-one checked names and no private helper"
     );
     env.elaborate_file(
         r#"
@@ -1358,6 +1359,106 @@ fn zero_factor_vector_and_matrix_cancel_refuse_after_fresh_controls() {
                 && span.start == refl
                 && span.end == refl + "Refl".len() => {}
         other => panic!("distinct vector conclusion must fail at Refl: {other:?}"),
+    }
+}
+
+/// SOURCE: spec/50-stdlib/65-linear-algebra.md §26 and
+/// conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md.
+/// PROMISE CLASS: durable invariant. MEASURED: the accepted open clients
+/// cite the checked law; the closed values check without it; the compute-only
+/// closings and the identity application refuse at their own claims.
+/// CLAIMED: zero input, not an arbitrary matrix, is fixed by arbitrary scaling.
+/// THE GAP: the closed values witness falsity at one size, not a generic law.
+#[test]
+fn zero_matrix_scale_seed_checks_and_false_identity_refuses() {
+    let path =
+        root().join("../../conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md");
+    let seed = std::fs::read_to_string(path).expect("§26 seed is present");
+    let sources = extract_ken_md(&seed)
+        .expect("§26 seed fences extract")
+        .fences
+        .into_iter()
+        .filter(|fence| fence.role == KenMdFenceRole::Source)
+        .map(|fence| &seed[fence.body_range])
+        .collect::<Vec<_>>();
+    let [accepted, proved, refl, twin] = sources.as_slice() else {
+        panic!("expected accepted client, two compute-only variants, and isolated twin");
+    };
+    let mut env = matrix_env();
+    env.elaborate_file(accepted)
+        .expect("all §26 accepted seed clients and value controls check");
+    let law = env.globals[&format!("{MATRIX}.matrix_scale_zero_matrix")];
+    let row_name = "scale_zero_rows_open";
+    for (name, cites_law) in [
+        ("matrix_scale_zero_matrix_generic", true),
+        (row_name, true),
+        ("scaled_identity_value", false),
+        ("zero_matrix_value", false),
+    ] {
+        let (_, checked) = env
+            .env
+            .transparent_body(env.globals[name])
+            .expect("checked client");
+        assert_eq!(term_contains_const(&checked, law), cites_law, "{name}");
+    }
+    let row_start = parse_decls(accepted)
+        .expect("accepted §26 seed parses")
+        .into_iter()
+        .find_map(|decl| match decl {
+            SourceDecl::TheoremDecl { name, span, .. } if name == row_name => Some(span.start),
+            _ => None,
+        })
+        .expect("client open in row count");
+    let within = |found: &Span, expected: &Span| {
+        found.start >= expected.start && found.end <= expected.end && found.start < found.end
+    };
+    for (closing, source) in [("Proved", proved), ("Refl", refl)] {
+        let replacement = parse_decls(source).expect("compute-only variant parses");
+        let [SourceDecl::TheoremDecl {
+            name, span, body, ..
+        }] = replacement.as_slice()
+        else {
+            panic!("expected one isolated compute-only claim");
+        };
+        assert_eq!(name, row_name);
+        let body = body.span();
+
+        let mut refusal = matrix_env();
+        refusal
+            .elaborate_file(&accepted[..row_start])
+            .expect("accepted prefix before the row");
+        match refusal.elaborate_file(source) {
+            Err(ElabError::KernelRejected {
+                error: KernelError::TypeMismatch { .. },
+                span: found,
+            }) if closing == "Proved" && within(&found, span) => {
+                eprintln!("{name} by {closing}: KernelRejected(TypeMismatch) at {found:?}");
+            }
+            Err(ElabError::TypeMismatch {
+                span: found,
+                reason,
+            }) if closing == "Refl"
+                && within(&found, body)
+                && reason.contains("not convertible") =>
+            {
+                eprintln!("{name} by {closing}: TypeMismatch at {found:?}");
+            }
+            other => panic!("{name} by {closing} must refuse locally: {other:?}"),
+        }
+    }
+    let decls = parse_decls(twin).expect("isolated identity twin parses");
+    let [SourceDecl::TheoremDecl { name, span, .. }] = decls.as_slice() else {
+        panic!("expected one isolated identity twin");
+    };
+    // The accepted environment above is untouched by the compute-only trials.
+    match env.elaborate_file(twin) {
+        Err(ElabError::KernelRejected {
+            error: KernelError::TypeMismatch { .. },
+            span: found,
+        }) if within(&found, span) => {
+            eprintln!("{name}: KernelRejected(TypeMismatch) at {found:?}");
+        }
+        other => panic!("{name} must refuse in its own declaration: {other:?}"),
     }
 }
 

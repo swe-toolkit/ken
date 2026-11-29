@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and sixty-eight algebraic laws have checked proofs.
+all arithmetic is exact, and sixty-nine algebraic laws have checked proofs.
 
 ## Contents
 
@@ -36,8 +36,9 @@ Three further laws establish that the zero matrix absorbs products on
 both sides and that its transpose is zero. A zero self-dot conversely
 identifies the vector as zero, using Nat Arithmetic's zero-sum inversion
 laws and a private squared-head step. `matrix_scale` maps vector scaling over
-rows; its eight scaling laws connect matrix addition, factor arithmetic,
-transpose and multiplication, and a ninth cancels successor scaling. `trace`
+rows. Nine laws describe how it interacts with matrix addition, factor
+arithmetic, the zero matrix, transpose and multiplication. A tenth cancels
+successor scaling. `trace`
 sums the diagonal of a square matrix by recursion on its dimension, adding
 the corner entry to the trace of the trailing minor. Its five checked laws
 make it additive over `matrix_add`, homogeneous under `matrix_scale`,
@@ -1843,6 +1844,39 @@ pub theorem matrix_scale_zero
             new_tail
             (VCons (Vec Nat n) k new_head)
             (matrix_scale_zero k n rest))
+  }
+
+pub theorem matrix_scale_zero_matrix
+      (m : Nat) (n : Nat) (factor : Nat)
+    : Equal (Vec (Vec Nat n) m) (matrix_scale m n factor (matrix_zero m n)) (matrix_zero m n) =
+  match m {
+    Zero ↦ Proved;
+    Suc k ↦
+      let
+        old_head = vector_scale n factor (vector_zero n);
+        new_head = vector_zero n;
+        old_tail = matrix_scale k n factor (matrix_zero k n);
+        new_tail = matrix_zero k n
+      in
+        trans
+          (Vec (Vec Nat n) (Suc k))
+          (VCons (Vec Nat n) k old_head old_tail)
+          (VCons (Vec Nat n) k new_head old_tail)
+          (VCons (Vec Nat n) k new_head new_tail)
+          (cong
+            (Vec Nat n)
+            (Vec (Vec Nat n) (Suc k))
+            old_head
+            new_head
+            (λv. VCons (Vec Nat n) k v old_tail)
+            (vector_scale_zero_vector n factor))
+          (cong
+            (Vec (Vec Nat n) k)
+            (Vec (Vec Nat n) (Suc k))
+            old_tail
+            new_tail
+            (VCons (Vec Nat n) k new_head)
+            (matrix_scale_zero_matrix k n factor))
   }
 
 pub theorem transpose_scale
@@ -5177,7 +5211,11 @@ hold for any row and column counts, including zero.
 
 `matrix_scale_distrib`, `matrix_scale_factor_distrib`,
 `matrix_scale_compose`, `matrix_scale_one` and `matrix_scale_zero` lift the
-corresponding checked vector-scaling proofs over rows. `transpose_scale`
+corresponding checked vector-scaling proofs over rows. The last of these
+sets the factor to zero. In `matrix_scale_zero_matrix`, the input matrix
+is zero and the factor is arbitrary. The empty matrix needs no row proof;
+for a nonempty matrix, `vector_scale_zero_vector` restores the head row
+and the induction hypothesis restores the remaining rows. `transpose_scale`
 lifts its tail proof through column prepending; private
 `zip_prepend_scale` shows that prepending and row scaling agree.
 `matrix_product_scale` lifts the private `columns_scale` head proof over
@@ -5256,8 +5294,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–25 owns
-eighty public names across twelve operations and sixty-eight laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–26 owns
+eighty-one public names across twelve operations and sixty-nine laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -5287,8 +5325,9 @@ The three §13 laws `matrix_product_zero_left`,
 `matrix_vector_zero_matrix`. The natural `mul_self_eq_zero` step remains
 private, as does the reused `vector_cons_eq`. The two zero-sum steps
 are imported from Nat Arithmetic as `add::eq_zero_l` and `add::eq_zero_r`.
-`matrix_scale` follows `matrix_zero`. Its eight public laws follow
-`transpose_identity`, and its two new proof helpers stay private.
+`matrix_scale` follows `matrix_zero`. The eight §16 laws follow
+`transpose_identity`, with the §26 law `matrix_scale_zero_matrix` immediately
+after `matrix_scale_zero`. The two §16 proof helpers stay private.
 `matrix_vector_scale` follows `matrix_product_scale_right` as a public law,
 uses `dot_scale` for its row step and adds no private helper. `trace` follows
 `matrix_scale`, and its public law family follows `matrix_vector_scale`.
@@ -5318,7 +5357,7 @@ private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All sixty-eight laws have
+and `mul_cancel_left` helpers remain private. All sixty-nine laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
@@ -5378,10 +5417,14 @@ of a non-symmetric matrix. The package test checks these clients and their
 isolated refusals. The [Gram kernel seed][gram-kernel-seed] is authored,
 not officially conformance-run. Its package test checks an open client and
 closed counterexample controls, then isolates the compute-only refusals
-and the false claim that the input vector is zero. These tests use
-root-loaded exports and are not official conformance-runner runs or
-claims of CI, publication or landing.
+and the false claim that the input vector is zero. The
+[zero-matrix scaling seed][scale-zero-matrix-seed] checks the law with
+an open row count and contrasts the scaled identity with the zero matrix.
+The matrix package test checks these clients and their isolated refusals.
+These tests use root-loaded exports and are not official conformance-runner
+runs or claims of CI, publication or landing.
 
 [gram-seed]: ../../../../conformance/stdlib/linear-algebra/seed-gram-trace-zero.md
 [gram-kernel-seed]: ../../../../conformance/stdlib/linear-algebra/seed-gram-kernel.md
 [trace-zero-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-zero.md
+[scale-zero-matrix-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md
