@@ -1955,5 +1955,53 @@ factor, then rewrites the sum of y spans. NatBox widens its existing
 `Data.Numeric.Nat.Arithmetic` import to include `mul_add_distrib_r`. No
 new helper, dependency or export outside NatBox is needed.
 
-NatBox's public checked-theorem count grows from forty-four to
-forty-five. No operation or law type from §§1–24 changes.
+## 26. A shared translation preserves Manhattan distance
+
+> **Section 26 status: DRAFT v0 (SPEC-GEOMETRY-MANHATTAN-TRANSLATE).**
+> The Architect's attached-API ruling (`evt_4631wr3y14ty5`) reports
+> checks in scratch on candidate `6159a1c5a` (parent `9e6eb795b`), with
+> no added `Axiom` and unchanged exact trusted `GlobalId` sets (114 → 114).
+> This is not assembled AC-T, official seed execution, CI or landing
+> evidence.
+
+`Algorithm.Geometry.NatBox` must export this public Transparent checked
+law, attached to `manhattan` as `manhattan::translate`, as the fourth
+metric law in the §2 fence, immediately after `manhattan_box_diameter`
+and before `contains_lo_corner`:
+
+```ken
+pub proof translate for manhattan
+      (px : Nat) (py : Nat) (qx : Nat) (qy : Nat) (dx : Nat) (dy : Nat)
+    : Equal Nat
+        (manhattan (MkPoint (add px dx) (add py dy)) (MkPoint (add qx dx) (add qy dy)))
+        (manhattan (MkPoint px py) (MkPoint qx qy))
+```
+
+Each point moves by the same x offset `dx` and the same y offset `dy`,
+like the shared translation in §21. The law takes all natural offsets,
+including zero, with no premise. It introduces no translation operation.
+
+The private `axis_distance_translate` goes immediately after
+`axis_distance_zero`. It proves that adding the same offset to both
+coordinates leaves the axis distance unchanged. Its induction on the
+offset closes at zero by `Refl`. For a successor offset, `add` puts a
+successor on both shifted coordinates. Each saturated subtraction
+reduces by removing one successor from each argument, so the recursive
+call closes the step. This proves the axis-level fact for the sum of
+both saturated differences; it neither copies nor promotes Order's
+private `sub_add_same`.
+
+The attached law uses `cong` with the existing private `add_right`
+to rewrite the x distance, then `cong` under addition with the original
+x distance fixed to rewrite the y distance. It joins the two rewrites
+with `trans`. No import or export outside NatBox changes.
+
+In the attached-API scratch check, the open client needs the law:
+`Refl` alone refuses.
+Unlike orientation in §22, Manhattan distance is not invariant under
+positive scaling. The closed controls have distance `1` between
+`(0, 0)` and `(1, 0)`, and distance `2` after scaling both by `2`.
+The scaling twin therefore refuses.
+
+NatBox's public checked-law count grows from forty-five to forty-six.
+No operation or law type from §§1–25 changes.
