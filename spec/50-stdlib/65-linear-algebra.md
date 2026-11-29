@@ -24,7 +24,8 @@
 > SPEC-LINEAR-ALGEBRA-GRAM-TRACE-ZERO §22;
 > SPEC-LINEAR-ALGEBRA-ADD-ZERO-SUMMANDS §23;
 > SPEC-LINEAR-ALGEBRA-TRACE-ZERO §24;
-> SPEC-LINEAR-ALGEBRA-GRAM-KERNEL §25).** Sections 1–6 and their
+> SPEC-LINEAR-ALGEBRA-GRAM-KERNEL §25;
+> SPEC-LINEAR-ALGEBRA-SCALE-ZERO-MATRIX §26).** Sections 1–6 and their
 > twenty public checked laws are present in the catalog. Package-owned
 > tests check the authored §4–6 seeds against root-loaded exports; they
 > are not official conformance-runner runs or landed trust measurements.
@@ -2104,5 +2105,76 @@ vector `[0, 1]` meets the premise but has self-dot one, so it is not the
 zero vector. These scratch results do not establish assembled AC-T,
 official seed execution, CI or landing.
 
-The §§1–25 roster is twelve operations, sixty-eight laws and eighty
-public names. No operation or law type from §§1–24 changes.
+The historical roster for §§1–25 is twelve operations, sixty-eight
+laws and eighty public names. No operation or law type from §§1–24
+changes.
+
+## 26. Scaling the zero matrix leaves it unchanged
+
+> **Section 26 status: DRAFT v1 (SPEC-LINEAR-ALGEBRA-SCALE-ZERO-MATRIX).**
+> Architect AC-0 (`evt_hqct7wq2e3r`) checked the law on `9d304042b` in
+> detached scratch. The exact trusted `GlobalId` identities were
+> unchanged (109 → 109), with no added `Axiom`. This is not assembled
+> AC-T, official conformance execution, CI, publication or landing.
+
+`Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
+checked theorem immediately after `matrix_scale_zero` and before
+`transpose_scale`, in the same fence:
+
+```ken
+pub theorem matrix_scale_zero_matrix
+      (m : Nat) (n : Nat) (factor : Nat)
+    : Equal (Vec (Vec Nat n) m) (matrix_scale m n factor (matrix_zero m n)) (matrix_zero m n) =
+  match m {
+    Zero ↦ Proved;
+    Suc k ↦
+      let
+        old_head = vector_scale n factor (vector_zero n);
+        new_head = vector_zero n;
+        old_tail = matrix_scale k n factor (matrix_zero k n);
+        new_tail = matrix_zero k n
+      in
+        trans
+          (Vec (Vec Nat n) (Suc k))
+          (VCons (Vec Nat n) k old_head old_tail)
+          (VCons (Vec Nat n) k new_head old_tail)
+          (VCons (Vec Nat n) k new_head new_tail)
+          (cong
+            (Vec Nat n)
+            (Vec (Vec Nat n) (Suc k))
+            old_head
+            new_head
+            (λv. VCons (Vec Nat n) k v old_tail)
+            (vector_scale_zero_vector n factor))
+          (cong
+            (Vec (Vec Nat n) k)
+            (Vec (Vec Nat n) (Suc k))
+            old_tail
+            new_tail
+            (VCons (Vec Nat n) k new_head)
+            (matrix_scale_zero_matrix k n factor))
+  }
+```
+
+The zero matrix is fixed by every factor, with no premise on the factor
+or either dimension. This is the matrix counterpart of
+`vector_scale_zero_vector`, not the factor-zero law `matrix_scale_zero`
+for an arbitrary matrix.
+
+The proof matches on the written `m`. At `Zero`, both matrices compute
+to `VNil`, and `Proved` closes the goal. At `Suc k`, congruence lifts
+`vector_scale_zero_vector n factor` at the head row and the recursive
+call at the tail. The existing `trans` joins the two equalities. Both
+matrix operations reduce once `m` is a constructor, so no bridge lemma,
+helper or new import is needed. No export is added outside NatMatrix.
+
+In the detached D0, both the generic client and the client open in `m`
+with two columns and factor three checked and cited the law. Neither
+`Proved` nor `Refl` alone closes the latter goal. The fresh-prefix twin
+scaling `identity two` instead refuses with `KernelRejected(TypeMismatch)`
+inside its own declaration. Separate closed `Refl` controls show why:
+scaling the two-by-two identity by three gives `[[3, 0], [0, 3]]`, not
+the zero matrix. The closed controls do not need the law.
+
+The §§1–26 roster is twelve operations, sixty-nine laws and eighty-one
+public names. No operation or law type from §§1–25 changes.
