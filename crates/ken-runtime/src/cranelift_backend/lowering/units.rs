@@ -8641,6 +8641,9 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         }
         let mut ctx = module.make_context();
         std::mem::swap(&mut ctx.func, &mut func);
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        record_native_function_entity_size(&ctx.func);
+        check_function_entity_capacity(&ctx.func)?;
         module
             .define_function(id, &mut ctx)
             .map_err(|error| backend_module(LoweringCause::Backend, error.to_string()))?;
@@ -8989,6 +8992,9 @@ pub(super) fn define_root_adapter<M: Module>(
     scale_b_record_functionized_root_adapter(&func);
     let mut ctx = module.make_context();
     std::mem::swap(&mut ctx.func, &mut func);
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    record_native_function_entity_size(&ctx.func);
+    check_function_entity_capacity(&ctx.func)?;
     module
         .define_function(adapter_id, &mut ctx)
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))
@@ -11158,6 +11164,9 @@ fn define_transfer_helper_bodies<M: Module>(
         record_transfer_helper_definition(helper.seat, &func);
         let mut ctx = module.make_context();
         std::mem::swap(&mut ctx.func, &mut func);
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        record_native_function_entity_size(&ctx.func);
+        check_function_entity_capacity(&ctx.func)?;
         module
             .define_function(id, &mut ctx)
             .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
@@ -11921,6 +11930,9 @@ fn define_unit_body<M: Module>(
     record_plain_native_unit_ir(id, &func);
     let mut ctx = module.make_context();
     std::mem::swap(&mut ctx.func, &mut func);
+    #[cfg(any(test, feature = "px8-ds-test-support"))]
+    record_native_function_entity_size(&ctx.func);
+    check_function_entity_capacity(&ctx.func)?;
     module
         .define_function(id, &mut ctx)
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
@@ -13333,6 +13345,9 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
     for mut body in staged.drain(..) {
         let mut ctx = module.make_context();
         std::mem::swap(&mut ctx.func, &mut body.func);
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        record_native_function_entity_size(&ctx.func);
+        check_function_entity_capacity(&ctx.func)?;
         module
             .define_function(body.target, &mut ctx)
             .map_err(|error| backend_module(LoweringCause::Backend, error.to_string()))?;

@@ -17561,10 +17561,16 @@ impl<'a> Lowering<'a> {
                 self.function_local.k_unit_answer_wraps.get(&occurrence.static_origin)
             {
                 let answer = self.lower_expr_occurrence(builder, occurrence, env)?;
-                return self.wrap_k_unit_answer(builder, record, identity, answer);
+                let wrapped = self.wrap_k_unit_answer(builder, record, identity, answer)?;
+                check_function_entity_capacity(builder.func)?;
+                return Ok(wrapped);
             }
         }
-        self.lower_expr_occurrence(builder, occurrence, env)
+        let lowered = self.lower_expr_occurrence(builder, occurrence, env)?;
+        // Exit seam: code an occurrence emits after its children return lands
+        // after every entry check beneath it, so check again on the way out.
+        check_function_entity_capacity(builder.func)?;
+        Ok(lowered)
     }
 
     /// Entry 17: allocate the planned `ITree::Ret` node around one unit
@@ -17614,6 +17620,7 @@ impl<'a> Lowering<'a> {
         occurrence: SourceOccurrence<'_>,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        check_function_entity_capacity(builder.func)?;
         let SourceOccurrence {
             expr,
             static_origin,
