@@ -3981,10 +3981,10 @@ mod tests {
 
     /// Promise class: transition sentinel, named for the PX11
     /// interpreter-only boundary. MEASURED: the RepresentedUnavailable host
-    /// operations are the datagram, resolver and readiness operations.
+    /// operations are the resolver and readiness operations.
     /// CLAIMED: this is the unavailable input set for the effect-policy
     /// report. THE GAP: this tests classification, not report behavior per
-    /// operation. The roster narrows as datagram and resolver native parity
+    /// operation. The roster narrows as resolver and readiness native parity
     /// land.
     #[test]
     fn represented_unavailable_host_operations_match_the_px11_interpreter_boundary() {
@@ -3997,10 +3997,6 @@ mod tests {
         assert_eq!(
             unavailable,
             [
-                ken_host::HostOpV1::NetDatagramBind,
-                ken_host::HostOpV1::NetDatagramSendTo,
-                ken_host::HostOpV1::NetDatagramReceiveFrom,
-                ken_host::HostOpV1::NetDatagramLocalAddress,
                 ken_host::HostOpV1::ResolveName,
                 ken_host::HostOpV1::ReadinessOpen,
                 ken_host::HostOpV1::ReadinessRegister,

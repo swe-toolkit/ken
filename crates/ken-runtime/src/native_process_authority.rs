@@ -679,6 +679,12 @@ fn native_process_symbols_from_record(
             spine.px11_address_ipv6.clone(),
             spine.px11_address_unix.clone(),
         ],
+        px11_datagram_symbols: [
+            spine.px11_datagram_whole.clone(),
+            spine.px11_datagram_truncated.clone(),
+            spine.px11_datagram_empty.clone(),
+            spine.px11_datagram_received.clone(),
+        ],
     }
 }
 

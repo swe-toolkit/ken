@@ -344,6 +344,7 @@ fn runtime_producible_constructors(
         resource_mapping_limit,
         px10_exit_symbols,
         px11_address_symbols,
+        px11_datagram_symbols,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -417,6 +418,7 @@ fn runtime_producible_constructors(
     producible.extend(io_errors.iter().cloned());
     producible.extend(px10_exit_symbols.iter().cloned());
     producible.extend(px11_address_symbols.iter().cloned());
+    producible.extend(px11_datagram_symbols.iter().cloned());
     producible.extend(resource_kind_symbols.iter().cloned());
     producible
 }
@@ -2717,6 +2719,154 @@ impl<'a> Lowering<'a> {
     }
 
     /// Resolve checked template identities without looking up lowering-side names.
+    fn lower_socket_address_reply(
+        &mut self, builder: &mut FunctionBuilder<'_>, pointer_type: cranelift_codegen::ir::Type,
+        reply: cranelift_codegen::ir::StackSlot, wire: &ken_host::HostEffectWireLayoutV1,
+        static_origin: StaticOriginId, root: &SynthesizedAggregatePath, seats: &ClaimedEffectSeats<'_>,
+        detail: cranelift_codegen::ir::Value, success: cranelift_codegen::ir::Value,
+    ) -> Result<Lowered, CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let family = builder.ins().band_imm(detail, 0xff);
+        let port = builder.ins().ushr_imm(detail, 8);
+        let inet4 = builder.ins().icmp_imm(IntCC::Equal, family, 0);
+        let inet6 = builder.ins().icmp_imm(IntCC::Equal, family, 1);
+        let unix = builder.ins().icmp_imm(IntCC::Equal, family, 2);
+        let len = builder.ins().stack_load(types::I64, reply,
+            i32::try_from(wire.reply_bytes_len_offset).expect("reply bytes length offset"));
+        let len4 = builder.ins().icmp_imm(IntCC::Equal, len, 4);
+        let len6 = builder.ins().icmp_imm(IntCC::Equal, len, 16);
+        let unix_min = builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, len, 2);
+        let unix_max = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, len, 107);
+        let unix_len = builder.ins().band(unix_min, unix_max);
+        let unix_port = builder.ins().icmp_imm(IntCC::Equal, port, 0);
+        let valid4 = builder.ins().band(inet4, len4);
+        let valid6 = builder.ins().band(inet6, len6);
+        let valid_unix = builder.ins().band(unix, unix_len);
+        let valid_unix = builder.ins().band(valid_unix, unix_port);
+        let valid = builder.ins().bor(valid4, valid6);
+        let valid = builder.ins().bor(valid, valid_unix);
+        let port_fits = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, port, 0xffff);
+        let valid = builder.ins().band(valid, port_fits);
+        Self::require_when(builder, success, valid);
+        let zero = builder.ins().iconst(types::I64, 0);
+        let family = builder.ins().select(success, family, zero);
+        let port = builder.ins().select(success, port, zero);
+        let port = self.lower_dynamic_small_int(builder, port);
+        let bytes = masked_reply_response_bytes(builder, pointer_type, reply,
+            wire.reply_bytes_data_offset, wire.reply_bytes_len_offset, success);
+        let roles = [SynthesizedFixedConstructorRole::SocketAddressIPv4,
+            SynthesizedFixedConstructorRole::SocketAddressIPv6,
+            SynthesizedFixedConstructorRole::SocketAddressUnix];
+        let mut alternatives = Vec::new();
+        for (index, role) in roles.into_iter().enumerate() {
+            let mut fields = vec![SynthesizedArgument::HostResponseReferent {
+                class: BoundaryClass::Bytes, value: bytes.clone(),
+            }];
+            if index != 2 { fields.push(SynthesizedArgument::Scalar(port.clone())); }
+            alternatives.push(self.synthesized_dynamic_alternative(static_origin, root,
+                index as u32, index as i64, role, self.process_symbols.px11_address_symbols[index].clone(),
+                fields, seats)?);
+        }
+        Ok(Lowered::DynamicConstructor(DynamicConstructorV1 { discriminator: family, alternatives }))
+    }
+
+    fn lower_datagram_receipt(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        pointer_type: cranelift_codegen::ir::Type,
+        reply: cranelift_codegen::ir::StackSlot,
+        wire: &ken_host::HostEffectWireLayoutV1,
+        static_origin: StaticOriginId,
+        root: &SynthesizedAggregatePath,
+        seats: &ClaimedEffectSeats<'_>,
+        success: cranelift_codegen::ir::Value,
+        count: cranelift_codegen::ir::Value,
+        (request_start, request_length): (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value),
+    ) -> Result<Lowered, CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        use SynthesizedFixedConstructorRole as R;
+        let mut load = |offset| builder.ins().stack_load(types::I64, reply,
+            i32::try_from(offset).expect("reply field offset fits i32"));
+        let received = load(wire.reply_datagram_received_offset);
+        let span_start = load(wire.reply_datagram_span_start_offset);
+        let fit = load(wire.reply_datagram_fit_offset);
+        let sender = load(wire.reply_datagram_sender_offset);
+        let address = load(wire.reply_datagram_sender_address_offset);
+        let address_len = load(wire.reply_bytes_len_offset);
+        let effective = load(wire.reply_effective_request_offset);
+        for word in [received, fit, sender] {
+            let valid = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, word, 1);
+            Self::require_when(builder, success, valid);
+        }
+        let is_empty = builder.ins().icmp_imm(IntCC::Equal, received, 0);
+        let empty = builder.ins().band(success, is_empty);
+        let not_empty = builder.ins().bnot(is_empty);
+        let nonempty = builder.ins().band(success, not_empty);
+        for word in [count, span_start, fit, effective] {
+            let zero = builder.ins().icmp_imm(IntCC::Equal, word, 0);
+            Self::require_when(builder, empty, zero);
+        }
+        let sender_none = builder.ins().icmp_imm(IntCC::Equal, sender, 0);
+        let without_sender = builder.ins().band(success, sender_none);
+        for word in [address, address_len] {
+            let zero = builder.ins().icmp_imm(IntCC::Equal, word, 0);
+            Self::require_when(builder, without_sender, zero);
+        }
+        let sender_some = builder.ins().icmp_imm(IntCC::Equal, sender, 1);
+        let with_sender = builder.ins().band(success, sender_some);
+        let (count, predecessor, remaining) = Self::mint_validated_progress_nat(
+            builder, nonempty, count, request_start, request_length, effective, Some(span_start),
+        );
+        let empty_path = root.alternative(0);
+        let received_path = root.alternative(1);
+        let start = self.lower_unsigned_u64_int(builder, span_start)?;
+        let buffer = self.site_operand_argument(builder, static_origin, 1, seats)?;
+        let span = self.synthesized_constructor(static_origin, &received_path.field(0),
+            R::PrivateBufferSpan, self.process_symbols.private_buffer_span.clone(), vec![
+                buffer, SynthesizedArgument::Scalar(start),
+                SynthesizedArgument::Scalar(Lowered::BoundedNat(count)),
+            ], seats)?;
+        let transferred = self.synthesized_constructor(static_origin, &received_path.field(1),
+            R::PrivateTransferCount, self.process_symbols.private_transfer_count.clone(), vec![
+                SynthesizedArgument::Scalar(Lowered::BoundedNat(predecessor)),
+                SynthesizedArgument::Scalar(Lowered::BoundedNat(remaining)),
+            ], seats)?;
+        let fit_path = received_path.field(2);
+        let mut alternatives = Vec::new();
+        for (i, role) in [R::DatagramWhole, R::DatagramTruncated].into_iter().enumerate() {
+            alternatives.push(self.synthesized_dynamic_alternative(static_origin, &fit_path,
+                i as u32, i as i64, role, self.process_symbols.px11_datagram_symbols[i].clone(),
+                Vec::new(), seats)?);
+        }
+        let fit = Lowered::DynamicConstructor(DynamicConstructorV1 { discriminator: fit, alternatives });
+        let mut lower_sender = |path: &SynthesizedAggregatePath, active| {
+            let some = builder.ins().band(with_sender, active);
+            let address = self.lower_socket_address_reply(builder, pointer_type, reply, wire,
+                static_origin, &path.alternative(1).field(0), seats, address, some)?;
+            let alternatives = vec![
+                self.synthesized_dynamic_alternative(static_origin, path, 0, 0, R::OptionNone,
+                    self.process_symbols.option_none.clone(), Vec::new(), seats)?,
+                self.synthesized_dynamic_alternative(static_origin, path, 1, 1, R::OptionSome,
+                    self.process_symbols.option_some.clone(), vec![SynthesizedArgument::Dynamic(address)], seats)?,
+            ];
+            Ok::<_, CraneliftBackendError>(SynthesizedArgument::Dynamic(
+                Lowered::DynamicConstructor(DynamicConstructorV1 { discriminator: sender, alternatives }),
+            ))
+        };
+        let empty_sender = lower_sender(&empty_path.field(0), empty)?;
+        let received_sender = lower_sender(&received_path.field(3), nonempty)?;
+        let alternatives = vec![
+            self.synthesized_dynamic_alternative(static_origin, root, 0, 0, R::DatagramEmpty,
+                self.process_symbols.px11_datagram_symbols[2].clone(), vec![empty_sender], seats)?,
+            self.synthesized_dynamic_alternative(static_origin, root, 1, 1, R::DatagramReceived,
+                self.process_symbols.px11_datagram_symbols[3].clone(), vec![
+                    SynthesizedArgument::Nested(span), SynthesizedArgument::Nested(transferred),
+                    SynthesizedArgument::Dynamic(fit), received_sender,
+                ], seats)?,
+        ];
+        Ok(Lowered::DynamicConstructor(DynamicConstructorV1 { discriminator: received, alternatives }))
+    }
+
     fn wire_socket_constructor_seat(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -4434,7 +4584,8 @@ impl<'a> Lowering<'a> {
             }
             ken_host::HostOpV1::NetListen
             | ken_host::HostOpV1::NetConnect
-            | ken_host::HostOpV1::NetListenReusable => {
+            | ken_host::HostOpV1::NetListenReusable
+            | ken_host::HostOpV1::NetDatagramBind => {
                 let (_, operand) = seats.operand(EffectSeatSlot::Capability)?;
                 let token = match operand {
                     LoweringOperand::Specialized(Lowered::CapabilityToken { value }) => *value,
@@ -4475,6 +4626,11 @@ impl<'a> Lowering<'a> {
             ken_host::HostOpV1::NetLocalAddress => {
                 let token = self.wire_socket_constructor_seat(builder, &seats, SEAT_0)?;
                 builder.ins().stack_store(token[0], request, request_offset(0));
+            }
+            ken_host::HostOpV1::NetDatagramLocalAddress => {
+                let token = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
+                    "NetDatagramLocalAddress", "socket")?;
+                builder.ins().stack_store(token, request, request_offset(0));
             }
             // NetShutdown's Target plus closed-tag request; OptionSet adds the
             // `enabled` Bool, read in either phase by `wire_bool_seat`.
@@ -4538,7 +4694,8 @@ impl<'a> Lowering<'a> {
                 }
             }
             ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::FsWriteAt
-            | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend => {
+            | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
+            | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramReceiveFrom => {
                 if capability.is_some() {
                     return Err(unsupported(LoweringCause::Fragment,
                         "Effect",
@@ -4570,7 +4727,8 @@ impl<'a> Lowering<'a> {
                 // narrow-failure lane below. No second carried `Int` decode is
                 // spelled.
                 let stream = matches!(operation,
-                    ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend);
+                    ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
+                    | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramReceiveFrom);
                 let (file_offset, file_offset_valid) = if stream {
                     (builder.ins().iconst(types::I64, 0), builder.ins().iconst(types::I64, 1))
                 } else {
@@ -4611,7 +4769,7 @@ impl<'a> Lowering<'a> {
                     .ins()
                     .iconst(types::I64, RESOURCE_ERROR_INVALID_BOUNDS);
                 record_narrow_failure(builder, bounds_invalid, resource_error_reply_tag, detail);
-                if matches!(operation, ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend) {
+                if matches!(operation, ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetDatagramSendTo) {
                     // PX8-SPAN-PROV: `FsWriteAt` carries the trailing
                     // `span_origin` acquisition token; `FsReadAt` mints the span
                     // and has no origin operand.
@@ -4621,11 +4779,28 @@ impl<'a> Lowering<'a> {
                         "positioned resource operation",
                         "span origin",
                     )?;
-                    let fields = if stream {
+                    let mut fields = if stream {
                         vec![file, buffer, buffer_start, length, span_origin]
                     } else {
                         vec![file, buffer, file_offset, buffer_start, length, span_origin]
                     };
+                    if operation == ken_host::HostOpV1::NetDatagramSendTo {
+                        let payload = self.wire_socket_constructor_seat(builder, &seats, EffectSeatSlot::Argument(5))?;
+                        let [family, pointer, length, port, outcome, valid] = payload.as_slice() else {
+                            return Err(unsupported(LoweringCause::PlannerInvariant, "Effect", "socket address route did not return six values"));
+                        };
+                        use cranelift_codegen::ir::condcodes::IntCC;
+                        let invalid = builder.ins().icmp_imm(IntCC::NotEqual, *outcome, 0);
+                        let bounds = builder.ins().icmp_imm(IntCC::Equal, *outcome, 1);
+                        let bounds_code = builder.ins().iconst(types::I64, RESOURCE_ERROR_INVALID_BOUNDS);
+                        let malformed_code = builder.ins().iconst(types::I64, RESOURCE_ERROR_MALFORMED_RESOURCE);
+                        let detail = builder.ins().select(bounds, bounds_code, malformed_code);
+                        record_narrow_failure(builder, invalid, resource_error_reply_tag, detail);
+                        let invalid = builder.ins().icmp_imm(IntCC::Equal, *valid, 0);
+                        let detail = builder.ins().iconst(types::I64, IO_ERROR_INVALID_INPUT_DISCRIMINATOR);
+                        record_narrow_failure(builder, invalid, error_reply_tag, detail);
+                        fields.extend([*family, *pointer, *length, *port]);
+                    }
                     for (index, value) in fields.into_iter().enumerate()
                     {
                         builder
@@ -4713,6 +4888,11 @@ impl<'a> Lowering<'a> {
                 wire.reply_bytes_data_offset,
                 wire.reply_bytes_len_offset,
                 wire.reply_effective_request_offset,
+                wire.reply_datagram_received_offset,
+                wire.reply_datagram_span_start_offset,
+                wire.reply_datagram_fit_offset,
+                wire.reply_datagram_sender_offset,
+                wire.reply_datagram_sender_address_offset,
             ] {
                 builder.ins().stack_store(
                     zero,
@@ -4850,6 +5030,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::NetConnect
                 | ken_host::HostOpV1::NetListenReusable
                 | ken_host::HostOpV1::NetAccept
+                | ken_host::HostOpV1::NetDatagramBind
                 | ken_host::HostOpV1::MappingAllocate
                 | ken_host::HostOpV1::MappingAcquireFile => {
                     wire.reply_resource_tag
@@ -4860,7 +5041,8 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive => wire.reply_read_progress_tag,
                 ken_host::HostOpV1::FsWriteAt | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend => wire.reply_write_progress_tag,
                 ken_host::HostOpV1::ProcessWait => wire.reply_child_exit_tag,
-                ken_host::HostOpV1::NetLocalAddress => wire.reply_socket_address_tag,
+                ken_host::HostOpV1::NetLocalAddress | ken_host::HostOpV1::NetDatagramLocalAddress => wire.reply_socket_address_tag,
+                ken_host::HostOpV1::NetDatagramReceiveFrom => wire.reply_datagram_receipt_tag,
                 ken_host::HostOpV1::NetStreamOptionGet => wire.reply_bool_tag,
                 _ => wire.reply_unit_tag,
             } as i64;
@@ -4897,6 +5079,10 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::NetAccept
                 | ken_host::HostOpV1::NetShutdown
                 | ken_host::HostOpV1::NetLocalAddress
+                | ken_host::HostOpV1::NetDatagramBind
+                | ken_host::HostOpV1::NetDatagramSendTo
+                | ken_host::HostOpV1::NetDatagramReceiveFrom
+                | ken_host::HostOpV1::NetDatagramLocalAddress
                 | ken_host::HostOpV1::NetListenReusable
                 | ken_host::HostOpV1::NetStreamOptionSet
                 | ken_host::HostOpV1::NetStreamOptionGet
@@ -5185,6 +5371,10 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::NetAccept
                     | ken_host::HostOpV1::NetShutdown
                     | ken_host::HostOpV1::NetLocalAddress
+                    | ken_host::HostOpV1::NetDatagramBind
+                    | ken_host::HostOpV1::NetDatagramSendTo
+                    | ken_host::HostOpV1::NetDatagramReceiveFrom
+                    | ken_host::HostOpV1::NetDatagramLocalAddress
                     | ken_host::HostOpV1::NetListenReusable
                     | ken_host::HostOpV1::NetStreamOptionSet
                     | ken_host::HostOpV1::NetStreamOptionGet
@@ -5622,6 +5812,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::NetAccept
                     | ken_host::HostOpV1::NetConnect
                     | ken_host::HostOpV1::NetListenReusable
+                    | ken_host::HostOpV1::NetDatagramBind
                     | ken_host::HostOpV1::MappingAllocate
                     | ken_host::HostOpV1::MappingAcquireFile
             ) {
@@ -5677,50 +5868,13 @@ impl<'a> Lowering<'a> {
                         )?,
                     ],
                 })
-            } else if operation == ken_host::HostOpV1::NetLocalAddress {
-                use cranelift_codegen::ir::condcodes::IntCC;
-                let family = builder.ins().band_imm(detail, 0xff);
-                let port = builder.ins().ushr_imm(detail, 8);
-                let inet4 = builder.ins().icmp_imm(IntCC::Equal, family, 0);
-                let inet6 = builder.ins().icmp_imm(IntCC::Equal, family, 1);
-                let unix = builder.ins().icmp_imm(IntCC::Equal, family, 2);
-                let len = builder.ins().stack_load(types::I64, reply,
-                    i32::try_from(wire.reply_bytes_len_offset).expect("reply bytes length offset"));
-                let len4 = builder.ins().icmp_imm(IntCC::Equal, len, 4);
-                let len6 = builder.ins().icmp_imm(IntCC::Equal, len, 16);
-                let unix_min = builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, len, 2);
-                let unix_max = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, len, 107);
-                let unix_len = builder.ins().band(unix_min, unix_max);
-                let unix_port = builder.ins().icmp_imm(IntCC::Equal, port, 0);
-                let valid4 = builder.ins().band(inet4, len4);
-                let valid6 = builder.ins().band(inet6, len6);
-                let valid_unix = builder.ins().band(unix, unix_len);
-                let valid_unix = builder.ins().band(valid_unix, unix_port);
-                let valid = builder.ins().bor(valid4, valid6);
-                let valid = builder.ins().bor(valid, valid_unix);
-                let port_fits = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, port, 0xffff);
-                let valid = builder.ins().band(valid, port_fits);
-                Self::require_when(builder, success, valid);
-                let zero = builder.ins().iconst(types::I64, 0);
-                let family = builder.ins().select(success, family, zero);
-                let port = builder.ins().select(success, port, zero);
-                let port = self.lower_dynamic_small_int(builder, port);
-                let bytes = masked_reply_response_bytes(builder, pointer_type, reply,
-                    wire.reply_bytes_data_offset, wire.reply_bytes_len_offset, success);
-                let roles = [SynthesizedFixedConstructorRole::SocketAddressIPv4,
-                    SynthesizedFixedConstructorRole::SocketAddressIPv6,
-                    SynthesizedFixedConstructorRole::SocketAddressUnix];
-                let mut alternatives = Vec::new();
-                for (index, role) in roles.into_iter().enumerate() {
-                    let mut fields = vec![SynthesizedArgument::HostResponseReferent {
-                        class: BoundaryClass::Bytes, value: bytes.clone(),
-                    }];
-                    if index != 2 { fields.push(SynthesizedArgument::Scalar(port.clone())); }
-                    alternatives.push(self.synthesized_dynamic_alternative(static_origin, &ok_root,
-                        index as u32, index as i64, role, self.process_symbols.px11_address_symbols[index].clone(),
-                        fields, &seats)?);
-                }
-                Lowered::DynamicConstructor(DynamicConstructorV1 { discriminator: family, alternatives })
+            } else if matches!(operation, ken_host::HostOpV1::NetLocalAddress | ken_host::HostOpV1::NetDatagramLocalAddress) {
+                self.lower_socket_address_reply(builder, pointer_type, reply, &wire,
+                    static_origin, &ok_root, &seats, detail, success)?
+            } else if operation == ken_host::HostOpV1::NetDatagramReceiveFrom {
+                self.lower_datagram_receipt(builder, pointer_type, reply, &wire,
+                    static_origin, &ok_root, &seats, success, detail,
+                    positioned_bounds.expect("datagram receive narrows request bounds"))?
             } else if matches!(operation,
                 ken_host::HostOpV1::FsReadAt | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive) {
                 let reply_data = builder.ins().stack_load(

@@ -1,8 +1,10 @@
 //! Spec 38 §1.13.1, PX11 datagram sockets. Each interpreter row reaches the
 //! checked Ken surface, the reference interpreter and the shared Linux
-//! datagram leaf. The native lane refuses every datagram operation at build
-//! time; the stream-only control still builds and runs natively.
+//! datagram leaf. AC-1 runs each data-plane case in both lanes, with
+//! identical argv and separate fresh roots and processes.
 
+use std::os::unix::process::CommandExt;
+use std::sync::OnceLock;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -39,6 +41,43 @@ fn native_build(name: &str, work: &Path) -> (Output, PathBuf) {
     (output, build_dir.keep())
 }
 
+const ARGV0: &str = "A0";
+static EXCHANGE: OnceLock<PathBuf> = OnceLock::new();
+static ROOT_BIND: OnceLock<PathBuf> = OnceLock::new();
+static WRONG_GRANT: OnceLock<PathBuf> = OnceLock::new();
+static STALE_SENDER: OnceLock<PathBuf> = OnceLock::new();
+
+fn native_artifact(name: &str, cell: &'static OnceLock<PathBuf>) -> &'static Path {
+    cell.get_or_init(|| {
+        let work = tempfile::tempdir().unwrap();
+        let (built, dir) = native_build(name, work.path());
+        assert_eq!(built.status.code(), Some(0), "{name}: {}", describe(&built));
+        let artifact = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
+        assert!(artifact.starts_with(dir) && artifact.is_file(), "{name}: {artifact:?}");
+        let _ = work.keep();
+        artifact
+    })
+}
+
+fn run_lane(native: Option<&Path>, name: &str, cwd: &Path, args: &[&str]) -> Output {
+    if let Some(artifact) = native {
+        Command::new(artifact).arg0(ARGV0).current_dir(cwd).args(args).output().unwrap()
+    } else {
+        let mut arguments = vec![ARGV0];
+        arguments.extend_from_slice(args);
+        run(name, cwd, &arguments)
+    }
+}
+
+fn parity(interpreter: &Output, native: &Output) {
+    assert_eq!(
+        (native.status.code(), &native.stdout, &native.stderr),
+        (interpreter.status.code(), &interpreter.stdout, &interpreter.stderr),
+        "native {} / interpreter {}",
+        describe(native), describe(interpreter),
+    );
+}
+
 fn describe(output: &Output) -> String {
     format!(
         "status={:?} stdout={} stderr={}",
@@ -57,13 +96,14 @@ fn temp_root() -> tempfile::TempDir {
 
 /// One exchange row in a fresh root holding the seven-byte payload. Returns
 /// the run and the two Unix pathnames the row may bind.
-fn exchange(selector: &str) -> (Output, PathBuf, PathBuf, tempfile::TempDir) {
+fn exchange(selector: &str, native: Option<&Path>) -> (Output, PathBuf, PathBuf, tempfile::TempDir) {
     let root = temp_root();
     let canonical = std::fs::canonicalize(root.path()).unwrap();
     std::fs::write(canonical.join("px11-payload.bin"), b"PX11ok!").unwrap();
     let receiver = canonical.join("receiver.sock");
     let sender = canonical.join("sender.sock");
-    let output = run(
+    let output = run_lane(
+        native,
         "px11_datagram_exchange.ken",
         &canonical,
         &[selector, receiver.to_str().unwrap(), sender.to_str().unwrap()],
@@ -72,7 +112,12 @@ fn exchange(selector: &str) -> (Output, PathBuf, PathBuf, tempfile::TempDir) {
 }
 
 fn assert_exchange(selector: &str) {
-    let (output, receiver, sender, _root) = exchange(selector);
+    let artifact = native_artifact("px11_datagram_exchange.ken", &EXCHANGE);
+    let (output, receiver, sender, _root) = exchange(selector, None);
+    let (native, native_receiver, native_sender, _native_root) = exchange(selector, Some(artifact));
+    parity(&output, &native);
+    assert_eq!(native_receiver.exists(), receiver.exists());
+    assert_eq!(native_sender.exists(), sender.exists());
     assert_eq!(output.status.code(), Some(0), "{selector}: {}", describe(&output));
     let unix = selector == "unix";
     assert_eq!(receiver.exists(), unix, "{selector}: receiver pathname");
@@ -124,13 +169,14 @@ fn px11_datagram_truncation_reports_truncated_fit_and_prefix() {
 }
 
 /// Run the rooted bind fixture: FS AFull "./jail", Net Unix.
-fn unix_root_bind(leaf_from_root: &str) -> (Output, PathBuf, tempfile::TempDir) {
+fn unix_root_bind(leaf_from_root: &str, native: Option<&Path>) -> (Output, PathBuf, tempfile::TempDir) {
     let root = temp_root();
     let canonical = std::fs::canonicalize(root.path()).unwrap();
     std::fs::create_dir(canonical.join("jail")).unwrap();
     std::fs::create_dir(canonical.join("outside")).unwrap();
     let target = canonical.join(leaf_from_root);
-    let output = run(
+    let output = run_lane(
+        native,
         "px11_datagram_unix_root.ken",
         &canonical,
         &[target.to_str().unwrap()],
@@ -144,7 +190,11 @@ fn unix_root_bind(leaf_from_root: &str) -> (Output, PathBuf, tempfile::TempDir) 
 /// the control half of the outside-root row.
 #[test]
 fn px11_datagram_unix_bind_inside_declared_root_creates_socket() {
-    let (output, target, _root) = unix_root_bind("jail/bound.sock");
+    let artifact = native_artifact("px11_datagram_unix_root.ken", &ROOT_BIND);
+    let (output, target, _root) = unix_root_bind("jail/bound.sock", None);
+    let (native, candidate, _native_root) = unix_root_bind("jail/bound.sock", Some(artifact));
+    parity(&output, &native);
+    assert_eq!(std::fs::symlink_metadata(candidate).is_ok(), std::fs::symlink_metadata(&target).is_ok());
     assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
     assert!(target.exists(), "in-root bind leaves its pathname");
 }
@@ -159,7 +209,11 @@ fn px11_datagram_unix_bind_inside_declared_root_creates_socket() {
 /// reddens.
 #[test]
 fn px11_datagram_unix_bind_outside_declared_root_refuses_without_inode() {
-    let (output, target, _root) = unix_root_bind("outside/escaped.sock");
+    let artifact = native_artifact("px11_datagram_unix_root.ken", &ROOT_BIND);
+    let (output, target, _root) = unix_root_bind("outside/escaped.sock", None);
+    let (native, candidate, _native_root) = unix_root_bind("outside/escaped.sock", Some(artifact));
+    parity(&output, &native);
+    assert_eq!(std::fs::symlink_metadata(candidate).is_ok(), std::fs::symlink_metadata(&target).is_ok());
     assert_eq!(output.status.code(), Some(84), "{}", describe(&output));
     assert!(
         std::fs::symlink_metadata(&target).is_err(),
@@ -178,7 +232,12 @@ fn px11_datagram_unix_bind_outside_declared_root_refuses_without_inode() {
 fn px11_datagram_loopback_grant_refuses_inet_peer() {
     let root = temp_root();
     std::fs::write(root.path().join("px11-payload.bin"), b"PX11ok!").unwrap();
-    let output = run("px11_datagram_wrong_grant.ken", root.path(), &[]);
+    let artifact = native_artifact("px11_datagram_wrong_grant.ken", &WRONG_GRANT);
+    let output = run_lane(None, "px11_datagram_wrong_grant.ken", root.path(), &[]);
+    let native_root = temp_root();
+    std::fs::write(native_root.path().join("px11-payload.bin"), b"PX11ok!").unwrap();
+    let native = run_lane(Some(artifact), "px11_datagram_wrong_grant.ken", native_root.path(), &[]);
+    parity(&output, &native);
     assert_eq!(output.status.code(), Some(84), "{}", describe(&output));
 }
 
@@ -202,14 +261,15 @@ fn px11_datagram_program_without_net_is_refused_before_bind() {
 
 /// Run the stale-sender fixture in a fresh root: B at `b.sock`, A at
 /// `a/s.sock` (released after sending), C at `c/<later_leaf>`.
-fn stale_sender(later_leaf: &str) -> (Output, PathBuf, tempfile::TempDir) {
+fn stale_sender(later_leaf: &str, native: Option<&Path>) -> (Output, PathBuf, tempfile::TempDir) {
     let root = temp_root();
     let canonical = std::fs::canonicalize(root.path()).unwrap();
     std::fs::write(canonical.join("px11-payload.bin"), b"PX11ok!").unwrap();
     std::fs::create_dir(canonical.join("a")).unwrap();
     std::fs::create_dir(canonical.join("c")).unwrap();
     let later = canonical.join("c").join(later_leaf);
-    let output = run(
+    let output = run_lane(
+        native,
         "px11_datagram_stale_sender.ken",
         &canonical,
         &[
@@ -234,7 +294,11 @@ fn stale_sender(later_leaf: &str) -> (Output, PathBuf, tempfile::TempDir) {
 /// host row `released_unix_datagram_name_is_not_attributed_to_a_later_bind`.
 #[test]
 fn px11_datagram_released_sender_is_not_reported_as_a_later_bind() {
-    let (output, later, _root) = stale_sender("s.sock");
+    let artifact = native_artifact("px11_datagram_stale_sender.ken", &STALE_SENDER);
+    let (output, later, _root) = stale_sender("s.sock", None);
+    let (native, candidate, _native_root) = stale_sender("s.sock", Some(artifact));
+    parity(&output, &native);
+    assert_eq!(candidate.exists(), later.exists());
     assert_eq!(output.status.code(), Some(53), "{}", describe(&output));
     assert!(later.exists(), "C was bound");
 }
@@ -249,79 +313,11 @@ fn px11_datagram_released_sender_is_not_reported_as_a_later_bind() {
 /// `unix_datagram_live_sender_keeps_attribution_beside_a_released_name`.
 #[test]
 fn px11_datagram_released_sender_control_reports_the_raw_spelling() {
-    let (output, later, _root) = stale_sender("t.sock");
+    let artifact = native_artifact("px11_datagram_stale_sender.ken", &STALE_SENDER);
+    let (output, later, _root) = stale_sender("t.sock", None);
+    let (native, candidate, _native_root) = stale_sender("t.sock", Some(artifact));
+    parity(&output, &native);
+    assert_eq!(candidate.exists(), later.exists());
     assert_eq!(output.status.code(), Some(53), "{}", describe(&output));
     assert!(later.exists(), "C was bound");
-}
-
-fn assert_native_refusal(name: &str) {
-    let work = tempfile::tempdir().unwrap();
-    let (output, build_dir) = native_build(name, work.path());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_ne!(output.status.code(), Some(0), "{name}: {}", describe(&output));
-    let refusal = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("{name}: no diagnostic: {stderr}"));
-    assert!(refusal.starts_with("error[N0001]"), "{name}: typed lowering code: {refusal}");
-    let reason = refusal
-        .split_once("unsupported runtime-IR lowering: Effect: effect ")
-        .unwrap_or_else(|| panic!("{name}: construct Effect: {refusal}"))
-        .1;
-    let named = reason
-        .strip_suffix(" is a represented unavailable lane")
-        .unwrap_or_else(|| panic!("{name}: represented-unavailable reason: {refusal}"));
-    // The family spelling is incidental; the operation is its host-family code.
-    let code = named
-        .rsplit_once('.')
-        .and_then(|(_, code)| code.parse::<u16>().ok())
-        .unwrap_or_else(|| panic!("{name}: no operation code: {refusal}"));
-    assert!(
-        (0x0708..=0x070B).contains(&code),
-        "{name}: the refusal names a datagram operation, 1800 to 1803: {refusal}"
-    );
-    let produced = std::fs::read_dir(&build_dir)
-        .map(|entries| entries.count())
-        .unwrap_or(0);
-    assert_eq!(produced, 0, "{name}: a refused build emits no artifact");
-}
-
-/// Promise class: durable invariant. MEASURED: native-building each datagram
-/// fixture fails with N0001 "is a represented unavailable lane" naming one of
-/// the four datagram host-family codes 1800 to 1803, and leaves no artifact.
-/// CLAIMED: the native lane refuses the datagram operations at build time by
-/// a typed cause and never miscompiles. THE GAP: which of the four lowering
-/// reaches first is incidental to source order and is not pinned.
-#[test]
-fn px11_datagram_programs_refuse_native_build_by_typed_cause() {
-    for name in [
-        "px11_datagram_exchange.ken",
-        "px11_datagram_unix_root.ken",
-        "px11_datagram_wrong_grant.ken",
-    ] {
-        assert_native_refusal(name);
-    }
-}
-
-/// Promise class: durable invariant. MEASURED: the stream-only exchange
-/// fixture still builds natively in this suite and its artifact exchanges
-/// the payload over IPv4 loopback with exit 0. CLAIMED: the datagram refusal
-/// is specific to the datagram operations, not a regression that refuses all
-/// Net natively. THE GAP: one family; the stream suite covers all three.
-#[test]
-fn px11_stream_only_program_still_builds_and_runs_natively() {
-    let work = tempfile::tempdir().unwrap();
-    let (output, build_dir) = native_build("px11_stream_exchange.ken", work.path());
-    assert_eq!(output.status.code(), Some(0), "{}", describe(&output));
-    let artifact = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-    assert!(artifact.starts_with(&build_dir) && artifact.is_file(), "{artifact:?}");
-    let root = temp_root();
-    std::fs::write(root.path().join("px11-payload.bin"), b"PX11ok!").unwrap();
-    let unix = root.path().join("listener.sock");
-    let ran = Command::new(&artifact)
-        .current_dir(root.path())
-        .args(["4", unix.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert_eq!(ran.status.code(), Some(0), "{}", describe(&ran));
 }
