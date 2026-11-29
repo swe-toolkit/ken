@@ -107,3 +107,13 @@ which a build that silently fell back to refusal could not pass. 9 fired.
 The datagram fixture builds its Unix address from a `Vec`, which native
 lowering admits since `RT-NATIVE-INDEXED-FAMILY-LOWERING`, and the argv
 shape is the one fact stream parity found late.
+
+## Symptom inventory
+
+1. Inc B's native lowering repeats the continuation after each runtime
+   match in a value position once per arm, so the datagram program's
+   largest function passes 2^24 instructions (Architect
+   `evt_3sexdz0zsvhqj`). Keyed on control shape: the arm count of a runtime
+   match in a value position, compounding over sequential matches. The
+   join closure is `RT-NATIVE-CONTINUATION-DUPLICATION-BUDGET`; Inc B stays
+   held until it lands.

@@ -1,7 +1,7 @@
 ---
 id: SPEC-SYMBOLIC-ALGEBRA-NORMALIZE-FRESH
 title: "Spec 66 proves that substitution (§23) and differentiation (§24) preserve a variable's absence, but no law says normalization does: a client that normalizes an expression and then applies deriv_absent or substitute_absent must re-derive that monomials and reify introduce no variable. Rule from a checked D0 at zero trust that occurs v e = False gives occurs v (normalize e) = False, and give a seed whose refused twin shows the converse fails, because normalization can drop a variable"
-status: active
+status: merged
 owner: spec
 size: M
 tier: T1

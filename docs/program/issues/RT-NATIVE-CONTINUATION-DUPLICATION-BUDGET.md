@@ -7,9 +7,9 @@ size: L
 tier: T1
 gate: architect
 depends_on: []
-blocks: []
+blocks: [PX11-NATIVE-DATAGRAM-OPTION-PARITY]
 github: null
-origin: "Architect shape ruling evt_18xe7x3rjaqj5 (Ruling 4) on RT-NATIVE-AGGREGATE-DATA-NOT-CODE, after AC-0 evt_2ry7fef3x4b9r measured the 18 path copies and research advisory evt_5x0v73wpgth68 (join points). L1 Linux ABI program, native parity. Steward-filed per COORDINATION section 2."
+origin: "Architect shape ruling evt_18xe7x3rjaqj5 (Ruling 4) on RT-NATIVE-AGGREGATE-DATA-NOT-CODE, after AC-0 evt_2ry7fef3x4b9r measured the 18 path copies and research advisory evt_5x0v73wpgth68 (join points). Architect closure ruling evt_3sexdz0zsvhqj on PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc B: the same duplication, keyed on arm count, is Inc B's blocker. L1 Linux ABI program, native parity. Steward-filed per COORDINATION section 2."
 ---
 
 # A continuation is shared across match arms
@@ -36,7 +36,33 @@ for a body under N enclosing match paths does not grow as N copies.
   transfers out of each copy. The Architect's arithmetic puts each copy at
   about 16k values afterwards and F at about 290k, under that WP's 400,000
   bound. Duplication still compounds with nesting, which is why this node
-  exists. It does not block PX11 Inc2 unless the sibling's H-dup arm fires.
+  exists.
+- **The datagram reproducers (Architect `evt_3sexdz0zsvhqj`).** On PX11
+  Inc B WIP `061f255ea`, the continuation after a runtime match whose arms
+  yield static values, in a value or scrutinee position, is lowered once
+  per arm, and the copies compound over sequential matches. The datagram
+  program's two four-arm `select_address` matches take one function past
+  2^24 instructions. The key is the arm count, not the arm values:
+  `mx_sel44`, whose four arms return the same address, still runs away
+  (8,476,459 instructions at 600 s). With the receiver address chosen by
+  a runtime match over identical constants, the largest function rises
+  one power-of-two bracket per added leaf (none: 131k to 262k; two arms:
+  262k to 524k; three nested: 524k to 1M). Replacing both matches with a
+  constant, or with a call, stops the growth. Probes and logs:
+  `/workspaces/ken/.scratch/arch-geo-out/incb-unroll`.
+- **The closure (same ruling).** Once the arms of a value-position match
+  disagree in control, the continuation is lowered once, behind a join
+  that takes the arm's value as a parameter. A static value that reaches
+  the join is carried, not specialized, even when every arm yields the same
+  value; equality of arm values is not detected and must not be relied on.
+  The predicate is FNSPLIT's: dynamic activation identity must not create
+  code identity. The seat is the shared source-machine continuation
+  lowering in `crates/ken-runtime/src/cranelift_backend`, the round the
+  stream lane also lowers.
+- **The second defect behind it.** Every terminating variant then fails
+  with `error[N0003]` ObjectEmission/checked_process_object: "Match source
+  join StaticOriginId(...) (Match { scrutinee: PrimitiveCall leq_int ...".
+  It is not localized.
 - **Prior art.** Research `evt_5x0v73wpgth68`: join points (Maurer et al.,
   PLDI 2017) share a continuation across arms, and tail duplication runs
   under a size budget.
@@ -46,10 +72,10 @@ base, stop and report the mismatch; do not build around it.
 
 ## Scope
 
-The carried-match lowering in `joins.rs` and the continuation it emits per
-arm. Out of scope: the transfer seat (the sibling WP), the function
-partition, and the FNSPLIT activation-identity closure, which stays as
-proved.
+The carried-match lowering in `joins.rs`, the source-machine continuation
+lowering in `cranelift_backend`, and the continuation each emits per arm.
+Out of scope: the transfer seat (the sibling WP), the function partition,
+and the FNSPLIT activation-identity closure, which stays as proved.
 
 ## Acceptance
 
@@ -59,7 +85,9 @@ proved.
   - the duplication budget and the unit it is measured in;
   - the invariant that keeps ownership and region obligations from
     crossing the join point unannounced;
-  - the base: whether this waits on the sibling.
+  - the base: whether this waits on the sibling;
+  - where the N0003 Match source join defect sits, and whether it is fixed
+    here or carried by a sibling node before Inc B resumes.
 - **AC-1, size.** On the exchange's native build, ComputationalMatch 706's
   body is emitted once, or at most as many times as the budget admits, and
   the report gives the count.
@@ -67,8 +95,13 @@ proved.
   interpreter, through a match whose arms carry different static facts
   into the shared continuation. The rows differ only in the selected arm,
   and the two lanes agree on each.
+- **AC-1b, datagram size.** On the datagram reproducers, the arm-count
+  series stays in one bracket rather than rising with each leaf, `mx_sel44`
+  terminates, and the stream exchange's largest function does not grow.
 - **AC-3, mutation.** Force per-arm duplication. AC-1's count returns to the
-  per-path figure.
+  per-path figure, and the arm-count series rises again.
+- **AC-3b, preservation.** Every existing native row's output is
+  byte-identical on the candidate.
 - **AC-4.** Full-workspace CI is green on the exact candidate.
 
 ## Stop conditions
