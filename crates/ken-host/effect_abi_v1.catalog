@@ -47,6 +47,7 @@ tag|resource_kind.PipeWrite|6
 tag|resource_kind.SocketListener|7
 tag|resource_kind.SocketStream|8
 tag|resource_kind.SocketDatagram|9
+tag|resource_kind.ReadinessSet|10
 tag|socket_family.inet4|0
 tag|socket_family.inet6|1
 tag|socket_family.unix|2
@@ -138,3 +139,7 @@ operation|NetListenReusable|070C|native|NetListenRequestV1|2|HostReplyV1|1
 operation|NetStreamOptionSet|070D|native|NetStreamOptionSetRequestV1|3|HostReplyV1|1
 operation|NetStreamOptionGet|070E|native|NetStreamOptionGetRequestV1|2|HostReplyV1|1
 operation|ResolveName|0801|unavailable|ResolveNameRequestV1|3|HostReplyV1|1
+operation|ReadinessOpen|0901|unavailable|UnitRequestV1|0|HostReplyV1|1
+operation|ReadinessRegister|0902|unavailable|ReadinessRegisterRequestV1|6|HostReplyV1|1
+operation|ReadinessDeregister|0903|unavailable|ReadinessDeregisterRequestV1|2|HostReplyV1|1
+operation|ReadinessWait|0904|unavailable|ReadinessWaitRequestV1|2|HostReplyV1|1

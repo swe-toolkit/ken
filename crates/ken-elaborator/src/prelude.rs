@@ -33,6 +33,7 @@ use crate::ElabEnv;
 
 mod process;
 mod net;
+mod readiness;
 
 /// Finish checked address builders only after the safe Bytes structural views
 /// exist, and hide the raw representation before any package source can speak.
@@ -336,6 +337,12 @@ pub fn empty_prelude_env() -> PreludeEnv {
         px10_op_ids: [z; 9],
         px11_op_ids: [z; 14],
         resolve_op_id: z,
+        px12_op_ids: [z; 4],
+        px12_kind_ids: [z; 1],
+        px12_interest_ids: [z; 4],
+        px12_mode_ids: [z; 1],
+        px12_event_ids: [z; 2],
+        px12_outcome_ids: [z; 2],
         px10_kind_ids: [z; 4],
         px11_kind_ids: [z; 3],
         px11_address_ids: [z; 3],
@@ -522,6 +529,12 @@ pub struct PreludeEnv {
     /// `PrivateResolveName` (spec 38 §1.13.3). Kept apart from
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
+    pub px12_op_ids: [GlobalId; 4],
+    pub px12_kind_ids: [GlobalId; 1],
+    pub px12_interest_ids: [GlobalId; 4],
+    pub px12_mode_ids: [GlobalId; 1],
+    pub px12_event_ids: [GlobalId; 2],
+    pub px12_outcome_ids: [GlobalId; 2],
     pub px10_kind_ids: [GlobalId; 4],
     pub px11_kind_ids: [GlobalId; 3],
     pub px11_address_ids: [GlobalId; 3],
@@ -924,6 +937,7 @@ struct PreludeOperationIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
+    px12_op_ids: [GlobalId; 4],
 }
 
 struct PreludeResourceIds {
@@ -946,6 +960,12 @@ struct PreludeResourceIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
+    px12_kind_ids: [GlobalId; 1],
+    px12_interest_ids: [GlobalId; 4],
+    px12_mode_ids: [GlobalId; 1],
+    px12_event_ids: [GlobalId; 2],
+    px12_outcome_ids: [GlobalId; 2],
+    px12_op_ids: [GlobalId; 4],
     px10_kind_ids: [GlobalId; 4],
     px10_exit_ids: [GlobalId; 2],
     px11_kind_ids: [GlobalId; 3],
@@ -2115,7 +2135,7 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
     // generation-checked resource table is its sole interpreter. The trace
     // identity has one private two-u32-limb constructor so the native reply
     // can preserve all 64 bits without narrowing through signed Ken `Int`.
-    elab.elaborate_decl("data ResourceKind = FsHandle | Buffer | Mapping | SpawnPlan | ChildProcess | PipeRead | PipeWrite | SocketListener | SocketStream | SocketDatagram")
+    elab.elaborate_decl("data ResourceKind = FsHandle | Buffer | Mapping | SpawnPlan | ChildProcess | PipeRead | PipeWrite | SocketListener | SocketStream | SocketDatagram | ReadinessSet")
         .map_err(|e| ElabError::Internal(format!("prelude ResourceKind failed: {e}")))?;
     let resource_kind_id = *elab
         .globals
@@ -2482,6 +2502,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let resource_socket_listener_t = resource_of_kind("ResourceKind.SocketListener")?;
     let resource_socket_stream_t = resource_of_kind("ResourceKind.SocketStream")?;
     let resource_socket_datagram_t = resource_of_kind("ResourceKind.SocketDatagram")?;
+    let readiness_set_t = resource_of_kind("ResourceKind.ReadinessSet")?;
     let socket_address_t = Term::indformer(elab.globals["SocketAddress"], vec![]);
     let socket_shutdown_t = Term::indformer(elab.globals["SocketShutdown"], vec![]);
     let stream_option_t = Term::indformer(elab.globals["StreamOption"], vec![]);
@@ -2532,7 +2553,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![resource_fs_handle_t.clone()]),
                 named(vec![resource_fs_handle_t.clone()]),
                 named(vec![resource_kind_t.clone(), resource_of_latest_kind_t.clone()]),
-                named(vec![resource_kind_t, resource_of_latest_kind_t]),
+                named(vec![resource_kind_t.clone(), resource_of_latest_kind_t.clone()]),
                 named(vec![int_t.clone()]),
                 named(vec![
                     resource_fs_handle_t.clone(),
@@ -2613,7 +2634,13 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![resource_socket_stream_t.clone(), stream_option_t]),
                 // PX11-INJECTED-RESOLVER: the capability, the name, and the
                 // port as SocketAddress carries it (UInt16).
-                named(vec![cap_a(), bytes_t.clone(), uint16_t]),
+                named(vec![cap_a(), bytes_t.clone(), uint16_t.clone()]),
+                named(vec![]),
+                named(vec![readiness_set_t.clone(), resource_kind_t, resource_of_latest_kind_t,
+                    Term::indformer(elab.globals["ReadinessInterest"], vec![]),
+                    Term::indformer(elab.globals["ReadinessMode"], vec![]), uint16_t.clone()]),
+                named(vec![readiness_set_t.clone(), uint16_t]),
+                named(vec![readiness_set_t, Term::indformer(elab.globals["Deadline"], vec![])]),
             ]
         },
     })
@@ -2677,6 +2704,10 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetStreamOptionSet",
         "PrivateNetStreamOptionGet",
         "PrivateResolveName",
+        "PrivateReadinessOpen",
+        "PrivateReadinessRegister",
+        "PrivateReadinessDeregister",
+        "PrivateReadinessWait",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2713,6 +2744,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetStreamOptionGet",
     ].map(|name| elab.globals[name]);
     let resolve_op_id = elab.globals["PrivateResolveName"];
+    let px12_op_ids = ["PrivateReadinessOpen", "PrivateReadinessRegister", "PrivateReadinessDeregister", "PrivateReadinessWait"].map(|name| elab.globals[name]);
     Ok(PreludeOperationIds {
         private_fs_open_id,
         private_fs_open_directory_id,
@@ -2733,6 +2765,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         px10_op_ids,
         px11_op_ids,
         resolve_op_id,
+        px12_op_ids,
     })
 }
 
@@ -2741,6 +2774,7 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
     let seed = register_prelude_resource_seed(elab, type0)?;
 
     let buffer = register_prelude_buffer_views(elab)?;
+    readiness::register_types(elab)?;
 
     let op = register_prelude_fs_operation_carrier(elab, &seed)?;
 
@@ -2764,6 +2798,12 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         px10_op_ids: op.px10_op_ids,
         px11_op_ids: op.px11_op_ids,
         resolve_op_id: op.resolve_op_id,
+        px12_op_ids: op.px12_op_ids,
+        px12_kind_ids: ["ResourceKind.ReadinessSet"].map(|name| elab.globals[name]),
+        px12_interest_ids: ["ReadableInterest", "WritableInterest", "PeerClosedInterest", "ChildExitedInterest"].map(|name| elab.globals[name]),
+        px12_mode_ids: ["LevelTriggered"].map(|name| elab.globals[name]),
+        px12_event_ids: ["MemberReady", "MemberReleased"].map(|name| elab.globals[name]),
+        px12_outcome_ids: ["ReadinessReady", "ReadinessExpired"].map(|name| elab.globals[name]),
         px10_kind_ids: seed.px10_kind_ids,
         px11_kind_ids: seed.px11_kind_ids,
         px11_address_ids: ["PrivateSocketIPv4", "PrivateSocketIPv6", "PrivateSocketUnix"]
@@ -2849,7 +2889,11 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateNetListenReusable cap address |-> Result ResourceError (Resource ResourceKind.SocketListener); \
            PrivateNetStreamOptionSet stream option enabled |-> Result ResourceError Unit; \
            PrivateNetStreamOptionGet stream option |-> Result ResourceError Bool; \
-           PrivateResolveName cap name port |-> Result ResourceError (List SocketAddress) \
+           PrivateResolveName cap name port |-> Result ResourceError (List SocketAddress); \
+           PrivateReadinessOpen |-> Result ResourceError (Resource ResourceKind.ReadinessSet); \
+           PrivateReadinessRegister set kind member interest mode tag |-> Result ResourceError Unit; \
+           PrivateReadinessDeregister set tag |-> Result ResourceError Unit; \
+           PrivateReadinessWait set deadline |-> Result ResourceError ReadinessOutcome \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3317,6 +3361,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
     register_post_bracket_io(elab)?;
     process::register_prelude_process(elab)?;
     net::register_prelude_net(elab)?;
+    readiness::register_operations(elab)?;
 
     // Scope both private families only after the checked buffer helpers have
     // used their original bare bindings, but before their IDs are hidden.
@@ -3379,8 +3424,13 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateNetStreamOptionSet",
         "PrivateNetStreamOptionGet",
         "PrivateResolveName",
+        "PrivateReadinessOpen",
+        "PrivateReadinessRegister",
+        "PrivateReadinessDeregister",
+        "PrivateReadinessWait",
         "private_net_error",
         "private_net_after_acquire",
+        "private_readiness_after_acquire",
         "SpawnPlan.PrivateSpawnPlan",
         "private_process_error",
         "private_process_read_result",
@@ -3828,6 +3878,12 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         px10_op_ids: fs_ids.px10_op_ids,
         px11_op_ids: fs_ids.px11_op_ids,
         resolve_op_id: fs_ids.resolve_op_id,
+        px12_op_ids: fs_ids.px12_op_ids,
+        px12_kind_ids: fs_ids.px12_kind_ids,
+        px12_interest_ids: fs_ids.px12_interest_ids,
+        px12_mode_ids: fs_ids.px12_mode_ids,
+        px12_event_ids: fs_ids.px12_event_ids,
+        px12_outcome_ids: fs_ids.px12_outcome_ids,
         px10_kind_ids: fs_ids.px10_kind_ids,
         px11_kind_ids: fs_ids.px11_kind_ids,
         px11_address_ids: fs_ids.px11_address_ids,

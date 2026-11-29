@@ -398,6 +398,10 @@ mod tests {
                 HostOpV1::NetDatagramReceiveFrom,
                 HostOpV1::NetDatagramLocalAddress,
                 HostOpV1::ResolveName,
+                HostOpV1::ReadinessOpen,
+                HostOpV1::ReadinessRegister,
+                HostOpV1::ReadinessDeregister,
+                HostOpV1::ReadinessWait,
             ]
             .into_iter()
             .collect::<BTreeSet<_>>()

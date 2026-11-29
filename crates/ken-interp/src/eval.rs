@@ -5507,6 +5507,13 @@ pub struct FSIds {
     pub px11_option_ids: [GlobalId; 2],
     /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
     pub resolve_op_id: GlobalId,
+    pub px12_op_ids: [GlobalId; 4],
+    pub px12_kind_ids: [GlobalId; 1],
+    pub px12_interest_ids: [GlobalId; 4],
+    pub px12_mode_ids: [GlobalId; 1],
+    pub px12_event_ids: [GlobalId; 2],
+    pub px12_outcome_ids: [GlobalId; 2],
+    readiness_deadline_ids: [GlobalId; 2],
     pub px10_exit_ids: [GlobalId; 2],
     pub private_resource_release_id: GlobalId,
     pub private_bracket_release_id: GlobalId,
@@ -5604,6 +5611,13 @@ impl FSIds {
             px11_datagram_ids: prelude.px11_datagram_ids,
             px11_option_ids: prelude.px11_option_ids,
             resolve_op_id: prelude.resolve_op_id,
+            px12_op_ids: prelude.px12_op_ids,
+            px12_kind_ids: prelude.px12_kind_ids,
+            px12_interest_ids: prelude.px12_interest_ids,
+            px12_mode_ids: prelude.px12_mode_ids,
+            px12_event_ids: prelude.px12_event_ids,
+            px12_outcome_ids: prelude.px12_outcome_ids,
+            readiness_deadline_ids: [roles.deadline_constructor, roles.monotonic_instant_constructor],
             px10_exit_ids: prelude.px10_exit_ids,
             private_resource_release_id: prelude.private_resource_release_id,
             private_bracket_release_id: prelude.private_bracket_release_id,
@@ -5837,10 +5851,14 @@ fn decode_bool(value: &EvalVal, ids: &ConsoleIds) -> Option<bool> {
 /// (the WALL clock's response) decodes to `None` rather than being read as a
 /// monotonic value.
 fn decode_deadline(value: &EvalVal, clock: &ClockIds) -> Option<u64> {
+    u64::try_from(deadline_nanoseconds(value, [clock.mk_deadline_id, clock.mk_monotonic_instant_id])?).ok()
+}
+
+fn deadline_nanoseconds(value: &EvalVal, [deadline_id, monotonic_id]: [GlobalId; 2]) -> Option<BigInt> {
     let EvalVal::Ctor { id, args, .. } = value else {
         return None;
     };
-    if *id != clock.mk_deadline_id {
+    if *id != deadline_id {
         return None;
     }
     // EXACTLY one argument, at both levels. A `MkDeadline` (or a
@@ -5861,13 +5879,13 @@ fn decode_deadline(value: &EvalVal, clock: &ClockIds) -> Option<u64> {
     else {
         return None;
     };
-    if *instant_id != clock.mk_monotonic_instant_id {
+    if *instant_id != monotonic_id {
         return None;
     }
     let [nanoseconds] = instant_args.as_slice() else {
         return None;
     };
-    u64::try_from(eval_to_bigint(nanoseconds)?).ok()
+    eval_to_bigint(nanoseconds)
 }
 
 /// The complete set of surface clock operations, with their canonical host
@@ -6395,6 +6413,7 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::SocketListener => make_ctor(fs.px11_kind_ids[0], vec![], store),
                 ken_host::ResourceKindV1::SocketStream => make_ctor(fs.px11_kind_ids[1], vec![], store),
                 ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
+                ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
             };
             let trace = make_ctor(
                 fs.private_resource_trace_identity_id,
@@ -6419,6 +6438,7 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::SocketListener => make_ctor(fs.px11_kind_ids[0], vec![], store),
                 ken_host::ResourceKindV1::SocketStream => make_ctor(fs.px11_kind_ids[1], vec![], store),
                 ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
+                ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
             };
             let expected = kind(expected, store);
             let actual = kind(actual, store);
@@ -6474,6 +6494,49 @@ fn socket_address_value_v1(
         ken_host::SocketAddressV1::Unix { path } => make_ctor(
             fs.px11_address_ids[2], vec![EvalVal::Bytes(path)], store,
         ),
+    }
+}
+
+fn nullary_id(value: &EvalVal) -> Option<GlobalId> {
+    match value {
+        EvalVal::Ctor { id, args, .. } if args.is_empty() => Some(*id),
+        _ => None,
+    }
+}
+
+fn decode_readiness_kind(value: &EvalVal, fs: &FSIds) -> Option<ken_host::ResourceKindV1> {
+    use ken_host::ResourceKindV1 as Kind;
+    let id = nullary_id(value)?;
+    ken_host::resource_kind_population_v1()?.into_iter().find_map(|(kind, _)| {
+        let expected = match kind {
+            Kind::FsHandle => fs.fs_handle_id,
+            Kind::Buffer => fs.buffer_id,
+            Kind::Mapping => fs.mapping_id,
+            Kind::SpawnPlan => fs.px10_kind_ids[0],
+            Kind::ChildProcess => fs.px10_kind_ids[1],
+            Kind::PipeRead => fs.px10_kind_ids[2],
+            Kind::PipeWrite => fs.px10_kind_ids[3],
+            Kind::SocketListener => fs.px11_kind_ids[0],
+            Kind::SocketStream => fs.px11_kind_ids[1],
+            Kind::SocketDatagram => fs.px11_kind_ids[2],
+            Kind::ReadinessSet => fs.px12_kind_ids[0],
+        };
+        (id == expected).then_some(kind)
+    })
+}
+
+fn readiness_event_value(
+    event: ken_host::ReadinessEventV1, fs: &FSIds, store: &mut EvalStore,
+) -> EvalVal {
+    let tag = EvalVal::Int(i64::from(event.tag()));
+    match event {
+        ken_host::ReadinessEventV1::MemberReady(_, interest) => {
+            let interest = make_ctor(fs.px12_interest_ids[interest as usize], vec![], store);
+            make_ctor(fs.px12_event_ids[0], vec![tag, interest], store)
+        }
+        ken_host::ReadinessEventV1::MemberReleased(_) => {
+            make_ctor(fs.px12_event_ids[1], vec![tag], store)
+        }
     }
 }
 
@@ -6960,6 +7023,28 @@ fn fs_dispatch<H: HostHandler>(
         };
         (ken_host::HostOpV1::ResolveName,
          ken_host::CanonicalRequestV1::ResolveName { name, port }, fs.op_metadata_id)
+    } else if op_id == fs.px12_op_ids[0] {
+        let [_auth] = args else { return Some(Err(())); };
+        (ken_host::HostOpV1::ReadinessOpen, ken_host::CanonicalRequestV1::ReadinessOpen, fs.op_metadata_id)
+    } else if op_id == fs.px12_op_ids[1] {
+        let [_auth, _set, kind, _member, interest, mode, tag] = args else { return Some(Err(())); };
+        let kind = decode_readiness_kind(kind, fs)?;
+        let interest = nullary_id(interest)?;
+        let interest = fs.px12_interest_ids.iter().position(|&id| id == interest)?;
+        let interest = ken_host::ReadinessInterestV1::from_code(interest as u8)?;
+        if nullary_id(mode)? != fs.px12_mode_ids[0] { return Some(Err(())); }
+        let tag = eval_to_bigint(tag)?.to_u16()?;
+        (ken_host::HostOpV1::ReadinessRegister, ken_host::CanonicalRequestV1::ReadinessRegister {
+            kind, interest, mode: ken_host::ReadinessModeV1::LevelTriggered, tag,
+        }, fs.op_metadata_id)
+    } else if op_id == fs.px12_op_ids[2] {
+        let [_auth, _set, tag] = args else { return Some(Err(())); };
+        let tag = eval_to_bigint(tag)?.to_u16()?;
+        (ken_host::HostOpV1::ReadinessDeregister, ken_host::CanonicalRequestV1::ReadinessDeregister { tag }, fs.op_metadata_id)
+    } else if op_id == fs.px12_op_ids[3] {
+        let [_auth, _set, deadline] = args else { return Some(Err(())); };
+        let deadline = deadline_nanoseconds(deadline, fs.readiness_deadline_ids)?.to_u64();
+        (ken_host::HostOpV1::ReadinessWait, ken_host::CanonicalRequestV1::ReadinessWait { deadline }, fs.op_metadata_id)
     } else if op_id == fs.private_resource_release_id || op_id == fs.private_bracket_release_id {
         (
             ken_host::HostOpV1::ResourceRelease,
@@ -7002,6 +7087,10 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
             | ken_host::HostOpV1::NetStreamOptionGet
+            | ken_host::HostOpV1::ReadinessOpen
+            | ken_host::HostOpV1::ReadinessRegister
+            | ken_host::HostOpV1::ReadinessDeregister
+            | ken_host::HostOpV1::ReadinessWait
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
@@ -7030,6 +7119,8 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
             | ken_host::HostOpV1::NetStreamOptionGet
+            | ken_host::HostOpV1::ReadinessDeregister
+            | ken_host::HostOpV1::ReadinessWait
     ) {
         match args.get(1) {
             Some(EvalVal::ResourceToken(token)) => Some(*token),
@@ -7114,6 +7205,12 @@ fn fs_dispatch<H: HostHandler>(
                 _ => return Some(Err(())),
             }
         }
+        ken_host::HostOpV1::ReadinessRegister => match (args.get(1), args.get(3)) {
+            (Some(EvalVal::ResourceToken(set)), Some(EvalVal::ResourceToken(member))) => {
+                ken_host::ResourceInputsV1::ReadinessMember { set: *set, member: *member }
+            }
+            _ => return Some(Err(())),
+        },
         _ => resource.map_or(
             ken_host::ResourceInputsV1::None,
             ken_host::ResourceInputsV1::Target,
@@ -7317,6 +7414,26 @@ fn reify_host_reply_v1(
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddress(address)) => {
             socket_address_value_v1(address, fs, store)
         },
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Readiness(outcome)) => {
+            match outcome {
+                ken_host::ReadinessOutcomeV1::Expired => make_ctor(fs.px12_outcome_ids[1], vec![], store),
+                ken_host::ReadinessOutcomeV1::Ready(head, tail) => {
+                    let event_type = globals.constructor(fs.px12_event_ids[0])
+                        .and_then(|(decl, index)| decl.constructors.get(index))
+                        .map(|ctor| checked_type_value(checked_codomain(&ctor.type_), globals, store))
+                        .ok_or(())?;
+                    let head = readiness_event_value(head, fs, store);
+                    let tail = tail.into_iter().rev().fold(
+                        make_ctor(fs.nil_id, vec![event_type.clone()], store),
+                        |tail, event| {
+                            let event = readiness_event_value(event, fs, store);
+                            make_ctor(fs.cons_id, vec![event_type.clone(), event, tail], store)
+                        },
+                    );
+                    make_ctor(fs.px12_outcome_ids[0], vec![head, tail], store)
+                }
+            }
+        }
         // PX11-INJECTED-RESOLVER: a checked `List SocketAddress`, built as
         // DirectoryEntries builds its list; the FS success arm wraps it in Ok.
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddresses(addresses)) => {
@@ -8565,6 +8682,13 @@ mod px5b_effect_observation_tests {
             px11_datagram_ids: std::array::from_fn(|_| id()),
             px11_option_ids: std::array::from_fn(|_| id()),
             resolve_op_id: id(),
+            px12_op_ids: std::array::from_fn(|_| id()),
+            px12_kind_ids: std::array::from_fn(|_| id()),
+            px12_interest_ids: std::array::from_fn(|_| id()),
+            px12_mode_ids: std::array::from_fn(|_| id()),
+            px12_event_ids: std::array::from_fn(|_| id()),
+            px12_outcome_ids: std::array::from_fn(|_| id()),
+            readiness_deadline_ids: std::array::from_fn(|_| id()),
             px10_exit_ids: std::array::from_fn(|_| id()),
             private_resource_release_id: id(),
             private_bracket_release_id: id(),

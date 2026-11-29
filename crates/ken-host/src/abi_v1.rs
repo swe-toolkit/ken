@@ -468,6 +468,31 @@ struct ResolveNameRequestV1 {
 }
 
 #[repr(C)]
+#[cfg(test)]
+struct ReadinessRegisterRequestV1 {
+    set: u64,
+    member: u64,
+    member_kind: u64,
+    interest: u64,
+    mode: u64,
+    tag: u64,
+}
+
+#[repr(C)]
+#[cfg(test)]
+struct ReadinessDeregisterRequestV1 {
+    set: u64,
+    tag: u64,
+}
+
+#[repr(C)]
+#[cfg(test)]
+struct ReadinessWaitRequestV1 {
+    set: u64,
+    deadline: u64,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ResourceErrorReplyV1 {
     schema_version: u64,
@@ -1617,10 +1642,10 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             // reserved; the native parity node defines this reply's payload.
             reply.tag = REPLY_DATAGRAM_RECEIPT;
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_)) => {
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_)) => {
             // Unreachable from native code: `require_native_operation_v1`
-            // refuses ResolveName before dispatch, and no native reply tag
-            // carries a resolver answer, so this fails closed as Unsupported.
+            // refuses resolution and readiness before dispatch. Neither
+            // payload has a native reply tag.
             reply.tag = REPLY_ERROR;
             reply.detail = io_error_tag(crate::IoErrorIdentityV1::Unsupported);
         }
@@ -1690,6 +1715,7 @@ fn resource_kind_tag(kind: crate::ResourceKindV1) -> u64 {
         crate::ResourceKindV1::SocketListener => 7,
         crate::ResourceKindV1::SocketStream => 8,
         crate::ResourceKindV1::SocketDatagram => 9,
+        crate::ResourceKindV1::ReadinessSet => 10,
     }
 }
 
@@ -1758,6 +1784,7 @@ fn decode_resource_error_reply(
         7 => Some(crate::ResourceKindV1::SocketListener),
         8 => Some(crate::ResourceKindV1::SocketStream),
         9 => Some(crate::ResourceKindV1::SocketDatagram),
+        10 => Some(crate::ResourceKindV1::ReadinessSet),
         _ => None,
     };
     let all_zero = payload == ResourceErrorReplyV1::default();
@@ -3918,6 +3945,7 @@ mod tests {
             (crate::ResourceKindV1::SocketListener, "resource_kind.SocketListener", 7),
             (crate::ResourceKindV1::SocketStream, "resource_kind.SocketStream", 8),
             (crate::ResourceKindV1::SocketDatagram, "resource_kind.SocketDatagram", 9),
+            (crate::ResourceKindV1::ReadinessSet, "resource_kind.ReadinessSet", 10),
         ];
         assert_eq!(
             crate::resource_kind_population_v1().expect("native resource-kind catalog"),
@@ -3934,7 +3962,7 @@ mod tests {
                 | crate::ResourceKindV1::PipeWrite
                 | crate::ResourceKindV1::SocketListener
                 | crate::ResourceKindV1::SocketStream
-                | crate::ResourceKindV1::SocketDatagram => {}
+                | crate::ResourceKindV1::SocketDatagram | crate::ResourceKindV1::ReadinessSet => {}
             }
             assert_eq!(effect_binding("tag", binding), tag, "catalog {binding}");
             assert_eq!(resource_kind_tag(kind), tag, "encoder {kind:?}");
@@ -4228,6 +4256,7 @@ mod tests {
             (crate::ResourceKindV1::SocketListener, 7),
             (crate::ResourceKindV1::SocketStream, 8),
             (crate::ResourceKindV1::SocketDatagram, 9),
+            (crate::ResourceKindV1::ReadinessSet, 10),
         ] {
             assert_eq!(
                 project(crate::ResourceErrorV1::ReleaseFailed {
