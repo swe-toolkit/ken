@@ -3319,6 +3319,7 @@ fn emit_native_program_preparation(
                 resource_mapping_limit: host_spine.resource_mapping_limit.to_string(),
                 px10_exit_symbols: host_spine.px10_exit_symbols.clone().map(|symbol| symbol.to_string()),
                 px11_address_symbols: host_spine.px11_address_symbols.clone().map(|symbol| symbol.to_string()),
+                px11_datagram_symbols: host_spine.px11_datagram_symbols.clone().map(|symbol| symbol.to_string()),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -4518,6 +4519,12 @@ fn checked_host_spine_v1(
             resolve_id(prelude.px11_address_ids[1])?,
             resolve_id(prelude.px11_address_ids[2])?,
         ],
+        px11_datagram_symbols: [
+            resolve_id(prelude.px11_datagram_ids[0])?,
+            resolve_id(prelude.px11_datagram_ids[1])?,
+            resolve_id(prelude.px11_datagram_ids[2])?,
+            resolve_id(prelude.px11_datagram_ids[3])?,
+        ],
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -4780,6 +4787,10 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.px11_address_symbols[0],
         &spine.px11_address_symbols[1],
         &spine.px11_address_symbols[2],
+        &spine.px11_datagram_symbols[0],
+        &spine.px11_datagram_symbols[1],
+        &spine.px11_datagram_symbols[2],
+        &spine.px11_datagram_symbols[3],
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());

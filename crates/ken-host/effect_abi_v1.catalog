@@ -26,6 +26,10 @@ tag|reply.write_progress|8
 tag|reply.child_exit|9
 tag|reply.socket_address|10
 tag|reply.datagram_receipt|11
+tag|datagram_receipt.empty|0
+tag|datagram_receipt.received|1
+tag|datagram_fit.whole|0
+tag|datagram_fit.truncated|1
 error|resource.Closed|0
 error|resource.MalformedResource|1
 error|resource.RightNotHeld|2
@@ -131,10 +135,10 @@ operation|NetReceive|0704|native|NetReceiveRequestV1|4|HostReplyV1|1
 operation|NetSend|0705|native|NetSendRequestV1|5|HostReplyV1|1
 operation|NetShutdown|0706|native|NetShutdownRequestV1|2|HostReplyV1|1
 operation|NetLocalAddress|0707|native|NetLocalAddressRequestV1|1|HostReplyV1|1
-operation|NetDatagramBind|0708|unavailable|NetDatagramBindRequestV1|2|HostReplyV1|1
-operation|NetDatagramSendTo|0709|unavailable|NetDatagramSendToRequestV1|6|HostReplyV1|1
-operation|NetDatagramReceiveFrom|070A|unavailable|NetDatagramReceiveFromRequestV1|4|HostReplyV1|1
-operation|NetDatagramLocalAddress|070B|unavailable|NetLocalAddressRequestV1|1|HostReplyV1|1
+operation|NetDatagramBind|0708|native|NetDatagramBindRequestV1|2|HostReplyV1|1
+operation|NetDatagramSendTo|0709|native|NetDatagramSendToRequestV1|6|HostReplyV1|1
+operation|NetDatagramReceiveFrom|070A|native|NetDatagramReceiveFromRequestV1|4|HostReplyV1|1
+operation|NetDatagramLocalAddress|070B|native|NetLocalAddressRequestV1|1|HostReplyV1|1
 operation|NetListenReusable|070C|native|NetListenRequestV1|2|HostReplyV1|1
 operation|NetStreamOptionSet|070D|native|NetStreamOptionSetRequestV1|3|HostReplyV1|1
 operation|NetStreamOptionGet|070E|native|NetStreamOptionGetRequestV1|2|HostReplyV1|1

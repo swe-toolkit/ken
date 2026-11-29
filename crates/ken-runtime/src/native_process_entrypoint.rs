@@ -88,6 +88,7 @@ pub struct NativeProcessSymbols {
     pub px10_exit_symbols: [RuntimeSymbol; 2],
     pub resource_kind_symbols: [RuntimeSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     pub px11_address_symbols: [RuntimeSymbol; 3],
+    pub px11_datagram_symbols: [RuntimeSymbol; 4],
 }
 
 impl NativeProcessSymbols {
@@ -192,6 +193,8 @@ impl NativeProcessSymbols {
                 .map(|(kind, _)| format!("ctor:prelude::ResourceKind::{kind:?}")),
             px11_address_symbols: ["PrivateSocketIPv4", "PrivateSocketIPv6", "PrivateSocketUnix"]
                 .map(|name| format!("ctor:prelude::SocketAddress::{name}")),
+            px11_datagram_symbols: [("DatagramFit", "WholeDatagram"), ("DatagramFit", "TruncatedDatagram"), ("DatagramReceipt", "EmptyDatagram"), ("DatagramReceipt", "ReceivedDatagram")]
+                .map(|(owner, name)| format!("ctor:prelude::{owner}::{name}")),
         }
     }
 }
