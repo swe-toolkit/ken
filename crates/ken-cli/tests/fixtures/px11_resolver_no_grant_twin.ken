@@ -1,0 +1,45 @@
+program capabilities FS APartial, Resolve Table "./t.hosts"
+
+import Capability.Net.Stream (SocketAddress)
+
+import Capability.Net.Resolve (resolve_name)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Data.Numeric.FixedWidth (intToUInt8)
+
+-- Resolves `svc` and exits 20 + the answer's length; 40 when the name is
+-- not found; 41 on any other resolution error.
+
+fn address_count (addresses : List SocketAddress) : Int =
+  match addresses {
+    Nil ↦ (0 : Int);
+    Cons _ rest ↦ add_int (1 : Int) (address_count rest)
+  }
+
+fn count_exit (count : Int) : ExitCode =
+  match intToUInt8 (add_int (20 : Int) count) {
+    None ↦ ExitCode.Failure 49;
+    Some code ↦ ExitCode.Failure code
+  }
+
+fn resolved_exit (resolved : Result ResourceError (List SocketAddress)) : ExitCode =
+  match resolved {
+    Err (ResourceError.ResourceHostIO IOError.NotFound) ↦ ExitCode.Failure 40;
+    Err _ ↦ ExitCode.Failure 41;
+    Ok addresses ↦ count_exit (address_count addresses)
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Resolve] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        APartial
+        (Result ResourceError (List SocketAddress))
+        ExitCode
+        (resolve_name APartial cap (bytes_encode "svc") (0 : UInt16))
+        (λresolved. host_pure APartial ExitCode (resolved_exit resolved))
+  }

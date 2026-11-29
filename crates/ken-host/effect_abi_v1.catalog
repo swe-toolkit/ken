@@ -137,3 +137,4 @@ operation|NetDatagramLocalAddress|070B|unavailable|NetLocalAddressRequestV1|1|Ho
 operation|NetListenReusable|070C|unavailable|NetListenRequestV1|2|HostReplyV1|1
 operation|NetStreamOptionSet|070D|unavailable|NetStreamOptionSetRequestV1|3|HostReplyV1|1
 operation|NetStreamOptionGet|070E|unavailable|NetStreamOptionGetRequestV1|2|HostReplyV1|1
+operation|ResolveName|0801|unavailable|ResolveNameRequestV1|3|HostReplyV1|1

@@ -1,6 +1,7 @@
-//! PX11 checked stream- and datagram-socket operations and the typed stream
-//! option families. The carrier is the existing FSOp; `Net` is its
-//! separately admitted effect-row label, not another authority.
+//! PX11 checked stream- and datagram-socket operations, the typed stream
+//! option families and the injected name resolver. The carrier is the
+//! existing FSOp; `Net` and `Resolve` are its separately admitted
+//! effect-row labels, not other authorities.
 
 use crate::{error::ElabError, ElabEnv};
 
@@ -329,5 +330,22 @@ pub(super) fn register_prelude_net(elab: &mut ElabEnv) -> Result<(), ElabError> 
         );
         checked(elab, name, &declaration)?;
     }
+    // PX11-INJECTED-RESOLVER (spec 38 §1.13.3): resolution answers from the
+    // Cap's resolver grant under its own `Resolve` row label, not `Net`.
+    checked(
+        elab,
+        "resolve_name",
+        r#"
+        proc resolve_name (a : Auth) (cap : Cap a) (name : Bytes) (port : UInt16)
+          : HostIO a (Result ResourceError (List SocketAddress)) visits [Resolve] =
+          Vis (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (List SocketAddress))
+            (InL (FSOp a) AmbientOp (PrivateResolveName a cap name port))
+            (\response. Ret (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError (List SocketAddress)) response)
+    "#,
+    )?;
     Ok(())
 }

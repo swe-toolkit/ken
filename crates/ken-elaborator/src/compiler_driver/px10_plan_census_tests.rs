@@ -411,8 +411,9 @@ fn assert_region_exit_owners(
 /// The ABI-S2 FS dispatch adds eight nodes before the settlement and
 /// returned owner. DESCRIPTOR's checked FS dispatch change adds another 17
 /// before both; fold 12 is unchanged. PX11-DATAGRAM-SOCKETS's four FSOp
-/// constructors and their response arms add 41 before both, and
-/// PX11-SOCKET-OPTION-FAMILIES's three add 28 before both.
+/// constructors and their response arms add 41 before both,
+/// PX11-SOCKET-OPTION-FAMILIES's three add 28 before both, and
+/// PX11-INJECTED-RESOLVER's one adds 10 before both.
 /// CLAIMED: the return fold and returned bracket settlement retain their
 /// checked owners. THE GAP: the artifact is not run; this proves no parity.
 #[test]
@@ -439,7 +440,7 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
         assert_region_exit_owners(
             "smoke",
             &owners,
-            &[(ReturnFold, 792, 12), (ReturnedVisSettlement, 792, 827)],
+            &[(ReturnFold, 802, 12), (ReturnedVisSettlement, 802, 837)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -464,8 +465,9 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
 /// live's exits and non-fold-12 owners. DESCRIPTOR adds 17 per preceding
 /// dispatch copy, moving the same origins by 34 or 17. PX11-DATAGRAM-SOCKETS's
 /// four FSOp constructors add 41 per preceding dispatch copy, moving the same
-/// origins by 82 or 41, and PX11-SOCKET-OPTION-FAMILIES's three add 28 per
-/// copy, moving them by 56 or 28. The checked fixture
+/// origins by 82 or 41, PX11-SOCKET-OPTION-FAMILIES's three add 28 per
+/// copy, moving them by 56 or 28, and PX11-INJECTED-RESOLVER's one adds 10
+/// per copy, moving them by 20 or 10. The checked fixture
 /// paths, owner planes, and detached-result observations are unchanged.
 #[test]
 fn px10_argv_and_live_emit_below_process_gate() {
@@ -475,10 +477,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_argv_env_pipe",
             ARGV_ENV_PIPE,
             &[
-                (ReturnFold, 1498, 740),
-                (ReturnFold, 1743, 1503),
-                (ReturnedVisSettlement, 1498, 2121),
-                (ReturnedVisSettlement, 1743, 1838),
+                (ReturnFold, 1518, 750),
+                (ReturnFold, 1763, 1523),
+                (ReturnedVisSettlement, 1518, 2141),
+                (ReturnedVisSettlement, 1763, 1858),
             ][..],
             None,
         ),
@@ -486,10 +488,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_live_child",
             LIVE_CHILD,
             &[
-                (ReturnFold, 770, 12),
-                (ReturnFold, 1015, 775),
-                (ReturnedVisSettlement, 770, 1469),
-                (ReturnedVisSettlement, 1015, 1188),
+                (ReturnFold, 780, 12),
+                (ReturnFold, 1025, 785),
+                (ReturnedVisSettlement, 780, 1479),
+                (ReturnedVisSettlement, 1025, 1198),
             ][..],
             None,
         ),

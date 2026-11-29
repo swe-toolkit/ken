@@ -1575,10 +1575,10 @@ signature is homed by analogy.
 > The seven `Net` stream host operations are `NativeTested`: they
 > execute on the checked interpreter and on the native lane, and a
 > declared `Net` grant no longer refuses a native build. The four
-> datagram operations of §1.13.1 and the three option-family operations
-> of §1.13.2 are interpreter-only. No seed execution, official
-> conformance, CI, publication, landing or trusted-base measurement is
-> claimed by this Spec addition.
+> datagram operations of §1.13.1, the three option-family operations of
+> §1.13.2 and §1.13.3's resolver operation are interpreter-only. No seed
+> execution, official conformance, CI, publication, landing or
+> trusted-base measurement is claimed by this Spec addition.
 
 `SocketAddress` is a closed, opaque three-arm type: IPv4 carries four
 `UInt8` octets and a `UInt16` port; IPv6 carries sixteen `UInt8`
@@ -1739,6 +1739,7 @@ socket-error family:
 pub data SocketOperation = ListenSocket | AcceptSocket | ConnectSocket
   | ReceiveSocket | SendSocket | ShutdownSocket | LocalSocketAddress
   | CloseSocket | BindSocket | SetSocketOption | GetSocketOption
+  | ResolveName
 pub data Operation = FilesystemOp FileOperation
   | ProcessOp ProcessOperation | SocketOp SocketOperation
 pub data ResourceRef = FilesystemResource (Option Bytes)
@@ -1753,9 +1754,10 @@ pub fn socket_error_to_system
 
 The operation identity distinguishes the seven stream operations, the
 datagram bind of §1.13.1 (`BindSocket`), the option set and get of
-§1.13.2 (`SetSocketOption` and `GetSocketOption`, last in the sum) and
-resource closure; `LocalSocketAddress`, `SetSocketOption` and
-`GetSocketOption` are idempotent, while the other socket operations,
+§1.13.2 (`SetSocketOption` and `GetSocketOption`), §1.13.3's name
+resolution (`ResolveName`, last in the sum) and resource closure;
+`LocalSocketAddress`, `SetSocketOption`, `GetSocketOption` and
+`ResolveName` are idempotent, while the other socket operations,
 including close, are non-idempotent for retry classification. The
 address is carried when known, never a raw fd;
 accepted peers need not disclose their remote address. Only a
@@ -1779,7 +1781,7 @@ all (`0x0701` through `0x070E`).
 opaque resource kinds; resource release uses the existing operation.
 All seven stream operations are `NativeTested` and execute on both the
 interpreter and native lanes. A declared Net grant no longer triggers a
-native-build refusal. An injected resolver and DNS boundary,
+native-build refusal. A system resolver source (§1.13.3),
 nonblocking/readiness and abstract Unix names remain subsequent work.
 No new kernel rule or trusted postulate is authorized. Any required trust
 growth is an operator stop.
@@ -1788,11 +1790,11 @@ growth is an operator stop.
 
 > **Status: specified; host and interpreter lanes only.** The four
 > datagram operations are `RepresentedUnavailable`. The shared executor
-> admits them through an explicit interpreter-only roster naming exactly
-> these four; the native ABI keeps its own `NativeTested` gate. Native
-> parity is a successor node. No seed execution, official conformance,
-> CI, publication, landing or trusted-base measurement is claimed by
-> this Spec addition.
+> admits them through an explicit interpreter-only roster (with
+> §1.13.2's and §1.13.3's operations); the native ABI keeps its own
+> `NativeTested` gate. Native parity is a successor node. No seed
+> execution, official conformance, CI, publication, landing or
+> trusted-base measurement is claimed by this Spec addition.
 
 A datagram socket binds to a typed `SocketAddress`, sends one bounded
 datagram to a typed peer, and receives one datagram together with its
@@ -1921,15 +1923,20 @@ in the process is reported by its kernel-recorded spelling for its
 lifetime. An unnamed sender, an abstract name or a
 name that does not validate is `None`.
 
-The residual: if the socket file of a live entry is unlinked by a separate
-FS act and another process binds the same location through this process's
-`/proc` spelling, its datagrams report this socket's validated address.
-That address still names the location where the sender is bound. Likewise,
-a datagram from a released socket whose path was unlinked and rebound by
-this process at the same validated address is reported as that address,
-which the later socket now holds. Apart from these, a reported Unix sender
-is never the validated address of a socket other than the one that sent the
-datagram.
+The residual: a Unix `SocketAddress` names a filesystem path, not a
+socket, and the host does not track a path after bind. A reported Unix
+sender names the path at which the sending socket was bound. It is either a
+table entry's validated address or the kernel-recorded name as spelled.
+This includes another process that binds the unlinked location of a live
+entry through this process's `/proc` spelling: its datagrams are reported
+by this socket's validated address, which names the same location. A later
+FS act can change what that path reaches. Suppose the sender's socket file
+is unlinked, or a directory on its path is renamed or replaced, and the
+path is then bound again, by this process or another, while the sender is
+live or after its release. A reply sent to the reported address then
+reaches the socket that holds the path when the reply is sent, not the
+sender. Apart from such later FS acts, a reported Unix sender always names
+the path at which the sending socket was bound.
 
 **Kinds and errors.** A stream or listener resource passed where a
 datagram resource is required is excluded statically by the kind index; at
@@ -1958,10 +1965,11 @@ trusted postulate is authorized.
 > **Status: specified; host and interpreter lanes only.** The three
 > option-family operations are `RepresentedUnavailable`. The shared
 > executor admits them through the same explicit interpreter-only roster
-> as §1.13.1's four, which therefore names seven operations; the native
-> ABI keeps its own `NativeTested` gate. Native parity is a successor
-> node. No seed execution, official conformance, CI, publication, landing
-> or trusted-base measurement is claimed by this Spec addition.
+> as §1.13.1's four, which with §1.13.3's resolver names eight
+> operations; the native ABI keeps its own `NativeTested` gate. Native
+> parity is a successor node. No seed execution, official conformance,
+> CI, publication, landing or trusted-base measurement is claimed by this
+> Spec addition.
 
 A socket option is a member of a closed, typed family; there is no integer
 `(level, optname)` form anywhere in the surface. Two options are settable
@@ -2083,6 +2091,98 @@ time, and its request decoder has no arm for them. A stream-only program
 still builds and runs natively. No new kernel rule, trusted postulate or
 host facility is authorized; `setsockopt` and `getsockopt` ride the
 existing socket facilities.
+
+#### 1.13.3 Injected name resolver (PX11-INJECTED-RESOLVER)
+
+> **Status: specified; host and interpreter lanes only.** The resolver
+> operation is `RepresentedUnavailable`. The shared executor admits it
+> through the same explicit interpreter-only roster as §1.13.1's and
+> §1.13.2's operations. The native ABI keeps its own `NativeTested` gate.
+> No seed execution, official conformance, CI, publication, landing or
+> trusted-base measurement is claimed by this Spec addition.
+
+A program turns a host name into socket addresses only through a resolver
+its manifest declares. Resolution is a service boundary, not a syscall, so
+the resolver has its own capability family and row label, `Resolve`,
+separate from `Net`. The declaration names the resolver's trust source:
+
+```ken
+program capabilities FS APartial, Net Loopback, Resolve Table "./hosts.table"
+```
+
+`Table` is the only source in this slice. Its path takes the FS-root
+declared forms (absolute, `./` or `~/`), resolved against the
+execution-start cwd and home directory. Any other source word is refused at
+parse time. `Resolve` needs no `Net` class and no particular FS authority:
+the runner reads the table, and the program never does. The runner mints
+the resolver onto the existing `Cap a`, as it mints `Net` classes. A
+program whose row performs `Resolve` without declaring it is refused at
+admission, before `main`.
+
+**Grant time.** When the runner mints the capability, it reads the table
+file once and fixes its parsed contents, or its load failure, for the run.
+Later changes to the file are never seen. A program can name any readable
+file, including a host's hosts file. It then gets a snapshot taken at grant
+time, not a system resolver.
+
+**Table format.** The file is at most 65536 bytes, split into lines on LF.
+A `#` starts a comment that runs to the end of its line. Fields are
+separated by one or more space or tab bytes, and a line with no fields is
+skipped. Every other line is an address followed by one or more names. An
+address is an IPv4 dotted quad of four decimal octets 0–255 without leading
+zeros, or an IPv6 address in RFC 4291 §2.2 text form without a zone index
+or prefix length. A name is 1–253 bytes of ASCII letters, digits, `.`, `-`
+and `_`. A table with any line outside these rules, or a larger file, fails
+to load as a whole.
+
+The `Capability.Net.Resolve` home publishes one operation and re-exports
+nothing:
+
+```ken
+proc resolve_name (a : Auth) (cap : Cap a) (name : Bytes) (port : UInt16)
+  : HostIO a (Result ResourceError (List SocketAddress)) visits [Resolve]
+```
+
+**Resolution.** Names compare ASCII case-insensitively, with no other
+normalisation. The answer lists, in file order, the address of every line
+that carries the name in any position, once per line, each with the
+requested port. An IPv6 answer has zero scope and flowinfo. No answer is a
+Unix address. These are checked in order:
+
+1. A revoked originating grant returns `ResourceHostIO IOError.Revoked`.
+2. A capability without a resolver grant returns
+   `ResourceHostIO IOError.CapabilityDenied`.
+3. A name outside the name rule returns
+   `ResourceHostIO IOError.InvalidInput`.
+4. A table that failed to load returns its fixed failure. A file the
+   runner could not read gives that read's I/O identity. A malformed or
+   oversized file gives `InvalidInput`.
+5. A name the table does not carry returns
+   `ResourceHostIO IOError.NotFound`.
+6. Otherwise the result is the non-empty list.
+
+Resolution creates no socket and makes no network request.
+
+The host operation is `ResolveName`, with host-family code `0x0801`, the
+first operation of the `Resolve` family. It is carried on the existing FSOp
+carrier under the `Resolve` row label, as the `Process` and `Net`
+operations are. `Capability.System.Error`'s `SocketOperation` gains
+`ResolveName`, last in both the data declaration and the export list, and
+idempotent. Its envelope carries `SocketResource None`. No new `IOError`
+constructor is added.
+
+**Native refusal.** A native build of a program that calls `resolve_name`
+fails at build time with the existing refusal: `N0001`,
+`LoweringCause::Fragment`, reason
+`effect <owner>::FSOp.2049 is a represented unavailable lane`. The
+operation is absent from the native host-effect consumer roster, the native
+ABI refuses it at run time, and its request decoder has no arm for it. A
+program that only declares `Resolve` still builds and runs natively.
+
+A system source, a host resolver library or a live name server, is
+subsequent work, because its answers cannot be fixed at grant time or
+pinned without live DNS. No new kernel rule, trusted postulate or host
+facility is authorized.
 
 ### 1.14 Bracketed directory batches (ABI-S2)
 

@@ -27,6 +27,9 @@ pub struct CheckedMainDescriptor {
     pub fs_root_spec: ken_host::FsRootSpec,
     pub process_declared: bool,
     pub net_classes: Vec<ken_host::NetClassV1>,
+    /// Spec 38 §1.13.3: the declared `Resolve Table` path, which the runner
+    /// reads once when it mints the capability.
+    pub resolve_table: Option<ken_host::FsRootSpec>,
     pub allow_root_execution: bool,
 }
 
@@ -53,6 +56,7 @@ fn checked_prelude_entry_abi(
     fs_root_spec: ken_host::FsRootSpec,
     process_declared: bool,
     net_classes: Vec<ken_host::NetClassV1>,
+    resolve_table: Option<ken_host::FsRootSpec>,
     allow_root_execution: bool,
 ) -> CheckedMainDescriptor {
     let roles = &prelude.runtime_roles;
@@ -84,6 +88,7 @@ fn checked_prelude_entry_abi(
         fs_root_spec,
         process_declared,
         net_classes,
+        resolve_table,
         allow_root_execution,
     }
 }
@@ -164,6 +169,16 @@ pub fn admit_selected_main(
     if net_classes.contains(&ken_host::NetClassV1::Unix) && authority != capabilities::AUTH_FULL {
         return Err(ProgramAdmissionError::NetUnixRequiresFullFs);
     }
+    let resolve_table = capabilities
+        .iter()
+        .find(|capability| capability.family == "Resolve")
+        .map(|capability| {
+            capability
+                .root
+                .as_deref()
+                .and_then(ken_host::FsRootSpec::parse_declared)
+                .unwrap_or_else(|| unreachable!("parser admitted an invalid Resolve table path"))
+        });
     let fs_root_spec = declaration
         .root
         .as_deref()
@@ -183,6 +198,9 @@ pub fn admit_selected_main(
         if !net_classes.is_empty() {
             granted.insert("Net");
         }
+        if resolve_table.is_some() {
+            granted.insert("Resolve");
+        }
         if !row.row_vars().is_empty() || !row.concrete_effects().is_subset_of(&granted) {
             return Err(ProgramAdmissionError::UnsupportedEffectRow);
         }
@@ -196,6 +214,7 @@ pub fn admit_selected_main(
         fs_root_spec,
         process_declared,
         net_classes,
+        resolve_table,
         header.allow_root_execution,
     );
 

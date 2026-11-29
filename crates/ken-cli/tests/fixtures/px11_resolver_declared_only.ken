@@ -1,0 +1,11 @@
+program capabilities FS APartial, Resolve Table "./t.hosts"
+
+import Capability.Process.Exit (host_pure)
+
+-- Declares the resolver and never resolves, so a native build has no
+-- resolver operation to refuse. Exit 0.
+
+fn main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode =
+  host_pure APartial ExitCode ExitCode.Success

@@ -388,8 +388,8 @@ mod tests {
         );
         assert!(native.is_disjoint(&unavailable));
         // Transition sentinel: the deferred population is exactly the four
-        // PX11 datagram operations and the three option-family operations
-        // until their native-parity nodes land.
+        // PX11 datagram operations, the three option-family operations and
+        // the resolver operation until their native-parity nodes land.
         assert_eq!(
             unavailable,
             [
@@ -400,6 +400,7 @@ mod tests {
                 HostOpV1::NetListenReusable,
                 HostOpV1::NetStreamOptionSet,
                 HostOpV1::NetStreamOptionGet,
+                HostOpV1::ResolveName,
             ]
             .into_iter()
             .collect::<BTreeSet<_>>()

@@ -491,7 +491,7 @@ pub struct CapabilityDecl {
     /// Net classes admitted by the checked Program header. Empty for FS and Process.
     pub classes: Vec<String>,
     /// Optional checked filesystem-root spelling. Absence preserves the v1
-    /// execution-start cwd root.
+    /// execution-start cwd root. For `Resolve`, the declared table path.
     pub root: Option<Vec<u8>>,
 }
 

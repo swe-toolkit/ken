@@ -268,6 +268,10 @@ pub struct Cap {
     effect: String,
     scope: FsScope,
     net: NetScopeV1,
+    /// Spec 38 §1.13.3: the resolver table, or its load failure, fixed when
+    /// the runner minted this capability. It travels with the declared Net
+    /// scope: a fresh mint carries neither.
+    resolver: Option<crate::ResolverGrantV1>,
 }
 
 impl Cap {
@@ -289,6 +293,7 @@ impl Cap {
             effect: effect.into(),
             scope,
             net: NetScopeV1::default(),
+            resolver: None,
         }
     }
     /// Called only after checked Program admission proved `Process` plus FS
@@ -309,6 +314,15 @@ impl Cap {
     }
     pub fn net_scope(&self) -> NetScopeV1 {
         self.net
+    }
+    /// Only the runner calls this, after checked Program admission proved a
+    /// `Resolve` declaration. The grant is read once, before this call.
+    pub fn with_declared_resolver(mut self, grant: crate::ResolverGrantV1) -> Self {
+        self.resolver = Some(grant);
+        self
+    }
+    pub fn resolver(&self) -> Option<&crate::ResolverGrantV1> {
+        self.resolver.as_ref()
     }
     pub fn authority(&self) -> Authority {
         self.authority

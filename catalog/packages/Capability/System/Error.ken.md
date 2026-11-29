@@ -85,7 +85,8 @@ export SocketOperation,
   CloseSocket,
   BindSocket,
   SetSocketOption,
-  GetSocketOption
+  GetSocketOption,
+  ResolveName
 
 data SocketOperation =
   ListenSocket
@@ -99,6 +100,7 @@ data SocketOperation =
   | BindSocket
   | SetSocketOption
   | GetSocketOption
+  | ResolveName
 
 export Operation, FilesystemOp, ProcessOp, SocketOp
 
@@ -232,7 +234,8 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         CloseSocket ↦ NonIdempotent;
         BindSocket ↦ NonIdempotent;
         SetSocketOption ↦ Idempotent;
-        GetSocketOption ↦ Idempotent
+        GetSocketOption ↦ Idempotent;
+        ResolveName ↦ Idempotent
       }
   }
 
