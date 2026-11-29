@@ -9,10 +9,11 @@
 //! `px11_option_inline.ken` and its Unix mirror `px11_option_inline_unix.ken`
 //! each have one performing branch, and their literal `enabled` reaches the
 //! native seat specialized; `px11_option_carried_enabled.ken` computes
-//! `enabled` from a host response, so it reaches the seat carried.
-//! `px11_option_readback.ken` passes `HostIO` continuations as arguments, and
-//! its native build is refused until PX10-NATIVE-SPAWN-PARITY Increment B2
-//! (`ProducerHasAlternativeSet`).
+//! `enabled` from a host response, so it reaches the seat carried. The
+//! option-chain and stream-only InvocationReturn fixtures exercise a carried
+//! `HostIO` continuation selected by a match on a computed value.
+//! The original `px11_option_readback.ken` still meets the distinct
+//! producer-alternative-set refusal pinned below.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -282,11 +283,13 @@ fn native_artifact(name: &'static str, cell: &'static OnceLock<PathBuf>) -> &'st
 static INLINE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static INLINE_UNIX_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static CARRIED_ENABLED_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static OPTION_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
+static STREAM_INVOCATION_RETURN_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 static REUSE_ARTIFACT: OnceLock<PathBuf> = OnceLock::new();
 
 /// Runs `name` natively and on the interpreter with `selector` and a Unix
 /// path named `leaf`, each lane in a fresh root. Asserts the two lanes agree
-/// on exit status, stdout and whether an inode exists at the path, and that
+/// on exit status, stdout, stderr and whether an inode exists at the path, and that
 /// the status is `expected`. Returns whether the inode exists.
 fn assert_lane_parity(
     name: &'static str,
@@ -312,8 +315,8 @@ fn assert_lane_parity(
     let native_inode = std::fs::symlink_metadata(&native_path).is_ok();
     let interp_inode = std::fs::symlink_metadata(&interp_path).is_ok();
     assert_eq!(
-        (native.status.code(), &native.stdout, native_inode),
-        (interp.status.code(), &interp.stdout, interp_inode),
+        (native.status.code(), &native.stdout, &native.stderr, native_inode),
+        (interp.status.code(), &interp.stdout, &interp.stderr, interp_inode),
         "{name} {selector}: native {} / interpreter {}",
         describe(&native),
         describe(&interp)
@@ -338,8 +341,8 @@ fn assert_lane_parity(
 /// readback rows above). Here `enabled` reaches the seat as a specialized
 /// literal: flipping that arm of `wire_bool_seat` makes the native lane exit
 /// 14, and flipping its carried arm does not. The carried arm is the
-/// carried-`enabled` rows below; an option operation inside a `HostIO`
-/// continuation passed as an argument is not pinned.
+/// carried-`enabled` rows below. The InvocationReturn rows separately pin
+/// the option-chain shape.
 #[test]
 fn px11_option_ipv4_stream_reads_back_a_set_option_on_both_lanes() {
     assert_lane_parity("px11_option_inline.ken", &INLINE_ARTIFACT, "l.sock", "4", 0);
@@ -384,6 +387,68 @@ fn px11_option_ipv6_stream_sets_a_carried_enabled_on_both_lanes() {
     assert_lane_parity(
         "px11_option_carried_enabled.ken",
         &CARRIED_ENABLED_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2 and wall (b) AC-0.
+/// Promise class: durable invariant. MEASURED: after reading NoDelay False,
+/// a computed match returns a continuation that sets it to True and reads
+/// it back on an IPv4 loopback stream. Both lanes exit 0 with equal output.
+/// CLAIMED: the native lane runs the selected continuation as the interpreter
+/// does. THE GAP: NoDelay on the outbound stream only; the fixture must
+/// reach InvocationReturn rather than the value Construct arm. Removing the
+/// producer record call discriminates those routes.
+#[test]
+fn px11_option_ipv4_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_invocation_return.ken",
+        &OPTION_INVOCATION_RETURN_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// Same durable invariant and discriminator as the IPv4 row, on `::1`.
+#[test]
+fn px11_option_ipv6_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_option_invocation_return.ken",
+        &OPTION_INVOCATION_RETURN_ARTIFACT,
+        "l.sock",
+        "6",
+        0,
+    );
+}
+
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13 and wall (b) AC-0.
+/// Promise class: durable invariant. MEASURED: after the IPv4 loopback local
+/// address query succeeds, a computed match returns a continuation that runs
+/// further queries; both lanes exit 0 with equal output, without an option
+/// operation. CLAIMED: InvocationReturn preserves the pending continuation
+/// independently of socket options. THE GAP: this pins only the measured
+/// computed-match route; it says nothing about the Active or terminal-exit
+/// arms. Removing the producer record call discriminates that route.
+#[test]
+fn px11_stream_ipv4_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_stream_invocation_return.ken",
+        &STREAM_INVOCATION_RETURN_ARTIFACT,
+        "l.sock",
+        "4",
+        0,
+    );
+}
+
+/// Same durable invariant and discriminator as the IPv4 row, on `::1`.
+#[test]
+fn px11_stream_ipv6_invocation_return_resumes_on_both_lanes() {
+    assert_lane_parity(
+        "px11_stream_invocation_return.ken",
+        &STREAM_INVOCATION_RETURN_ARTIFACT,
         "l.sock",
         "6",
         0,

@@ -7614,6 +7614,9 @@ impl<'a> Lowering<'a> {
                     self.lower_expr(builder, arg, producer_env)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
+            self.record_pending_vis_construct(
+                builder, static_origin, constructor, &lowered_args,
+            )?;
             let destination_owner = self.defining_emission_owner.ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
                     "CheckedIhEnvironmentTransport",
