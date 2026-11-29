@@ -63,6 +63,17 @@ fn is_ip (selector : Bytes) : Bool =
       }
   }
 
+-- The optional "c" suffix selects a primitive result for the set operand.
+fn enable_option (selector : Bytes) : Bool =
+  match bytes_at selector (1 : Int) {
+    Some suffix ↦
+      match eq_int (uint8_to_int suffix) (99 : Int) {
+        True ↦ eq_int (1 : Int) (1 : Int);
+        False ↦ True
+      };
+    None ↦ True
+  }
+
 fn select_address (selector : Bytes) (unix_path : Bytes) : Result IOError SocketAddress =
   match bytes_at selector (0 : Int) {
     None ↦ Err IOError SocketAddress IOError.InvalidInput;
@@ -115,7 +126,10 @@ proc expect_read
 
 -- Default False, then set True and read True, then set False and read False.
 proc cycle
-      (stream : Resource ResourceKind.SocketStream) (option : StreamOption) (code : UInt8)
+      (stream : Resource ResourceKind.SocketStream)
+      (option : StreamOption)
+      (code : UInt8)
+      (enabled : Bool)
       (next : HostIO AFull (ResourceBodyResult UInt8 Unit))
     : HostIO AFull (ResourceBodyResult UInt8 Unit)
     visits [Net] =
@@ -128,7 +142,7 @@ proc cycle
       AFull
       (Result ResourceError Unit)
       (ResourceBodyResult UInt8 Unit)
-      (set_stream_option AFull stream option True)
+      (set_stream_option AFull stream option enabled)
       (λon.
         match on {
           Err _ ↦ failed_at code;
@@ -235,17 +249,25 @@ proc refuse_unix
 proc check_ip
       (outbound : Resource ResourceKind.SocketStream)
       (accepted : Resource ResourceKind.SocketStream)
+      (enabled : Bool)
     : HostIO AFull (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   cycle
     outbound
     NoDelay
     (10 : UInt8)
+    enabled
     (cycle
       outbound
       KeepAlive
       (11 : UInt8)
-      (cycle accepted NoDelay (20 : UInt8) (cycle accepted KeepAlive (21 : UInt8) passed)))
+      enabled
+      (cycle
+        accepted
+        NoDelay
+        (20 : UInt8)
+        enabled
+        (cycle accepted KeepAlive (21 : UInt8) enabled passed)))
 
 -- Codes: 30/31 outbound NoDelay/KeepAlive, 40/41 accepted; 95/94 an OS error
 -- from a leaf that was reached, 96 a set that succeeded.
@@ -270,17 +292,19 @@ proc check_unix
 
 proc accepted_body
       (ip : Bool)
+      (enabled : Bool)
       (outbound : Resource ResourceKind.SocketStream)
       (accepted : Resource ResourceKind.SocketStream)
     : HostIO AFull (ResourceBodyResult UInt8 Unit)
     visits [Net] =
   match ip {
-    True ↦ check_ip outbound accepted;
+    True ↦ check_ip outbound accepted enabled;
     False ↦ check_unix outbound accepted
   }
 
 proc outbound_body
       (ip : Bool)
+      (enabled : Bool)
       (listener : Resource ResourceKind.SocketListener)
       (outbound : Resource ResourceKind.SocketStream)
     : HostIO AFull (ResourceBodyResult UInt8 Unit)
@@ -289,7 +313,7 @@ proc outbound_body
     AFull
     (Result ResourceError (ResourceBracketResult UInt8 Unit))
     (ResourceBodyResult UInt8 Unit)
-    (with_socket_accept AFull UInt8 Unit listener (accepted_body ip outbound))
+    (with_socket_accept AFull UInt8 Unit listener (accepted_body ip enabled outbound))
     (λoutcome.
       match outcome {
         Ok (ResourceBracketOk _) ↦ passed;
@@ -301,6 +325,7 @@ proc outbound_body
 proc listener_body
       (cap : Cap AFull)
       (ip : Bool)
+      (enabled : Bool)
       (listener : Resource ResourceKind.SocketListener)
     : HostIO AFull (ResourceBodyResult UInt8 Unit)
     visits [Net] =
@@ -317,7 +342,13 @@ proc listener_body
             AFull
             (Result ResourceError (ResourceBracketResult UInt8 Unit))
             (ResourceBodyResult UInt8 Unit)
-            (with_socket_connection AFull UInt8 Unit cap address (outbound_body ip listener))
+            (with_socket_connection
+              AFull
+              UInt8
+              Unit
+              cap
+              address
+              (outbound_body ip enabled listener))
             (λoutcome.
               match outcome {
                 Ok (ResourceBracketOk _) ↦ passed;
@@ -369,7 +400,7 @@ proc main
                           Unit
                           cap
                           address
-                          (listener_body cap (is_ip selector)))
+                          (listener_body cap (is_ip selector) (enable_option selector)))
                         (λoutcome. host_pure AFull ExitCode (exit_for outcome))
                   }
               }
