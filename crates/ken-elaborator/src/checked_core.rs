@@ -5191,6 +5191,28 @@ pub(crate) fn checked_type_head_symbol(
     record_head_symbol_from_type(checked_type)
 }
 
+/// The codomain of a canonical checked type after its first `binders` Pi
+/// binders, or None when it has fewer.
+pub(crate) fn checked_pi_codomain(
+    checked_type: &[u8],
+    binders: usize,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut current = checked_type.to_vec();
+    for _ in 0..binders {
+        let mut cursor = CanonicalCursor::new(&current);
+        if cursor.read_tag()? != "pi" {
+            return Ok(None);
+        }
+        skip_term(&mut cursor)?;
+        let codomain = capture_canonical_term(&mut cursor)?;
+        if cursor.remaining() != 0 {
+            return Ok(None);
+        }
+        current = codomain;
+    }
+    Ok(Some(current))
+}
+
 fn inspect_motive_type_sort(
     cursor: &mut CanonicalCursor<'_>,
     binders: usize,

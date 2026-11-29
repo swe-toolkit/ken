@@ -4442,6 +4442,7 @@ fn checked_host_spine_v1(
         .expect("one checked symbol per host resource kind");
     Ok(crate::erasure::CheckedHostSpineV1 {
         resource_kind_symbols,
+        host_io: resolve_id(roles.host_io_type)?,
         ret: resolve_id(roles.ret)?,
         vis: resolve_id(roles.vis)?,
         in_l: resolve_id(roles.in_l)?,

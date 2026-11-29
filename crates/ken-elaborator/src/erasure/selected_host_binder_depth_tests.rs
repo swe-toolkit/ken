@@ -126,6 +126,7 @@ fn selected_host_fixture() -> SelectedHostFixture {
     }
     let unused = id("UnusedRole");
     let spine = CheckedHostSpineV1 {
+        host_io: unused.clone(),
         ret: unused.clone(),
         vis: unused.clone(),
         in_l: in_l.clone(),
