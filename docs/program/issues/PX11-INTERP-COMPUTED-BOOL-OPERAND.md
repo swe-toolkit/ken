@@ -1,7 +1,7 @@
 ---
 id: PX11-INTERP-COMPUTED-BOOL-OPERAND
 title: "The interpreter's host-request decode accepts a Bool operand only as the True or False constructor node, so a Bool computed by a primitive (the immediate EvalVal::Bool) falls to the fail-closed arm and a well-typed program that sets a stream option or removes a directory with a computed flag dies with X0001 unhandled effect, while the native build runs it. Accept the immediate Bool at every Bool host-operand decode and keep every other value fail-closed"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T1
