@@ -629,10 +629,11 @@ routes; applying `f` to the chosen branch then gives the same value.
 selection block before `select`; §3.9 uses the same argument with the
 arguments to `lt_nat` reversed.
 
-There is no public Option-form law for either selector. A client can
-handle `Nil` by computation (`None` on both sides) and lift the
-nonempty law through `Some b` for `Cons`. This client checked in the
-Architect's D0; it is not a package export:
+Section 1.9 did not export an Option-form law. Clients could handle
+`Nil` by computation (`None` on both sides) and lift the nonempty law
+through `Some b` for `Cons`. The client below checked in the
+Architect's §1.9 D0 and is not a package export. The public Option-form
+laws for both selectors are in §4.9.
 
 ```ken
 theorem option_client
@@ -1581,8 +1582,9 @@ Selecting the greatest-cost mapped candidate equals selecting under
 `cost ∘ f` and then mapping the result. Both sides use the same strict
 cost comparisons, keeping the earliest maximum when costs tie. As in
 §1.9, the result is equality in `b` with no premise on `f`. The proof
-reuses §1.9's private helpers. The Option form remains a client
-consequence by cases, not a public law.
+reuses §1.9's private helpers. At §3.9, the Option form was a client
+consequence by cases, not a public law. Section 4.9 specifies the
+public Option form.
 
 On §1.9's reversing fixture both sides of the law give `2`. The
 uncomposed selection on the original candidates instead gives `2`
@@ -2174,3 +2176,67 @@ and selecting under the composed cost then mapping both give `[0]`.
 Changing only the right-hand selection to use the uncomposed identity
 cost gives `[2]`. Architect's D0 refused that claim at the law
 application; the finite example does not replace the generic proof.
+
+### 4.9 Option selection of mapped candidates
+
+> **Section 4.9 status: DRAFT v0 (SPEC-OPTIMIZATION-ARGMIN-OPTION-MAP).**
+> Architect AC-0 `evt_tk7m1rt9qnm5` on `f15b2cb41` checked both laws
+> in scratch, with no added `Axiom` and unchanged exact trusted
+> `GlobalId` sets (114 → 114). This does not establish assembled
+> AC-T, official seed execution, CI or landing.
+
+`Algorithm.Optimization.Argmin` must export these public Transparent
+checked theorems. Place `argmin_option_map` immediately after
+`argmin_option_append_takes_right` and before `cost_le`; place
+`argmax_option_map` immediately after `argmax_option_append_takes_right`
+and before the private `argmin_from`.
+
+```ken
+pub theorem argmin_option_map
+      (a : Type) (b : Type) (f : a → b) (cost : b → Nat) (xs : List a)
+    : Equal
+        (Option b)
+        (argmin_option b cost (map a b f xs))
+        (option_image a b f (argmin_option a (comp a b Nat cost f) xs))
+
+pub theorem argmax_option_map
+      (a : Type) (b : Type) (f : a → b) (cost : b → Nat) (xs : List a)
+    : Equal
+        (Option b)
+        (argmax_option b cost (map a b f xs))
+        (option_image a b f (argmax_option a (comp a b Nat cost f) xs))
+```
+
+Each law equates selection from the mapped list with selection under
+`cost ∘ f` followed by mapping the chosen value, if any. There is no
+premise on `f`, including no injectivity requirement. Both routes
+preserve the earliest choice on a tie because they compare the same
+costs in the same candidate order.
+
+The package-private `option_image` sits immediately before
+`option_member`. It sends `None a` to `None b` and `Some a y` to
+`Some b (f y)`. A client can define those same two cases under its own
+name; the client helper is convertible with `option_image`, which
+cannot be selectively imported. The helper keeps the `match` out of
+the type: a `match` directly in that position did not parse in D0.
+There is no new import or public export outside Argmin.
+
+Both proofs match directly on `xs`. For `Nil`, both sides reduce to
+`None b` and `Proved` closes the goal. For `Cons x rest`, the list map
+and `nonempty_map` agree by conversion on the head and mapped tail.
+The conclusion then follows by lifting the respective §1.9 or §3.9
+law at `nonempty_cons a x rest` through `Some b` by `cong`. No extra
+list-view proof is needed.
+
+In scratch, both open clients close with their respective laws using
+a client-local `image`. Neither `Proved` nor `Refl` alone closes either
+open goal. The uncomposed-cost twin refuses in its own declaration
+with `KernelRejected(TypeMismatch)`. A separate closed control shows
+why composition matters. Map `[0, 1, 2]` to `[2, 1, 0]` and use identity
+cost. The mapped and composed-cost minimum routes both give `Some 0`;
+the uncomposed route gives `Some 2`. For the maximum, the mapped route
+gives `Some 2` and the uncomposed route gives `Some 0`. These closed
+values compute without the laws and do not replace the open witnesses.
+
+Section 4.9 adds two public theorems (49 → 51, or 55 → 57 public
+declarations) and changes no existing operation or law type.

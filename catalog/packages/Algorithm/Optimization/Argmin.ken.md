@@ -33,10 +33,10 @@ candidate equality.
 ## Definition
 
 The minimum selector and its eleven laws lead, followed by its Option
-selector and seven laws. `cost_le`, `least_k` and their public laws follow
+selector and eight laws. `cost_le`, `least_k` and their public laws follow
 before the maximum selector and its eleven laws, then its Option selector
-and seven laws. Each non-empty selector's last law relates selection to
-mapping candidates.
+and eight laws. Each minimum or maximum selector's last law relates
+selection to mapping candidates.
 Private selection and least-k helpers close the definition. Natural-order
 facts come from `Data.Numeric.Nat.Order`; stable sorting, `take`, `map`,
 and their list laws come from `Data.Collections.Derived`.
@@ -310,6 +310,24 @@ pub theorem argmin_option_append_takes_right
       (argmin a cost (nonempty_cons a y ys))
       (Some a)
       (argmin_append_takes_right a cost (nonempty_cons a x xs) (nonempty_cons a y ys) h)
+
+pub theorem argmin_option_map
+      (a : Type) (b : Type) (f : a → b) (cost : b → Nat) (xs : List a)
+    : Equal
+        (Option b)
+        (argmin_option b cost (map a b f xs))
+        (option_image a b f (argmin_option a (comp a b Nat cost f) xs)) =
+  match xs {
+    Nil ↦ Proved;
+    Cons x rest ↦
+      cong
+        b
+        (Option b)
+        (argmin b cost (nonempty_map a b f (nonempty_cons a x rest)))
+        (f (argmin a (comp a b Nat cost f) (nonempty_cons a x rest)))
+        (Some b)
+        (argmin_map a b f cost (nonempty_cons a x rest))
+  }
 
 pub fn cost_le (a : Type) (cost : a → Nat) (x : a) (y : a) : Bool = leq_nat (cost x) (cost y)
 
@@ -830,6 +848,24 @@ pub theorem argmax_option_append_takes_right
       (argmax a cost (nonempty_cons a y ys))
       (Some a)
       (argmax_append_takes_right a cost (nonempty_cons a x xs) (nonempty_cons a y ys) h)
+
+pub theorem argmax_option_map
+      (a : Type) (b : Type) (f : a → b) (cost : b → Nat) (xs : List a)
+    : Equal
+        (Option b)
+        (argmax_option b cost (map a b f xs))
+        (option_image a b f (argmax_option a (comp a b Nat cost f) xs)) =
+  match xs {
+    Nil ↦ Proved;
+    Cons x rest ↦
+      cong
+        b
+        (Option b)
+        (argmax b cost (nonempty_map a b f (nonempty_cons a x rest)))
+        (f (argmax a (comp a b Nat cost f) (nonempty_cons a x rest)))
+        (Some b)
+        (argmax_map a b f cost (nonempty_cons a x rest))
+  }
 
 fn argmin_from (a : Type) (cost : a → Nat) (x : a) (rest : List a) : a =
   select_from a cost lt_nat x rest
@@ -1515,6 +1551,12 @@ theorem choose_ge_yes
     False ↦ λh. (proof false_reverse_leq for lt_nat) (cost no) (cost yes) h
   }
 
+fn option_image (a : Type) (b : Type) (f : a → b) (outcome : Option a) : Option b =
+  match outcome {
+    None ↦ None b;
+    Some y ↦ Some b (f y)
+  }
+
 fn option_member (a : Type) (xs : List a) (outcome : Option a) : Prop =
   match outcome {
     None ↦ Top;
@@ -2032,9 +2074,11 @@ Use `argmin_map` or `argmax_map` to select before mapping: rank each
 original candidate `x` by `cost (f x)`, then apply `f` to the chosen
 candidate. Using the original cost directly need not give the same result,
 even when both candidate types are `Nat`. No injectivity premise is needed.
-With an Option selector, a client can lift the non-empty law through `Some`
-on `Cons`; on `Nil`, the result is `None` by computation. There is no
-separate public Option map law.
+On ordinary lists, use `argmin_option_map` or `argmax_option_map` with the
+same composed cost. To state the result in a client, give the private
+`option_image` body a local name: return `None b` for `None` and
+`Some b (f y)` for `Some y`. The checker unfolds both helpers to the same
+body, so the public law proves the equality without importing the helper.
 
 Call `least_k a cost k xs` on an ordinary list when several least-cost
 candidates are needed. It returns at most `k` members; `Zero` returns `Nil`,
@@ -2124,6 +2168,11 @@ including ties. The private `select_map` uses `select_via_view`, the
 `nonempty_map` list-view proof and `nonempty_to_list_shape` to transport
 this list induction to `NonEmpty` without exposing its constructor.
 
+`argmin_option_map` and `argmax_option_map` split on the original list. On
+`Nil` both routes compute to `None`. On `Cons`, `map` and `nonempty_map`
+compute the same mapped head and tail. The proof lifts the corresponding
+non-empty law through `Some b` with `cong`.
+
 `argmax_member` transports the shared private selection-membership proof to
 the public list view. `argmax_greatest` inducts over the ordered tail and
 eliminates truncated membership only into `IsTrue`, bounding every member's
@@ -2195,23 +2244,25 @@ law families (`least_k_length`, `least_k_member`, `least_k_sorted`,
 `least_k_append_merge`, `least_k_map`);
 `argmin`, its seven §1.2 theorems,
 `argmin_cost_order_invariant`, `argmin_append_keeps_left`,
-`argmin_append_takes_right` and `argmin_map`; `argmin_option` and its seven
+`argmin_append_takes_right` and `argmin_map`; `argmin_option` and its eight
 laws:
 `argmin_option_nil`, `argmin_option_cons`, `argmin_option_member`,
 `argmin_option_least`, `argmin_option_cost_order_invariant`,
-`argmin_option_append_keeps_left` and `argmin_option_append_takes_right`;
+`argmin_option_append_keeps_left`, `argmin_option_append_takes_right`
+and `argmin_option_map`;
 `argmax` and the seven §3.2 laws `argmax_member`,
 `argmax_greatest`, `argmax_no_costlier`, `argmax_head_on_tie`,
 `argmax_singleton`, `argmax_keeps_head` and `argmax_takes_tail`, plus
 `argmax_cost_order_invariant`, `argmax_append_keeps_left`,
-`argmax_append_takes_right` and `argmax_map`; and `argmax_option` with seven
+`argmax_append_takes_right` and `argmax_map`; and `argmax_option` with eight
 laws:
 `argmax_option_nil`, `argmax_option_cons`, `argmax_option_member`,
 `argmax_option_greatest`, `argmax_option_cost_order_invariant`,
-`argmax_option_append_keeps_left` and `argmax_option_append_takes_right`.
-Selection helpers, branch proofs, the shared membership induction and all
-Option proof helpers are private. The carrier, list view, membership predicate and
-Nat order retain their provider identities.
+`argmax_option_append_keeps_left`, `argmax_option_append_takes_right`
+and `argmax_option_map`.
+Selection helpers, branch proofs, the shared membership induction,
+`option_image` and the Option proof helpers are private. The carrier, list
+view, membership predicate and Nat order retain their provider identities.
 
 | Reader task | Section |
 |---|---|
@@ -2269,6 +2320,13 @@ the uncomposed routes give `2` and `0` respectively. The package test
 checks those results and rejects the uncomposed-cost law applications and
 false result claims; it does not execute the conformance seeds.
 
+The `cat_optimization_argmin_option_map` package test checks ownership and
+exact trusted-base identities for both Option laws. It elaborates the open
+clients and closed controls from the [Option map seed][option-map-seed],
+rejects the isolated uncomposed-cost claim, and checks that `option_image`
+cannot be imported. This is a package check, not an official conformance run.
+
+[option-map-seed]: ../../../../conformance/stdlib/optimization/seed-argmin-option-map.md
 [append-merge-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-append-merge.md
 [map-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-map.md
 [prefix-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-prefix.md
