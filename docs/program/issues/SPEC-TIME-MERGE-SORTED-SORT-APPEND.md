@@ -1,7 +1,7 @@
 ---
 id: SPEC-TIME-MERGE-SORTED-SORT-APPEND
 title: "Spec 69 proves that merging two ordered traces is sorting their append (§22, trace_merge_ordered_sort) and that sorting is idempotent (§25), but no law says what merging two sorted raw traces gives: a client that sorts two unordered logs and merges them must rebuild the stable-sort argument itself to know the result is sort of the raw append. Rule from a checked D0 at zero trust that trace_merge (sort xs) (sort ys) is sort (list_append xs ys) for arbitrary xs and ys, and give a seed whose refused twin separates stability from a multiset claim"
-status: active
+status: merged
 owner: spec
 size: M
 tier: T1

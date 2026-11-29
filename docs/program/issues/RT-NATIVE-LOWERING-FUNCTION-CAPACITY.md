@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOWERING-FUNCTION-CAPACITY
 title: "Native lowering has no capacity guard before Cranelift's per-function entity limits: Cranelift packs instruction and block indices into 24-bit fields, so a lowered function with 2^24 - 1 or more entities reaches a dependency debug_assert (cranelift-codegen 0.113.1 dfg.rs:681) instead of a typed refusal, and in a build without debug assertions the index is encoded unchecked. Refuse such a program at build time with the existing typed LoweringCause::Capacity, with a margin below the limit"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1
