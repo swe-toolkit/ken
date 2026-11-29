@@ -12985,8 +12985,8 @@ mod tests {
         .enumerate()
         .map(|(index, role)| (path(ERR, &[alt(index as u32)]), Fixed(role)))
         .chain(
-            // `ResourceKind` at its THREE distinct parent paths, each with its
-            // own seven alternatives. These are the repeated-role sites.
+            // `ResourceKind` at its THREE distinct parent paths, each with every
+            // `ResourceKind` alternative. These are the repeated-role sites.
             [
                 (4_u32, 0_u32),
                 (5, 0),
@@ -13005,6 +13005,7 @@ mod tests {
                     R::ResourceKindSocketListener,
                     R::ResourceKindSocketStream,
                     R::ResourceKindSocketDatagram,
+                    R::ResourceKindReadinessSet,
                 ]
                     .into_iter()
                     .enumerate()
@@ -13646,6 +13647,7 @@ mod tests {
                 Fixed(R::ResourceKindSocketListener),
                 Fixed(R::ResourceKindSocketStream),
                 Fixed(R::ResourceKindSocketDatagram),
+                Fixed(R::ResourceKindReadinessSet),
             ],
         );
 

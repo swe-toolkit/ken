@@ -2963,7 +2963,8 @@ mod tests {
         );
 
         let mut wrong_role = encoded.clone();
-        wrong_role[117] = 3;
+        // No resource binding role is assigned u8::MAX.
+        wrong_role[117] = u8::MAX;
         assert_eq!(
             decode_linked_effect_trace(&wrong_role),
             Err(EffectTraceWireError)
