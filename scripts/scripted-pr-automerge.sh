@@ -793,6 +793,48 @@ ci_wait_seconds() {
   fi
 }
 
+# The first wait depends on what CI will run. ci.yml classifies the PR's
+# changed paths with scripts/ci-doc-only.py, and a doc-only PR runs only the
+# doc-mode jobs, in about three minutes. Sized from a full run, a doc-only
+# PR's first wait is about an hour of a green PR left unmerged. Prints
+# doc-only or full. Anything it cannot classify is full, which costs only a
+# longer wait.
+pr_change_class() {
+  local classifier base paths_json class
+  classifier="${PUBLISHER_DOC_CLASSIFIER:-$(git rev-parse --show-toplevel 2>/dev/null)/scripts/ci-doc-only.py}"
+  base="$(git merge-base origin/main "$head_sha" 2>/dev/null)" || { printf 'full\n'; return 0; }
+  paths_json="$(mktemp)" || { printf 'full\n'; return 0; }
+  if git diff --name-only "$base" "$head_sha" 2>/dev/null |
+      python3 -c 'import json,sys; json.dump(sys.stdin.read().split(), open(sys.argv[1], "w"))' \
+        "$paths_json" 2>/dev/null; then
+    class="$(python3 "$classifier" "$paths_json" 2>/dev/null)" || class=full
+  else
+    class=full
+  fi
+  rm -f "$paths_json"
+  case "$class" in doc-only) printf 'doc-only\n' ;; *) printf 'full\n' ;; esac
+}
+
+# Checks attach to the commit, not to a run. When a reopen starts a second CI
+# run, the superseded run's cancelled checks stay on the head and read as a
+# failure on every later poll of that SHA. Drop the checks that belong to an
+# older ci.yml run for this head; checks from the latest run and from other
+# workflows are kept. If the runs cannot be listed, nothing is dropped, so the
+# poll fails closed as before. classify_tested_run still requires the latest
+# run to be green before anything merges.
+drop_superseded_run_checks() {
+  local checks_json="$1" runs older filtered
+  runs="$(list_ci_runs_for_head 2>/dev/null)" &&
+    older="$(printf '%s\n' "$runs" | jq -c '[.[:-1][] | .id | tostring]' 2>/dev/null)" &&
+    [ -n "$older" ] || { printf '%s\n' "$checks_json"; return 0; }
+  filtered="$(printf '%s\n' "$checks_json" | jq -c --argjson older "$older" '
+      [.[] | select(
+        ((((.link // "") | capture("/actions/runs/(?<id>[0-9]+)/") | .id) // "") as $id
+         | $older | index($id)) == null)]' 2>/dev/null)" &&
+    [ -n "$filtered" ] || { printf '%s\n' "$checks_json"; return 0; }
+  printf '%s\n' "$filtered"
+}
+
 # A check can read pending after its workflow run has finished. On PR #5441
 # (2026-11-22), GitHub left run 45015302548's "build + test" check-run at
 # status in_progress with conclusion success after the run had completed
@@ -838,7 +880,8 @@ pending_check_runs_state() {
 STUCK_CHECK_POLLS="${PUBLISHER_STUCK_CHECK_POLLS:-4}"
 
 # Poll the PR's checks until none is pending. Dies on any failing or cancelled
-# check, after printing the failing jobs' logs. A check that stays pending
+# check of the latest CI run or of another workflow, after printing the failing
+# jobs' logs (drop_superseded_run_checks). A check that stays pending
 # after its run has completed green ends the wait (pending_check_runs_state).
 wait_for_green_checks() {
   local checks_json checks_status pending_count failing failing_count
@@ -852,6 +895,7 @@ wait_for_green_checks() {
     if [ "$checks_status" -ne 0 ] && [ "$checks_status" -ne 8 ]; then
       die "could not read checks for PR #$pr_number"
     fi
+    checks_json="$(drop_superseded_run_checks "$checks_json")"
 
     pending_count="$(printf '%s\n' "$checks_json" |
       jq '[.[] | select(.bucket == "pending")] | length')"
@@ -1120,7 +1164,11 @@ if [ -n "$existing_pr" ]; then
   retrigger_if_latest_run_red
 fi
 
-wait_seconds="$(ci_wait_seconds)"
+if [ "$(pr_change_class)" = doc-only ]; then
+  wait_seconds=60
+else
+  wait_seconds="$(ci_wait_seconds)"
+fi
 
 max_retriggers="${PUBLISHER_MAX_CI_RETRIGGERS:-3}"
 retriggers=0

@@ -119,6 +119,8 @@ classify_tested_run|probe 13 (current, stale, pending, and each fail-closed refu
 retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
 ci_wait_seconds|probe 14 (sized from the latest successful full run only)
+pr_change_class|probe 16 (doc-only paths classify doc-only; code, mixed or unclassifiable paths are full)
+drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the latest run's and other workflows' are kept)
 pending_check_runs_state|probe 15 (running, finished and failed runs behind a pending check)
 wait_for_green_checks|probe 15 (a check stuck pending on a green run ends the wait; a live run does not)
 sync_primary_checkout|EXCLUDED: writes to the real primary checkout at /workspaces/ken, unsafe to drive here
@@ -731,6 +733,81 @@ if grep -q 'RETURNED polls=7$' <<<"$out" && ! grep -q 'ending the wait' <<<"$out
   ok "control: a live run is waited out until its checks pass"
 else
   bad "a live run did not wait until its checks passed: $out"
+fi
+
+# ---------------------------------------------------------------------------
+# PROBE 16 -- the first wait follows what CI will run. A doc-only PR is
+# classified by the same scripts/ci-doc-only.py ci.yml uses; anything else, or
+# anything unclassifiable, is full and keeps the long wait.
+# ---------------------------------------------------------------------------
+head_ "Probe 16 -- a doc-only PR is classified doc-only for the first wait"
+build_sandbox
+class_case() {  # $1: paths to add on a fresh branch off origin/main
+  run_gate '
+  export PUBLISHER_DOC_CLASSIFIER="'"${2:-$REPO_ROOT/scripts/ci-doc-only.py}"'"
+  git checkout -q -B probe16 origin/main
+  for f in '"$1"'; do mkdir -p "$(dirname "$f")"; echo x > "$f"; done
+  git add -A && git -c user.email=p@x -c user.name=p commit -q -m p16
+  head_sha="$(git rev-parse HEAD)"
+  echo "CLASS=$(pr_change_class)"'
+}
+out="$(class_case 'docs/program/a.md agent/b.md')"
+if grep -q 'CLASS=doc-only$' <<<"$out"; then ok "docs/ and agent/ paths classify doc-only"; else bad "doc paths not doc-only: $out"; fi
+out="$(class_case 'docs/a.md crates/x/src/lib.rs')"
+if grep -q 'CLASS=full$' <<<"$out"; then ok "a doc path mixed with crates/ is full"; else bad "mixed paths not full: $out"; fi
+out="$(class_case 'scripts/run.sh')"
+if grep -q 'CLASS=full$' <<<"$out"; then ok "a scripts/ path is full"; else bad "scripts path not full: $out"; fi
+out="$(class_case 'docs/a.md' /nonexistent/ci-doc-only.py)"
+if grep -q 'CLASS=full$' <<<"$out"; then ok "a missing classifier fails closed to full"; else bad "missing classifier not full: $out"; fi
+
+# ---------------------------------------------------------------------------
+# PROBE 17 -- checks of a superseded CI run do not fail the poll. Run 500 is
+# the older ci.yml run for the head, 501 the latest, 777 another workflow.
+# ---------------------------------------------------------------------------
+head_ "Probe 17 -- a superseded CI run's checks are dropped, the latest run's kept"
+build_sandbox
+SUPER_STUB='
+  refresh_gh_token() { :; }
+  sleep() { :; }
+  list_ci_runs_for_head() {
+    [ -z "${R_LISTFAIL:-}" ] || return 1
+    [ -n "${R_RUNS:-}" ] || R_RUNS="[{\"id\":500},{\"id\":501}]"
+    printf "%s\n" "$R_RUNS"
+  }
+  [ -n "${R_CHECKS:-}" ] || R_CHECKS="[{\"name\":\"test shard matrix/7\",\"bucket\":\"cancel\",\"link\":\"https://github.com/o/r/actions/runs/500/job/1\"},{\"name\":\"build + test\",\"bucket\":\"pass\",\"link\":\"https://github.com/o/r/actions/runs/501/job/2\"},{\"name\":\"path-guard\",\"bucket\":\"pass\",\"link\":\"https://github.com/o/r/actions/runs/777/job/3\"}]"
+  gh() {
+    case "$1 $2" in
+      "pr checks") printf "%s\n" "$R_CHECKS" ;;
+      *) echo "unexpected gh call: $*" >&2; return 9 ;;
+    esac
+  }
+'
+names_case() {
+  run_gate "$SUPER_STUB"'
+  echo "NAMES=$(drop_superseded_run_checks "$R_CHECKS" | jq -r "[.[].name] | join(\",\")")"'
+}
+out="$(names_case)"
+if grep -q 'NAMES=build + test,path-guard$' <<<"$out"; then ok "the older run's cancelled check is dropped; the latest run's and another workflow's are kept"; else bad "superseded-run filter wrong: $out"; fi
+out="$(R_LISTFAIL=1 names_case)"
+if grep -q 'NAMES=test shard .*,build + test,path-guard$' <<<"$out"; then ok "unlistable runs drop nothing (fails closed)"; else bad "unlistable runs changed the checks: $out"; fi
+out="$(R_RUNS='[{"id":500}]' names_case)"
+if grep -q 'NAMES=test shard .*,build + test,path-guard$' <<<"$out"; then ok "with a single run nothing is superseded"; else bad "single run dropped checks: $out"; fi
+
+poll_case() {
+  run_gate "$SUPER_STUB"'
+  wait_for_green_checks && echo RETURNED'
+}
+out="$(poll_case 2>&1)"
+if grep -q RETURNED <<<"$out" && ! grep -q 'failing checks' <<<"$out"; then
+  ok "a superseded run's cancelled check does not fail the poll"
+else
+  bad "a superseded run's cancelled check failed the poll: $out"
+fi
+out="$(R_CHECKS='[{"name":"build + test","bucket":"cancel","link":"https://github.com/o/r/actions/runs/501/job/2"}]' poll_case 2>&1)"
+if grep -q 'failing checks' <<<"$out" && ! grep -q RETURNED <<<"$out"; then
+  ok "control: a cancelled check of the latest run still stops the publish"
+else
+  bad "a cancelled check of the latest run did not stop: $out"
 fi
 
 printf '\n=== %s passed, %s failed\n' "$pass" "$fail"
