@@ -319,8 +319,7 @@ impl HostOpV1 {
             | Self::NetSend
             | Self::NetShutdown
             | Self::NetLocalAddress => HostOpAvailabilityV1::NativeTested,
-            // PX11-DATAGRAM-SOCKETS: host and interpreter lanes only. Native
-            // lowering refuses them at build time until a parity node lands.
+            // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc B: native with parity rows.
             Self::NetDatagramBind
             | Self::NetDatagramSendTo
             | Self::NetDatagramReceiveFrom
