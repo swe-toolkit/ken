@@ -2136,3 +2136,68 @@ compute those different Booleans without the new law.
 The roster through §25 is twenty public functions, forty-one public
 theorems and one public constant. No §§1–24 operation or law type
 changes.
+
+## 26. Reachability distributes over target disjunction
+
+> **Section 26 status: DRAFT v0 (SPEC-GRAPHS-REACHABLE-TARGET-OR).**
+> Architect AC-0 (`evt_32rn8c5bctcy6`) checked both declarations in
+> detached D0 on `b582fc222` plus the catalog change. The named scratch
+> test `arch_d0_graphs_or` passed (1/1, rc 0). After loading eleven
+> providers, the exact trusted `GlobalId` sets were equal (114 → 114),
+> with no added `Axiom`. This is not assembled AC-T, official seed
+> execution, CI, publication or landing evidence.
+
+`Algorithm.Graphs.Dependency` must export the Transparent function and
+flat Transparent theorem below in its §2 fence. Place `target_or` and
+then `graph_reachable_target_or` directly after
+`graph_reachable_target_monotone` (§6) and before
+`graph_reachable_graph_monotone` (§7). The pair now separates those laws;
+§7's earlier adjacency statement records their historical placement.
+
+```ken
+pub fn target_or (q : Type) (p : q → Bool) (r : q → Bool) (v : q) : Bool = bool_or (p v) (r v)
+
+pub theorem graph_reachable_target_or
+      (q : Type) (fq : Finite q) (g : Graph q) (s : q) (p : q → Bool) (r : q → Bool)
+    : Equal Bool
+        (graph_reachable q fq g s (target_or q p r))
+        (bool_or (graph_reachable q fq g s p) (graph_reachable q fq g s r))
+```
+
+For arbitrary targets `p` and `r`, reaching a vertex that satisfies their
+pointwise disjunction is equivalent to reaching either target. The law
+has no premise beyond the supplied inputs and finite-carrier evidence.
+
+The theorem names `target_or` because an inline lambda in this position
+in the type refuses with `ParseError` (`expected a type, found Lambda`)
+in D0, as in §§20 and 23. The function stays in Dependency, rather than
+importing Statistics or widening LawfulClasses. A client can still use
+the law by conversion with the equivalent lambda written as a term or
+with a definition of its own naming the same predicate. D0 checked both
+a client function and a client constant with the lambda as its body.
+
+For the forward implication, `graph_find_walk_some` and the existing
+private `require_some` extract a witness with a walk to `t` and a proof
+that `bool_or (p t) (r t)` is true. The public `or_cases` splits that
+proof. In each branch, `graph_reachable_complete` uses the same walk to
+prove reachability of that target, and `or_left` or `or_right` introduces
+the corresponding disjunct. For the reverse implication, `or_cases`
+splits the disjunction of reachability results. In either branch,
+`graph_reachable_target_monotone` widens that target to `target_or q p r`
+using pointwise disjunction introduction. The existing `bool_eq_from_iff`
+combines the two truth implications into `Equal Bool`. No private helper,
+import or export outside Dependency is added.
+
+The [seed](../../conformance/stdlib/graphs/seed-reachability-target-or.md)
+uses a client open in the graph and both targets. In D0 the client cites
+the law; replacing its body by either `Proved` or `Refl` alone refuses.
+The fresh-prefix conjunction twin also refuses. The closed controls
+separate the claims: on the single edge `False → True`, starting from
+`False`, the targets `is_true` and `is_false` are each reachable but no
+vertex satisfies both. The conjunction of the two reachability results
+is `True`, while reachability of the pointwise conjunction is `False`.
+The checked `and_split_refuted` control turns equality of those results
+into `Equal Bool False True`, independently of the twin's refusal.
+
+The roster through §26 is twenty-one public functions, forty-two public
+theorems and one public constant. No §§1–25 operation or law type changes.
