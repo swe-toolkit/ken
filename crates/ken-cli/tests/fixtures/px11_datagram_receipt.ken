@@ -6,7 +6,8 @@ import Capability.Net.Datagram
     DatagramFit,
     DatagramReceipt,
     with_datagram_socket,
-    receive_datagram)
+    receive_datagram,
+    send_datagram)
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -20,25 +21,41 @@ import Capability.System.Resource
     ResourceBracketOk,
     withBuffer)
 
--- Report both receipt decisions separately, without choosing an expected
--- constructor from argv. The test harness supplies the datagram and sender.
-fn receipt_code (receipt : DatagramReceipt) : UInt8 =
-  match receipt {
-    DatagramReceipt.EmptyDatagram sender ↦
-      match sender {
-        Some _ ↦ 11 : UInt8;
-        None ↦ 12 : UInt8
-      };
-    DatagramReceipt.ReceivedDatagram _ _ fit sender ↦
-      match fit {
-        DatagramFit.WholeDatagram ↦
-          match sender {
-            Some _ ↦ 13 : UInt8;
-            None ↦ 14 : UInt8
-          };
-        DatagramFit.TruncatedDatagram ↦ 80 : UInt8
-      }
-  }
+const reported : UInt8 → HostIO AFull (ResourceBodyResult UInt8 UInt8) =
+  λcode. host_pure AFull (ResourceBodyResult UInt8 UInt8) (ResourceBodyOk UInt8 UInt8 code)
+
+-- The empty receipt contains no span. Take reply bytes from a second packet,
+-- ignoring its sender, and send them to the address from the empty receipt.
+proc reply_to_empty_sender
+      (socket : Resource ResourceKind.SocketDatagram)
+      (buffer : BufferHandle)
+      (empty_sender : SocketAddress)
+    : HostIO AFull (ResourceBodyResult UInt8 UInt8)
+    visits [Net] =
+  host_bind
+    AFull
+    (Result ResourceError DatagramReceipt)
+    (ResourceBodyResult UInt8 UInt8)
+    (receive_datagram AFull socket buffer (MkBufferWindow (0 : Int) (16 : Int)))
+    (λpayload.
+      match payload {
+        Err _ ↦ reported (88 : UInt8);
+        Ok receipt ↦
+          match receipt {
+            DatagramReceipt.EmptyDatagram _ ↦ reported (89 : UInt8);
+            DatagramReceipt.ReceivedDatagram span _ _ _ ↦
+              host_bind
+                AFull
+                (Result ResourceError Unit)
+                (ResourceBodyResult UInt8 UInt8)
+                (send_datagram AFull socket empty_sender buffer span)
+                (λreply.
+                  match reply {
+                    Ok _ ↦ reported (11 : UInt8);
+                    Err _ ↦ reported (90 : UInt8)
+                  })
+          }
+      })
 
 proc buffer_body
       (socket : Resource ResourceKind.SocketDatagram) (buffer : BufferHandle)
@@ -50,13 +67,26 @@ proc buffer_body
     (ResourceBodyResult UInt8 UInt8)
     (receive_datagram AFull socket buffer (MkBufferWindow (0 : Int) (16 : Int)))
     (λoutcome.
-      host_pure
-        AFull
-        (ResourceBodyResult UInt8 UInt8)
-        (match outcome {
-          Ok receipt ↦ ResourceBodyOk UInt8 UInt8 (receipt_code receipt);
-          Err _ ↦ ResourceBodyErr UInt8 UInt8 (81 : UInt8)
-        }))
+      match outcome {
+        Err _ ↦ reported (81 : UInt8);
+        Ok receipt ↦
+          match receipt {
+            DatagramReceipt.EmptyDatagram sender ↦
+              match sender {
+                Some address ↦ reply_to_empty_sender socket buffer address;
+                None ↦ reported (12 : UInt8)
+              };
+            DatagramReceipt.ReceivedDatagram _ _ fit sender ↦
+              match fit {
+                DatagramFit.WholeDatagram ↦
+                  match sender {
+                    Some _ ↦ reported (13 : UInt8);
+                    None ↦ reported (14 : UInt8)
+                  };
+                DatagramFit.TruncatedDatagram ↦ reported (80 : UInt8)
+              }
+          }
+      })
 
 proc socket_body
       (socket : Resource ResourceKind.SocketDatagram)

@@ -171,8 +171,13 @@ fn px11_datagram_truncation_reports_truncated_fit_and_prefix() {
     assert_exchange("t");
 }
 
-/// Run the rooted bind fixture: FS AFull "./jail", Net Unix.
-fn receive_external_datagram(native: Option<&Path>, payload: &[u8], named: bool) -> Output {
+const RECEIPT_REPLY: &[u8] = b"ack";
+
+fn receive_external_datagram(
+    native: Option<&Path>,
+    payload: &[u8],
+    named: bool,
+) -> (Output, Option<Vec<u8>>) {
     const FIXTURE: &str = "px11_datagram_receipt.ken";
     let root = temp_root();
     let receiver = root.path().join("receiver.sock");
@@ -183,6 +188,11 @@ fn receive_external_datagram(native: Option<&Path>, payload: &[u8], named: bool)
     }
     .expect("create independent Unix datagram sender");
     sender.set_nonblocking(true).unwrap();
+    // A separate unnamed socket supplies reply bytes, so the checked program
+    // cannot use the second receipt's sender in place of the first one.
+    let reply_source = UnixDatagram::unbound().unwrap();
+    reply_source.set_nonblocking(true).unwrap();
+    let expect_reply = payload.is_empty() && named;
 
     let mut command = if let Some(artifact) = native {
         let mut command = Command::new(artifact);
@@ -209,6 +219,7 @@ fn receive_external_datagram(native: Option<&Path>, payload: &[u8], named: bool)
     // the deadline also lets a broken receive path fail without hanging CI.
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut sent = None;
+    let mut reply_source_sent = None;
     let result = loop {
         match child.try_wait() {
             Ok(Some(_)) => break Ok(()),
@@ -229,6 +240,13 @@ fn receive_external_datagram(native: Option<&Path>, payload: &[u8], named: bool)
                 Err(error) => break Err(error.to_string()),
             }
         }
+        if expect_reply && sent.is_some() && reply_source_sent.is_none() {
+            match reply_source.send_to(RECEIPT_REPLY, &receiver) {
+                Ok(bytes) => reply_source_sent = Some(bytes),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                Err(error) => break Err(error.to_string()),
+            }
+        }
         std::thread::sleep(Duration::from_millis(10));
     };
     if result.is_err() {
@@ -237,13 +255,23 @@ fn receive_external_datagram(native: Option<&Path>, payload: &[u8], named: bool)
     let output = child.wait_with_output().expect("collect datagram receiver");
     assert!(result.is_ok(), "{result:?}; {}", describe(&output));
     assert_eq!(sent, Some(payload.len()), "{}", describe(&output));
-    output
+    assert_eq!(
+        reply_source_sent,
+        expect_reply.then_some(RECEIPT_REPLY.len())
+    );
+    let mut reply = [0; 16];
+    let received = match sender.recv(&mut reply) {
+        Ok(bytes) => Some(reply[..bytes].to_vec()),
+        Err(error) if error.kind() == ErrorKind::WouldBlock => None,
+        Err(error) => panic!("read receipt reply: {error}"),
+    };
+    (output, received)
 }
 
 fn assert_receipt_class(payload: &[u8], named: bool, expected: i32) {
     let artifact = native_artifact("px11_datagram_receipt.ken", &RECEIPT);
-    let interpreter = receive_external_datagram(None, payload, named);
-    let native = receive_external_datagram(Some(artifact), payload, named);
+    let (interpreter, interpreted_reply) = receive_external_datagram(None, payload, named);
+    let (native, native_reply) = receive_external_datagram(Some(artifact), payload, named);
     assert_eq!(
         interpreter.status.code(),
         Some(expected),
@@ -252,16 +280,19 @@ fn assert_receipt_class(payload: &[u8], named: bool, expected: i32) {
     );
     assert!(interpreter.stdout.is_empty() && interpreter.stderr.is_empty());
     parity(&interpreter, &native);
+    let expected_reply = (payload.is_empty() && named).then_some(RECEIPT_REPLY);
+    assert_eq!(interpreted_reply.as_deref(), expected_reply);
+    assert_eq!(native_reply.as_deref(), expected_reply);
 }
 
-/// Spec 38 §1.13.1; promise class: durable invariant. MEASURED: sending an
-/// empty packet through a real named or unnamed Unix socket selects
-/// EmptyDatagram with Some or None, respectively, in both execution lanes.
-/// CLAIMED: a zero-length datagram is a receipt, and preserves sender presence.
-/// THE GAP: the Some payload's exact address is covered by the exchange rows,
-/// not by this constructor-presence probe.
+/// Spec 38 §1.13.1; promise class: durable invariant. MEASURED: a named
+/// Unix sender of an empty packet receives the exact reply sent to the address
+/// in EmptyDatagram(Some); an unnamed sender yields EmptyDatagram(None).
+/// CLAIMED: zero-length datagrams preserve the usable sender identity.
+/// THE GAP: routing tests the address by delivery, not its raw spelling, and
+/// does not probe other address families.
 #[test]
-fn px11_datagram_empty_receipt_preserves_sender_presence() {
+fn px11_datagram_empty_receipt_preserves_sender_identity() {
     assert_receipt_class(b"", true, 11);
     assert_receipt_class(b"", false, 12);
 }
@@ -278,6 +309,7 @@ fn px11_datagram_nonempty_receipt_distinguishes_unnamed_sender() {
     assert_receipt_class(b"x", false, 14);
 }
 
+/// Run the rooted bind fixture: FS AFull "./jail", Net Unix.
 fn unix_root_bind(leaf_from_root: &str, native: Option<&Path>) -> (Output, PathBuf, tempfile::TempDir) {
     let root = temp_root();
     let canonical = std::fs::canonicalize(root.path()).unwrap();
