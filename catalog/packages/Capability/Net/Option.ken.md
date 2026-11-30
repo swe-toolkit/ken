@@ -72,5 +72,5 @@ This package adds no trusted primitive, raw descriptor or option escape. Its
 operations reuse checked prelude identities carried on the existing FSOp
 under the Net row label. The host maps each option to one fixed kernel option,
 refuses an option code above 1 before any syscall, and reads a stream's
-family from the record made when it was acquired. The native lane refuses
-these operations at build time until a parity node lands.
+family from the record made when it was acquired. Reusable listeners and
+stream-option set and get are `NativeTested`, with interpreter parity.
