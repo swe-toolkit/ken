@@ -4310,6 +4310,12 @@ fn assert_execute_then_resume_rekey_child() {
         // relationships, segment multisets and the ordinary remainder.
         // THE GAP: a consistent source-origin substitution preserving all
         // aliases is not discriminated; runtime behavior is tested separately.
+        // LIFECYCLE: the exact segment map guards event placement during the
+        // join-once rollout in this outer-carried child only. When an intended
+        // lowering change moves events between segments, remeasure against the
+        // ordinary control. If only placement changed, retire the exact map in
+        // that change; keep the Tail authentication, source alias, footprint,
+        // ordinary remainder, and separate runtime assertions.
         assert_eq!(segments.len(), 9, "eight authenticated capsule Tail consumptions");
         assert_eq!(segments[0], BTreeMap::from([(Role::Route(0), 1)]),
             "capsule segment zero must equal its ordinary prefix");
