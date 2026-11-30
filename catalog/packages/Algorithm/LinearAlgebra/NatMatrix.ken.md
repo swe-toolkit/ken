@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and sixty-nine algebraic laws have checked proofs.
+all arithmetic is exact, and seventy algebraic laws have checked proofs.
 
 ## Contents
 
@@ -2334,6 +2334,26 @@ pub theorem matrix_zero_of_trace_gram_zero
               (row_dot_sum m n a)
               (transpose_invol m n a))))
         trace_zero)
+
+pub theorem matrix_zero_of_gram_zero
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m)
+    : Equal (Vec (Vec Nat m) m) (matrix_product m n m a (transpose m n a)) (matrix_zero m m)
+      → Equal (Vec (Vec Nat n) m) a (matrix_zero m n) =
+  λgram_zero.
+    let gram =
+      matrix_product m n m a (transpose m n a)
+    in
+      matrix_zero_of_trace_gram_zero
+        m
+        n
+        a
+        (trans
+          Nat
+          (trace m gram)
+          (trace m (matrix_zero m m))
+          Zero
+          (cong (Vec (Vec Nat m) m) Nat gram (matrix_zero m m) (trace m) gram_zero)
+          (trace_zero m))
 
 pub theorem transpose_gram
       (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m)
@@ -5294,8 +5314,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–26 owns
-eighty-one public names across twelve operations and sixty-nine laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–27 owns
+eighty-two public names across twelve operations and seventy laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -5333,19 +5353,21 @@ uses `dot_scale` for its row step and adds no private helper. `trace` follows
 `matrix_scale`, and its public law family follows `matrix_vector_scale`.
 `trace_zero` follows `trace_identity` and adds no helper;
 `trace_product_comm` follows `trace_zero`, and its nine row-pairing helpers
-stay private. The final three public laws are
-`matrix_zero_of_trace_gram_zero`, `transpose_gram` and
-`matrix_vector_zero_of_gram_vector_zero`. The first uses
-`trace_row_dot_sum` and `transpose_invol` to rewrite the Gram trace as a
-sum of row self-dots. The private `row_dot_sum_self_zero` splits the zero
+stay private. The final four public laws are
+`matrix_zero_of_trace_gram_zero`, `matrix_zero_of_gram_zero`,
+`transpose_gram` and `matrix_vector_zero_of_gram_vector_zero`. The first
+uses `trace_row_dot_sum` and `transpose_invol` to rewrite the Gram trace as
+a sum of row self-dots. The private `row_dot_sum_self_zero` splits the zero
 sum using the two Nat Arithmetic laws and applies
-`vector_zero_of_dot_self_zero` to each row. The second uses
-`transpose_product` and `transpose_invol` to prove symmetry of the product.
-The third rewrites its premise with `matrix_vector_product`, uses
-`transpose_adjoint` and `dot_zero_right` to make the self-dot of `a v` zero,
-and concludes `a v = 0` with `vector_zero_of_dot_self_zero`. It uses
-`transpose a × a`, not `a × transpose a`, and adds no helper. None of the
-three laws requires a square input or introduces a Gram operation. The
+`vector_zero_of_dot_self_zero` to each row. The second lifts the zero-product
+premise through `trace` by congruence and uses `trace_zero` to obtain the
+premise of the first law. The third uses `transpose_product` and
+`transpose_invol` to prove symmetry of the product. The fourth rewrites its
+premise with `matrix_vector_product`, uses `transpose_adjoint` and
+`dot_zero_right` to make the self-dot of `a v` zero, and concludes
+`a v = 0` with `vector_zero_of_dot_self_zero`. It uses `transpose a × a`,
+not `a × transpose a`, and adds no helper. None of the four laws requires a
+square input or introduces a Gram operation. The
 trace helpers for the corner entry, the minor and their transport steps
 also stay private.
 `vector_add_cancel_right` follows `vector_add_zero_right`, and
@@ -5357,7 +5379,7 @@ private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All sixty-nine laws have
+and `mul_cancel_left` helpers remain private. All seventy laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
@@ -5418,7 +5440,10 @@ isolated refusals. The [Gram kernel seed][gram-kernel-seed] is authored,
 not officially conformance-run. Its package test checks an open client and
 closed counterexample controls, then isolates the compute-only refusals
 and the false claim that the input vector is zero. The
-[zero-matrix scaling seed][scale-zero-matrix-seed] checks the law with
+[Gram zero seed][gram-zero-seed] is authored, not officially conformance-run.
+Its package test checks the open zero-product implication, both compute-only
+refusals, and the arbitrary-product twin with checked counterexample controls.
+The [zero-matrix scaling seed][scale-zero-matrix-seed] checks the law with
 an open row count and contrasts the scaled identity with the zero matrix.
 The matrix package test checks these clients and their isolated refusals.
 These tests use root-loaded exports and are not official conformance-runner
@@ -5426,5 +5451,6 @@ runs or claims of CI, publication or landing.
 
 [gram-seed]: ../../../../conformance/stdlib/linear-algebra/seed-gram-trace-zero.md
 [gram-kernel-seed]: ../../../../conformance/stdlib/linear-algebra/seed-gram-kernel.md
+[gram-zero-seed]: ../../../../conformance/stdlib/linear-algebra/seed-gram-zero.md
 [trace-zero-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-zero.md
 [scale-zero-matrix-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md
