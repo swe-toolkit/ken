@@ -1144,16 +1144,19 @@ mod tests {
         panic!("bounded fill never observed WouldBlock");
     }
 
-    /// Durable invariant (A3/A5). MEASURED: the empty Unix receive yields
+    /// Durable invariant (A3/A5). MEASURED: an empty Unix receive yields
     /// WouldBlock, a sent datagram yields its exact bytes and sender, and
-    /// bounded sends fill the receiver. GAP: not a fixed Linux queue length.
+    /// the send yields WouldBlock at kernel-confirmed saturation but succeeds
+    /// after draining. GAP: no particular Linux queue length is assumed.
     #[test]
     fn nonblocking_datagram_distinguishes_empty_queue_receipt_and_full_queue() {
         let dir = std::env::temp_dir().join(format!("px12-dgram-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         struct Cleanup(std::path::PathBuf);
         impl Drop for Cleanup {
-            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
         }
         let _cleanup = Cleanup(dir.clone());
         let root = FsHandle::Posix(crate::open_root(&crate::RootPath::new(&dir).unwrap()).unwrap());
@@ -1165,18 +1168,115 @@ mod tests {
         let tx = datagram_bind(&root, &source).unwrap();
         let rx = datagram_bind(&root, &dest).unwrap();
         let mut bytes = [0; 3];
-        assert_eq!(datagram_receive_from_nonblocking(&rx, &mut bytes).unwrap(), None);
-        assert_eq!(datagram_send_to_nonblocking(&tx, &root, &dest, b"abc").unwrap(), Some(()));
-        assert_eq!(datagram_receive_from_nonblocking(&rx, &mut bytes).unwrap(), Some(DatagramReceivedV1 {
-            delivered: 3, datagram_length: 3, sender: Some(source),
-        }));
+        assert_eq!(
+            datagram_receive_from_nonblocking(&rx, &mut bytes).unwrap(),
+            None
+        );
+        assert_eq!(
+            datagram_send_to_nonblocking(&tx, &root, &dest, b"abc").unwrap(),
+            Some(())
+        );
+        assert_eq!(
+            datagram_receive_from_nonblocking(&rx, &mut bytes).unwrap(),
+            Some(DatagramReceivedV1 {
+                delivered: 3,
+                datagram_length: 3,
+                sender: Some(source.clone()),
+            })
+        );
         assert_eq!(&bytes, b"abc");
-        for _ in 0..128 {
-            if datagram_send_to_nonblocking(&tx, &root, &dest, b"fill").unwrap().is_none() {
-                return;
-            }
+
+        // Bound this socket's own send memory, independently of the runner's
+        // net.unix.max_dgram_qlen. Linux may round/double SO_SNDBUF, so use
+        // the effective value, not the request, to bound the fill.
+        let fd = tx.fd.as_raw_fd();
+        let requested: libc::c_int = 4096;
+        let mut budget: libc::c_int = 0;
+        let mut optlen = std::mem::size_of_val(&budget) as libc::socklen_t;
+        // SAFETY: fd is live; both option pointers address a c_int and
+        // optlen describes its size.
+        unsafe {
+            assert_eq!(
+                libc::setsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    (&requested as *const libc::c_int).cast(),
+                    optlen
+                ),
+                0
+            );
+            assert_eq!(
+                libc::getsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_SNDBUF,
+                    (&mut budget as *mut libc::c_int).cast(),
+                    &mut optlen
+                ),
+                0
+            );
         }
-        panic!("bounded datagram fill never observed WouldBlock");
+        let budget = usize::try_from(budget).unwrap();
+        let payload = [b'f'; 1024];
+        assert!(budget >= payload.len() + 32, "payload fits Unix send limit");
+        let (raw, length) = dest.as_sockaddr().unwrap();
+        // Each queued skb charges at least its payload against the sender;
+        // one send can cross the budget. Only raw EAGAIN proves saturation.
+        let saturated_at = (0..=budget / payload.len() + 1)
+            .find(
+                |_| match send_to_raw(&tx, &raw, length, &payload, libc::MSG_DONTWAIT) {
+                    Ok(()) => false,
+                    Err(error) if error.raw_os_error() == Some(libc::EAGAIN) => true,
+                    Err(error) => panic!("unexpected error filling Unix datagram queue: {error}"),
+                },
+            )
+            .expect("sender budget exhausted without EAGAIN");
+        assert!(saturated_at > 0, "fill must make progress");
+
+        // A bounded rescue makes removal of MSG_DONTWAIT fail rather than
+        // hang the suite. The peer never drains during a correct send.
+        std::thread::scope(|threads| {
+            let (finished, wait) = std::sync::mpsc::channel();
+            let rx = &rx;
+            let rescue = threads.spawn(move || {
+                if wait.recv_timeout(std::time::Duration::from_secs(5)).is_ok() {
+                    return false;
+                }
+                for _ in 0..saturated_at {
+                    let mut scratch = [0; 1024];
+                    let _ = datagram_receive_from_nonblocking(rx, &mut scratch).unwrap();
+                }
+                true
+            });
+            let blocked = datagram_send_to_nonblocking(&tx, &root, &dest, &payload);
+            let _ = finished.send(());
+            assert!(!rescue.join().unwrap(), "send blocked until rescue drain");
+            assert_eq!(blocked, Ok(None), "saturated send must classify EAGAIN");
+        });
+
+        let mut received = [0; 1024];
+        for _ in 0..saturated_at {
+            assert_eq!(
+                datagram_receive_from_nonblocking(&rx, &mut received).unwrap(),
+                Some(DatagramReceivedV1 {
+                    delivered: payload.len(),
+                    datagram_length: payload.len(),
+                    sender: Some(source.clone()),
+                })
+            );
+            assert_eq!(received, payload);
+        }
+        assert_eq!(
+            datagram_receive_from_nonblocking(&rx, &mut received).unwrap(),
+            None,
+            "WouldBlock enqueued no datagram"
+        );
+        assert_eq!(
+            datagram_send_to_nonblocking(&tx, &root, &dest, &payload),
+            Ok(Some(())),
+            "send resumes after draining"
+        );
     }
 
     #[test]
