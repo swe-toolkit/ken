@@ -9,7 +9,9 @@ import Capability.Net.Stream
     with_socket_connection,
     with_socket_accept_nonblocking,
     receive_socket_nonblocking,
-    send_socket_nonblocking)
+    send_socket_nonblocking,
+    shutdown_socket,
+    ShutdownWrite)
 
 import Capability.Process.Exit (host_bind, host_pure)
 
@@ -63,8 +65,38 @@ proc bracket_body
         Err _ ↦ failed
       })
 
+proc expect_peer_eof
+      (tx : Resource ResourceKind.SocketStream)
+      (rx : Resource ResourceKind.SocketStream)
+      (buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult Unit Unit)
+    visits [Net] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    (ResourceBodyResult Unit Unit)
+    (shutdown_socket AFull tx ShutdownWrite)
+    (λshutdown.
+      match shutdown {
+        Ok _ ↦
+          host_bind
+            AFull
+            (Result ResourceError (Nonblocking ReadProgress))
+            (ResourceBodyResult Unit Unit)
+            (receive_socket_nonblocking AFull rx buffer (MkBufferWindow (0 : Int) (1 : Int)))
+            (λeof.
+              match eof {
+                Ok (Nonblocking.Completed ReadProgress.ReadEof) ↦ passed;
+                Ok _ ↦ failed;
+                Err _ ↦ failed
+              });
+        Err _ ↦ failed
+      })
+
 proc read_byte
-      (stream : Resource ResourceKind.SocketStream) (buffer : BufferHandle)
+      (tx : Resource ResourceKind.SocketStream)
+      (stream : Resource ResourceKind.SocketStream)
+      (buffer : BufferHandle)
     : HostIO AFull (ResourceBodyResult Unit Unit)
     visits [FS, Net] =
   host_bind
@@ -86,7 +118,7 @@ proc read_byte
                   match bytes_at bytes (0 : Int) {
                     Some byte ↦
                       match eq_int (uint8_to_int byte) (120 : Int) {
-                        True ↦ passed;
+                        True ↦ expect_peer_eof tx stream buffer;
                         False ↦ failed
                       };
                     None ↦ failed
@@ -119,7 +151,7 @@ proc send_byte
             (send_socket_nonblocking AFull tx buffer span)
             (λsent.
               match sent {
-                Ok (Nonblocking.Completed (WriteProgress.Wrote _)) ↦ read_byte rx buffer;
+                Ok (Nonblocking.Completed (WriteProgress.Wrote _)) ↦ read_byte tx rx buffer;
                 Ok _ ↦ failed;
                 Err _ ↦ failed
               });
