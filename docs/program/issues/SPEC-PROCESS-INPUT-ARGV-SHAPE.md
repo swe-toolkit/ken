@@ -1,7 +1,7 @@
 ---
 id: SPEC-PROCESS-INPUT-ARGV-SHAPE
 title: "The spec gives main a ProcessInput but never says how the launch arguments map into its argument list, and the two lanes disagree: a native artifact receives raw argv including argv[0], while ken run f.ken -- a supplies only the post-separator list [a]. The same program reads different arguments by lane. Rule one convention, state it in the spec with a conformance row, and bring the divergent lane to it"
-status: ready
+status: active
 owner: spec
 size: M
 tier: T1

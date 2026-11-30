@@ -1,7 +1,7 @@
 ---
 id: PX12-READINESS-WAIT
 title: "PX12 is the Linux ABI program's last committed slice, and nothing of it exists: spec 38 leaves nonblocking and readiness as subsequent work (§1.13, §1.13.1), so a Ken program serving several sockets or a child must block on one of them and cannot wait for whichever is ready first or give up at a deadline. Admit a readiness set on the host and interpreter lanes: register held stream, listener, datagram and child resources with a typed interest, and wait for the next ready resource with the deadline and its expiry carried in the operation type, the native lane refusing the new operations by typed cause"
-status: active
+status: merged
 owner: language
 size: L
 tier: T1
