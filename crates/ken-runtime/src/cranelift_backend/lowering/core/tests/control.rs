@@ -27,10 +27,10 @@ use crate::cranelift_backend::lowering::units::{
 /// Promise class: durable invariant. The real producer-Match consumer is
 /// called on a planned Match whose scrutinee is bound to a carried word, with
 /// one pending invocation-return frame. MEASURED: empty preloaded depth and
-/// observed depths 7/8 enter the declared trap; observed depths 9/10 refuse.
+/// observed depths 15/16 enter the declared trap; observed depths 17/18 refuse.
 /// CLAIMED: the producer route admits the limit and fails closed on the first
 /// excess. THE GAP: depth is preloaded in a test Lowering, not constructed
-/// from eight nested source Matches. The empty-case default shows guard
+/// from sixteen nested source Matches. The empty-case default shows guard
 /// admission, not actual suffix continuation; the Option parity row exercises
 /// a nonempty producer suffix at its naturally reached depth of one.
 #[test]
@@ -96,9 +96,9 @@ fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
 
 /// Promise class: durable invariant. The same planned carried Match is
 /// consumed through the *ordinary* producer-stack arm, with one nonempty
-/// composed suffix. An empty preload and observed depths 7/8 enter its
-/// default; observed depths 9/10 return only that arm's refusal. The test
-/// preloads nesting depth rather than constructing eight source frames.
+/// composed suffix. An empty preload and observed depths 15/16 enter its
+/// default; observed depths 17/18 return only that arm's refusal. The test
+/// preloads nesting depth rather than constructing sixteen source frames.
 #[test]
 fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
     let source = RuntimeExpr::Match {

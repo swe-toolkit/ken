@@ -23,6 +23,7 @@ pub(in crate::cranelift_backend) use super::*;
 // `compile_expr_into_module` still touches the static directly to reset it,
 // and the `core/tests` glob chain still reaches the accessor by bare name,
 // matching the `boundary`/`source` imports' own re-export shape).
+use super::joins::joined_value_continues;
 use crate::cranelift_backend::surface::LoweringCause;
 #[cfg(test)]
 use super::calls::{recursive_position_unit_calls, RECURSIVE_POSITION_UNIT_CALLS};
@@ -1702,13 +1703,14 @@ impl ChildCensusSession {
 /// The bounded re-entry depth for continuing a composed suffix behind a carried
 /// ordinary elimination.
 ///
-/// Deliberately small. Every measured member of the population has a suffix of
-/// length one, so a depth of two is already beyond anything this node observed;
-/// the bound exists to make termination a property of the code rather than of an
-/// unexercised argument, not to accommodate a shape nobody has seen. If a real
-/// program ever reaches it, the refusal is the signal to measure that shape and
-/// raise the bound deliberately.
-const CARRIED_SUFFIX_REENTRY_LIMIT: usize = 8;
+/// A measured bound, not a termination argument: the remaining suffix does not
+/// shrink at every re-entry, so its length is not the measure. The deepest
+/// measured member is the two-deep carried Nat predecessor row, which reaches
+/// depth 7 with per-arm suffixes and 9 once ordinary-headed suffixes join once.
+/// The bound exists to make termination a property of the code rather than of
+/// an unexercised argument. If a real program reaches it, the refusal is the
+/// signal to measure that shape and raise the bound deliberately.
+const CARRIED_SUFFIX_REENTRY_LIMIT: usize = 16;
 
 /// `RT-CARRIED-ORDINARY-COMPOSITION` `D2` counters, on the chain's standing
 /// discipline: the denominator is taken BEFORE the guard so a mutation cannot
@@ -3824,6 +3826,65 @@ impl<'a> Lowering<'a> {
         }))
     }
 
+    /// The one route for a branch arm under an eliminator suffix. An empty
+    /// suffix (the arm lowers to the branch's own join) takes the ordinary
+    /// expression entry; the producer entry requires a non-empty suffix. Out
+    /// of line, so each recursive branch frame holds one call.
+    #[inline(never)]
+    pub(super) fn lower_join_arm<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        body: SourceOccurrence<'b>,
+        env: &'b [LoweringEnvironmentBinding],
+        suffix: &[EliminatorFrame<'b>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        if suffix.is_empty() {
+            self.lower_expr(builder, body, env)
+        } else {
+            self.lower_computational_producer_expr(builder, body, env, suffix)
+        }
+    }
+
+    #[inline(never)]
+    fn branch_join_plan_token(
+        &self,
+        origin: StaticOriginId,
+        joins_once: bool,
+    ) -> Result<JoinPlanToken, CraneliftBackendError> {
+        if joins_once {
+            self.consumed_composed_join_plan_token(origin, &[])
+        } else {
+            self.consumed_join_plan_token(origin)
+        }
+    }
+
+    #[inline(never)]
+    fn finish_planned_join_step<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        merge: cranelift_codegen::ir::Block,
+        join_plan: &JoinPlanToken,
+        merge_kind: Option<ScalarMergeKind>,
+        join: &'static str,
+        after_join: Option<&[EliminatorFrame<'b>]>,
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let joined = self.finish_planned_join(builder, merge, join_plan, merge_kind, join)?;
+        Ok(self.continue_joined_step(joined, after_join))
+    }
+
+    fn continue_joined_step<'b>(
+        &mut self,
+        joined: LoweringOperand,
+        after_join: Option<&[EliminatorFrame<'b>]>,
+    ) -> ProducerTrampolineStep<'b> {
+        match after_join {
+            Some(suffix) if joined_value_continues(&joined) => {
+                self.continue_composed_value(RoutedAnswer::direct(joined), suffix)
+            }
+            _ => ProducerTrampolineStep::ordinary(joined),
+        }
+    }
+
     #[deny(unreachable_patterns)]
     fn lower_computational_producer_expr_once<'b>(
         &mut self,
@@ -4344,7 +4405,8 @@ impl<'a> Lowering<'a> {
                         )
                         .map(ProducerTrampolineStep::ordinary);
                 }
-                let join_plan = self.consumed_join_plan_token(static_origin)?;
+                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
+                let join_plan = self.branch_join_plan_token(static_origin, after_join.is_some())?;
                 let then_block = builder.create_block();
                 let else_block = builder.create_block();
                 let merge = join_plan
@@ -4358,12 +4420,7 @@ impl<'a> Lowering<'a> {
                 let mut terminal_trap = None;
                 for (block, branch) in [(then_block, then_expr), (else_block, else_expr)] {
                     builder.switch_to_block(block);
-                    let lowered = self.lower_computational_producer_expr(
-                        builder,
-                        branch,
-                        producer_env,
-                        eliminators,
-                    )?;
+                    let lowered = self.lower_join_arm(builder, branch, producer_env, arm_suffix)?;
                     match &lowered {
                         LoweringOperand::Specialized(Lowered::Trap(trap)) => {
                             terminal_trap.get_or_insert_with(|| trap.clone());
@@ -4405,14 +4462,14 @@ impl<'a> Lowering<'a> {
                         LoweringOperand::Specialized(Lowered::Trap(trap)),
                     ));
                 };
-                self.finish_planned_join(
+                self.finish_planned_join_step(
                     builder,
                     merge,
                     &join_plan,
                     merge_kind,
                     "ComputationalMatch",
+                    after_join,
                 )
-                .map(ProducerTrampolineStep::ordinary)
             }
             _ => {
                 // Everything this producer dispatcher does not special-case is
@@ -5017,8 +5074,10 @@ impl<'a> Lowering<'a> {
                     ));
                 };
                 let remaining = &eliminators[1..];
+                let (arm_suffix, after_join) =
+                    self.join_once_suffix(frame.static_origin, remaining);
                 let join_plan =
-                    self.consumed_composed_join_plan_token(frame.static_origin, remaining)?;
+                    self.consumed_composed_join_plan_token(frame.static_origin, arm_suffix)?;
                 let ok_block = builder.create_block();
                 let err_block = builder.create_block();
                 let merge = join_plan
@@ -5039,11 +5098,7 @@ impl<'a> Lowering<'a> {
                     {
                         let case_env = env_with([payload], frame.env);
                         let body = self.case_body_occurrence(frame.static_origin, index, &case.body)?;
-                        if remaining.is_empty() {
-                            self.lower_expr(builder, body, &case_env)?
-                        } else {
-                            self.lower_computational_producer_expr(builder, body, &case_env, remaining)?
-                        }
+                        self.lower_join_arm(builder, body, &case_env, arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone()))
                     };
@@ -5073,9 +5128,14 @@ impl<'a> Lowering<'a> {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone())),
                     ));
                 };
-                return self
-                    .finish_planned_join(builder, merge, &join_plan, merge_kind, "ComputationalMatch")
-                    .map(ProducerTrampolineStep::ordinary);
+                return self.finish_planned_join_step(
+                    builder,
+                    merge,
+                    &join_plan,
+                    merge_kind,
+                    "ComputationalMatch",
+                    after_join,
+                );
             }
             MatchScrutinee::Bool { value, known } => {
                 let EliminatorFrame::Ordinary(frame) = eliminator else {
@@ -5113,8 +5173,10 @@ impl<'a> Lowering<'a> {
                     }
                     .map(ProducerTrampolineStep::ordinary);
                 }
+                let (arm_suffix, after_join) =
+                    self.join_once_suffix(frame.static_origin, remaining);
                 let join_plan =
-                    self.consumed_composed_join_plan_token(frame.static_origin, remaining)?;
+                    self.consumed_composed_join_plan_token(frame.static_origin, arm_suffix)?;
                 let true_block = builder.create_block();
                 let false_block = builder.create_block();
                 let merge = join_plan
@@ -5128,11 +5190,7 @@ impl<'a> Lowering<'a> {
                 for (block, (index, case)) in [(true_block, true_case), (false_block, false_case)] {
                     builder.switch_to_block(block);
                     let body = self.case_body_occurrence(frame.static_origin, index, &case.body)?;
-                    let lowered = if remaining.is_empty() {
-                        self.lower_expr(builder, body, frame.env)?
-                    } else {
-                        self.lower_computational_producer_expr(builder, body, frame.env, remaining)?
-                    };
+                    let lowered = self.lower_join_arm(builder, body, frame.env, arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
                     }
@@ -5159,9 +5217,14 @@ impl<'a> Lowering<'a> {
                         LoweringOperand::Specialized(Lowered::Trap(frame.default.clone())),
                     ));
                 };
-                return self
-                    .finish_planned_join(builder, merge, &join_plan, merge_kind, "ComputationalMatch")
-                    .map(ProducerTrampolineStep::ordinary);
+                return self.finish_planned_join_step(
+                    builder,
+                    merge,
+                    &join_plan,
+                    merge_kind,
+                    "ComputationalMatch",
+                    after_join,
+                );
             }
             MatchScrutinee::DynamicConstructor(dynamic) => {
                 let EliminatorFrame::Ordinary(frame) = eliminator else {
@@ -7230,10 +7293,10 @@ impl<'a> Lowering<'a> {
                         eliminators,
                     );
                 }
-                // The arms below apply the suffix: use the outer value lanes
-                // with this Match's predecessor topology.
+                // Use local value lanes when the suffix follows the join.
+                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
                 let join_plan =
-                    self.consumed_composed_join_plan_token(static_origin, eliminators)?;
+                    self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
                 let true_block = builder.create_block();
                 let false_block = builder.create_block();
                 let merge = join_plan
@@ -7249,12 +7312,7 @@ impl<'a> Lowering<'a> {
                 {
                     builder.switch_to_block(block);
                     let body = self.case_body_occurrence(static_origin, index, &producer_case.body)?;
-                    let lowered = self.lower_computational_producer_expr(
-                        builder,
-                        body,
-                        producer_env,
-                        eliminators,
-                    )?;
+                    let lowered = self.lower_join_arm(builder, body, producer_env, arm_suffix)?;
                     if self.seal_source_trap_branch(builder, &lowered)? {
                         continue;
                     }
@@ -7282,12 +7340,13 @@ impl<'a> Lowering<'a> {
                         producer_default.clone(),
                     )));
                 };
-                return self.finish_planned_join(
+                return self.finish_planned_join_then(
                     builder,
                     merge,
                     &join_plan,
                     merge_kind,
                     "ComputationalMatch",
+                    after_join,
                 );
             }
             MatchScrutinee::HostResult {
@@ -7297,8 +7356,9 @@ impl<'a> Lowering<'a> {
                 err_constructor,
                 ok_constructor,
             } => {
+                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
                 let join_plan =
-                    self.consumed_composed_join_plan_token(static_origin, eliminators)?;
+                    self.consumed_composed_join_plan_token(static_origin, arm_suffix)?;
                 let ok_block = builder.create_block();
                 let err_block = builder.create_block();
                 let merge = join_plan
@@ -7320,7 +7380,7 @@ impl<'a> Lowering<'a> {
                         let case_env = env_with([payload], producer_env);
                         let body =
                             self.case_body_occurrence(static_origin, index, &producer_case.body)?;
-                        self.lower_computational_producer_expr(builder, body, &case_env, eliminators)?
+                        self.lower_join_arm(builder, body, &case_env, arm_suffix)?
                     } else {
                         LoweringOperand::Specialized(Lowered::Trap(producer_default.clone()))
                     };
@@ -7351,12 +7411,13 @@ impl<'a> Lowering<'a> {
                         producer_default.clone(),
                     )));
                 };
-                return self.finish_planned_join(
+                return self.finish_planned_join_then(
                     builder,
                     merge,
                     &join_plan,
                     merge_kind,
                     "ComputationalMatch",
+                    after_join,
                 );
             }
             MatchScrutinee::BorrowedOption {
@@ -8659,6 +8720,18 @@ impl<'a> Lowering<'a> {
         remaining: &[EliminatorFrame<'_>],
         join_plan: &JoinPlanToken,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        if let (_, Some(after_join)) = self.join_once_suffix(join_plan.origin, remaining) {
+            return self.lower_bounded_nat_selection_then_continue(
+                builder,
+                nat,
+                structural,
+                eliminator,
+                [zero_body, suc_body],
+                join_plan.origin,
+                after_join,
+            );
+        }
+        let arm_suffix = remaining;
         let as_nat = |value| {
             if structural {
                 Lowered::StructuralNat(StructuralNatV1 { value })
@@ -8697,13 +8770,7 @@ impl<'a> Lowering<'a> {
                 match self.materialize_eliminator_frame_env(builder, eliminator, &as_nat(nat.value))? {
                     Ok(frame_env) => {
                         arm_env.extend(frame_env);
-                        if remaining.is_empty() {
-                            self.lower_expr(builder, body, &arm_env)?
-                        } else {
-                            self.lower_computational_producer_expr(
-                                builder, body, &arm_env, remaining,
-                            )?
-                        }
+                        self.lower_join_arm(builder, body, &arm_env, arm_suffix)?
                     }
                     Err(trap) => LoweringOperand::Specialized(Lowered::Trap(trap)),
                 };
@@ -8743,6 +8810,31 @@ impl<'a> Lowering<'a> {
             return Ok(LoweringOperand::Specialized(Lowered::Trap(trap)));
         };
         self.finish_planned_join(builder, merge, join_plan, merge_kind, "BoundedNat")
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn lower_bounded_nat_selection_then_continue(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        nat: BoundedNatV1,
+        structural: bool,
+        eliminator: EliminatorFrame<'_>,
+        bodies: [SourceOccurrence<'_>; 2],
+        join_origin: StaticOriginId,
+        after_join: &[EliminatorFrame<'_>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let local_join = self.consumed_composed_join_plan_token(join_origin, &[])?;
+        let joined = self.lower_bounded_nat_selection(
+            builder,
+            nat,
+            structural,
+            eliminator,
+            bodies,
+            &[],
+            &local_join,
+        )?;
+        self.continue_joined_operand(builder, joined, Some(after_join))
     }
 
     pub(super) fn materialize_eliminator_frame_env(

@@ -4303,7 +4303,9 @@ fn assert_execute_then_resume_rekey_child() {
         assert!(!route_sources.contains_key(&consumed_origin));
         // Promise class: transition sentinel. MEASURED: the complete source-
         // lowering sequence canonicalized by first appearance only for residual
-        // and route node ordinals. CLAIMED: the consumed Tail matches an
+        // and route node ordinals. Join-once moves one Route/Consumed/Arrival/Route
+        // block earlier; the 39-event multiset is identical to the per-arm route.
+        // CLAIMED: the consumed Tail matches an
         // independently checked release; the other sources preserve alias
         // relationships, segment multisets and the ordinary remainder.
         // THE GAP: a consistent source-origin substitution preserving all
@@ -4316,12 +4318,14 @@ fn assert_execute_then_resume_rekey_child() {
                 (Role::Consumed, 1), (Role::Arrival(0), 1), (Role::Route(1), 1),
             ]);
             match index {
-                1 | 5 => {
+                2 | 6 => {
                     expected.insert(Role::Route(2), 1);
                     expected.insert(Role::Route(0), 1);
                 }
-                2 | 3 | 6 | 7 => { expected.insert(Role::Route(0), 1); }
-                4 => {
+                1 | 3 | 4 | 7 => {
+                    expected.insert(Role::Route(0), 1);
+                }
+                5 => {
                     expected.insert(Role::Arrival(1), 1);
                     expected.insert(Role::Route(0), 1);
                 }
