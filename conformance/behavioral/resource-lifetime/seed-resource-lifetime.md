@@ -2,7 +2,9 @@
 
 Format: `../../README.md`. RL-A–RL-G pin the direct file-only
 `ResourceLifetimeObligation` body in the behavioral export's `T` channel.
-RL-H and RL-I add PX12's readiness-member plans and ordered event bindings.
+RL-H and RL-I add PX12 readiness-member plans and ordered event bindings,
+including the `PipeRead` and `PipeWrite` extension for
+`PX12-PIPE-READINESS`.
 These contracts correlate resource lifetimes for external Ward to monitor.
 They do not make resources affine in Ken, discharge the obligation, or
 promote a Ward result to `proved`.
@@ -243,9 +245,11 @@ event(ResourceRelease)
   readiness-set acquisition, registration, deregistration, wait, and
   release, plus the acquisition, `ReadinessRegister`, and
   `ResourceRelease` for one member of each registrable kind:
-  `SocketListener`, `SocketStream`, `SocketDatagram`, and `ChildProcess`.
+  `SocketListener`, `SocketStream`, `SocketDatagram`, `ChildProcess`,
+  `PipeRead`, and `PipeWrite`. The pipe members also have their
+  `ResourceStreamRead` or `ResourceStreamWrite` use in `Σ`.
 - expect: the real checked-target export's `T` body contains these
-  adjacent `require_same_at` pairs, one in each named member-kind plan:
+  `require_same_at` sequences, one in each named member-kind plan:
   - `SocketListener`:
     `[(ReadinessRegister, Member), (ResourceRelease, Target)]`
   - `SocketStream`:
@@ -254,11 +258,17 @@ event(ResourceRelease)
     `[(ReadinessRegister, Member), (ResourceRelease, Target)]`
   - `ChildProcess`:
     `[(ReadinessRegister, Member), (ResourceRelease, Target)]`
+  - `PipeRead`:
+    `[(ResourceStreamRead, File), (ReadinessRegister, Member),
+      (ResourceRelease, Target)]`
+  - `PipeWrite`:
+    `[(ResourceStreamWrite, File), (ReadinessRegister, Member),
+      (ResourceRelease, Target)]`
 - expect: the `ReadinessSet` plan lists `(ReadinessRegister, Target)`
   and no Member role. Its `require_same_at` entries are Target-only,
   matching the `READINESS_REQUIRE_SAME_AT` contract; the set identity
   remains bound at Target.
-- control: with all four kinds in `Σ`, omitting any one plan, moving its
+- control: with all six kinds in `Σ`, omitting any one plan, moving its
   Member point past release, or adding Member to the set plan fails the
   expected output.
 - why: each kind is asserted independently; no one plan's presence can
@@ -271,16 +281,19 @@ event(ResourceRelease)
 - promise class: durable invariant.
 - spec: `38 §1.16.2` and `71 §2.3`.
 - given: one live, admitted set with trace identity `s`; live, admitted
-  listener, stream, datagram, and Inc B child members, each with a valid
-  originating grant. Register them with distinct valid tags, using
+  listener, stream, datagram and Inc B child members, each with a valid
+  originating grant; and a child bracket with distinct taken stdout and
+  stderr `PipeRead` ends and stdin `PipeWrite`, each with valid child
+  provenance. Register the seven members with distinct valid tags, using
   `LevelTriggered` and respectively `ReadableInterest`, `ReadableInterest`,
-  `ReadableInterest`, and `ChildExitedInterest`. Their distinct
+  `ReadableInterest`, `ChildExitedInterest`, `ReadableInterest`,
+  `PeerClosedInterest` and `WritableInterest`. Their distinct
   `ResourceTraceIdentityV1` identities are named `listener`, `stream`,
-  `datagram`, and `child`. Also hold a live, admitted `FsHandle` under a
-  valid originating grant; attempt its step-2 registration with a fresh
-  tag in the same set. Then deregister each of the four successful tags.
-  Finally call `ReadinessWait` on the still-live empty set with deadline
-  zero.
+  `datagram`, `child`, `stdout`, `stderr` and `stdin`. Also hold a live,
+  admitted `FsHandle` under a valid originating grant; attempt its step-2
+  registration with a fresh tag in the same set. Then deregister each of
+  the seven successful tags. Finally call `ReadinessWait` on the still-live
+  empty set with deadline zero.
 - expect: each successful `ReadinessRegister`'s
   `EffectEvent.resource_bindings` is exactly:
 
@@ -289,6 +302,9 @@ SocketListener -> [(Target, s), (Member, listener)]
 SocketStream -> [(Target, s), (Member, stream)]
 SocketDatagram -> [(Target, s), (Member, datagram)]
 ChildProcess -> [(Target, s), (Member, child)]
+PipeRead stdout -> [(Target, s), (Member, stdout)]
+PipeRead stderr -> [(Target, s), (Member, stderr)]
+PipeWrite stdin -> [(Target, s), (Member, stdin)]
 ```
 
 - expect: the live/admitted step-2 `FsHandle` registration refuses with
@@ -298,7 +314,7 @@ ChildProcess -> [(Target, s), (Member, child)]
 - expect: each `ReadinessDeregister` of a known successful tag returns
   `Ok Unit`; each event's own `EffectEvent.resource_bindings` is exactly
   `[(Target, s)]`.
-- expect: after all four tags are deregistered, the empty-set wait with
+- expect: after all seven tags are deregistered, the empty-set wait with
   deadline zero returns `ReadinessExpired`; its own
   `EffectEvent.resource_bindings` is exactly `[(Target, s)]`.
 - distinction: `MemberReady` is a readiness-result constructor, not a
@@ -311,11 +327,13 @@ ChildProcess -> [(Target, s), (Member, child)]
 ## PX12 provenance and evidence boundary
 
 The RL-H and RL-I expectations are grounded in `/spec/70-behavioral/71`
-§2.3, `/spec/30-surface/38` §1.16.2, and Architect AC-0
-`evt_2t5ccdbkh6h09`. No reference implementations were consulted; there
-was no copyleft contact. These are authored expectations, not official
-runner results. No tests or builds were run for this child, and external
-Ward monitor execution remains delegated.
+§2.3, `/spec/30-surface/38` §1.16.2, Architect AC-0
+`evt_2t5ccdbkh6h09`, and the pipe-readiness AC-0 `evt_19ctvagpefsh7`.
+The pipe plan points align with Spec child
+`938b77b5a332c6907835e927a0d895156c635edb`. No reference implementations
+were consulted; there was no copyleft contact. These are authored
+expectations, not official runner results. No tests or builds were run for
+this child, and external Ward monitor execution remains delegated.
 
 ## Coverage map
 
@@ -326,8 +344,8 @@ Ward monitor execution remains delegated.
 | PX7-T AC3: positive validates; malformed body rejects | RL-A, RL-B, RL-G |
 | PX7-T AC4: correlation-only; Temporal route unchanged | RL-F |
 | PX7-T AC5: file-only operation set and I3 closure | RL-D, RL-G |
-| PX12: four member-kind plans and Target-only set plan | RL-H |
-| PX12: registration, refusal, deregister and wait bindings | RL-I |
+| PX12: six member-kind plans and Target-only set plan | RL-H |
+| PX12: seven registration, refusal, deregister and wait bindings | RL-I |
 
 ## Cross-case and reachability sweep
 
@@ -336,13 +354,15 @@ Ward monitor execution remains delegated.
   monitor-template value fixed. Only the structural correlation descriptor
   changes. Correct route: accept/reject. Operation-name-only route:
   accept/accept.
-- **PX12 plan coverage is non-vacuous.** RL-H places all four member kinds
+- **PX12 plan coverage is non-vacuous.** RL-H places all six member kinds
   in the fixture's `Σ` and checks each plan independently. A missing plan
   cannot be hidden by another kind's registration.
-- **PX12 bindings are directly reached.** RL-I checks four successful
-  registrations, the live/admitted step-2 refusal, deregistration of each
-  known tag, and a wait on the empty set. The refusal, each deregistration,
-  and the wait have separate Target-only binding expectations. The refusal
+- **PX12 bindings are directly reached.** RL-I checks seven successful
+  registrations, including separate PipeRead readable and peer-closed ends
+  and a PipeWrite writable end, the live/admitted step-2 refusal,
+  deregistration of each known tag, and a wait on the empty set. The
+  refusal, each deregistration and the wait have separate Target-only
+  binding expectations. The refusal
   only pins the pre-fit boundary; it is not evidence for successful Member
   binding.
 - **The runtime identity flip is isolated.** RL-C holds operations, order, and
