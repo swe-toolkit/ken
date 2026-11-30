@@ -1067,12 +1067,14 @@ const PROCESS_CHILD_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 5] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Member },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
-const PIPE_READ_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 2] = [
+const PIPE_READ_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 3] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceStreamRead, role: ken_host::ResourceBindingRole::File },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Member },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
-const PIPE_WRITE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 2] = [
+const PIPE_WRITE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 3] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceStreamWrite, role: ken_host::ResourceBindingRole::File },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Member },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
 

@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::RevocationDomain;
-use std::io::Write;
-use std::os::fd::BorrowedFd;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 
 #[derive(Default)]
@@ -188,6 +189,248 @@ fn ready(head: ReadinessEventV1, tail: Vec<ReadinessEventV1>) -> CanonicalOutcom
 }
 fn expired() -> CanonicalOutcomeV1 {
     ok(CanonicalReplyV1::Readiness(ReadinessOutcomeV1::Expired))
+}
+
+#[allow(unsafe_code)]
+fn blocking_pipe() -> (OwnedFd, OwnedFd) {
+    let mut fds = [-1; 2];
+    // SAFETY: pipe2 writes two slots; success transfers ownership of both fds.
+    assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+    unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+}
+
+fn pipe_close_deadline() -> Option<u64> {
+    // Concurrent spawn tests can temporarily inherit CLOEXEC descriptors
+    // between fork and exec. Allow the last kernel reference to close.
+    Some(u64::try_from(monotonic_nanoseconds_v1() + 5_000_000_000).unwrap())
+}
+
+fn pipe_owner(h: &mut Harness, owner: ResourceOwnerV1, kind: ResourceKindV1) -> ResourceTokenV1 {
+    let grant = h.grant();
+    h.resources
+        .insert_owner(
+            owner,
+            kind,
+            crate::RightSet::NONE,
+            Some(grant.revocation_node),
+        )
+        .0
+}
+
+/// Durable invariant. MEASURED: a real pipe goes from idle to readable to
+/// released exactly once. CLAIMED: live readiness and release are distinct.
+/// GAP: the CLI row takes the pipe from a child instead of injecting an fd.
+#[test]
+fn pipe_readable_reports_data_and_retires_after_release() {
+    use ReadinessInterestV1::Readable;
+    let mut h = Harness::default();
+    let set = h.open();
+    let (r, w) = blocking_pipe();
+    let pipe = pipe_owner(
+        &mut h,
+        ResourceOwnerV1::PipeRead(r),
+        ResourceKindV1::PipeRead,
+    );
+    assert_eq!(
+        h.register(set, pipe, ResourceKindV1::PipeRead, Readable, 1),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(h.wait(set, Some(0)), expired());
+    let mut writer = File::from(w);
+    writer.write_all(b"x").unwrap();
+    assert_eq!(
+        h.wait(set, Some(0)),
+        ready(ReadinessEventV1::MemberReady(1, Readable), vec![])
+    );
+    h.release(pipe);
+    assert_eq!(
+        h.wait(set, Some(0)),
+        ready(ReadinessEventV1::MemberReleased(1), vec![])
+    );
+    assert_eq!(h.wait(set, Some(0)), expired());
+    assert_eq!(h.deregister(set, 1), io(IoErrorIdentityV1::NotFound));
+    drop(writer);
+}
+
+/// Durable invariant. MEASURED: the same queued byte is not a peer-closed
+/// event with a live writer, but closing the writer makes the tag ready.
+/// CLAIMED: data alone does not report pipe writer closure. GAP: one writer.
+#[test]
+fn pipe_peer_closed_reports_writer_hangup_not_data() {
+    use ReadinessInterestV1::PeerClosed;
+    let mut h = Harness::default();
+    let set = h.open();
+    let (r, w) = blocking_pipe();
+    let pipe = pipe_owner(
+        &mut h,
+        ResourceOwnerV1::PipeRead(r),
+        ResourceKindV1::PipeRead,
+    );
+    assert_eq!(
+        h.register(set, pipe, ResourceKindV1::PipeRead, PeerClosed, 2),
+        ok(CanonicalReplyV1::Unit)
+    );
+    let mut writer = File::from(w);
+    writer.write_all(b"x").unwrap();
+    assert_eq!(h.wait(set, Some(0)), expired(), "data alone");
+    drop(writer);
+    assert_eq!(
+        h.wait(set, pipe_close_deadline()),
+        ready(ReadinessEventV1::MemberReady(2, PeerClosed), vec![])
+    );
+}
+
+/// Durable invariant. MEASURED: each writable wait at a free slot allows a
+/// blocking 4096-byte transfer; a full pipe expires even after a one-byte
+/// drain, then a full page of drain restores writable. CLAIMED: this span
+/// fits after writable. GAP: isolated writer, no concurrent capacity use.
+#[test]
+#[allow(unsafe_code)]
+fn pipe_writable_completes_bounded_writes_until_full_and_after_page_drain() {
+    const SPAN: usize = 4096;
+    use ReadinessInterestV1::Writable;
+    let mut h = Harness::default();
+    let set = h.open();
+    let (r, w) = blocking_pipe();
+    // SAFETY: w is a live pipe, and these queries have no pointer operands.
+    let capacity = unsafe { libc::fcntl(w.as_raw_fd(), libc::F_GETPIPE_SZ) };
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    let capacity = usize::try_from(capacity).unwrap();
+    let page = usize::try_from(page_size).unwrap();
+    assert!(page >= SPAN && page % SPAN == 0 && capacity >= page && capacity % page == 0);
+    let pipe = pipe_owner(
+        &mut h,
+        ResourceOwnerV1::PipeWrite(w),
+        ResourceKindV1::PipeWrite,
+    );
+    assert_eq!(
+        h.register(set, pipe, ResourceKindV1::PipeWrite, Writable, 3),
+        ok(CanonicalReplyV1::Unit)
+    );
+    let (buffer, _) = h.resources.insert_buffer(SPAN as u64).unwrap();
+    let (owner, _, _) = h
+        .resources
+        .typed_owner_mut(buffer, ResourceKindV1::Buffer)
+        .unwrap();
+    let ResourceOwnerV1::Buffer(region) = owner else {
+        unreachable!("fresh buffer")
+    };
+    region.bytes.fill(b'x');
+    region.install_window(0, SPAN);
+    let write = |h: &mut Harness| {
+        h.dispatch(
+            HostOpV1::ResourceStreamWrite,
+            ResourceInputsV1::FileBufferSpan {
+                file: pipe,
+                target_buffer: buffer,
+                span_origin: buffer,
+            },
+            CanonicalRequestV1::ResourceStreamWrite {
+                buffer_start: 0,
+                length: SPAN as u64,
+            },
+        )
+        .outcome
+    };
+    let wrote = ok(CanonicalReplyV1::WriteProgress(WriteProgressV1::Wrote(
+        TransferCountV1::new(SPAN as u64, SPAN as u64).unwrap(),
+    )));
+    let writable = ready(ReadinessEventV1::MemberReady(3, Writable), vec![]);
+    // Cap the fill independently of the oracle so a false Writable cannot
+    // cause a blocking write to a known-full pipe. On larger-page kernels,
+    // fill the remainder of each slot from its independently known capacity.
+    for _ in 0..capacity / page {
+        assert_eq!(h.wait(set, Some(0)), writable);
+        for _ in 0..page / SPAN {
+            assert_eq!(write(&mut h), wrote);
+        }
+    }
+    assert_eq!(h.wait(set, Some(0)), expired(), "full pipe");
+    let mut reader = File::from(r);
+    let mut drained = vec![0; page];
+    reader.read_exact(&mut drained[..1]).unwrap();
+    assert_eq!(
+        h.wait(set, Some(0)),
+        expired(),
+        "one byte is not a free page"
+    );
+    reader.read_exact(&mut drained[1..]).unwrap();
+    assert_eq!(drained, vec![b'x'; page]);
+    assert_eq!(h.wait(set, Some(0)), writable);
+    assert_eq!(write(&mut h), wrote);
+    drop(reader);
+    assert_eq!(
+        h.wait(set, pipe_close_deadline()),
+        writable,
+        "closed reader reports ERR"
+    );
+    assert_eq!(write(&mut h), io(IoErrorIdentityV1::BrokenPipe));
+}
+
+/// Durable invariant. MEASURED: admitted owners yield exact fit refusals
+/// without reaching ctl; a valid registration reaches the same counter.
+/// CLAIMED: fit is checked before epoll. GAP: public operands are checked
+/// separately in the CLI target.
+#[test]
+fn pipe_interest_and_unsupported_kind_refusals_precede_epoll_control() {
+    use ReadinessInterestV1::*;
+    use ResourceKindV1 as Kind;
+    let mut h = Harness::default();
+    let grant = h.grant();
+    let set = h.open();
+    let (r, w) = blocking_pipe();
+    let read = pipe_owner(&mut h, ResourceOwnerV1::PipeRead(r), Kind::PipeRead);
+    let write = pipe_owner(&mut h, ResourceOwnerV1::PipeWrite(w), Kind::PipeWrite);
+    for (token, kind, interest) in [
+        (read, Kind::PipeRead, Writable),
+        (read, Kind::PipeRead, ChildExited),
+        (write, Kind::PipeWrite, Readable),
+        (write, Kind::PipeWrite, PeerClosed),
+        (write, Kind::PipeWrite, ChildExited),
+    ] {
+        assert_eq!(
+            h.register(set, token, kind, interest, 1),
+            io(IoErrorIdentityV1::InvalidInput),
+            "{kind:?}/{interest:?}"
+        );
+    }
+    let root = crate::open_root(&crate::RootPath::new("/dev").unwrap()).unwrap();
+    let file = crate::open_resource_at_v1(
+        &root,
+        &crate::PathComponent::new(b"null").unwrap(),
+        crate::OpenRequest::Read,
+    )
+    .unwrap();
+    let (file, _) =
+        h.resources
+            .insert_fs_handle(file, crate::RightSet::NONE, grant.revocation_node);
+    let (buffer, _) = h.resources.insert_buffer(1).unwrap();
+    let region = MappingRegionV1::try_new_anonymous(4096, MappingProtectionV1::Writable).unwrap();
+    let (mapping, _) = h.resources.insert_mapping(region, None).unwrap();
+    let (plan, _) = h.resources.insert_plan(
+        crate::SpawnPlanV1::new(b"/bin/true".to_vec()).unwrap(),
+        grant.revocation_node,
+    );
+    let other_set = h.open();
+    for (token, kind) in [
+        (file, Kind::FsHandle),
+        (buffer, Kind::Buffer),
+        (mapping, Kind::Mapping),
+        (plan, Kind::SpawnPlan),
+        (other_set, Kind::ReadinessSet),
+    ] {
+        assert_eq!(
+            h.register(set, token, kind, Readable, 1),
+            io(IoErrorIdentityV1::Unsupported),
+            "{kind:?}"
+        );
+    }
+    assert_eq!(h.backend.controls, 0);
+    assert_eq!(
+        h.register(set, write, Kind::PipeWrite, Writable, 1),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(h.backend.controls, 1);
 }
 
 /// Durable invariant. MEASURED: zero-time polls distinguish no data, second
