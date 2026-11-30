@@ -3,10 +3,9 @@
 Points and axis-aligned boxes over `Nat` have total, exact membership and
 geometry operations. Six box-and-distance laws, ten structural
 commutativity, associativity, absorption, idempotence and distribution laws,
-three metric
-laws, two corner-membership laws, seven corner-wise containment laws, eight
-inclusion-order laws, three area laws, column-split and row-split area laws,
-and three point-box laws carry kernel-checked generic proofs.
+four metric laws, two corner-membership laws, seven corner-wise containment
+laws, eight inclusion-order laws, three area laws, column-split and row-split
+area laws, and three point-box laws carry kernel-checked generic proofs.
 
 ## Contents
 
@@ -32,8 +31,8 @@ The two constructors are exported separately from their carrier types so a
 client can build a point and a box. Five original operations and six
 box-and-distance laws lead the definition; ten structural commutativity,
 associativity, absorption, idempotence and distribution laws follow
-intersection and hull, ahead of the three metric laws. The two corner-membership laws
-follow the three metric laws, and `contains_point_box` and
+intersection and hull, ahead of the four metric laws. The two corner-membership
+laws follow the four metric laws, and `contains_point_box` and
 `contains_point_box_equal` follow them. The corner-wise `inside` operation
 and its seven laws come next, then the eight
 inclusion-order laws, followed by `area`, its three laws, `area_point_box`,
@@ -981,9 +980,10 @@ The triangle bound holds for every intermediate point, including a
 strictly longer detour. Zero distance gives equality of both coordinates.
 Two points contained in `MkBox lo hi` are at most `manhattan lo hi` apart;
 an inverted box contains no point, so that bound needs no validity
-premise. The three public theorems are supported by private per-axis
-proofs. No additional numerical carrier or trusted arithmetic operation is
-needed.
+premise. Moving both points by the same offsets leaves the distance unchanged
+because each axis's two saturated differences cancel the shared offset.
+The four public theorems are supported by private per-axis proofs. No
+additional numerical carrier or trusted arithmetic operation is needed.
 
 ```ken
 pub theorem manhattan_triangle
@@ -1098,6 +1098,31 @@ pub theorem manhattan_box_diameter
           }
       }
   }
+
+pub proof translate for manhattan
+      (px : Nat) (py : Nat) (qx : Nat) (qy : Nat) (dx : Nat) (dy : Nat)
+    : Equal Nat
+        (manhattan (MkPoint (add px dx) (add py dy)) (MkPoint (add qx dx) (add qy dy)))
+        (manhattan (MkPoint px py) (MkPoint qx qy)) =
+  trans
+    Nat
+    (add (axis_distance (add px dx) (add qx dx)) (axis_distance (add py dy) (add qy dy)))
+    (add (axis_distance px qx) (axis_distance (add py dy) (add qy dy)))
+    (add (axis_distance px qx) (axis_distance py qy))
+    (cong
+      Nat
+      Nat
+      (axis_distance (add px dx) (add qx dx))
+      (axis_distance px qx)
+      (add_right (axis_distance (add py dy) (add qy dy)))
+      (axis_distance_translate px qx dx))
+    (cong
+      Nat
+      Nat
+      (axis_distance (add py dy) (add qy dy))
+      (axis_distance py qy)
+      (add (axis_distance px qx))
+      (axis_distance_translate py qy dy))
 
 pub theorem contains_lo_corner
       (lo : Point) (hi : Point) (p : Point)
@@ -1371,6 +1396,14 @@ theorem axis_distance_zero
           Zero ↦ λh. absurd h;
           Suc b2 ↦ λh. cong Nat Nat a2 b2 Suc (axis_distance_zero a2 b2 h)
         }
+  }
+
+theorem axis_distance_translate
+      (a : Nat) (b : Nat) (d : Nat)
+    : Equal Nat (axis_distance (add a d) (add b d)) (axis_distance a b) =
+  match d {
+    Zero ↦ Refl;
+    Suc k ↦ axis_distance_translate a b k
   }
 
 fn point_with_x (x : Nat) (y : Nat) : Point = MkPoint x y
@@ -2738,8 +2771,16 @@ coordinates by induction, and lifts them into point equality with `cong`.
 `manhattan_box_diameter` projects the four coordinate comparisons from both
 memberships, bounds each saturated difference by the box's own span on that
 axis with subtraction monotonicity and antitonicity, and adds the two axis
-bounds monotonically. `contains_lo_corner` and `contains_hi_corner` project
-both axis memberships from the point witness, apply the corresponding private
+bounds monotonically. `manhattan::translate` lifts the cancellation of each
+shared offset through the sum of the two axis distances, then joins the two
+rewrites with `trans`. The private `axis_distance_translate` recurses on the
+offset: zero leaves the coordinates unchanged, and a successor adds one to
+both ends of each saturated subtraction, which cancels by reduction. No
+ordering premise is needed. Scaling is different: doubling every coordinate
+of `(0, 0)` and `(1, 0)` changes the distance from one to two.
+
+`contains_lo_corner` and `contains_hi_corner` project both axis memberships
+from the point witness, apply the corresponding private
 per-axis corner lemmas, then reassemble the corner memberships with `bool_and`.
 Together with `manhattan_box_diameter`, they show the distance bound is attained
 by the two stored corners whenever the box contains a point.
@@ -2873,10 +2914,10 @@ this interface.
 
 ## 7. Trust & derivation
 
-1. **Contract.** [Exact geometry, §§1–17, §20, §24 and §25](../../../../spec/50-stdlib/67-geometry.md)
-   specifies the seven operations and forty-five public checked law types,
+1. **Contract.** [Exact geometry, §§1–17, §20 and §§24–26](../../../../spec/50-stdlib/67-geometry.md)
+   specifies the seven operations and forty-six public checked law types,
    including the two structural distribution, two corner-membership,
-   inside-antisymmetry and three point-box laws.
+   inside-antisymmetry, three point-box and Manhattan translation laws.
 2. **Public API.** `Point`, `MkPoint`, `Box`, `MkBox`, `axis_contains`,
    `contains`, `intersect`, `hull`, `manhattan`, `intersect_sound`,
    `intersect_complete`, `hull_contains_left`, `hull_contains_right`,
@@ -2885,9 +2926,10 @@ this interface.
    `intersect_idempotent`, `hull_idempotent`, `intersect_hull_distrib`,
    `hull_intersect_distrib`, `manhattan_symm`,
    `manhattan_self`, `manhattan_triangle`, `manhattan_zero_equal`,
-   `manhattan_box_diameter`, `contains_lo_corner`, `contains_hi_corner`,
-   `contains_point_box`, `contains_point_box_equal`, `inside`, `inside_sound`,
-   `inside_refl`, `intersect_inside_left`, `intersect_inside_right`,
+   `manhattan_box_diameter`, `manhattan::translate`, `contains_lo_corner`,
+   `contains_hi_corner`, `contains_point_box`, `contains_point_box_equal`,
+   `inside`, `inside_sound`, `inside_refl`, `intersect_inside_left`,
+   `intersect_inside_right`,
    `inside_hull_left`, `inside_hull_right`, `inside_complete`, `inside_trans`,
    `inside_antisym`, `intersect_greatest`, `hull_least`,
    `intersect_eq_of_inside`, `hull_eq_of_inside`, `intersect_monotone`,
@@ -2958,6 +3000,11 @@ this interface.
    is authored but unexecuted. It specifies a tight contained distance-five
    pair, an outside distance-six pair, and a refused bound below five. Its
    package-owned test checks those cases locally against the checked theorem.
+   The [translation seed](../../../../conformance/stdlib/geometry/seed-manhattan-translate.md)
+   gives an open law application, closed distance controls, and refusals of
+   both a computation-only proof and a false scaling claim. Its package test
+   checks corresponding clients and compares trusted identities; it does
+   not run the official conformance runner.
    The [corner-membership seed](../../../../conformance/stdlib/geometry/seed-box-corner-membership.md)
    is authored in this candidate but has not been Ken-checked or officially
    conformance-run. The package-owned test checks both generic public laws and
@@ -2995,7 +3042,7 @@ this interface.
      ../../../../crates/ken-elaborator/tests/cat_geometry_box_area_split_y.rs)
    checks the law application, both computation-only refusals and the
    dropped-premise refusal without running the official conformance runner.
-   All nineteen authored seeds supplement rather than replace the checked
+   All twenty authored seeds supplement rather than replace the checked
    generic law bodies.
 
 [id]: ../../../../conformance/stdlib/geometry/seed-box-intersect-hull-idempotence.md
