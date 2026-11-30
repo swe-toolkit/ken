@@ -116,3 +116,24 @@ Checks: 4 fired. I read the three carried-match lowerings on main. 6
 fired. AC-0 measured 18 copies of one body in F, which is the population
 this node addresses. 8 fired. AC-3 restores per-arm duplication, so AC-1's
 count separates a shared continuation from the current lowering.
+
+## Symptom inventory
+
+1. The join-once continuation's call temporaries grew two recursive
+   lowering frames in the debug build, by about 2.2 KiB each and 22,368 B
+   on the px4b raw-argv path, overflowing the 2 MiB test stack (Architect
+   `evt_6wkpd3d7p29x8`). Keyed on: the frame size of functions on the
+   lowering recursion path.
+2. The join-once sites' second arm-lowering call and owned local join plan
+   grew four recursive lowering frames, by 336 to 2,768 B, in the debug
+   build (Architect `evt_mpxc7p59dksq`). Keyed on: the frame size of
+   functions on the lowering recursion path.
+3. Join-once arms routed into the continuation-carrying producer entry with
+   an empty stack refuse N0003 "nested computational producer has no
+   eliminator" at four sites (Architect `evt_2322etn1b6gj1`). Keyed on: the
+   arm route at a changed site.
+
+Entries 1 to 3 share a predicate: join-once is edited into each of ten
+recursive sites in place, so each site re-derives its frame size and arm
+route. The closure is one shared out-of-line arm-routing seam (Research
+`evt_16s6z7c9696jh`, Architect `evt_30bgpnvwss2tb`).
