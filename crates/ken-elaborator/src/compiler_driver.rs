@@ -853,6 +853,22 @@ pub fn compile_checked_target_denotation(
         .intersection(&source_symbols)
         .cloned()
         .collect::<BTreeSet<_>>();
+    // The conservative closure scan can see type formers in binder types
+    // that the traversal does not walk. Exclude these declarations from the
+    // comparison only; the traversal and the closure artifact are unchanged.
+    let type_formers = closure_source_declarations
+        .iter()
+        .filter(|id| declares_type_former(&env, **id))
+        .filter_map(|id| symbols.get(id).cloned())
+        .collect::<BTreeSet<_>>();
+    let visited_symbols = visited_symbols
+        .difference(&type_formers)
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let expected_source_closure = expected_source_closure
+        .difference(&type_formers)
+        .cloned()
+        .collect::<BTreeSet<_>>();
     if visited_symbols != expected_source_closure {
         return Err(CheckedTargetDenotationError::NonClosedPerformGraph {
             reason: format!(
@@ -872,6 +888,18 @@ pub fn compile_checked_target_denotation(
         package,
         perform_nodes,
     })
+}
+
+fn declares_type_former(env: &ElabEnv, id: GlobalId) -> bool {
+    let mut ty = match env.env.lookup(id) {
+        Some(Decl::Inductive(_)) => return true,
+        Some(Decl::Transparent { ty, .. }) => ty,
+        _ => return false,
+    };
+    while let Term::Pi(_, codomain) = ty {
+        ty = codomain;
+    }
+    matches!(ty, Term::Type(_) | Term::Omega(_))
 }
 
 fn collect_checked_perform_nodes(
