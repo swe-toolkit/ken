@@ -711,9 +711,11 @@ unsupported/nonblocking posture, and host I/O failure. `Revoked` means an
 otherwise well-formed, live, sufficiently-righted operation lost at `62 §4.2`'s
 admission boundary; it is not an alias for a neighbouring error. `Interrupted`
 is a named error unless a separately specified and tested backend retry policy
-consumes it internally. `WouldBlock` belongs to PX12 and is not a PX8 progress
-status. PX9 may refine error payloads but must not change this progress partition
-or collapse the `Revoked` identity.
+consumes it internally. `WouldBlock` is not a progress status or an error:
+it is the `Nonblocking.WouldBlock` outcome of §1.13.4's nonblocking
+operations, and the blocking operations never return it. PX9 may refine
+error payloads but must not change this progress partition or collapse the
+`Revoked` identity.
 
 The private positive-transfer contracts re-exposed by the checked wrappers
 include these propositions (`remaining` and `effective_request` denote the
@@ -1576,8 +1578,10 @@ signature is homed by analogy.
 > execute on the checked interpreter and on the native lane, and a
 > declared `Net` grant no longer refuses a native build. The four
 > datagram operations of §1.13.1, the three option-family operations of
-> §1.13.2 and §1.13.3's resolver operation are interpreter-only. No seed
-> execution, official conformance, CI, publication, landing or
+> §1.13.2 and §1.13.3's resolver operation are interpreter-only.
+> PX12-NONBLOCKING Inc A adds the interpreter-only operations of
+> §1.13.4 without changing the blocking operations' availability. No
+> seed execution, official conformance, CI, publication, landing or
 > trusted-base measurement is claimed by this Spec addition.
 
 `SocketAddress` is a closed, opaque three-arm type: IPv4 carries four
@@ -1777,15 +1781,17 @@ The seven stream host operations are `NetListen`, `NetAccept`,
 `NetLocalAddress`. Their host-family codes are `0x0701` through `0x0707`
 in that order; the four datagram operations of §1.13.1 follow at
 `0x0708` through `0x070B`, and the three option-family operations of
-§1.13.2 at `0x070C` through `0x070E`, for fourteen `Net` operations in
-all (`0x0701` through `0x070E`).
+§1.13.2 at `0x070C` through `0x070E`. The separate nonblocking stream
+and datagram operations of §1.13.4 continue the `Net` codes at `0x070F`
+through `0x0713`.
 `ResourceKind.SocketListener` and `ResourceKind.SocketStream` are new
 opaque resource kinds; resource release uses the existing operation.
 All seven stream operations are `NativeTested` and execute on both the
 interpreter and native lanes. A declared Net grant no longer triggers a
-native-build refusal. A system resolver source (§1.13.3),
-nonblocking mode and abstract Unix names remain subsequent work.
-Bracketed readiness sets are specified in §1.16.
+native-build refusal. Per-call nonblocking operations are specified in
+§1.13.4; they do not introduce a resource-level nonblocking mode.
+A system resolver source (§1.13.3) and abstract Unix names remain
+subsequent work. Bracketed readiness sets are specified in §1.16.
 No new kernel rule or trusted postulate is authorized. Any required trust
 growth is an operator stop.
 
@@ -1896,7 +1902,8 @@ not an error, because the datagram was consumed and its prefix delivered.
 A received zero-length datagram is `EmptyDatagram` with its sender. A zero
 effective window is `ResourceError.InvalidBounds` without a host call; it
 cannot be `ReadEof`, because a datagram socket has no end of stream.
-Readiness and nonblocking receive are PX12.
+See §1.13.4 for the separate nonblocking receive and §1.16 for
+readiness. This operation remains blocking.
 
 **Local address.** `datagram_local_address` returns the OS-assigned port
 for an IP bind to port zero, and for a Unix socket the validated address
@@ -2194,6 +2201,181 @@ A system source, a host resolver library or a live name server, is
 subsequent work, because its answers cannot be fixed at grant time or
 pinned without live DNS. No new kernel rule, trusted postulate or host
 facility is authorized.
+
+#### 1.13.4 Per-call nonblocking sockets (PX12-NONBLOCKING Inc A)
+
+> **Status: contract specified for host and interpreter lanes.**
+> Architect AC-0 `evt_2as5012690knp` reports scratch Linux socket probes
+> and a checked outcome/bracket composition on base `ca20ff477`. These
+> are not evidence of an assembled candidate, official seed execution,
+> CI, landing or a measured trusted-base delta. Readiness modes and
+> re-arm are not part of this increment.
+
+`Nonblocking` is a scoped, checked prelude family (§30 §4). Both
+`Capability.Net.Stream` and `Capability.Net.Datagram` re-export the same
+identity and its two constructors, `Nonblocking.Completed` and
+`Nonblocking.WouldBlock`. The new procedures require their respective
+package imports in Strict isolated source. The first three have the
+`Capability.Net.Stream` home and the last two the
+`Capability.Net.Datagram` home:
+
+```ken
+data Nonblocking a = Completed a | WouldBlock
+
+proc receive_socket_nonblocking (a : Auth) (stream : Resource ResourceKind.SocketStream)
+    (buffer : BufferHandle) (window : BufferWindow)
+  : HostIO a (Result ResourceError (Nonblocking ReadProgress)) visits [Net]
+proc send_socket_nonblocking (a : Auth) (stream : Resource ResourceKind.SocketStream)
+    (buffer : BufferHandle) (span : BufferSpan)
+  : HostIO a (Result ResourceError (Nonblocking WriteProgress)) visits [Net]
+proc with_socket_accept_nonblocking (a : Auth) (e : Type) (r : Type)
+    (listener : Resource ResourceKind.SocketListener)
+    (body : Resource ResourceKind.SocketStream -> HostIO a (ResourceBodyResult e r))
+  : HostIO a (Result ResourceError (Nonblocking (ResourceBracketResult e r))) visits [Net]
+proc send_datagram_nonblocking (a : Auth) (socket : Resource ResourceKind.SocketDatagram)
+    (peer : SocketAddress) (buffer : BufferHandle) (span : BufferSpan)
+  : HostIO a (Result ResourceError (Nonblocking Unit)) visits [Net]
+proc receive_datagram_nonblocking (a : Auth) (socket : Resource ResourceKind.SocketDatagram)
+    (buffer : BufferHandle) (window : BufferWindow)
+  : HostIO a (Result ResourceError (Nonblocking DatagramReceipt)) visits [Net]
+```
+
+Each procedure has the authority and operands of its blocking counterpart:
+`receive_socket`, `send_socket`, `with_socket_accept`, `send_datagram` or
+`receive_datagram`, respectively. Each uses the existing FSOp carrier
+under `Net`, with no new capability. Nonblocking applies only to the
+one transfer or accept, not to the resource or the bracket body. On the
+same resource the existing blocking operations still block as before.
+No existing operation, code or wire encoding changes. Connect remains
+blocking.
+
+**Admission and outcomes.** Apply the counterpart's resource admission,
+kind, retained-grant and revocation checks, Net-class and peer admission,
+buffer bounds and provenance checks, and, where applicable, the 65507-byte
+payload cap and family-match check before the transfer. The same refusal
+has the same error and cannot yield `WouldBlock`. For a host result the
+counterpart would return as `Ok v`, return `Ok (Nonblocking.Completed v)`
+(with the checked type argument). Return `Ok` of `Nonblocking.WouldBlock`
+when the one transfer or accept syscall fails with raw `EAGAIN` or
+`EWOULDBLOCK` and, for accept, restoration of the listener flags succeeds.
+Decide this in the leaf from the raw errno, before
+`io_error_identity_v1`; never infer it from `IOError.Other 11`. Map other
+errors as in the counterpart. `WouldBlock` transfers no bytes, sends no
+datagram and accepts no connection. Reissuing the same call is permitted,
+subject to ordinary admission again; for example, a client can reissue
+after a readiness report. `WouldBlock` is neither a §1.7.2 progress case
+nor an error identity, has no `error_transience` or retry classification,
+and never lifts into `SystemError`. Actual I/O errors reuse `AcceptSocket`,
+`ReceiveSocket` or `SendSocket` with their existing resource context and
+idempotence. No `IOError` or `SocketOperation` case is added.
+
+**Transfers and buffer windows.** Stream receive uses `recv` with
+`MSG_DONTWAIT`; stream send uses `send` with `MSG_NOSIGNAL | MSG_DONTWAIT`.
+Datagram send uses `sendto` with `MSG_NOSIGNAL | MSG_DONTWAIT`, including
+§1.13.1's pinned-peer path for Unix. Datagram receive uses `recvfrom` with
+`MSG_TRUNC | MSG_DONTWAIT`, preserving the counterpart's truncation and
+sender rules. For a dispatched receive, the host clears the buffer's live
+window before calling the syscall, as for the blocking counterpart.
+`WouldBlock` installs no new window. The stream wrapper's zero effective
+receive window still short-circuits: it returns `Completed ReadEof`
+without a host call or Net event. A host stream receive result of zero
+also gives `Completed ReadEof`; positive progress gives `Completed` of
+the counterpart's `ReadSome` span and count. A zero effective datagram
+window is still `InvalidBounds` without a call. A received empty datagram
+is `Completed` of `EmptyDatagram` with its sender, not `WouldBlock`.
+An empty effective send span stays subject to the counterpart's bounds
+check. A host stream send of zero is still `NoProgress`, not `Completed`
+or `WouldBlock`; a positive short send gives `Completed (Wrote n)` and
+leaves the remainder to the caller. An admitted datagram send transfers
+the whole datagram atomically and gives `Completed Unit`, or returns
+`WouldBlock` or an error, never short progress.
+
+**Accept and settlement.** Admit the listener and require `accept4` as
+in blocking accept. The host reads the listener's file status flags,
+sets `O_NONBLOCK` for one `accept4` with `SOCK_CLOEXEC`, then restores the
+saved flags before returning, regardless of the accept result. The
+listener descriptor is uniquely owned, close-on-exec and never duplicated;
+the executor is single-threaded, so no other observer sees the temporary
+flag. The accepted descriptor is itself blocking and close-on-exec.
+A failure to read or set flags is an I/O error, not `WouldBlock`. A
+failure to restore the flags takes precedence over the accept result:
+report the restore error and close any descriptor acquired by that call
+without minting a resource. This is a residual: if restoration failed on
+a live owned listener, it could remain nonblocking and a later blocking
+accept could report `IOError.Other 11`. There is no further recovery here.
+
+On `WouldBlock`, the host records only `[(Target, listener)]`, mints no
+stream, runs no body and emits no stream release. On completion, the
+acquisition binds the accepted `SocketStream` at role `File` and the
+existing `private_net_after_acquire` runs the body and settles the stream
+via `ResourceRelease`. Wrap a successful settlement's
+`ResourceBracketResult` in `Completed`, preserving its body and release
+cases; a settlement `Err` stays `Err`. The exported lifetime plan for
+that stream is bound at `NetAcceptNonblocking`, role `File`; the listener
+still requires its own acquisition. The new transfer operations are uses
+of the same acquired stream or datagram and buffer, not acquisitions or
+new resource-binding roles.
+
+**Host and checked replies.** Append the new `HostOpV1` operations after
+`ReadinessWait` in the following order. The request shapes reuse the
+corresponding blocking operands. `FileBufferSpan` carries the span origin
+alongside the socket and target buffer. The `NetSendNonblocking` row
+lists that origin explicitly as a request operand; it is not a second
+field in the wire encoding.
+
+| Host operation | Code (decimal) | Wire request tag | Resource inputs | Request operands | Completed reply |
+|---|---|---|---|---|---|
+| `NetAcceptNonblocking` | `0x070F` (1807) | 64 | `Target(listener)` | none | `ResourceAcquired` (`SocketStream`) |
+| `NetReceiveNonblocking` | `0x0710` (1808) | 65 | `FileBuffer` | `buffer_start`, `length` | `ReadProgress` |
+| `NetSendNonblocking` | `0x0711` (1809) | 66 | `FileBufferSpan` | `buffer_start`, `length`, span origin | `WriteProgress` |
+| `NetDatagramSendToNonblocking` | `0x0712` (1810) | 67 | `FileBufferSpan` | `buffer_start`, `length`, `peer` | `Unit` |
+| `NetDatagramReceiveFromNonblocking` | `0x0713` (1811) | 68 | `FileBuffer` | `buffer_start`, `length` | `DatagramReceipt` |
+
+The successful wire reply uses the counterpart's existing reply variant
+on completion, or the new nullary `CanonicalReplyV1::WouldBlock` at the
+next free reply tag, 21. The reply shape check admits that variant only
+for these five operations. Append the checked `FSOp` constructors after
+`PrivateReadinessWait`, in the same order, with the counterpart operands
+and corresponding `fs_resp` entries:
+
+| Private constructor | `fs_resp` |
+|---|---|
+| `PrivateNetAcceptNonblocking` | `Result ResourceError (Nonblocking (Resource ResourceKind.SocketStream))` |
+| `PrivateNetReceiveNonblocking` | `Result ResourceError (Nonblocking ReadProgress)` |
+| `PrivateNetSendNonblocking` | `Result ResourceError (Nonblocking WriteProgress)` |
+| `PrivateNetDatagramSendToNonblocking` | `Result ResourceError (Nonblocking Unit)` |
+| `PrivateNetDatagramReceiveFromNonblocking` | `Result ResourceError (Nonblocking DatagramReceipt)` |
+
+The interpreter reifies the nullary reply as `Ok` of
+`Nonblocking.WouldBlock X`, and a valid completed reply as `Ok` of
+`Nonblocking.Completed X v`, using the checked prelude constructor IDs in
+`[Completed, WouldBlock]` order, not lookup by name. `X` is the respective
+`fs_resp` payload inside `Nonblocking`. These constructors are registered
+beside `ReadProgress` before `FSOp` and `fs_resp`; the operation
+constructors remain private.
+
+**Native refusal and integration.** These host operations are nonambient
+and `RepresentedUnavailable`. The shared executor admits them through its
+explicit interpreter-only `executor_admits` roster. They are absent from
+`CRANELIFT_HOST_EFFECT_CONSUMERS_V1` and have no native emitters. The
+existing `represented_unavailable_lane` check in returned-`Vis` planning
+and effect lowering refuses a native build that uses them with `N0001`
+(`native.fragment`, `LoweringCause::Fragment`):
+`effect <owner>::FSOp.<code> is a represented unavailable lane`, where
+the operation's decimal code is in the table above. The C ABI's
+`require_native_operation_v1` returns `OperationUnavailable`, and the
+native request decoder returns `Err(-3)`. The native-tested and native
+consumer rosters gain no rows; only exhaustive unavailable arms are
+needed in native planning, lowering and roles. Existing stream-only
+native programs remain admitted.
+
+As in §1.16.4, deliver the host operations, checked surface and package
+homes together. Reconcile the op and lane inventories, shape and wire
+codecs, C ABI catalog and probe, lifetime plans, checked ID inventories,
+positionally zipped `FSOp` names and fields, `fs_resp`, the private hide
+list, and Strict homes. Derive the inventories rather than adding literal
+operation or resource-kind count pins. No new kernel rule, trusted
+postulate, resource kind or readiness mode is authorized.
 
 ### 1.14 Bracketed directory batches (ABI-S2)
 

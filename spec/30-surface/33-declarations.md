@@ -444,16 +444,16 @@ is a **surface error** (`24`) — it never reaches the kernel:
   CreatePolicy, Deadline, Decimal, DirEntry, DirectoryHandle,
   DirectoryProgress, Equal, ExitCode, FileError, FileKind, FileMetadata,
   FileOperation, HostIO, IOError, ITree, Instant, List, MappingProt,
-  MonotonicInstant, Nat, Option, Pair, ProcessInput, Prod, ProgramCaps,
-  Prop, Proved, ReadProgress, ReadResult, ResourceError, ResourceKind,
+  MonotonicInstant, Nat, Nonblocking, Option, Pair, ProcessInput, Prod,
+  ProgramCaps, Prop, Proved, ReadProgress, ReadResult, ResourceError, ResourceKind,
   ResourceOpenMode, Result, SocketAddress, StateOp, Top, TransferCount, Unit,
   Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
   resp_coproduct, resp_state, run_state, state_get, state_put}`.
-  This floor subset contains fifty-seven exact identities: the historical
+  This floor subset contains fifty-eight exact identities: the historical
   Increment 3a fifty-one (the prior forty-seven plus `ConsoleOp`,
   `console_resp`, `itree_bind` and `resp_coproduct`), `Decimal`, `SocketAddress`,
-  the two scoped directory types, and the two scoped monotonic clock types
-  (`30-taxonomy §4`). `DirectoryHandle`
+  the two scoped directory types, the two scoped monotonic clock types,
+  and `Nonblocking` (`30-taxonomy §4`). `DirectoryHandle`
   keeps its constructor private; `DirectoryProgress` exposes only qualified
   cases (§38 §1.14). This is the ambiently nameable checked-identity roster,
   not a roster of types. `Top`
@@ -530,6 +530,8 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `ResourceOpenMode.ResourceWriteCreate`, `MappingProt.ReadOnly`,
   `MappingProt.ReadWrite`, `ChildExit.Exited` and
   `ChildExit.Signaled`, with no bare constructor reservation.
+  `Nonblocking` likewise exposes only `Nonblocking.Completed` and
+  `Nonblocking.WouldBlock` at their checked IDs (§38 §1.13.4).
   `ProcessInput`, `Prod`, and `Unit` are unscoped: `MkProcessInput`,
   `MkProd`, and `MkUnit` are bare names in B, with their exact parent
   identities. `Auth`'s `ANone`/`APartial`/`AFull`, `Bool`'s

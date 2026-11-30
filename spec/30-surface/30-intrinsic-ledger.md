@@ -1,7 +1,7 @@
 # Open intrinsic and package-surface ledger
 
 > Status: **open evidence ledger, not a floor-membership witness**. The
-> normative fifty-seven-identity prelude and its exact
+> normative fifty-eight-identity prelude and its exact
 > constructor/companion closure are `30-taxonomy §4`; resolution and
 > protected names are `33 §3.3`.
 > This ledger alone cannot admit another member or change `trusted_base()`.
@@ -89,6 +89,7 @@ constructor still has the same checked parent and `GlobalId`.
 | `ExitCode` (floor) | Yes | `ExitCode.Success`/`ExitCode.Failure` state their exit-code meaning; the bare names are not reserved. |
 | `ResourceError` (floor) | Yes | All twelve current error causes use `ResourceError.C`; no bare error name is reserved. The successor `ResourceError.Revoked` (§38 §1.3.1) is not a current checked constructor. |
 | `ReadProgress` (floor) | Yes | `ReadProgress.ReadSome` and `ReadProgress.ReadEof` are the complete checked read-result family; neither leaf is bare-reserved. |
+| `Nonblocking` (floor) | Yes | `Nonblocking.Completed` and `Nonblocking.WouldBlock` are the complete checked outcome family (§38 §1.13.4); neither leaf is bare-reserved. |
 | `DirectoryHandle` (floor) | Yes | `PrivateDirectoryHandle` and its raw resource projection are private; no bare leaf is reserved. |
 | `DirectoryProgress` (floor) | Yes | `DirectoryProgress.DirectoryEntries` and `DirectoryProgress.DirectoryEnd` are the complete checked batch-result family; neither leaf is bare-reserved. |
 | `WriteProgress` (floor) | Yes | `WriteProgress.Wrote` is the checked write-result case; `Wrote` is not bare-reserved. |
@@ -263,6 +264,11 @@ alone reserves a name.
 | `ReadProgress` (floor, scoped) | Native read results carry this exact checked family (`38 §1.7.2`, §1.11); source must name its cases to handle data and EOF. |
 | `ReadSome` (qualified floor constructor) | Checked span-and-count result, source `ReadProgress.ReadSome`, not bare. |
 | `ReadEof` (qualified floor constructor) | Checked zero-progress result, source `ReadProgress.ReadEof`, not bare. |
+| `Nonblocking` (floor, scoped) | The interpreter reifies the new operations' outcomes at the exact checked constructor IDs; source independently needs the family to handle completion and would-block (§38 §1.13.4). Both Net homes re-export the same checked family. |
+| `Completed` (qualified floor constructor) | `Nonblocking.Completed` wraps the counterpart's successful payload; no bare reservation. |
+| `WouldBlock` (qualified floor constructor) | `Nonblocking.WouldBlock` records the per-call outcome, neither progress nor error; no bare reservation. |
+| `receive_socket_nonblocking`, `send_socket_nonblocking`, `with_socket_accept_nonblocking` (package) | `Capability.Net.Stream` exports the checked procedures; none enters the floor (§38 §1.13.4). |
+| `send_datagram_nonblocking`, `receive_datagram_nonblocking` (package) | `Capability.Net.Datagram` exports the checked procedures; neither enters the floor (§38 §1.13.4). |
 | `DirectoryHandle` (floor, scoped, constructor-private) | The checked wrappers use this exact pre-source family. Source needs the bracket body type; it cannot construct the handle or project its raw `FsHandle` (`38 §1.14`). |
 | `DirectoryProgress` (floor, scoped) | Native batch replies use its exact checked constructors, which source matches to distinguish entries from end (`38 §1.14`). |
 | `DirectoryEntries` (qualified floor constructor) | Nonempty batch, source `DirectoryProgress.DirectoryEntries`, not bare. |
@@ -321,8 +327,9 @@ fifteen; the checked transparent `Decimal` joins that earlier
 fifty-one, giving fifty-two counted identities; PX11's `SocketAddress`
 (`38 §1.13`) then gives fifty-three. ABI-S2's `DirectoryHandle` and
 `DirectoryProgress` (`38 §1.14`) give fifty-five. `MonotonicInstant` and
-`Deadline` (`38 §1.15`) give fifty-seven. Their floor spellings are
-protected; scoped case leaves and bare `get`, `put` and `bind` do not
+`Deadline` (`38 §1.15`) give fifty-seven. PX12-NONBLOCKING Inc A adds
+`Nonblocking` (`38 §1.13.4`), giving fifty-eight. Their floor spellings
+are protected; scoped case leaves and bare `get`, `put` and `bind` do not
 enter B through the checked operations. The package-home roster's
 Increment 3a target has ninety-six rows: the eighty-one at its base,
 minus seventeen retired FileOperation family rows, plus thirty-two
