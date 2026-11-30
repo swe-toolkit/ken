@@ -381,6 +381,7 @@ fn primitive_signature_inventory_is_executable_and_closed() {
             "Prop",
             "Proved",
             "ReadProgress",
+            "Nonblocking",
             "ResourceError",
             "ResourceOpenMode",
             "SocketAddress",

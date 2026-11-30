@@ -414,6 +414,9 @@ fn assert_region_exit_owners(
 /// constructors and their response arms add 41 before both,
 /// PX11-SOCKET-OPTION-FAMILIES's three add 28 before both, and
 /// PX11-INJECTED-RESOLVER's one adds 10 before both.
+/// PX12-READINESS-WAIT's readiness dispatch adds 38 before both, and
+/// PX12-NONBLOCKING Inc A's five nonblocking FSOp constructors and their
+/// response arms add 55 before both; fold 12 is unchanged.
 /// CLAIMED: the return fold and returned bracket settlement retain their
 /// checked owners. THE GAP: the artifact is not run; this proves no parity.
 #[test]
@@ -440,7 +443,7 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
         assert_region_exit_owners(
             "smoke",
             &owners,
-            &[(ReturnFold, 840, 12), (ReturnedVisSettlement, 840, 875)],
+            &[(ReturnFold, 895, 12), (ReturnedVisSettlement, 895, 930)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -468,7 +471,8 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
 /// origins by 82 or 41, PX11-SOCKET-OPTION-FAMILIES's three add 28 per
 /// copy, moving them by 56 or 28, and PX11-INJECTED-RESOLVER's one adds 10
 /// per copy, moving them by 20 or 10. PX12-READINESS-WAIT adds 38 per
-/// copy, moving the same origins by 76 or 38. The checked fixture
+/// copy, moving the same origins by 76 or 38. PX12-NONBLOCKING Inc A's five
+/// add 55 per copy, moving the same origins by 110 or 55. The checked fixture
 /// paths, owner planes, and detached-result observations are unchanged.
 #[test]
 fn px10_argv_and_live_emit_below_process_gate() {
@@ -478,10 +482,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_argv_env_pipe",
             ARGV_ENV_PIPE,
             &[
-                (ReturnFold, 1594, 788),
-                (ReturnFold, 1839, 1599),
-                (ReturnedVisSettlement, 1594, 2217),
-                (ReturnedVisSettlement, 1839, 1934),
+                (ReturnFold, 1704, 843),
+                (ReturnFold, 1949, 1709),
+                (ReturnedVisSettlement, 1704, 2327),
+                (ReturnedVisSettlement, 1949, 2044),
             ][..],
             None,
         ),
@@ -489,10 +493,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_live_child",
             LIVE_CHILD,
             &[
-                (ReturnFold, 818, 12),
-                (ReturnFold, 1063, 823),
-                (ReturnedVisSettlement, 818, 1517),
-                (ReturnedVisSettlement, 1063, 1236),
+                (ReturnFold, 873, 12),
+                (ReturnFold, 1118, 878),
+                (ReturnedVisSettlement, 873, 1572),
+                (ReturnedVisSettlement, 1118, 1291),
             ][..],
             None,
         ),
