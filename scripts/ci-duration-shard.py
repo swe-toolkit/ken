@@ -6,6 +6,7 @@ import math
 import os
 import re
 import statistics
+import subprocess
 import sys
 import warnings
 
@@ -546,27 +547,112 @@ def validate_plan(assignment_path, shard, selected_path):
         raise SystemExit("planned shard identities differ from realized selection")
 
 
-def write_filter_file(output, bin_number, terms, limit):
-    """Write NUL-delimited filtersets; each argv string includes its NUL."""
-    with open(os.path.join(output, f"bin-{bin_number}.filters"), "wb") as file:
-        separator = b""
-        size = 1
-        for term in terms:
-            encoded = term.encode("utf-8")
-            if len(encoded) + 1 > limit:
-                raise SystemExit(f"bin {bin_number} filter term exceeds argv string limit {limit}")
-            if size + len(separator) + len(encoded) > limit:
-                file.write(b"\0")
-                separator = b""
-                size = 1
-            file.write(separator + encoded)
-            size += len(separator) + len(encoded)
-            separator = b" | "
-        if separator:
-            file.write(b"\0")
+def filter_term(binary, name):
+    return f"(binary_id(={binary}) & test(={name}))"
+
+
+def argv_string_limit():
+    # Linux MAX_ARG_STRLEN, including the terminating NUL.
+    return 32 * os.sysconf("SC_PAGE_SIZE")
+
+
+def write_filter_file(output, bin_number, selected, limit):
+    """Write filter chunks as identity groups, not a second expression grammar."""
+    chunks = list(bounded_groups(
+        selected,
+        lambda pair: len(filter_term(*pair).encode("utf-8")) + 3,
+        limit + 2,  # final term has a NUL instead of the three-byte join
+        f"bin {bin_number} filter term exceeds argv string limit {limit}",
+    ))
+    with open(os.path.join(output, f"bin-{bin_number}.filters"), "w", encoding="utf-8") as file:
+        json.dump(chunks, file)
+
+
+def bounded_groups(items, cost, budget, oversized):
+    group = []
+    used = 0
+    for item in items:
+        size = cost(item)
+        if size > budget:
+            raise SystemExit(oversized)
+        if used + size > budget:
+            yield group
+            group = []
+            used = 0
+        group.append(item)
+        used += size
+    if group:
+        yield group
+
+
+def run_filtersets(planned, filter_file):
+    with open(filter_file, encoding="utf-8") as file:
+        chunks = json.load(file)
+    filters = []
+    all_ids = set()
+    limit = argv_string_limit()
+    for chunk in chunks:
+        identities = {f"{binary} {name}" for binary, name in chunk}
+        if not identities or len(identities) != len(chunk) or identities & all_ids:
+            raise SystemExit(f"empty or duplicate shard filter identities: {filter_file}")
+        all_ids.update(identities)
+        expression = " | ".join(filter_term(*pair) for pair in chunk)
+        size = len(expression.encode("utf-8")) + 1
+        if size > limit or "\0" in expression:
+            raise SystemExit(f"invalid shard filterset for argv string limit {limit}: {filter_file}")
+        filters.append((expression, size, identities))
+    if len(all_ids) != planned:
+        raise SystemExit(f"shard filter identity count differs from plan: {filter_file}")
+
+    # Separate aggregate budget, leaving room for the CI environment and
+    # argv pointers. Nextest unions the repeated -E options in each batch.
+    batches = list(bounded_groups(
+        filters, lambda entry: entry[1] + 3, os.sysconf("SC_ARG_MAX") // 4,
+        f"shard filterset exceeds aggregate argv budget: {filter_file}",
+    ))
+    command = [
+        "cargo", "nextest", "run", "--workspace", "--locked",
+        "--status-level", "none", "--final-status-level", "pass", "--color", "never",
+    ]
+    result = 0
+    for batch in batches:
+        sibling_ids = all_ids.difference(*(identities for _, _, identities in batch))
+        args = [arg for expression, _, _ in batch for arg in ("-E", expression)]
+        if not sibling_ids:
+            status = subprocess.call(command + args)
+        else:
+            status = run_filter_batch(command + args, sibling_ids)
+        # Continue through all disjoint groups even on red and keep the
+        # first failure (with shell-compatible signal status).
+        result = result or (128 - status if status < 0 else status)
+    return result
+
+
+def run_filter_batch(command, sibling_ids):
+    unexpected_terminal = False
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+        for raw in child.stdout:
+            line = raw.decode("utf-8", errors="surrogateescape").rstrip("\r\n")
+            match = ci_workspace_timings.SKIP_LINE.fullmatch(line)
+            if match is not None and match.group("test_id") in sibling_ids:
+                continue
+            # A successful sibling row in the wrong batch must not make an
+            # absent own-batch result look complete to the full-bin emitter.
+            match = ci_workspace_timings.TERMINAL_LINE.fullmatch(line)
+            if match is not None and match.group("test_id").strip() in sibling_ids:
+                unexpected_terminal = True
+            sys.stdout.buffer.write(raw)
+            sys.stdout.buffer.flush()
+        result = child.wait()
+    if unexpected_terminal:
+        print("nextest returned a terminal result for a sibling batch", file=sys.stderr)
+        return result or 2
+    return result
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "run-filtersets":
+        raise SystemExit(run_filtersets(int(sys.argv[2]), sys.argv[3]))
     if len(sys.argv) in (4, 5) and sys.argv[1] == "project-filtered":
         if len(sys.argv) == 5 and sys.argv[4] != "--skip-formatter-corpus":
             raise SystemExit("unknown project-filtered option")
@@ -719,11 +805,10 @@ def main():
 
     if output:
         os.makedirs(output, exist_ok=True)
-        # Linux MAX_ARG_STRLEN limits each string, not the entire argv.
-        limit = 32 * os.sysconf("SC_PAGE_SIZE")
+        limit = argv_string_limit()
     result = []
     for _, index, total, longest, selected in sorted(bins, key=lambda item: item[1]):
-        terms = [f"(binary_id(={binary}) & test(={name}))" for binary, name in selected]
+        terms = [filter_term(*pair) for pair in selected]
         item = {
             "bin": index + 1,
             "seconds": round(total, 3),
@@ -741,7 +826,7 @@ def main():
             })
         result.append(item)
         if output:
-            write_filter_file(output, item["bin"], terms, limit)
+            write_filter_file(output, item["bin"], selected, limit)
     assigned_shards = {
         f"{binary_id} {name}": item["bin"]
         for item in result

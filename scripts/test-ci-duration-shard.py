@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import resource
 import statistics
 from datetime import datetime
 from pathlib import Path
@@ -106,38 +107,115 @@ class DurationShardControls(unittest.TestCase):
 
     def test_filter_guard_counts_utf8_and_terminating_nul(self):
         limit = 32 * os.sysconf("SC_PAGE_SIZE")
-        term = "é" * (limit // 2 - 1) + "x"
+        overhead = len("(binary_id(=fixture) & test(=))")
+        count = limit - 1 - overhead
+        name = "é" * (count // 2) + "x" * (count % 2)
         with tempfile.TemporaryDirectory() as temporary:
-            _planner.write_filter_file(temporary, 1, [term], limit)
-            self.assertEqual((Path(temporary) / "bin-1.filters").read_bytes(),
-                             term.encode("utf-8") + b"\0")
+            _planner.write_filter_file(temporary, 1, [("fixture", name)], limit)
+            self.assertEqual(json.loads((Path(temporary) / "bin-1.filters").read_text()),
+                             [[["fixture", name]]])
             with self.assertRaisesRegex(SystemExit, f"bin 1 filter term exceeds argv string limit {limit}"):
-                _planner.write_filter_file(temporary, 1, [term + "x"], limit)
+                _planner.write_filter_file(temporary, 1, [("fixture", name + "x")], limit)
 
-    def test_aggregate_batches_keep_dispatching_after_failure(self):
+    def test_aggregate_batches_emit_full_bin_timings_without_masking_skips(self):
+        """Durable: the unchanged emitter distinguishes sibling and own skips.
+
+        This exercises actual dispatch and a Nextest terminal-log double, not
+        Nextest's scheduling or formatter implementation.
+        """
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            first = b"(binary_id(=fixture) & test(=first))"
-            second = b"(binary_id(=fixture) & test(=second))"
-            (root / "selection.filters").write_bytes(first + b"\0" + second + b"\0")
-            # Constrain only the reported aggregate budget to force two
-            # invocations without a huge fixture or a real resource change.
-            getconf = root / "getconf"
-            getconf.write_text('#!/bin/sh\nif [ "$1" = ARG_MAX ]; then echo 240; else echo 4096; fi\n')
-            getconf.chmod(0o755)
+            binary = "fixture::ordinary"
+            names = ["first_" + "x" * 17_000, "second_" + "x" * 17_000]
+            identities = [f"{binary} {name}" for name in names]
+            other = f"{binary} not_selected"
+            # A 512 KiB Linux stack limit gives 128 KiB ARG_MAX and a
+            # 32 KiB batching budget. Each chunk fits, but the two do not.
+            def limit_stack():
+                _, hard = resource.getrlimit(resource.RLIMIT_STACK)
+                resource.setrlimit(resource.RLIMIT_STACK, (512 * 1024, hard))
+
+            _planner.write_filter_file(root, 1, [(binary, name) for name in names], 32_768)
+            listing = {"test-count": 3, "rust-suites": {binary: {
+                "binary-id": binary, "binary-name": "ordinary",
+                "testcases": {
+                    name: {"filter-match": {"status": status}}
+                    for name, status in [*[(name, "matches") for name in names],
+                                         ("not_selected", "mismatch")]
+                },
+            }}}
+            (root / "selected.json").write_text(json.dumps(listing))
+            (root / "assignments.json").write_text(json.dumps({
+                "bins": [{"tests": [(binary, name) for name in names]}]
+                        + [{"tests": []} for _ in range(SHARD_COUNT - 1)],
+                "fallbacks": [],
+            }))
+            (root / "fixture.json").write_text(json.dumps([identities, other]))
             cargo = root / "cargo"
             cargo.write_text(
-                '#!/bin/bash\nprintf "%s\\n" "${!#}"\n'
-                'if [[ ${!#} == *"=first)"* ]]; then exit 17; fi\n'
+                f"#!{sys.executable}\n"
+                "import json, os, sys\n"
+                "ids, other = json.load(open('fixture.json'))\n"
+                "args = sys.argv[sys.argv.index('-E'):]\n"
+                "assert len(args) == 2\n"
+                "i = 0 if 'test(=first_' in args[1] else 1\n"
+                "mode = os.environ['FIXTURE_MODE']\n"
+                "def skip(identity):\n"
+                "    print(f'SKIP [         ] (───────) {identity}')\n"
+                "skip(ids[1-i])\n"
+                "skip(other)\n"
+                "if mode == 'unknown' and i == 0:\n"
+                "    skip('unknown::bin missing')\n"
+                "if mode == 'own' and i == 0:\n"
+                "    skip(ids[i])\n"
+                "else:\n"
+                "    print(f'PASS [ 0.100s] (1/1) {ids[i]}')\n"
+                "if mode == 'wrong_batch' and i == 0:\n"
+                "    print(f'PASS [ 0.100s] (1/1) {ids[1]}')\n"
+                "if mode == 'red' and i == 0:\n"
+                "    sys.exit(17)\n"
             )
             cargo.chmod(0o755)
-            process = subprocess.run(
-                [SCRIPT.with_name("run-ci-shard.sh"), "2", "selection.filters", "shard.log"],
-                cwd=root, env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
-                capture_output=True,
-            )
-            self.assertEqual(process.returncode, 17, process.stdout + process.stderr)
-            self.assertEqual((root / "shard.log").read_bytes(), first + b"\n" + second + b"\n")
+            runner = SCRIPT.with_name("run-ci-shard.sh")
+            emitter = SCRIPT.with_name("ci-workspace-timings.py")
+            for mode, runner_status in [
+                ("green", 0), ("own", 0), ("unknown", 0), ("wrong_batch", 2), ("red", 17),
+            ]:
+                with self.subTest(mode=mode):
+                    log = root / "shard.log"
+                    artifact = root / "timings.json"
+                    artifact.unlink(missing_ok=True)
+                    env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}", "FIXTURE_MODE": mode}
+                    process = subprocess.run(
+                        [runner, "2", "bin-1.filters", log], cwd=root, env=env,
+                        preexec_fn=limit_stack, capture_output=True,
+                    )
+                    self.assertEqual(process.returncode, runner_status, process.stderr[:500])
+                    lines = log.read_text().splitlines()
+                    self.assertIn(f"PASS [ 0.100s] (1/1) {identities[1]}", lines)
+                    self.assertEqual(lines.count(f"SKIP [         ] (───────) {other}"), 2)
+                    timing = subprocess.run(
+                        [sys.executable, emitter, "emit", log, "selected.json", "assignments.json",
+                         "1", "1", artifact], cwd=root, capture_output=True, text=True,
+                    )
+                    if mode == "own":
+                        self.assertNotEqual(timing.returncode, 0)
+                        self.assertIn(f"selected identity was skipped {binary} first_", timing.stderr)
+                        self.assertFalse(artifact.exists())
+                    elif mode == "unknown":
+                        self.assertNotEqual(timing.returncode, 0)
+                        self.assertIn("unknown skipped identity unknown::bin missing", timing.stderr)
+                        self.assertFalse(artifact.exists())
+                    elif mode == "wrong_batch":
+                        self.assertNotEqual(timing.returncode, 0)
+                        self.assertIn("duplicate terminal identity", timing.stderr)
+                        self.assertFalse(artifact.exists())
+                    else:
+                        self.assertEqual(timing.returncode, 0, timing.stderr)
+                        self.assertEqual(json.loads(artifact.read_text())["records"], [
+                            {"test_id": identity, "seconds": 0.1, "result": "PASS"}
+                            for identity in identities
+                        ])
 
     def test_formatter_projection_excludes_only_two_exact_rows_when_gated(self):
         corpus = _planner.FORMATTER_CORPUS_TESTS

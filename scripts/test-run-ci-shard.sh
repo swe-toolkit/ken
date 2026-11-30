@@ -15,7 +15,7 @@ LOG="$root/log" PATH="$root/bin:$PATH" \
 [[ ! -e "$root/log" ]]
 test -f "$root/empty.log"
 test ! -s "$root/empty.log"
-printf '%s\0' '(binary_id(=x) & test(=y))' > "$root/selection.filters"
+printf '%s\n' '[[["x","y"]]]' > "$root/selection.filters"
 LOG="$root/log" PATH="$root/bin:$PATH" \
   scripts/run-ci-shard.sh 1 "$root/selection.filters" "$root/pass.log"
 [[ $(wc -l < "$root/log") -eq 1 ]]
