@@ -1,7 +1,7 @@
 ---
 id: SPEC-GEOMETRY-MANHATTAN-TRANSLATE
 title: "Spec 67 proves that orientation is unchanged by a shared translation (§21), but no law says Manhattan distance is: a client that shifts two points by the same vector must re-derive that each axis distance cancels the offset. Rule from a checked D0 at zero trust that manhattan of two points moved by (dx, dy) equals manhattan of the originals, and give a seed whose refused twin claims the same for a shared scaling"
-status: active
+status: merged
 owner: spec
 size: M
 tier: T1

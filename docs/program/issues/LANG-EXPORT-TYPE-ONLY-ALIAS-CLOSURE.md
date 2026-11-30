@@ -1,7 +1,7 @@
 ---
 id: LANG-EXPORT-TYPE-ONLY-ALIAS-CLOSURE
 title: "A checked target whose const Type alias appears only in a binder or signature type is refused at compile_checked_target_denotation with NonClosedPerformGraph, because the denotation traversal never visits Pi, Sigma or Lam binder types while the source closure includes the alias: the unmodified PX12 readiness pairs fixture cannot be exported. Make the traversal and the closure agree on type-only aliases, without admitting an alias that hides a dynamic perform"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1
