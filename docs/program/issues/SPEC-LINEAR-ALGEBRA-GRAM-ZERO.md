@@ -1,7 +1,7 @@
 ---
 id: SPEC-LINEAR-ALGEBRA-GRAM-ZERO
 title: "Spec 65 proves that a zero Gram trace forces the zero matrix (§22) and that the zero matrix has zero trace (§24), but no law says that a zero Gram product forces the zero matrix: a client that knows a times its transpose is the zero matrix must route through trace itself. Rule from a checked D0 at zero trust that matrix_product a (transpose a) = matrix_zero gives a = matrix_zero, and give a seed whose refused twin claims the same for an arbitrary product"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T1
