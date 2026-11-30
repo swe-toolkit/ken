@@ -2178,3 +2178,48 @@ the zero matrix. The closed controls do not need the law.
 
 The §§1–26 roster is twelve operations, sixty-nine laws and eighty-one
 public names. No operation or law type from §§1–25 changes.
+
+## 27. A zero Gram product forces the zero matrix
+
+> **Section 27 status: DRAFT v1 (SPEC-LINEAR-ALGEBRA-GRAM-ZERO).**
+> Architect AC-0 (`evt_4zz19yzac7e8s`) checked the law in detached D0
+> on `7b356739d` plus the law. After preloading `Core.Logic.Transport`,
+> `Data.Numeric.Nat.Arithmetic` and `Data.Vector.Vector`, the exact trusted
+> `GlobalId` sets were equal (109 → 109), with no added `Axiom`. These
+> results are not assembled AC-T, official seed execution, CI, publication
+> or landing evidence.
+
+`Algorithm.LinearAlgebra.NatMatrix` must export this checked Transparent
+law as a flat theorem, immediately after `matrix_zero_of_trace_gram_zero`
+and before `transpose_gram` in the main fence:
+
+```ken
+pub theorem matrix_zero_of_gram_zero
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m)
+    : Equal (Vec (Vec Nat m) m) (matrix_product m n m a (transpose m n a)) (matrix_zero m m)
+      → Equal (Vec (Vec Nat n) m) a (matrix_zero m n)
+```
+
+The sole premise equates the `m × m` product of `a` with its own
+transpose to the `m × m` zero matrix. The conclusion is structural
+matrix equality at the input shape `m × n`. The dimensions are
+independent and either may be zero. This is not a law about an arbitrary
+second factor or the reversed product of §25.
+
+The proof names the product `gram`. Applying `cong` through `trace m`
+to the premise gives equality between `trace m gram` and
+`trace m (matrix_zero m m)`. The proof uses `trans` with `trace_zero m`
+(§24) to obtain zero trace, then applies `matrix_zero_of_trace_gram_zero`
+(§22) to conclude that `a` is zero. No new helper, import, operation or
+export outside NatMatrix is needed.
+
+The [seed](../../conformance/stdlib/linear-algebra/seed-gram-zero.md)
+uses a client open in `a` that cites the law; neither `Proved` nor `Refl`
+alone closes that row in D0. The twin replaces the transpose with an
+arbitrary right factor and refuses. Separate checked controls show why:
+`[[1, 0]]` times `[[0], [1]]` is `[[0]]`, but the first factor's own Gram
+trace is one, and equality of that factor with zero would imply
+`Equal Nat (Suc Zero) Zero`.
+
+The §§1–27 roster is twelve operations, seventy laws and eighty-two
+public names. No operation or law type from §§1–26 changes.
