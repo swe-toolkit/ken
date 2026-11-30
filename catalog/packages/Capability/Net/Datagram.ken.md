@@ -14,6 +14,9 @@ opaque.
 import Capability.Net.Stream (socket_ipv4, socket_ipv6, socket_unix_path)
 
 export SocketAddress,
+  Nonblocking,
+  receive_datagram_nonblocking,
+  send_datagram_nonblocking,
   socket_ipv4,
   socket_ipv6,
   socket_unix_path,

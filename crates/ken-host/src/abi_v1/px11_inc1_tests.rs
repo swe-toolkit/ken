@@ -866,3 +866,34 @@ fn readiness_records_are_represented_but_native_decode_refuses() {
     refuse(Op::ReadinessDeregister, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
     refuse(Op::ReadinessWait, &ReadinessWaitRequestV1 { set: 1, deadline: 100 });
 }
+
+/// Transition sentinel, retired by native nonblocking parity. The attested
+/// layouts are the counterpart records; neither ABI entry admits the lane.
+#[test]
+fn nonblocking_records_reuse_pairwise_layouts_but_native_decode_refuses() {
+    use HostOpV1 as Op;
+    fn pair<T>(blocking: Op, nonblocking: Op, code: u16, request: &T) {
+        let row = |op| crate::HOST_EFFECT_ABI_V1_CATALOG.iter().find(|r| r.1 == op as u16).unwrap();
+        let (_, _, _, record, fields, reply, reply_fields) = *row(blocking);
+        assert_eq!((nonblocking as u16, row(nonblocking).2, row(nonblocking).3,
+            row(nonblocking).4, row(nonblocking).5, row(nonblocking).6),
+            (code, "unavailable", record, fields, reply, reply_fields));
+        assert_eq!(require_native_operation_v1(nonblocking),
+            Err(crate::TerminalErrorV1::OperationUnavailable(nonblocking)));
+        assert_eq!(unsafe { decode(nonblocking, request) }.err(), Some(-3));
+    }
+    pair(Op::NetAccept, Op::NetAcceptNonblocking, 0x070F, &NetAcceptRequestV1 { listener: 1 });
+    pair(Op::NetReceive, Op::NetReceiveNonblocking, 0x0710, &NetReceiveRequestV1 {
+        stream: 1, buffer: 2, buffer_start: 3, length: 4,
+    });
+    pair(Op::NetSend, Op::NetSendNonblocking, 0x0711, &NetSendRequestV1 {
+        stream: 1, buffer: 2, buffer_start: 3, length: 4, span_origin: 2,
+    });
+    pair(Op::NetDatagramSendTo, Op::NetDatagramSendToNonblocking, 0x0712,
+        &NetDatagramSendToRequestV1 {
+            socket: 1, buffer: 2, buffer_start: 3, length: 4, span_origin: 2,
+            peer: SocketAddressRecordV1 { family: 0, bytes: SliceV1 { data: std::ptr::null(), len: 0 }, port: 0 },
+        });
+    pair(Op::NetDatagramReceiveFrom, Op::NetDatagramReceiveFromNonblocking, 0x0713,
+        &NetDatagramReceiveFromRequestV1 { socket: 1, buffer: 2, buffer_start: 3, length: 4 });
+}

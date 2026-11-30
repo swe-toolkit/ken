@@ -11,7 +11,7 @@ use ken_kernel::{convert, Context, Decl, GlobalId, Term};
 
 static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
-const TYPE_FLOOR: [&str; 57] = [
+const TYPE_FLOOR: [&str; 58] = [
     "Auth",
     "Bool",
     "Bottom",
@@ -49,6 +49,7 @@ const TYPE_FLOOR: [&str; 57] = [
     "Prop",
     "Proved",
     "ReadProgress",
+    "Nonblocking",
     "ReadResult",
     "ResourceError",
     "ResourceKind",
@@ -72,7 +73,7 @@ const TYPE_FLOOR: [&str; 57] = [
 ];
 
 const COMPANIONS: [&str; 3] = ["mk_pair", "pair_fst", "pair_snd"];
-const INTERNAL_FLOOR: [&str; 49] = [
+const INTERNAL_FLOOR: [&str; 50] = [
     "Nat",
     "Pair",
     "Coproduct",
@@ -94,6 +95,7 @@ const INTERNAL_FLOOR: [&str; 49] = [
     "IOError",
     "MappingProt",
     "MonotonicInstant",
+    "Nonblocking",
     "ProcessInput",
     "Prod",
     "ProgramCaps",
@@ -280,11 +282,10 @@ fn missing_proof_terms_file_rejects_despite_in_memory_preload() {
 
 /// Promise class: normative compatibility vector.
 ///
-/// MEASURED: the configured floor matches the 55 names in `TYPE_FLOOR`.
-/// Traversing primitive declaration types yields eight signature identities.
-/// Their union with the 47 `INTERNAL_FLOOR` identities, including
-/// `DirectoryHandle` and `DirectoryProgress`, equals the configured floor by
-/// checked identity. The separate companion inventory has three checked
+/// MEASURED: the configured floor matches `TYPE_FLOOR`. Traversing primitive
+/// declaration types yields the signature identities. Their union with the
+/// `INTERNAL_FLOOR` identities, including `Nonblocking`, equals the
+/// configured floor by checked identity. The separate companion inventory has three checked
 /// transparent constants whose types name the exact `Pair` identity.
 /// CLAIMED: type and binding membership are independent closed inventories,
 /// not one compiler-global allow-list. THE GAP: source resolution through

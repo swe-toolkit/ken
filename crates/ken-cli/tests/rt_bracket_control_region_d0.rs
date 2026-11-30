@@ -202,6 +202,7 @@ fn normalize_outcome(
                 | CanonicalReplyV1::SocketAddress(_)
                 | CanonicalReplyV1::SocketAddresses(_)
                 | CanonicalReplyV1::Readiness(_)
+                | CanonicalReplyV1::WouldBlock
                 | CanonicalReplyV1::DatagramReceipt(_) => {
                     NormalizedReply::Other(reply.clone())
                 }

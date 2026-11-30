@@ -277,7 +277,7 @@ impl ModuleState {
 /// identity inventory has one source of truth. Its signature arm is independently
 /// derived from every primitive declaration type by the realization controls;
 /// Internally provisioned members have separate exact-ID witnesses.
-pub const PRELUDE_FLOOR_NAMES: [&str; 57] = [
+pub const PRELUDE_FLOOR_NAMES: [&str; 58] = [
     "Auth",
     "Bool",
     "Bottom",
@@ -315,6 +315,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 57] = [
     "Prop",
     "Proved",
     "ReadProgress",
+    "Nonblocking",
     "ReadResult",
     "ResourceError",
     "ResourceKind",
@@ -340,7 +341,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 57] = [
 /// Each checked package identity has exactly one explicit-import home. The
 /// pre-source ID is bound only in that home's scope, then published by its
 /// ordinary `export`; it does not become an ambient floor binding.
-pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 225] = [
+pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 230] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -515,6 +516,9 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 225] = [
     ("Capability.Process.Child", "SignalUser2"),
     ("Capability.Process.Child", "SignalTerminate"),
     ("Capability.Process.Child", "signal_child"),
+    ("Capability.Net.Stream", "with_socket_accept_nonblocking"),
+    ("Capability.Net.Stream", "receive_socket_nonblocking"),
+    ("Capability.Net.Stream", "send_socket_nonblocking"),
     ("Capability.Net.Stream", "SocketShutdown"),
     ("Capability.Net.Stream", "ShutdownRead"),
     ("Capability.Net.Stream", "ShutdownWrite"),
@@ -532,6 +536,8 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 225] = [
     ("Capability.Net.Stream", "send_socket"),
     ("Capability.Net.Stream", "shutdown_socket"),
     ("Capability.Net.Stream", "socket_local_address"),
+    ("Capability.Net.Datagram", "receive_datagram_nonblocking"),
+    ("Capability.Net.Datagram", "send_datagram_nonblocking"),
     ("Capability.Net.Datagram", "DatagramFit"),
     ("Capability.Net.Datagram", "WholeDatagram"),
     ("Capability.Net.Datagram", "TruncatedDatagram"),

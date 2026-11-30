@@ -338,6 +338,8 @@ pub fn empty_prelude_env() -> PreludeEnv {
         px11_op_ids: [z; 14],
         resolve_op_id: z,
         px12_op_ids: [z; 4],
+        px12_nonblocking_op_ids: [z; 5],
+        px12_nonblocking_ids: [z; 2],
         px12_kind_ids: [z; 1],
         px12_interest_ids: [z; 4],
         px12_mode_ids: [z; 1],
@@ -530,6 +532,8 @@ pub struct PreludeEnv {
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
     pub px12_op_ids: [GlobalId; 4],
+    pub px12_nonblocking_op_ids: [GlobalId; 5],
+    pub px12_nonblocking_ids: [GlobalId; 2],
     pub px12_kind_ids: [GlobalId; 1],
     pub px12_interest_ids: [GlobalId; 4],
     pub px12_mode_ids: [GlobalId; 1],
@@ -938,6 +942,7 @@ struct PreludeOperationIds {
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
     px12_op_ids: [GlobalId; 4],
+    px12_nonblocking_op_ids: [GlobalId; 5],
 }
 
 struct PreludeResourceIds {
@@ -965,7 +970,9 @@ struct PreludeResourceIds {
     px12_mode_ids: [GlobalId; 1],
     px12_event_ids: [GlobalId; 2],
     px12_outcome_ids: [GlobalId; 2],
+    px12_nonblocking_ids: [GlobalId; 2],
     px12_op_ids: [GlobalId; 4],
+    px12_nonblocking_op_ids: [GlobalId; 5],
     px10_kind_ids: [GlobalId; 4],
     px10_exit_ids: [GlobalId; 2],
     px11_kind_ids: [GlobalId; 3],
@@ -2330,6 +2337,8 @@ fn register_prelude_buffer_views(elab: &mut ElabEnv) -> Result<PreludeBufferIds,
         .map_err(|e| ElabError::Internal(format!("prelude directory_handle_resource failed: {e}")))?;
     elab.elaborate_decl("data ReadProgress = ReadSome BufferSpan TransferCount | ReadEof")
         .map_err(|e| ElabError::Internal(format!("prelude ReadProgress failed: {e}")))?;
+    elab.elaborate_decl("data Nonblocking a = Completed a | WouldBlock")
+        .map_err(|e| ElabError::Internal(format!("prelude Nonblocking failed: {e}")))?;
     elab.elaborate_decl("data WriteProgress = Wrote TransferCount")
         .map_err(|e| ElabError::Internal(format!("prelude WriteProgress failed: {e}")))?;
     // PX11-DATAGRAM-SOCKETS: truncation is a typed field of a successful
@@ -2623,11 +2632,11 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 ]),
                 named(vec![
                     resource_socket_datagram_t.clone(),
-                    resource_buffer_t,
+                    resource_buffer_t.clone(),
                     int_t.clone(),
-                    int_t,
+                    int_t.clone(),
                 ]),
-                named(vec![resource_socket_datagram_t]),
+                named(vec![resource_socket_datagram_t.clone()]),
                 // PX11-SOCKET-OPTION-FAMILIES, after the datagram four.
                 named(vec![cap_a(), socket_address_t.clone()]),
                 named(vec![resource_socket_stream_t.clone(), stream_option_t.clone(), bool_t]),
@@ -2641,6 +2650,11 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                     Term::indformer(elab.globals["ReadinessMode"], vec![]), uint16_t.clone()]),
                 named(vec![readiness_set_t.clone(), uint16_t]),
                 named(vec![readiness_set_t, Term::indformer(elab.globals["Deadline"], vec![])]),
+                named(vec![resource_socket_listener_t]),
+                named(vec![resource_socket_stream_t.clone(), resource_buffer_t.clone(), int_t.clone(), int_t.clone()]),
+                named(vec![resource_socket_stream_t, resource_buffer_t.clone(), int_t.clone(), int_t.clone(), resource_buffer_t.clone()]),
+                named(vec![resource_socket_datagram_t.clone(), resource_buffer_t.clone(), int_t.clone(), int_t.clone(), resource_buffer_t.clone(), socket_address_t]),
+                named(vec![resource_socket_datagram_t, resource_buffer_t, int_t.clone(), int_t]),
             ]
         },
     })
@@ -2708,6 +2722,11 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateReadinessRegister",
         "PrivateReadinessDeregister",
         "PrivateReadinessWait",
+        "PrivateNetAcceptNonblocking",
+        "PrivateNetReceiveNonblocking",
+        "PrivateNetSendNonblocking",
+        "PrivateNetDatagramSendToNonblocking",
+        "PrivateNetDatagramReceiveFromNonblocking",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2744,6 +2763,13 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetStreamOptionGet",
     ].map(|name| elab.globals[name]);
     let resolve_op_id = elab.globals["PrivateResolveName"];
+    let px12_nonblocking_op_ids = [
+        "PrivateNetAcceptNonblocking",
+        "PrivateNetReceiveNonblocking",
+        "PrivateNetSendNonblocking",
+        "PrivateNetDatagramSendToNonblocking",
+        "PrivateNetDatagramReceiveFromNonblocking",
+    ].map(|name| elab.globals[name]);
     let px12_op_ids = ["PrivateReadinessOpen", "PrivateReadinessRegister", "PrivateReadinessDeregister", "PrivateReadinessWait"].map(|name| elab.globals[name]);
     Ok(PreludeOperationIds {
         private_fs_open_id,
@@ -2766,6 +2792,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         px11_op_ids,
         resolve_op_id,
         px12_op_ids,
+        px12_nonblocking_op_ids,
     })
 }
 
@@ -2799,6 +2826,8 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         px11_op_ids: op.px11_op_ids,
         resolve_op_id: op.resolve_op_id,
         px12_op_ids: op.px12_op_ids,
+        px12_nonblocking_op_ids: op.px12_nonblocking_op_ids,
+        px12_nonblocking_ids: ["Completed", "WouldBlock"].map(|name| elab.globals[name]),
         px12_kind_ids: ["ResourceKind.ReadinessSet"].map(|name| elab.globals[name]),
         px12_interest_ids: ["ReadableInterest", "WritableInterest", "PeerClosedInterest", "ChildExitedInterest"].map(|name| elab.globals[name]),
         px12_mode_ids: ["LevelTriggered"].map(|name| elab.globals[name]),
@@ -2893,7 +2922,12 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateReadinessOpen |-> Result ResourceError (Resource ResourceKind.ReadinessSet); \
            PrivateReadinessRegister set kind member interest mode tag |-> Result ResourceError Unit; \
            PrivateReadinessDeregister set tag |-> Result ResourceError Unit; \
-           PrivateReadinessWait set deadline |-> Result ResourceError ReadinessOutcome \
+           PrivateReadinessWait set deadline |-> Result ResourceError ReadinessOutcome; \
+           PrivateNetAcceptNonblocking listener |-> Result ResourceError (Nonblocking (Resource ResourceKind.SocketStream)); \
+           PrivateNetReceiveNonblocking stream buffer start length |-> Result ResourceError (Nonblocking ReadProgress); \
+           PrivateNetSendNonblocking stream buffer start length origin |-> Result ResourceError (Nonblocking WriteProgress); \
+           PrivateNetDatagramSendToNonblocking socket buffer start length origin peer |-> Result ResourceError (Nonblocking Unit); \
+           PrivateNetDatagramReceiveFromNonblocking socket buffer start length |-> Result ResourceError (Nonblocking DatagramReceipt) \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3428,6 +3462,11 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateReadinessRegister",
         "PrivateReadinessDeregister",
         "PrivateReadinessWait",
+        "PrivateNetAcceptNonblocking",
+        "PrivateNetReceiveNonblocking",
+        "PrivateNetSendNonblocking",
+        "PrivateNetDatagramSendToNonblocking",
+        "PrivateNetDatagramReceiveFromNonblocking",
         "private_net_error",
         "private_net_after_acquire",
         "private_readiness_after_acquire",
@@ -3879,6 +3918,8 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         px11_op_ids: fs_ids.px11_op_ids,
         resolve_op_id: fs_ids.resolve_op_id,
         px12_op_ids: fs_ids.px12_op_ids,
+        px12_nonblocking_op_ids: fs_ids.px12_nonblocking_op_ids,
+        px12_nonblocking_ids: fs_ids.px12_nonblocking_ids,
         px12_kind_ids: fs_ids.px12_kind_ids,
         px12_interest_ids: fs_ids.px12_interest_ids,
         px12_mode_ids: fs_ids.px12_mode_ids,
@@ -3980,6 +4021,7 @@ pub fn register_prelude(elab: &mut ElabEnv) -> Result<PreludeEnv, ElabError> {
         "CreatePolicy",
         "ResourceError",
         "ReadProgress",
+        "Nonblocking",
         "WriteProgress",
         "ResourceOpenMode",
         "MappingProt",

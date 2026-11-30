@@ -347,5 +347,148 @@ pub(super) fn register_prelude_net(elab: &mut ElabEnv) -> Result<(), ElabError> 
               (Result ResourceError (List SocketAddress)) response)
     "#,
     )?;
+    checked(
+        elab,
+        "receive_socket_nonblocking",
+        r#"
+        proc receive_socket_nonblocking (a : Auth) (stream : Resource ResourceKind.SocketStream)
+          (buffer : BufferHandle) (window : BufferWindow)
+          : HostIO a (Result ResourceError (Nonblocking ReadProgress)) visits [Net] =
+          match leq_int (0 : Int) (buffer_window_start window) {
+            False |-> private_net_error a (Nonblocking ReadProgress) InvalidBounds;
+            True |-> match leq_int (0 : Int) (buffer_window_length window) {
+              False |-> private_net_error a (Nonblocking ReadProgress) InvalidBounds;
+              True |-> match leq_int (buffer_window_start window)
+                  (buffer_handle_capacity buffer) {
+                False |-> private_net_error a (Nonblocking ReadProgress) InvalidBounds;
+                True |-> let effective = buffer_min_int (buffer_window_length window)
+                    (sub_int (buffer_handle_capacity buffer) (buffer_window_start window)) in
+                  match eq_int effective (0 : Int) {
+                    True |-> Ret (Coproduct (FSOp a) AmbientOp)
+                      (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                      (Result ResourceError (Nonblocking ReadProgress))
+                      (Ok ResourceError (Nonblocking ReadProgress) (Completed ReadProgress ReadEof));
+                    False |-> Vis (Coproduct (FSOp a) AmbientOp)
+                      (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                      (Result ResourceError (Nonblocking ReadProgress))
+                      (InL (FSOp a) AmbientOp (PrivateNetReceiveNonblocking a stream
+                        (buffer_handle_resource buffer) (buffer_window_start window)
+                        effective))
+                      (\response. Ret (Coproduct (FSOp a) AmbientOp)
+                        (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                        (Result ResourceError (Nonblocking ReadProgress)) response)
+                  }
+              }
+            }
+          }
+    "#,
+    )?;
+    checked(
+        elab,
+        "send_socket_nonblocking",
+        r#"
+        proc send_socket_nonblocking (a : Auth) (stream : Resource ResourceKind.SocketStream)
+          (buffer : BufferHandle) (span : BufferSpan)
+          : HostIO a (Result ResourceError (Nonblocking WriteProgress)) visits [Net] =
+          Vis (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (Nonblocking WriteProgress))
+            (InL (FSOp a) AmbientOp (PrivateNetSendNonblocking a stream
+              (buffer_handle_resource buffer) (buffer_span_start span)
+              (buffer_span_length span) (buffer_span_origin span)))
+            (\response. Ret (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError (Nonblocking WriteProgress)) response)
+    "#,
+    )?;
+    checked(
+        elab,
+        "send_datagram_nonblocking",
+        r#"
+        proc send_datagram_nonblocking (a : Auth) (socket : Resource ResourceKind.SocketDatagram)
+          (peer : SocketAddress) (buffer : BufferHandle) (span : BufferSpan)
+          : HostIO a (Result ResourceError (Nonblocking Unit)) visits [Net] =
+          Vis (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (Nonblocking Unit))
+            (InL (FSOp a) AmbientOp (PrivateNetDatagramSendToNonblocking a socket
+              (buffer_handle_resource buffer) (buffer_span_start span)
+              (buffer_span_length span) (buffer_span_origin span) peer))
+            (\response. Ret (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError (Nonblocking Unit)) response)
+    "#,
+    )?;
+    checked(
+        elab,
+        "receive_datagram_nonblocking",
+        r#"
+        proc receive_datagram_nonblocking (a : Auth) (socket : Resource ResourceKind.SocketDatagram)
+          (buffer : BufferHandle) (window : BufferWindow)
+          : HostIO a (Result ResourceError (Nonblocking DatagramReceipt)) visits [Net] =
+          match leq_int (0 : Int) (buffer_window_start window) {
+            False |-> private_net_error a (Nonblocking DatagramReceipt) InvalidBounds;
+            True |-> match leq_int (0 : Int) (buffer_window_length window) {
+              False |-> private_net_error a (Nonblocking DatagramReceipt) InvalidBounds;
+              True |-> match leq_int (buffer_window_start window)
+                  (buffer_handle_capacity buffer) {
+                False |-> private_net_error a (Nonblocking DatagramReceipt) InvalidBounds;
+                True |-> let effective = buffer_min_int (buffer_window_length window)
+                    (sub_int (buffer_handle_capacity buffer) (buffer_window_start window)) in
+                  match eq_int effective (0 : Int) {
+                    True |-> private_net_error a (Nonblocking DatagramReceipt) InvalidBounds;
+                    False |-> Vis (Coproduct (FSOp a) AmbientOp)
+                      (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                      (Result ResourceError (Nonblocking DatagramReceipt))
+                      (InL (FSOp a) AmbientOp (PrivateNetDatagramReceiveFromNonblocking a socket
+                        (buffer_handle_resource buffer) (buffer_window_start window)
+                        effective))
+                      (\response. Ret (Coproduct (FSOp a) AmbientOp)
+                        (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                        (Result ResourceError (Nonblocking DatagramReceipt)) response)
+                  }
+              }
+            }
+          }
+    "#,
+    )?;
+    checked(
+        elab,
+        "with_socket_accept_nonblocking",
+        r#"
+        proc with_socket_accept_nonblocking (a : Auth) (e : Type) (r : Type)
+          (listener : Resource ResourceKind.SocketListener)
+          (body : Resource ResourceKind.SocketStream -> HostIO a (ResourceBodyResult e r))
+          : HostIO a (Result ResourceError (Nonblocking (ResourceBracketResult e r))) visits [Net] =
+          Vis (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (Nonblocking (ResourceBracketResult e r)))
+            (InL (FSOp a) AmbientOp (PrivateNetAcceptNonblocking a listener))
+            (\accepted. match accepted {
+              Err error |-> private_net_error a (Nonblocking (ResourceBracketResult e r)) error;
+              Ok outcome |-> match outcome {
+                WouldBlock |-> Ret (Coproduct (FSOp a) AmbientOp)
+                  (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                  (Result ResourceError (Nonblocking (ResourceBracketResult e r)))
+                  (Ok ResourceError (Nonblocking (ResourceBracketResult e r))
+                    (WouldBlock (ResourceBracketResult e r)));
+                Completed stream |-> bind (Coproduct (FSOp a) AmbientOp)
+                  (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                  (Result ResourceError (ResourceBracketResult e r))
+                  (Result ResourceError (Nonblocking (ResourceBracketResult e r)))
+                  (private_net_after_acquire a e r ResourceKind.SocketStream body
+                    (Ok ResourceError (Resource ResourceKind.SocketStream) stream))
+                  (\settled. match settled {
+                    Err error |-> private_net_error a (Nonblocking (ResourceBracketResult e r)) error;
+                    Ok bracket |-> Ret (Coproduct (FSOp a) AmbientOp)
+                      (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                      (Result ResourceError (Nonblocking (ResourceBracketResult e r)))
+                      (Ok ResourceError (Nonblocking (ResourceBracketResult e r))
+                        (Completed (ResourceBracketResult e r) bracket))
+                  })
+              }
+            })
+    "#,
+    )?;
     Ok(())
 }

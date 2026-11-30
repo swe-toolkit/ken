@@ -319,6 +319,10 @@ pub fn listen(root: &FsHandle, address: &SocketAddressV1) -> NetResult<OwnedFd> 
 
 pub fn accept(listener: &OwnedFd) -> io::Result<OwnedFd> {
     crate::facility_v1::require(crate::facility_v1::HostFacilityV1::Accept4)?;
+    accept_cloexec(listener)
+}
+
+fn accept_cloexec(listener: &OwnedFd) -> io::Result<OwnedFd> {
     let fd = unsafe {
         libc::accept4(
             listener.as_raw_fd(),
@@ -331,6 +335,32 @@ pub fn accept(listener: &OwnedFd) -> io::Result<OwnedFd> {
         return Err(io::Error::last_os_error());
     }
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn nonblocking_result<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(error) if error.raw_os_error().is_some_and(|errno| {
+            errno == libc::EAGAIN || errno == libc::EWOULDBLOCK
+        }) => Ok(None),
+        other => other.map(Some),
+    }
+}
+
+pub fn accept_nonblocking(listener: &OwnedFd) -> io::Result<Option<OwnedFd>> {
+    // The executor exclusively owns the listener and runs synchronously.
+    // Linux accept4 does not inherit O_NONBLOCK from the listener.
+    crate::facility_v1::require(crate::facility_v1::HostFacilityV1::Accept4)?;
+    let raw = listener.as_raw_fd();
+    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let accepted = accept_cloexec(listener);
+    if unsafe { libc::fcntl(raw, libc::F_SETFL, flags) } < 0 {
+        // `accepted` owns any new descriptor and closes it on this path.
+        return Err(io::Error::last_os_error());
+    }
+    nonblocking_result(accepted)
 }
 
 // Only the IP arms reach this raw connect; Unix pins the leaf before socket().
@@ -372,12 +402,20 @@ pub fn connect(root: &FsHandle, address: &SocketAddressV1) -> NetResult<OwnedFd>
 }
 
 pub fn receive(stream: &OwnedFd, buffer: &mut [u8]) -> io::Result<usize> {
+    receive_with_flags(stream, buffer, 0)
+}
+
+pub fn receive_nonblocking(stream: &OwnedFd, buffer: &mut [u8]) -> io::Result<Option<usize>> {
+    nonblocking_result(receive_with_flags(stream, buffer, libc::MSG_DONTWAIT))
+}
+
+fn receive_with_flags(stream: &OwnedFd, buffer: &mut [u8], flags: libc::c_int) -> io::Result<usize> {
     let count = unsafe {
         libc::recv(
             stream.as_raw_fd(),
             buffer.as_mut_ptr().cast(),
             buffer.len(),
-            0,
+            flags,
         )
     };
     if count < 0 {
@@ -388,12 +426,20 @@ pub fn receive(stream: &OwnedFd, buffer: &mut [u8]) -> io::Result<usize> {
 }
 
 pub fn send(stream: &OwnedFd, buffer: &[u8]) -> io::Result<usize> {
+    send_with_flags(stream, buffer, libc::MSG_NOSIGNAL)
+}
+
+pub fn send_nonblocking(stream: &OwnedFd, buffer: &[u8]) -> io::Result<Option<usize>> {
+    nonblocking_result(send_with_flags(stream, buffer, libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT))
+}
+
+fn send_with_flags(stream: &OwnedFd, buffer: &[u8], flags: libc::c_int) -> io::Result<usize> {
     let count = unsafe {
         libc::send(
             stream.as_raw_fd(),
             buffer.as_ptr().cast(),
             buffer.len(),
-            libc::MSG_NOSIGNAL,
+            flags,
         )
     };
     if count < 0 {
@@ -771,13 +817,14 @@ fn send_to_raw(
     raw: &libc::sockaddr_storage,
     length: libc::socklen_t,
     bytes: &[u8],
+    flags: libc::c_int,
 ) -> io::Result<()> {
     let count = unsafe {
         libc::sendto(
             socket.fd.as_raw_fd(),
             bytes.as_ptr().cast(),
             bytes.len(),
-            libc::MSG_NOSIGNAL,
+            flags,
             raw as *const _ as *const libc::sockaddr,
             length,
         )
@@ -803,11 +850,35 @@ pub fn datagram_send_to(
     peer: &SocketAddressV1,
     bytes: &[u8],
 ) -> NetResult<()> {
+    datagram_send_to_with(socket, root, peer, |socket, raw, length| {
+        send_to_raw(socket, raw, length, bytes, libc::MSG_NOSIGNAL).map_err(io_identity)
+    })
+}
+
+pub fn datagram_send_to_nonblocking(
+    socket: &DatagramSocketV1,
+    root: &FsHandle,
+    peer: &SocketAddressV1,
+    bytes: &[u8],
+) -> NetResult<Option<()>> {
+    datagram_send_to_with(socket, root, peer, |socket, raw, length| {
+        nonblocking_result(send_to_raw(
+            socket, raw, length, bytes, libc::MSG_NOSIGNAL | libc::MSG_DONTWAIT,
+        )).map_err(io_identity)
+    })
+}
+
+fn datagram_send_to_with<T>(
+    socket: &DatagramSocketV1,
+    root: &FsHandle,
+    peer: &SocketAddressV1,
+    transfer: impl FnOnce(&DatagramSocketV1, &libc::sockaddr_storage, libc::socklen_t) -> NetResult<T>,
+) -> NetResult<T> {
     peer.validate().map_err(io_identity)?;
     match peer {
         SocketAddressV1::Inet4 { .. } | SocketAddressV1::Inet6 { .. } => {
             let (raw, length) = peer.as_sockaddr().map_err(io_identity)?;
-            send_to_raw(socket, &raw, length, bytes).map_err(io_identity)
+            transfer(socket, &raw, length)
         }
         SocketAddressV1::Unix { path } => {
             let FsHandle::Posix(root) = root else {
@@ -840,7 +911,7 @@ pub fn datagram_send_to(
                     .into_bytes(),
             };
             let (raw, length) = resolved.as_sockaddr().map_err(io_identity)?;
-            send_to_raw(socket, &raw, length, bytes).map_err(io_identity)
+            transfer(socket, &raw, length)
         }
     }
 }
@@ -913,10 +984,15 @@ pub struct DatagramReceivedV1 {
 /// Block for one datagram. `MSG_TRUNC` makes the kernel report the
 /// datagram's true length, so truncation into `buffer` is observable; the
 /// excess is discarded.
-pub fn datagram_receive_from(
-    socket: &DatagramSocketV1,
-    buffer: &mut [u8],
-) -> io::Result<DatagramReceivedV1> {
+pub fn datagram_receive_from(socket: &DatagramSocketV1, buffer: &mut [u8]) -> io::Result<DatagramReceivedV1> {
+    datagram_receive_from_with_flags(socket, buffer, libc::MSG_TRUNC)
+}
+
+pub fn datagram_receive_from_nonblocking(socket: &DatagramSocketV1, buffer: &mut [u8]) -> io::Result<Option<DatagramReceivedV1>> {
+    nonblocking_result(datagram_receive_from_with_flags(socket, buffer, libc::MSG_TRUNC | libc::MSG_DONTWAIT))
+}
+
+fn datagram_receive_from_with_flags(socket: &DatagramSocketV1, buffer: &mut [u8], flags: libc::c_int) -> io::Result<DatagramReceivedV1> {
     let mut storage: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
     let mut length = size_of::<libc::sockaddr_storage>() as libc::socklen_t;
     let count = unsafe {
@@ -924,7 +1000,7 @@ pub fn datagram_receive_from(
             socket.fd.as_raw_fd(),
             buffer.as_mut_ptr().cast(),
             buffer.len(),
-            libc::MSG_TRUNC,
+            flags,
             &mut storage as *mut _ as *mut libc::sockaddr,
             &mut length,
         )
@@ -959,6 +1035,148 @@ mod tests {
             flags >= 0 && flags & libc::FD_CLOEXEC != 0,
             "socket must be close-on-exec"
         );
+    }
+
+    /// Durable invariant (A1/A2/A7). MEASURED: the live listener and stream
+    /// stay blocking, and only the subsequent peer writes make bytes visible.
+    /// CLAIMED: WouldBlock is per-call. GAP: tests the leaves, not Ken reification.
+    #[test]
+    fn nonblocking_accept_and_receive_preserve_blocking_posture() {
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        fn flags(fd: &OwnedFd) -> libc::c_int {
+            let actual = unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) };
+            assert!(actual >= 0);
+            actual
+        }
+        let root = FsHandle::Virtual(0);
+        let listener = listen(&root, &SocketAddressV1::Inet4 {
+            octets: [127, 0, 0, 1], port: 0,
+        }).unwrap();
+        let assigned = local_address(&listener).unwrap();
+        let idle_flags = flags(&listener);
+        assert_eq!(idle_flags & libc::O_NONBLOCK, 0);
+        // Give a mutated blocking accept one connection after a deadline,
+        // making the first assertion fail instead of hanging the test.
+        let (finished, wait) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let (root, assigned) = (&root, &assigned);
+            let rescue = threads.spawn(move || {
+                if wait.recv_timeout(Duration::from_secs(2)).is_err() {
+                    let _ = connect(root, assigned).unwrap();
+                    true
+                } else {
+                    false
+                }
+            });
+            let idle = accept_nonblocking(&listener).unwrap();
+            finished.send(()).unwrap();
+            assert!(!rescue.join().unwrap(), "idle accept exceeded its deadline");
+            assert!(idle.is_none(), "idle listener accepted a connection");
+        });
+        assert_eq!(flags(&listener), idle_flags);
+        let ip_tx = connect(&root, &assigned).unwrap();
+        let ip_rx = accept_nonblocking(&listener).unwrap().unwrap();
+        assert_cloexec(&ip_rx);
+        assert_eq!(flags(&listener), idle_flags);
+        let (unix_rx, unix_tx) = UnixStream::pair().unwrap();
+        for (rx, tx) in [(ip_rx, ip_tx), (unix_rx.into(), unix_tx.into())] {
+            assert_eq!(flags(&rx) & libc::O_NONBLOCK, 0);
+            let mut bytes = [0; 4];
+            let (finished, wait) = std::sync::mpsc::channel();
+            std::thread::scope(|threads| {
+                let writer = threads.spawn(move || {
+                    // If MSG_DONTWAIT is removed, feed a distinguishable
+                    // byte after the deadline, then close the writer.
+                    let message: &[u8] = if wait.recv_timeout(Duration::from_secs(2)).is_ok() {
+                        b"ping"
+                    } else {
+                        b"x"
+                    };
+                    assert_eq!(send(&tx, message).unwrap(), message.len());
+                    tx
+                });
+                let idle = receive_nonblocking(&rx, &mut bytes).unwrap();
+                finished.send(()).unwrap();
+                let tx = writer.join().unwrap();
+                assert_eq!(idle, None, "idle stream did not return WouldBlock");
+                assert_eq!(flags(&rx) & libc::O_NONBLOCK, 0);
+                assert_eq!(receive_nonblocking(&rx, &mut bytes).unwrap(), Some(4));
+                assert_eq!(&bytes, b"ping");
+                assert_eq!(receive_nonblocking(&rx, &mut bytes).unwrap(), None);
+                let writer = threads.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(30));
+                    assert_eq!(send(&tx, b"z").unwrap(), 1);
+                });
+                assert_eq!(receive(&rx, &mut bytes).unwrap(), 1);
+                assert_eq!(bytes[0], b'z');
+                writer.join().unwrap();
+            });
+        }
+    }
+
+    /// Durable invariant (A4). MEASURED: a bounded fill of a Unix stream
+    /// makes positive progress until it reports WouldBlock without a drain.
+    /// CLAIMED: short writes are progress, full queues are not. GAP: no fixed
+    /// byte count or number of sends is promised by the kernel.
+    #[test]
+    fn nonblocking_stream_send_reaches_full_queue_after_progress() {
+        use std::os::unix::net::UnixStream;
+        let (_peer, writer) = UnixStream::pair().unwrap();
+        // Ensure the row exits even if a regression uses a blocking send.
+        writer.set_write_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let writer: OwnedFd = writer.into();
+        let bytes = [7; 65536];
+        let mut delivered = 0;
+        for _ in 0..64 {
+            match send_nonblocking(&writer, &bytes).unwrap() {
+                Some(count) => {
+                    assert!((1..=bytes.len()).contains(&count));
+                    delivered += count;
+                }
+                None => {
+                    assert!(delivered > 0);
+                    return;
+                }
+            }
+        }
+        panic!("bounded fill never observed WouldBlock");
+    }
+
+    /// Durable invariant (A3/A5). MEASURED: the empty Unix receive yields
+    /// WouldBlock, a sent datagram yields its exact bytes and sender, and
+    /// bounded sends fill the receiver. GAP: not a fixed Linux queue length.
+    #[test]
+    fn nonblocking_datagram_distinguishes_empty_queue_receipt_and_full_queue() {
+        let dir = std::env::temp_dir().join(format!("px12-dgram-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        struct Cleanup(std::path::PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let _cleanup = Cleanup(dir.clone());
+        let root = FsHandle::Posix(crate::open_root(&crate::RootPath::new(&dir).unwrap()).unwrap());
+        let address = |name| SocketAddressV1::Unix {
+            path: dir.join(name).into_os_string().into_encoded_bytes(),
+        };
+        let source = address("tx");
+        let dest = address("rx");
+        let tx = datagram_bind(&root, &source).unwrap();
+        let rx = datagram_bind(&root, &dest).unwrap();
+        let mut bytes = [0; 3];
+        assert_eq!(datagram_receive_from_nonblocking(&rx, &mut bytes).unwrap(), None);
+        assert_eq!(datagram_send_to_nonblocking(&tx, &root, &dest, b"abc").unwrap(), Some(()));
+        assert_eq!(datagram_receive_from_nonblocking(&rx, &mut bytes).unwrap(), Some(DatagramReceivedV1 {
+            delivered: 3, datagram_length: 3, sender: Some(source),
+        }));
+        assert_eq!(&bytes, b"abc");
+        for _ in 0..128 {
+            if datagram_send_to_nonblocking(&tx, &root, &dest, b"fill").unwrap().is_none() {
+                return;
+            }
+        }
+        panic!("bounded datagram fill never observed WouldBlock");
     }
 
     #[test]
