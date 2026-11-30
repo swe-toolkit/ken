@@ -5,6 +5,7 @@
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
+use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -75,9 +76,14 @@ fn signal(pid: u32, sig: libc::c_int) {
 }
 
 fn process_gone(pid: u32) -> bool {
-    let path = format!("/proc/{pid}/stat");
-    match std::fs::read_to_string(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+    classify_proc_stat(std::fs::read_to_string(format!("/proc/{pid}/stat")))
+}
+
+fn classify_proc_stat(read: io::Result<String>) -> bool {
+    match read {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+        // A process reaped after open can disappear before the procfs read.
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => true,
         Ok(stat) => {
             stat.rsplit_once(") ")
                 .and_then(|(_, rest)| rest.chars().next())
@@ -85,6 +91,36 @@ fn process_gone(pid: u32) -> bool {
         }
         Err(error) => panic!("read child proc stat: {error}"),
     }
+}
+
+// MEASURED: the same classifier used by process_gone accepts NotFound,
+// ESRCH and a zombie, rejects a running child, and panics on denial.
+// CLAIMED: the observer distinguishes disappearance from a read failure.
+// THE GAP: injecting read results does not reproduce the kernel race.
+#[test]
+fn proc_stat_not_found_counts_as_gone() {
+    assert!(classify_proc_stat(Err(io::ErrorKind::NotFound.into())));
+}
+
+#[test]
+fn proc_stat_esrch_counts_as_gone() {
+    assert!(classify_proc_stat(Err(io::Error::from_raw_os_error(3))));
+}
+
+#[test]
+fn proc_stat_zombie_counts_as_gone() {
+    assert!(classify_proc_stat(Ok("123 (child) Z 1 123 123".into())));
+}
+
+#[test]
+fn proc_stat_running_does_not_count_as_gone() {
+    assert!(!classify_proc_stat(Ok("123 (child) R 1 123 123".into())));
+}
+
+#[test]
+#[should_panic(expected = "read child proc stat:")]
+fn proc_stat_permission_denied_panics() {
+    classify_proc_stat(Err(io::ErrorKind::PermissionDenied.into()));
 }
 
 fn child_pid(parent: &mut Child) -> u32 {
