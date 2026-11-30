@@ -729,7 +729,7 @@ this is a recorded no-reference-contact statement.
 ### buffer-io/transfer-failures-remain-errors
 
 - status: **RED-UNTIL-REMAINING-PR-C-ARMS — partial reaching evidence only**
-- spec: `38 §1.7.2`; PX8-T D2/AC3
+- spec: `38 §1.7.2`/`§1.13.4`; PX8-T D2/AC3
 - GREEN arms: `Closed`, `ResourceKindMismatch`, `RightNotHeld`, and
   `BufferLimit` independently reach in
   `effect_v1::tests::bounded_positioned_io_reaches_progress_mismatch_and_ordered_bindings`;
@@ -746,8 +746,10 @@ this is a recorded no-reference-contact statement.
 - expect: every arm remains an error carrying its own identity; none constructs
   `ReadProgress` or `WriteProgress`; `Interrupted` is not silently retried or
   reclassified as short success
-- expect: `WouldBlock` is absent from the PX8 progress vocabulary; the PX12
-  asynchronous seam cannot be accepted as a PX8 status
+- expect: `WouldBlock` is absent from `ReadProgress` and `WriteProgress`;
+  it is the `Nonblocking.WouldBlock` outcome of §1.13.4's five nonblocking
+  operations, not an error or PX8 progress value. Blocking operations never
+  return it.
 - why: this closes the error side of the partition. Positive-short success does
   not license a generic fallback that turns unrelated failures into progress.
 

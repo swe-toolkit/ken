@@ -695,7 +695,7 @@ unrelated `ElabEnv` does not satisfy them.
 
 - promise class: **normative compatibility vector** — the thirty pre-existing
   floor members are closed in this fixture's two directions
-- spec: `30-taxonomy §4` (current 57-name floor; this fixture tests the
+- spec: `30-taxonomy §4` (current 58-name floor; this fixture tests the
   thirty pre-existing members), `33 §3.3` (the exact floor, three Pair
   companions, and no convenience-global fallback), `39 §2.0` step 4
 - given: in a fresh harness arm, first use the ordinary non-loader elaboration
@@ -824,7 +824,7 @@ sentinel beside the current contract.
   thirty-name subset and each constructor's scope are contract values; reuse
   of checked identities, allocator accounting, and trust remain durable
   relations
-- spec: `30-taxonomy §4` (current 57-name floor; this vector covers the
+- spec: `30-taxonomy §4` (current 58-name floor; this vector covers the
   original thirty-member subset), `33 §3.3`, `39 §2.0`,
   `38 §1.11.1–§1.11.2`
 - given: create a fresh `ElabEnv` and record the `GlobalId` and declaration kind
@@ -936,7 +936,7 @@ sentinel beside the current contract.
   and unchanged `trusted_base()` identities.
   A change to these thirty identities or their constructor scopes is a
   **contract change**, not routine test maintenance. A change to the complete
-  57-name roster is also a contract change and belongs in the full inventory
+  58-name roster is also a contract change and belongs in the full inventory
   case in `minimality.md` plus the dedicated increment cases below; do not
   broaden this historical subset silently. Never refresh a roster or
   constructor table merely because the implementation reports a new value.
@@ -952,12 +952,30 @@ sentinel beside the current contract.
   FS/resource additions and their constructor dispositions. The later scoped
   families, State, Console/Char, and Inc3a additions are covered by dedicated
   route cases and
-  the exact 57-name inventory in `minimality.md`. This is a conformance
+  the exact 58-name inventory in `minimality.md`. This is a conformance
   expectation, not a
   measurement;
   no official conformance-runner result is claimed. **THE GAP:** every
   constructor must retain its recorded parent identity, and equal-shaped or
   same-spelling substitutions must not replace a floor identity.
+
+### surface/modules/nonblocking-outcome-homes-share-one-identity
+
+- promise class: normative compatibility vector.
+- spec: `30-taxonomy §4`, `33 §3.3`, and `38 §1.13.4`.
+- given: in separate Strict roots, import `Nonblocking`, `Completed`, and
+  `WouldBlock` through `Capability.Net.Stream` and
+  `Capability.Net.Datagram`. Record the checked IDs and parent IDs for the
+  type and both constructors. Also typecheck a client that constructs a
+  `Nonblocking Unit` value through one home and consumes it through the
+  other. Pair with a local same-shaped outcome family as a distinct-type
+  control.
+- expect: both homes resolve the same prelude `Nonblocking` ID and the
+  same `Completed` and `WouldBlock` constructor IDs, each with parent
+  `Nonblocking`. The cross-home value is accepted; the local-family control
+  is not accepted as `Nonblocking`. Neither home exposes a second family.
+- why: the stream and datagram operations share one checked outcome family;
+  same-shaped constructors do not establish shared identity.
 
 ### surface/modules/abi-s2-and-rt-clock-floor-types-preserve-identities
 
@@ -2522,8 +2540,8 @@ already built.
 | `pub` | eligible `pub` accepts; each named insertion rejects | eligibility is declaration-specific | unmodified production control per row; fixity row gated |
 | caller import | adding only the dependency's own import flips its verdict | a dependency cannot borrow caller imports | caller and provider sources otherwise fixed |
 | dependency import | adding only the caller's own import flips its verdict | dependency imports do not leak back | dependency source byte-identical |
-| floor/global | the thirty pre-existing identities resolve to their recorded IDs; source-visible parent-derived constructors accept; bare ambient and `Empty` reject; explicit import accepts | this vector covers the original subset, not the entire current 57-name roster | actual primitive uses, exact ids/parentage, six FS/resource additions and their constructor scopes, scoped `Coproduct`/`Instant`/`ITree`, bare `MkUnit`/`MkFileError`, definitionally equal ambient type, imported control; ConsoleStream and eqChar have dedicated cases |
-| current floor inventory | the signature traversal and internal-provision set close to 57 exact identities, with parent-derived constructor inventory | the current floor is 8 signature plus 49 internal-provision identities and adds no trust; `DirectoryHandle`, `DirectoryProgress`, `SocketAddress`, `MonotonicInstant`, and `Deadline` are internal-provision, with the DirectoryHandle constructor and SocketAddress representation constructors private | `../taxonomy/minimality.md` holds the exact roster; its carried measurements remain historical and no official runner is claimed |
+| floor/global | the thirty pre-existing identities resolve to their recorded IDs; source-visible parent-derived constructors accept; bare ambient and `Empty` reject; explicit import accepts | this vector covers the original subset, not the entire current 58-name roster | actual primitive uses, exact ids/parentage, six FS/resource additions and their constructor scopes, scoped `Coproduct`/`Instant`/`ITree`, bare `MkUnit`/`MkFileError`, definitionally equal ambient type, imported control; ConsoleStream, eqChar, and the Nonblocking home-identity pair have dedicated cases |
+| current floor inventory | the signature traversal and internal-provision set close to 58 exact identities, with parent-derived constructor inventory | the current floor is 8 signature plus 50 internal-provision identities and adds no trust; `Nonblocking`, `DirectoryHandle`, `DirectoryProgress`, `SocketAddress`, `MonotonicInstant`, and `Deadline` are internal-provision, with `Nonblocking` re-exported by the Stream and Datagram homes as one identity | `../taxonomy/minimality.md` holds the exact roster; its carried measurements remain historical and no official runner is claimed |
 | Inc3a direct-tree vocabulary | roots-loaded and rootless entry resolve ConsoleOp's four cases, response reductions, itree_bind and resp_coproduct; bare bind is unbound on every route | the scoped families and operation names are the source contract; bare constructors and bind each have same-route positive controls | same-route qualified positives, local-family controls, and captured itree_bind identity; no ambient `bind` alias is claimed |
 | State direct operations | two routes use typed state_get, state_put, and run_state references; each protected operation has a collision control and local get/put declarations remain legal | the three checked operation IDs are source-nameable; this case does not claim fold execution | exact typed direct-tree signatures and separate same-name/local-name pairs |
 | Inc3a package homes | each of 24 ordinary H names has its own import/omission pair; eight FixedWidth conversions have separate range vectors | the target home set is 96: 81 base rows minus 17 retired FileOperation rows plus 32 additions | `seed-strict-package-homes.md` covers the exact new names and ranges; the counts are normative targets, not test-run measurements |
@@ -3057,6 +3075,7 @@ monotone-downward and revocation management actions remain runner/host-internal
   `prelude-floor-reuses-exact-types-and-constructors`,
   `prelude-protected-name-bindings-and-lookalike-matrix`,
   `buffer-window-home-and-local-name-are-distinct`,
+  `nonblocking-outcome-homes-share-one-identity`,
   `ord-nat-class-owner-and-reexport-use-one-dictionary`, and
   `prelude-head-does-not-transfer-orphan-ownership`.
 - **ITree source resolution** (`30 §4`, `33 §3.3`, `36 §2.1`):
