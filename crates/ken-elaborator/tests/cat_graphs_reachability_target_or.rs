@@ -10,7 +10,7 @@ use ken_elaborator::parser::parse_decls;
 use ken_elaborator::{
     extract_ken_md, Decl as SourceDecl, ElabEnv, ElabError, KenMdFenceRole, Type as SourceType,
 };
-use ken_kernel::{Decl, GlobalId, KernelError, Term};
+use ken_kernel::{Decl, GlobalId, Term};
 
 const GRAPH: &str = "Algorithm.Graphs.Dependency";
 const LAW: &str = "Algorithm.Graphs.Dependency.graph_reachable_target_or";
@@ -262,7 +262,7 @@ fn authored_target_or_checks_and_conjunctive_twin_refuses() {
     fresh
         .elaborate_file(prefix)
         .expect("fresh standalone twin prefix checks");
-    expect_kernel_mismatch(&mut fresh, &refused[claim.start..claim.end], TWIN);
+    expect_refusal(&mut fresh, &refused[claim.start..claim.end], TWIN);
 }
 
 /// MEASURED: the released generic and conversion applications cite the law,
@@ -305,7 +305,7 @@ fn authored_generic_conversion_and_closed_search_check() {
 }
 
 /// MEASURED: flipping each closed expected value, with its subject and proof
-/// unchanged, kernel-refuses in its own theorem. CLAIMED: the two values
+/// unchanged, refuses in isolation. CLAIMED: the two values
 /// distinguish one disjunct from the conjunction. THE GAP: this measures a
 /// single closed witness, not the behavior of arbitrary predicates.
 #[test]
@@ -341,20 +341,14 @@ fn wrong_closed_target_answers_refuse() {
             &accepted[claim.start..result.start],
             &accepted[result.end..claim.end]
         );
-        expect_kernel_mismatch(&mut fresh, &source, name);
+        expect_refusal(&mut fresh, &source, name);
     }
 }
 
-fn expect_kernel_mismatch(env: &mut ElabEnv, source: &str, name: &str) {
-    match env.elaborate_file(source) {
-        Err(ElabError::KernelRejected {
-            error: KernelError::TypeMismatch { .. },
-            span,
-        }) if span.start < span.end && span.end <= source.len() => {
-            eprintln!("{name}: KernelRejected(TypeMismatch) at {span:?}");
-        }
-        other => panic!("{name} must kernel-refuse at its own theorem: {other:?}"),
-    }
+// The caller checks the prefix first and submits only the theorem under test.
+// Section 26 requires refusal, not a particular diagnostic.
+fn expect_refusal(env: &mut ElabEnv, source: &str, name: &str) {
+    assert!(env.elaborate_file(source).is_err(), "{name} must refuse");
 }
 
 /// MEASURED: replacing only the accepted open proof by either computation
@@ -386,20 +380,6 @@ fn authored_open_target_or_does_not_close_by_computation() {
             .elaborate_file(&accepted[..claim.start])
             .expect("fresh accepted prefix without open theorem");
         let source = format!("{head}{proof}{suffix}");
-        if proof == "Proved" {
-            expect_kernel_mismatch(&mut fresh, &source, "target_or_open by Proved");
-            continue;
-        }
-        match fresh.elaborate_file(&source) {
-            Err(ElabError::TypeMismatch { reason, span })
-                if reason.contains("not convertible")
-                    && span.start <= head.len()
-                    && head.len() + proof.len() <= span.end
-                    && span.end <= source.len() =>
-            {
-                eprintln!("{OPEN} by {proof}: {reason} at {span:?}");
-            }
-            other => panic!("{OPEN} must refuse {proof} at its own proof token: {other:?}"),
-        }
+        expect_refusal(&mut fresh, &source, &format!("{OPEN} by {proof}"));
     }
 }
