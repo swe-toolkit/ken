@@ -392,7 +392,7 @@ jobs:
         run: >-
           scripts/run-ci-shard.sh
           "$(python3 -c 'import json; print(len(json.load(open("duration-filters/assignments.json"))["bins"][${{ matrix.shard }} - 1]["tests"]))')"
-          "$(<duration-filters/bin-${{ matrix.shard }}.expr)"
+          "duration-filters/bin-${{ matrix.shard }}.filters"
           "workspace-nextest-${{ matrix.shard }}.log"
       - name: Emit workspace terminal timing artifact
         if: always()

@@ -2,7 +2,7 @@
 # Execute only a validated non-empty planned shard selection.
 set -euo pipefail
 planned=$1
-filter=$2
+filter_file=$2
 log_path=${3:-}
 if [ "$planned" -eq 0 ]; then
   if [ -n "$log_path" ]; then
@@ -11,11 +11,7 @@ if [ "$planned" -eq 0 ]; then
   fi
   exit 0
 fi
-command=(
-  cargo nextest run --workspace --locked
-  --status-level none --final-status-level pass --color never
-  -E "$filter"
-)
+command=(python3 "$(dirname "$0")/ci-duration-shard.py" run-filtersets "$planned" "$filter_file")
 if [ -z "$log_path" ]; then
   "${command[@]}"
 else

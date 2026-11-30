@@ -95,9 +95,10 @@ chmod +x bin/cargo
 : > dispatch.log
 for n in $(seq 1 7); do
   expected_planned=$(python3 -c "import json; print(len(json.load(open('filters/assignments.json'))['bins'][$n - 1]['tests']))")
-  expected_expression=$(<"filters/bin-$n.expr")
+  filter_file="filters/bin-$n.filters"
+  expected_expression=$(python3 -c 'import json,sys; print(json.load(open("filters/assignments.json"))["bins"][int(sys.argv[1])-1]["filter"])' "$n")
   dispatched_planned=$expected_planned
-  LOG="$root/dispatch.log" PATH="$root/bin:$PATH" "$repo/scripts/run-ci-shard.sh" "$dispatched_planned" "$expected_expression"
+  LOG="$root/dispatch.log" PATH="$root/bin:$PATH" "$repo/scripts/run-ci-shard.sh" "$dispatched_planned" "$filter_file"
   if [ "$expected_planned" -eq 0 ]; then
     ! grep -Fqx "nextest run --workspace --locked --status-level none --final-status-level pass --color never -E $expected_expression" dispatch.log
   else
@@ -105,9 +106,9 @@ for n in $(seq 1 7); do
   fi
 done
 # Immutable expected plan metadata catches a zeroed dispatch of a nonempty bin.
-expected_expression=$(<filters/bin-1.expr)
+expected_expression=$(python3 -c 'import json; print(json.load(open("filters/assignments.json"))["bins"][0]["filter"])')
 : > mutation.log
-LOG="$root/mutation.log" PATH="$root/bin:$PATH" "$repo/scripts/run-ci-shard.sh" 0 "$expected_expression"
+LOG="$root/mutation.log" PATH="$root/bin:$PATH" "$repo/scripts/run-ci-shard.sh" 0 filters/bin-1.filters
 if assert_expected_command "$expected_expression" mutation.log; then
   exit 1
 fi
