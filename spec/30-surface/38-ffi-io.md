@@ -1577,12 +1577,12 @@ signature is homed by analogy.
 > The seven `Net` stream host operations are `NativeTested`: they
 > execute on the checked interpreter and on the native lane, and a
 > declared `Net` grant no longer refuses a native build. The four
-> datagram operations of §1.13.1, the three option-family operations of
-> §1.13.2 and §1.13.3's resolver operation are interpreter-only.
-> PX12-NONBLOCKING Inc A adds the interpreter-only operations of
-> §1.13.4 without changing the blocking operations' availability. No
-> seed execution, official conformance, CI, publication, landing or
-> trusted-base measurement is claimed by this Spec addition.
+> datagram operations of §1.13.1 and three option-family operations of
+> §1.13.2 are also `NativeTested`. The §1.13.3 resolver operation remains
+> interpreter-only. PX12-NONBLOCKING Inc A adds the interpreter-only
+> operations of §1.13.4 without changing the blocking operations'
+> availability. No seed execution, official conformance, CI, publication,
+> landing or trusted-base measurement is claimed by this Spec addition.
 
 `SocketAddress` is a closed, opaque three-arm type: IPv4 carries four
 `UInt8` octets and a `UInt16` port; IPv6 carries sixteen `UInt8`
@@ -1797,13 +1797,11 @@ growth is an operator stop.
 
 #### 1.13.1 Typed datagram sockets (PX11-DATAGRAM-SOCKETS)
 
-> **Status: specified; host and interpreter lanes only.** The four
-> datagram operations are `RepresentedUnavailable`. The shared executor
-> admits them through an explicit interpreter-only roster (with
-> §1.13.2's and §1.13.3's operations); the native ABI keeps its own
-> `NativeTested` gate. Native parity is a successor node. No seed
-> execution, official conformance, CI, publication, landing or
-> trusted-base measurement is claimed by this Spec addition.
+> **Status: specified; datagram-socket native parity is PX11 Inc B.** The
+> four datagram operations are `NativeTested`: they execute on the checked
+> interpreter and native lanes. A declared `Net` grant no longer refuses a
+> native build. No seed execution, official conformance, CI, publication,
+> landing or trusted-base measurement is claimed by this Spec addition.
 
 A datagram socket binds to a typed `SocketAddress`, sends one bounded
 datagram to a typed peer, and receives one datagram together with its
@@ -1967,27 +1965,19 @@ reuse `SendSocket`, `ReceiveSocket`, `LocalSocketAddress` (idempotent) and
 receive and local address, and the peer for send. No new `IOError`
 constructor is added.
 
-**Native refusal.** A native build of a program that uses a datagram
-operation fails at build time with the existing refusal: `N0001`,
-`LoweringCause::Fragment`, reason
-`effect <owner>::FSOp.<decimal code> is a represented unavailable lane`,
-where the code is one of 1800–1803. Which of the four is reached first is
-incidental to source order. The four operations are absent from the native
-host-effect consumer roster, the native ABI refuses them at run time, and
-its request decoder has no arm for them; no datagram code is emitted. A
-stream-only program still builds and runs natively. No new kernel rule or
-trusted postulate is authorized.
+**Native parity.** The four datagram operations, with codes 1800–1803,
+are `NativeTested` on the checked interpreter and native lanes. The
+previous represented-unavailable `N0001` refusal no longer applies. No
+new kernel rule or trusted postulate is authorized.
 
 #### 1.13.2 Typed socket option families (PX11-SOCKET-OPTION-FAMILIES)
 
-> **Status: specified; host and interpreter lanes only.** The three
-> option-family operations are `RepresentedUnavailable`. The shared
-> executor admits them through the same explicit interpreter-only roster
-> as §1.13.1's four, which with §1.13.3's resolver names eight
-> operations; the native ABI keeps its own `NativeTested` gate. Native
-> parity is a successor node. No seed execution, official conformance,
-> CI, publication, landing or trusted-base measurement is claimed by this
-> Spec addition.
+> **Status: specified; socket-option native parity is PX11 Inc A.** The
+> three option-family operations are `NativeTested`: they execute on the
+> checked interpreter and native lanes. A declared `Net` grant no longer
+> refuses a native build. No seed execution, official conformance, CI,
+> publication, landing or trusted-base measurement is claimed by this Spec
+> addition.
 
 A socket option is a member of a closed, typed family; there is no integer
 `(level, optname)` form anywhere in the surface. Two options are settable
@@ -2098,26 +2088,20 @@ repeating a set to the same value leaves the same state.
 `with_reusable_socket_listener` reuses `ListenSocket`. No new `IOError`
 constructor is added.
 
-**Native refusal.** A native build of a program that uses an option-family
-operation fails at build time with the existing refusal: `N0001`,
-`LoweringCause::Fragment`, reason
-`effect <owner>::FSOp.<decimal code> is a represented unavailable lane`,
-where the code is one of 1804–1806. Which one is reached first is
-incidental to source order. The three operations are absent from the
-native host-effect consumer roster, the native ABI refuses them at run
-time, and its request decoder has no arm for them. A stream-only program
-still builds and runs natively. No new kernel rule, trusted postulate or
-host facility is authorized; `setsockopt` and `getsockopt` ride the
-existing socket facilities.
+**Native parity.** The three option-family operations, with codes
+1804–1806, are `NativeTested` on the checked interpreter and native lanes.
+The previous represented-unavailable `N0001` refusal no longer applies.
+No new kernel rule, trusted postulate or host facility is authorized;
+`setsockopt` and `getsockopt` ride the existing socket facilities.
 
 #### 1.13.3 Injected name resolver (PX11-INJECTED-RESOLVER)
 
 > **Status: specified; host and interpreter lanes only.** The resolver
 > operation is `RepresentedUnavailable`. The shared executor admits it
-> through the same explicit interpreter-only roster as §1.13.1's and
-> §1.13.2's operations. The native ABI keeps its own `NativeTested` gate.
-> No seed execution, official conformance, CI, publication, landing or
-> trusted-base measurement is claimed by this Spec addition.
+> through its explicit interpreter-only roster. The native ABI keeps its
+> own `NativeTested` gate. No seed execution, official conformance, CI,
+> publication, landing or trusted-base measurement is claimed by this Spec
+> addition.
 
 A program turns a host name into socket addresses only through a resolver
 its manifest declares. Resolution is a service boundary, not a syscall, so
