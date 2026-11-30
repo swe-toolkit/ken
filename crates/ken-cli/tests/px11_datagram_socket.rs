@@ -3,10 +3,12 @@
 //! datagram leaf. AC-1 runs each data-plane case in both lanes, with
 //! identical argv and separate fresh roots and processes.
 
-use std::os::unix::process::CommandExt;
-use std::sync::OnceLock;
+use std::io::ErrorKind;
+use std::os::unix::{net::UnixDatagram, process::CommandExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
@@ -43,6 +45,7 @@ fn native_build(name: &str, work: &Path) -> (Output, PathBuf) {
 
 const ARGV0: &str = "A0";
 static EXCHANGE: OnceLock<PathBuf> = OnceLock::new();
+static RECEIPT: OnceLock<PathBuf> = OnceLock::new();
 static ROOT_BIND: OnceLock<PathBuf> = OnceLock::new();
 static WRONG_GRANT: OnceLock<PathBuf> = OnceLock::new();
 static STALE_SENDER: OnceLock<PathBuf> = OnceLock::new();
@@ -169,6 +172,112 @@ fn px11_datagram_truncation_reports_truncated_fit_and_prefix() {
 }
 
 /// Run the rooted bind fixture: FS AFull "./jail", Net Unix.
+fn receive_external_datagram(native: Option<&Path>, payload: &[u8], named: bool) -> Output {
+    const FIXTURE: &str = "px11_datagram_receipt.ken";
+    let root = temp_root();
+    let receiver = root.path().join("receiver.sock");
+    let sender = if named {
+        UnixDatagram::bind(root.path().join("sender.sock"))
+    } else {
+        UnixDatagram::unbound()
+    }
+    .expect("create independent Unix datagram sender");
+    sender.set_nonblocking(true).unwrap();
+
+    let mut command = if let Some(artifact) = native {
+        let mut command = Command::new(artifact);
+        command.arg0(ARGV0);
+        command
+    } else {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        command
+            .arg("run")
+            .arg(fixture(FIXTURE))
+            .arg("--")
+            .arg(ARGV0);
+        command
+    };
+    let mut child = command
+        .arg(&receiver)
+        .current_dir(root.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn datagram receiver");
+
+    // The receive is blocking. A successful send proves the peer is ready;
+    // the deadline also lets a broken receive path fail without hanging CI.
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut sent = None;
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break Ok(()),
+            Ok(None) => {}
+            Err(error) => break Err(error.to_string()),
+        }
+        if Instant::now() >= deadline {
+            break Err("timed out waiting for datagram receiver".into());
+        }
+        if sent.is_none() {
+            match sender.send_to(payload, &receiver) {
+                Ok(bytes) => sent = Some(bytes),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::NotFound | ErrorKind::ConnectionRefused | ErrorKind::WouldBlock
+                    ) => {}
+                Err(error) => break Err(error.to_string()),
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    let output = child.wait_with_output().expect("collect datagram receiver");
+    assert!(result.is_ok(), "{result:?}; {}", describe(&output));
+    assert_eq!(sent, Some(payload.len()), "{}", describe(&output));
+    output
+}
+
+fn assert_receipt_class(payload: &[u8], named: bool, expected: i32) {
+    let artifact = native_artifact("px11_datagram_receipt.ken", &RECEIPT);
+    let interpreter = receive_external_datagram(None, payload, named);
+    let native = receive_external_datagram(Some(artifact), payload, named);
+    assert_eq!(
+        interpreter.status.code(),
+        Some(expected),
+        "{}",
+        describe(&interpreter)
+    );
+    assert!(interpreter.stdout.is_empty() && interpreter.stderr.is_empty());
+    parity(&interpreter, &native);
+}
+
+/// Spec 38 §1.13.1; promise class: durable invariant. MEASURED: sending an
+/// empty packet through a real named or unnamed Unix socket selects
+/// EmptyDatagram with Some or None, respectively, in both execution lanes.
+/// CLAIMED: a zero-length datagram is a receipt, and preserves sender presence.
+/// THE GAP: the Some payload's exact address is covered by the exchange rows,
+/// not by this constructor-presence probe.
+#[test]
+fn px11_datagram_empty_receipt_preserves_sender_presence() {
+    assert_receipt_class(b"", true, 11);
+    assert_receipt_class(b"", false, 12);
+}
+
+/// Spec 38 §1.13.1; promise class: durable invariant. MEASURED: the same
+/// one-byte payload and receive window yield WholeDatagram, with Some for a
+/// named Unix sender and None for an unnamed one, on both lanes.
+/// CLAIMED: absence of a representable sender does not discard the packet.
+/// THE GAP: this witnesses unnamed Unix senders, not abstract/scoped senders,
+/// and classifies the receipt rather than inspecting the payload bytes.
+#[test]
+fn px11_datagram_nonempty_receipt_distinguishes_unnamed_sender() {
+    assert_receipt_class(b"x", true, 13);
+    assert_receipt_class(b"x", false, 14);
+}
+
 fn unix_root_bind(leaf_from_root: &str, native: Option<&Path>) -> (Output, PathBuf, tempfile::TempDir) {
     let root = temp_root();
     let canonical = std::fs::canonicalize(root.path()).unwrap();

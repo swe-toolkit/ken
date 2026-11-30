@@ -1,0 +1,120 @@
+program capabilities FS AFull, Net Unix, RootExecution Allow
+
+import Capability.Net.Datagram
+  (SocketAddress,
+    socket_unix_path,
+    DatagramFit,
+    DatagramReceipt,
+    with_datagram_socket,
+    receive_datagram)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+-- Report both receipt decisions separately, without choosing an expected
+-- constructor from argv. The test harness supplies the datagram and sender.
+fn receipt_code (receipt : DatagramReceipt) : UInt8 =
+  match receipt {
+    DatagramReceipt.EmptyDatagram sender ↦
+      match sender {
+        Some _ ↦ 11 : UInt8;
+        None ↦ 12 : UInt8
+      };
+    DatagramReceipt.ReceivedDatagram _ _ fit sender ↦
+      match fit {
+        DatagramFit.WholeDatagram ↦
+          match sender {
+            Some _ ↦ 13 : UInt8;
+            None ↦ 14 : UInt8
+          };
+        DatagramFit.TruncatedDatagram ↦ 80 : UInt8
+      }
+  }
+
+proc buffer_body
+      (socket : Resource ResourceKind.SocketDatagram) (buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult UInt8 UInt8)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError DatagramReceipt)
+    (ResourceBodyResult UInt8 UInt8)
+    (receive_datagram AFull socket buffer (MkBufferWindow (0 : Int) (16 : Int)))
+    (λoutcome.
+      host_pure
+        AFull
+        (ResourceBodyResult UInt8 UInt8)
+        (match outcome {
+          Ok receipt ↦ ResourceBodyOk UInt8 UInt8 (receipt_code receipt);
+          Err _ ↦ ResourceBodyErr UInt8 UInt8 (81 : UInt8)
+        }))
+
+proc socket_body
+      (socket : Resource ResourceKind.SocketDatagram)
+    : HostIO AFull (ResourceBodyResult UInt8 UInt8)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult UInt8 UInt8))
+    (ResourceBodyResult UInt8 UInt8)
+    (withBuffer AFull UInt8 UInt8 (16 : Int) (buffer_body socket))
+    (λoutcome.
+      host_pure
+        AFull
+        (ResourceBodyResult UInt8 UInt8)
+        (match outcome {
+          Ok (ResourceBracketOk code) ↦ ResourceBodyOk UInt8 UInt8 code;
+          Ok _ ↦ ResourceBodyErr UInt8 UInt8 (82 : UInt8);
+          Err _ ↦ ResourceBodyErr UInt8 UInt8 (83 : UInt8)
+        }))
+
+fn exit_for (outcome : Result ResourceError (ResourceBracketResult UInt8 UInt8)) : ExitCode =
+  match outcome {
+    Ok (ResourceBracketOk code) ↦ ExitCode.Failure code;
+    Ok _ ↦ ExitCode.Failure 84;
+    Err _ ↦ ExitCode.Failure 85
+  }
+
+fn last_argument (arguments : List Bytes) : Option Bytes =
+  match arguments {
+    Nil ↦ None Bytes;
+    Cons first rest ↦
+      match last_argument rest {
+        None ↦ Some Bytes first;
+        Some last ↦ Some Bytes last
+      }
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match last_argument arguments {
+        None ↦ host_pure AFull ExitCode (ExitCode.Failure 87);
+        Some path ↦
+          match socket_unix_path path {
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 86);
+            Ok address ↦
+              match caps {
+                ProgramCaps.MkProgramCaps cap ↦
+                  host_bind
+                    AFull
+                    (Result ResourceError (ResourceBracketResult UInt8 UInt8))
+                    ExitCode
+                    (with_datagram_socket AFull UInt8 UInt8 cap address socket_body)
+                    (λoutcome. host_pure AFull ExitCode (exit_for outcome))
+              }
+          }
+      }
+  }
