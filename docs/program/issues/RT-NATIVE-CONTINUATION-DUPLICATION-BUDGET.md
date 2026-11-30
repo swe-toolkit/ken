@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CONTINUATION-DUPLICATION-BUDGET
 title: "Native lowering emits the continuation after a carried match once per arm, with no join point, so a body under N enclosing match paths is emitted N times: PX11 Inc2's exchange lowers the bracket body under ComputationalMatch 706 18 times inside one function, and the copies compound with nesting. Share a continuation across carried-match arms as a join point that takes the arm-specific facts in carried form, and duplicate only below a size budget"
-status: active
+status: merged
 owner: runtime
 size: L
 tier: T1
