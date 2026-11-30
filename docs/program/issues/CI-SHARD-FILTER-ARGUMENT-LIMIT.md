@@ -2,7 +2,7 @@
 id: CI-SHARD-FILTER-ARGUMENT-LIMIT
 title: "A CI test shard whose duration-bin filter exceeds 128 KiB fails before running any test with Argument list too long, because the filter is one argv string and ci-duration-shard.py guards it against ARG_MAX/4 (512 KiB) instead of the kernel's per-string limit: SPEC-GEOMETRY-MANHATTAN-TRANSLATE's exact candidate went red on shard 7 with no test failure, and any candidate that adds tests can tip a bin over. Make every shard's selection reach nextest within the per-argument limit, with the union of the shards unchanged"
 status: active
-owner: verify
+owner: language
 size: S
 tier: T1
 gate: qa
