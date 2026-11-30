@@ -140,19 +140,21 @@ abstract namespace remains unchanged and is not used in these rows.
 ### surface/ffi-io/socket-net-effect-row-is-required
 
 - promise class: durable invariant.
-- spec: §1.13 operation signatures; `36 §1.4`.
+- spec: §1.13 and §1.13.4 operation signatures; `36 §1.4`.
 - given: under the same valid `Net Loopback` program capability header, for
   each of `with_socket_listener`, `with_socket_accept`,
-  `with_socket_connection`, `receive_socket`, `send_socket`, `shutdown_socket`
-  and `socket_local_address`, typecheck a well-formed client with a `Net` row
-  and the otherwise identical client with only `Net` removed. Take resource,
-  buffer and address inputs as parameters so no other Net operation is needed
-  to reach the operation under test.
-- expect: each of the seven clients with `visits [Net]` is accepted; each
-  client omitting only `Net` is rejected by the effect-escape check before
-  execution.
-- why: the `Net` row on one operation cannot stand in for the other six;
-  capability admission and effect-row permission are independent gates.
+  `with_socket_connection`, `receive_socket`, `send_socket`, `shutdown_socket`,
+  `socket_local_address`, `receive_socket_nonblocking`,
+  `send_socket_nonblocking`, `with_socket_accept_nonblocking`,
+  `send_datagram_nonblocking`, and `receive_datagram_nonblocking`, typecheck
+  a well-formed client with a `Net` row and the otherwise identical client
+  with only `Net` removed. Take resource, buffer and address inputs as
+  parameters so no other Net operation is needed to reach the operation under
+  test.
+- expect: each client with `visits [Net]` is accepted; each client omitting
+  only `Net` is rejected by the effect-escape check before execution.
+- why: the `Net` row on one operation cannot stand in for any of the other
+  eleven; capability admission and effect-row permission are independent gates.
 
 ### surface/ffi-io/socket-acquisition-revocation-uses-host-error
 
@@ -633,22 +635,30 @@ bound.
 ### surface/ffi-io/socket-send-zero-and-short-progress
 
 - promise class: durable invariant.
-- spec: §1.13 `NetSend` progress; §1.7.2 write partition.
-- given: at the host transfer boundary, use a live SocketStream and a
-  seven-byte checked `BufferSpan` with a positive effective request. In one
-  controlled send, have the backend return zero; in a separate otherwise
-  identical send, return three, then send the remaining four from the
-  advanced span. Observe both `WriteProgress` results, the exact requested
-  ranges and the bytes the peer receives. Include a full-seven positive
-  control with the same buffer and grant.
-- expect: a zero host result returns the error `ResourceError.NoProgress`,
-  never `WriteProgress.Wrote 0`. The short send returns `Wrote 3`, advances
-  only the first three bytes, and a subsequent `Wrote 4` completes the
-  remaining four; the peer receives the seven known bytes exactly once. The
-  full control returns `Wrote 7`. No result exceeds its admitted span.
+- spec: §1.13 `NetSend` progress and §1.13.4 counterpart outcomes;
+  §1.7.2 write partition.
+- given: at the host transfer boundary, use separate otherwise-identical
+  live SocketStream fixtures and a seven-byte checked `BufferSpan` with a
+  positive effective request. For both `send_socket` and
+  `send_socket_nonblocking`, control one host send to return zero and another
+  to return three, then send the remaining four from the advanced span.
+  Observe exact requested ranges and peer bytes. Include a full-seven positive
+  control for both operations with the same grant.
+- expect: a zero host result is `Err ResourceError.NoProgress` for both
+  operations; it is never a `WouldBlock` result or completed zero progress.
+  The blocking short result is `Ok (WriteProgress.Wrote 3)`; its
+  nonblocking counterpart is
+  `Ok (Nonblocking.Completed (WriteProgress.Wrote 3))`. Each advances only
+  three bytes, and the subsequent four-byte send completes the remainder.
+  Each peer receives the seven known bytes exactly once. The full controls
+  return `Ok (WriteProgress.Wrote 7)` and
+  `Ok (Nonblocking.Completed (WriteProgress.Wrote 7))` respectively. No result
+  exceeds its
+  admitted span.
 - why: a successful short send is not a complete send, and a zero result
-  cannot manufacture positive progress. Controlled backend counts make both
-  branches reachable without relying on TCP packetization.
+  cannot manufacture progress or be mistaken for an EAGAIN/EWOULDBLOCK
+  outcome. Controlled backend counts make both branches reachable without
+  relying on TCP packetization.
 
 ### surface/ffi-io/socket-shutdown-read-and-both-directions
 

@@ -236,6 +236,10 @@ claim with no conformance case is a claim no one can rely on
   package-home import pairs, the two scoped clock floor families, process-local
   monotonic readings, deadline domain and same-clock behavior, exact entropy
   count bounds, and `Unsupported` when the kernel source is unavailable.
+- `surface/ffi-io/seed-nonblocking-socket.md` — PX12 Inc A `38 §1.13.4`:
+  receive, accept and datagram outcomes; stream and datagram send backpressure;
+  stream EOF and datagram bounds for zero windows; blocking-socket behavior;
+  and the exported accept-lifetime plan.
 - `surface/classes/seed-classes.md` — Lc typeclasses/constraints (classes-as-
   subobjects, `33 §5` + `39 §6`, ADR 0008): a `class` → a Σ+η **record**, an
   `instance` → a **record value** with real law proofs, and `where C A` → an

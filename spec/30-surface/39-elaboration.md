@@ -103,14 +103,14 @@ The loader proceeds as follows:
    Coproduct, CreatePolicy, Deadline, Decimal, DirEntry, DirectoryHandle,
    DirectoryProgress, Equal, ExitCode, FileError, FileKind, FileMetadata,
    FileOperation, HostIO, IOError, ITree,
-   Instant, List, MappingProt, MonotonicInstant, Nat, Option, Pair,
-   ProcessInput, Prod,
+   Instant, List, MappingProt, MonotonicInstant, Nat, Nonblocking,
+   Option, Pair, ProcessInput, Prod,
    ProgramCaps, Prop, Proved, ReadProgress, ReadResult, ResourceError,
    ResourceKind, ResourceOpenMode, Result, SocketAddress, StateOp, Top,
    TransferCount,
    Unit, Utf8Error, WriteProgress, console_resp, eqChar, itree_bind,
    resp_coproduct, resp_state, run_state, state_get, state_put}`
-   (`30-taxonomy §4`; `33 §3.3`). These fifty-seven checked identities
+   (`30-taxonomy §4`; `33 §3.3`). These fifty-eight checked identities
    are ambiently nameable in source; not all are types. `Top`
    and `Bottom` are proposition constants, `Proved` is a proof binding,
    `HostIO` is a type-level function, and `console_resp`, `eqChar`,
@@ -148,7 +148,7 @@ The loader proceeds as follows:
    spelling do not enter B. `ConsoleOp` is scoped as four exact paths:
    `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush`, and
    `ConsoleOp.IsTerminal`; their bare cases do not enter B. Scoped
-   constructors do not increase the fifty-seven-name count. `DirectoryHandle`
+   constructors do not increase the fifty-eight-name count. `DirectoryHandle`
    keeps its constructor private under either spelling; the cases of
    `DirectoryProgress` resolve only as `DirectoryProgress.DirectoryEntries`
    and `DirectoryProgress.DirectoryEnd` (§38 §1.14). `IOError`'s
@@ -168,7 +168,9 @@ The loader proceeds as follows:
    `ResourceOpenMode.ResourceMetadata`,
    `ResourceOpenMode.ResourceWriteCreate`, `MappingProt.ReadOnly`,
    `MappingProt.ReadWrite`, `ChildExit.Exited` and
-   `ChildExit.Signaled`. The first five Increment 3a scoped families add
+   `ChildExit.Signaled`. `Nonblocking` exposes only the exact checked
+   `Nonblocking.Completed` and `Nonblocking.WouldBlock` paths (§38 §1.13.4).
+   The first five Increment 3a scoped families add
    `ReadResult.Chunk`/`ReadResult.Eof`,
    `FileMetadata.MkFileMetadata`, `DirEntry.MkDirEntry`,
    `FileKind.KFile`/`FileKind.KDirectory`/`FileKind.KSymlink`/
@@ -202,7 +204,7 @@ The loader proceeds as follows:
    program, with an identical `trusted_base()` delta.
 
 Installing a floor member or Pair companion is a resolution operation over
-declarations that already exist. The loader reuses all fifty-seven exact
+declarations that already exist. The loader reuses all fifty-eight exact
 checked prelude-floor identities, including `Top` and `Bottom` as
 proposition constants, `Proved`'s proof-term identity, the registered
 `eqChar` comparator ID, the three prior State-operation IDs, and the

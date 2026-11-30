@@ -359,14 +359,14 @@ These four admissions allocate no new checked identity and add no
 checked `host_bind` and related wrappers without admitting their
 `FSOp`, `AmbientOp`, `fs_resp` or `ambient_resp` internals.
 
-Thus the closed **floor-identity roster** has fifty-seven names: the exact
+Thus the closed **floor-identity roster** has fifty-eight names: the exact
 checked identities source may name without an import, not a type
 roster. **`{Auth, Bool, Bottom, BufferSpan, Char, ChildExit,
 ConsoleOp, ConsoleStream, Coproduct, CreatePolicy, Deadline, Decimal,
 DirEntry, DirectoryHandle, DirectoryProgress, Equal, ExitCode, FileError, FileKind,
 FileMetadata, FileOperation, HostIO,
-IOError, ITree, Instant, List, MappingProt, MonotonicInstant, Nat, Option, Pair,
-ProcessInput, Prod, ProgramCaps, Prop, Proved, ReadProgress,
+IOError, ITree, Instant, List, MappingProt, MonotonicInstant, Nat, Nonblocking,
+Option, Pair, ProcessInput, Prod, ProgramCaps, Prop, Proved, ReadProgress,
 ReadResult, ResourceError, ResourceKind, ResourceOpenMode, Result,
 SocketAddress, StateOp, Top, TransferCount, Unit, Utf8Error, WriteProgress,
 console_resp, eqChar, itree_bind, resp_coproduct, resp_state,
@@ -374,7 +374,7 @@ run_state, state_get, state_put}`**. The prior forty-seven identities,
 `ConsoleOp`, `console_resp`, `itree_bind` and `resp_coproduct` are
 re-checked; floor admission alone adds no postulate or `trusted_base()`
 entry. Their qualified constructors and the Pair companions are
-separate from this 57-name count. These identities are not all types:
+separate from this 58-name count. These identities are not all types:
 `Top` and `Bottom` are proposition constants, `Proved` is a proof
 binding, `HostIO` a type-level function, and `console_resp`, `eqChar`,
 `itree_bind`, `resp_coproduct`, `resp_state`, `run_state`, `state_get`
@@ -454,6 +454,8 @@ The earlier scoped families expose `ReadProgress.ReadSome`,
 `ResourceOpenMode.ResourceWriteCreate`, `MappingProt.ReadOnly`,
 `MappingProt.ReadWrite`, `ChildExit.Exited` and `ChildExit.Signaled`
 at their exact checked constructor IDs; none reserves a bare leaf.
+`Nonblocking.Completed` and `Nonblocking.WouldBlock` likewise resolve
+only as qualified paths to their exact checked IDs (§38 §1.13.4).
 Increment 3a admits six more complete scoped families:
 `ReadResult.Chunk`/`ReadResult.Eof`, `FileKind.KFile`/
 `FileKind.KDirectory`/`FileKind.KSymlink`/`FileKind.KOther`,
@@ -542,9 +544,14 @@ information, not submitted for per-name permission. No compiler-provided
 intrinsic import module exists as an alternative route: a keyed identity that
 source must name cannot be made optional without surprising shadowing.
 
-With both witnesses established for `Decimal`, `SocketAddress`, the two
-directory families and the two monotonic clock types, the floor is the
-fifty-seven-identity set above.
+PX12-NONBLOCKING Inc A admits `Nonblocking` by the same two-witness rule
+(§38 §1.13.4). The interpreter's reply reifier selects the exact checked
+constructors by ID, and source independently needs the family to name
+the result and distinguish completion from would-block. The Stream and
+Datagram package re-exports carry that same scoped identity; neither
+adds a floor name. With this admission alongside `Decimal`,
+`SocketAddress`, the two directory families and the two monotonic clock
+types, the floor is the fifty-eight-identity set above.
 Until D0 proves both witness clauses for another candidate, that candidate
 has no new ambient availability.
 `BufferWindow`, `ResourceBodyResult`, `ResourceBracketResult`, the `FS`
@@ -798,7 +805,8 @@ later node adds `Decimal` to the floor, yielding fifty-two identities.
 PX11 then adds `SocketAddress` (`38 §1.13`), yielding fifty-three.
 ABI-S2 adds the two directory families (`38 §1.14`), yielding fifty-five.
 RT-CLOCK-OP-NATIVE-PROMOTION adds `MonotonicInstant` and `Deadline`
-(`38 §1.15`), yielding fifty-seven.
+(`38 §1.15`), yielding fifty-seven. PX12-NONBLOCKING Inc A adds
+`Nonblocking` (`38 §1.13.4`), yielding fifty-eight.
 The prior forty were delivered before Increment 3a; `ReadResult`,
 `FileMetadata`, `FileKind`, `DirEntry`, `FileOperation`, `StateOp` and
 `ConsoleOp` require complete scoped constructor families and source-path
