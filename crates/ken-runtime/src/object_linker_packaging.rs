@@ -2640,6 +2640,9 @@ __KEN_STATUS_REPORT__
 
 int main(int argc, char **argv, char **envp) {
     size_t argument_count = argc < 0 ? 0 : (size_t)argc;
+    /* argv[0] names the program; ProcessInput's arguments are the rest. */
+    size_t first_argument = argument_count == 0 ? 0 : 1;
+    size_t program_argument_count = argument_count - first_argument;
     size_t environment_count = 0;
     size_t process_environment_count = 0;
     while (envp[environment_count] != NULL) {
@@ -2654,18 +2657,18 @@ int main(int argc, char **argv, char **envp) {
     }
     char *cwd = getcwd(NULL, 0);
     if (cwd == NULL) return 1;
-    if (argument_count > (SIZE_MAX - 4) / 2 ||
-        process_environment_count > (SIZE_MAX - 4 - 2 * argument_count) / 4) {
+    if (program_argument_count > (SIZE_MAX - 4) / 2 ||
+        process_environment_count > (SIZE_MAX - 4 - 2 * program_argument_count) / 4) {
         free(cwd); return 1;
     }
-    size_t capacity = 4 + 2 * argument_count + 4 * process_environment_count;
+    size_t capacity = 4 + 2 * program_argument_count + 4 * process_environment_count;
     struct KenBorrowedValue *pool = calloc(capacity, sizeof(*pool));
     if (pool == NULL) { free(cwd); return 1; }
     struct KenArena arena = { .values = pool, .next = 1, .capacity = capacity };
     struct KenBorrowedValue *root = &pool[0];
     if (!constructor(&arena, root, KEN_PROCESS_INPUT, 3)) return 1;
     struct KenBorrowedValue *fields = (struct KenBorrowedValue *)root->data;
-    if (!arguments(&arena, &fields[0], 0, argument_count, argv) ||
+    if (!arguments(&arena, &fields[0], first_argument, argument_count, argv) ||
         !environment(&arena, &fields[1], 0, environment_count, envp)) {
         free(pool); free(cwd); return 1;
     }
@@ -4063,22 +4066,11 @@ mod tests {
             cases: vec![crate::RuntimeMatchCase {
                 constructor: crate::LIST_CONS_CONSTRUCTOR.to_string(),
                 binders: 2,
-                body: RuntimeExpr::Match {
-                    scrutinee: Box::new(RuntimeExpr::Var(1)),
-                    cases: vec![crate::RuntimeMatchCase {
-                        constructor: crate::LIST_CONS_CONSTRUCTOR.to_string(),
-                        binders: 2,
-                        body: byte_at(RuntimeExpr::Var(0), 0),
-                    }],
-                    default: RuntimeTrap {
-                        code: RuntimeTrapCode::PatternMatchFailure,
-                        message: "missing process argument".to_string(),
-                    },
-                },
+                body: byte_at(RuntimeExpr::Var(0), 0),
             }],
             default: RuntimeTrap {
                 code: RuntimeTrapCode::PatternMatchFailure,
-                message: "missing argv[0]".to_string(),
+                message: "missing process argument".to_string(),
             },
         };
         let environment_byte = |field: u32| RuntimeExpr::Match {
@@ -4177,10 +4169,7 @@ mod tests {
         let key_one = OsString::from_vec(vec![b'K', 0xfd]);
         let retired = |value: u8| {
             let input = crate::NativeProcessInput {
-                arguments: vec![
-                    executable.as_os_str().as_bytes().to_vec(),
-                    argument_one.as_os_str().as_bytes().to_vec(),
-                ],
+                arguments: vec![argument_one.as_os_str().as_bytes().to_vec()],
                 environment: vec![(key_one.as_os_str().as_bytes().to_vec(), vec![value])],
                 working_directory: cwd_one.as_os_str().as_bytes().to_vec(),
             };

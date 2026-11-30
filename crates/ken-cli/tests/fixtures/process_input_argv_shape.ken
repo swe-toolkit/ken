@@ -1,0 +1,54 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+fn line (argument : Bytes) (suffix : Bytes) : Bytes =
+  bytes_concat argument (bytes_concat (bytes_encode "\n") suffix)
+
+fn report (arguments : List Bytes) : Bytes =
+  match arguments {
+    Nil ↦ bytes_encode "0\n";
+    Cons first rest ↦
+      match rest {
+        Nil ↦ bytes_concat (bytes_encode "1\n") (line first (bytes_encode ""));
+        Cons second more ↦
+          match more {
+            Nil ↦
+              bytes_concat (bytes_encode "2\n") (line first (line second (bytes_encode "")));
+            Cons third tail ↦
+              match tail {
+                Nil ↦
+                  bytes_concat
+                    (bytes_encode "3\n")
+                    (line first (line second (line third (bytes_encode ""))));
+                Cons _ _ ↦ bytes_encode "too many arguments\n"
+              }
+          }
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          APartial
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (report arguments)))
+        (λobserved.
+          host_pure
+            APartial
+            ExitCode
+            (match observed {
+              Ok _ ↦ ExitCode.Success;
+              Err _ ↦ ExitCode.Failure 1
+            }))
+  }

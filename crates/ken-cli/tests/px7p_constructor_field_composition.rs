@@ -158,12 +158,10 @@ fn assert_case(arguments: &[&str], expected_stdout: &[u8], expected_exit: i32) {
     )
     .expect("linked artifact returns its complete observation");
 
-    let mut argv = vec![b"ken".to_vec()];
-    argv.extend(
-        arguments
-            .iter()
-            .map(|argument| argument.as_bytes().to_vec()),
-    );
+    let argv: Vec<_> = arguments
+        .iter()
+        .map(|argument| argument.as_bytes().to_vec())
+        .collect();
     let mut host = ken_interp::CaptureHost::new(Vec::new());
     let interpreted = ken_cli::run_program_effect_observation(
         PROGRAM,
@@ -195,12 +193,12 @@ fn assert_case(arguments: &[&str], expected_stdout: &[u8], expected_exit: i32) {
 
 #[test]
 fn selected_ok_field_reaches_both_real_executors() {
-    assert_case(&[], b"seed:ok-payload", 0);
+    assert_case(&["first"], b"seed:ok-payload", 0);
 }
 
 #[test]
 fn selected_err_field_reaches_both_real_executors() {
-    assert_case(&["err"], b"seed:err-payload", 7);
+    assert_case(&["first", "err"], b"seed:err-payload", 7);
 }
 
 #[test]
@@ -252,7 +250,7 @@ fn dynamic_carrier_producer_payload_reaches_linked_process_exit() {
     let native = ken_runtime::run_bound_process_effect_observation(
         &output.artifact,
         &ken_runtime::NativeEffectRunOptionsV1 {
-            arguments: vec![long_component],
+            arguments: vec!["first".into(), long_component],
             environment: Vec::new(),
             cwd: dir.path().to_owned(),
             plan_hash: output.plan_transport_hash,

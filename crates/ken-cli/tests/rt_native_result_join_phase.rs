@@ -1,6 +1,5 @@
 #![cfg(target_os = "linux")]
 
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -65,14 +64,14 @@ impl Fixture {
             .unwrap()
     }
 
-    fn assert_argv0(&self, label: &str, argv0: &str, expected: i32) {
+    fn assert_first_argument(&self, label: &str, argument: &str, expected: i32) {
         let native = Command::new(self.build.join("ken-starter"))
-            .arg0(argv0)
+            .arg(argument)
             .current_dir(self.root.path())
             .env_clear()
             .output()
             .unwrap();
-        assert_outcomes(label, self.interpreted(&[argv0]), native, expected);
+        assert_outcomes(label, self.interpreted(&[argument]), native, expected);
     }
 
     fn assert_no_args(&self) {
@@ -162,7 +161,7 @@ macro_rules! argv_cases {
             let fixture = Fixture::new($fixture, include_str!(concat!(
                 "fixtures/rt_native_result_join_phase/", $fixture, ".ken"
             )));
-            $(fixture.assert_argv0(&format!("argv[0]={:?}", $input), $input, $exit);)+
+            $(fixture.assert_first_argument(&format!("first argument={:?}", $input), $input, $exit);)+
         }
     };
 }
@@ -185,14 +184,14 @@ fn dynamic_file_error_cause() {
         include_str!("fixtures/rt_native_result_join_phase/d2-dynamic.ken"),
     );
     let path = fixture.root.path().join("d2-missing.bin");
-    fixture.assert_argv0("missing file", "x", 0);
+    fixture.assert_first_argument("missing file", "x", 0);
     std::fs::write(&path, b"file").unwrap();
-    fixture.assert_argv0("regular file", "x", 75);
+    fixture.assert_first_argument("regular file", "x", 75);
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     // Interpreter observed IsDirectory on the assessed Linux host. The
     // property here is the non-NotFound arm, not its particular cause tag.
-    fixture.assert_argv0("directory", "x", 75);
+    fixture.assert_first_argument("directory", "x", 75);
     fixture.assert_no_args();
 }
 
@@ -205,9 +204,9 @@ fn dynamic_file_error_cause() {
 fn socket_unix_path_matches_interpreter() {
     let source = include_str!("fixtures/rt_native_result_join_phase/socket_unix_path.ken");
     let fixture = Fixture::new("socket-unix-path", source);
-    fixture.assert_argv0("absolute path", "/tmp/k.sock", 0);
-    fixture.assert_argv0("relative path", "k.sock", 75);
-    fixture.assert_argv0(
+    fixture.assert_first_argument("absolute path", "/tmp/k.sock", 0);
+    fixture.assert_first_argument("relative path", "k.sock", 75);
+    fixture.assert_first_argument(
         "108-byte absolute path",
         &format!("/{}", "a".repeat(107)),
         75,
@@ -254,9 +253,10 @@ size_t __wrap_strlen(const char *value) {{
     return sizeof(path) - 1;
 }}
 int main(void) {{
-    char *args[] = {{ path, NULL }};
+    char name[] = "ken-test";
+    char *args[] = {{ name, path, NULL }};
     char *env[] = {{ NULL }};
-    int status = ken_test_process_main(1, args, env);
+    int status = ken_test_process_main(2, args, env);
     return supplied_path_length ? status : 76;
 }}
 "#

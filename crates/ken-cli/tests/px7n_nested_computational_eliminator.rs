@@ -82,12 +82,10 @@ fn assert_case(arguments: &[&str], expected_stdout: &[u8], expected_exit: i32) {
     )
     .expect("linked artifact returns its complete observation");
 
-    let mut argv = vec![b"ken".to_vec()];
-    argv.extend(
-        arguments
-            .iter()
-            .map(|argument| argument.as_bytes().to_vec()),
-    );
+    let argv: Vec<_> = arguments
+        .iter()
+        .map(|argument| argument.as_bytes().to_vec())
+        .collect();
     let mut host = ken_interp::CaptureHost::new(Vec::new());
     let interpreted = ken_cli::run_program_effect_observation(
         PROGRAM,
@@ -124,7 +122,7 @@ fn assert_case(arguments: &[&str], expected_stdout: &[u8], expected_exit: i32) {
 // constructor identity; the Err twin and non-exit-root negative distinguish it.
 #[test]
 fn nested_ok_payload_reaches_both_real_executors() {
-    assert_case(&[], b"seed:ok-payload", 0);
+    assert_case(&["first"], b"seed:ok-payload", 0);
 }
 
 // Promise class: durable invariant, spec 42 §3.3 and 45 §4. MEASURED: the
@@ -134,5 +132,5 @@ fn nested_ok_payload_reaches_both_real_executors() {
 // for the px7o twin, which belongs to RT-ENTRY-TRAP-PX7O.
 #[test]
 fn nested_err_payload_reaches_both_real_executors() {
-    assert_case(&["err"], b"seed:err-payload", 7);
+    assert_case(&["first", "err"], b"seed:err-payload", 7);
 }

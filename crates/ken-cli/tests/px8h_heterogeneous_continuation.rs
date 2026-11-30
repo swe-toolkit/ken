@@ -89,12 +89,10 @@ fn assert_case(arguments: &[&str], expected_stdout: &[u8], expected_exit: i32) {
     )
     .expect("linked heterogeneous continuation runs");
 
-    let mut argv = vec![b"ken".to_vec()];
-    argv.extend(
-        arguments
-            .iter()
-            .map(|argument| argument.as_bytes().to_vec()),
-    );
+    let argv: Vec<_> = arguments
+        .iter()
+        .map(|argument| argument.as_bytes().to_vec())
+        .collect();
     let mut host = ken_interp::CaptureHost::new(Vec::new());
     let interpreted = ken_cli::run_program_effect_observation(
         PROGRAM,
@@ -114,10 +112,10 @@ fn assert_case(arguments: &[&str], expected_stdout: &[u8], expected_exit: i32) {
 
 #[test]
 fn zero_step_preserves_the_direct_payload_direction() {
-    assert_case(&[], b":final-O", 0);
+    assert_case(&["first"], b":final-O", 0);
 }
 
 #[test]
 fn multiple_steps_preserve_the_recursive_payload_direction() {
-    assert_case(&["three"], b"ABC:final-E", 7);
+    assert_case(&["first", "three"], b"ABC:final-E", 7);
 }

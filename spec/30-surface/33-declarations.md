@@ -253,6 +253,17 @@ missing-capability surface diagnostic. Opaque `Cap`, driver-only minting, and
 downward-only attenuation bound reachable authority by the declaration. This
 is ordinary Π/λ checking, not a new kernel rule or trusted primitive.
 
+The `arguments` field of the `ProcessInput` passed to `main` contains
+only the launch arguments after the program name, as raw bytes in launch
+order. `ken run f.ken -- a b` and a native artifact launched as `prog a b`
+both supply `[a, b]`; neither `f.ken` nor `prog` is an element. The list
+is empty when there are no arguments after the program name, as in
+`ken run f.ken`, or when there is no argument vector at all.
+
+The `spawn_plan` rule in `38 §1.11.1` passes the caller-supplied first
+entry as `argv[0]` in the child's launch vector. That entry is not an
+element of the Ken child's own `ProcessInput.arguments` list.
+
 The checked HostIO composition names are exported by
 `Capability.Process.Exit`, not admitted as new floor identities. The
 source imports the package for the exact pre-source `host_fs`,

@@ -101,7 +101,7 @@ fn assert_fs_read_byte_borrowed_option_producer() {
         let native = ken_runtime::run_bound_process_effect_observation(
             &build.artifact,
             &ken_runtime::NativeEffectRunOptionsV1 {
-                arguments: vec![std::ffi::OsString::from_vec(vec![2u8])],
+                arguments: vec!["ken".into(), std::ffi::OsString::from_vec(vec![2u8])],
                 environment: Vec::new(),
                 cwd: dir.path().to_owned(),
                 plan_hash: build.plan_transport_hash,

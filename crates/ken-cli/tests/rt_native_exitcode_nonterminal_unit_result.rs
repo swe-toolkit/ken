@@ -205,6 +205,7 @@ fn run_row(label: &'static str, source: String) -> Row {
             )
             .unwrap_or_else(|error| panic!("{label}: native build: {error:?}"));
             let process = std::process::Command::new(&compiled.artifact.executable_path)
+                .arg("native-program")
                 .current_dir(root.path())
                 .output()
                 .unwrap_or_else(|error| panic!("{label}: native run: {error:?}"));
@@ -422,7 +423,7 @@ fn assert_walk(label: &'static str, source: String, status: i32) {
             let native = ken_runtime::run_bound_process_effect_observation(
                 &compiled.artifact,
                 &ken_runtime::NativeEffectRunOptionsV1 {
-                    arguments: Vec::new(),
+                    arguments: vec!["native-program".into()],
                     environment: Vec::new(),
                     cwd: root.path().to_owned(),
                     plan_hash: compiled.plan_transport_hash,
