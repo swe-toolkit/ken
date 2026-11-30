@@ -3,6 +3,7 @@
 import csv
 import importlib.util
 import json
+import os
 import re
 import statistics
 from datetime import datetime
@@ -35,6 +36,109 @@ def timing_artifact(records, shard=1, run_id=1):
 
 
 class DurationShardControls(unittest.TestCase):
+    def test_oversized_bin_reaches_nextest_as_complete_bounded_filtersets(self):
+        """Durable: exec reaches the cargo double with the exact planned union.
+
+        The double records argv, not nextest's actual selection or execution.
+        """
+        binary = "fixture::ordinary"
+        term_overhead = len(f"(binary_id(={binary}) & test(=))")
+        # At equal duration, the first seven tests land one per bin. All
+        # terms cost 800 bytes including the join, except those seven (+3).
+        names = []
+        for index in range(SHARD_COUNT * 250):
+            prefix = f"t_{index:04d}_é"
+            pad = 797 - term_overhead - len(prefix.encode("utf-8"))
+            names.append(prefix + "x" * (pad + (3 if index < SHARD_COUNT else 0)))
+        limit = 32 * os.sysconf("SC_PAGE_SIZE")
+        inventory = {"test-count": len(names), "rust-suites": {binary: {
+            "binary-id": binary, "binary-name": "ordinary",
+            "testcases": {name: {"filter-match": {"status": "matches"}} for name in names},
+        }}}
+        evidence = timing_artifact([
+            {"test_id": f"{binary} {name}", "seconds": 1} for name in names
+        ])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "inventory.json").write_text(json.dumps(inventory))
+            (root / "evidence.json").write_text(json.dumps(evidence))
+            subprocess.run(
+                [sys.executable, str(SCRIPT), "inventory.json", "evidence.json",
+                 "--output-dir", "filters"], cwd=root, stdout=subprocess.DEVNULL, check=True,
+            )
+            plan = json.loads((root / "filters/assignments.json").read_text())
+            runner = SCRIPT.with_name("run-ci-shard.sh")
+            cargo = root / "cargo"
+            cargo.write_text(
+                f"#!{sys.executable}\n"
+                "import json, sys\n"
+                "with open('capture.jsonl', 'a') as capture:\n"
+                "    print(json.dumps(sys.argv[1:]), file=capture)\n"
+                "print('cargo double reached')\n"
+            )
+            cargo.chmod(0o755)
+            env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}"}
+            for item in plan["bins"]:
+                with self.subTest(bin_number=item["bin"]):
+                    expected = [(binary, name) for name in names[item["bin"] - 1::SHARD_COUNT]]
+                    self.assertEqual(list(map(tuple, item["tests"])), expected)
+                    self.assertEqual(len(item["filter"].encode("utf-8")), 200_000)
+                    selection = f"filters/bin-{item['bin']}.filters"
+                    capture = root / "capture.jsonl"
+                    capture.unlink(missing_ok=True)
+                    subprocess.run([runner, str(len(expected)), selection, "shard.log"],
+                                   cwd=root, env=env, check=True)
+                    [argv] = [json.loads(line) for line in capture.read_text().splitlines()]
+                    self.assertEqual(argv[:2], ["nextest", "run"])
+                    options = argv[argv.index("-E"):]
+                    self.assertEqual(options[::2], ["-E"] * (len(options) // 2))
+                    filters = options[1::2]
+                    if limit <= 200_000:
+                        self.assertGreater(len(filters), 1)
+                    for expression in filters:
+                        self.assertLessEqual(len(expression.encode("utf-8")) + 1, limit)
+                    self.assertEqual(
+                        [term for expression in filters for term in expression.split(" | ")],
+                        [f"(binary_id(={binary_id}) & test(={name}))"
+                         for binary_id, name in expected],
+                    )
+                    self.assertEqual((root / "shard.log").read_text(), "cargo double reached\n")
+
+    def test_filter_guard_counts_utf8_and_terminating_nul(self):
+        limit = 32 * os.sysconf("SC_PAGE_SIZE")
+        term = "é" * (limit // 2 - 1) + "x"
+        with tempfile.TemporaryDirectory() as temporary:
+            _planner.write_filter_file(temporary, 1, [term], limit)
+            self.assertEqual((Path(temporary) / "bin-1.filters").read_bytes(),
+                             term.encode("utf-8") + b"\0")
+            with self.assertRaisesRegex(SystemExit, f"bin 1 filter term exceeds argv string limit {limit}"):
+                _planner.write_filter_file(temporary, 1, [term + "x"], limit)
+
+    def test_aggregate_batches_keep_dispatching_after_failure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            first = b"(binary_id(=fixture) & test(=first))"
+            second = b"(binary_id(=fixture) & test(=second))"
+            (root / "selection.filters").write_bytes(first + b"\0" + second + b"\0")
+            # Constrain only the reported aggregate budget to force two
+            # invocations without a huge fixture or a real resource change.
+            getconf = root / "getconf"
+            getconf.write_text('#!/bin/sh\nif [ "$1" = ARG_MAX ]; then echo 240; else echo 4096; fi\n')
+            getconf.chmod(0o755)
+            cargo = root / "cargo"
+            cargo.write_text(
+                '#!/bin/bash\nprintf "%s\\n" "${!#}"\n'
+                'if [[ ${!#} == *"=first)"* ]]; then exit 17; fi\n'
+            )
+            cargo.chmod(0o755)
+            process = subprocess.run(
+                [SCRIPT.with_name("run-ci-shard.sh"), "2", "selection.filters", "shard.log"],
+                cwd=root, env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}"},
+                capture_output=True,
+            )
+            self.assertEqual(process.returncode, 17, process.stdout + process.stderr)
+            self.assertEqual((root / "shard.log").read_bytes(), first + b"\n" + second + b"\n")
+
     def test_formatter_projection_excludes_only_two_exact_rows_when_gated(self):
         corpus = _planner.FORMATTER_CORPUS_TESTS
         sibling = ("ken-elaborator", next(iter(corpus))[1] + "_future")

@@ -15,14 +15,15 @@ LOG="$root/log" PATH="$root/bin:$PATH" \
 [[ ! -e "$root/log" ]]
 test -f "$root/empty.log"
 test ! -s "$root/empty.log"
+printf '%s\0' '(binary_id(=x) & test(=y))' > "$root/selection.filters"
 LOG="$root/log" PATH="$root/bin:$PATH" \
-  scripts/run-ci-shard.sh 1 '(binary_id(=x) & test(=y))' "$root/pass.log"
+  scripts/run-ci-shard.sh 1 "$root/selection.filters" "$root/pass.log"
 [[ $(wc -l < "$root/log") -eq 1 ]]
 grep -Fx 'nextest run --workspace --locked --status-level none --final-status-level pass --color never -E (binary_id(=x) & test(=y))' "$root/log"
 grep -Fx 'PASS [ 0.125s] (1/1) fixture::ordinary sample' "$root/pass.log"
 set +e
 LOG="$root/log" CARGO_EXIT=17 PATH="$root/bin:$PATH" \
-  scripts/run-ci-shard.sh 1 '(binary_id(=x) & test(=y))' "$root/fail.log"
+  scripts/run-ci-shard.sh 1 "$root/selection.filters" "$root/fail.log"
 status=$?
 set -e
 test "$status" -eq 17

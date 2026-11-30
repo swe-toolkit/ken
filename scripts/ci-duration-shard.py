@@ -546,6 +546,26 @@ def validate_plan(assignment_path, shard, selected_path):
         raise SystemExit("planned shard identities differ from realized selection")
 
 
+def write_filter_file(output, bin_number, terms, limit):
+    """Write NUL-delimited filtersets; each argv string includes its NUL."""
+    with open(os.path.join(output, f"bin-{bin_number}.filters"), "wb") as file:
+        separator = b""
+        size = 1
+        for term in terms:
+            encoded = term.encode("utf-8")
+            if len(encoded) + 1 > limit:
+                raise SystemExit(f"bin {bin_number} filter term exceeds argv string limit {limit}")
+            if size + len(separator) + len(encoded) > limit:
+                file.write(b"\0")
+                separator = b""
+                size = 1
+            file.write(separator + encoded)
+            size += len(separator) + len(encoded)
+            separator = b" | "
+        if separator:
+            file.write(b"\0")
+
+
 def main():
     if len(sys.argv) in (4, 5) and sys.argv[1] == "project-filtered":
         if len(sys.argv) == 5 and sys.argv[4] != "--skip-formatter-corpus":
@@ -697,6 +717,10 @@ def main():
         )
     bins = _plan_bins(live, planned_durations, wall_model)
 
+    if output:
+        os.makedirs(output, exist_ok=True)
+        # Linux MAX_ARG_STRLEN limits each string, not the entire argv.
+        limit = 32 * os.sysconf("SC_PAGE_SIZE")
     result = []
     for _, index, total, longest, selected in sorted(bins, key=lambda item: item[1]):
         terms = [f"(binary_id(={binary}) & test(={name}))" for binary, name in selected]
@@ -716,15 +740,8 @@ def main():
                 ),
             })
         result.append(item)
-    if output:
-        os.makedirs(output, exist_ok=True)
-        limit = os.sysconf("SC_ARG_MAX") // 4
-        for item in result:
-            expression = item["filter"]
-            if len(expression.encode()) > limit:
-                raise SystemExit(f"bin {item['bin']} filter exceeds argv guard {limit}")
-            with open(os.path.join(output, f"bin-{item['bin']}.expr"), "w") as file:
-                file.write(expression)
+        if output:
+            write_filter_file(output, item["bin"], terms, limit)
     assigned_shards = {
         f"{binary_id} {name}": item["bin"]
         for item in result
