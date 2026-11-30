@@ -9,9 +9,9 @@ program capabilities FS AFull, Net Unix, Process, RootExecution Allow
 
 import Capability.Net.Stream (SocketAddress, socket_unix_path, with_socket_listener, with_socket_connection)
 import Capability.Net.Datagram (with_datagram_socket)
-import Capability.Process.Child (spawn_plan, withChild)
+import Capability.Process.Child (ChildPipe, spawn_plan, take_stdin, take_stdout, withChild, with_stdin, with_stdout)
 import Capability.Process.Exit (host_bind, host_pure)
-import Capability.System.Readiness (with_readiness_set, readiness_register, ReadableInterest, ChildExitedInterest, LevelTriggered)
+import Capability.System.Readiness (with_readiness_set, readiness_register, ReadableInterest, WritableInterest, ChildExitedInterest, LevelTriggered)
 import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk)
 
 proc after_register
@@ -33,6 +33,25 @@ proc as_body (action : HostIO AFull (Result ResourceError (ResourceBracketResult
       Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
     })
 
+proc register_pipes (child : Resource ResourceKind.ChildProcess)
+      (set : Resource ResourceKind.ReadinessSet)
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Process, Net] =
+  host_bind AFull (Result ResourceError (Resource ResourceKind.PipeRead)) (ResourceBodyResult Unit Unit)
+    (take_stdout AFull child)
+    (λoutcome. match outcome {
+      Ok stdout ↦ after_register
+        (readiness_register AFull set ResourceKind.PipeRead stdout ReadableInterest LevelTriggered (5 : UInt16))
+        (host_bind AFull (Result ResourceError (Resource ResourceKind.PipeWrite)) (ResourceBodyResult Unit Unit)
+          (take_stdin AFull child)
+          (λtaken. match taken {
+            Ok stdin ↦ after_register
+              (readiness_register AFull set ResourceKind.PipeWrite stdin WritableInterest LevelTriggered (6 : UInt16))
+              (host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit));
+            Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+          }));
+      Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+    })
+
 proc all_members (cap : Cap AFull) (stream_address : SocketAddress) (datagram_address : SocketAddress)
       (set : Resource ResourceKind.ReadinessSet)
     : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
@@ -46,10 +65,14 @@ proc all_members (cap : Cap AFull) (stream_address : SocketAddress) (datagram_ad
             (λdatagram. after_register
               (readiness_register AFull set ResourceKind.SocketDatagram datagram ReadableInterest LevelTriggered (3 : UInt16))
               (as_body (withChild AFull Unit Unit cap
-                (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "true") (Nil Bytes)))
+                (with_stdin
+                  (with_stdout
+                    (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "true") (Nil Bytes)))
+                    ChildPipe)
+                  ChildPipe)
                 (λchild. after_register
                   (readiness_register AFull set ResourceKind.ChildProcess child ChildExitedInterest LevelTriggered (4 : UInt16))
-                  (host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))))))))))))
+                  (register_pipes child set))))))))))))
 
 proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Net, Process] =
   match caps {
@@ -77,8 +100,8 @@ proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull Exit
 fn exported_lifetime_plans_bind_each_registrable_member_kind() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
     // Stack watermarking on x86_64 Linux (test profile) measured a peak of
-    // 1,876,992 bytes (1.790 MiB) from the worker stack top through elaboration
-    // and export. Provision 4 MiB: 2,317,312 bytes (2.210 MiB) of headroom.
+    // 1,877,952 bytes (1.791 MiB) from the worker stack top through elaboration
+    // and export. Provision 4 MiB: 2,316,352 bytes (2.209 MiB) of headroom.
     let obligation = std::thread::Builder::new()
         .name("px12-readiness-member-export".into())
         .stack_size(4 * 1024 * 1024)
@@ -103,6 +126,8 @@ fn exported_lifetime_plans_bind_each_registrable_member_kind() {
         ResourceKindV1::SocketStream,
         ResourceKindV1::SocketDatagram,
         ResourceKindV1::ChildProcess,
+        ResourceKindV1::PipeRead,
+        ResourceKindV1::PipeWrite,
     ];
     for kind in kinds {
         assert!(
