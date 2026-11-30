@@ -2622,16 +2622,17 @@ those exact checked constructor identities, not name lookups.
 #### 1.16.2 Registration, interests and release
 
 Register one interest per member per set, under a caller-chosen `UInt16`
-tag. Readiness means the corresponding operation will not block; it
-need not succeed. For example, the read interest means that receive on
-a socket or accept on a listener can return. A stream can also report
-peer closure; a child can report exit from Inc B.
+tag. Readiness means the corresponding operation will not block, subject
+to the pipe-write span bound below; it need not succeed. For example, the
+read interest means that receive on a socket or accept on a listener can
+return. A stream can also report peer closure; a child can report exit
+from Inc B.
 
 | Interest | Admitted kinds | Registered epoll bit | Report mask intersects |
 |---|---|---|---|
-| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
-| `WritableInterest` | `SocketStream`, `SocketDatagram` | `EPOLLOUT` | `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP` |
-| `PeerClosedInterest` | `SocketStream` | `EPOLLRDHUP` | `EPOLLRDHUP`, `EPOLLERR`, `EPOLLHUP` |
+| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram`, `PipeRead` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
+| `WritableInterest` | `SocketStream`, `SocketDatagram`, `PipeWrite` | `EPOLLOUT` | `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP` |
+| `PeerClosedInterest` | `SocketStream`, `PipeRead` | `EPOLLRDHUP` | `EPOLLRDHUP`, `EPOLLERR`, `EPOLLHUP` |
 | `ChildExitedInterest` | `ChildProcess` (accepted from Inc B) | `EPOLLIN` on the held pidfd | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
 
 The host requests only the interest's own bit. It reports `EPOLLERR` and
@@ -2643,10 +2644,30 @@ unreported condition until expiry. The ruling has no deterministic
 loopback witness for `EPOLLERR` without `EPOLLHUP` or the registered bit
 on a peer-closure or listener registration; this is a coverage gap.
 
+**Pipe ends.** The registered bit and report mask are determined by the
+interest, not the kind. On `PipeRead`, `ReadableInterest` reports
+pending data or writer closure. After closure, `read_pipe` returns any
+remaining bytes before `ReadProgress.ReadEof`. `PeerClosedInterest`
+still registers `EPOLLRDHUP`, but a pipe never raises that bit. It
+reports writer closure through `EPOLLHUP`, which epoll delivers without
+an explicit request. This interest does not report on data alone: all
+writers must close, including any grandchild that still holds a copy of
+the child's stdout or stderr write end.
+
+On `PipeWrite`, reader closure reports through `EPOLLERR` alongside
+`EPOLLOUT`. After a writable report, an admitted `write_pipe` with a span
+of at most 4,096 bytes (Linux `PIPE_BUF`) writes the whole span without
+blocking if the reader is still open. If the reader is gone, the write
+returns `ResourceHostIO IOError.BrokenPipe` at once, without `SIGPIPE`.
+A longer span may block once it fills the available capacity. This bound
+qualifies the readiness promise, not the contract of `write_pipe`.
+
 `LevelTriggered` is the only mode in this slice. An unknown mode code on
 the wire is refused, never coerced. Edge-triggered and one-shot modes
 require the nonblocking successor: otherwise a client can lose a wakeup
-or block after draining a descriptor.
+or block after draining a descriptor. Even when those modes are added
+for sockets, pipe members remain `LevelTriggered` only: there is no
+nonblocking pipe transfer.
 
 Registration checks and acts in this order:
 
@@ -2655,9 +2676,13 @@ Registration checks and acts in this order:
    a revoked originating grant is `ResourceHostIO IOError.Revoked`.
    Existing kind checks apply to the supplied resource tokens.
 2. Refuse a nonregistrable kind with `ResourceHostIO IOError.Unsupported`:
-   `FsHandle`, `Buffer`, `Mapping`, `SpawnPlan`, `PipeRead`, `PipeWrite`
-   and `ReadinessSet`, plus `ChildProcess` in Inc A. Refuse an interest
-   that does not fit an admitted kind with `ResourceHostIO IOError.InvalidInput`.
+   `FsHandle`, `Buffer`, `Mapping`, `SpawnPlan` and `ReadinessSet`, plus
+   `ChildProcess` in Inc A. Refuse an interest that does not fit an
+   admitted kind with `ResourceHostIO IOError.InvalidInput`. In particular,
+   `PipeRead` refuses `WritableInterest` and `ChildExitedInterest`;
+   `PipeWrite` refuses `ReadableInterest`, `PeerClosedInterest` and
+   `ChildExitedInterest`. For either pipe kind, a recognized mode other
+   than `LevelTriggered` is also `ResourceHostIO IOError.InvalidInput`.
 3. Refuse a duplicate tag or a duplicate member in this set with
    `ResourceHostIO IOError.AlreadyExists`. Member identity includes the
    generation: reusing a slot does not make its new member a duplicate
@@ -2672,8 +2697,8 @@ Registration checks and acts in this order:
 
 **Bindings.** The event's `resource_bindings` starts with `(Target, set)`
 once the set is admitted. `(Member, member)` is appended only after step 2
-accepts the member's kind and interest. A step-2 refusal therefore carries
-`[(Target, set)]`, and a step-3 or step-4 outcome, refusal or success,
+accepts the member's kind, interest and mode. A step-2 refusal therefore
+carries `[(Target, set)]`, and a step-3 or step-4 outcome, refusal or success,
 carries `[(Target, set), (Member, member)]` in that order. Deregistration
 and wait carry `[(Target, set)]`.
 
@@ -2688,12 +2713,19 @@ never reported.
 
 Releasing a member does not consult the set. Closing the uniquely owned
 descriptor removes it from epoll; the registration remains for the wait
-sweep unless deregistered first. Releasing the set closes the epoll fd
-and drops all registrations without affecting the members. At most one
-registration per live member is allowed in each set. Stale registrations
-count toward the total: the distinct `UInt16` tags bound that total to
-65,536, with no additional limit. A wait reports at most one event per
-registration and no more than the registration count.
+sweep unless deregistered first. For a taken pipe end, this applies both
+when `close_pipe_read` or `close_pipe_write` uses `ResourceRelease` and
+when the child bracket settles and releases its taken pipe ends before
+the child. In a surviving set, the next wait that completes the sweep
+reports `MemberReleased tag` once and retires the tag (§1.16.3). An
+untaken pipe end is not a resource and cannot be registered. A set
+opened inside the child bracket is itself released before child
+settlement and cannot report that settlement. Releasing the set closes
+the epoll fd and drops all registrations without affecting the members.
+At most one registration per live member is allowed in each set. Stale
+registrations count toward the total: the distinct `UInt16` tags bound
+that total to 65,536, with no additional limit. A wait reports at most
+one event per registration and no more than the registration count.
 
 #### 1.16.3 Wait, expiry and cancellation
 
@@ -2801,11 +2833,13 @@ case is added.
 and a one-shot re-arm operation. `PX12-EVENTFD`, `PX12-TIMERFD` and
 `PX12-SIGNALFD` add registrable resources with `ReadableInterest`, with
 signalfd supplying cancellation for waits and `sleep_until`.
-`PX12-PIPE-READINESS` adds `PipeRead` (readable and peer closed) and
-`PipeWrite` (writable). `PX12-NATIVE-READINESS-PARITY` adds native
-lowering of the four operations after Inc B. None changes the contract
-of this slice in advance. This slice adds no kernel rule or trusted
-postulate.
+`PX12-PIPE-READINESS` admits `PipeRead` and `PipeWrite` as specified in
+§1.16.2 and includes `(ReadinessRegister, Member)` in each pipe's
+lifetime plan (§71 §2.3). It does not change the interest bits, report
+masks, socket or child events, operations, ABI, wire encoding or native
+refusal. `PX12-NATIVE-READINESS-PARITY` adds native lowering of the four
+operations after Inc B. The remaining successors do not change this
+contract in advance. This slice adds no kernel rule or trusted postulate.
 
 ## 2. The FFI surface — the `foreign` declaration
 
