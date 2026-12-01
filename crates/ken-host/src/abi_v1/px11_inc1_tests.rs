@@ -864,6 +864,7 @@ fn readiness_records_are_represented_but_native_decode_refuses() {
         set: 1, member: 2, member_kind: 8, interest: 0, mode: 0, tag: 7,
     });
     refuse(Op::ReadinessDeregister, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
+    refuse(Op::ReadinessRearm, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
     refuse(Op::ReadinessWait, &ReadinessWaitRequestV1 { set: 1, deadline: 100 });
 }
 

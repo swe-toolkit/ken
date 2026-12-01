@@ -5507,12 +5507,12 @@ pub struct FSIds {
     pub px11_option_ids: [GlobalId; 2],
     /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
     pub resolve_op_id: GlobalId,
-    pub px12_op_ids: [GlobalId; 4],
+    pub px12_op_ids: [GlobalId; 5],
     pub px12_nonblocking_op_ids: [GlobalId; 5],
     pub px12_nonblocking_ids: [GlobalId; 2],
     pub px12_kind_ids: [GlobalId; 1],
     pub px12_interest_ids: [GlobalId; 4],
-    pub px12_mode_ids: [GlobalId; 1],
+    pub px12_mode_ids: [GlobalId; 3],
     pub px12_event_ids: [GlobalId; 2],
     pub px12_outcome_ids: [GlobalId; 2],
     readiness_deadline_ids: [GlobalId; 2],
@@ -7054,10 +7054,14 @@ fn fs_dispatch<H: HostHandler>(
         let interest = nullary_id(interest)?;
         let interest = fs.px12_interest_ids.iter().position(|&id| id == interest)?;
         let interest = ken_host::ReadinessInterestV1::from_code(interest as u8)?;
-        if nullary_id(mode)? != fs.px12_mode_ids[0] { return Some(Err(())); }
+        let mode_id = nullary_id(mode)?;
+        let Some(code) = fs.px12_mode_ids.iter().position(|&id| id == mode_id) else {
+            return Some(Err(()));
+        };
+        let mode = ken_host::ReadinessModeV1::from_code(code as u8)?;
         let tag = eval_to_bigint(tag)?.to_u16()?;
         (ken_host::HostOpV1::ReadinessRegister, ken_host::CanonicalRequestV1::ReadinessRegister {
-            kind, interest, mode: ken_host::ReadinessModeV1::LevelTriggered, tag,
+            kind, interest, mode, tag,
         }, fs.op_metadata_id)
     } else if op_id == fs.px12_op_ids[2] {
         let [_auth, _set, tag] = args else { return Some(Err(())); };
@@ -7067,6 +7071,10 @@ fn fs_dispatch<H: HostHandler>(
         let [_auth, _set, deadline] = args else { return Some(Err(())); };
         let deadline = deadline_nanoseconds(deadline, fs.readiness_deadline_ids)?.to_u64();
         (ken_host::HostOpV1::ReadinessWait, ken_host::CanonicalRequestV1::ReadinessWait { deadline }, fs.op_metadata_id)
+    } else if op_id == fs.px12_op_ids[4] {
+        let [_auth, _set, tag] = args else { return Some(Err(())); };
+        let tag = eval_to_bigint(tag)?.to_u16()?;
+        (ken_host::HostOpV1::ReadinessRearm, ken_host::CanonicalRequestV1::ReadinessRearm { tag }, fs.op_metadata_id)
     } else if op_id == fs.private_resource_release_id || op_id == fs.private_bracket_release_id {
         (
             ken_host::HostOpV1::ResourceRelease,
@@ -7113,6 +7121,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::ReadinessRegister
             | ken_host::HostOpV1::ReadinessDeregister
             | ken_host::HostOpV1::ReadinessWait
+            | ken_host::HostOpV1::ReadinessRearm
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
@@ -7143,6 +7152,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::NetStreamOptionGet
             | ken_host::HostOpV1::ReadinessDeregister
             | ken_host::HostOpV1::ReadinessWait
+            | ken_host::HostOpV1::ReadinessRearm
     ) {
         match args.get(1) {
             Some(EvalVal::ResourceToken(token)) => Some(*token),
