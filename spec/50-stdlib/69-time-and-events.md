@@ -2043,3 +2043,62 @@ results, not assembled AC-T, official seed execution, CI or landing.
 Section 26 adds one theorem (thirty-eight public theorems in total) and
 leaves the nine public functions and all §§1–25 operation and law types
 unchanged.
+
+## 27. Merging sorted batches is sorting their concatenation
+
+`Data.Time.EventTrace` must export this public Transparent checked
+theorem in the §2 fence, immediately after `trace_merge_sorted_sort`
+and before the private `trace_merge_single_insert_cons`:
+
+```ken
+pub theorem trace_merge_all_sorted_sort
+      (p : Type) (traces : List (List (Event p)))
+    : Equal
+        (List (Event p))
+        (trace_merge_all
+          p
+          (map (List (Event p)) (List (Event p)) (sort (Event p) (event_before p)) traces))
+        (sort (Event p) (event_before p) (list_concat (Event p) traces))
+```
+
+Unlike §23's `trace_merge_all_ordered_sort`, this law has no ordering
+premise. It sorts each batch before merging and states equality of
+lists, not just of their members. At equal timestamps, an event from an
+earlier batch precedes one from a later batch: the right-fold merge
+favors its left input at ties, and stable sorting of the concatenation
+keeps the same order. Both sides also preserve ties within each batch.
+
+The proof matches on `traces`. In the `Nil` arm both sides compute to
+the empty trace and the goal closes with `Proved`, not `Refl`. In the
+`Cons t rest` arm, `map` and `trace_merge_all` expose the merge of the
+sorted head with the merged sorted tail batches. Apply the induction
+hypothesis under `trace_merge p sorted_t`, where `sorted_t` is the sorted
+head, by `cong`. Then apply §26's `trace_merge_sorted_sort` to `t` and
+`list_concat (Event p) rest`. Compose the two equalities with `trans`;
+`list_concat` on the original batch list reduces to the corresponding
+append. The proof needs neither §23's ordered law nor
+`trace_merge_all_ordered`. `trace_merge_single_insert_cons` and
+`trace_sort_append_sorted_suffix` stay private. No helper, import,
+export outside EventTrace, or `Axiom` is added.
+
+Architect AC-0 (`evt_5dm74832e5xh9`) checked the law in scratch on
+`12fb4cb46` (`arch_d0_merge_all_sorted_sort`, 1/1, rc 0). The exact
+trusted `GlobalId` sets before and after loading EventTrace were equal
+(114 → 114) on every fresh load. The open client cites the EventTrace-owned
+Transparent law. Bare `Refl` gives an elaborator `TypeMismatch`, and
+bare `Proved` gives `KernelRejected(TypeMismatch)`, both in the claim.
+Selective imports of both private helpers refuse.
+
+The closed twin drops the per-batch sort. Merging the single batch
+`[e@2, e@1]` leaves that order unchanged, whereas sorting its concatenation
+gives `[e@1, e@2]`. Applying the law to the twin gives
+`KernelRejected(TypeMismatch)` in the claim; replacing its application
+with `Refl` or `Proved` also refuses. In a separate tie control, the
+batches `[x@3, a@1]` and `[b@1]` give `[a@1, b@1, x@3]` on both sides,
+with `a` and `b` distinct. All four closed controls check by `Refl`
+without citing the law. These are scratch results, not assembled AC-T,
+official seed execution, CI or landing evidence.
+
+Section 27 adds one theorem (thirty-nine public theorems in total) and
+leaves the nine public functions and all §§1–26 operation and law types
+unchanged.
