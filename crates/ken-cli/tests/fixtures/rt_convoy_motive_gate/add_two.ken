@@ -1,0 +1,28 @@
+program capabilities FS APartial
+import Capability.Process.Exit (host_pure)
+
+data Vec (A : Type) : Nat -> Type where {
+  VNil : Vec A 0;
+  VCons : (n : Nat) -> A -> Vec A n -> Vec A (n+1)
+}
+
+fn sumV (n : Nat) (v : Vec Int n) : Int =
+  match v {
+    VNil |-> 0;
+    VCons m a xs |-> add_int a (sumV m xs)
+  }
+
+fn addTwo (n : Nat) (v : Vec Int n) : Int -> Int -> Vec Int n =
+  match v {
+    VNil |-> \x. \y. VNil Int;
+    VCons m a xs |-> \x. \y. VCons Int m (add_int a (add_int x y)) (addTwo m xs x y)
+  }
+
+const checkResult : Bool = eq_int (sumV (Suc (Suc Zero)) (addTwo (Suc (Suc Zero)) (VCons Int (Suc Zero) 1 (VCons Int Zero 2 (VNil Int))) 10 1)) 25
+
+fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode =
+  match checkResult {
+    True |-> host_pure APartial ExitCode ExitCode.Success;
+    False |-> host_pure APartial ExitCode (ExitCode.Failure 1)
+  }
