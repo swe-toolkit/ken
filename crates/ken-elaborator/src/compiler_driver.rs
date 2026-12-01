@@ -260,6 +260,7 @@ pub struct NativeEntrypointPlanV1 {
     pub(crate) prod_constructor: StableSymbol,
     pub(crate) authority_name: String,
     pub(crate) fs_root_spec: ken_host::FsRootSpec,
+    pub(crate) resolve_table: Option<ken_host::FsRootSpec>,
     pub(crate) process_declared: bool,
     pub(crate) net_scope: u8,
     pub(crate) allow_root_execution: bool,
@@ -3266,6 +3267,11 @@ fn emit_native_program_preparation(
                 _ => unreachable!("checked main authority is a known Auth constructor"),
             },
             fs_root_spec: plan.fs_root_spec.clone(),
+            resolve_table: plan.resolve_table.clone(),
+            resolve_table_binding: ken_runtime::resolve_table_plan_binding_v1(
+                *plan_transport_hash,
+                plan.resolve_table.as_ref(),
+            ),
             process_declared: plan.process_declared,
             net_scope: plan.net_scope,
             fs_root_binding: ken_runtime::fs_root_plan_binding_v1(
@@ -4281,6 +4287,7 @@ fn native_entrypoint_plan(
         prod_constructor: resolve(checked.prod_constructor)?,
         authority_name: checked.authority_name.clone(),
         fs_root_spec: checked.fs_root_spec.clone(),
+        resolve_table: checked.resolve_table.clone(),
         process_declared: checked.process_declared,
         net_scope: ken_host::NetScopeV1::from_classes(&checked.net_classes).bits(),
         allow_root_execution: checked.allow_root_execution,
@@ -4853,6 +4860,12 @@ fn canonical_native_entrypoint_plan_bytes(plan: &NativeEntrypointPlanV1) -> Vec<
     out.extend_from_slice(&plan.fs_root_spec.tag_v1().to_le_bytes());
     out.extend_from_slice(&(plan.fs_root_spec.bytes().len() as u64).to_le_bytes());
     out.extend_from_slice(plan.fs_root_spec.bytes());
+    out.push(u8::from(plan.resolve_table.is_some()));
+    if let Some(spec) = &plan.resolve_table {
+        out.extend_from_slice(&spec.tag_v1().to_le_bytes());
+        out.extend_from_slice(&(spec.bytes().len() as u64).to_le_bytes());
+        out.extend_from_slice(spec.bytes());
+    }
     out
 }
 
@@ -9468,6 +9481,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             prod_constructor: symbol,
             authority_name: "AFull".to_string(),
             fs_root_spec: ken_host::FsRootSpec::default(),
+            resolve_table: None,
             process_declared: false,
             net_scope: 0,
             allow_root_execution: false,
