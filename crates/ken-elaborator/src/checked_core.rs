@@ -7736,9 +7736,36 @@ mod tests {
         );
     }
 
+    /// The pre-existing syntactic Convoyed arm keeps precedence over the
+    /// index-only arms. The method's plan marker remains the authority for
+    /// this shape.
+    #[test]
+    fn decoded_function_valued_vec_motive_with_index_free_codomain_stays_convoyed() {
+        let (semantic, bytes) = decoded_vec_motive(false);
+        let data = &semantic.data_metadata[&decl_symbol("Vec")];
+        assert_eq!(
+            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            Some(MotiveShape::Convoyed)
+        );
+    }
+
     #[test]
     fn decoded_function_valued_vec_motive_without_equation_is_index_dependent() {
-        let (semantic, bytes) = decoded_vec_motive(false);
+        let (semantic, table) = indexed_type_fixture();
+        let nat = Term::indformer(GlobalId(1), vec![]);
+        let int = Term::const_(GlobalId(6), vec![]);
+        // λk. λv. Π(w : Vec Int k). Vec Int k: k = @1 in the domain, @2 under w.
+        // The codomain mentions k, so the syntactic Convoyed arm does not apply.
+        let body = Term::pi(
+            indexed_type(2, int.clone(), Term::var(1)),
+            indexed_type(2, int.clone(), Term::var(2)),
+        );
+        let vec_k = indexed_type(2, int, Term::var(0));
+        let motive = Term::Ascript(
+            Box::new(Term::lam(nat.clone(), Term::lam(vec_k.clone(), body))),
+            Box::new(Term::pi(nat, Term::pi(vec_k, Term::ty(Level::zero())))),
+        );
+        let bytes = canonical_term_bytes(&motive, &table).unwrap();
         let data = &semantic.data_metadata[&decl_symbol("Vec")];
         assert_eq!(
             inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
