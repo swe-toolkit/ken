@@ -2636,7 +2636,7 @@ from Inc B.
 
 | Interest | Admitted kinds | Registered epoll bit | Report mask intersects |
 |---|---|---|---|
-| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram`, `PipeRead` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
+| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram`, `PipeRead`, `EventCounter` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
 | `WritableInterest` | `SocketStream`, `SocketDatagram`, `PipeWrite` | `EPOLLOUT` | `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP` |
 | `PeerClosedInterest` | `SocketStream`, `PipeRead` | `EPOLLRDHUP` | `EPOLLRDHUP`, `EPOLLERR`, `EPOLLHUP` |
 | `ChildExitedInterest` | `ChildProcess` (accepted from Inc B) | `EPOLLIN` on the held pidfd | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
@@ -2713,10 +2713,11 @@ Registration checks and acts in this order:
    refuses `ReadableInterest`, `PeerClosedInterest` and
    `ChildExitedInterest`. Then check the mode: `LevelTriggered` fits
    any admitted kind; `EdgeTriggered` and `OneShot` fit only
-   `SocketStream`, `SocketListener` and `SocketDatagram`. For any other
-   admitted kind, including `PipeRead` and `PipeWrite`, these two modes
-   return `ResourceHostIO IOError.InvalidInput`. This mode check does
-   not admit a kind or interest refused by the earlier checks.
+   `SocketStream`, `SocketListener`, `SocketDatagram` and `EventCounter`
+   (§1.16.5). For any other admitted kind, including `PipeRead` and
+   `PipeWrite`, these two modes return `ResourceHostIO IOError.InvalidInput`.
+   This mode check does not admit a kind or interest refused by the earlier
+   checks.
 3. Refuse a duplicate tag or a duplicate member in this set with
    `ResourceHostIO IOError.AlreadyExists`. Member identity includes the
    generation: reusing a slot does not make its new member a duplicate
@@ -3015,9 +3016,9 @@ retain their I/O identity. `WouldBlock` is a `Nonblocking` outcome,
 not an `IOError`; it has no retry classification and is not lifted into
 `SystemError`.
 
-**Fit and reports.** Extend §1.16.2's `ReadableInterest` row with
-`EventCounter`, and its `EdgeTriggered` and `OneShot` allow-list with
-this kind. No other interest fits an event counter. After admission,
+**Fit and reports.** `EventCounter` fits `ReadableInterest` in all three
+modes: `LevelTriggered`, `EdgeTriggered` and `OneShot`. No other interest
+fits an event counter. After admission,
 `WritableInterest`, `PeerClosedInterest` and `ChildExitedInterest`
 return `ResourceHostIO IOError.InvalidInput` before Member binding or
 any syscall. A released counter is `Closed` at admission, as for Add

@@ -2637,10 +2637,6 @@ mod tests {
         }
     }
 
-    /// Normative compatibility vector. MEASURED: readiness requests and a
-    /// mixed, ordered result round-trip; unknown mode and reordered tags fail.
-    /// CLAIMED: tags append without weakening the codec's typed bounds.
-    /// GAP: registry/interest semantics are exercised by executor rows.
     /// Normative compatibility vector. MEASURED: appended bytes and
     /// operation/request/reply admission. CLAIMED: existing WouldBlock and
     /// counter-only EventCount remain distinct. GAP: dispatch is tested
@@ -2687,6 +2683,10 @@ mod tests {
             &CanonicalOutcomeV1::Success(Reply::WouldBlock)).is_err());
     }
 
+    /// Normative compatibility vector. MEASURED: readiness requests and a
+    /// mixed, ordered result round-trip; unknown mode and reordered tags fail.
+    /// CLAIMED: tags append without weakening the codec's typed bounds.
+    /// GAP: registry/interest semantics are exercised by executor rows.
     #[test]
     fn readiness_requests_and_ordered_results_round_trip_fail_closed() {
         use crate::{ReadinessEventV1 as E, ReadinessInterestV1 as I, ReadinessModeV1 as M, ReadinessOutcomeV1 as O};
