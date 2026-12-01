@@ -1,4 +1,4 @@
-//! Natural-point orientation: spec/50-stdlib/67-geometry.md §§18–19, 21–22.
+//! Natural-point orientation: spec/50-stdlib/67-geometry.md §§18–19, 21–23, 27.
 //! Promise class: durable invariant. Checked public laws and independently
 //! reduced closed values distinguish shared-axis collinearity from an off-line
 //! triple and positive scaling from collapse to the origin. False claims
@@ -62,6 +62,64 @@ const AXIS_R2: &str = r#"
 theorem refuse_off_line_law
   : Equal OrdResult (orient (MkPoint n2 n1) (MkPoint n2 n3) (MkPoint n3 n7)) Eq =
   orient_shared_x n2 n1 n3 n7
+"#;
+
+const DIAGONAL_IMPORTS: &str = r#"import Algorithm.Geometry.NatOrientation (orient, orient_diagonal)
+import Algorithm.Geometry.NatBox (MkPoint)
+import Core.Logic.OrdResult (OrdResult, Eq, Lt)
+
+"#;
+
+const DIAGONAL_CLOSED: &str = r#"const n0 : Nat = Zero
+const n1 : Nat = Suc n0
+const n2 : Nat = Suc n1
+
+theorem diagonal_closed_eq
+  : Equal OrdResult (orient (MkPoint n0 n0) (MkPoint n1 n1) (MkPoint n2 n2)) Eq = Proved
+
+theorem off_diagonal_closed_lt
+  : Equal OrdResult (orient (MkPoint n0 n0) (MkPoint n1 n1) (MkPoint n1 n0)) Lt = Proved
+
+theorem diagonal_closed_by_law
+  : Equal OrdResult (orient (MkPoint n0 n0) (MkPoint n1 n1) (MkPoint n2 n2)) Eq =
+  orient_diagonal n0 n1 n2
+
+"#;
+
+const DIAGONAL_OPEN: &str = r#"theorem open_diagonal (xa : Nat) (xb : Nat) (xc : Nat)
+  : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq =
+  orient_diagonal xa xb xc
+"#;
+
+fn diagonal_accepted() -> String {
+    format!("{DIAGONAL_IMPORTS}{DIAGONAL_CLOSED}{DIAGONAL_OPEN}")
+}
+
+const DIAGONAL_OPEN_REFL: &str = r#"
+theorem open_diagonal_by_refl (xa : Nat) (xb : Nat) (xc : Nat)
+  : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq = Refl
+"#;
+
+const DIAGONAL_OPEN_PROVED: &str = r#"
+theorem open_diagonal_by_proved (xa : Nat) (xb : Nat) (xc : Nat)
+  : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq = Proved
+"#;
+
+const OFF_DIAGONAL_PROVED: &str = r#"
+theorem off_diagonal_by_proved
+  : Equal OrdResult (orient (MkPoint n0 n0) (MkPoint n1 n1) (MkPoint n1 n0)) Eq = Proved
+"#;
+
+const OFF_DIAGONAL_LAW: &str = r#"
+theorem off_diagonal_by_law
+  : Equal OrdResult (orient (MkPoint n0 n0) (MkPoint n1 n1) (MkPoint n1 n0)) Eq =
+  orient_diagonal n0 n1 n1
+"#;
+
+const OFF_DIAGONAL_OPEN_LAW: &str = r#"
+theorem open_off_diagonal_by_law (xa : Nat) (xb : Nat) (xc : Nat)
+  : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xa)) Eq =
+  orient_diagonal xa xb xc
 "#;
 
 const ORDER: &str = "Data.Numeric.Nat.Order";
@@ -434,7 +492,7 @@ fn owned_open_law(
     owner
 }
 
-/// SOURCE: spec/50-stdlib/67-geometry.md §§19, 21–23, Architect AC-0.
+/// SOURCE: spec/50-stdlib/67-geometry.md §§19, 21–23, 27, Architect AC-0.
 /// PROMISE CLASS: durable invariant.
 /// MEASURED: provider-relative trust identity equality for each package;
 /// owned Transparent law identities cited in open clients; and the respective
@@ -479,6 +537,7 @@ fn public_laws_have_checked_owners_and_zero_new_trust() {
         before.len(),
         after.len()
     );
+    assert!(!before.is_empty(), "the providers supply a trust baseline");
     assert_eq!(after, before, "orientation adds no trusted identity");
     env.elaborate_file(TRANSLATE_OPEN)
         .expect("open translation and comparison cancellation clients check");
@@ -529,9 +588,12 @@ fn public_laws_have_checked_owners_and_zero_new_trust() {
 
     env.elaborate_file(AXIS_ACCEPTED)
         .expect("complete selective-imported axis client checks");
+    env.elaborate_file(&format!("{DIAGONAL_IMPORTS}{DIAGONAL_OPEN}"))
+        .expect("open selective-imported diagonal client checks");
     for (law, client) in [
         ("orient_shared_x", "open_shared_x"),
         ("orient_shared_y", "open_shared_y"),
+        ("orient_diagonal", "open_diagonal"),
     ] {
         owned_open_law(&env, GEOMETRY, &owned, law, client);
     }
@@ -639,6 +701,71 @@ fn refuses_only_at_added_theorem(accepted: &str, label: &str, appended: &str) {
             eprintln!("{label}: KernelRejected(TypeMismatch) at {span:?}");
         }
         other => panic!("{label} must kernel-refuse at its added theorem: {other:?}"),
+    }
+}
+
+/// SOURCE: spec/50-stdlib/67-geometry.md §27, Architect AC-0 accepted rows.
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: an external client checks closed Eq on the diagonal, closed Lt
+/// off it, and closed and generic instances of the public diagonal law.
+/// CLAIMED: three distinct diagonal points can have turn Eq; the checked law
+/// applies without specializing the coordinates.
+/// THE GAP: the two closed triples do not classify all off-diagonal turns.
+#[test]
+fn diagonal_collinearity_open_and_closed_clients_check() {
+    loaded_orientation()
+        .elaborate_file(&diagonal_accepted())
+        .expect("closed diagonal Eq, off-diagonal Lt, and both law applications check");
+}
+
+/// SOURCE: spec/50-stdlib/67-geometry.md §27, Architect AC-0 r1.
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: after the accepted diagonal prefix, Refl raises an elaborator
+/// type mismatch inside its own open theorem.
+/// CLAIMED: conversion alone does not close this generic Eq goal by Refl.
+/// THE GAP: citing compare::self_eq directly also proves the open goal.
+#[test]
+fn diagonal_collinearity_open_refl_refuses_at_its_own_theorem() {
+    let accepted = diagonal_accepted();
+    loaded_orientation()
+        .elaborate_file(&accepted)
+        .expect("fresh complete accepted prefix must check before refusal");
+
+    let candidate = format!("{accepted}{DIAGONAL_OPEN_REFL}");
+    let theorem_start = accepted.len()
+        + DIAGONAL_OPEN_REFL
+            .find("theorem open_diagonal_by_refl")
+            .expect("candidate contains its added theorem");
+    match loaded_orientation().elaborate_file(&candidate) {
+        Err(ElabError::TypeMismatch { span, .. })
+            if span.start >= theorem_start
+                && span.start < span.end
+                && span.end <= candidate.len() =>
+        {
+            eprintln!("open_diagonal_by_refl: TypeMismatch at {span:?}");
+        }
+        other => panic!("open_diagonal_by_refl must refuse at its added theorem: {other:?}"),
+    }
+}
+
+/// SOURCE: spec/50-stdlib/67-geometry.md §27, Architect AC-0 r2–r5.
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: after fresh accepted prefixes, the open Proved row and three
+/// off-diagonal Eq claims each reach a kernel type mismatch in their own row.
+/// CLAIMED: Proved cannot replace the generic proof; moving the third point
+/// off the diagonal cannot be justified by the diagonal law in these rows.
+/// THE GAP: this distinguishes the stated applications, not all proof routes
+/// or all off-diagonal triples (some are collinear).
+#[test]
+fn diagonal_collinearity_wrong_proofs_refuse_at_their_own_theorems() {
+    let accepted = diagonal_accepted();
+    for (label, row) in [
+        ("open_diagonal_by_proved", DIAGONAL_OPEN_PROVED),
+        ("off_diagonal_by_proved", OFF_DIAGONAL_PROVED),
+        ("off_diagonal_by_law", OFF_DIAGONAL_LAW),
+        ("open_off_diagonal_by_law", OFF_DIAGONAL_OPEN_LAW),
+    ] {
+        refuses_only_at_added_theorem(&accepted, label, row);
     }
 }
 
