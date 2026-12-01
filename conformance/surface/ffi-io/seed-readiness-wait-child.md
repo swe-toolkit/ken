@@ -1,8 +1,12 @@
 # Readiness wait: child members and error context
 
 These Inc B seeds extend §1.16 without replacing the socket seeds in
-`seed-readiness-wait.md`. They describe conformance cases, not results from
-an official runner. The native readiness operations remain unavailable.
+`seed-readiness-wait.md`. Architect's PX12-NONBLOCKING Inc B AC-0 refresh
+is `evt_432fk9wq6jk7r`. Reviewed Spec child:
+`dc5932e377d8de59521d13f47f139c67b7cfdb40`.
+Inc B base: `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`. These describe
+conformance cases, not results from an official runner. The native
+readiness operations remain unavailable.
 
 ## Cases
 
@@ -49,17 +53,21 @@ an official runner. The native readiness operations remain unavailable.
 
 - promise class: normative compatibility vector for the exported sums and
   existing `IOError` identity.
-- spec: `38 §1.8`, `§1.13` and `§1.16`.
-- given: import `ReadinessOperation`, its four constructors, `ReadinessOp`,
+- spec: `38 §1.8`, `§1.13` and `§1.16.4`.
+- given: import `ReadinessOperation`, its constructors in order
+  `OpenReadinessSet`, `RegisterReadiness`, `DeregisterReadiness`,
+  `WaitReadiness`, and `RearmReadiness`, plus `ReadinessOp`,
   `ReadinessResource`, `MkSystemError`, and the classification functions
   from `Capability.System.Error`. Wrap `IOError.Interrupted` for each
-  `ReadinessOperation` with `NoSafeContext`. Check each constructor via an
-  exhaustive match.
+  `ReadinessOperation` with `NoSafeContext`. Check every constructor via
+  an exhaustive match.
 - expect: the envelope carries the original cause, the exact operation and
-  the nullary set reference; it has no token, fd, or member address. All
-  four operation classifications are `NonIdempotent`. A transient wait
-  failure yields `RetryUnsafeNonIdempotent`; `IOError.Revoked` remains
-  `Permanent` and yields `DoNotRetryPermanent`.
+  the nullary set reference; it has no token, fd, or member address. The
+  four existing operation classifications remain `NonIdempotent`;
+  `RearmReadiness` is `Idempotent`. A transient wait failure yields
+  `RetryUnsafeNonIdempotent`; a transient re-arm failure yields
+  `RetryAdvised`. `IOError.Revoked` remains `Permanent` and yields
+  `DoNotRetryPermanent`.
 - control: the same `IOError.Interrupted` with
   `SocketOp LocalSocketAddress` is `RetryAdvised`. Non-host resource errors
   stay resource errors rather than being translated into new I/O causes.
