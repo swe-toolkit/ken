@@ -3175,6 +3175,299 @@ impl<'a> Lowering<'a> {
     /// `List DirEntry` result. Validation consumes the entire payload before
     /// any response-derived aggregate is published; construction then makes a
     /// second linear pass and links persistent Cons nodes in encoded order.
+    fn lower_socket_address_list_reply(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        root: &SynthesizedAggregatePath,
+        static_origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use crate::cranelift_backend::planning::{
+            PlannedAggregateShape, SynthesizedAggregateNode,
+            SynthesizedConstructorRole, SynthesizedFixedConstructorRole as Role,
+        };
+        use super::aggregates::CarrierAllocationRequest;
+        use cranelift_codegen::ir::{condcodes::IntCC, Endianness};
+
+        let owner = self.defining_emission_owner.ok_or_else(|| {
+            unsupported(LoweringCause::PlannerInvariant,
+                "SocketAddresses",
+                "a response list is being decoded outside a declared emission owner",
+            )
+        })?;
+        let alternatives = self
+            .static_transition_plan
+            .synthesized_dynamic_alternatives(static_origin, root)?;
+        let expected_alternatives = vec![
+            SynthesizedConstructorRole::Fixed(Role::ListNil),
+            SynthesizedConstructorRole::Fixed(Role::ListCons),
+        ];
+        if alternatives != expected_alternatives {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "SocketAddresses",
+                "the response-list alternative population is not exactly Nil/Cons",
+            ));
+        }
+        let cons_path = root.alternative(1);
+        let cons_role = SynthesizedConstructorRole::Fixed(Role::ListCons);
+        let cons_children = self
+            .static_transition_plan
+            .synthesized_aggregate_children(
+                owner,
+                static_origin,
+                &cons_path,
+                cons_role,
+            )?;
+        let cons_children_match = matches!(
+            cons_children,
+            [
+                SynthesizedAggregateNode::Dynamic(_),
+                SynthesizedAggregateNode::RepeatedAggregateLink {
+                    class: BoundaryClass::Constructor
+                }
+            ]
+        );
+        if !cons_children_match {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "SocketAddresses",
+                "the response Cons node is not planned as SocketAddress plus a persistent loop link",
+            ));
+        }
+        let cons_occurrence = self
+            .static_transition_plan
+            .synthesized_aggregate_occurrence(
+                owner,
+                static_origin,
+                &cons_path,
+                cons_role,
+            )?;
+        let cons_identity = self
+            .synthesized_fixed_identity(Role::ListCons)?
+            .tag_abi_word()?;
+
+        let pointer = response.pointer();
+        let length = response.len();
+        Self::require_nonzero(builder, pointer);
+        let has_header = builder.ins().icmp_imm(
+            cranelift_codegen::ir::condcodes::IntCC::UnsignedGreaterThanOrEqual,
+            length,
+            8,
+        );
+        Self::require_nonzero(builder, has_header);
+        let count = builder
+            .ins()
+            .load(types::I64, MemFlags::trusted().with_endianness(Endianness::Little), pointer, 0);
+        Self::require_nonzero(builder, count);
+        let after_header = builder.ins().iadd_imm(length, -8);
+        let seven = builder.ins().iconst(types::I64, 7);
+        let maximum_count = builder.ins().udiv(after_header, seven);
+        let count_fits = builder.ins().icmp(
+            cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
+            count,
+            maximum_count,
+        );
+        Self::require_nonzero(builder, count_fits);
+
+        // First pass: validate every family and entry length and exact whole-payload
+        // consumption before allocating any response-derived value.
+        let validate = builder.create_block();
+        builder.append_block_param(validate, types::I64);
+        builder.append_block_param(validate, types::I64);
+        let validate_body = builder.create_block();
+        let validated = builder.create_block();
+        builder.append_block_param(validated, types::I64);
+        let zero = builder.ins().iconst(types::I64, 0);
+        let header = builder.ins().iconst(types::I64, 8);
+        builder
+            .ins()
+            .jump(validate, &[zero.into(), header.into()]);
+
+        builder.switch_to_block(validate);
+        let index = builder.block_params(validate)[0];
+        let cursor = builder.block_params(validate)[1];
+        let more = builder.ins().icmp(
+            cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThan,
+            index,
+            count,
+        );
+        builder
+            .ins()
+            .brif(more, validate_body, &[], validated, &[cursor.into()]);
+
+        builder.switch_to_block(validate_body);
+        let remaining = builder.ins().isub(length, cursor);
+        let has_family = builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, remaining, 1);
+        Self::require_nonzero(builder, has_family);
+        let entry = builder.ins().iadd(pointer, cursor);
+        let family = builder.ins().load(types::I8, MemFlags::trusted(), entry, 0);
+        let valid_family = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, family, 1);
+        Self::require_nonzero(builder, valid_family);
+        let inet4 = builder.ins().icmp_imm(IntCC::Equal, family, 0);
+        let ipv4_entry_size = builder.ins().iconst(types::I64, 7);
+        let ipv6_entry_size = builder.ins().iconst(types::I64, 19);
+        let size = builder.ins().select(inet4, ipv4_entry_size, ipv6_entry_size);
+        let complete = builder.ins().icmp(IntCC::UnsignedGreaterThanOrEqual, remaining, size);
+        Self::require_nonzero(builder, complete);
+        let next_cursor = builder.ins().iadd(cursor, size);
+        let next_index = builder.ins().iadd_imm(index, 1);
+        builder
+            .ins()
+            .jump(validate, &[next_index.into(), next_cursor.into()]);
+
+        builder.switch_to_block(validated);
+        let consumed = builder.block_params(validated)[0];
+        let consumed_all = builder.ins().icmp(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            consumed,
+            length,
+        );
+        Self::require_nonzero(builder, consumed_all);
+
+        let nil = self.synthesized_constructor(
+            static_origin,
+            &root.alternative(0),
+            Role::ListNil,
+            self.process_symbols.list_nil.clone(),
+            Vec::new(),
+            seats,
+        )?;
+        let nil = self.emit_carrier_transfer(builder, static_origin, &nil)?;
+
+        // Second pass: construct in encoded order. A Cons tail is written when
+        // its successor becomes available; no incomplete node is observable
+        // before the final HostResult is returned.
+        let build = builder.create_block();
+        for _ in 0..4 {
+            builder.append_block_param(build, types::I64);
+        }
+        let build_body = builder.create_block();
+        let build_done = builder.create_block();
+        for _ in 0..2 {
+            builder.append_block_param(build_done, types::I64);
+        }
+        builder.ins().jump(
+            build,
+            &[zero.into(), header.into(), zero.into(), zero.into()],
+        );
+
+        builder.switch_to_block(build);
+        let index = builder.block_params(build)[0];
+        let cursor = builder.block_params(build)[1];
+        let head = builder.block_params(build)[2];
+        let previous = builder.block_params(build)[3];
+        let more = builder.ins().icmp(
+            cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThan,
+            index,
+            count,
+        );
+        builder.ins().brif(
+            more,
+            build_body,
+            &[],
+            build_done,
+            &[head.into(), previous.into()],
+        );
+
+        builder.switch_to_block(build_body);
+        let entry = builder.ins().iadd(pointer, cursor);
+        let family = builder.ins().load(types::I8, MemFlags::trusted(), entry, 0);
+        let inet4 = builder.ins().icmp_imm(IntCC::Equal, family, 0);
+        let family = builder.ins().uextend(types::I64, family);
+        let port = builder.ins().load(
+            types::I16, MemFlags::new().with_endianness(Endianness::Little), entry, 1,
+        );
+        let port = builder.ins().uextend(types::I64, port);
+        let port = self.lower_dynamic_small_int(builder, port);
+        let ipv4_len = builder.ins().iconst(types::I64, 4);
+        let ipv6_len = builder.ins().iconst(types::I64, 16);
+        let octets_len = builder.ins().select(inet4, ipv4_len, ipv6_len);
+        let octets = builder.ins().iadd_imm(entry, 3);
+        let bytes = Lowered::ResponseBytes(response.rebuild_from_collected(octets, octets_len));
+        let roles = [Role::SocketAddressIPv4, Role::SocketAddressIPv6, Role::SocketAddressUnix];
+        let mut alternatives = Vec::new();
+        for (index, role) in roles.into_iter().enumerate() {
+            let mut fields = vec![SynthesizedArgument::HostResponseReferent {
+                class: BoundaryClass::Bytes,
+                value: bytes.clone(),
+            }];
+            if index != 2 {
+                fields.push(SynthesizedArgument::Scalar(port.clone()));
+            }
+            alternatives.push(self.synthesized_dynamic_alternative(
+                static_origin, &cons_path.field(0), index as u32, index as i64,
+                role, self.process_symbols.px11_address_symbols[index].clone(), fields, seats,
+            )?);
+        }
+        let address = Lowered::DynamicConstructor(DynamicConstructorV1 {
+            discriminator: family, alternatives,
+        });
+        let entry = self.emit_carrier_transfer(builder, static_origin, &address)?;
+        let cons = self.emit_carrier_alloc(
+            builder,
+            CarrierAllocationRequest::PlannedAggregate {
+                occurrence: cons_occurrence,
+                shape: PlannedAggregateShape::Constructor,
+            },
+            BoundaryClass::Constructor,
+            2,
+        )?;
+        self.emit_carrier_store_tag_id(builder, cons, cons_identity)?;
+        self.emit_carrier_store_field(builder, cons, 0, entry)?;
+
+        let first = builder.ins().icmp_imm(
+            cranelift_codegen::ir::condcodes::IntCC::Equal,
+            index,
+            0,
+        );
+        let first_entry = builder.create_block();
+        let later_entry = builder.create_block();
+        let linked = builder.create_block();
+        builder.append_block_param(linked, types::I64);
+        builder.append_block_param(linked, types::I64);
+        builder
+            .ins()
+            .brif(first, first_entry, &[], later_entry, &[]);
+
+        builder.switch_to_block(first_entry);
+        builder
+            .ins()
+            .jump(linked, &[cons.word.into(), cons.word.into()]);
+
+        builder.switch_to_block(later_entry);
+        self.emit_carrier_store_field(
+            builder,
+            CarriedBoundaryWord { word: previous },
+            1,
+            cons,
+        )?;
+        builder
+            .ins()
+            .jump(linked, &[head.into(), cons.word.into()]);
+
+        builder.switch_to_block(linked);
+        let head = builder.block_params(linked)[0];
+        let previous = builder.block_params(linked)[1];
+        let next_index = builder.ins().iadd_imm(index, 1);
+        let after_port = builder.ins().iadd_imm(cursor, 3);
+        let next_cursor = builder.ins().iadd(after_port, octets_len);
+        builder.ins().jump(
+            build,
+            &[
+                next_index.into(),
+                next_cursor.into(),
+                head.into(),
+                previous.into(),
+            ],
+        );
+
+        builder.switch_to_block(build_done);
+        let head = builder.block_params(build_done)[0];
+        let previous = builder.block_params(build_done)[1];
+        self.emit_carrier_store_field(builder, CarriedBoundaryWord { word: previous }, 1, nil)?;
+        Ok(CarriedBoundaryWord { word: head })
+    }
+
     fn lower_directory_entries_reply(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -4114,7 +4407,8 @@ impl<'a> Lowering<'a> {
             | ken_host::HostOpV1::FsChangeMode
             | ken_host::HostOpV1::FsOpen
             | ken_host::HostOpV1::FsOpenDirectory
-            | ken_host::HostOpV1::ProcessPlanOpen => {
+            | ken_host::HostOpV1::ProcessPlanOpen
+            | ken_host::HostOpV1::ResolveName => {
                 // Lowered and claimed above, with every other operand, so the
                 // claim group's window contains no operand lowering.
                 let (capability_record, capability_operand) =
@@ -4154,7 +4448,16 @@ impl<'a> Lowering<'a> {
                 builder
                     .ins()
                     .stack_store(path.len, request, request_offset(2));
-                if operation == ken_host::HostOpV1::FsWriteFile {
+                if operation == ken_host::HostOpV1::ResolveName {
+                    use cranelift_codegen::ir::condcodes::IntCC;
+                    let (port, valid) = self.narrow_positioned_int_seat(builder, &seats, 1, "resolver port")?;
+                    let fits = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, port, 0xffff);
+                    let valid = builder.ins().band(valid, fits);
+                    let invalid = builder.ins().icmp_imm(IntCC::Equal, valid, 0);
+                    let detail = builder.ins().iconst(types::I64, IO_ERROR_INVALID_INPUT_DISCRIMINATOR);
+                    record_narrow_failure(builder, invalid, error_reply_tag, detail);
+                    builder.ins().stack_store(port, request, request_offset(3));
+                } else if operation == ken_host::HostOpV1::FsWriteFile {
                     let policy = self.wire_constructor_tag_seat(
                         builder,
                         &seats,
@@ -5043,6 +5346,7 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::ProcessWait => wire.reply_child_exit_tag,
                 ken_host::HostOpV1::NetLocalAddress | ken_host::HostOpV1::NetDatagramLocalAddress => wire.reply_socket_address_tag,
                 ken_host::HostOpV1::NetDatagramReceiveFrom => wire.reply_datagram_receipt_tag,
+                ken_host::HostOpV1::ResolveName => wire.reply_socket_addresses_tag,
                 ken_host::HostOpV1::NetStreamOptionGet => wire.reply_bool_tag,
                 _ => wire.reply_unit_tag,
             } as i64;
@@ -5086,6 +5390,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::NetListenReusable
                 | ken_host::HostOpV1::NetStreamOptionSet
                 | ken_host::HostOpV1::NetStreamOptionGet
+                | ken_host::HostOpV1::ResolveName
                 | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                 | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                 | ken_host::HostOpV1::MappingAllocate
@@ -5378,6 +5683,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::NetListenReusable
                     | ken_host::HostOpV1::NetStreamOptionSet
                     | ken_host::HostOpV1::NetStreamOptionGet
+                | ken_host::HostOpV1::ResolveName
                     | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                     | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                     | ken_host::HostOpV1::ProcessPlanOpen
@@ -5628,6 +5934,44 @@ impl<'a> Lowering<'a> {
                     success_tag,
                 )
             };
+            if operation == ken_host::HostOpV1::ResolveName {
+                let success_block = builder.create_block();
+                let error_block = builder.create_block();
+                let selected = builder.create_block();
+                builder.append_block_param(selected, types::I64);
+                builder.ins().brif(success, success_block, &[], error_block, &[]);
+
+                builder.switch_to_block(success_block);
+                let Lowered::ResponseBytes(response) = masked_reply_response_bytes(
+                    builder, pointer_type, reply, wire.reply_bytes_data_offset,
+                    wire.reply_bytes_len_offset, success,
+                ) else {
+                    unreachable!("masked reply bytes always produce a SafeByteSpan")
+                };
+                let list = self.lower_socket_address_list_reply(
+                    builder, response, &ok_root, static_origin, &seats,
+                )?;
+                builder.ins().jump(selected, &[list.word.into()]);
+
+                builder.switch_to_block(error_block);
+                let error = self.emit_carrier_transfer(builder, static_origin, &error)?;
+                builder.ins().jump(selected, &[error.word.into()]);
+
+                builder.switch_to_block(selected);
+                let selected_value = CarriedBoundaryWord { word: builder.block_params(selected)[0] };
+                let success_word = builder.ins().uextend(types::I64, success);
+                let result = self.emit_carrier_alloc(
+                    builder,
+                    super::aggregates::CarrierAllocationRequest::NonAggregate {
+                        tag: BoundaryTag::InvocationHostResult,
+                    },
+                    BoundaryClass::HostResult,
+                    1,
+                )?;
+                self.emit_carrier_store_scalar(builder, result, success_word)?;
+                self.emit_carrier_store_field(builder, result, 0, selected_value)?;
+                return Ok(LoweringOperand::Carried(result));
+            }
             if operation == ken_host::HostOpV1::FsReadDirectoryBatch {
                 let response = masked_reply_response_bytes(
                     builder,

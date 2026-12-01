@@ -184,7 +184,7 @@ pub fn load_resolver_table_v1(
     )
 }
 
-fn load_resolver_table_with_lookup_v1(
+pub(crate) fn load_resolver_table_with_lookup_v1(
     spec: &FsRootSpec,
     effective_uid: EffectiveUidSnapshotV1,
     home_lookup: &impl crate::account_db_v1::AccountHomeLookupV1,

@@ -497,7 +497,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 54] = [
+    [ken_host::HostOpV1; 55] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -520,6 +520,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::NetListenReusable,
     ken_host::HostOpV1::NetStreamOptionSet,
     ken_host::HostOpV1::NetStreamOptionGet,
+    ken_host::HostOpV1::ResolveName,
     ken_host::HostOpV1::ConsoleRead,
     ken_host::HostOpV1::ConsoleWrite,
     ken_host::HostOpV1::ConsoleFlush,
@@ -594,7 +595,7 @@ fn host_effect_seat_contract(
                 | Op::NetListen
                 | Op::NetConnect
                 | Op::NetListenReusable
-                | Op::NetDatagramBind => Some((
+                | Op::NetDatagramBind | Op::ResolveName => Some((
                     Semantic::ObserveCapabilityToken,
                     Need::CapabilityTokenScalar,
                     // Both phases: the emitter reads a specialized
@@ -638,8 +639,7 @@ fn host_effect_seat_contract(
                 | Op::NetDatagramLocalAddress
                 | Op::NetDatagramReceiveFrom
                 | Op::NetDatagramSendTo => None,
-                // Resolver and readiness have no native capability seat.
-                Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+                Op::ReadinessOpen | Op::ReadinessRegister
                 | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
                 | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
                 | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
@@ -694,6 +694,8 @@ fn host_effect_seat_contract(
     );
     let carried_bool = (Semantic::ObserveBool, Need::BoolScalar, Avail::EITHER_PHASE);
     match (operation, ordinal) {
+        (Op::ResolveName, 0) => Some(bytes),
+        (Op::ResolveName, 1) => Some(exact_int),
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
         | (Op::NetDatagramBind, 0)
         | (Op::NetDatagramSendTo, 5)
@@ -898,8 +900,8 @@ fn host_effect_seat_contract(
             | Op::NetListenReusable
             | Op::NetStreamOptionSet
             | Op::NetStreamOptionGet
-            // PX11-INJECTED-RESOLVER: no native seat either.
-            | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+            | Op::ResolveName
+            | Op::ReadinessOpen | Op::ReadinessRegister
             | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
             | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
             | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
