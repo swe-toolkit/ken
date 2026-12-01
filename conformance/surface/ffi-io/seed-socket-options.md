@@ -221,22 +221,12 @@ outbound stream and the accepted stream.
 - why: `with_socket_listener` still sets no option; only the reusable
   acquisition sets one.
 
-## Native refusal
+## Native lane status
 
-### surface/ffi-io/option-programs-refuse-native-build
+The prior native-refusal row,
+`surface/ffi-io/option-programs-refuse-native-build`, is retired for the
+three option-family operations promoted by PX11 Inc A:
+`NetListenReusable`, `NetStreamOptionSet` and `NetStreamOptionGet`.
 
-- promise class: durable invariant.
-- spec: §1.13.2 native refusal.
-- given: three programs, each using exactly one option-family operation
-  and otherwise only stream operations: one acquires a reusable listener on
-  `127.0.0.1` port 0; one sets `NoDelay` on the outbound stream of a
-  connected pair on `127.0.0.1`; one reads `NoDelay` on such a stream.
-  Native-build each. As a control, native-build the stream-only exchange
-  program of the stream seed.
-- expect: each program fails at build time with `N0001`, reason
-  `effect <owner>::FSOp.<code> is a represented unavailable lane`, where
-  `<code>` is 1804 for the reusable listener, 1805 for the set and 1806 for
-  the read, and emits no artifact. The stream-only control builds and its
-  artifact runs with exit 0.
-- why: the native lane refuses option-family operations by a typed cause
-  and never miscompiles, while stream parity is unchanged.
+This is a lane-status edit only. It does not claim official
+conformance-runner execution, CI, publication or landing.

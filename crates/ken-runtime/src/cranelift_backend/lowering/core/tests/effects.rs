@@ -3828,6 +3828,7 @@ fn every_native_tested_host_operation_has_a_gapless_seat_contract_derived_from_i
         ken_host::HostOpV1::NetListen,
         ken_host::HostOpV1::NetConnect,
         ken_host::HostOpV1::NetListenReusable,
+        ken_host::HostOpV1::NetDatagramBind,
     ];
     assert_eq!(
         host_effect_seat_contract_of(
@@ -6352,20 +6353,15 @@ fn console_read_rejects_a_response_referent_misclassified_as_a_scalar() {
 /// Promise class: transition sentinel, named for the PX11 interpreter-only
 /// boundary. MEASURED: the RepresentedUnavailable host operations, and the
 /// host operations absent from `CRANELIFT_HOST_EFFECT_CONSUMERS_V1`, are each
-/// the datagram, resolver and readiness operations. CLAIMED: the
+/// the resolver and readiness operations. CLAIMED: the
 /// native consumer roster excludes those operations and no others.
 /// THE GAP: actual build refusals are measured by
-/// `px11_datagram_programs_refuse_native_build_by_typed_cause` and
 /// `px11_resolver_program_refuses_native_build_by_typed_cause`. The roster
-/// narrows as datagram and resolver native parity land.
+/// narrows as resolver and readiness native parity land.
 #[test]
 fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_boundary() {
     use std::collections::BTreeSet;
     let interpreter_only = [
-        ken_host::HostOpV1::NetDatagramBind,
-        ken_host::HostOpV1::NetDatagramSendTo,
-        ken_host::HostOpV1::NetDatagramReceiveFrom,
-        ken_host::HostOpV1::NetDatagramLocalAddress,
         ken_host::HostOpV1::ResolveName,
         ken_host::HostOpV1::ReadinessOpen,
         ken_host::HostOpV1::ReadinessRegister,

@@ -324,7 +324,8 @@ fn field_path_contracts(operation: ken_host::HostOpV1, slot: EffectSeatSlot) -> 
         },
     });
     match (operation, slot) {
-        (Op::NetListen | Op::NetConnect | Op::NetListenReusable, EffectSeatSlot::Argument(0)) => [
+        (Op::NetListen | Op::NetConnect | Op::NetListenReusable | Op::NetDatagramBind, EffectSeatSlot::Argument(0))
+        | (Op::NetDatagramSendTo, EffectSeatSlot::Argument(5)) => [
             path(Role::SocketIPv4, 0, BytesPointerLength, Some(ExactIntU64)),
             path(Role::SocketIPv6, 1, BytesPointerLength, Some(ExactIntU64)),
             path(Role::SocketUnix, 2, BytesPointerLength, None),
@@ -496,7 +497,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 50] = [
+    [ken_host::HostOpV1; 54] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -512,6 +513,10 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::NetSend,
     ken_host::HostOpV1::NetShutdown,
     ken_host::HostOpV1::NetLocalAddress,
+    ken_host::HostOpV1::NetDatagramBind,
+    ken_host::HostOpV1::NetDatagramSendTo,
+    ken_host::HostOpV1::NetDatagramReceiveFrom,
+    ken_host::HostOpV1::NetDatagramLocalAddress,
     ken_host::HostOpV1::NetListenReusable,
     ken_host::HostOpV1::NetStreamOptionSet,
     ken_host::HostOpV1::NetStreamOptionGet,
@@ -588,7 +593,8 @@ fn host_effect_seat_contract(
                 | Op::ProcessPlanOpen
                 | Op::NetListen
                 | Op::NetConnect
-                | Op::NetListenReusable => Some((
+                | Op::NetListenReusable
+                | Op::NetDatagramBind => Some((
                     Semantic::ObserveCapabilityToken,
                     Need::CapabilityTokenScalar,
                     // Both phases: the emitter reads a specialized
@@ -628,14 +634,11 @@ fn host_effect_seat_contract(
                 | Op::NetReceive | Op::NetSend | Op::NetShutdown
                 | Op::NetLocalAddress
                 | Op::NetStreamOptionSet
-                | Op::NetStreamOptionGet => None,
-                // PX11-DATAGRAM-SOCKETS: RepresentedUnavailable, no native
-                // seat. Native lowering refuses them before any seat exists.
-                Op::NetDatagramBind
-                | Op::NetDatagramSendTo
+                | Op::NetStreamOptionGet
+                | Op::NetDatagramLocalAddress
                 | Op::NetDatagramReceiveFrom
-                | Op::NetDatagramLocalAddress => None,
-                // PX11-INJECTED-RESOLVER: no native capability seat.
+                | Op::NetDatagramSendTo => None,
+                // Resolver and readiness have no native capability seat.
                 Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
                 | Op::ReadinessDeregister | Op::ReadinessWait
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => None,
@@ -690,8 +693,10 @@ fn host_effect_seat_contract(
     let carried_bool = (Semantic::ObserveBool, Need::BoolScalar, Avail::EITHER_PHASE);
     match (operation, ordinal) {
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
+        | (Op::NetDatagramBind, 0)
+        | (Op::NetDatagramSendTo, 5)
         | (Op::NetShutdown, 1) => Some(tag),
-        (Op::NetAccept | Op::NetShutdown, 0) => Some(phase_bearing_resource),
+        (Op::NetAccept | Op::NetShutdown | Op::NetDatagramLocalAddress, 0) => Some(phase_bearing_resource),
         // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A: the stream is NetShutdown's
         // resource seat, the StreamOption a closed tag, and `enabled` a Bool
         // seat, readable in either phase.
@@ -759,19 +764,19 @@ fn host_effect_seat_contract(
         | (Op::ProcessTakePipe, 0)
         | (Op::ProcessWait, 0)
         | (Op::ProcessSignal, 0)
-        | (Op::ResourceStreamRead | Op::NetReceive, 0)
-        | (Op::ResourceStreamRead | Op::NetReceive, 1)
-        | (Op::ResourceStreamWrite | Op::NetSend, 0)
-        | (Op::ResourceStreamWrite | Op::NetSend, 1)
-        | (Op::ResourceStreamWrite | Op::NetSend, 4) => Some(phase_bearing_resource),
+        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetDatagramReceiveFrom, 0)
+        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetDatagramReceiveFrom, 1)
+        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetDatagramSendTo, 0)
+        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetDatagramSendTo, 1)
+        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetDatagramSendTo, 4) => Some(phase_bearing_resource),
         (Op::ProcessPlanPush, 1)
         | (Op::ProcessPlanPush, 4)
         | (Op::ProcessTakePipe, 1)
         | (Op::ProcessSignal, 1)
-        | (Op::ResourceStreamRead | Op::NetReceive, 2)
-        | (Op::ResourceStreamRead | Op::NetReceive, 3)
-        | (Op::ResourceStreamWrite | Op::NetSend, 2)
-        | (Op::ResourceStreamWrite | Op::NetSend, 3) => Some(carried_exact_int),
+        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetDatagramReceiveFrom, 2)
+        | (Op::ResourceStreamRead | Op::NetReceive | Op::NetDatagramReceiveFrom, 3)
+        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetDatagramSendTo, 2)
+        | (Op::ResourceStreamWrite | Op::NetSend | Op::NetDatagramSendTo, 3) => Some(carried_exact_int),
         // PROVED carried, per seat (PX10 B2): narrowing Push Argument(2)
         // or Argument(3) independently makes the native smoke, operation-pair,
         // and F argv/null/live rows refuse precisely that BytesPointerLength
@@ -884,7 +889,6 @@ fn host_effect_seat_contract(
             | Op::NetSend
             | Op::NetShutdown
             | Op::NetLocalAddress
-            // PX11-DATAGRAM-SOCKETS: no native seat; see the capability arm.
             | Op::NetDatagramBind
             | Op::NetDatagramSendTo
             | Op::NetDatagramReceiveFrom

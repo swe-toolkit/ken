@@ -164,6 +164,10 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     /// `ExitCode`. Shares the source constructor identity plane.
     ItreeRet,
     ResourceKindReadinessSet,
+    DatagramWhole,
+    DatagramTruncated,
+    DatagramEmpty,
+    DatagramReceived,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -194,7 +198,7 @@ pub(in crate::cranelift_backend) const fn resource_kind_role(
 }
 
 impl SynthesizedFixedConstructorRole {
-    pub(super) const ALL: [Self; 65] = [
+    pub(super) const ALL: [Self; 69] = [
         Self::FileError,
         Self::FileOperationRead,
         Self::FileOperationWrite,
@@ -260,6 +264,10 @@ impl SynthesizedFixedConstructorRole {
         Self::ResourceKindSocketDatagram,
         Self::ItreeRet,
         Self::ResourceKindReadinessSet,
+        Self::DatagramWhole,
+        Self::DatagramTruncated,
+        Self::DatagramEmpty,
+        Self::DatagramReceived,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -334,6 +342,10 @@ impl SynthesizedFixedConstructorRole {
             Self::SocketAddressIPv4 => &symbols.px11_address_symbols[0],
             Self::SocketAddressIPv6 => &symbols.px11_address_symbols[1],
             Self::SocketAddressUnix => &symbols.px11_address_symbols[2],
+            Self::DatagramWhole => &symbols.px11_datagram_symbols[0],
+            Self::DatagramTruncated => &symbols.px11_datagram_symbols[1],
+            Self::DatagramEmpty => &symbols.px11_datagram_symbols[2],
+            Self::DatagramReceived => &symbols.px11_datagram_symbols[3],
         }
     }
 }

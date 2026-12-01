@@ -387,16 +387,10 @@ mod tests {
             all
         );
         assert!(native.is_disjoint(&unavailable));
-        // Transition sentinel: datagrams remain deferred until
-        // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc B, and ResolveName until
-        // its own native parity lands.
+        // Transition sentinel: ResolveName remains deferred until native parity.
         assert_eq!(
             unavailable,
             [
-                HostOpV1::NetDatagramBind,
-                HostOpV1::NetDatagramSendTo,
-                HostOpV1::NetDatagramReceiveFrom,
-                HostOpV1::NetDatagramLocalAddress,
                 HostOpV1::ResolveName,
                 HostOpV1::ReadinessOpen,
                 HostOpV1::ReadinessRegister,

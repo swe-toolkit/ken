@@ -319,12 +319,11 @@ impl HostOpV1 {
             | Self::NetSend
             | Self::NetShutdown
             | Self::NetLocalAddress => HostOpAvailabilityV1::NativeTested,
-            // PX11-DATAGRAM-SOCKETS: host and interpreter lanes only. Native
-            // lowering refuses them at build time until a parity node lands.
+            // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc B: native with parity rows.
             Self::NetDatagramBind
             | Self::NetDatagramSendTo
             | Self::NetDatagramReceiveFrom
-            | Self::NetDatagramLocalAddress => HostOpAvailabilityV1::RepresentedUnavailable,
+            | Self::NetDatagramLocalAddress => HostOpAvailabilityV1::NativeTested,
             // PX11-NATIVE-DATAGRAM-OPTION-PARITY Inc A: native with parity rows.
             Self::NetListenReusable
             | Self::NetStreamOptionSet
@@ -352,11 +351,7 @@ impl HostOpV1 {
             HostOpAvailabilityV1::NativeTested => true,
             HostOpAvailabilityV1::RepresentedUnavailable => matches!(
                 self,
-                Self::NetDatagramBind
-                    | Self::NetDatagramSendTo
-                    | Self::NetDatagramReceiveFrom
-                    | Self::NetDatagramLocalAddress
-                    | Self::ResolveName
+                Self::ResolveName
                     | Self::ReadinessOpen
                     | Self::ReadinessRegister
                     | Self::ReadinessDeregister
@@ -450,7 +445,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 50] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 54] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -498,6 +493,10 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 50] = [
     HostOpV1::NetSend,
     HostOpV1::NetShutdown,
     HostOpV1::NetLocalAddress,
+    HostOpV1::NetDatagramBind,
+    HostOpV1::NetDatagramSendTo,
+    HostOpV1::NetDatagramReceiveFrom,
+    HostOpV1::NetDatagramLocalAddress,
     HostOpV1::NetListenReusable,
     HostOpV1::NetStreamOptionSet,
     HostOpV1::NetStreamOptionGet,
@@ -570,6 +569,12 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_write_progress_tag: u64,
     pub reply_child_exit_tag: u64,
     pub reply_socket_address_tag: u64,
+    pub reply_datagram_receipt_tag: u64,
+    pub reply_datagram_received_offset: u32,
+    pub reply_datagram_span_start_offset: u32,
+    pub reply_datagram_fit_offset: u32,
+    pub reply_datagram_sender_offset: u32,
+    pub reply_datagram_sender_address_offset: u32,
     pub resource_error_closed: u64,
     pub resource_error_malformed: u64,
     pub resource_error_right_not_held: u64,
@@ -955,6 +960,8 @@ pub fn host_effect_wire_layout_v1(
     let reply_bytes = offset("HostReplyV1", "bytes")?;
     let reply_resource_error = offset("HostReplyV1", "resource_error")?;
     let resource_error_field = |name: &str| offset("ResourceErrorReplyV1", name);
+    let reply_datagram = offset("HostReplyV1", "datagram")?;
+    let datagram_field = |name| offset("DatagramReceiptReplyV1", name);
     Ok(HostEffectWireLayoutV1 {
         request_size: checked_u32(size(request)?)?,
         request_align_shift: align_shift(align(request)?)?,
@@ -1001,6 +1008,12 @@ pub fn host_effect_wire_layout_v1(
         reply_write_progress_tag: generated_binding("tag", "reply.write_progress")?,
         reply_child_exit_tag: generated_binding("tag", "reply.child_exit")?,
         reply_socket_address_tag: generated_binding("tag", "reply.socket_address")?,
+        reply_datagram_receipt_tag: generated_binding("tag", "reply.datagram_receipt")?,
+        reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
+        reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
+        reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
+        reply_datagram_sender_offset: checked_u32(reply_datagram + datagram_field("sender")?)?,
+        reply_datagram_sender_address_offset: checked_u32(reply_datagram + datagram_field("sender_address")?)?,
         resource_error_closed: generated_binding("error", "resource.Closed")?,
         resource_error_malformed: generated_binding("error", "resource.MalformedResource")?,
         resource_error_right_not_held: generated_binding("error", "resource.RightNotHeld")?,
@@ -6989,7 +7002,7 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// the datagram, resolver and readiness operations. CLAIMED: no
+    /// the resolver and readiness operations. CLAIMED: no
     /// other native-unavailable operation gains executor admission. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
     /// The exception shrinks when native parity lands for each family.
@@ -6997,10 +7010,6 @@ mod tests {
     fn executor_admits_exactly_native_tested_plus_interpreter_only_set() {
         use std::collections::BTreeSet;
         let expected_interpreter_only = [
-            HostOpV1::NetDatagramBind,
-            HostOpV1::NetDatagramSendTo,
-            HostOpV1::NetDatagramReceiveFrom,
-            HostOpV1::NetDatagramLocalAddress,
             HostOpV1::ResolveName,
             HostOpV1::ReadinessOpen,
             HostOpV1::ReadinessRegister,
@@ -7038,6 +7047,10 @@ mod tests {
             HostOpV1::NetSend,
             HostOpV1::NetShutdown,
             HostOpV1::NetLocalAddress,
+            HostOpV1::NetDatagramBind,
+            HostOpV1::NetDatagramSendTo,
+            HostOpV1::NetDatagramReceiveFrom,
+            HostOpV1::NetDatagramLocalAddress,
             HostOpV1::NetListenReusable,
             HostOpV1::NetStreamOptionSet,
             HostOpV1::NetStreamOptionGet,
