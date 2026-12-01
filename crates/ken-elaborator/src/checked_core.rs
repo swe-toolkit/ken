@@ -4581,7 +4581,7 @@ fn decode_supported_match_view(
     let convoy_erased_proof_binder = matches!(
         inspect_non_dependent_motive(semantic, &motive, data.index_count + 1)
             .map_err(|reason| malformed_body(owner, reason))?,
-        Some(MotiveShape::Convoyed)
+        Some(MotiveShape::Convoyed | MotiveShape::IndexConvoyed)
     );
 
     let method_count = cursor
@@ -4757,7 +4757,12 @@ fn validate_supported_match_motive(
     match inspect_non_dependent_motive(semantic, motive, data.index_count + 1)
         .map_err(|reason| malformed_body(owner, reason))?
     {
-        Some(MotiveShape::ConstantType | MotiveShape::Convoyed | MotiveShape::IndexDependent) => Ok(true),
+        Some(
+            MotiveShape::ConstantType
+            | MotiveShape::Convoyed
+            | MotiveShape::IndexDependent
+            | MotiveShape::IndexConvoyed,
+        ) => Ok(true),
         Some(MotiveShape::Dependent) => Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
             symbol: owner.clone(),
             family: family.clone(),
@@ -4795,6 +4800,10 @@ enum MotiveShape {
     /// trailing Π whose branch binder and call argument the plan erases.
     Convoyed,
     IndexDependent,
+    /// An index-only motive whose result is a Π telescope led by a kernel
+    /// equation. Its branch methods take that proof as an erased binder after
+    /// the constructor telescope, like `Convoyed`.
+    IndexConvoyed,
     Dependent,
     ProofOnly,
 }
@@ -4904,6 +4913,43 @@ fn mentions_motive_binder(body: &[u8], binders: usize) -> Result<bool, String> {
     Ok(false)
 }
 
+/// `Eq A a b` is Ω-sorted for any `A` (Spec 16 §2.1). The binder is erased,
+/// so nothing its type mentions is seen at runtime.
+fn is_equality_type(ty: &[u8]) -> Result<bool, String> {
+    Ok(CanonicalCursor::new(ty).read_tag()? == "eq")
+}
+
+/// The motive result is a Π whose first domain is a kernel equation.
+fn leading_equation_binder(body: &[u8]) -> Result<bool, String> {
+    let mut cursor = CanonicalCursor::new(body);
+    if cursor.read_tag()? != "pi" {
+        return Ok(false);
+    }
+    let domain = capture_canonical_term(&mut cursor)?;
+    is_equality_type(&domain)
+}
+
+/// Dependence on the `bound` innermost binders is allowed only in index
+/// arguments or the domains of erased equality binders.
+fn index_only_type(
+    semantic: &CheckedCoreSemanticInputs,
+    ty: &[u8],
+    bound: usize,
+) -> Result<bool, String> {
+    if !mentions_motive_binder(ty, bound)? {
+        return Ok(true);
+    }
+    let mut cursor = CanonicalCursor::new(ty);
+    if cursor.read_tag()? == "pi" {
+        let domain = capture_canonical_term(&mut cursor)?;
+        let codomain = capture_canonical_term(&mut cursor)?;
+        return Ok(cursor.remaining() == 0
+            && (is_equality_type(&domain)? || index_only_type(semantic, &domain, bound)?)
+            && index_only_type(semantic, &codomain, bound + 1)?);
+    }
+    index_only_dependent_motive_body(semantic, ty, bound)
+}
+
 fn inspect_non_dependent_motive(
     semantic: &CheckedCoreSemanticInputs,
     motive: &[u8],
@@ -4967,13 +5013,13 @@ fn inspect_non_dependent_motive(
     Ok(match kind {
         Some(SortKind::Omega) => Some(MotiveShape::ProofOnly),
         Some(SortKind::Type) if dependent && erased_only_dependency => Some(MotiveShape::Convoyed),
-        Some(SortKind::Type) if dependent => {
-            Some(if index_only_dependent_motive_body(semantic, &body, binders)? {
-                MotiveShape::IndexDependent
-            } else {
-                MotiveShape::Dependent
-            })
-        }
+        Some(SortKind::Type) if dependent => Some(if !index_only_type(semantic, &body, binders)? {
+            MotiveShape::Dependent
+        } else if leading_equation_binder(&body)? {
+            MotiveShape::IndexConvoyed
+        } else {
+            MotiveShape::IndexDependent
+        }),
         Some(SortKind::Type) => Some(MotiveShape::ConstantType),
         None => None,
     })
@@ -7638,23 +7684,81 @@ mod tests {
         }
     }
 
-    #[test]
-    fn decoded_function_valued_vec_convoy_motive_is_refused() {
+    fn decoded_vec_motive(leading_equation: bool) -> (CheckedCoreSemanticInputs, Vec<u8>) {
         let (semantic, table) = indexed_type_fixture();
         let nat = Term::indformer(GlobalId(1), vec![]);
         let int = Term::const_(GlobalId(6), vec![]);
-        // λk. λv. Π(Eq Nat k n). Π(Vec Int k). Vec Int n, with n free.
-        // k = @1 and n = @4 before the two Π binders.
-        let body = Term::pi(
-            Term::Eq(
-                Box::new(nat.clone()),
-                Box::new(Term::var(1)),
-                Box::new(Term::var(4)),
-            ),
+        // λk. λv. Π(w : Vec Int k). Vec Int n, with n free and an optional
+        // leading Eq Nat k n binder. Before either Π, k = @1 and n = @4.
+        let extra = usize::from(leading_equation);
+        let runtime_pi = Term::pi(
+            indexed_type(2, int.clone(), Term::var(1 + extra)),
+            indexed_type(2, int.clone(), Term::var(5 + extra)),
+        );
+        let body = if leading_equation {
             Term::pi(
-                indexed_type(2, int.clone(), Term::var(2)),
-                indexed_type(2, int.clone(), Term::var(6)),
+                Term::Eq(
+                    Box::new(nat.clone()),
+                    Box::new(Term::var(1)),
+                    Box::new(Term::var(4)),
+                ),
+                runtime_pi,
+            )
+        } else {
+            runtime_pi
+        };
+        let vec_k = indexed_type(2, int, Term::var(0));
+        let motive = Term::Ascript(
+            Box::new(Term::lam(nat.clone(), Term::lam(vec_k.clone(), body))),
+            Box::new(Term::pi(nat, Term::pi(vec_k, Term::ty(Level::zero())))),
+        );
+        (semantic, canonical_term_bytes(&motive, &table).unwrap())
+    }
+
+    #[test]
+    fn decoded_function_valued_vec_convoy_motive_is_admitted() {
+        let (semantic, bytes) = decoded_vec_motive(true);
+        let family = decl_symbol("Vec");
+        let data = &semantic.data_metadata[&family];
+        assert_eq!(
+            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            Some(MotiveShape::IndexConvoyed)
+        );
+        assert_eq!(
+            validate_supported_match_motive(
+                &semantic,
+                &decl_symbol("zipPrimitive"),
+                &family,
+                data,
+                &bytes
             ),
+            Ok(true)
+        );
+    }
+
+    /// The pre-existing syntactic Convoyed arm keeps precedence over the
+    /// index-only arms. The method's plan marker remains the authority for
+    /// this shape.
+    #[test]
+    fn decoded_function_valued_vec_motive_with_index_free_codomain_stays_convoyed() {
+        let (semantic, bytes) = decoded_vec_motive(false);
+        let data = &semantic.data_metadata[&decl_symbol("Vec")];
+        assert_eq!(
+            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            Some(MotiveShape::Convoyed)
+        );
+    }
+
+    #[test]
+    fn decoded_function_valued_vec_motive_without_equation_is_index_dependent() {
+        let (semantic, table) = indexed_type_fixture();
+        let nat = Term::indformer(GlobalId(1), vec![]);
+        let int = Term::const_(GlobalId(6), vec![]);
+        // λk. λv. Π(w : Vec Int k). Vec Int k: k = @1 in the domain, @2 under w.
+        // The codomain mentions k, so the syntactic Convoyed arm does not apply.
+        let body = Term::pi(
+            indexed_type(2, int.clone(), Term::var(1)),
+            indexed_type(2, int.clone(), Term::var(2)),
         );
         let vec_k = indexed_type(2, int, Term::var(0));
         let motive = Term::Ascript(
@@ -7662,20 +7766,10 @@ mod tests {
             Box::new(Term::pi(nat, Term::pi(vec_k, Term::ty(Level::zero())))),
         );
         let bytes = canonical_term_bytes(&motive, &table).unwrap();
-        let owner = decl_symbol("zipPrimitive");
-        let family = decl_symbol("Vec");
+        let data = &semantic.data_metadata[&decl_symbol("Vec")];
         assert_eq!(
-            validate_supported_match_motive(
-                &semantic,
-                &owner,
-                &family,
-                &semantic.data_metadata[&family],
-                &bytes
-            ),
-            Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
-                symbol: owner,
-                family
-            }),
+            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            Some(MotiveShape::IndexDependent)
         );
     }
 
