@@ -29,12 +29,11 @@ without requiring either interval to contain a member.
 `Interval` holds two rational values and exports `MkInterval` so clients can
 construct boxes directly. The arithmetic and point laws, together with
 membership transport across rational-value equivalence, lead the checked
-source; their operations follow. The width operation and eight checked laws,
-including `interval_width_add_point`, `interval_width_mul`,
-`interval_width_inside`, `interval_width_bounds_sub`,
+source; their operations follow. The width operation and nine checked laws,
+including `interval_width_add_point`, `interval_width_mul_point`,
+`interval_width_mul`, `interval_width_inside`, `interval_width_bounds_sub`,
 `interval_width_zero_equiv` and `interval_split_width`, use Rational's
-truncated subtraction, not a
-subtraction of intervals. The checked
+truncated subtraction, not a subtraction of intervals. The checked
 inverted-emptiness and two ordered-endpoint membership laws make the endpoint
 boundary explicit.
 Enclosure uses both membership premises and the checked Rational monotonicity
@@ -465,6 +464,15 @@ pub theorem interval_width_mul
             ((proof sym for rational_equiv) (rational_add shares low) high shares_cancel)
       in
         rational_add_cancel_r product_width shares low same_after_low
+
+pub theorem interval_width_mul_point
+      (i : Interval) (t : Rational)
+    : rational_equiv
+        (interval_width (interval_mul i (interval_point t)))
+        (rational_mul (interval_width i) t) =
+  match i {
+    MkInterval lo hi ↦ rational_sub_mul_scale hi lo t (rational_leq lo hi) Refl
+  }
 
 pub theorem interval_width_bounds_sub
       (i : Interval) (x : Rational) (y : Rational)
@@ -2023,6 +2031,91 @@ theorem rational_sub_add_shift
               (rational_leq_sub_zero a b inverted))
   }
 
+theorem rational_sub_mul_scale
+      (a : Rational) (b : Rational) (t : Rational) (ordered : Bool)
+    : Equal Bool (rational_leq b a) ordered
+      → rational_equiv
+        (rational_sub (rational_mul a t) (rational_mul b t))
+        (rational_mul (rational_sub a b) t) =
+  match ordered {
+    True ↦
+      λbelow.
+        let
+          scaled_below : IsTrue (rational_leq (rational_mul b t) (rational_mul a t)) =
+            rational_mul_mono b a t t below ((proof refl for rational_leq) t);
+          width_cancel : rational_equiv
+            (rational_add
+              (rational_sub (rational_mul a t) (rational_mul b t))
+              (rational_mul b t))
+            (rational_mul a t) =
+            (proof add_cancel for rational_sub)
+              (rational_mul a t)
+              (rational_mul b t)
+              scaled_below;
+          scaled_cancel : rational_equiv
+            (rational_add (rational_mul (rational_sub a b) t) (rational_mul b t))
+            (rational_mul a t) =
+            (proof trans for rational_equiv)
+              (rational_add (rational_mul (rational_sub a b) t) (rational_mul b t))
+              (rational_mul (rational_add (rational_sub a b) b) t)
+              (rational_mul a t)
+              ((proof sym for rational_equiv)
+                (rational_mul (rational_add (rational_sub a b) b) t)
+                (rational_add (rational_mul (rational_sub a b) t) (rational_mul b t))
+                (rational_distrib_r t (rational_sub a b) b))
+              ((proof respect for rational_mul)
+                (rational_add (rational_sub a b) b)
+                a
+                t
+                t
+                ((proof add_cancel for rational_sub) a b below)
+                ((proof refl for rational_equiv) t))
+        in
+          rational_add_cancel_r
+            (rational_sub (rational_mul a t) (rational_mul b t))
+            (rational_mul (rational_sub a b) t)
+            (rational_mul b t)
+            ((proof trans for rational_equiv)
+              (rational_add
+                (rational_sub (rational_mul a t) (rational_mul b t))
+                (rational_mul b t))
+              (rational_mul a t)
+              (rational_add (rational_mul (rational_sub a b) t) (rational_mul b t))
+              width_cancel
+              ((proof sym for rational_equiv)
+                (rational_add (rational_mul (rational_sub a b) t) (rational_mul b t))
+                (rational_mul a t)
+                scaled_cancel));
+    False ↦
+      λabove.
+        let inverted : IsTrue (rational_leq a b) =
+          (proof total for rational_leq) b a above
+        in
+          (proof trans for rational_equiv)
+            (rational_sub (rational_mul a t) (rational_mul b t))
+            rational_zero
+            (rational_mul (rational_sub a b) t)
+            (rational_leq_sub_zero
+              (rational_mul a t)
+              (rational_mul b t)
+              (rational_mul_mono a b t t inverted ((proof refl for rational_leq) t)))
+            ((proof sym for rational_equiv)
+              (rational_mul (rational_sub a b) t)
+              rational_zero
+              ((proof trans for rational_equiv)
+                (rational_mul (rational_sub a b) t)
+                (rational_mul rational_zero t)
+                rational_zero
+                ((proof respect for rational_mul)
+                  (rational_sub a b)
+                  rational_zero
+                  t
+                  t
+                  (rational_leq_sub_zero a b inverted)
+                  ((proof refl for rational_equiv) t))
+                ((proof zero_l for rational_mul) t)))
+  }
+
 theorem rational_add_leq_shift
       (a : Rational) (b : Rational) (t : Rational)
     : Equal Bool (rational_leq (rational_add a t) (rational_add b t)) (rational_leq a b) =
@@ -2439,6 +2532,15 @@ zero width, and Rational's right unit removes that zero. When the interval
 is inverted, totality gives the reverse comparison and adding the same
 point preserves it. Both endpoint differences then truncate to zero.
 
+`interval_width_mul_point` scales width by the point's value, with no
+endpoint-order or positive-factor premise. When the endpoints are ordered,
+scaling preserves their order. Both the width of the scaled interval and the
+scaled width recover the scaled upper endpoint when added to the scaled
+lower endpoint: one by subtraction cancellation, the other by distributivity
+and subtraction cancellation. Right-add cancellation equates them. For
+inverted endpoints, scaling preserves the reverse order, so both differences
+truncate to zero. A zero factor is covered by the same argument.
+
 `interval_width_inside` uses the two comparisons from endpoint inclusion
 as the premises of `rational_sub_mono`, including when the inner interval is
 inverted and its width truncates to zero. `interval_width_bounds_sub` projects
@@ -2566,9 +2668,9 @@ interval subtraction are not.
 1. **Public API.** `Interval`, `MkInterval`, `interval_contains`,
    `interval_add`, `interval_mul`, `interval_point`, `interval_width`,
    `interval_hull`, `interval_intersect`, `interval_inside` and
-   `interval_split_covers` form the public contract with sixty-six checked
+   `interval_split_covers` form the public contract with sixty-seven checked
    public theorems, including `interval_width_add_point`, `interval_width_mul`,
-   `interval_width_inside`, `interval_width_bounds_sub`,
+   `interval_width_mul_point`, `interval_width_inside`, `interval_width_bounds_sub`,
    `interval_width_zero_equiv`, `interval_split_width`,
    `interval_split_hull_inside` and
    `interval_inside_split_hull`. Section 23 adds two theorems and leaves the
@@ -2579,6 +2681,8 @@ interval subtraction are not.
    functions and all operation and law types from §§1–24 unchanged.
    Section 26 adds `interval_width_add_point` and leaves the nine public
    functions and all operation and law types from §§1–25 unchanged.
+   Section 27 adds `interval_width_mul_point` and leaves the nine public
+   functions and all operation and law types from §§1–26 unchanged.
 2. **Source map.** [Definition](#2-definition) has every exported law and
    operation, [Using it](#3-using-it) checks construction and membership,
    and [Laws & proofs](#4-laws--proofs) explains the proof families,
@@ -2591,9 +2695,11 @@ interval subtraction are not.
    addition membership law, and
    [Scaling by a positive point](#scaling-by-a-positive-point-25) explains
    the multiplication law. The two laws occur in that order between
-   `interval_mul_point` and `interval_width_point`. The width-shift helpers
-   `rational_leq_sub_zero` and `rational_sub_add_shift` precede the shift
-   helpers and are private. The five shift helpers end at `rational_zero_leq`;
+   `interval_mul_point` and `interval_width_point`. The private width helpers
+   `rational_leq_sub_zero`, `rational_sub_add_shift` and
+   `rational_sub_mul_scale` precede the shift helpers. The last compares
+   truncated differences before and after scaling. The five shift helpers
+   end at `rational_zero_leq`;
    the scale helpers `rational_mul_leq_scale`, `rational_mul_leq_cancel_r`,
    `leq_nat_cong_both` and `mul_scale_shuffle` follow before
    `rational_distrib_r`. All these helpers are private.
@@ -2652,7 +2758,7 @@ interval subtraction are not.
    imports public Nat `add` to name that factor's predecessor and imports
    the Nat cancellation law itself. `bool_eq_from_iff` joins the two
    implications; `cong` lifts the equal comparisons through `bool_and`.
-4. **Trusted-base delta.** Zero: all sixty-six theorems and the split cover
+4. **Trusted-base delta.** Zero: all sixty-seven theorems and the split cover
    function have checked bodies, and the package declares no `Axiom` or new
    primitive. Imported rational, natural-number and logical providers retain
    their inherited trust.
@@ -2729,9 +2835,15 @@ interval subtraction are not.
    The [§26 seed][add-point-width-seed] and width-shift package test pair
    the open point-addition law with a false point-multiplication claim, backed
    by independent width computations before the refusal.
+   The [§27 seed][mul-point-width-seed] and point-scaling width package test
+   pair an open use of the width law with refused addition claims. The
+   closed controls check that scaling `[1, 3]` by `2` gives width `4`, while
+   shifting by `2` gives width `2`, and that the inverted `[3, 1]` still has
+   width zero after scaling.
    These package tests do not establish official conformance-runner execution,
    CI, publication or landing.
 
 [add-point-exact-seed]: ../../../../conformance/stdlib/numerical/seed-interval-add-point-exact.md
 [mul-point-exact-seed]: ../../../../conformance/stdlib/numerical/seed-interval-mul-point-exact.md
 [add-point-width-seed]: ../../../../conformance/stdlib/numerical/seed-interval-add-point-width.md
+[mul-point-width-seed]: ../../../../conformance/stdlib/numerical/seed-interval-mul-point-width.md
