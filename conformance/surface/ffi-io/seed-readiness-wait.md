@@ -9,26 +9,32 @@ Pipe readiness Spec child: `938b77b5a332c6907835e927a0d895156c635edb`.
 PX12-NONBLOCKING Inc B AC-0: `evt_432fk9wq6jk7r`.
 PX12-NONBLOCKING Inc B Spec child: `dc5932e377d8de59521d13f47f139c67b7cfdb40`.
 Inc B base: `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`.
+PX12-EVENTFD Architect AC-0: `evt_xxtdvmd7w3sq` on exact base
+`1b9e29428e82068bba9b8f8b4568590cec13b887`.
 Parent: `26d97b31f91bad317759fa7ab23c520469f8e47a`.
 
 This seed retains the Inc A socket cases and `PX12-PIPE-READINESS`
 `PipeRead`/`PipeWrite` cases. It adds PX12-NONBLOCKING Inc B's socket
 modes and one-shot re-arm; the separate `seed-readiness-wait-child.md`
-covers Inc B child members. `PipeRead` admits `ReadableInterest` and
-`PeerClosedInterest`; `PipeWrite` admits `WritableInterest`. Both pipe
-kinds remain `LevelTriggered`-only. Pipes use the host and interpreter
-lanes; native readiness operations retain their typed refusal.
+covers Inc B child members. `PX12-EVENTFD` adds `EventCounter`, which
+admits `ReadableInterest` in all three modes; its Level, Edge, OneShot,
+release, refusal, overflow, and native-refusal cases follow. `PipeRead`
+admits `ReadableInterest` and `PeerClosedInterest`; `PipeWrite` admits
+`WritableInterest`. Both pipe kinds remain `LevelTriggered`-only. Pipes
+and `EventCounter` use the host and interpreter lanes; native readiness
+operations retain their typed refusal.
 
-These are authored conformance expectations, not seed execution or
-official conformance-runner results. The AC-0 was a reading ruling, and
-implementation test evidence is not execution of this seed. No CI,
-publication, or landing result is claimed.
+These are authored conformance expectations, not seed or official
+conformance-runner results. AC-0 is a reading ruling, not implementation
+or runner evidence. No CI, publication, or landing result is claimed.
 
 ## Shared setup
 
 Use Strict imports from `Capability.System.Readiness` for the five
-operations and four checked data types in §1.16. Use a declared `[FS]`
-row for readiness operations; socket acquisition retains its `[Net]` row.
+readiness-set operations, the three `EventCounter` operations, the four
+checked readiness data types, and its re-export of the prelude
+`Nonblocking` identity. Use a declared `[FS]` row for readiness operations;
+socket acquisition retains its `[Net]` row.
 Use `Net Loopback` for IP socket fixtures. Run source cases through the
 checked interpreter and host operation boundary. For deadline
 observations, read `monotonic_now` and construct `Deadline` values in the
@@ -39,20 +45,47 @@ A successful wait returns `Ok ReadinessExpired` or
 reclassify a typed refusal as expiry. Unless a case says otherwise, use
 `LevelTriggered` and a live readiness set.
 
-## Effect, socket and pipe readiness
+## Effect, socket, pipe, and EventCounter readiness
 
 ### `surface/ffi-io/readiness-operations-visit-fs`
 
 - promise class: durable invariant.
-- spec: §1.16.1; `36 §1.4`.
-- given: for each readiness operation, call it in a client that already
-  has the set and any operation-specific member or tag parameters.
-  Compare a client with `visits [FS]` to the otherwise identical client
-  with only `FS` removed. Keep socket acquisition in a separate `Net`
-  operation.
+- spec: §1.16.1, §1.16.5; `36 §1.4`, `§2.5`.
+- given: for each of the five readiness-set operations and three
+  `EventCounter` operations, call each in a client with its required resources.
+  For `EventCounter`, use `ANone` and no resource grant. Compare a client
+  with `visits [FS]` to the otherwise identical client with only `FS`
+  removed. Keep socket acquisition in a separate `Net` operation.
 - expect: the `[FS]` clients accept; each omission is rejected by the
-  effect-escape check. Socket acquisition still requires `Net`.
-- why: the set adds no authority or effect row beyond `[FS]`.
+  effect-escape check. The no-grant `EventCounter` client accepts. Socket
+  acquisition still requires `Net`.
+- why: under `36 §2.5`, the declared `HostIO a` result supplies its `Auth`
+  index, so the source signature adds no `Cap a` parameter. The host
+  operations need no outside grant; `[FS]` remains an effect bound, not a
+  source of authority.
+
+### `surface/ffi-io/event-counter-nonblocking-reuses-stream-identity`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.13.4` and `§1.16.5`.
+- given: use two fresh Strict clients. Client A imports `Nonblocking` and
+  `event_counter_take` from `Capability.System.Readiness`. Client B imports
+  `Nonblocking` from `Capability.Net.Stream` and `event_counter_take` from
+  `Capability.System.Readiness`. Each defines:
+
+  ```ken
+  proc take_as_nonblocking (a : Auth)
+      (counter : Resource ResourceKind.EventCounter)
+    : HostIO a (Result ResourceError (Nonblocking UInt64)) visits [FS] =
+      event_counter_take a counter
+  ```
+- expect: both checked clients accept. `Capability.System.Readiness`
+  exports the `Nonblocking` identity; in Client B, the Stream-imported
+  type unifies with the `EventCounter` operation result. No duplicate or
+  wrapper family
+  is needed.
+- why: `Capability.System.Readiness` re-exports the prelude `Nonblocking`
+  identity, so `EventCounter` outcomes compose with existing Stream clients.
 
 ### `surface/ffi-io/readiness-two-stream-pairs-select-only-ready-second`
 
@@ -178,6 +211,58 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   and returns the same unit reply shape as `ReadinessDeregister`.
 - why: mode and re-arm identities are fixed parts of the host contract.
 
+### `surface/ffi-io/event-counter-wire-identities-and-replies`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.1` and `§1.16.5`.
+- given: at the canonical request boundary, encode and decode
+  `EventCounterOpen`, `EventCounterAdd { amount: 3 }`, and
+  `EventCounterTake` requests with their required resource inputs. Inspect
+  the resulting operation codes, request tags, and payloads. Decode valid
+  and invalid reply shapes for each operation.
+- expect: `EventCounterOpen`, `EventCounterAdd`, and `EventCounterTake`
+  use host codes `0x0906`, `0x0907`, and `0x0908` (2310, 2311, and
+  2312), with request tags 70, 71, and 72 respectively. Open has no
+  resource input or request operand; Add and Take bind `Target(counter)`.
+  Take has no request operand. Add encodes its `u64` amount after its
+  request tag. The wire and catalog kind tag for
+  `ResourceKind.EventCounter` is 11.
+- expect: Open decodes `ResourceAcquired` with kind
+  `ResourceKind.EventCounter`. Add
+  accepts `Unit` or `WouldBlock` (reply tag 21). Take accepts
+  `CanonicalReplyV1::EventCount(u64)` (reply tag 22) or `WouldBlock`
+  (reply tag 21). `WouldBlock` is refused for Open, `EventCount` is
+  refused for Open and Add, and `Unit` is refused for Open and Take. Do
+  not pin a diagnostic for malformed reply shapes.
+- why: the appended request and kind identities remain distinct, and
+  nonblocking replies are admitted only for the operations that specify
+  them. The value reply is reserved for Take, not aliased to another tag.
+
+### `surface/ffi-io/event-counter-c-abi-unavailability`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4–5`.
+- given: at the C ABI operation boundary, prepare a well-formed request for
+  each operation: `EventCounterOpen` (`0x0906`) with `UnitRequestV1`;
+  `EventCounterAdd` (`0x0907`) with
+  `EventCounterAddRequestV1 { counter, amount }`; and `EventCounterTake`
+  (`0x0908`) with `EventCounterTakeRequestV1 { counter }`. Use a nonzero
+  counter field and amount `1`. For each operation, query the C ABI
+  catalog/probe entry, call `require_native_operation_v1`, and call the
+  native request decoder separately with that valid record.
+- control: the existing stream-only native client from
+  `seed-stream-socket.md` builds and exchanges bytes.
+- expect: Open is code `0x0906`, `unavailable`, and uses
+  `UnitRequestV1` with no fields. Add is code `0x0907`, `unavailable`,
+  and uses `EventCounterAddRequestV1` with `uint64_t counter` followed by
+  `uint64_t amount`. Take is code `0x0908`, `unavailable`, and uses
+  `EventCounterTakeRequestV1` with `uint64_t counter`. The gate returns
+  `OperationUnavailable` and the decoder returns `Err(-3)` for each
+  request. The stream-only control builds and exchanges bytes.
+- why: valid records reach each operation's catalog row, gate and decoder
+  independently. One operation cannot stand in for another, and malformed
+  payload handling cannot mask the unavailable result.
+
 ### `surface/ffi-io/readiness-edge-triggered-reports-transitions`
 
 - promise class: durable invariant.
@@ -287,7 +372,9 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   before `epoll_ctl`; the event binds only `(Target, set)`.
 - control: `readiness-child-exit-preserves-wait-status` accepts the same
   child kind and interest with `LevelTriggered`.
-- why: edge-triggered mode is restricted to socket kinds.
+- why: `ChildProcess` remains LevelTriggered-only for
+  `ChildExitedInterest`; admitting `EventCounter` modes does not widen this
+  separate kind.
 
 ### `surface/ffi-io/readiness-child-one-shot-mode-refused`
 
@@ -300,7 +387,9 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   before `epoll_ctl`; the event binds only `(Target, set)`.
 - control: `readiness-child-exit-preserves-wait-status` accepts the same
   child kind and interest with `LevelTriggered`.
-- why: one-shot mode is restricted to socket kinds.
+- why: `ChildProcess` remains LevelTriggered-only for
+  `ChildExitedInterest`; admitting `EventCounter` modes does not widen this
+  separate kind.
 
 ## Deadline, release, and authority
 
@@ -424,8 +513,9 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - expect: each recognized non-`LevelTriggered` mode returns
   `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`. The fitted
   `LevelTriggered` registrations remain accepted.
-- why: §1.16.2 limits these modes to socket kinds; nonblocking modes do
-  not make pipe transfers nonblocking.
+- why: `EventCounter` fits these modes because `take` is nonblocking.
+  `PipeRead` and `PipeWrite` remain `LevelTriggered`-only; their transfer
+  operations are not nonblocking.
 
 ### `surface/ffi-io/readiness-pipe-readable-selects-written-end`
 
@@ -582,6 +672,149 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   interruption to expiry.
 - why: this slice specifies no interrupted-wait retry policy.
 
+## EventCounter behavior
+
+### `surface/ffi-io/event-counter-level-readiness-follows-count`
+
+- promise class: durable invariant.
+- spec: `38 §1.16.5` and `§1.16.2–3`.
+- given: run the same checked call sequence through the interpreter and
+  the real host operation boundary. Keep `with_event_counter` outside
+  `with_readiness_set`, so the EventCounter opens before the set. Register
+  the counter at tag `1` with `ReadableInterest` and `LevelTriggered`.
+  With bounded future deadlines from the same process, wait before calling
+  `event_counter_add`; add `3`, wait, call `event_counter_take` twice,
+  and wait once more.
+- expect: registration returns `Ok Unit`; the initial and final waits
+  return `Ok ReadinessExpired`. The intervening wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`. Add returns
+  `Ok (Nonblocking.Completed MkUnit)`. The first take returns
+  `Ok (Nonblocking.Completed 3)`; the second returns
+  `Ok (Nonblocking.WouldBlock)`.
+- why: the same live member becomes ready on a positive count and ceases
+  to be ready after the nonblocking take drains it to zero.
+
+### `surface/ffi-io/event-counter-edge-triggered-reports-each-add`
+
+- promise class: durable host-behavior invariant.
+- spec: `38 §1.16.5` and `§1.16.2`.
+- given: on a real host `EventCounter`, keep its `with_event_counter`
+  bracket and a readiness-set bracket live. Register tag `1` with
+  `ReadableInterest` and `EdgeTriggered`. Call `event_counter_add` with
+  `1`, wait, and wait again without taking. Call `event_counter_add` with
+  `1` again without taking, wait, call `event_counter_take`, then wait
+  again. Use bounded future deadlines from the same process.
+- expect: registration returns `Ok Unit`; both adds return
+  `Ok (Nonblocking.Completed MkUnit)`. The first wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`; the next
+  returns `Ok ReadinessExpired`. After the second add, the next wait
+  returns exactly `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`.
+  Take returns
+  `Ok (Nonblocking.Completed 2)`, and the final wait expires.
+- why: an admitted add is a new arrival and is reported even when the
+  prior nonzero count was not drained. Taking the accumulated count
+  restores the no-readiness state.
+
+### `surface/ffi-io/event-counter-one-shot-requires-rearm`
+
+- promise class: durable host-behavior invariant.
+- spec: `38 §1.16.5` and `§1.16.2`.
+- given: on a real host `EventCounter`, keep its `with_event_counter`
+  bracket and a readiness-set bracket live. Register tag `1` with
+  `ReadableInterest` and `OneShot`. Call `event_counter_add` with `1`
+  and wait; call it with `1` again without taking and wait; call
+  `readiness_rearm`, wait, then call `event_counter_take`. Use bounded
+  future deadlines from the same process.
+- expect: registration returns `Ok Unit`; both adds return
+  `Ok (Nonblocking.Completed MkUnit)`. The first wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`; the second
+  returns `Ok ReadinessExpired`. Re-arm returns `Ok Unit`; the next
+  wait returns the same ready event. Take returns
+  `Ok (Nonblocking.Completed 2)`.
+- why: a second arrival does not re-arm a fired OneShot registration;
+  explicit re-arm exposes its still-nonzero count.
+
+### `surface/ffi-io/event-counter-admits-only-readable-interest`
+
+- promise class: durable host-behavior invariant.
+- spec: `38 §1.16.5` and `§1.16.2`.
+- given: at the host-operation boundary, use an admitted `EventCounter` and
+  a live set. First register it with `ReadableInterest` and
+  `LevelTriggered` as a positive control. In independent attempts with
+  fresh tags, call `readiness_register` for `ResourceKind.EventCounter`
+  with `WritableInterest`, `PeerClosedInterest`, and `ChildExitedInterest`,
+  all after resource admission and with `LevelTriggered`. Record
+  `epoll_ctl` calls.
+- expect: Readable registration returns `Ok Unit` with `EPOLLIN`; its
+  report mask intersects `EPOLLIN`, `EPOLLERR`, and `EPOLLHUP`. Each other
+  interest returns `Err (ResourceHostIO IOError.InvalidInput)` before
+  `epoll_ctl` and binds only `[(Target, set)]`, with no Member binding.
+- why: `EventCounter` fits only `ReadableInterest`. The Writable refusal is
+  by contract scope, not lack of a kernel EPOLLOUT condition: a fresh
+  counter reports EPOLLOUT, outside the Readable report mask.
+
+### `surface/ffi-io/event-counter-add-validates-amount-before-write`
+
+- promise class: durable host-behavior invariant.
+- spec: `38 §1.16.5`.
+- given: use separate admitted counters. On one counter, call
+  `event_counter_add` with `3`, then attempt amount `0`; on another, call
+  it with amount `2^64-1` at count zero. Record the backend write-call
+  count for each invalid call. As a positive control, call it with amount
+  `1` on a fresh counter.
+- expect: both invalid adds return
+  `Err (ResourceHostIO IOError.InvalidInput)` with zero write calls.
+  The first counter's `event_counter_take` returns
+  `Ok (Nonblocking.Completed 3)`; the second returns
+  `Ok (Nonblocking.WouldBlock)`. The positive control returns
+  `Ok (Nonblocking.Completed MkUnit)` and makes one write call.
+- why: amount `0` and `2^64-1` are invalid before the syscall; amount
+  `1` reaches the same admitted operation and completes.
+
+### `surface/ffi-io/event-counter-overflow-is-would-block`
+
+- promise class: durable host-behavior invariant.
+- spec: `38 §1.16.5` and `38 §1.13.4`.
+- given: from count zero, call `event_counter_add` with `2^64-2`, call it
+  with `1`, then call `event_counter_take` on a real host `EventCounter`.
+  Run the same sequence in the interpreter and inspect
+  only the three `Nonblocking` outcome constructors there.
+- expect: on the host, the first add returns
+  `Ok (Nonblocking.Completed MkUnit)`, the second returns
+  `Ok (Nonblocking.WouldBlock)`, and take returns
+  `Ok (Nonblocking.Completed 18446744073709551614)`, proving the failed
+  add left the count unchanged. In the interpreter, the outcomes are
+  respectively `Completed`, `WouldBlock`, and `Completed`; no large
+  numeric result is asserted there.
+- why: overflow is a nonblocking outcome, not an IOError, and it does
+  not change the count.
+
+### `surface/ffi-io/event-counter-released-resource-is-closed`
+
+- promise class: durable host-behavior invariant.
+- spec: `38 §1.16.5` and `§1.16.2`.
+- given: at the host-operation boundary, release an `EventCounter` and
+  then present that released resource to `EventCounterAdd`, `EventCounterTake`,
+  and `ReadinessRegister`. Record write, read, and `epoll_ctl` calls.
+- expect: each operation returns `Err (ResourceError.Closed)` and makes
+  no corresponding syscall.
+- why: ordinary resource admission rejects a released counter before
+  amount handling, reading, or readiness registration.
+
+### `surface/ffi-io/event-counter-release-is-reported-once`
+
+- promise class: durable resource-lifetime invariant.
+- spec: `38 §1.16.5` and `§1.16.2–3`.
+- given: keep a readiness set outside a `with_event_counter` bracket.
+  Call `readiness_register` on its counter with `ReadableInterest`,
+  `LevelTriggered`, and tag `1`, then let the bracket release it. Wait
+  twice with bounded future deadlines without deregistering.
+- expect: the first wait returns exactly
+  `Ok (ReadinessReady (MemberReleased 1) [])`; the second returns
+  `Ok ReadinessExpired`.
+- why: closing the registered counter removes its descriptor, and the
+  live set retires that released member after reporting it once.
+
 ## Native refusal
 
 ### `surface/ffi-io/readiness-native-build-refuses-by-typed-cause`
@@ -597,8 +830,111 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   `is a represented unavailable lane`, naming a readiness `FSOp` code
   from 2305 through 2309. Which operation is refused first is not pinned.
   The stream-only control builds and runs.
-- why: all five readiness operations remain represented but unavailable
-  on the native lane; the control rules out blanket refusal of sockets.
+- why: the five readiness-set operations remain represented but
+  unavailable on the native lane; the control rules out blanket refusal
+  of sockets.
+
+### `surface/ffi-io/event-counter-mixed-native-refusal-is-typed`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4–5`.
+- given: native-build the checked mixed AC-1 client from
+  `event-counter-level-readiness-follows-count`, which uses the readiness set
+  and `with_event_counter`, `event_counter_add`, and `event_counter_take`.
+  In the same suite, build and run the existing stream-only control from
+  `seed-stream-socket.md`.
+- expect: the build exits 1 with `N0001` (`native.fragment`,
+  `LoweringCause::Fragment`) and a reason ending in
+  `::FSOp.<code> is a represented unavailable lane`, where `<code>` is in
+  `2305..=2312`. The output directory is empty. The stream-only control
+  builds and exchanges bytes.
+- why: the planner may encounter a readiness operation before an
+  `EventCounter` operation, so this mixed refusal is not the counter witness.
+
+### `surface/ffi-io/event-counter-native-build-refuses-by-typed-cause`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.5`.
+- given: use an isolated checked client with the public
+  `with_event_counter` bracket, at least one `event_counter_add` and one
+  `event_counter_take`, and no `ReadinessSet` or other readiness operation.
+  Native-build it and run the same source under the interpreter.
+- expect: the native build exits 1 with `N0001` (`native.fragment`,
+  `LoweringCause::Fragment`) and a reason ending in
+  `::FSOp.<code> is a represented unavailable lane`, where `<code>` is in
+  `2310..=2312`. The output directory is empty. The interpreter run exits 0.
+- why: this combined source exercises the EventCounter unavailable lane;
+  the following cases isolate each operation code.
+
+### `surface/ffi-io/event-counter-open-native-refuses-alone`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4–5`.
+- given: use `with_event_counter` with a normally returning body and no
+  `event_counter_add`, `event_counter_take`, or readiness operation. Open
+  is the only EventCounter operation in the client. Native-build it and run
+  the same client in the interpreter.
+- control: the existing stream-only native client from
+  `seed-stream-socket.md` builds and exchanges bytes.
+- expect: the native build exits 1 with `N0001` (`native.fragment`,
+  `LoweringCause::Fragment`) and a reason ending in
+  `::FSOp.2310 is a represented unavailable lane`. Its output directory
+  is empty. The interpreter run exits 0; the stream-only control builds
+  and exchanges bytes.
+- why: this client contains EventCounterOpen but neither Add nor Take, so
+  refusal at code 2310 cannot be caused by another EventCounter operation.
+
+### `surface/ffi-io/event-counter-add-native-refuses-alone`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4–5`.
+- given: through `Capability.System.Readiness`, import
+  `event_counter_add` and `Nonblocking`. Define and native-build this
+  selected checked procedure:
+
+  ```ken
+  proc event_counter_add_only (a : Auth)
+      (counter : Resource ResourceKind.EventCounter)
+    : HostIO a (Result ResourceError (Nonblocking Unit)) visits [FS] =
+      event_counter_add a counter 1
+  ```
+
+  Do not wrap it in `with_event_counter`; its target has no Open, Take or
+  readiness operation.
+- control: the existing stream-only native client from
+  `seed-stream-socket.md` builds and exchanges bytes.
+- expect: the native build exits 1 with `N0001` (`native.fragment`,
+  `LoweringCause::Fragment`) and a reason ending in
+  `::FSOp.2311 is a represented unavailable lane`. Its output directory
+  is empty. The stream-only control builds and exchanges bytes.
+- why: no EventCounterOpen occurs in the selected target, so Open's
+  refusal cannot mask whether EventCounterAdd is unavailable.
+
+### `surface/ffi-io/event-counter-take-native-refuses-alone`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4–5`.
+- given: through `Capability.System.Readiness`, import
+  `event_counter_take` and `Nonblocking`. Define and native-build this
+  selected checked procedure:
+
+  ```ken
+  proc event_counter_take_only (a : Auth)
+      (counter : Resource ResourceKind.EventCounter)
+    : HostIO a (Result ResourceError (Nonblocking UInt64)) visits [FS] =
+      event_counter_take a counter
+  ```
+
+  Do not wrap it in `with_event_counter`; its target has no Open, Add or
+  readiness operation.
+- control: the existing stream-only native client from
+  `seed-stream-socket.md` builds and exchanges bytes.
+- expect: the native build exits 1 with `N0001` (`native.fragment`,
+  `LoweringCause::Fragment`) and a reason ending in
+  `::FSOp.2312 is a represented unavailable lane`. Its output directory
+  is empty. The stream-only control builds and exchanges bytes.
+- why: no EventCounterOpen occurs in the selected target, so Open's
+  refusal cannot mask whether EventCounterTake is unavailable.
 
 ### `surface/ffi-io/readiness-rearm-native-build-refuses-by-typed-cause`
 
@@ -624,10 +960,14 @@ socket expectations. The pipe cases align with Pipe Readiness Spec child
 Architect AC-0 refresh `evt_432fk9wq6jk7r` and reviewed Spec child
 `dc5932e377d8de59521d13f47f139c67b7cfdb40` on base
 `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`. The separate child seed
-covers Inc B child-member behavior. The released-A/revoked-B wait order
-and single initial zero-timeout poll follow clarification
+covers Inc B child-member behavior. The `EventCounter` cases follow Architect
+AC-0 `evt_xxtdvmd7w3sq` and AC-4 restatement `evt_4gtca9hssf5gq`
+on exact base `1b9e29428e82068bba9b8f8b4568590cec13b887`. The
+no-Cap declared-tree interpretation follows Spec Leader clarification
+`evt_4zfx21hef8pd8`. The released-A/revoked-B
+wait order and single initial zero-timeout poll follow clarification
 `evt_3dp1jsk39tkcg`, which supersedes the corresponding earlier AC-0
 details. The `EPOLLERR`-only mask remains an explicit unwitnessed gap; no
-case claims to cover it. These are authored expectations, not seed or
-official conformance-runner results. No tests or builds were run for this
-child, and no CI, publication, or landing result is claimed.
+case claims to cover it. These are authored expectations, not official
+conformance-runner results. No tests, builds, or seed execution were run for
+this child. No CI, publication, or landing result is claimed.
