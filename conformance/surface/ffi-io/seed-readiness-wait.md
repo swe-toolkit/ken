@@ -416,7 +416,9 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 
 - promise class: durable invariant.
 - spec: §1.16.2.
-- given: after valid resource admission, try both `EdgeTriggered` and
+- given: after valid resource admission, first register a fitted
+  `PipeRead` with `ReadableInterest` and `LevelTriggered` in a separate
+  live set as a positive control. Then try both `EdgeTriggered` and
   `OneShot` with each of `PipeRead` and `PipeWrite` at a live set.
 - expect: each recognized non-`LevelTriggered` mode returns
   `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`. The fitted
