@@ -16,9 +16,10 @@ origin: "Architect ruling evt_6a134t5e4mfkr on INDEXED-FAMILY's Y4-d stop (third
 
 ## Objective
 
-A natively built program that zips two runtime `Vec` values of the same
-index by a dependent match builds and runs, and agrees with the
-interpreter. No closure crosses the native boundary to do it.
+The Int convoy W1 builds natively and agrees with the interpreter without
+sending a closure across the native boundary. W2' measures the separate carried
+String/bytes-primitive refusal, pinned as N0003; the successor
+`RT-NATIVE-CARRIED-BYTES-PRIMITIVE-OPERAND` owns that backend gap.
 
 ## Settled inputs (main after INDEXED lands; Architect `evt_6a134t5e4mfkr`)
 
@@ -48,10 +49,10 @@ base, stop and report the mismatch; do not build around it.
 
 ## Scope
 
-The motive admission for convoys, the arity raising in erasure, the
-partial-IH refusal, and the rows below. No kernel, surface, trust or
-prelude change, no durable closure lane, and no fixture rewritten to avoid
-the convoy.
+Index-convoy motive admission and its erased application commute, plus the
+rows below. AC-0 measured no IH uses or slots, so no IH-arity raising or
+partial-IH lane is in scope. No kernel, surface, trust or prelude change, no
+durable closure lane, and no fixture rewritten to avoid the convoy.
 
 ## Acceptance
 
@@ -63,23 +64,58 @@ the convoy.
 
   Attribute each emission refusal to its match or IH. The Architect then
   rules the raising, the refusal lane and the pins.
-- **AC-1.** W1 and W2' build natively and agree with `run_program` on
-  exit and stdout. INDEXED's W3 and W4' rows stay green, and the motive
-  guard's refusal pins are restated to what the ruling still refuses.
-- **AC-2.** Revert the raising: W1 and W2' refuse again at their named
-  lane. Restore it byte-identically.
+- **AC-1 (Steward-authorized recut).** W1 builds natively and agrees with
+  `run_program` on exit and stdout: `(0, "")`. W3 and W4' remain native
+  parity at `(41, "")`. W2' agrees with `run_program` at `(0, "seven\\n")`
+  and its native build refuses with N0003 whose Display contains
+  `a primitive-call operand is a specialized-only surface`. The W2' test
+  documents that non-convoy control X4 refuses identically and names
+  `RT-NATIVE-CARRIED-BYTES-PRIMITIVE-OPERAND` as successor.
+- **AC-2.** Restore each mutation byte-identically. m1 (leading equation
+  false) makes W1 refuse N0001; m2 (revert the Π arm) makes both W1 and W2'
+  refuse E0075 `unsupported_dependent_motive`; m3 (disable the commute)
+  makes W1 refuse N0001. Report W2' lane as well as W1's for m2.
 - **AC-3.** Full-workspace CI is green on the exact candidate.
 
 ## Stop conditions
 
-- AC-0 finds a partial IH use in W1 or W2'. Report it; the row then needs
-  (i), which is an operator-visible representation change.
-- The raising needs a kernel, surface, trust or closure-lane change.
+- The implementation needs a kernel, surface, trust or closure-lane change.
 - A row's fixture trips the provider safety flag while it is being
   written. Stop to the Steward. No seat retries it in other wording.
 
-Checks: 6 fired. None of the three counts has been taken, and AC-0 takes
-them before any ruling. 5 fired. The motive is on the checked plane and
-is dropped before the backend, so the decision sits in erasure. 8 fired.
-The revert makes the convoy rows refuse at their lane, so a fix that
-bypasses the raising is caught.
+## Symptom inventory (§1b)
+
+Architect entries 1–3 carried from `RT-NATIVE-INDEXED-FAMILY-LOWERING`:
+
+1. After Ruling 4: a convoy motive whose Π telescope depends on the motive
+   binders only through Vec index arguments (W1, zipPrimitive); an elaborator
+   index-refinement cast between types that differ only in Vec index arguments
+   (W4'); a sigma in main (W2, unattributed). Keyed on: dependence or
+   difference located only in index arguments of an indexed family (W1, W4').
+   W2 is not yet keyed.
+2. After the amended R1 and R2: the computational-IH paired walker (raw Term
+   against CheckedCoreBodyTerm) meets a raw node that the body view lowered
+   away (predicted: an index-refinement Cast, W1 and W2'); separately, W2c's
+   sigma is a class-record carry outside this node. Keyed on: a raw-plane node
+   with no checked-plane counterpart, after the body view erased
+   runtime-invisible structure.
+3. After the peel in the computational-IH walker: W1 and W2' (recursive
+   convoy matches) refuse in object emission. W1: a Closure has no durable
+   lane and cannot cross the boundary. W2': a selected case closure expects 0
+   parameters, but the matched constructor supplies 3 fields. W3 and W4'
+   (non-convoy) execute at 41. Keyed on: a recursive match whose motive is a
+   Π telescope, so that its result and its computational IH answer are
+   functions.
+
+4. Commuted arm left as an applied closure; compiled as an out-of-line unit
+   with a carried result, refused by a specialized-only primitive consumer,
+   keyed on a closure value surviving erasure.
+5. Correction to entry 4: the N0003 is independent of the convoy (X4 control
+   on main `803c21e67`); keyed on a carried String reaching a specialized-only
+   bytes primitive.
+
+Checks: 2 fired: the checked-core classifier preserves Convoyed precedence,
+with u2a and u2b pinning the earlier arm and its fall-through. 7 fired:
+W1/W3/W4' parity and W2' N0003 refusal measured at implementation tip
+`6dcd526632bc109fc9af6674cad54caf87be0669`. 8 fired: m1–m5 reddened their
+named rows, including W2' moving off N0003 to E0075 on m2 and N0001 on m3.
