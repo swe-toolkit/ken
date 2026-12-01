@@ -4800,9 +4800,9 @@ enum MotiveShape {
     /// trailing Π whose branch binder and call argument the plan erases.
     Convoyed,
     IndexDependent,
-    /// An index-only motive whose result is a Π telescope led by a kernel
-    /// equation. Its branch methods take that proof as an erased binder after
-    /// the constructor telescope, like `Convoyed`.
+    /// The convoy motive `Π(Eq ..). Π(w : F ..). R` of `index_convoy_telescope`.
+    /// Its branch methods take that proof as an erased binder after the
+    /// constructor telescope, like `Convoyed`.
     IndexConvoyed,
     Dependent,
     ProofOnly,
@@ -4919,35 +4919,37 @@ fn is_equality_type(ty: &[u8]) -> Result<bool, String> {
     Ok(CanonicalCursor::new(ty).read_tag()? == "eq")
 }
 
-/// The motive result is a Π whose first domain is a kernel equation.
-fn leading_equation_binder(body: &[u8]) -> Result<bool, String> {
+/// The one function-valued motive the convoy lane lowers: `Π(Eq ..). Π(w : F
+/// ..). R`. A leading erased equation, then exactly one sibling of an indexed
+/// family whose parameters do not mention the motive binders, then a result
+/// that is not a Π and mentions no binder. Any other Π-valued dependent motive,
+/// including one with an ordinary argument, a second sibling or no equation,
+/// is `Dependent`.
+fn index_convoy_telescope(
+    semantic: &CheckedCoreSemanticInputs,
+    body: &[u8],
+    binders: usize,
+) -> Result<bool, String> {
     let mut cursor = CanonicalCursor::new(body);
     if cursor.read_tag()? != "pi" {
         return Ok(false);
     }
-    let domain = capture_canonical_term(&mut cursor)?;
-    is_equality_type(&domain)
-}
-
-/// Dependence on the `bound` innermost binders is allowed only in index
-/// arguments or the domains of erased equality binders.
-fn index_only_type(
-    semantic: &CheckedCoreSemanticInputs,
-    ty: &[u8],
-    bound: usize,
-) -> Result<bool, String> {
-    if !mentions_motive_binder(ty, bound)? {
-        return Ok(true);
+    let equation = capture_canonical_term(&mut cursor)?;
+    let rest = capture_canonical_term(&mut cursor)?;
+    if cursor.remaining() != 0 || !is_equality_type(&equation)? {
+        return Ok(false);
     }
-    let mut cursor = CanonicalCursor::new(ty);
-    if cursor.read_tag()? == "pi" {
-        let domain = capture_canonical_term(&mut cursor)?;
-        let codomain = capture_canonical_term(&mut cursor)?;
-        return Ok(cursor.remaining() == 0
-            && (is_equality_type(&domain)? || index_only_type(semantic, &domain, bound)?)
-            && index_only_type(semantic, &codomain, bound + 1)?);
+    let mut cursor = CanonicalCursor::new(&rest);
+    if cursor.read_tag()? != "pi" {
+        return Ok(false);
     }
-    index_only_dependent_motive_body(semantic, ty, bound)
+    let sibling = capture_canonical_term(&mut cursor)?;
+    let result = capture_canonical_term(&mut cursor)?;
+    Ok(cursor.remaining() == 0
+        && mentions_motive_binder(&sibling, binders + 1)?
+        && index_only_dependent_motive_body(semantic, &sibling, binders + 1)?
+        && CanonicalCursor::new(&result).read_tag()? != "pi"
+        && !mentions_motive_binder(&result, binders + 2)?)
 }
 
 fn inspect_non_dependent_motive(
@@ -5013,13 +5015,15 @@ fn inspect_non_dependent_motive(
     Ok(match kind {
         Some(SortKind::Omega) => Some(MotiveShape::ProofOnly),
         Some(SortKind::Type) if dependent && erased_only_dependency => Some(MotiveShape::Convoyed),
-        Some(SortKind::Type) if dependent => Some(if !index_only_type(semantic, &body, binders)? {
-            MotiveShape::Dependent
-        } else if leading_equation_binder(&body)? {
-            MotiveShape::IndexConvoyed
-        } else {
-            MotiveShape::IndexDependent
-        }),
+        Some(SortKind::Type) if dependent => {
+            Some(if index_only_dependent_motive_body(semantic, &body, binders)? {
+                MotiveShape::IndexDependent
+            } else if index_convoy_telescope(semantic, &body, binders)? {
+                MotiveShape::IndexConvoyed
+            } else {
+                MotiveShape::Dependent
+            })
+        }
         Some(SortKind::Type) => Some(MotiveShape::ConstantType),
         None => None,
     })
@@ -7749,28 +7753,67 @@ mod tests {
         );
     }
 
+    /// Promise class: durable invariant. Of the Π-valued dependent motives, only
+    /// `Π(Eq Nat k n). Π(w : Vec Int k). R`, with `R` neither a Π nor mentioning
+    /// a motive binder, is `IndexConvoyed`. Each shape here is `Dependent` and
+    /// refuses as `UnsupportedDependentMotive` (E0075): no equation, an
+    /// ordinary argument without an equation (addAll), an ordinary argument
+    /// after the sibling (zipAdd), and a second sibling (zip3).
     #[test]
-    fn decoded_function_valued_vec_motive_without_equation_is_index_dependent() {
+    fn decoded_function_valued_vec_motives_outside_the_convoy_are_dependent() {
         let (semantic, table) = indexed_type_fixture();
         let nat = Term::indformer(GlobalId(1), vec![]);
         let int = Term::const_(GlobalId(6), vec![]);
-        // λk. λv. Π(w : Vec Int k). Vec Int k: k = @1 in the domain, @2 under w.
-        // The codomain mentions k, so the syntactic Convoyed arm does not apply.
-        let body = Term::pi(
-            indexed_type(2, int.clone(), Term::var(1)),
-            indexed_type(2, int.clone(), Term::var(2)),
+        let vec_at = |index: usize| indexed_type(2, int.clone(), Term::var(index));
+        // Before any Π of the body, k = @1 and n = @4.
+        let equation = Term::Eq(
+            Box::new(nat.clone()),
+            Box::new(Term::var(1)),
+            Box::new(Term::var(4)),
         );
-        let vec_k = indexed_type(2, int, Term::var(0));
-        let motive = Term::Ascript(
-            Box::new(Term::lam(nat.clone(), Term::lam(vec_k.clone(), body))),
-            Box::new(Term::pi(nat, Term::pi(vec_k, Term::ty(Level::zero())))),
-        );
-        let bytes = canonical_term_bytes(&motive, &table).unwrap();
-        let data = &semantic.data_metadata[&decl_symbol("Vec")];
-        assert_eq!(
-            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
-            Some(MotiveShape::IndexDependent)
-        );
+        let shapes = [
+            ("no equation", Term::pi(vec_at(1), vec_at(2))),
+            ("addAll", Term::pi(int.clone(), vec_at(2))),
+            (
+                "zipAdd",
+                Term::pi(
+                    equation.clone(),
+                    Term::pi(vec_at(2), Term::pi(int.clone(), vec_at(7))),
+                ),
+            ),
+            (
+                "zip3",
+                Term::pi(equation, Term::pi(vec_at(2), Term::pi(vec_at(3), vec_at(7)))),
+            ),
+        ];
+        let family = decl_symbol("Vec");
+        let data = &semantic.data_metadata[&family];
+        let vec_k = indexed_type(2, int.clone(), Term::var(0));
+        for (label, body) in shapes {
+            let motive = Term::Ascript(
+                Box::new(Term::lam(nat.clone(), Term::lam(vec_k.clone(), body))),
+                Box::new(Term::pi(nat.clone(), Term::pi(vec_k.clone(), Term::ty(Level::zero())))),
+            );
+            let bytes = canonical_term_bytes(&motive, &table).unwrap();
+            assert_eq!(
+                inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+                Some(MotiveShape::Dependent),
+                "{label}"
+            );
+            assert!(
+                matches!(
+                    validate_supported_match_motive(
+                        &semantic,
+                        &decl_symbol("zipPrimitive"),
+                        &family,
+                        data,
+                        &bytes
+                    ),
+                    Err(CheckedCoreBodyViewError::UnsupportedDependentMotive { .. })
+                ),
+                "{label}"
+            );
+        }
     }
 
     #[test]
