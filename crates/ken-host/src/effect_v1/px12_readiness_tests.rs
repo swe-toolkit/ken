@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 #[derive(Default)]
 struct CountingBackend {
     controls: usize,
+    last_control: Option<ReadinessControlV1>,
     rearm_failure: Option<IoErrorIdentityV1>,
     timeouts: Vec<i32>,
 }
@@ -47,6 +48,7 @@ impl HostEffectBackendV1 for CountingBackend {
         action: ReadinessControlV1,
     ) -> Result<(), IoErrorIdentityV1> {
         self.controls += 1;
+        self.last_control = Some(action);
         if let (ReadinessControlV1::Rearm(..), Some(error)) = (action, self.rearm_failure) {
             return Err(error);
         }
@@ -900,6 +902,105 @@ fn registration_and_wait_refusals_precede_epoll_syscalls() {
     h.release(new_a);
     h.release(b);
     h.release(c);
+}
+
+// Normative compatibility vector (§1.16.2). MEASURED: accepted dispatch,
+// exact resource bindings and Add with the original interest and mode for
+// each fitted socket pair. CLAIMED: every socket kind admits both non-Level
+// modes and forwards them unchanged. GAP: this pins Add at the backend seam,
+// not the raw Linux bitmask; the separate stream rows witness mode behavior.
+fn assert_socket_nonlevel_modes(
+    h: &mut Harness,
+    socket: ResourceTokenV1,
+    kind: ResourceKindV1,
+    interests: &[ReadinessInterestV1],
+) {
+    use ResourceBindingRole::{Member, Target};
+    let (_, socket_id, _) = h.resources.typed_owner(socket, kind).unwrap();
+    for &interest in interests {
+        for mode in [ReadinessModeV1::EdgeTriggered, ReadinessModeV1::OneShot] {
+            let set = h.open();
+            let (_, set_id, _) = h
+                .resources
+                .typed_owner(set, ResourceKindV1::ReadinessSet)
+                .unwrap();
+            let controls = h.backend.controls;
+            let reply = h.register_mode(set, socket, kind, interest, mode, 1);
+            assert_eq!(
+                reply.outcome,
+                ok(CanonicalReplyV1::Unit),
+                "{kind:?}/{interest:?}/{mode:?}"
+            );
+            assert_eq!(
+                reply.resource_bindings,
+                [(Target, set_id), (Member, socket_id)]
+            );
+            assert_eq!(h.backend.controls, controls + 1);
+            assert_eq!(
+                h.backend.last_control,
+                Some(ReadinessControlV1::Add(1, interest, mode))
+            );
+            h.release(set);
+        }
+    }
+}
+
+#[test]
+fn stream_admits_both_nonlevel_modes_for_every_fitting_interest() {
+    use ReadinessInterestV1::{PeerClosed, Readable, Writable};
+    let mut h = Harness::default();
+    let grant = h.grant();
+    let (stream, _peer) = h.stream(&grant);
+    assert_socket_nonlevel_modes(
+        &mut h,
+        stream,
+        ResourceKindV1::SocketStream,
+        &[Readable, Writable, PeerClosed],
+    );
+}
+
+#[test]
+fn listener_admits_both_nonlevel_modes_for_readable_interest() {
+    let mut h = Harness::default();
+    let grant = h.grant();
+    let kind = ResourceKindV1::SocketListener;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (listener, _) = h.resources.insert_socket(
+        listener.into(),
+        kind,
+        grant.revocation_node,
+        None,
+        crate::SocketFamilyV1::Ip,
+    );
+    assert_socket_nonlevel_modes(&mut h, listener, kind, &[ReadinessInterestV1::Readable]);
+}
+
+#[test]
+fn datagram_admits_both_nonlevel_modes_for_every_fitting_interest() {
+    use ReadinessInterestV1::{Readable, Writable};
+    let mut h = Harness::default();
+    let grant = h.grant();
+    let root = crate::FsHandle::Virtual(0);
+    let socket = crate::net_v1::datagram_bind(
+        &root,
+        &crate::SocketAddressV1::Inet4 {
+            octets: [127, 0, 0, 1],
+            port: 0,
+        },
+    )
+    .unwrap();
+    let (socket, _) = h.resources.insert_datagram(
+        socket,
+        crate::NetScopeV1::default(),
+        root,
+        grant.revocation_node,
+    );
+    assert_socket_nonlevel_modes(
+        &mut h,
+        socket,
+        ResourceKindV1::SocketDatagram,
+        &[Readable, Writable],
+    );
 }
 
 /// Durable invariant. MEASURED: datagram write readiness and stream peer
