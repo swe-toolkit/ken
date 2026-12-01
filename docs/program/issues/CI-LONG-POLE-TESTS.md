@@ -1,7 +1,7 @@
 ---
 id: CI-LONG-POLE-TESTS
 title: "Full CI takes 55 to 65 minutes because a few single tests run 10 to 36 minutes each and a shard cannot finish before its longest test, while shards run four tests at a time with memory to spare. Every candidate waits for Full CI, and the publisher waits for the last run's duration. Bring every test under 10 minutes on a CI runner and Full CI under 35 minutes, with the same tests and assertions"
-status: ready
+status: active
 owner: verify
 size: L
 tier: T1
