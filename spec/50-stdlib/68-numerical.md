@@ -2206,3 +2206,72 @@ official seed execution, CI or landing evidence.
 Section 26 raises the public theorem count from sixty-five to sixty-six
 and leaves the public function count at nine. No operation or law type
 from §§1–25 changes.
+
+## 27. Multiplying by a point scales an interval's width
+
+`Algorithm.Numeric.RationalInterval` must export this public Transparent
+checked theorem in the §2 fence, immediately after `interval_width_mul`
+and before `interval_width_bounds_sub`:
+
+```ken
+pub theorem interval_width_mul_point
+      (i : Interval) (t : Rational)
+    : rational_equiv
+        (interval_width (interval_mul i (interval_point t)))
+        (rational_mul (interval_width i) t)
+```
+
+The law compares widths by Rational value, not by representation. Unlike
+§17's `interval_width_mul`, it requires no endpoint-order premise and
+applies to inverted intervals. `Rational` is non-negative, and `t` may
+be zero: neither proof arm needs a strict positivity premise or a
+separate zero-factor case.
+
+For `MkInterval lo hi`, multiplication by the point scales both
+endpoints on the right. The width becomes the truncated difference
+`hi·t − lo·t`. The private helper `rational_sub_mul_scale a b t ordered`
+relates `a·t − b·t` to `(a − b)·t` by `rational_equiv`. As in §26,
+`Equal Bool (rational_leq b a) ordered` records the comparison for the
+case split. The theorem passes `hi`, `lo`, `t`, `rational_leq lo hi` and
+`Refl` to the helper.
+
+- **Ordered (`b ≤ a`).** `rational_mul_mono` gives `b·t ≤ a·t`.
+  `add_cancel for rational_sub` equates `(a·t − b·t) + b·t` with `a·t`.
+  `rational_distrib_r` in reverse, then `respect for rational_mul`
+  applied to the unscaled add-cancellation law, equate
+  `(a − b)·t + b·t` with the same `a·t`. `rational_add_cancel_r`
+  cancels the common `b·t`.
+- **Inverted (`b ≤ a` is false).** `total for rational_leq` gives
+  `a ≤ b`, and `rational_mul_mono` gives `a·t ≤ b·t`.
+  `rational_leq_sub_zero` equates both truncated differences with
+  zero. On the right, `respect for rational_mul` carries the
+  equivalence through multiplication by `t`, then
+  `zero_l for rational_mul` gives zero.
+
+Place `rational_sub_mul_scale` immediately after `rational_sub_add_shift`
+and before `rational_add_leq_shift`. It is the only new helper;
+`rational_leq_sub_zero` and `rational_distrib_r` also stay private.
+No import, export outside RationalInterval or `Axiom` is added.
+
+Architect AC-0 (`evt_4k239rz66wb16`) checked the proposed law in scratch
+on `d08c67234` (`arch_d0_mul_point_width`, 1/1, rc 0). The exact trusted
+`GlobalId` sets were equal at all three checkpoints: after loading six
+providers, then Rational, then RationalInterval (114 → 114 → 114).
+Selective imports of all three private helpers refused with
+`UnboundName`. The accepted `open_width`, open in `lo`, `hi` and `t`,
+cited the owned Transparent law by checked identity. The same goal by
+`Refl` refused as not convertible; `Proved` alone was rejected by the
+kernel with `TypeMismatch`.
+
+The open and closed addition twins replace `interval_mul` with
+`interval_add` and claim the same scaled width. Both refused with
+`KernelRejected(TypeMismatch)` on separate accepted prefixes. At
+`[1, 3]` and the point `2`, closed controls give product width `4`,
+scaled original width `4`, and sum width `2`; `Proved` cannot give the
+sum width `4`. At inverted `[3, 1]` and the point `2`, both sides have
+width zero and the law instance checks. These are scratch results,
+not assembled AC-T, official seed execution, CI or landing evidence.
+
+Section 27 raises the public theorem count from sixty-six to sixty-seven
+and leaves the public function count at nine. No operation or law type
+from §§1-26 changes.
