@@ -107,7 +107,10 @@ export ReadinessOperation,
   RegisterReadiness,
   DeregisterReadiness,
   WaitReadiness,
-  RearmReadiness
+  RearmReadiness,
+  OpenEventCounter,
+  AddEventCounter,
+  TakeEventCounter
 
 data ReadinessOperation =
   OpenReadinessSet
@@ -115,6 +118,9 @@ data ReadinessOperation =
   | DeregisterReadiness
   | WaitReadiness
   | RearmReadiness
+  | OpenEventCounter
+  | AddEventCounter
+  | TakeEventCounter
 
 export Operation, FilesystemOp, ProcessOp, SocketOp, ReadinessOp
 
@@ -124,13 +130,19 @@ data Operation =
   | SocketOp SocketOperation
   | ReadinessOp ReadinessOperation
 
-export ResourceRef, FilesystemResource, ProcessResource, SocketResource, ReadinessResource
+export ResourceRef,
+  FilesystemResource,
+  ProcessResource,
+  SocketResource,
+  ReadinessResource,
+  EventCounterResource
 
 data ResourceRef =
   FilesystemResource (Option Bytes)
   | ProcessResource (Option Bytes)
   | SocketResource (Option SocketAddress)
   | ReadinessResource
+  | EventCounterResource
 
 export SafeContext, NoSafeContext, RedactedSafeContext
 
@@ -259,7 +271,10 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         RegisterReadiness ↦ NonIdempotent;
         DeregisterReadiness ↦ NonIdempotent;
         WaitReadiness ↦ NonIdempotent;
-        RearmReadiness ↦ Idempotent
+        RearmReadiness ↦ Idempotent;
+        OpenEventCounter ↦ NonIdempotent;
+        AddEventCounter ↦ NonIdempotent;
+        TakeEventCounter ↦ NonIdempotent
       }
   }
 
@@ -288,9 +303,15 @@ pub fn socket_error_to_system
 
 A readiness failure with a host I/O cause can be wrapped as
 `MkSystemError (ReadinessOp operation) ReadinessResource cause NoSafeContext`.
-This does not change the original `ResourceError` result. Readiness operations
-are non-idempotent for retry advice: opening acquires a resource, registering
-and deregistering change membership, and waiting can consume a release report.
+This does not change the original `ResourceError` result. Re-arming is
+idempotent. Opening a set, changing membership, and waiting are non-idempotent:
+a wait can consume a release report.
+
+For an event counter's `ResourceHostIO` cause, use
+`MkSystemError (ReadinessOp operation) EventCounterResource cause NoSafeContext`.
+The context includes neither the resource token nor its descriptor. Opening,
+adding and taking are non-idempotent. `WouldBlock` is a successful outcome, not
+an error to wrap or classify.
 
 Classify the error and operation separately, then combine them. This example
 uses the prelude's `IOError.Revoked` constructor without minting another

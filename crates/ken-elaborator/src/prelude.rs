@@ -338,9 +338,10 @@ pub fn empty_prelude_env() -> PreludeEnv {
         px11_op_ids: [z; 14],
         resolve_op_id: z,
         px12_op_ids: [z; 5],
+        px12_counter_op_ids: [z; 3],
         px12_nonblocking_op_ids: [z; 5],
         px12_nonblocking_ids: [z; 2],
-        px12_kind_ids: [z; 1],
+        px12_kind_ids: [z; 2],
         px12_interest_ids: [z; 4],
         px12_mode_ids: [z; 3],
         px12_event_ids: [z; 2],
@@ -532,9 +533,10 @@ pub struct PreludeEnv {
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
     pub px12_op_ids: [GlobalId; 5],
+    pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_nonblocking_op_ids: [GlobalId; 5],
     pub px12_nonblocking_ids: [GlobalId; 2],
-    pub px12_kind_ids: [GlobalId; 1],
+    pub px12_kind_ids: [GlobalId; 2],
     pub px12_interest_ids: [GlobalId; 4],
     pub px12_mode_ids: [GlobalId; 3],
     pub px12_event_ids: [GlobalId; 2],
@@ -942,6 +944,7 @@ struct PreludeOperationIds {
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
     px12_op_ids: [GlobalId; 5],
+    px12_counter_op_ids: [GlobalId; 3],
     px12_nonblocking_op_ids: [GlobalId; 5],
 }
 
@@ -965,13 +968,14 @@ struct PreludeResourceIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
-    px12_kind_ids: [GlobalId; 1],
+    px12_kind_ids: [GlobalId; 2],
     px12_interest_ids: [GlobalId; 4],
     px12_mode_ids: [GlobalId; 3],
     px12_event_ids: [GlobalId; 2],
     px12_outcome_ids: [GlobalId; 2],
     px12_nonblocking_ids: [GlobalId; 2],
     px12_op_ids: [GlobalId; 5],
+    px12_counter_op_ids: [GlobalId; 3],
     px12_nonblocking_op_ids: [GlobalId; 5],
     px10_kind_ids: [GlobalId; 4],
     px10_exit_ids: [GlobalId; 2],
@@ -2142,7 +2146,7 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
     // generation-checked resource table is its sole interpreter. The trace
     // identity has one private two-u32-limb constructor so the native reply
     // can preserve all 64 bits without narrowing through signed Ken `Int`.
-    elab.elaborate_decl("data ResourceKind = FsHandle | Buffer | Mapping | SpawnPlan | ChildProcess | PipeRead | PipeWrite | SocketListener | SocketStream | SocketDatagram | ReadinessSet")
+    elab.elaborate_decl("data ResourceKind = FsHandle | Buffer | Mapping | SpawnPlan | ChildProcess | PipeRead | PipeWrite | SocketListener | SocketStream | SocketDatagram | ReadinessSet | EventCounter")
         .map_err(|e| ElabError::Internal(format!("prelude ResourceKind failed: {e}")))?;
     let resource_kind_id = *elab
         .globals
@@ -2511,6 +2515,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let resource_socket_listener_t = resource_of_kind("ResourceKind.SocketListener")?;
     let resource_socket_stream_t = resource_of_kind("ResourceKind.SocketStream")?;
     let resource_socket_datagram_t = resource_of_kind("ResourceKind.SocketDatagram")?;
+    let event_counter_t = resource_of_kind("ResourceKind.EventCounter")?;
+    let uint64_t = Term::const_(elab.globals["UInt64"], vec![]);
     let readiness_set_t = resource_of_kind("ResourceKind.ReadinessSet")?;
     let socket_address_t = Term::indformer(elab.globals["SocketAddress"], vec![]);
     let socket_shutdown_t = Term::indformer(elab.globals["SocketShutdown"], vec![]);
@@ -2656,6 +2662,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![resource_socket_datagram_t.clone(), resource_buffer_t.clone(), int_t.clone(), int_t.clone(), resource_buffer_t.clone(), socket_address_t]),
                 named(vec![resource_socket_datagram_t, resource_buffer_t, int_t.clone(), int_t]),
                 named(vec![readiness_set_t, uint16_t]),
+                named(vec![]),
+                named(vec![event_counter_t.clone(), uint64_t]),
+                named(vec![event_counter_t]),
             ]
         },
     })
@@ -2729,6 +2738,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetDatagramSendToNonblocking",
         "PrivateNetDatagramReceiveFromNonblocking",
         "PrivateReadinessRearm",
+        "PrivateEventCounterOpen",
+        "PrivateEventCounterAdd",
+        "PrivateEventCounterTake",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2772,6 +2784,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetDatagramSendToNonblocking",
         "PrivateNetDatagramReceiveFromNonblocking",
     ].map(|name| elab.globals[name]);
+    let px12_counter_op_ids = ["PrivateEventCounterOpen", "PrivateEventCounterAdd", "PrivateEventCounterTake"].map(|name| elab.globals[name]);
     let px12_op_ids = ["PrivateReadinessOpen", "PrivateReadinessRegister", "PrivateReadinessDeregister", "PrivateReadinessWait", "PrivateReadinessRearm"].map(|name| elab.globals[name]);
     Ok(PreludeOperationIds {
         private_fs_open_id,
@@ -2794,6 +2807,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         px11_op_ids,
         resolve_op_id,
         px12_op_ids,
+        px12_counter_op_ids,
         px12_nonblocking_op_ids,
     })
 }
@@ -2828,9 +2842,10 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         px11_op_ids: op.px11_op_ids,
         resolve_op_id: op.resolve_op_id,
         px12_op_ids: op.px12_op_ids,
+        px12_counter_op_ids: op.px12_counter_op_ids,
         px12_nonblocking_op_ids: op.px12_nonblocking_op_ids,
         px12_nonblocking_ids: ["Completed", "WouldBlock"].map(|name| elab.globals[name]),
-        px12_kind_ids: ["ResourceKind.ReadinessSet"].map(|name| elab.globals[name]),
+        px12_kind_ids: ["ResourceKind.ReadinessSet", "ResourceKind.EventCounter"].map(|name| elab.globals[name]),
         px12_interest_ids: ["ReadableInterest", "WritableInterest", "PeerClosedInterest", "ChildExitedInterest"].map(|name| elab.globals[name]),
         px12_mode_ids: ["LevelTriggered", "EdgeTriggered", "OneShot"].map(|name| elab.globals[name]),
         px12_event_ids: ["MemberReady", "MemberReleased"].map(|name| elab.globals[name]),
@@ -2930,7 +2945,10 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateNetSendNonblocking stream buffer start length origin |-> Result ResourceError (Nonblocking WriteProgress); \
            PrivateNetDatagramSendToNonblocking socket buffer start length origin peer |-> Result ResourceError (Nonblocking Unit); \
            PrivateNetDatagramReceiveFromNonblocking socket buffer start length |-> Result ResourceError (Nonblocking DatagramReceipt); \
-           PrivateReadinessRearm set tag |-> Result ResourceError Unit \
+           PrivateReadinessRearm set tag |-> Result ResourceError Unit; \
+           PrivateEventCounterOpen |-> Result ResourceError (Resource ResourceKind.EventCounter); \
+           PrivateEventCounterAdd counter amount |-> Result ResourceError (Nonblocking Unit); \
+           PrivateEventCounterTake counter |-> Result ResourceError (Nonblocking UInt64) \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3471,9 +3489,13 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateNetDatagramSendToNonblocking",
         "PrivateNetDatagramReceiveFromNonblocking",
         "PrivateReadinessRearm",
+        "PrivateEventCounterOpen",
+        "PrivateEventCounterAdd",
+        "PrivateEventCounterTake",
         "private_net_error",
         "private_net_after_acquire",
         "private_readiness_after_acquire",
+        "private_event_counter_after_acquire",
         "SpawnPlan.PrivateSpawnPlan",
         "private_process_error",
         "private_process_read_result",
@@ -3922,6 +3944,7 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         px11_op_ids: fs_ids.px11_op_ids,
         resolve_op_id: fs_ids.resolve_op_id,
         px12_op_ids: fs_ids.px12_op_ids,
+        px12_counter_op_ids: fs_ids.px12_counter_op_ids,
         px12_nonblocking_op_ids: fs_ids.px12_nonblocking_op_ids,
         px12_nonblocking_ids: fs_ids.px12_nonblocking_ids,
         px12_kind_ids: fs_ids.px12_kind_ids,

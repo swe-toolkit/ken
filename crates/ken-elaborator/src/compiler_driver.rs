@@ -4412,6 +4412,9 @@ fn checked_host_operation_pairs(
         (prelude.px12_op_ids[2], ken_host::HostOpV1::ReadinessDeregister),
         (prelude.px12_op_ids[3], ken_host::HostOpV1::ReadinessWait),
         (prelude.px12_op_ids[4], ken_host::HostOpV1::ReadinessRearm),
+        (prelude.px12_counter_op_ids[0], ken_host::HostOpV1::EventCounterOpen),
+        (prelude.px12_counter_op_ids[1], ken_host::HostOpV1::EventCounterAdd),
+        (prelude.px12_counter_op_ids[2], ken_host::HostOpV1::EventCounterTake),
         (prelude.px12_nonblocking_op_ids[0], ken_host::HostOpV1::NetAcceptNonblocking),
         (prelude.px12_nonblocking_op_ids[1], ken_host::HostOpV1::NetReceiveNonblocking),
         (prelude.px12_nonblocking_op_ids[2], ken_host::HostOpV1::NetSendNonblocking),
@@ -4470,6 +4473,7 @@ fn checked_host_spine_v1(
                 SocketStream => prelude.px11_kind_ids[1],
                 SocketDatagram => prelude.px11_kind_ids[2],
                 ReadinessSet => prelude.px12_kind_ids[0],
+                EventCounter => prelude.px12_kind_ids[1],
             })
         })
         .collect::<Result<Vec<_>, _>>()?

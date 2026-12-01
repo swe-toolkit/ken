@@ -11,7 +11,7 @@ import Capability.Net.Stream (SocketAddress, socket_unix_path, with_socket_liste
 import Capability.Net.Datagram (with_datagram_socket)
 import Capability.Process.Child (ChildPipe, spawn_plan, take_stdin, take_stdout, withChild, with_stdin, with_stdout)
 import Capability.Process.Exit (host_bind, host_pure)
-import Capability.System.Readiness (with_readiness_set, readiness_register, ReadableInterest, WritableInterest, ChildExitedInterest, LevelTriggered)
+import Capability.System.Readiness (with_readiness_set, with_event_counter, event_counter_add, event_counter_take, Nonblocking, readiness_register, ReadableInterest, WritableInterest, ChildExitedInterest, LevelTriggered)
 import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk)
 
 proc after_register
@@ -33,6 +33,17 @@ proc as_body (action : HostIO AFull (Result ResourceError (ResourceBracketResult
       Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
     })
 
+proc register_counter (set : Resource ResourceKind.ReadinessSet)
+      (counter : Resource ResourceKind.EventCounter)
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  after_register
+    (readiness_register AFull set ResourceKind.EventCounter counter ReadableInterest LevelTriggered (7 : UInt16))
+    (host_bind AFull (Result ResourceError (Nonblocking Unit)) (ResourceBodyResult Unit Unit)
+      (event_counter_add AFull counter 1)
+      (λ_. host_bind AFull (Result ResourceError (Nonblocking UInt64)) (ResourceBodyResult Unit Unit)
+        (event_counter_take AFull counter)
+        (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
+
 proc register_pipes (child : Resource ResourceKind.ChildProcess)
       (set : Resource ResourceKind.ReadinessSet)
     : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Process, Net] =
@@ -46,7 +57,7 @@ proc register_pipes (child : Resource ResourceKind.ChildProcess)
           (λtaken. match taken {
             Ok stdin ↦ after_register
               (readiness_register AFull set ResourceKind.PipeWrite stdin WritableInterest LevelTriggered (6 : UInt16))
-              (host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit));
+              (as_body (with_event_counter AFull Unit Unit (register_counter set)));
             Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
           }));
       Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
@@ -128,6 +139,7 @@ fn exported_lifetime_plans_bind_each_registrable_member_kind() {
         ResourceKindV1::ChildProcess,
         ResourceKindV1::PipeRead,
         ResourceKindV1::PipeWrite,
+        ResourceKindV1::EventCounter,
     ];
     for kind in kinds {
         assert!(
@@ -165,6 +177,32 @@ fn exported_lifetime_plans_bind_each_registrable_member_kind() {
     {
         violations.push("ReadinessSet must have no Member site".into());
     }
+    let counter = plans
+        .iter()
+        .find(|p| p.resource_kind == ResourceKindV1::EventCounter)
+        .expect("event counter lifetime plan");
+    assert_eq!(
+        counter.bind_at,
+        ResourceLifetimeBindingPoint {
+            operation: HostOpV1::EventCounterOpen,
+            role: ResourceBindingRole::Target,
+        }
+    );
+    assert_eq!(
+        counter.require_same_at,
+        [
+            ResourceLifetimeBindingPoint {
+                operation: HostOpV1::EventCounterAdd,
+                role: ResourceBindingRole::Target
+            },
+            ResourceLifetimeBindingPoint {
+                operation: HostOpV1::EventCounterTake,
+                role: ResourceBindingRole::Target
+            },
+            expected[0],
+            expected[1],
+        ]
+    );
     let member_count = plans
         .iter()
         .flat_map(|p| &p.require_same_at)

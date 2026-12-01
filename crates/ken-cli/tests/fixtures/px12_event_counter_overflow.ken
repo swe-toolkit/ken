@@ -1,0 +1,98 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Readiness
+  (Nonblocking, with_event_counter, event_counter_add, event_counter_take)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const Counter : Type = Resource ResourceKind.EventCounter
+
+fn fail (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+proc on_ok
+      (a : Type)
+      (action : HostIO AFull (Result ResourceError a))
+      (code : UInt8)
+      (next : a → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError a)
+    Body
+    action
+    (λobserved.
+      match observed {
+        Ok value ↦ next value;
+        Err _ ↦ fail code
+      })
+
+proc check_overflow (counter : Counter) : HostIO AFull Body visits [FS] =
+  on_ok
+    (Nonblocking Unit)
+    (event_counter_add AFull counter (18446744073709551614 : UInt64))
+    18
+    (λadded.
+      match added {
+        Nonblocking.WouldBlock ↦ fail 18;
+        Nonblocking.Completed _ ↦
+          on_ok
+            (Nonblocking Unit)
+            (event_counter_add AFull counter 1)
+            19
+            (λoverflow.
+              match overflow {
+                Nonblocking.Completed _ ↦ fail 19;
+                Nonblocking.WouldBlock ↦
+                  on_ok
+                    (Nonblocking UInt64)
+                    (event_counter_take AFull counter)
+                    20
+                    (λtaken.
+                      match taken {
+                        Nonblocking.Completed _ ↦ pass;
+                        Nonblocking.WouldBlock ↦ fail 20
+                      })
+              })
+      })
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    ExitCode
+    (with_event_counter AFull UInt8 Unit check_overflow)
+    (λobserved.
+      host_pure
+        AFull
+        ExitCode
+        (match observed {
+          Ok bracket ↦
+            match bracket {
+              ResourceBracketOk _ ↦ ExitCode.Success;
+              ResourceBracketBodyError code ↦ ExitCode.Failure code;
+              ResourceBracketReleaseError _ ↦ ExitCode.Failure 22;
+              ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 22
+            };
+          Err _ ↦ ExitCode.Failure 23
+        }))

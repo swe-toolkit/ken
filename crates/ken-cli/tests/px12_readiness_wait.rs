@@ -545,3 +545,46 @@ fn readiness_programs_refuse_native_by_typed_cause_but_streams_still_run() {
             .unwrap(),
     );
 }
+
+const COUNTER: &str = "px12_event_counter.ken";
+const COUNTER_ONLY: &str = "px12_event_counter_only.ken";
+
+/// Durable invariant. MEASURED: checked code observes Level expiry, arrival,
+/// exact small take, empty take, expiry and the overflow outcome shapes.
+/// CLAIMED: the interpreter carries the checked readiness and Nonblocking
+/// identities. GAP: the host test, not Ken arithmetic, checks the large value.
+#[test]
+fn checked_event_counter_level_and_overflow_outcomes() {
+    let root = tempfile::tempdir().unwrap();
+    for name in [COUNTER, "px12_event_counter_overflow.ken"] {
+        assert_success(name, &run(name, root.path()));
+    }
+}
+
+/// Transition sentinel until native counter parity. MEASURED: the mixed
+/// program refuses at a readiness-family code. The counter-only program runs
+/// under the interpreter and refuses natively at a counter code. Neither
+/// refusal emits an artifact. CLAIMED: the counter lane is unavailable in
+/// native execution. THE GAP: the planner reports one unavailable operation
+/// per build; the ABI test independently checks all three counter codes. The
+/// stream-only native control is in the readiness sentinel above.
+#[test]
+fn event_counter_program_refuses_native_by_typed_cause() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile.json");
+    std::fs::write(&profile, PROFILE).unwrap();
+    assert_success(COUNTER_ONLY, &run(COUNTER_ONLY, root.path()));
+    for (name, codes) in [(COUNTER, 2305..=2312), (COUNTER_ONLY, 2310..=2312)] {
+        let out = tempfile::tempdir_in(root.path()).unwrap();
+        let output = native_build(name, out.path(), &profile);
+        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let refusal = stderr.lines().find(|line| line.starts_with("error["))
+            .unwrap_or_else(|| panic!("{name}: {stderr}"));
+        assert!(refusal.starts_with("error[N0001]"), "{name}: {refusal}");
+        let reason = refusal.split_once("unsupported runtime-IR lowering: Effect: effect ")
+            .unwrap_or_else(|| panic!("{name}: {refusal}")).1;
+        assert!(codes.into_iter().any(|code| reason.ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))), "{name}: {refusal}");
+        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    }
+}

@@ -164,6 +164,7 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     /// `ExitCode`. Shares the source constructor identity plane.
     ItreeRet,
     ResourceKindReadinessSet,
+    ResourceKindEventCounter,
     DatagramWhole,
     DatagramTruncated,
     DatagramEmpty,
@@ -194,11 +195,12 @@ pub(in crate::cranelift_backend) const fn resource_kind_role(
         Kind::SocketStream => Role::ResourceKindSocketStream,
         Kind::SocketDatagram => Role::ResourceKindSocketDatagram,
         Kind::ReadinessSet => Role::ResourceKindReadinessSet,
+        Kind::EventCounter => Role::ResourceKindEventCounter,
     }
 }
 
 impl SynthesizedFixedConstructorRole {
-    pub(super) const ALL: [Self; 69] = [
+    pub(super) const ALL: [Self; 70] = [
         Self::FileError,
         Self::FileOperationRead,
         Self::FileOperationWrite,
@@ -264,6 +266,7 @@ impl SynthesizedFixedConstructorRole {
         Self::ResourceKindSocketDatagram,
         Self::ItreeRet,
         Self::ResourceKindReadinessSet,
+        Self::ResourceKindEventCounter,
         Self::DatagramWhole,
         Self::DatagramTruncated,
         Self::DatagramEmpty,
@@ -282,7 +285,7 @@ impl SynthesizedFixedConstructorRole {
             | Self::ResourceKindSocketListener
             | Self::ResourceKindSocketStream
             | Self::ResourceKindSocketDatagram
-            | Self::ResourceKindReadinessSet => {
+            | Self::ResourceKindReadinessSet | Self::ResourceKindEventCounter => {
                 let position = RESOURCE_KIND_POPULATION.iter()
                     .position(|&(kind, _)| resource_kind_role(kind) == self)
                     .expect("mapped resource kind role");

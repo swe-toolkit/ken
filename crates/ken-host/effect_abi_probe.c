@@ -76,6 +76,8 @@ struct ResolveNameRequestV1 { uint64_t capability; struct SliceV1 name; uint64_t
 struct ReadinessRegisterRequestV1 { uint64_t set; uint64_t member; uint64_t member_kind; uint64_t interest; uint64_t mode; uint64_t tag; };
 struct ReadinessDeregisterRequestV1 { uint64_t set; uint64_t tag; };
 struct ReadinessWaitRequestV1 { uint64_t set; uint64_t deadline; };
+struct EventCounterAddRequestV1 { uint64_t counter; uint64_t amount; };
+struct EventCounterTakeRequestV1 { uint64_t counter; };
 struct ResourceErrorReplyV1 {
     uint64_t schema_version;
     uint64_t resource_kind;
@@ -178,6 +180,8 @@ int main(void) {
     FACT_SIZE(ReadinessRegisterRequestV1); FACT_ALIGN(ReadinessRegisterRequestV1); FACT_OFFSET(ReadinessRegisterRequestV1, set); FACT_OFFSET(ReadinessRegisterRequestV1, member); FACT_OFFSET(ReadinessRegisterRequestV1, member_kind); FACT_OFFSET(ReadinessRegisterRequestV1, interest); FACT_OFFSET(ReadinessRegisterRequestV1, mode); FACT_OFFSET(ReadinessRegisterRequestV1, tag);
     FACT_SIZE(ReadinessDeregisterRequestV1); FACT_ALIGN(ReadinessDeregisterRequestV1); FACT_OFFSET(ReadinessDeregisterRequestV1, set); FACT_OFFSET(ReadinessDeregisterRequestV1, tag);
     FACT_SIZE(ReadinessWaitRequestV1); FACT_ALIGN(ReadinessWaitRequestV1); FACT_OFFSET(ReadinessWaitRequestV1, set); FACT_OFFSET(ReadinessWaitRequestV1, deadline);
+    FACT_SIZE(EventCounterAddRequestV1); FACT_ALIGN(EventCounterAddRequestV1); FACT_OFFSET(EventCounterAddRequestV1, counter); FACT_OFFSET(EventCounterAddRequestV1, amount);
+    FACT_SIZE(EventCounterTakeRequestV1); FACT_ALIGN(EventCounterTakeRequestV1); FACT_OFFSET(EventCounterTakeRequestV1, counter);
     FACT_SIZE(ResourceErrorReplyV1); FACT_ALIGN(ResourceErrorReplyV1); FACT_OFFSET(ResourceErrorReplyV1, schema_version); FACT_OFFSET(ResourceErrorReplyV1, resource_kind); FACT_OFFSET(ResourceErrorReplyV1, identity); FACT_OFFSET(ResourceErrorReplyV1, io); FACT_OFFSET(ResourceErrorReplyV1, required); FACT_OFFSET(ResourceErrorReplyV1, held); FACT_OFFSET(ResourceErrorReplyV1, expected_kind); FACT_OFFSET(ResourceErrorReplyV1, actual_kind);
     FACT_SIZE(FileMetadataReplyV1); FACT_ALIGN(FileMetadataReplyV1);
     FACT_OFFSET(FileMetadataReplyV1, present);
