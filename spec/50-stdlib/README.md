@@ -921,6 +921,10 @@ Section 4.10 (SPEC-OPTIMIZATION-LEAST-K-SHORTLIST) specifies
 `least_k_shortlist`: selecting the least `k` from the least `k + m`
 gives the same stable prefix as direct selection, using Derived's public
 `sort::sorted_fixed` law.
+Section 4.11 (SPEC-OPTIMIZATION-LEAST-K-SORTED-INPUT) specifies
+`least_k_sorted_input`: on input already sorted by cost, `least_k`
+returns the first `k` candidates, using Derived's public
+`sort::sorted_fixed` law.
 Continuous or implicit search,
 heuristics, approximation, arbitrary-order or
 multi-objective costs, greatest-cost top-k and complexity claims remain
