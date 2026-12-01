@@ -1,8 +1,4 @@
-//! RT-C5-PRIMITIVE-TYPE-ARGUMENTS: the interpreter is the C5 oracle; the
-//! native backend refuses function-valued indexed motives before emission.
-
-use ken_elaborator::checked_core::{CheckedCoreBodyViewError, StableSymbol};
-use ken_elaborator::compiler_driver::{CompilerDriverError, NativeProgramBuildError};
+//! Native/reference parity for indexed Vec convoys and indexed octet matches.
 
 const INDEXED_INT_CONVOY: &str = r#"program capabilities FS APartial
 import Capability.Process.Exit (host_pure)
@@ -58,49 +54,40 @@ fn run_reference(source: &str) -> (i32, Vec<u8>) {
     (outcome.exit_status, host.stdout().to_vec())
 }
 
-fn assert_convoy_refusal(source: &str, stdout: &[u8]) {
+fn assert_convoy_parity(source: &str, stdout: &[u8]) {
     let reference = run_reference(source);
     assert_eq!(reference.0, 0);
     assert_eq!(reference.1, stdout);
     let dir = tempfile::tempdir().expect("isolated artifact directory");
-    let err = ken_cli::build_native_program_with_roots(
+    let built = ken_cli::build_native_program_with_roots(
         source,
         ken_cli::SourceFormat::Ken,
         &catalog_roots(),
-        "rt-c5-indexed",
+        "native-program",
         dir.path(),
         ken_runtime::boundary_resource_profile::starter_smoke_profile(),
     )
-    .expect_err("a function-valued indexed motive must refuse at admission");
-    assert_eq!(err.code().as_str(), "E0075", "{err}");
-    match err {
-        NativeProgramBuildError::Driver(CompilerDriverError::CheckedCoreBodyView {
-            error, ..
-        }) => {
-            assert_eq!(error.lane(), "unsupported_dependent_motive");
-            assert_eq!(
-                error,
-                CheckedCoreBodyViewError::UnsupportedDependentMotive {
-                    symbol: StableSymbol::declaration("rt-c5-indexed", &[], "zipPrimitive"),
-                    family: StableSymbol::declaration("rt-c5-indexed", &[], "Vec"),
-                },
-            );
-        }
-        other => panic!("expected the named indexed-motive refusal, got {other:?}"),
-    }
+    .unwrap_or_else(|err| panic!("native convoy build failed [{}]: {err}\n{err:?}", err.code().as_str()));
+    let native = std::process::Command::new(&built.artifact.executable_path)
+        .current_dir(dir.path())
+        .output()
+        .expect("native convoy runs");
+    assert_eq!(native.status.code(), Some(reference.0), "{native:?}");
+    assert_eq!(native.stdout, reference.1, "{native:?}");
+    assert!(native.stderr.is_empty(), "{native:?}");
 }
 
-/// Promise class: transition sentinel. RT-NATIVE-INDEXED-CONVOY-LOWERING
-/// must replace these Int and String refusals with native rows compared
-/// against `ken_cli::run_program` on the same checked sources.
+/// Promise class: durable invariant. Compare only the executed ground
+/// observation of the same checked source on the two lanes, not its closures.
 #[test]
-fn indexed_int_convoy_refuses_at_motive_admission() {
-    assert_convoy_refusal(INDEXED_INT_CONVOY, b"");
+fn indexed_int_convoy_matches_interpreter() {
+    assert_convoy_parity(INDEXED_INT_CONVOY, b"");
 }
 
+/// Promise class: durable invariant. Observe the selected String as stdout.
 #[test]
-fn indexed_string_convoy_refuses_at_motive_admission() {
-    assert_convoy_refusal(INDEXED_STRING_CONVOY, b"seven\n");
+fn indexed_string_convoy_matches_interpreter() {
+    assert_convoy_parity(INDEXED_STRING_CONVOY, b"seven\n");
 }
 
 fn octet_fixture(name: &str) -> std::path::PathBuf {
