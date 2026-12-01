@@ -523,8 +523,10 @@ specifies `deriv_absent_factor_right`, the mirror for a right factor in
 which the variable does not occur. Section 27
 (SPEC-SYMBOLIC-ALGEBRA-NORMALIZE-FRESH) specifies `normalize_fresh`:
 normalization preserves syntactic absence of a variable; the converse
-fails because a zero coefficient drops its variables. The
-second-derivative zero result is a client composition, not another
+fails because a zero coefficient drops its variables. Section 28
+(SPEC-SYMBOLIC-ALGEBRA-EXPR-POW-FRESH) specifies `expr_pow_fresh`:
+syntactic absence of a variable is preserved by every natural power.
+The second-derivative zero result is a client composition, not another
 public law. A sorted-list normal form and signed/field arithmetic remain
 deferred.
 
