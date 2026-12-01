@@ -418,8 +418,9 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - spec: §1.16.2.
 - given: after valid resource admission, first register a fitted
   `PipeRead` with `ReadableInterest` and `LevelTriggered` in a separate
-  live set as a positive control. Then try both `EdgeTriggered` and
-  `OneShot` with each of `PipeRead` and `PipeWrite` at a live set.
+  live set as a positive control. Then, in independent live-set attempts,
+  try each of `EdgeTriggered` and `OneShot` with `PipeRead` using
+  `ReadableInterest` and `PipeWrite` using `WritableInterest`.
 - expect: each recognized non-`LevelTriggered` mode returns
   `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`. The fitted
   `LevelTriggered` registrations remain accepted.
