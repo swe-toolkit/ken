@@ -51,9 +51,10 @@ premise shape and an empty-list conclusion, without another helper.
 The singleton insert and sort laws are followed by `trace_merge_ordered_sort`
 and `trace_merge_all_ordered_sort`, then `trace_window_sort`,
 `trace_sort_idempotent` and the ordered fixed point `trace_ordered_sort_fixed`
-it applies. `trace_merge_sorted_sort` follows the fixed point, before the
-private insert cons-case proof and `trace_sort_append_sorted_suffix`. The
-nine window-sort helpers close the definition fence.
+it applies. `trace_merge_sorted_sort` follows the fixed point, then
+`trace_merge_all_sorted_sort`, before the private insert cons-case proof and
+`trace_sort_append_sorted_suffix`. The nine window-sort helpers close the
+definition fence.
 Windowing includes the lower bound
 but excludes the upper; a merge tie favors the left input without examining
 payloads. Membership uses Ω-valued `list_elem`, so neither a payload equality
@@ -4160,6 +4161,46 @@ pub theorem trace_merge_sorted_sort
                 (trace_merge_sorted_sort p xt ys))))
   }
 
+pub theorem trace_merge_all_sorted_sort
+      (p : Type) (traces : List (List (Event p)))
+    : Equal
+        (List (Event p))
+        (trace_merge_all
+          p
+          (map (List (Event p)) (List (Event p)) (sort (Event p) (event_before p)) traces))
+        (sort (Event p) (event_before p) (list_concat (Event p) traces)) =
+  match traces {
+    Nil ↦ Proved;
+    Cons t rest ↦
+      let
+        sorted_t = sort (Event p) (event_before p) t;
+        sorted_rest = sort (Event p) (event_before p) (list_concat (Event p) rest)
+      in
+        trans
+          (List (Event p))
+          (trace_merge
+            p
+            sorted_t
+            (trace_merge_all
+              p
+              (map (List (Event p)) (List (Event p)) (sort (Event p) (event_before p)) rest)))
+          (trace_merge p sorted_t sorted_rest)
+          (sort
+            (Event p)
+            (event_before p)
+            (list_append (Event p) t (list_concat (Event p) rest)))
+          (cong
+            (List (Event p))
+            (List (Event p))
+            (trace_merge_all
+              p
+              (map (List (Event p)) (List (Event p)) (sort (Event p) (event_before p)) rest))
+            sorted_rest
+            (trace_merge p sorted_t)
+            (trace_merge_all_sorted_sort p rest))
+          (trace_merge_sorted_sort p t (list_concat (Event p) rest))
+  }
+
 theorem trace_merge_single_insert_cons
       (p : Type)
       (x : Event p)
@@ -4923,6 +4964,15 @@ trace first. Turn the singleton merge back into insertion and lift the
 induction hypothesis through that insertion. The ordered merge law is not
 needed.
 
+`trace_merge_all_sorted_sort` generalizes this to any list of traces, without
+an ordering premise: sort each batch before merging, or concatenate the
+batches and sort once. At equal timestamps, an event from an earlier batch
+precedes one from a later batch. The proof inducts on the batches. In the
+`Cons` arm, the induction hypothesis rewrites the merged rest to the sort of
+its concatenation under `trace_merge` with the sorted head. The two-trace
+law then identifies that merge with the sort of the head appended to the
+concatenation of the rest.
+
 ## 5. Design notes
 
 `time_ordered` is a proposition over a plain list, not a field of `Event` or
@@ -4955,11 +5005,12 @@ merging, not window multiplicity.
 
 1. **Public API.** `Event`, `MkEvent`, its two projections, the time
    comparison, ordering predicate, window predicate, `trace_window`,
-   `trace_merge`, `trace_merge_all`, `event_singleton`, and the thirty-eight
+   `trace_merge`, `trace_merge_all`, `event_singleton`, and the thirty-nine
    checked laws form the package surface. The nine public functions are
    unchanged by `trace_merge_ordered_sort`, `trace_merge_all_ordered_sort`,
    `trace_window_sort`, `trace_sort_idempotent`, the promotion of
-   `trace_ordered_sort_fixed`, and `trace_merge_sorted_sort`.
+   `trace_ordered_sort_fixed`, `trace_merge_sorted_sort`, and
+   `trace_merge_all_sorted_sort`.
 2. **Source map.** [Definition](#2-definition) contains every public
    declaration and private support; [Using it](#3-using-it) shows an
    observable tie; [Laws & proofs](#4-laws--proofs) traces the proof families.
@@ -5030,7 +5081,9 @@ merging, not window multiplicity.
    the sorted merge of the remaining batches by the sort of their
    concatenation through its sole new helper, the private
    `trace_sort_append_sorted_suffix`; no new import is needed.
-4. **Trusted-base delta.** Zero: all thirty-eight exported laws have checked
+   The premise-free batch law reuses `trace_merge_sorted_sort` without a
+   new helper or import.
+4. **Trusted-base delta.** Zero: all thirty-nine exported laws have checked
    proof bodies, and this package adds no `Axiom` or primitive. Imported logical,
    numeric and collection providers retain their inherited trust.
 5. **Validation.** The

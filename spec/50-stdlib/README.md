@@ -774,7 +774,8 @@ SPEC-TIME-MERGE-ORDERED-SORT-APPEND §22;
 SPEC-TIME-MERGE-ALL-ORDERED-SORT-CONCAT §23;
 SPEC-TIME-WINDOW-SORT-COMMUTE §24;
 SPEC-TIME-SORT-IDEMPOTENT §25;
-SPEC-TIME-MERGE-SORTED-SORT-APPEND §26).
+SPEC-TIME-MERGE-SORTED-SORT-APPEND §26;
+SPEC-TIME-MERGE-ALL-SORTED-SORT-CONCAT §27).
 `Data.Time.EventTrace` uses ordinary `Event p` values in plain
 `List (Event p)` traces, non-decreasing `Nat` times, half-open
 windows and left-biased merging at ties. Its five §1–2 checked laws,
