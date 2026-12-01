@@ -2554,7 +2554,7 @@ identities. The public contract shapes are:
 ```ken
 data ReadinessInterest = ReadableInterest | WritableInterest
   | PeerClosedInterest | ChildExitedInterest
-data ReadinessMode = LevelTriggered
+data ReadinessMode = LevelTriggered | EdgeTriggered | OneShot
 data ReadinessEvent = MemberReady UInt16 ReadinessInterest | MemberReleased UInt16
 data ReadinessOutcome = ReadinessReady ReadinessEvent (List ReadinessEvent) | ReadinessExpired
 
@@ -2569,6 +2569,8 @@ proc readiness_deregister (a : Auth) (set : Resource ResourceKind.ReadinessSet) 
   : HostIO a (Result ResourceError Unit) visits [FS]
 proc readiness_wait (a : Auth) (set : Resource ResourceKind.ReadinessSet) (deadline : Deadline)
   : HostIO a (Result ResourceError ReadinessOutcome) visits [FS]
+proc readiness_rearm (a : Auth) (set : Resource ResourceKind.ReadinessSet) (tag : UInt16)
+  : HostIO a (Result ResourceError Unit) visits [FS]
 ```
 
 A readiness set confers no authority of its own. Its operations visit
@@ -2585,8 +2587,10 @@ registrations: BTreeMap<u16, ReadinessRegistrationV1> }`. Each tag maps
 to a record of the member's full opaque `ResourceTokenV1` (slot and
 generation), trace identity, kind, interest and mode.
 
-The `Readiness` host operation family is `0x09`. Append the four
-operations to `HostOpV1` in this order, after `ResolveName`:
+The `Readiness` host operation family is `0x09`. The original four
+operations follow `ResolveName` in `HostOpV1`. `PX12-NONBLOCKING` Inc B
+appends `ReadinessRearm` after `NetDatagramReceiveFromNonblocking`; it
+does not move the original four.
 
 | Host operation | Code | Resource inputs | Request operands |
 |---|---|---|---|
@@ -2594,6 +2598,14 @@ operations to `HostOpV1` in this order, after `ResolveName`:
 | `ReadinessRegister` | `0x0902` | `ReadinessMember { set, member }` | member kind, interest, mode, tag |
 | `ReadinessDeregister` | `0x0903` | `Target(set)` | tag |
 | `ReadinessWait` | `0x0904` | `Target(set)` | deadline nanoseconds |
+| `ReadinessRearm` | `0x0905` | `Target(set)` | tag (`u16`) |
+
+The `ReadinessRegister` mode byte uses the `ReadinessModeV1` codes:
+`LevelTriggered` is 0, `EdgeTriggered` is 1 and `OneShot` is 2. Any other
+byte is refused with `EffectTraceWireError`, not coerced. The canonical
+request `ReadinessRearm { tag: u16 }` uses wire tag 69 followed by its
+`u16` operand. Its success reply uses the same unit shape as
+`ReadinessDeregister`.
 
 `ResourceInputsV1::ReadinessMember` is the new two-resource shape for
 registration. `ReadinessOpen` acquires the set with
@@ -2602,10 +2614,13 @@ registration. `ReadinessOpen` acquires the set with
 `PrivateBracketRelease a ResourceKind.ReadinessSet`, following the
 existing `private_net_after_acquire` bracket pattern. The host release
 is `ResourceRelease` with kind `ReadinessSet`; no new release operation
-or change to an existing operation or wire encoding is required.
+is required. The existing request and reply tags and resource inputs
+remain unchanged.
 
-Append the private `FSOp` constructors after `PrivateResolveName`, in
-the same order. Their respective `fs_resp` types are:
+The first four private `FSOp` constructors follow `PrivateResolveName`,
+in the same order as their host operation rows. `PrivateReadinessRearm`
+is appended after the `PX12-NONBLOCKING` Inc A private constructors.
+Their respective `fs_resp` types are:
 
 | Private `FSOp` constructor and operands | `fs_resp` |
 |---|---|
@@ -2613,11 +2628,18 @@ the same order. Their respective `fs_resp` types are:
 | `PrivateReadinessRegister set kind member interest mode tag` | `Result ResourceError Unit` |
 | `PrivateReadinessDeregister set tag` | `Result ResourceError Unit` |
 | `PrivateReadinessWait set deadline` | `Result ResourceError ReadinessOutcome` |
+| `PrivateReadinessRearm set tag` | `Result ResourceError Unit` |
 
+`readiness_rearm a set tag` uses `PrivateReadinessRearm a set tag`.
 The prelude registers `ReadinessInterest`, `ReadinessMode`,
 `ReadinessEvent` and `ReadinessOutcome`; `PreludeResourceIds` carries
-checked IDs in `px12_*` arrays beside `px11_*`. Interpreter replies use
-those exact checked constructor identities, not name lookups.
+checked IDs in `px12_*` arrays beside `px11_*`. `px12_mode_ids` holds the
+three mode IDs in declaration order, retaining the checked ID for
+`LevelTriggered` at position 0. The interpreter decodes a mode by its
+checked ID's position, not by its name, and refuses any other ID.
+`px12_op_ids` appends the checked `PrivateReadinessRearm` ID after the
+original four, paired with `ReadinessRearm`. Interpreter replies
+likewise use exact checked constructor identities.
 
 #### 1.16.2 Registration, interests and release
 
@@ -2635,7 +2657,7 @@ from Inc B.
 | `PeerClosedInterest` | `SocketStream`, `PipeRead` | `EPOLLRDHUP` | `EPOLLRDHUP`, `EPOLLERR`, `EPOLLHUP` |
 | `ChildExitedInterest` | `ChildProcess` (accepted from Inc B) | `EPOLLIN` on the held pidfd | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
 
-The host requests only the interest's own bit. It reports `EPOLLERR` and
+The host chooses the interest bit from the table. It reports `EPOLLERR` and
 `EPOLLHUP` for every interest because the kernel can deliver them even
 when they were not requested: the corresponding operation can return
 at once on error or hangup, and a stream in error has lost its peer.
@@ -2662,12 +2684,36 @@ returns `ResourceHostIO IOError.BrokenPipe` at once, without `SIGPIPE`.
 A longer span may block once it fills the available capacity. This bound
 qualifies the readiness promise, not the contract of `write_pipe`.
 
-`LevelTriggered` is the only mode in this slice. An unknown mode code on
-the wire is refused, never coerced. Edge-triggered and one-shot modes
-require the nonblocking successor: otherwise a client can lose a wakeup
-or block after draining a descriptor. Even when those modes are added
-for sockets, pipe members remain `LevelTriggered` only: there is no
-nonblocking pipe transfer.
+Pipe members remain `LevelTriggered` only: there is no nonblocking pipe
+transfer.
+
+Mode changes the registered mask, not the interest's report mask:
+
+| Mode | Registered epoll mask |
+|---|---|
+| `LevelTriggered` | interest bit |
+| `EdgeTriggered` | interest bit plus `EPOLLET` |
+| `OneShot` | interest bit plus `EPOLLONESHOT`, without `EPOLLET` |
+
+- `LevelTriggered` reports a member on successive waits while it stays
+  ready.
+- `EdgeTriggered` reports a readiness transition after registration or
+  after the last report. A member that stays ready with no new arrival
+  is not reported again. After each report, drain with the fitting
+  nonblocking operation until it returns `WouldBlock`. A new arrival
+  after the drain is reported.
+- `OneShot` reports an ordinary `MemberReady tag interest` and does not
+  report the member as ready again until re-armed, even if more data
+  arrives. Releasing an armed or fired member still produces one
+  `MemberReleased tag` and retires the registration under §1.16.3.
+  There is no new event constructor.
+
+The host relies on epoll's arm state, not a separate fired flag. The
+wait sweep returns before polling, so it does not disarm a one-shot
+registration. A poll can take an event for each registration, and the
+interest's report mask includes every bit that can deliver a one-shot
+readiness event for that registration. The wait therefore does not
+consume a one-shot arm without reporting its delivered event.
 
 Registration checks and acts in this order:
 
@@ -2676,13 +2722,17 @@ Registration checks and acts in this order:
    a revoked originating grant is `ResourceHostIO IOError.Revoked`.
    Existing kind checks apply to the supplied resource tokens.
 2. Refuse a nonregistrable kind with `ResourceHostIO IOError.Unsupported`:
-   `FsHandle`, `Buffer`, `Mapping`, `SpawnPlan` and `ReadinessSet`, plus
-   `ChildProcess` in Inc A. Refuse an interest that does not fit an
-   admitted kind with `ResourceHostIO IOError.InvalidInput`. In particular,
-   `PipeRead` refuses `WritableInterest` and `ChildExitedInterest`;
-   `PipeWrite` refuses `ReadableInterest`, `PeerClosedInterest` and
-   `ChildExitedInterest`. For either pipe kind, a recognized mode other
-   than `LevelTriggered` is also `ResourceHostIO IOError.InvalidInput`.
+   `FsHandle`, `Buffer`, `Mapping`, `SpawnPlan` and `ReadinessSet`.
+   Next refuse an interest that does not fit the admitted kind with
+   `ResourceHostIO IOError.InvalidInput`. In particular, `PipeRead`
+   refuses `WritableInterest` and `ChildExitedInterest`; `PipeWrite`
+   refuses `ReadableInterest`, `PeerClosedInterest` and
+   `ChildExitedInterest`. Then check the mode: `LevelTriggered` fits
+   any admitted kind; `EdgeTriggered` and `OneShot` fit only
+   `SocketStream`, `SocketListener` and `SocketDatagram`. For any other
+   admitted kind, including `PipeRead` and `PipeWrite`, these two modes
+   return `ResourceHostIO IOError.InvalidInput`. This mode check does
+   not admit a kind or interest refused by the earlier checks.
 3. Refuse a duplicate tag or a duplicate member in this set with
    `ResourceHostIO IOError.AlreadyExists`. Member identity includes the
    generation: reusing a slot does not make its new member a duplicate
@@ -2698,9 +2748,10 @@ Registration checks and acts in this order:
 **Bindings.** The event's `resource_bindings` starts with `(Target, set)`
 once the set is admitted. `(Member, member)` is appended only after step 2
 accepts the member's kind, interest and mode. A step-2 refusal therefore
-carries `[(Target, set)]`, and a step-3 or step-4 outcome, refusal or success,
-carries `[(Target, set), (Member, member)]` in that order. Deregistration
-and wait carry `[(Target, set)]`.
+carries only `[(Target, set)]` and does not call epoll. A step-3 or step-4
+outcome, refusal or success, carries `[(Target, set), (Member, member)]`
+in that order. Deregistration, re-arm and wait carry `[(Target, set)]`
+once the set is admitted.
 
 Deregistration admits only the set, not the member, so it can remove a
 member whose originating grant is revoked. An unknown or retired tag
@@ -2710,6 +2761,26 @@ was installed with `EPOLL_CTL_ADD`, then retire the tag synchronously
 and return `Unit`. Skip `EPOLL_CTL_DEL` for a stale member or a child
 registered with its exit already known. A deregistered registration is
 never reported.
+
+Re-arm acts in this order:
+
+1. Admit the set through ordinary resource admission. The sole binding
+   is now `(Target, set)`.
+2. An unknown or retired tag returns `ResourceHostIO IOError.NotFound`.
+3. A registration whose mode is not `OneShot` returns
+   `ResourceHostIO IOError.InvalidInput`.
+4. For a released member or a changed member generation, return `Unit`
+   without a syscall or tag retirement. The next wait that completes
+   the sweep reports `MemberReleased tag` and retires the tag (§1.16.3).
+5. Re-admit the live member's originating grant. A revoked grant returns
+   `ResourceHostIO IOError.Revoked` before any syscall.
+6. Use `epoll_ctl(EPOLL_CTL_MOD, fd, mask, data = tag)` with the held
+   member descriptor and the interest bit plus `EPOLLONESHOT`. Return
+   `Unit` on success; a failure retains its I/O identity.
+
+Re-arming an already armed member is harmless. Re-arm neither changes
+its mode or interest nor requires draining; a member that is still
+ready can be reported on the next wait.
 
 Releasing a member does not consult the set. Closing the uniquely owned
 descriptor removes it from epoll; the registration remains for the wait
@@ -2783,16 +2854,20 @@ admission of either its own grant or another live member's grant.
 
 #### 1.16.4 Lane refusal, integration and successors
 
-The four host operations are nonambient and `RepresentedUnavailable`.
+The readiness host operations, including `ReadinessRearm`, are
+nonambient and `RepresentedUnavailable`.
 The shared executor admits them through `executor_admits`. They are not
 in `CRANELIFT_HOST_EFFECT_CONSUMERS_V1` and have no native emitters.
 The existing `represented_unavailable_lane` check in returned-`Vis`
 planning and effect lowering refuses a native build that uses them with
 `N0001` (`native.fragment`, `LoweringCause::Fragment`):
 `effect <owner>::FSOp.<code> is a represented unavailable lane`, with
-respectively decimal codes 2305, 2306, 2307 and 2308. At the C ABI the
-existing `require_native_operation_v1` gate refuses with
-`OperationUnavailable`; the native request decoder still refuses these
+decimal codes 2305–2309 in the table's order. For an edge or one-shot
+program, the first refusal can name any of those readiness codes, not
+necessarily 2309. In the C ABI catalog, `ReadinessRearm` (`0905`) is
+`unavailable` and uses the same record shape as `ReadinessDeregister`.
+The existing `require_native_operation_v1` gate refuses with
+`OperationUnavailable`; the native request decoder refuses these
 operations (`Err(-3)`). The stream-only native control remains admitted.
 No new native lowering is authorized beyond exhaustive unavailable
 arms (`=> None`) and the resource-kind role arm.
@@ -2813,33 +2888,43 @@ resource-kind and role rosters, including the Spec and conformance kind
 counts, rather than leaving silent omissions. The native-tested and
 native consumer rosters do not gain any rows here; derive inventories
 where applicable and add no literal operation or kind count pins.
+`PX12-NONBLOCKING` Inc B applies the same census to the appended
+operation and the extended mode inventory, including checked mode IDs,
+operation pairs and Strict exports.
 
-Until Inc B, errors are the `ResourceError` results above, not a new
-system-error context. Inc B extends `Capability.System.Error` with
-`Operation.ReadinessOp ReadinessOperation` and the nullary
-`ResourceRef.ReadinessResource`. `ReadinessOperation` has the cases
+Inc A of readiness wait uses the `ResourceError` results above without a
+system-error context. Inc B of readiness wait extends
+`Capability.System.Error` with `Operation.ReadinessOp ReadinessOperation`
+and the nullary `ResourceRef.ReadinessResource`. `ReadinessOperation`
+has the cases
 `OpenReadinessSet`, `RegisterReadiness`, `DeregisterReadiness` and
-`WaitReadiness`, in that order. All four are non-idempotent for
-retry classification: open acquires a set, register and deregister
-change its membership, and wait can retire a released registration.
+`WaitReadiness`, in that order. `PX12-NONBLOCKING` Inc B appends
+`RearmReadiness`. The original four remain `NonIdempotent`: open
+acquires a set, register and deregister change its membership, and wait
+can retire a released registration. `RearmReadiness` is `Idempotent`
+for retry classification.
 To wrap a `ResourceHostIO` cause use `MkSystemError` with the
 `ReadinessOp`, `ReadinessResource`, the original `IOError` and
 `NoSafeContext`. The set context carries no token or descriptor.
 Other `ResourceError` cases remain resource errors, and no `IOError`
 case is added.
 
-`PX12-NONBLOCKING` adds nonblocking stream and datagram operations with
-`WouldBlock` before adding `EdgeTriggered` and `OneShot` registration
-and a one-shot re-arm operation. `PX12-EVENTFD`, `PX12-TIMERFD` and
-`PX12-SIGNALFD` add registrable resources with `ReadableInterest`, with
-signalfd supplying cancellation for waits and `sleep_until`.
+`PX12-NONBLOCKING` Inc A supplies the nonblocking socket operations
+(§1.13), and Inc B uses that surface for `EdgeTriggered` and `OneShot`
+registration and one-shot re-arm.
+
 `PX12-PIPE-READINESS` admits `PipeRead` and `PipeWrite` as specified in
 §1.16.2 and includes `(ReadinessRegister, Member)` in each pipe's
 lifetime plan (§71 §2.3). It does not change the interest bits, report
 masks, socket or child events, operations, ABI, wire encoding or native
-refusal. `PX12-NATIVE-READINESS-PARITY` adds native lowering of the four
-operations after Inc B. The remaining successors do not change this
-contract in advance. This slice adds no kernel rule or trusted postulate.
+refusal.
+
+`PX12-EVENTFD`, `PX12-TIMERFD` and `PX12-SIGNALFD` add registrable
+resources with `ReadableInterest`, with signalfd supplying cancellation
+for waits and `sleep_until`. `PX12-NATIVE-READINESS-PARITY` adds native
+lowering of the original four readiness operations after Inc B of
+readiness wait. The remaining successors do not change this contract
+in advance. This slice adds no kernel rule or trusted postulate.
 
 ## 2. The FFI surface — the `foreign` declaration
 
