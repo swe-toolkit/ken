@@ -348,6 +348,8 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
         "ChildExitedInterest",
         "ReadinessMode",
         "LevelTriggered",
+        "EdgeTriggered",
+        "OneShot",
         "ReadinessEvent",
         "MemberReady",
         "MemberReleased",
@@ -358,6 +360,7 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
         "readiness_register",
         "readiness_deregister",
         "readiness_wait",
+        "readiness_rearm",
     ] {
         expected_added.insert(("Capability.System.Readiness".to_string(), name.to_string()));
     }

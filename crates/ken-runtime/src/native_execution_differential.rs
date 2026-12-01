@@ -4006,6 +4006,7 @@ mod tests {
                 ken_host::HostOpV1::ReadinessRegister,
                 ken_host::HostOpV1::ReadinessDeregister,
                 ken_host::HostOpV1::ReadinessWait,
+                ken_host::HostOpV1::ReadinessRearm,
                 ken_host::HostOpV1::NetAcceptNonblocking,
                 ken_host::HostOpV1::NetReceiveNonblocking,
                 ken_host::HostOpV1::NetSendNonblocking,

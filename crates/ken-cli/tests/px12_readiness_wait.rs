@@ -7,6 +7,7 @@ const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"
 const PAIRS: &str = "px12_readiness_pairs.ken";
 const EXPIRY: &str = "px12_readiness_expiry.ken";
 const CHILD: &str = "px12_readiness_child.ken";
+const MODES: &str = "px12_readiness_modes.ken";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -469,6 +470,23 @@ fn checked_child_pipes_report_data_writable_hangup_and_release() {
     assert_success("child pipe readiness", &output);
 }
 
+/// Durable invariant: the checked modes dispatch distinctly, and re-arm
+/// restores a one-shot event on the same still-writable stream socket.
+/// GAP: the host rows separately observe readability after new bytes.
+#[test]
+fn checked_edge_and_one_shot_dispatch_and_rearm() {
+    let root = tempfile::tempdir().unwrap();
+    let observed = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .current_dir(root.path())
+        .arg("run")
+        .arg(fixture(MODES))
+        .arg("--")
+        .arg(root.path().join("mode.sock"))
+        .output()
+        .unwrap();
+    assert_success(MODES, &observed);
+}
+
 fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ken"))
         .args(["native-build"])
@@ -484,13 +502,13 @@ fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
 /// emits no artifact, and a stream-only twin builds and exchanges bytes.
 /// CLAIMED: refusal is typed and readiness-specific, not a blanket FS/Net
 /// native rejection. THE GAP: native planning reports just one unavailable
-/// operation per build; the ABI gate separately covers all four codes.
+/// operation per build; the ABI gate separately covers all five codes.
 #[test]
 fn readiness_programs_refuse_native_by_typed_cause_but_streams_still_run() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
-    for name in [EXPIRY, PAIRS, CHILD] {
+    for name in [EXPIRY, PAIRS, CHILD, MODES] {
         let out = tempfile::tempdir_in(root.path()).unwrap();
         let output = native_build(name, out.path(), &profile);
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -504,8 +522,9 @@ fn readiness_programs_refuse_native_by_typed_cause_but_streams_still_run() {
             .split_once("unsupported runtime-IR lowering: Effect: effect ")
             .unwrap_or_else(|| panic!("{name}: {refusal}"))
             .1;
+        let last_code = if name == MODES { 2309 } else { 2308 };
         assert!(
-            (2305..=2308).any(|code| reason
+            (2305..=last_code).any(|code| reason
                 .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))),
             "{name}: {refusal}"
         );
