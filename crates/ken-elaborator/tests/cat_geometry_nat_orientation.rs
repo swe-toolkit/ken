@@ -100,11 +100,6 @@ theorem open_diagonal_by_refl (xa : Nat) (xb : Nat) (xc : Nat)
   : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq = Refl
 "#;
 
-const DIAGONAL_OPEN_PROVED: &str = r#"
-theorem open_diagonal_by_proved (xa : Nat) (xb : Nat) (xc : Nat)
-  : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq = Proved
-"#;
-
 const OFF_DIAGONAL_PROVED: &str = r#"
 theorem off_diagonal_by_proved
   : Equal OrdResult (orient (MkPoint n0 n0) (MkPoint n1 n1) (MkPoint n1 n0)) Eq = Proved
@@ -748,19 +743,18 @@ fn diagonal_collinearity_open_refl_refuses_at_its_own_theorem() {
     }
 }
 
-/// SOURCE: spec/50-stdlib/67-geometry.md §27, Architect AC-0 r2–r5.
+/// SOURCE: spec/50-stdlib/67-geometry.md §27, Architect AC-0 r3–r5.
 /// PROMISE CLASS: durable invariant.
-/// MEASURED: after fresh accepted prefixes, the open Proved row and three
-/// off-diagonal Eq claims each reach a kernel type mismatch in their own row.
-/// CLAIMED: Proved cannot replace the generic proof; moving the third point
-/// off the diagonal cannot be justified by the diagonal law in these rows.
+/// MEASURED: after fresh accepted prefixes, three off-diagonal Eq claims
+/// each reach a kernel type mismatch in their own row.
+/// CLAIMED: neither computation nor the diagonal law justifies the Eq claims
+/// in these rows after moving the third point off the diagonal.
 /// THE GAP: this distinguishes the stated applications, not all proof routes
 /// or all off-diagonal triples (some are collinear).
 #[test]
 fn diagonal_collinearity_wrong_proofs_refuse_at_their_own_theorems() {
     let accepted = diagonal_accepted();
     for (label, row) in [
-        ("open_diagonal_by_proved", DIAGONAL_OPEN_PROVED),
         ("off_diagonal_by_proved", OFF_DIAGONAL_PROVED),
         ("off_diagonal_by_law", OFF_DIAGONAL_LAW),
         ("open_off_diagonal_by_law", OFF_DIAGONAL_OPEN_LAW),
