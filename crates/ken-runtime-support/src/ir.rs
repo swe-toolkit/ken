@@ -295,6 +295,11 @@ runtime_host_spine_v1! {
     px11_address_ipv4,
     px11_address_ipv6,
     px11_address_unix,
+    // PX11 datagram receipt roles append in checked prelude order.
+    px11_datagram_whole,
+    px11_datagram_truncated,
+    px11_datagram_empty,
+    px11_datagram_received,
 }
 
 /// The decoded, validated checked-runtime role record.

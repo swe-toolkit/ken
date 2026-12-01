@@ -4067,6 +4067,33 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             },
         ]));
 
+    const DATAGRAM_FIT: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::DatagramWhole),
+            N::nullary(R::DatagramTruncated),
+        ]));
+    const OPTIONAL_SOCKET_ADDRESS: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::OptionNone),
+            N::Fixed { role: R::OptionSome, children: &[SOCKET_ADDRESS] },
+        ]));
+    const DATAGRAM_RECEIPT: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::Fixed { role: R::DatagramEmpty, children: &[OPTIONAL_SOCKET_ADDRESS] },
+            N::Fixed {
+                role: R::DatagramReceived,
+                children: &[
+                    N::Fixed {
+                        role: R::PrivateBufferSpan,
+                        children: &[N::SiteOperand(1), N::native_int(), N::bounded_nat()],
+                    },
+                    TRANSFER_COUNT,
+                    DATAGRAM_FIT,
+                    OPTIONAL_SOCKET_ADDRESS,
+                ],
+            },
+        ]));
+
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
         // exists. Not a gap: the early return is above the synthesis entirely.
@@ -4112,20 +4139,20 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ResourceStreamWrite | Op::NetSend => (RESOURCE_SURFACE, WROTE),
         Op::NetListen | Op::NetConnect | Op::NetAccept => (RESOURCE_SURFACE, N::Absent),
         Op::NetShutdown => (RESOURCE_SURFACE, UNIT),
-        Op::NetLocalAddress => (RESOURCE_SURFACE, SOCKET_ADDRESS),
+        Op::NetLocalAddress | Op::NetDatagramLocalAddress => (RESOURCE_SURFACE, SOCKET_ADDRESS),
         Op::NetListenReusable => (RESOURCE_SURFACE, N::Absent),
         Op::NetStreamOptionSet => (RESOURCE_SURFACE, UNIT),
         Op::NetStreamOptionGet => (RESOURCE_SURFACE, N::bool()),
+        Op::NetDatagramBind => (RESOURCE_SURFACE, N::Absent),
+        Op::NetDatagramSendTo => (RESOURCE_SURFACE, UNIT),
+        Op::NetDatagramReceiveFrom => (RESOURCE_SURFACE, DATAGRAM_RECEIPT),
         // Not admitted consumers; `lower_process_host_effect` refuses them
         // before any synthesized producer runs. Listed rather than `_`, so a
         // newly admitted consumer with no tree is a compile error here.
-        Op::NetDatagramBind
-        | Op::NetDatagramSendTo
-        | Op::NetDatagramReceiveFrom
-        | Op::NetDatagramLocalAddress
-        | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+        Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
         | Op::ReadinessDeregister | Op::ReadinessWait
-                | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
+        | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
+        | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };
     SynthesizedHostResultTree { error, ok }
 }

@@ -409,19 +409,13 @@ struct NetLocalAddressRequestV1 {
     target: u64,
 }
 
-// PX11-DATAGRAM-SOCKETS: the datagram records are part of the attested
-// layout, but the native decoder has no arm for them. Their operations are
-// RepresentedUnavailable, so `require_native_operation_v1` refuses them and
-// `decode_native_request_v1` keeps its `_ => Err(-3)` default.
 #[repr(C)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct NetDatagramBindRequestV1 {
     capability: u64,
     address: SocketAddressRecordV1,
 }
 
 #[repr(C)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct NetDatagramSendToRequestV1 {
     socket: u64,
     buffer: u64,
@@ -432,7 +426,6 @@ struct NetDatagramSendToRequestV1 {
 }
 
 #[repr(C)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct NetDatagramReceiveFromRequestV1 {
     socket: u64,
     buffer: u64,
@@ -531,6 +524,16 @@ const METADATA_PRESENT_ACCESSED: u64 = 32;
 const METADATA_PRESENT_BORN: u64 = 64;
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DatagramReceiptReplyV1 {
+    received: u64,
+    span_start: u64,
+    fit: u64,
+    sender: u64,
+    sender_address: u64,
+}
+
+#[repr(C)]
 struct HostReplyV1 {
     tag: u64,
     detail: u64,
@@ -541,6 +544,7 @@ struct HostReplyV1 {
     /// zero otherwise. Never smuggled through `bytes`/`resource_error`.
     effective_request: u64,
     metadata: FileMetadataReplyV1,
+    datagram: DatagramReceiptReplyV1,
 }
 
 const REPLY_UNIT: u64 = 0;
@@ -1528,6 +1532,17 @@ pub fn file_metadata_reply_record_v1(metadata: &crate::FileMetadataV1) -> FileMe
     record
 }
 
+fn socket_address_reply_v1(address: crate::SocketAddressV1, context: &mut ProcessContext) -> (u64, SliceV1) {
+    let (family, port, bytes) = match address {
+        crate::SocketAddressV1::Inet4 { octets, port } => (0, port, octets.to_vec()),
+        crate::SocketAddressV1::Inet6 { octets, port } => (1, port, octets.to_vec()),
+        crate::SocketAddressV1::Unix { path } => (2, 0, path),
+    };
+    context.response_arena.push(bytes.into_boxed_slice());
+    let bytes = context.response_arena.last().expect("address response was appended");
+    (family | (u64::from(port) << 8), SliceV1 { data: bytes.as_ptr(), len: bytes.len() })
+}
+
 fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut ProcessContext) {
     reply.detail = 0;
     reply.effective_request = 0;
@@ -1537,6 +1552,7 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
     };
     reply.resource_error = ResourceErrorReplyV1::default();
     reply.metadata = FileMetadataReplyV1::default();
+    reply.datagram = DatagramReceiptReplyV1::default();
     match outcome {
         CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit) => reply.tag = REPLY_UNIT,
         CanonicalOutcomeV1::Success(CanonicalReplyV1::Bool(value)) => {
@@ -1619,28 +1635,27 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             reply.detail = crate::DIRECTORY_BATCH_END_V1;
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddress(address)) => {
-            let (family, port, bytes) = match address {
-                crate::SocketAddressV1::Inet4 { octets, port } => (0, port, octets.to_vec()),
-                crate::SocketAddressV1::Inet6 { octets, port } => (1, port, octets.to_vec()),
-                crate::SocketAddressV1::Unix { path } => (2, 0, path),
-            };
-            context.response_arena.push(bytes.into_boxed_slice());
-            let bytes = context
-                .response_arena
-                .last()
-                .expect("address response was appended");
             reply.tag = REPLY_SOCKET_ADDRESS;
-            reply.detail = family | (u64::from(port) << 8);
-            reply.bytes = SliceV1 {
-                data: bytes.as_ptr(),
-                len: bytes.len(),
-            };
+            (reply.detail, reply.bytes) = socket_address_reply_v1(address, context);
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::DatagramReceipt(_)) => {
-            // Unreachable from native code: `require_native_operation_v1`
-            // refuses every datagram operation before dispatch. The tag is
-            // reserved; the native parity node defines this reply's payload.
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::DatagramReceipt(receipt)) => {
             reply.tag = REPLY_DATAGRAM_RECEIPT;
+            let sender = match receipt {
+                crate::DatagramReceiptV1::Empty { sender } => sender,
+                crate::DatagramReceiptV1::Received { span, transferred, truncated, sender } => {
+                    reply.datagram.received = 1;
+                    reply.datagram.span_start = span.start();
+                    reply.datagram.fit = u64::from(truncated);
+                    reply.detail = transferred.get();
+                    reply.effective_request = transferred.effective_request();
+                    sender
+                }
+            };
+            if let Some(address) = sender {
+                reply.datagram.sender = 1;
+                (reply.datagram.sender_address, reply.bytes) =
+                    socket_address_reply_v1(address, context);
+            }
         }
         CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock) => {
             // Unreachable from native code: `require_native_operation_v1`
@@ -2665,6 +2680,71 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::NetStreamOptionGet { option: wire.option },
             )
         }
+        HostOpV1::NetDatagramBind if request_size == std::mem::size_of::<NetDatagramBindRequestV1>() => {
+            if !request.cast::<NetDatagramBindRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<NetDatagramBindRequestV1>() };
+            let Some(address) = (unsafe { decode_native_socket_address_v1(&wire.address) }) else {
+                return Err(-1);
+            };
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::NetDatagramBind { address },
+            )
+        }
+        HostOpV1::NetDatagramReceiveFrom if request_size == std::mem::size_of::<NetDatagramReceiveFromRequestV1>() => {
+            if !request.cast::<NetDatagramReceiveFromRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<NetDatagramReceiveFromRequestV1>() };
+            (
+                None,
+                crate::ResourceInputsV1::FileBuffer {
+                    file: crate::ResourceTokenV1::from_erased_identity(wire.socket),
+                    buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
+                },
+                CanonicalRequestV1::NetDatagramReceiveFrom {
+                    buffer_start: wire.buffer_start,
+                    length: wire.length,
+                },
+            )
+        }
+        HostOpV1::NetDatagramSendTo if request_size == std::mem::size_of::<NetDatagramSendToRequestV1>() => {
+            if !request.cast::<NetDatagramSendToRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<NetDatagramSendToRequestV1>() };
+            (
+                None,
+                crate::ResourceInputsV1::FileBufferSpan {
+                    file: crate::ResourceTokenV1::from_erased_identity(wire.socket),
+                    target_buffer: crate::ResourceTokenV1::from_erased_identity(wire.buffer),
+                    span_origin: crate::ResourceTokenV1::from_erased_identity(wire.span_origin),
+                },
+                CanonicalRequestV1::NetDatagramSendTo {
+                    buffer_start: wire.buffer_start,
+                    length: wire.length,
+                    peer: unsafe { decode_native_socket_address_v1(&wire.peer) }.ok_or(-1)?,
+                },
+            )
+        }
+        HostOpV1::NetDatagramLocalAddress
+            if request_size == std::mem::size_of::<NetLocalAddressRequestV1>() =>
+        {
+            if !request.cast::<NetLocalAddressRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<NetLocalAddressRequestV1>() };
+            (
+                None,
+                crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(
+                    wire.target,
+                )),
+                CanonicalRequestV1::NetDatagramLocalAddress,
+            )
+        }
         HostOpV1::NetLocalAddress
             if request_size == std::mem::size_of::<NetLocalAddressRequestV1>() =>
         {
@@ -3483,6 +3563,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         set_reply(
             &mut reply,
@@ -3637,6 +3718,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let path = b"listing";
         let request = FsPathRequestV1 {
@@ -4156,6 +4238,7 @@ mod tests {
             },
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
 
         let mut project = |error| {
@@ -4388,6 +4471,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -4477,6 +4561,7 @@ mod tests {
                 resource_error: ResourceErrorReplyV1::default(),
                 effective_request: u64::MAX,
                 metadata: FileMetadataReplyV1::default(),
+                datagram: DatagramReceiptReplyV1::default(),
             };
             let status = unsafe {
                 ken_host_dispatch_v1(
@@ -4576,6 +4661,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
 
         let mut absent = blank();
@@ -4656,6 +4742,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -4719,6 +4806,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -4762,6 +4850,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let before = ProcessHost.clock_wall_now();
         let status = unsafe {
@@ -4847,6 +4936,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -4925,6 +5015,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -4970,6 +5061,7 @@ mod tests {
             effective_request: 0,
             resource_error: ResourceErrorReplyV1::default(),
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let full = crate::FileMetadataV1 {
             size: 13,
@@ -5058,6 +5150,7 @@ mod tests {
                 effective_request: 0,
                 resource_error: ResourceErrorReplyV1::default(),
                 metadata: FileMetadataReplyV1::default(),
+                datagram: DatagramReceiptReplyV1::default(),
             };
             let write = FsWriteFileRequestV1 {
                 capability: initialized.capability,
@@ -5535,6 +5628,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -5598,6 +5692,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -5685,6 +5780,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let allocate = MappingAllocateRequestV1 {
             length: 8,
@@ -5794,6 +5890,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(
@@ -5890,6 +5987,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let dispatch = |operation, request: *const c_void, size, reply: &mut HostReplyV1| unsafe {
             ken_host_dispatch_v1(
@@ -6159,6 +6257,7 @@ mod tests {
             resource_error: ResourceErrorReplyV1::default(),
             effective_request: u64::MAX,
             metadata: FileMetadataReplyV1::default(),
+            datagram: DatagramReceiptReplyV1::default(),
         };
         let status = unsafe {
             ken_host_dispatch_v1(

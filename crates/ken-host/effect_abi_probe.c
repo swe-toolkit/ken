@@ -100,6 +100,13 @@ struct FileMetadataReplyV1 {
     uint8_t accessed[16];
     uint8_t born[16];
 };
+struct DatagramReceiptReplyV1 {
+    uint64_t received;
+    uint64_t span_start;
+    uint64_t fit;
+    uint64_t sender;
+    uint64_t sender_address;
+};
 struct HostReplyV1 {
     uint64_t tag;
     uint64_t detail;
@@ -107,6 +114,7 @@ struct HostReplyV1 {
     struct ResourceErrorReplyV1 resource_error;
     uint64_t effective_request;
     struct FileMetadataReplyV1 metadata;
+    struct DatagramReceiptReplyV1 datagram;
 };
 
 #define FACT_SIZE(T) printf("SIZE_%s=%zu\n", #T, sizeof(struct T))
@@ -184,6 +192,12 @@ int main(void) {
     FACT_OFFSET(FileMetadataReplyV1, changed);
     FACT_OFFSET(FileMetadataReplyV1, accessed);
     FACT_OFFSET(FileMetadataReplyV1, born);
-    FACT_SIZE(HostReplyV1); FACT_ALIGN(HostReplyV1); FACT_OFFSET(HostReplyV1, tag); FACT_OFFSET(HostReplyV1, detail); FACT_OFFSET(HostReplyV1, bytes); FACT_OFFSET(HostReplyV1, resource_error); FACT_OFFSET(HostReplyV1, effective_request); FACT_OFFSET(HostReplyV1, metadata);
+    FACT_SIZE(DatagramReceiptReplyV1); FACT_ALIGN(DatagramReceiptReplyV1);
+    FACT_OFFSET(DatagramReceiptReplyV1, received);
+    FACT_OFFSET(DatagramReceiptReplyV1, span_start);
+    FACT_OFFSET(DatagramReceiptReplyV1, fit);
+    FACT_OFFSET(DatagramReceiptReplyV1, sender);
+    FACT_OFFSET(DatagramReceiptReplyV1, sender_address);
+    FACT_SIZE(HostReplyV1); FACT_ALIGN(HostReplyV1); FACT_OFFSET(HostReplyV1, tag); FACT_OFFSET(HostReplyV1, detail); FACT_OFFSET(HostReplyV1, bytes); FACT_OFFSET(HostReplyV1, resource_error); FACT_OFFSET(HostReplyV1, effective_request); FACT_OFFSET(HostReplyV1, metadata); FACT_OFFSET(HostReplyV1, datagram);
     return 0;
 }

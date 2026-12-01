@@ -243,19 +243,13 @@ used in these rows.
 - expect: each descriptor is close-on-exec and of type `SOCK_DGRAM`.
 - why: datagram sockets keep §1.13's no-inheritance property.
 
-## Native refusal
+## Native lane status
 
-### surface/ffi-io/datagram-native-build-refuses-by-typed-cause
+The prior native-refusal row,
+`surface/ffi-io/datagram-native-build-refuses-by-typed-cause`, is retired
+for the four datagram operations promoted by PX11 Inc B:
+`NetDatagramBind`, `NetDatagramSendTo`, `NetDatagramReceiveFrom` and
+`NetDatagramLocalAddress`.
 
-- promise class: durable invariant.
-- spec: §1.13.1 native refusal.
-- given: native-build each program of the exchange, truncation,
-  outside-root and wrong-grant cases above.
-- expect: each build exits nonzero with `N0001` and a reason containing
-  `is a represented unavailable lane` naming an `FSOp` code in 1800–1803.
-  Which of the four codes appears first is not pinned.
-- control: the stream-only program of
-  `surface/ffi-io/socket-loopback-exchange-and-eof` builds and runs natively
-  in the same suite.
-- why: the control separates a typed datagram refusal from a regression that
-  refuses every `Net` program natively.
+This is a lane-status edit only. It does not claim official
+conformance-runner execution, CI, publication or landing.

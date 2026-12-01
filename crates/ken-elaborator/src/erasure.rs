@@ -1147,6 +1147,7 @@ pub(crate) struct CheckedHostSpineV1 {
     /// PX10 checked resource kinds and typed wait constructors.
     pub px10_exit_symbols: [StableSymbol; 2],
     pub px11_address_symbols: [StableSymbol; 3],
+    pub px11_datagram_symbols: [StableSymbol; 4],
     pub resource_kind_symbols: [StableSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     /// Checked constructor for the parent write end of child stdin. Both take
     /// constructors share ProcessTakePipe but have different source arities.
@@ -9936,6 +9937,8 @@ mod px7l_tests {
             }),
             px11_address_symbols: ["PrivateSocketIPv4", "PrivateSocketIPv6", "PrivateSocketUnix"]
                 .map(|name| StableSymbol::constructor(&family("SocketAddress"), name)),
+            px11_datagram_symbols: [("DatagramFit", "WholeDatagram"), ("DatagramFit", "TruncatedDatagram"), ("DatagramReceipt", "EmptyDatagram"), ("DatagramReceipt", "ReceivedDatagram")]
+                .map(|(owner, name)| StableSymbol::constructor(&family(owner), name)),
             process_take_pipe_write_constructor: StableSymbol::constructor(
                 &family("FSOp"),
                 "PrivateProcessTakePipeWrite",
@@ -10362,6 +10365,7 @@ mod d1b_role_b_decoder_alignment {
             px10_exit_symbols: [0, 1].map(|i| sentinel(&format!("px10_exit_{i}"))),
             resource_kind_symbols: std::array::from_fn(|i| sentinel(&format!("resource_kind_{i}"))),
             px11_address_symbols: [0, 1, 2].map(|i| sentinel(&format!("px11_address_{i}"))),
+            px11_datagram_symbols: std::array::from_fn(|i| sentinel(&format!("px11_datagram_{i}"))),
             process_take_pipe_write_constructor: sentinel("take_stdin"),
             io_errors: (0..13)
                 .map(|i| sentinel(&format!("io_error_{i}")))

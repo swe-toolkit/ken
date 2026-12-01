@@ -164,6 +164,10 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     /// `ExitCode`. Shares the source constructor identity plane.
     ItreeRet,
     ResourceKindReadinessSet,
+    DatagramWhole,
+    DatagramTruncated,
+    DatagramEmpty,
+    DatagramReceived,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -194,7 +198,7 @@ pub(in crate::cranelift_backend) const fn resource_kind_role(
 }
 
 impl SynthesizedFixedConstructorRole {
-    pub(super) const ALL: [Self; 65] = [
+    pub(super) const ALL: [Self; 69] = [
         Self::FileError,
         Self::FileOperationRead,
         Self::FileOperationWrite,
@@ -260,6 +264,10 @@ impl SynthesizedFixedConstructorRole {
         Self::ResourceKindSocketDatagram,
         Self::ItreeRet,
         Self::ResourceKindReadinessSet,
+        Self::DatagramWhole,
+        Self::DatagramTruncated,
+        Self::DatagramEmpty,
+        Self::DatagramReceived,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -334,6 +342,10 @@ impl SynthesizedFixedConstructorRole {
             Self::SocketAddressIPv4 => &symbols.px11_address_symbols[0],
             Self::SocketAddressIPv6 => &symbols.px11_address_symbols[1],
             Self::SocketAddressUnix => &symbols.px11_address_symbols[2],
+            Self::DatagramWhole => &symbols.px11_datagram_symbols[0],
+            Self::DatagramTruncated => &symbols.px11_datagram_symbols[1],
+            Self::DatagramEmpty => &symbols.px11_datagram_symbols[2],
+            Self::DatagramReceived => &symbols.px11_datagram_symbols[3],
         }
     }
 }
@@ -892,23 +904,27 @@ pub(super) fn build_synthesized_constructor_inventory(
     ),
     CraneliftBackendError,
 > {
+    /// Promoted response roles, interned after the pre-existing fixed plus IOError
+    /// population in promotion order. Inserting them before the IOError run would
+    /// move established semantic identities merely because a native response gained
+    /// constructors; the map does not require declaration-order allocation.
+    const POST_IO_ERROR_ROLES: [SynthesizedFixedConstructorRole; 11] = [
+        SynthesizedFixedConstructorRole::MkInstant,
+        SynthesizedFixedConstructorRole::ReadChunk,
+        SynthesizedFixedConstructorRole::ReadResultEof,
+        SynthesizedFixedConstructorRole::ExitSuccess,
+        SynthesizedFixedConstructorRole::ExitFailure,
+        SynthesizedFixedConstructorRole::MkMonotonicInstant,
+        SynthesizedFixedConstructorRole::ItreeRet,
+        SynthesizedFixedConstructorRole::DatagramWhole,
+        SynthesizedFixedConstructorRole::DatagramTruncated,
+        SynthesizedFixedConstructorRole::DatagramEmpty,
+        SynthesizedFixedConstructorRole::DatagramReceived,
+    ];
+
     let mut identities = BTreeMap::new();
     for role in SynthesizedFixedConstructorRole::ALL {
-        // ABI-A1 appends promoted response roles after the pre-existing fixed
-        // plus IOError population below. Inserting them before the IOError run
-        // would move established semantic identities merely because a native
-        // response gained constructors; the map does not require declaration-
-        // order allocation.
-        if matches!(
-            role,
-            SynthesizedFixedConstructorRole::MkInstant
-                | SynthesizedFixedConstructorRole::MkMonotonicInstant
-                | SynthesizedFixedConstructorRole::ReadChunk
-                | SynthesizedFixedConstructorRole::ReadResultEof
-                | SynthesizedFixedConstructorRole::ExitSuccess
-                | SynthesizedFixedConstructorRole::ExitFailure
-                | SynthesizedFixedConstructorRole::ItreeRet
-        ) {
+        if POST_IO_ERROR_ROLES.contains(&role) {
             continue;
         }
         let span = arena.intern(role.spelling(symbols).as_bytes())?;
@@ -931,17 +947,7 @@ pub(super) fn build_synthesized_constructor_inventory(
         }
         io_roles.push(role);
     }
-    // Post-IOError roles append in promotion order so no established semantic
-    // identity moves when ConsoleRead or root ExitCode adds constructor roles.
-    for role in [
-        SynthesizedFixedConstructorRole::MkInstant,
-        SynthesizedFixedConstructorRole::ReadChunk,
-        SynthesizedFixedConstructorRole::ReadResultEof,
-        SynthesizedFixedConstructorRole::ExitSuccess,
-        SynthesizedFixedConstructorRole::ExitFailure,
-        SynthesizedFixedConstructorRole::MkMonotonicInstant,
-        SynthesizedFixedConstructorRole::ItreeRet,
-    ] {
+    for role in POST_IO_ERROR_ROLES {
         let span = arena.intern(role.spelling(symbols).as_bytes())?;
         identities.insert(SynthesizedConstructorRole::Fixed(role), span);
     }
