@@ -4,12 +4,17 @@ Format: `../../README.md`.
 Spec: `spec/30-surface/38-ffi-io.md` §1.16.
 Architect AC-0: `evt_3jzm3s5nnjrrb`.
 Architect clarification: `evt_3dp1jsk39tkcg`.
+Pipe readiness AC-0: `evt_19ctvagpefsh7`.
+Spec child: `938b77b5a332c6907835e927a0d895156c635edb`.
 Parent: `26d97b31f91bad317759fa7ab23c520469f8e47a`.
 
-This seed covers Inc A: `SocketStream`, `SocketListener`, and
-`SocketDatagram`. Inc A includes `ChildExitedInterest` in the types but
-refuses registration of a held `ChildProcess` as specified below.
-ChildProcess registration support and the known-exit sweep are Inc B.
+This seed covers Inc A sockets and `PX12-PIPE-READINESS` pipe ends.
+`PipeRead` admits `ReadableInterest` and `PeerClosedInterest`; `PipeWrite`
+admits `WritableInterest`. Pipes use the host and interpreter lanes;
+native readiness operations retain their typed refusal. Inc A includes
+`ChildExitedInterest` in the types but refuses registration of a held
+`ChildProcess` as specified below. ChildProcess registration support and
+the known-exit sweep are Inc B.
 
 These are authored conformance expectations, not seed execution or
 official conformance-runner results. The AC-0 was a reading ruling, and
@@ -31,7 +36,7 @@ A successful wait returns `Ok ReadinessExpired` or
 reclassify a typed refusal as expiry. Unless a case says otherwise, use
 `LevelTriggered` and a live readiness set.
 
-## Effect and socket readiness
+## Effect, socket and pipe readiness
 
 ### `surface/ffi-io/readiness-operations-visit-fs`
 
@@ -220,13 +225,148 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   - `SocketDatagram` with `PeerClosedInterest`;
   - `SocketStream` with `ChildExitedInterest`;
   - a held `ChildProcess` with `ChildExitedInterest` in Inc A;
-  - each other nonregistrable kind named in §1.16.2.
+  - `FsHandle`, `Buffer`, `Mapping`, `SpawnPlan` and `ReadinessSet`.
 - expect: the first three return `ResourceHostIO IOError.InvalidInput`;
   `ChildProcess` returns `ResourceHostIO IOError.Unsupported` in Inc A.
   The remaining nonregistrable kinds also return `Unsupported`.
   None reaches `epoll_ctl`.
 - why: interest-fit errors differ from unsupported kinds, and the
   presence of `ChildExitedInterest` does not pull Inc B into Inc A.
+
+### `surface/ffi-io/readiness-pipe-registration-fit-and-refusals`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: after valid resource admission, take distinct stdout and stderr
+  `PipeRead` ends and the child's stdin `PipeWrite`. In a live set, register
+  them at tags `1`, `2` and `3` with `ReadableInterest`, `PeerClosedInterest`
+  and `WritableInterest` respectively. In independent live-set attempts
+  with fresh tags, try every other interest after admission:
+  - `PipeRead` with `WritableInterest` and `ChildExitedInterest`;
+  - `PipeWrite` with `ReadableInterest`, `PeerClosedInterest` and
+    `ChildExitedInterest`.
+- expect: the fitted registrations return `Ok Unit` and add only `EPOLLIN`,
+  `EPOLLRDHUP` and `EPOLLOUT` respectively. Each mismatch returns
+  `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`.
+- why: admission widens only to the three ruled kind-interest pairs.
+
+### `surface/ffi-io/readiness-pipe-modes-remain-level-triggered`
+
+- promise class: durable invariant.
+- status: **RED-UNTIL-PX12-NONBLOCKING-INC-B**.
+- spec: §1.16.2.
+- given: when `EdgeTriggered` and `OneShot` are added for other members,
+  try each mode with both `PipeRead` and `PipeWrite` at a live set.
+- expect: each recognized non-`LevelTriggered` mode returns
+  `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`. The fitted
+  `LevelTriggered` registrations remain accepted.
+- why: nonblocking modes do not make pipe transfers nonblocking.
+
+### `surface/ffi-io/readiness-pipe-readable-selects-written-end`
+
+- promise class: durable invariant.
+- spec: §1.16.2–1.16.3.
+- given: a child waits for EOF on stdin, writes `payload` only to stderr,
+  and leaves stdout empty. Take stdout and stderr as distinct `PipeRead`
+  ends. Register them with `ReadableInterest` at tags `1` and `2`, then
+  wait with a future same-process deadline. Read tag `2` and deregister it;
+  close stdin and wait again.
+- expect: the first wait returns exactly
+  `Ok (ReadinessReady (MemberReady 2 ReadableInterest) [])`; reading stderr
+  yields `payload`. After the child exits, the second wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])` through
+  writer-closed `EPOLLHUP`; reading stdout returns `ReadProgress.ReadEof`.
+- why: readable reports select data, then report closure through the same
+  interest after the last writer closes.
+
+### `surface/ffi-io/readiness-pipe-readable-drains-before-eof`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: a child writes `payload` to stdout and exits. Register its taken
+  stdout `PipeRead` with `ReadableInterest` at tag `1`; wait, then read
+  until EOF.
+- expect: the wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`; reads return
+  all remaining bytes as one or more `ReadProgress.ReadSome` results before
+  `ReadProgress.ReadEof`.
+- why: writer closure does not discard bytes still in the pipe.
+
+### `surface/ffi-io/readiness-pipe-peer-closed-requires-last-writer`
+
+- promise class: durable invariant.
+- spec: §1.16.2–1.16.3.
+- given: a child writes `payload` to stdout and then waits for EOF on
+  stdin. Register stdout as `PipeRead` with `PeerClosedInterest` at tag `1`;
+  wait to a future same-process deadline while the writer remains open. Then
+  close stdin and wait again.
+- expect: the first wait returns `Ok ReadinessExpired` despite queued
+  data. After stdin closes and the child exits, the next wait returns
+  `Ok (ReadinessReady (MemberReady 1 PeerClosedInterest) [])`; reads return
+  `payload` before `ReadProgress.ReadEof`.
+- why: a pipe never raises registered `EPOLLRDHUP`; `EPOLLHUP` reports
+  peer closure only after every writer closes, not on data alone.
+
+### `surface/ffi-io/readiness-pipe-peer-closed-waits-for-grandchild`
+
+- promise class: durable invariant.
+- spec: §1.16.2–1.16.3.
+- given: a child launches a grandchild that inherits stdout and waits for
+  EOF on inherited stdin, then exits. Keep the child bracket body active
+  after `wait_child`; register its stdout `PipeRead` with
+  `PeerClosedInterest` at tag `1`. Wait while the grandchild holds stdout,
+  close the parent's stdin `PipeWrite`, then wait again.
+- expect: the first wait returns `Ok ReadinessExpired`; after the
+  grandchild closes stdout, the next returns
+  `Ok (ReadinessReady (MemberReady 1 PeerClosedInterest) [])`.
+- why: peer closure waits for every writer, including an inherited one.
+
+### `surface/ffi-io/readiness-pipe-writable-is-page-bounded`
+
+- promise class: durable host-behavior invariant.
+- spec: §1.16.2.
+- given: at the host-operation boundary, use a real pipe with a live reader
+  that does not consume data and an admitted `PipeWrite` member. Register
+  `WritableInterest` at tag `1`; after each readiness report, write a
+  span of exactly `4,096` bytes. Repeat until a future same-process wait
+  expires.
+- expect: each ready result is exactly
+  `Ok (ReadinessReady (MemberReady 1 WritableInterest) [])`; each following
+  write returns `WriteProgress.Wrote` with count `4,096` without blocking.
+  Once the pipe has no room, the wait returns `Ok ReadinessExpired`, not a
+  writable event. Do not pin total pipe capacity.
+- why: `EPOLLOUT` supplies room for the bounded write, not an unbounded one.
+
+### `surface/ffi-io/readiness-pipe-reader-close-is-broken-pipe`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: a live child closes its stdin reader but keeps its bracket active,
+  leaving the parent's `PipeWrite` resource live. Register it with
+  `WritableInterest` at tag `1`, wait, then write a span of at most `4,096`
+  bytes.
+- expect: the wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 WritableInterest) [])` through
+  `EPOLLERR` alongside `EPOLLOUT`; `write_pipe` on a nonempty span returns
+  `Err (ResourceHostIO IOError.BrokenPipe)` without `SIGPIPE`.
+- why: reader closure is reportable writability, and the write refuses at
+  once rather than terminating the program.
+
+### `surface/ffi-io/readiness-pipe-release-is-reported-once`
+
+- promise class: durable resource-lifetime invariant.
+- spec: §1.16.2–1.16.3.
+- given: keep a readiness set outside a child bracket. Register taken
+  stdout `PipeRead` with `ReadableInterest` at tag `1` and stdin `PipeWrite`
+  with `WritableInterest` at tag `2`. First release them with
+  `close_pipe_read` and `close_pipe_write`; repeat with the ends left open
+  until child-bracket settlement. Wait after each release path, then wait a
+  second time without deregistering.
+- expect: each first wait returns exactly
+  `Ok (ReadinessReady (MemberReleased 1) [MemberReleased 2])`. A second
+  wait returns `Ok ReadinessExpired`; the set remains live.
+- why: both explicit close and child-bracket settlement use
+  `ResourceRelease` and the existing release sweep.
 
 ### `surface/ffi-io/readiness-registration-rejects-duplicates`
 
@@ -295,11 +435,13 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 
 ## Evidence boundary
 
-The approved §1.16 and Architect clarification define this seed's
-expectations. In particular, the released-A/revoked-B wait order and the
-single initial zero-timeout poll follow clarification
+The approved §1.16 and Architect clarification define the existing
+socket expectations. The pipe cases align with Spec child
+`938b77b5a332c6907835e927a0d895156c635edb` and Architect AC-0
+`evt_19ctvagpefsh7`. In particular, the released-A/revoked-B wait order
+and single initial zero-timeout poll follow clarification
 `evt_3dp1jsk39tkcg`, which supersedes the corresponding AC-0 details.
-The `EPOLLERR`-only mask remains an explicit un-witnessed gap; no case
-claims to cover it. The seed is authored only. It has not been run
-through the official conformance runner; no CV tests or builds were run,
-and no CI, publication, or landing result is claimed.
+The `EPOLLERR`-only mask remains an explicit unwitnessed gap; no case
+claims to cover it. These are authored expectations, not seed execution
+or official conformance-runner results. No tests or builds were run for
+this child, and no CI, publication, or landing result is claimed.

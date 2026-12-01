@@ -48,13 +48,9 @@ impl ReadinessInterestV1 {
             K::SocketListener => self == Self::Readable,
             K::ChildProcess => self == Self::ChildExited,
             K::SocketDatagram => matches!(self, Self::Readable | Self::Writable),
-            K::FsHandle
-            | K::Buffer
-            | K::Mapping
-            | K::SpawnPlan
-            | K::PipeRead
-            | K::PipeWrite
-            | K::ReadinessSet => {
+            K::PipeRead => matches!(self, Self::Readable | Self::PeerClosed),
+            K::PipeWrite => self == Self::Writable,
+            K::FsHandle | K::Buffer | K::Mapping | K::SpawnPlan | K::ReadinessSet => {
                 return Err(SemanticErrorV1::Io(IoErrorIdentityV1::Unsupported));
             }
         };
@@ -179,13 +175,12 @@ fn member_fd(owner: &ResourceOwnerV1) -> Option<BorrowedFd<'_>> {
         }
         ResourceOwnerV1::SocketDatagram { socket, .. } => Some(socket.readiness_fd()),
         ResourceOwnerV1::Child(child) => child.process.readiness_pidfd(),
+        ResourceOwnerV1::PipeRead(fd) | ResourceOwnerV1::PipeWrite(fd) => Some(fd.as_fd()),
         ResourceOwnerV1::FsHandle(_)
         | ResourceOwnerV1::Directory { .. }
         | ResourceOwnerV1::Buffer(_)
         | ResourceOwnerV1::Mapping(_)
         | ResourceOwnerV1::SpawnPlan(_)
-        | ResourceOwnerV1::PipeRead(_)
-        | ResourceOwnerV1::PipeWrite(_)
         | ResourceOwnerV1::ReadinessSet { .. } => None,
     }
 }

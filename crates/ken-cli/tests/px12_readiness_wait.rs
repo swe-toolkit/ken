@@ -62,6 +62,413 @@ fn child_readiness_preserves_wait_status_and_level_reporting() {
     assert_success(CHILD, &run(CHILD, root.path()));
 }
 
+const PIPE_CHILD: &str = r#"
+program capabilities FS AFull, Process, RootExecution Allow
+
+import Capability.Process.Child
+  (ChildPipe,
+    close_pipe_read,
+    close_pipe_write,
+    read_pipe,
+    spawn_plan,
+    take_stderr,
+    take_stdin,
+    take_stdout,
+    wait_child,
+    withChild,
+    with_stderr,
+    with_stdin,
+    with_stdout,
+    write_pipe)
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+
+import Capability.System.Buffer (BufferHandle, BufferWindow, MkBufferWindow)
+
+import Capability.System.IO (spanBytes)
+
+import Capability.System.Readiness
+  (LevelTriggered,
+    MemberReady,
+    MemberReleased,
+    PeerClosedInterest,
+    ReadableInterest,
+    ReadinessExpired,
+    ReadinessOutcome,
+    ReadinessReady,
+    WritableInterest,
+    readiness_deregister,
+    readiness_register,
+    readiness_wait,
+    with_readiness_set)
+
+import Capability.System.Resource
+  (ResourceBodyErr,
+    ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer)
+
+import Capability.Time.Monotonic (monotonic_now)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const Reader : Type = Resource ResourceKind.PipeRead
+
+const Writer : Type = Resource ResourceKind.PipeWrite
+
+const Child : Type = Resource ResourceKind.ChildProcess
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const now_or_expired : Deadline =
+  Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (0 : Int))
+
+const window : BufferWindow = MkBufferWindow (0 : Int) (1 : Int)
+
+proc on_ok
+      (a : Type) (action : HostIO AFull (Result ResourceError a)) (next : a → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError a)
+    Body
+    action
+    (λobserved.
+      match observed {
+        Ok value ↦ next value;
+        Err _ ↦ failed
+      })
+
+proc as_body
+      (action : HostIO AFull (Result ResourceError (ResourceBracketResult Unit Unit)))
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  on_ok
+    (ResourceBracketResult Unit Unit)
+    action
+    (λobserved.
+      match observed {
+        ResourceBracketOk _ ↦ passed;
+        ResourceBracketBodyError _ ↦ failed;
+        ResourceBracketReleaseError _ ↦ failed;
+        ResourceBracketBodyAndReleaseError _ _ ↦ failed
+      })
+
+proc retire_stdout
+      (set : Set) (stdout : Reader)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  on_ok
+    Unit
+    (readiness_deregister AFull set (2 : UInt16))
+    (λ_.
+      on_ok
+        Unit
+        (close_pipe_read AFull stdout)
+        (λ_.
+          on_ok
+            ReadinessOutcome
+            (readiness_wait AFull set now_or_expired)
+            (λreleased.
+              match released {
+                ReadinessReady (MemberReleased 3) Nil ↦
+                  on_ok
+                    ReadinessOutcome
+                    (readiness_wait AFull set now_or_expired)
+                    (λagain.
+                      match again {
+                        ReadinessExpired ↦ passed;
+                        ReadinessReady _ _ ↦ failed
+                      });
+                ReadinessReady _ _ ↦ failed;
+                ReadinessExpired ↦ failed
+              })))
+
+proc after_exit
+      (set : Set) (buffer : BufferHandle) (stdout : Reader) (stderr : Reader)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  on_ok
+    ReadinessOutcome
+    (readiness_wait AFull set now_or_expired)
+    (λevents.
+      match events {
+        ReadinessReady
+          (MemberReady 2 ReadableInterest)
+          (Cons (MemberReady 3 PeerClosedInterest) Nil) ↦
+          on_ok
+            ReadProgress
+            (read_pipe AFull stdout buffer window)
+            (λeof.
+              match eof {
+                ReadProgress.ReadEof ↦
+                  on_ok
+                    ReadProgress
+                    (read_pipe AFull stderr buffer window)
+                    (λread.
+                      match read {
+                        ReadProgress.ReadSome span _ ↦
+                          on_ok
+                            Bytes
+                            (spanBytes AFull buffer span)
+                            (λbytes.
+                              match bytes_to_list bytes {
+                                Cons byte Nil ↦
+                                  match eq_int (uint8_to_int byte) (121 : Int) {
+                                    True ↦ retire_stdout set stdout;
+                                    False ↦ failed
+                                  };
+                                Cons _ _ ↦ failed;
+                                Nil ↦ failed
+                              });
+                        ReadProgress.ReadEof ↦ failed
+                      });
+                ReadProgress.ReadSome _ _ ↦ failed
+              });
+        ReadinessReady _ _ ↦ failed;
+        ReadinessExpired ↦ failed
+      })
+
+proc send_stdout_back
+      (set : Set)
+      (child : Child)
+      (buffer : BufferHandle)
+      (stdout : Reader)
+      (stderr : Reader)
+      (stdin : Writer)
+      (span : BufferSpan)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  on_ok
+    Unit
+    (readiness_deregister AFull set (1 : UInt16))
+    (λ_.
+      on_ok
+        Unit
+        (readiness_register
+          AFull
+          set
+          ResourceKind.PipeRead
+          stdout
+          PeerClosedInterest
+          LevelTriggered
+          (3 : UInt16))
+        (λ_.
+          on_ok
+            Unit
+            (readiness_register
+              AFull
+              set
+              ResourceKind.PipeWrite
+              stdin
+              WritableInterest
+              LevelTriggered
+              (4 : UInt16))
+            (λ_.
+              on_ok
+                ReadinessOutcome
+                (readiness_wait AFull set now_or_expired)
+                (λevents.
+                  match events {
+                    ReadinessReady (MemberReady 4 WritableInterest) Nil ↦
+                      on_ok
+                        WriteProgress
+                        (write_pipe AFull stdin buffer span)
+                        (λ_.
+                          on_ok
+                            Unit
+                            (readiness_deregister AFull set (4 : UInt16))
+                            (λ_.
+                              on_ok
+                                Unit
+                                (close_pipe_write AFull stdin)
+                                (λ_.
+                                  on_ok
+                                    ChildExit
+                                    (wait_child AFull child)
+                                    (λstatus.
+                                      match status {
+                                        ChildExit.Exited code ↦
+                                          match eq_int (uint8_to_int code) (0 : Int) {
+                                            True ↦ after_exit set buffer stdout stderr;
+                                            False ↦ failed
+                                          };
+                                        ChildExit.Signaled _ ↦ failed
+                                      }))));
+                    ReadinessReady _ _ ↦ failed;
+                    ReadinessExpired ↦ failed
+                  }))))
+
+proc watch_pipes
+      (child : Child)
+      (buffer : BufferHandle)
+      (stdout : Reader)
+      (stderr : Reader)
+      (stdin : Writer)
+      (set : Set)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  on_ok
+    Unit
+    (readiness_register
+      AFull
+      set
+      ResourceKind.PipeRead
+      stdout
+      ReadableInterest
+      LevelTriggered
+      (1 : UInt16))
+    (λ_.
+      on_ok
+        Unit
+        (readiness_register
+          AFull
+          set
+          ResourceKind.PipeRead
+          stderr
+          ReadableInterest
+          LevelTriggered
+          (2 : UInt16))
+        (λ_.
+          host_bind
+            AFull
+            MonotonicInstant
+            Body
+            (host_clock AFull MonotonicInstant monotonic_now)
+            (λnow.
+              match now {
+                MonotonicInstant.MkMonotonicInstant n ↦
+                  on_ok
+                    ReadinessOutcome
+                    (readiness_wait
+                      AFull
+                      set
+                      (Deadline.MkDeadline
+                        (MonotonicInstant.MkMonotonicInstant (add_int n (5000000000 : Int)))))
+                    (λevents.
+                      match events {
+                        ReadinessReady (MemberReady 1 ReadableInterest) Nil ↦
+                          on_ok
+                            ReadProgress
+                            (read_pipe AFull stdout buffer window)
+                            (λread.
+                              match read {
+                                ReadProgress.ReadSome span _ ↦
+                                  send_stdout_back set child buffer stdout stderr stdin span;
+                                ReadProgress.ReadEof ↦ failed
+                              });
+                        ReadinessReady _ _ ↦ failed;
+                        ReadinessExpired ↦ failed
+                      })
+              })))
+
+proc child_body
+      (buffer : BufferHandle) (child : Child)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  on_ok
+    Reader
+    (take_stdout AFull child)
+    (λstdout.
+      on_ok
+        Reader
+        (take_stderr AFull child)
+        (λstderr.
+          on_ok
+            Writer
+            (take_stdin AFull child)
+            (λstdin.
+              as_body
+                (with_readiness_set
+                  AFull
+                  Unit
+                  Unit
+                  (watch_pipes child buffer stdout stderr stdin)))))
+
+proc buffer_body
+      (cap : Cap AFull) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Process, Clock] =
+  as_body
+    (withChild
+      AFull
+      Unit
+      Unit
+      cap
+      (with_stdin
+        (with_stdout
+          (with_stderr
+            (spawn_plan
+              (bytes_encode "/bin/sh")
+              (Cons
+                Bytes
+                (bytes_encode "sh")
+                (Cons
+                  Bytes
+                  (bytes_encode "-c")
+                  (Cons
+                    Bytes
+                    (bytes_encode
+                      "printf x; IFS= read -r line; test \"$line\" = x || exit 1; exec 1>&-; printf y >&2")
+                    (Nil Bytes)))))
+            ChildPipe)
+          ChildPipe)
+        ChildPipe)
+      (child_body buffer))
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Process, Clock] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer AFull Unit Unit (1 : Int) (buffer_body cap))
+        (λobserved.
+          match observed {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 71);
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 72)
+          })
+  }
+"#;
+
+/// Durable invariant. MEASURED: stdout alone wakes the first wait; its
+/// byte goes to the child after Writable, and stderr then delivers its own
+/// byte. Stdout reports PeerClosed/EOF, then closes and retires exactly once.
+/// CLAIMED: checked pipe kinds reach host readiness and reify the results.
+/// GAP: a single child and one-byte writes here; the host fills a real pipe.
+#[test]
+fn checked_child_pipes_report_data_writable_hangup_and_release() {
+    let rooted = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&rooted).unwrap();
+    let source = tempfile::tempdir_in(rooted).unwrap();
+    let path = source.path().join("pipe_child.ken");
+    std::fs::write(&path, PIPE_CHILD).unwrap();
+    let cwd = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .current_dir(cwd.path())
+        .env_remove("RUST_MIN_STACK")
+        .arg("run")
+        .arg(path)
+        .output()
+        .unwrap();
+    assert_success("child pipe readiness", &output);
+}
+
 fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ken"))
         .args(["native-build"])
