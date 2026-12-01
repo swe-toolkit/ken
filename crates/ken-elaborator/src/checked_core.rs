@@ -7684,44 +7684,65 @@ mod tests {
         }
     }
 
-    #[test]
-    fn decoded_function_valued_vec_convoy_motive_is_refused() {
+    fn decoded_vec_motive(leading_equation: bool) -> (CheckedCoreSemanticInputs, Vec<u8>) {
         let (semantic, table) = indexed_type_fixture();
         let nat = Term::indformer(GlobalId(1), vec![]);
         let int = Term::const_(GlobalId(6), vec![]);
-        // λk. λv. Π(Eq Nat k n). Π(Vec Int k). Vec Int n, with n free.
-        // k = @1 and n = @4 before the two Π binders.
-        let body = Term::pi(
-            Term::Eq(
-                Box::new(nat.clone()),
-                Box::new(Term::var(1)),
-                Box::new(Term::var(4)),
-            ),
-            Term::pi(
-                indexed_type(2, int.clone(), Term::var(2)),
-                indexed_type(2, int.clone(), Term::var(6)),
-            ),
+        // λk. λv. Π(w : Vec Int k). Vec Int n, with n free and an optional
+        // leading Eq Nat k n binder. Before either Π, k = @1 and n = @4.
+        let extra = usize::from(leading_equation);
+        let runtime_pi = Term::pi(
+            indexed_type(2, int.clone(), Term::var(1 + extra)),
+            indexed_type(2, int.clone(), Term::var(5 + extra)),
         );
+        let body = if leading_equation {
+            Term::pi(
+                Term::Eq(
+                    Box::new(nat.clone()),
+                    Box::new(Term::var(1)),
+                    Box::new(Term::var(4)),
+                ),
+                runtime_pi,
+            )
+        } else {
+            runtime_pi
+        };
         let vec_k = indexed_type(2, int, Term::var(0));
         let motive = Term::Ascript(
             Box::new(Term::lam(nat.clone(), Term::lam(vec_k.clone(), body))),
             Box::new(Term::pi(nat, Term::pi(vec_k, Term::ty(Level::zero())))),
         );
-        let bytes = canonical_term_bytes(&motive, &table).unwrap();
-        let owner = decl_symbol("zipPrimitive");
+        (semantic, canonical_term_bytes(&motive, &table).unwrap())
+    }
+
+    #[test]
+    fn decoded_function_valued_vec_convoy_motive_is_admitted() {
+        let (semantic, bytes) = decoded_vec_motive(true);
         let family = decl_symbol("Vec");
+        let data = &semantic.data_metadata[&family];
+        assert_eq!(
+            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            Some(MotiveShape::IndexConvoyed)
+        );
         assert_eq!(
             validate_supported_match_motive(
                 &semantic,
-                &owner,
+                &decl_symbol("zipPrimitive"),
                 &family,
-                &semantic.data_metadata[&family],
+                data,
                 &bytes
             ),
-            Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
-                symbol: owner,
-                family
-            }),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    fn decoded_function_valued_vec_motive_without_equation_is_index_dependent() {
+        let (semantic, bytes) = decoded_vec_motive(false);
+        let data = &semantic.data_metadata[&decl_symbol("Vec")];
+        assert_eq!(
+            inspect_non_dependent_motive(&semantic, &bytes, data.index_count + 1).unwrap(),
+            Some(MotiveShape::IndexDependent)
         );
     }
 

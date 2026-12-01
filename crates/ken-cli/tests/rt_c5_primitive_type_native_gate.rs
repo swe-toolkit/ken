@@ -1,4 +1,5 @@
-//! Native/reference parity for indexed Vec convoys and indexed octet matches.
+//! Native/reference parity for the Int Vec convoy and indexed octet matches,
+//! with a refusal pin for the carried String consumer.
 
 const INDEXED_INT_CONVOY: &str = r#"program capabilities FS APartial
 import Capability.Process.Exit (host_pure)
@@ -54,20 +55,27 @@ fn run_reference(source: &str) -> (i32, Vec<u8>) {
     (outcome.exit_status, host.stdout().to_vec())
 }
 
-fn assert_convoy_parity(source: &str, stdout: &[u8]) {
-    let reference = run_reference(source);
-    assert_eq!(reference.0, 0);
-    assert_eq!(reference.1, stdout);
+/// Promise class: durable invariant. Compare only the executed ground
+/// observation of the same checked source on the two lanes, not its closures.
+#[test]
+fn indexed_int_convoy_matches_interpreter() {
+    let reference = run_reference(INDEXED_INT_CONVOY);
+    assert_eq!(reference, (0, Vec::new()));
     let dir = tempfile::tempdir().expect("isolated artifact directory");
     let built = ken_cli::build_native_program_with_roots(
-        source,
+        INDEXED_INT_CONVOY,
         ken_cli::SourceFormat::Ken,
         &catalog_roots(),
         "native-program",
         dir.path(),
         ken_runtime::boundary_resource_profile::starter_smoke_profile(),
     )
-    .unwrap_or_else(|err| panic!("native convoy build failed [{}]: {err}\n{err:?}", err.code().as_str()));
+    .unwrap_or_else(|err| {
+        panic!(
+            "native convoy build failed [{}]: {err}\n{err:?}",
+            err.code().as_str()
+        )
+    });
     let native = std::process::Command::new(&built.artifact.executable_path)
         .current_dir(dir.path())
         .output()
@@ -77,17 +85,33 @@ fn assert_convoy_parity(source: &str, stdout: &[u8]) {
     assert!(native.stderr.is_empty(), "{native:?}");
 }
 
-/// Promise class: durable invariant. Compare only the executed ground
-/// observation of the same checked source on the two lanes, not its closures.
+/// Promise class: transition sentinel, retired by
+/// RT-NATIVE-CARRIED-BYTES-PRIMITIVE-OPERAND. The non-convoy control X4
+/// refuses identically, so this is not a convoy motive refusal.
 #[test]
-fn indexed_int_convoy_matches_interpreter() {
-    assert_convoy_parity(INDEXED_INT_CONVOY, b"");
-}
-
-/// Promise class: durable invariant. Observe the selected String as stdout.
-#[test]
-fn indexed_string_convoy_matches_interpreter() {
-    assert_convoy_parity(INDEXED_STRING_CONVOY, b"seven\n");
+fn indexed_string_convoy_refuses_carried_bytes_primitive_operand() {
+    assert_eq!(
+        run_reference(INDEXED_STRING_CONVOY),
+        (0, b"seven\n".to_vec())
+    );
+    let dir = tempfile::tempdir().expect("isolated artifact directory");
+    let err = match ken_cli::build_native_program_with_roots(
+        INDEXED_STRING_CONVOY,
+        ken_cli::SourceFormat::Ken,
+        &catalog_roots(),
+        "native-program",
+        dir.path(),
+        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+    ) {
+        Ok(_) => panic!("native build unexpectedly accepted the carried String operand"),
+        Err(err) => err,
+    };
+    assert_eq!(err.code().as_str(), "N0003", "{err}\n{err:?}");
+    assert!(
+        err.to_string()
+            .contains("a primitive-call operand is a specialized-only surface"),
+        "{err}"
+    );
 }
 
 fn octet_fixture(name: &str) -> std::path::PathBuf {
