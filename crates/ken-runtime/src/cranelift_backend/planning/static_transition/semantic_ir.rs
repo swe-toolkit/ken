@@ -904,23 +904,27 @@ pub(super) fn build_synthesized_constructor_inventory(
     ),
     CraneliftBackendError,
 > {
+    /// Promoted response roles, interned after the pre-existing fixed plus IOError
+    /// population in promotion order. Inserting them before the IOError run would
+    /// move established semantic identities merely because a native response gained
+    /// constructors; the map does not require declaration-order allocation.
+    const POST_IO_ERROR_ROLES: [SynthesizedFixedConstructorRole; 11] = [
+        SynthesizedFixedConstructorRole::MkInstant,
+        SynthesizedFixedConstructorRole::ReadChunk,
+        SynthesizedFixedConstructorRole::ReadResultEof,
+        SynthesizedFixedConstructorRole::ExitSuccess,
+        SynthesizedFixedConstructorRole::ExitFailure,
+        SynthesizedFixedConstructorRole::MkMonotonicInstant,
+        SynthesizedFixedConstructorRole::ItreeRet,
+        SynthesizedFixedConstructorRole::DatagramWhole,
+        SynthesizedFixedConstructorRole::DatagramTruncated,
+        SynthesizedFixedConstructorRole::DatagramEmpty,
+        SynthesizedFixedConstructorRole::DatagramReceived,
+    ];
+
     let mut identities = BTreeMap::new();
     for role in SynthesizedFixedConstructorRole::ALL {
-        // ABI-A1 appends promoted response roles after the pre-existing fixed
-        // plus IOError population below. Inserting them before the IOError run
-        // would move established semantic identities merely because a native
-        // response gained constructors; the map does not require declaration-
-        // order allocation.
-        if matches!(
-            role,
-            SynthesizedFixedConstructorRole::MkInstant
-                | SynthesizedFixedConstructorRole::MkMonotonicInstant
-                | SynthesizedFixedConstructorRole::ReadChunk
-                | SynthesizedFixedConstructorRole::ReadResultEof
-                | SynthesizedFixedConstructorRole::ExitSuccess
-                | SynthesizedFixedConstructorRole::ExitFailure
-                | SynthesizedFixedConstructorRole::ItreeRet
-        ) {
+        if POST_IO_ERROR_ROLES.contains(&role) {
             continue;
         }
         let span = arena.intern(role.spelling(symbols).as_bytes())?;
@@ -943,17 +947,7 @@ pub(super) fn build_synthesized_constructor_inventory(
         }
         io_roles.push(role);
     }
-    // Post-IOError roles append in promotion order so no established semantic
-    // identity moves when ConsoleRead or root ExitCode adds constructor roles.
-    for role in [
-        SynthesizedFixedConstructorRole::MkInstant,
-        SynthesizedFixedConstructorRole::ReadChunk,
-        SynthesizedFixedConstructorRole::ReadResultEof,
-        SynthesizedFixedConstructorRole::ExitSuccess,
-        SynthesizedFixedConstructorRole::ExitFailure,
-        SynthesizedFixedConstructorRole::MkMonotonicInstant,
-        SynthesizedFixedConstructorRole::ItreeRet,
-    ] {
+    for role in POST_IO_ERROR_ROLES {
         let span = arena.intern(role.spelling(symbols).as_bytes())?;
         identities.insert(SynthesizedConstructorRole::Fixed(role), span);
     }
