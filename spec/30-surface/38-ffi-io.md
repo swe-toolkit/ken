@@ -2846,10 +2846,12 @@ The existing `represented_unavailable_lane` check in returned-`Vis`
 planning and effect lowering refuses a native build that uses them with
 `N0001` (`native.fragment`, `LoweringCause::Fragment`):
 `effect <owner>::FSOp.<code> is a represented unavailable lane`, with
-decimal codes 2305–2309 in the table's order. For an edge or one-shot
-program, the first refusal can name any of those readiness codes, not
-necessarily 2309. In the C ABI catalog, `ReadinessRearm` (`0905`) is
-`unavailable` and uses the same record shape as `ReadinessDeregister`.
+decimal codes 2305–2309 for the operations in §1.16.1, in table order.
+The event-counter codes are 2310–2312 (§1.16.5). For an edge or one-shot
+program using only the §1.16.1 readiness operations, the first readiness
+refusal can name any applicable code in 2305–2309, not necessarily 2309.
+In the C ABI catalog, `ReadinessRearm` (`0905`) is `unavailable` and uses
+the same record shape as `ReadinessDeregister`.
 The existing `require_native_operation_v1` gate refuses with
 `OperationUnavailable`; the native request decoder refuses these
 operations (`Err(-3)`). The stream-only native control remains admitted.
@@ -2903,12 +2905,181 @@ lifetime plan (§71 §2.3). It does not change the interest bits, report
 masks, socket or child events, operations, ABI, wire encoding or native
 refusal.
 
-`PX12-EVENTFD`, `PX12-TIMERFD` and `PX12-SIGNALFD` add registrable
-resources with `ReadableInterest`, with signalfd supplying cancellation
-for waits and `sleep_until`. `PX12-NATIVE-READINESS-PARITY` adds native
-lowering of the original four readiness operations after Inc B of
-readiness wait. The remaining successors do not change this contract
-in advance. This slice adds no kernel rule or trusted postulate.
+`PX12-EVENTFD` adds registrable event counters as specified in §1.16.5.
+`PX12-TIMERFD` and `PX12-SIGNALFD` add registrable resources with
+`ReadableInterest`, with signalfd supplying cancellation for waits and
+`sleep_until`. `PX12-NATIVE-READINESS-PARITY` adds native lowering of
+the original four readiness operations after Inc B of readiness wait.
+The remaining successors do not change this contract in advance. This
+slice adds no kernel rule or trusted postulate.
+
+#### 1.16.5 Event counters
+
+**Kind and public surface.** `ResourceKind.EventCounter` follows
+`ReadinessSet` as the twelfth resource kind. `ResourceKindV1::EventCounter`
+has wire and C ABI catalog tag 11. Its host owner is
+`ResourceOwnerV1::EventCounter(OwnedFd)`, inserted through normal owner
+insertion with `RightSet::NONE` and no originating grant, not through
+socket-owner insertion. There is no new authority, row label, header
+or program-admission rule.
+
+Strict source imports the counter operations from
+`Capability.System.Readiness`, which also re-exports the existing
+checked prelude `Nonblocking` identity. The counter has no separate
+package. Its public operations are:
+
+```ken
+proc with_event_counter (a : Auth) (e : Type) (r : Type)
+  (body : Resource ResourceKind.EventCounter -> HostIO a (ResourceBodyResult e r))
+  : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS]
+proc event_counter_add (a : Auth) (counter : Resource ResourceKind.EventCounter) (amount : UInt64)
+  : HostIO a (Result ResourceError (Nonblocking Unit)) visits [FS]
+proc event_counter_take (a : Auth) (counter : Resource ResourceKind.EventCounter)
+  : HostIO a (Result ResourceError (Nonblocking UInt64)) visits [FS]
+```
+
+`with_event_counter` acquires through `PrivateEventCounterOpen a` and
+settles through `PrivateBracketRelease a ResourceKind.EventCounter`.
+`private_event_counter_after_acquire` follows the existing readiness-set
+bracket pattern with the counter kind. The host uses existing
+`ResourceRelease` for settlement. No separate counter release operation
+is added.
+
+**Host and checked operations.** Append these operations in order after
+`ReadinessRearm` in `HostOpV1`, in the readiness family `0x09`:
+
+| Host operation | Code | Decimal | Resource inputs | Request operands | Request tag |
+|---|---|---|---|---|---|
+| `EventCounterOpen` | `0x0906` | 2310 | none | none | 70 |
+| `EventCounterAdd` | `0x0907` | 2311 | `Target(counter)` | amount (`u64`) | 71 |
+| `EventCounterTake` | `0x0908` | 2312 | `Target(counter)` | none | 72 |
+
+The canonical requests are `EventCounterOpen`,
+`EventCounterAdd { amount: u64 }` and `EventCounterTake`. The Add operand
+follows the request tag. Open replies `ResourceAcquired` with kind
+`EventCounter`. Add replies `Unit` or the existing `WouldBlock` (reply
+tag 21). Take replies `EventCount(u64)` or `WouldBlock`. Append
+`EventCount` at reply tag 22; neither retired tag 13 nor unused tag 14
+is reused. The wire admits `EventCount` only for Take and extends the
+existing `WouldBlock` request roster only with Add and Take. The
+interpreter uses the same reply restrictions. Existing encodings and
+the five nonblocking socket operations' reply shapes are unchanged.
+
+Append the private `FSOp` constructors after `PrivateReadinessRearm`, in
+this order:
+
+| Private `FSOp` constructor and operands | `fs_resp` |
+|---|---|
+| `PrivateEventCounterOpen a` | `Result ResourceError (Resource ResourceKind.EventCounter)` |
+| `PrivateEventCounterAdd a counter amount` | `Result ResourceError (Nonblocking Unit)` |
+| `PrivateEventCounterTake a counter` | `Result ResourceError (Nonblocking UInt64)` |
+
+`px12_counter_op_ids` carries the three checked constructor identities
+beside `px12_op_ids`, paired with the host operations in the order
+above. The interpreter decodes `amount` as `UInt64` using `to_u64` on
+its integer value and reifies the returned count using the existing
+`UInt64` representation (`EvalVal::from(n as i128)`). As before, values
+above `i64::MAX` are represented as `BigInt`, and fixed-width
+arithmetic on those values remains neutral in the interpreter.
+
+**Counter operations.** The count is in `0..=2^64-2`. Open takes no
+initial-value operand: it calls `eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC)`
+and retains the I/O identity of any failure. Semaphore mode is out of
+scope; a successor would require a separate open operation, not a flag
+on this one.
+
+Add checks and acts in this order:
+
+1. Admit the counter through ordinary resource admission. A released
+   counter is `Closed`. After admission bind only `(Target, counter)`.
+2. Refuse an amount of `0` or `2^64-1` with
+   `ResourceHostIO IOError.InvalidInput`, without a syscall. Linux
+   rejects `2^64-1`. Although Linux accepts `0`, it does not add work
+   and can trigger a new edge report on a nonzero count.
+3. Write the eight-byte native-endian amount. Success adds the full
+   amount and returns `Ok (Nonblocking.Completed Unit MkUnit)`.
+   Overflow leaves the count unchanged and returns
+   `Ok (Nonblocking.WouldBlock Unit)`. The host selects `WouldBlock`
+   only for raw `EAGAIN` or `EWOULDBLOCK` at the syscall leaf before
+   I/O error mapping, as in §1.13.4. Other failures retain their I/O
+   identity.
+
+Take admits and binds the counter as Add does, then reads eight bytes.
+At zero, raw `EAGAIN` or `EWOULDBLOCK` maps to
+`Ok (Nonblocking.WouldBlock UInt64)` at the leaf. A successful eight-byte
+read returns `Ok (Nonblocking.Completed UInt64 n)` with
+`1 ≤ n ≤ 2^64-2` and resets the count to zero. A successful read with any
+other length, including zero bytes, is `ResourceError.InvalidBounds`;
+Linux eventfd does not produce such a read. Other syscall failures
+retain their I/O identity. `WouldBlock` is a `Nonblocking` outcome,
+not an `IOError`; it has no retry classification and is not lifted into
+`SystemError`.
+
+**Fit and reports.** Extend §1.16.2's `ReadableInterest` row with
+`EventCounter`, and its `EdgeTriggered` and `OneShot` allow-list with
+this kind. No other interest fits an event counter. After admission,
+`WritableInterest`, `PeerClosedInterest` and `ChildExitedInterest`
+return `ResourceHostIO IOError.InvalidInput` before Member binding or
+any syscall. A released counter is `Closed` at admission, as for Add
+and Take. `ReadinessSet` and the other unsupported kinds stay
+`Unsupported`, and pipes stay `LevelTriggered` only. A counter's
+readable registration uses the held descriptor, interest bit
+`EPOLLIN` and the existing report mask (`EPOLLIN`, `EPOLLERR`,
+`EPOLLHUP`). Linux can report `EPOLLOUT` while the count is below its
+limit, but `WritableInterest` is out of scope here.
+
+- `LevelTriggered` reports `MemberReady tag ReadableInterest` while
+  the count is nonzero. A fresh or drained counter supplies no readiness
+  event. With no other reportable registrations a bounded wait expires.
+- `EdgeTriggered` uses `EPOLLIN | EPOLLET`. A successful add is a new
+  arrival: an add after a report produces another report even if there
+  was no intervening take. Without a new arrival the readiness report
+  does not repeat. Take drains the entire count and a subsequent take
+  answers `WouldBlock` until a new add succeeds.
+- `OneShot` uses `EPOLLIN | EPOLLONESHOT`. After the first ordinary
+  `MemberReady` it does not report readiness again until
+  `readiness_rearm`, even if the count increases. Re-arm can make the
+  next wait report an undrained count.
+
+Closing a registered counter removes its descriptor from epoll. Unless
+already deregistered, the registration is reported once as
+`MemberReleased tag` and retired by the wait sweep, armed or not, as in
+§1.16.3. The member's lifetime plan is specified in spec 71 §2.3.
+These rules do not change a prior kind's interests, report masks,
+events or wire encoding.
+
+**Error context.** `Capability.System.Error` appends
+`OpenEventCounter`, `AddEventCounter` and `TakeEventCounter` to
+`ReadinessOperation` after `RearmReadiness`, in that order. Each is
+`NonIdempotent`: open acquires, add changes the count and take resets
+it. `RearmReadiness` stays `Idempotent`. `ResourceRef` appends a nullary
+`EventCounterResource` after `ReadinessResource`; it carries no token
+or descriptor. Wrap a `ResourceHostIO` cause with `MkSystemError` using
+`ReadinessOp` with the matching case, `EventCounterResource`, the
+original `IOError` and `NoSafeContext`. No `IOError` case is added;
+other `ResourceError` cases remain resource errors.
+
+**Lane and C ABI.** All three operations are nonambient,
+`RepresentedUnavailable` and admitted by `executor_admits` on the
+interpreter lane only. They require no capability grant and use the
+`Fs` effect family (`[FS]`). They have no Cranelift consumers or native
+emitters. The §1.16.4 native diagnostic applies to each, with its
+corresponding decimal code 2310, 2311 or 2312. The C ABI catalog appends
+these `unavailable` rows after `ReadinessRearm`:
+
+| Operation | Code | Request record | Fields |
+|---|---|---|---|
+| `EventCounterOpen` | `0906` | `UnitRequestV1` | none |
+| `EventCounterAdd` | `0907` | `EventCounterAddRequestV1` | `uint64_t counter; uint64_t amount;` |
+| `EventCounterTake` | `0908` | `EventCounterTakeRequestV1` | `uint64_t counter;` |
+
+The C ABI gate refuses these operations with `OperationUnavailable`,
+and the native request decoder refuses them with `Err(-3)`. Add only
+the exhaustive unavailable arms and the resource-kind role for native
+planning; no native-tested or consumer rows are added. The §1.16.4
+consumer census applies to the appended kind, operations and reply.
+This contract adds no second thread, signal handler, kernel rule or
+trusted postulate.
 
 ## 2. The FFI surface — the `foreign` declaration
 
