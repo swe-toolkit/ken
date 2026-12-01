@@ -396,6 +396,7 @@ mod tests {
                 HostOpV1::ReadinessRegister,
                 HostOpV1::ReadinessDeregister,
                 HostOpV1::ReadinessWait,
+                HostOpV1::ReadinessRearm,
                 HostOpV1::NetAcceptNonblocking,
                 HostOpV1::NetReceiveNonblocking,
                 HostOpV1::NetSendNonblocking,

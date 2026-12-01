@@ -334,6 +334,9 @@ fn put_request(
             put_u8(out, *mode as u8);
             put_u16(out, *tag);
         }
+        CanonicalRequestV1::ReadinessRearm { tag } => {
+            put_u8(out, 69); put_u16(out, *tag);
+        }
         CanonicalRequestV1::ReadinessDeregister { tag } => {
             put_u8(out, 62);
             put_u16(out, *tag);
@@ -1117,10 +1120,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         61 => CanonicalRequestV1::ReadinessRegister {
             kind: get_resource_kind(cursor)?,
             interest: get_readiness_interest(cursor)?,
-            mode: match cursor.u8()? {
-                0 => crate::ReadinessModeV1::LevelTriggered,
-                _ => return Err(EffectTraceWireError),
-            },
+            mode: crate::ReadinessModeV1::from_code(cursor.u8()?).ok_or(EffectTraceWireError)?,
             tag: cursor.u16()?,
         },
         62 => CanonicalRequestV1::ReadinessDeregister { tag: cursor.u16()? },
@@ -1132,6 +1132,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
             buffer_start: cursor.u64()?, length: cursor.u64()?, peer: get_socket_address(cursor)?,
         },
         68 => CanonicalRequestV1::NetDatagramReceiveFromNonblocking { buffer_start: cursor.u64()?, length: cursor.u64()? },
+        69 => CanonicalRequestV1::ReadinessRearm { tag: cursor.u16()? },
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -2626,6 +2627,7 @@ mod tests {
         for (tag, request) in [
             (60, CanonicalRequestV1::ReadinessOpen), (61, register.clone()),
             (62, CanonicalRequestV1::ReadinessDeregister { tag: 65535 }),
+            (69, CanonicalRequestV1::ReadinessRearm { tag: 258 }),
             (63, CanonicalRequestV1::ReadinessWait { deadline: Some(u64::MAX) }),
             (63, CanonicalRequestV1::ReadinessWait { deadline: None }),
         ] {
@@ -2639,7 +2641,16 @@ mod tests {
         let mut bytes = Vec::new();
         put_request(&mut bytes, &register).unwrap();
         assert_eq!(bytes, [61, 8, 2, 0, 2, 1]);
-        bytes[3] = 1;
+        for (code, mode) in [(0, M::LevelTriggered), (1, M::EdgeTriggered), (2, M::OneShot)] {
+            let request = CanonicalRequestV1::ReadinessRegister {
+                kind: ResourceKindV1::SocketStream, interest: I::PeerClosed, mode, tag: 258,
+            };
+            let mut encoded = Vec::new();
+            put_request(&mut encoded, &request).unwrap();
+            assert_eq!(encoded, [61, 8, 2, code, 2, 1]);
+            assert_eq!(get_request(&mut Cursor { bytes: &encoded, position: 0 }), Ok(request));
+        }
+        bytes[3] = 3;
         assert_eq!(get_request(&mut Cursor { bytes: &bytes, position: 0 }), Err(EffectTraceWireError));
         let mut bytes = Vec::new();
         let reply = CanonicalReplyV1::Readiness(O::Ready(E::MemberReady(0, I::Readable), vec![E::MemberReleased(65535)]));

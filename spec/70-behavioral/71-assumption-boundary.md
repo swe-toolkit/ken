@@ -227,10 +227,12 @@ kind. The plan of each registrable kind (`SocketListener`, `SocketStream`,
 `(ReadinessRegister, Member)` in its global inventory, immediately before
 `(ResourceRelease, Target)`. In the `PipeRead` plan this point follows
 `(ResourceStreamRead, File)`; in the `PipeWrite` plan it follows
-`(ResourceStreamWrite, File)`. The `ReadinessSet` plan lists
-`ReadinessRegister` only at `Target`. Deregistration and wait bind only
-`(Target, set)`, because each can lawfully succeed after a member's
-settlement.
+`(ResourceStreamWrite, File)`. The `ReadinessSet` plan lists both
+`ReadinessRegister` and `ReadinessRearm` only at `Target`. Its global
+inventory places `(ReadinessRearm, Target)` after `(ReadinessWait, Target)`
+and before `(ResourceRelease, Target)`. Deregistration, re-arm and wait
+bind only `(Target, set)`, because each can lawfully succeed after a
+member's settlement. No member plan gains a re-arm binding point.
 
 Here `file`, `buffer`, and `released` stand for runtime-bound
 `ResourceTraceIdentityV1` values, not target-level serialized witnesses. In Ken

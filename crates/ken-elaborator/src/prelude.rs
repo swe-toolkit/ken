@@ -337,12 +337,12 @@ pub fn empty_prelude_env() -> PreludeEnv {
         px10_op_ids: [z; 9],
         px11_op_ids: [z; 14],
         resolve_op_id: z,
-        px12_op_ids: [z; 4],
+        px12_op_ids: [z; 5],
         px12_nonblocking_op_ids: [z; 5],
         px12_nonblocking_ids: [z; 2],
         px12_kind_ids: [z; 1],
         px12_interest_ids: [z; 4],
-        px12_mode_ids: [z; 1],
+        px12_mode_ids: [z; 3],
         px12_event_ids: [z; 2],
         px12_outcome_ids: [z; 2],
         px10_kind_ids: [z; 4],
@@ -531,12 +531,12 @@ pub struct PreludeEnv {
     /// `PrivateResolveName` (spec 38 §1.13.3). Kept apart from
     /// `px11_op_ids`, which stays the fourteen Net constructors in code order.
     pub resolve_op_id: GlobalId,
-    pub px12_op_ids: [GlobalId; 4],
+    pub px12_op_ids: [GlobalId; 5],
     pub px12_nonblocking_op_ids: [GlobalId; 5],
     pub px12_nonblocking_ids: [GlobalId; 2],
     pub px12_kind_ids: [GlobalId; 1],
     pub px12_interest_ids: [GlobalId; 4],
-    pub px12_mode_ids: [GlobalId; 1],
+    pub px12_mode_ids: [GlobalId; 3],
     pub px12_event_ids: [GlobalId; 2],
     pub px12_outcome_ids: [GlobalId; 2],
     pub px10_kind_ids: [GlobalId; 4],
@@ -941,7 +941,7 @@ struct PreludeOperationIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
-    px12_op_ids: [GlobalId; 4],
+    px12_op_ids: [GlobalId; 5],
     px12_nonblocking_op_ids: [GlobalId; 5],
 }
 
@@ -967,11 +967,11 @@ struct PreludeResourceIds {
     resolve_op_id: GlobalId,
     px12_kind_ids: [GlobalId; 1],
     px12_interest_ids: [GlobalId; 4],
-    px12_mode_ids: [GlobalId; 1],
+    px12_mode_ids: [GlobalId; 3],
     px12_event_ids: [GlobalId; 2],
     px12_outcome_ids: [GlobalId; 2],
     px12_nonblocking_ids: [GlobalId; 2],
-    px12_op_ids: [GlobalId; 4],
+    px12_op_ids: [GlobalId; 5],
     px12_nonblocking_op_ids: [GlobalId; 5],
     px10_kind_ids: [GlobalId; 4],
     px10_exit_ids: [GlobalId; 2],
@@ -2648,13 +2648,14 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![readiness_set_t.clone(), resource_kind_t, resource_of_latest_kind_t,
                     Term::indformer(elab.globals["ReadinessInterest"], vec![]),
                     Term::indformer(elab.globals["ReadinessMode"], vec![]), uint16_t.clone()]),
-                named(vec![readiness_set_t.clone(), uint16_t]),
-                named(vec![readiness_set_t, Term::indformer(elab.globals["Deadline"], vec![])]),
+                named(vec![readiness_set_t.clone(), uint16_t.clone()]),
+                named(vec![readiness_set_t.clone(), Term::indformer(elab.globals["Deadline"], vec![])]),
                 named(vec![resource_socket_listener_t]),
                 named(vec![resource_socket_stream_t.clone(), resource_buffer_t.clone(), int_t.clone(), int_t.clone()]),
                 named(vec![resource_socket_stream_t, resource_buffer_t.clone(), int_t.clone(), int_t.clone(), resource_buffer_t.clone()]),
                 named(vec![resource_socket_datagram_t.clone(), resource_buffer_t.clone(), int_t.clone(), int_t.clone(), resource_buffer_t.clone(), socket_address_t]),
                 named(vec![resource_socket_datagram_t, resource_buffer_t, int_t.clone(), int_t]),
+                named(vec![readiness_set_t, uint16_t]),
             ]
         },
     })
@@ -2727,6 +2728,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetSendNonblocking",
         "PrivateNetDatagramSendToNonblocking",
         "PrivateNetDatagramReceiveFromNonblocking",
+        "PrivateReadinessRearm",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2770,7 +2772,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateNetDatagramSendToNonblocking",
         "PrivateNetDatagramReceiveFromNonblocking",
     ].map(|name| elab.globals[name]);
-    let px12_op_ids = ["PrivateReadinessOpen", "PrivateReadinessRegister", "PrivateReadinessDeregister", "PrivateReadinessWait"].map(|name| elab.globals[name]);
+    let px12_op_ids = ["PrivateReadinessOpen", "PrivateReadinessRegister", "PrivateReadinessDeregister", "PrivateReadinessWait", "PrivateReadinessRearm"].map(|name| elab.globals[name]);
     Ok(PreludeOperationIds {
         private_fs_open_id,
         private_fs_open_directory_id,
@@ -2830,7 +2832,7 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         px12_nonblocking_ids: ["Completed", "WouldBlock"].map(|name| elab.globals[name]),
         px12_kind_ids: ["ResourceKind.ReadinessSet"].map(|name| elab.globals[name]),
         px12_interest_ids: ["ReadableInterest", "WritableInterest", "PeerClosedInterest", "ChildExitedInterest"].map(|name| elab.globals[name]),
-        px12_mode_ids: ["LevelTriggered"].map(|name| elab.globals[name]),
+        px12_mode_ids: ["LevelTriggered", "EdgeTriggered", "OneShot"].map(|name| elab.globals[name]),
         px12_event_ids: ["MemberReady", "MemberReleased"].map(|name| elab.globals[name]),
         px12_outcome_ids: ["ReadinessReady", "ReadinessExpired"].map(|name| elab.globals[name]),
         px10_kind_ids: seed.px10_kind_ids,
@@ -2927,7 +2929,8 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateNetReceiveNonblocking stream buffer start length |-> Result ResourceError (Nonblocking ReadProgress); \
            PrivateNetSendNonblocking stream buffer start length origin |-> Result ResourceError (Nonblocking WriteProgress); \
            PrivateNetDatagramSendToNonblocking socket buffer start length origin peer |-> Result ResourceError (Nonblocking Unit); \
-           PrivateNetDatagramReceiveFromNonblocking socket buffer start length |-> Result ResourceError (Nonblocking DatagramReceipt) \
+           PrivateNetDatagramReceiveFromNonblocking socket buffer start length |-> Result ResourceError (Nonblocking DatagramReceipt); \
+           PrivateReadinessRearm set tag |-> Result ResourceError Unit \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3467,6 +3470,7 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateNetSendNonblocking",
         "PrivateNetDatagramSendToNonblocking",
         "PrivateNetDatagramReceiveFromNonblocking",
+        "PrivateReadinessRearm",
         "private_net_error",
         "private_net_after_acquire",
         "private_readiness_after_acquire",

@@ -9,7 +9,7 @@ use std::io::{self, Read};
 
 #[path = "effect_v1/readiness.rs"]
 mod readiness;
-pub use readiness::{ReadinessEventV1, ReadinessInterestV1, ReadinessModeV1, ReadinessOutcomeV1, ReadinessRegistrationV1};
+pub use readiness::{ReadinessControlV1, ReadinessEventV1, ReadinessInterestV1, ReadinessModeV1, ReadinessOutcomeV1, ReadinessRegistrationV1};
 
 /// Nanoseconds since this process first reads its monotonic clock.
 pub fn monotonic_nanoseconds_v1() -> u128 {
@@ -124,6 +124,7 @@ pub enum HostOpV1 {
     NetSendNonblocking = 0x0711,
     NetDatagramSendToNonblocking = 0x0712,
     NetDatagramReceiveFromNonblocking = 0x0713,
+    ReadinessRearm = 0x0905,
 }
 
 impl HostOpV1 {
@@ -249,7 +250,8 @@ impl HostOpV1 {
             Self::NetReceiveNonblocking => Some(Self::NetSendNonblocking),
             Self::NetSendNonblocking => Some(Self::NetDatagramSendToNonblocking),
             Self::NetDatagramSendToNonblocking => Some(Self::NetDatagramReceiveFromNonblocking),
-            Self::NetDatagramReceiveFromNonblocking => None,
+            Self::NetDatagramReceiveFromNonblocking => Some(Self::ReadinessRearm),
+            Self::ReadinessRearm => None,
         }
     }
 
@@ -334,6 +336,7 @@ impl HostOpV1 {
             | Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
+            | Self::ReadinessRearm
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -355,6 +358,7 @@ impl HostOpV1 {
                     | Self::ReadinessOpen
                     | Self::ReadinessRegister
                     | Self::ReadinessDeregister
+                    | Self::ReadinessRearm
                     | Self::ReadinessWait
                     | Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
@@ -415,6 +419,7 @@ impl HostOpV1 {
             | Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
+            | Self::ReadinessRearm
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -952,7 +957,7 @@ pub fn host_effect_wire_layout_v1(
         HostOpV1::ReadinessOpen => Vec::new(),
         HostOpV1::ReadinessRegister => ["set", "member", "member_kind", "interest", "mode", "tag"]
             .into_iter().map(|name| checked_u32(field(name)?)).collect::<Result<_, _>>()?,
-        HostOpV1::ReadinessDeregister => vec![checked_u32(field("set")?)?, checked_u32(field("tag")?)?],
+        HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm => vec![checked_u32(field("set")?)?, checked_u32(field("tag")?)?],
         HostOpV1::ReadinessWait => vec![checked_u32(field("set")?)?, checked_u32(field("deadline")?)?],
         // Every operation has a wire layout above. There is deliberately no
         // wildcard: a new operation is a build break here until it gets one.
@@ -2961,9 +2966,9 @@ pub trait HostEffectBackendV1 {
     }
     fn readiness_control(
         &mut self, epoll: std::os::fd::BorrowedFd<'_>, member: std::os::fd::BorrowedFd<'_>,
-        add: Option<(u16, ReadinessInterestV1)>,
+        action: ReadinessControlV1,
     ) -> Result<(), IoErrorIdentityV1> {
-        readiness::control(epoll, member, add)
+        readiness::control(epoll, member, action)
     }
     fn readiness_poll(
         &mut self, epoll: std::os::fd::BorrowedFd<'_>, maxevents: usize, timeout: i32,
@@ -3405,6 +3410,7 @@ impl HostOpV1 {
             | Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
+            | Self::ReadinessRearm
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -3437,6 +3443,7 @@ impl HostOpV1 {
             | Self::NetStreamOptionSet
             | Self::NetStreamOptionGet
             | Self::ReadinessDeregister
+            | Self::ReadinessRearm
             | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
             Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
             Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
@@ -3688,7 +3695,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::FsWriteAt | HostOpV1::ResourceStreamWrite | HostOpV1::NetSend | HostOpV1::NetSendNonblocking | HostOpV1::NetDatagramSendTo | HostOpV1::NetDatagramSendToNonblocking, ResourceInputsV1::FileBufferSpan { .. })
             | (HostOpV1::ProcessPlanPush | HostOpV1::ProcessSpawn | HostOpV1::ProcessTakePipe | HostOpV1::ProcessWait | HostOpV1::ProcessSignal | HostOpV1::NetAccept | HostOpV1::NetAcceptNonblocking | HostOpV1::NetShutdown | HostOpV1::NetLocalAddress | HostOpV1::NetDatagramLocalAddress | HostOpV1::NetStreamOptionSet | HostOpV1::NetStreamOptionGet, ResourceInputsV1::Target(_))
             | (HostOpV1::ReadinessRegister, ResourceInputsV1::ReadinessMember { .. })
-            | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessWait, ResourceInputsV1::Target(_))
+            | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm | HostOpV1::ReadinessWait, ResourceInputsV1::Target(_))
             | (
                 HostOpV1::BufferAllocate
                     | HostOpV1::MappingAllocate
@@ -3819,6 +3826,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::ReadinessOpen, CanonicalRequestV1::ReadinessOpen)
             | (HostOpV1::ReadinessRegister, CanonicalRequestV1::ReadinessRegister { .. })
             | (HostOpV1::ReadinessDeregister, CanonicalRequestV1::ReadinessDeregister { .. })
+            | (HostOpV1::ReadinessRearm, CanonicalRequestV1::ReadinessRearm { .. })
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -4840,6 +4848,10 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             let ResourceInputsV1::Target(set) = resource else { unreachable!("validated resource shape") };
             resources.readiness_deregister(backend, set, *tag, &mut resource_bindings).map(|()| CanonicalReplyV1::Unit)
         }
+        (HostOpV1::ReadinessRearm, CanonicalRequestV1::ReadinessRearm { tag }) => {
+            let ResourceInputsV1::Target(set) = resource else { unreachable!("validated resource shape") };
+            resources.readiness_rearm(backend, revocation, set, *tag, &mut resource_bindings).map(|()| CanonicalReplyV1::Unit)
+        }
         (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { deadline }) => {
             let ResourceInputsV1::Target(set) = resource else { unreachable!("validated resource shape") };
             resources.readiness_wait(backend, revocation, set, *deadline, &mut resource_bindings).map(CanonicalReplyV1::Readiness)
@@ -5167,6 +5179,7 @@ pub enum CanonicalRequestV1 {
     NetSendNonblocking { buffer_start: u64, length: u64 },
     NetDatagramSendToNonblocking { buffer_start: u64, length: u64, peer: crate::SocketAddressV1 },
     NetDatagramReceiveFromNonblocking { buffer_start: u64, length: u64 },
+    ReadinessRearm { tag: u16 },
     ResourceRelease,
 }
 
@@ -6233,6 +6246,7 @@ mod tests {
             HostOpV1::NetSendNonblocking,
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
+            HostOpV1::ReadinessRearm,
         ];
         for operation in HostOpV1::ALL {
             let capability_admitted = expected.contains(&operation);
@@ -6308,6 +6322,7 @@ mod tests {
             HostOpV1::NetSendNonblocking,
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
+            HostOpV1::ReadinessRearm,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6657,6 +6672,7 @@ mod tests {
             HostOpV1::NetSendNonblocking,
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
+            HostOpV1::ReadinessRearm,
         ];
         let px10_process = [
             HostOpV1::ResourceStreamRead,
@@ -7020,6 +7036,7 @@ mod tests {
             HostOpV1::NetSendNonblocking,
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
+            HostOpV1::ReadinessRearm,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();
