@@ -1,7 +1,7 @@
 ---
 id: PX12-EVENTFD
 title: "Spec 38 §1.16.4 names PX12-EVENTFD as a readiness successor, but Ken has no event-counter resource, so a single-threaded Ken service cannot wake its own readiness wait from a completed step or count pending work in a registrable descriptor. Add a nonblocking eventfd resource, its open, read and write operations, and ReadableInterest registration on the host and interpreter lanes, the native lane keeping its typed refusal"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1
