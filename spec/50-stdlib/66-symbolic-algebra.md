@@ -2043,3 +2043,44 @@ assembled AC-T, official seed execution, CI or landing evidence.
 The fifteen public operations and all §§1–26 operation and law types
 are unchanged. Section 27 raises the public theorem count from
 forty-five to forty-six.
+
+## 28. Powers preserve absence of a variable
+
+`Algorithm.SymbolicAlgebra.NatPolynomial` must export this public
+Transparent checked theorem in the §2 fence, immediately after
+`normalize_fresh` and before `deriv_substitute`:
+
+```ken
+pub theorem expr_pow_fresh
+      (v : Nat) (e : Expr) (n : Nat)
+    : Equal Bool (occurs v e) False → Equal Bool (occurs v (expr_pow e n)) False
+```
+
+The only premise is syntactic absence of `v` from `e`. The conclusion
+is absence from `expr_pow e n` for every exponent, including zero.
+The proof inducts on `n`. At `Zero`, `expr_pow e Zero` reduces to
+`EConst (Suc Zero)` and `occurs` returns `False`, so `Proved` closes the
+result. At `Suc k`, the power is `EMul (expr_pow e k) e`. Occurrence in
+the product is the Boolean disjunction of occurrence in its factors.
+The existing private `bool_or_false_both` combines the induction
+hypothesis for the first factor with the absence premise for the second.
+No helper, import, export outside NatPolynomial or `Axiom` is added.
+
+The converse fails at `v = Zero`, `e = EVar Zero`, `n = Zero`: the base
+contains `Zero`, but its zeroth power is the constant one and has no
+variable. The square of the same base still contains `Zero`.
+
+Architect AC-0 (`evt_2nd9c9p56nhns`) checked the law in scratch on
+`803c21e67`, with exact trusted `GlobalId` sets unchanged (114 → 114).
+The open client cites the NatPolynomial-owned Transparent law. Bare
+`Refl`, `Proved` and the absence premise each refuse on that goal.
+The closed converse twin refuses with `KernelRejected(TypeMismatch)`
+in its own declaration. The four closed controls and the separate
+`converse_refuted` proof check without citing the law. A selective
+import of `bool_or_false_both` refuses with `UnboundName`. These are
+scratch results, not assembled AC-T, official seed execution, CI or
+landing evidence.
+
+The fifteen public operations and all §§1–27 operation and law types
+are unchanged. Section 28 raises the public theorem count from
+forty-six to forty-seven.

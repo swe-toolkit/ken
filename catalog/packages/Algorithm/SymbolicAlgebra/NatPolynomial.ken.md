@@ -74,6 +74,7 @@ substitutions produce equal expressions at every occurring index.
 in the expression is absent from the substituted result. `deriv_fresh`
 follows it and preserves absence under differentiation. `normalize_fresh`
 follows and preserves absence under normalization.
+`expr_pow_fresh` follows and preserves absence under powers.
 `deriv_absent_factor` pulls a left factor in which the variable does not occur
 out of a derivative, up to `poly_eq`; `deriv_const_factor` is its literal case.
 `deriv_absent_factor_right` gives the corresponding law for a right factor.
@@ -1511,6 +1512,20 @@ pub theorem normalize_fresh
       (v : Nat) (e : Expr)
     : Equal Bool (occurs v e) False → Equal Bool (occurs v (normalize e)) False =
   monomials_fresh v e
+
+pub theorem expr_pow_fresh
+      (v : Nat) (e : Expr) (n : Nat)
+    : Equal Bool (occurs v e) False → Equal Bool (occurs v (expr_pow e n)) False =
+  match n {
+    Zero ↦ λabsent. Proved;
+    Suc k ↦
+      λabsent.
+        bool_or_false_both
+          (occurs v (expr_pow e k))
+          (occurs v e)
+          (expr_pow_fresh v e k absent)
+          absent
+  }
 
 pub theorem deriv_substitute
       (v : Nat)
@@ -3837,6 +3852,14 @@ append step to join lists made by `scale_monomials_fresh`.
 `EMul (EConst Zero) (EVar Zero)` contains variable `Zero`, but the zero
 factor leaves no monomials, so normalization gives `EConst Zero`.
 
+`expr_pow_fresh` uses induction on the exponent `n`. At `Zero`,
+`expr_pow e Zero` computes to `EConst (Suc Zero)`, which contains no
+variables, so `Proved` closes the goal. At `Suc k`, the power unfolds to
+`EMul (expr_pow e k) e`. The private `bool_or_false_both` combines absence
+from the smaller power by induction with absence from `e` by premise. The
+converse fails: `EVar Zero` contains variable `Zero`, but its zeroth power
+does not.
+
 For derivative after substitution, induction on the expression uses the two
 pointwise derivative premises on a variable. The product case reuses
 `eval_substitute` for its underived factors, then lifts the induction
@@ -3960,7 +3983,7 @@ specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
 `Expr`, `Monomial`, `Poly`, their exported constructors, fifteen operations,
-and forty-six checked theorems; Horner, substitution, differentiation and
+and forty-seven checked theorems; Horner, substitution, differentiation and
 normalization expose no additional helper beyond those operations and laws. Definition
 locates the implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
@@ -3991,10 +4014,15 @@ and confirms that neither `Proved` nor the left-factor law closes its open row.
 The §27 package test checks the [normalization-freshness seed], including the
 open law application, the zero-factor controls and checked refutation, and
 the refusal of the converse, without adding any trusted identities.
+The §28 package test checks the [power-freshness seed]: the open law, the
+zeroth-power and square controls, and the checked refutation and refusal of
+the converse. Loading the package leaves the trusted identities unchanged.
 
 [right-factor-seed]: ../../../../conformance/stdlib/symbolic-algebra/seed-derivative-absent-factor-right.md
 [normalization-freshness seed]:
  ../../../../conformance/stdlib/symbolic-algebra/seed-normalize-fresh.md
+[power-freshness seed]:
+ ../../../../conformance/stdlib/symbolic-algebra/seed-expr-pow-fresh.md
 
 The §13 package test applies the pointwise law under a selective import at
 arbitrary substitutions and expression, checks its owner and unchanged
