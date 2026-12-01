@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-INDEXED-CONVOY-LOWERING
 title: "A dependent match on two same-indexed vectors elaborates to a convoy, a recursive eliminator whose motive is a Π telescope over an erased equation, so its result and each computational IH answer are functions. Native lowering compiles recursors for first-order answers only, and the native runtime has no durable closure lane, so a Vec zip refuses at the motive guard. Raise each method's arity by the motive telescope's runtime-visible binders in erasure, so each saturated IH use is a direct call, and refuse a partially applied IH at admission"
-status: ready
+status: active
 owner: runtime
 size: L
 tier: T1

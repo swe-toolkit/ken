@@ -1,7 +1,7 @@
 ---
 id: SPEC-TIME-MERGE-ALL-SORTED-SORT-CONCAT
 title: "Spec 69 §26 proves that merging two sorted traces is sorting their append, and §23 that merging time-ordered batches is sorting their concatenation, but no law covers merging arbitrary batches each sorted first, so a client that sorts per-source event batches before merging them must re-derive that the result is the sort of all events. Rule from a checked D0 at zero trust that merging the sorted batches equals sorting their concatenation, for every list of traces, and give a seed whose refused twin drops the per-batch sort"
-status: active
+status: merged
 owner: spec
 size: S
 tier: T1
