@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use ken_elaborator::{ElabEnv, ElabError};
-use ken_kernel::{Decl, GlobalId, Term};
+use ken_elaborator::parser::parse_decls;
+use ken_elaborator::{Decl as SourceDecl, ElabEnv, ElabError};
+use ken_kernel::{Decl, GlobalId, KernelError, Term};
 
 const INTERVAL: &str = "Algorithm.Numeric.RationalInterval";
 const LAW: &str = "Algorithm.Numeric.RationalInterval.interval_width_mul_point";
@@ -134,6 +135,29 @@ fn expect_refusal(env: &mut ElabEnv, source: &str, label: &str) {
     eprintln!("{label} refused: {error:?}");
 }
 
+// The seed promises a kernel type mismatch in each isolated addition claim.
+fn expect_addition_mismatch(env: &mut ElabEnv, source: &str, claim_name: &str) {
+    let decls = parse_decls(source).expect("the isolated addition claim parses");
+    let [SourceDecl::TheoremDecl {
+        name, span: claim, ..
+    }] = decls.as_slice()
+    else {
+        panic!("{claim_name}: expected one isolated theorem");
+    };
+    assert_eq!(name, claim_name);
+    match env.elaborate_file(source) {
+        Err(ElabError::KernelRejected {
+            error: KernelError::TypeMismatch { .. },
+            span,
+        }) if claim.start <= span.start && span.start < span.end && span.end <= claim.end => {
+            eprintln!("{claim_name}: kernel type mismatch at {span:?}");
+        }
+        other => {
+            panic!("{claim_name}: expected a kernel type mismatch within {claim:?}, got {other:?}")
+        }
+    }
+}
+
 /// Promise class: durable invariant (§27).
 /// The client cites the owned, checked law and the exact inherited trust sets
 /// agree at each load point; this does not claim the providers add no trust.
@@ -185,7 +209,7 @@ fn closed_widths_distinguish_scaling_from_shifting() {
     }
     env.elaborate_file(INVERTED_LAW)
         .expect("the inverted law instance requires no endpoint-order proof");
-    expect_refusal(&mut env, WRONG_CLOSED_WIDTH, "add_width_is_four");
+    expect_addition_mismatch(&mut env, WRONG_CLOSED_WIDTH, "add_width_is_four");
 }
 
 /// Promise class: durable invariant (§27).
@@ -195,18 +219,18 @@ fn closed_widths_distinguish_scaling_from_shifting() {
 #[test]
 fn the_width_law_refuses_open_and_closed_addition_twins() {
     let open_width = format!("{OPEN_WIDTH}{OPEN_PROOF}");
-    for (label, product) in [
-        ("open twin", open_width.as_str()),
-        ("closed twin", CLOSED_WIDTH),
+    for (claim_name, product) in [
+        ("open_width", open_width.as_str()),
+        ("closed_width", CLOSED_WIDTH),
     ] {
         fresh_client()
             .0
             .elaborate_file(product)
-            .unwrap_or_else(|error| panic!("product control for {label}: {error:?}"));
+            .unwrap_or_else(|error| panic!("product control for {claim_name}: {error:?}"));
         let product_call = "(interval_mul ";
         assert_eq!(product.matches(product_call).count(), 1);
         let twin = product.replacen(product_call, "(interval_add ", 1);
-        expect_refusal(&mut fresh_client().0, &twin, label);
+        expect_addition_mismatch(&mut fresh_client().0, &twin, claim_name);
     }
 }
 
