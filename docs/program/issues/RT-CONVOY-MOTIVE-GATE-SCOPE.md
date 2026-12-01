@@ -1,7 +1,7 @@
 ---
 id: RT-CONVOY-MOTIVE-GATE-SCOPE
 title: "RT-NATIVE-INDEXED-CONVOY-LOWERING widened the index-only motive gate past the convoy: a non-convoy recursive match whose arms return a function now passes admission as IndexDependent and reaches native object emission, which refuses it with an internal closure-arity N0003 instead of the named E0075 admission refusal. Restore the admission refusal for every function-valued motive the convoy lane does not lower, so a closure-arity disagreement is not reachable from checked source"
-status: active
+status: merged
 owner: runtime
 size: S
 tier: T1

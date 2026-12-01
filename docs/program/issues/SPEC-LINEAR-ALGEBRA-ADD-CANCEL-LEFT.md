@@ -1,7 +1,7 @@
 ---
 id: SPEC-LINEAR-ALGEBRA-ADD-CANCEL-LEFT
 title: "Spec 65 §20 gives vector and matrix addition right cancellation, but no left form, so a client holding zs + xs = zs + ys must commute both sides itself before it can cancel. Rule from a checked D0 at zero trust that vector_add and matrix_add cancel on the left at every dimension, and state both with a seed whose refused twin has no shared summand"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1

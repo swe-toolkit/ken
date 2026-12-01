@@ -1,7 +1,7 @@
 ---
 id: PX11-NATIVE-RESOLVER-PARITY
 title: "Spec 38 §1.13.3's injected resolver runs only on the host and interpreter lanes: a native build of a program that calls resolve_name fails with N0001 because ResolveName is a represented unavailable lane, while every other PX11 socket operation is NativeTested. Make ResolveName NativeTested, with the native runner reading the declared table once at grant time and returning the same addresses, errors and order as the interpreter"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
