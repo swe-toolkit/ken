@@ -338,6 +338,13 @@ fn put_request(
             put_u8(out, 62);
             put_u16(out, *tag);
         }
+        CanonicalRequestV1::NetAcceptNonblocking => put_u8(out, 64),
+        CanonicalRequestV1::NetReceiveNonblocking { buffer_start, length } => { put_u8(out, 65); put_u64(out, *buffer_start); put_u64(out, *length); }
+        CanonicalRequestV1::NetSendNonblocking { buffer_start, length } => { put_u8(out, 66); put_u64(out, *buffer_start); put_u64(out, *length); }
+        CanonicalRequestV1::NetDatagramSendToNonblocking { buffer_start, length, peer } => {
+            put_u8(out, 67); put_u64(out, *buffer_start); put_u64(out, *length); put_socket_address(out, peer)?;
+        }
+        CanonicalRequestV1::NetDatagramReceiveFromNonblocking { buffer_start, length } => { put_u8(out, 68); put_u64(out, *buffer_start); put_u64(out, *length); }
         CanonicalRequestV1::ReadinessWait { deadline } => {
             put_u8(out, 63);
             put_option(out, *deadline, put_u64);
@@ -495,6 +502,7 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
                 put_socket_address(out, address)?;
             }
         }
+        CanonicalReplyV1::WouldBlock => put_u8(out, 21),
         CanonicalReplyV1::Readiness(outcome) => {
             put_u8(out, 20);
             match outcome {
@@ -835,6 +843,7 @@ pub fn encode_linked_effect_trace(
             put_role(&mut out, *role);
             put_u64(&mut out, identity.0);
         }
+        validate_nonblocking_shape(event.operation, &event.request, &event.outcome)?;
         put_request(&mut out, &event.request)?;
         match &event.outcome {
             CanonicalOutcomeV1::Success(reply) => {
@@ -1116,6 +1125,13 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         },
         62 => CanonicalRequestV1::ReadinessDeregister { tag: cursor.u16()? },
         63 => CanonicalRequestV1::ReadinessWait { deadline: get_option(cursor, Cursor::u64)? },
+        64 => CanonicalRequestV1::NetAcceptNonblocking,
+        65 => CanonicalRequestV1::NetReceiveNonblocking { buffer_start: cursor.u64()?, length: cursor.u64()? },
+        66 => CanonicalRequestV1::NetSendNonblocking { buffer_start: cursor.u64()?, length: cursor.u64()? },
+        67 => CanonicalRequestV1::NetDatagramSendToNonblocking {
+            buffer_start: cursor.u64()?, length: cursor.u64()?, peer: get_socket_address(cursor)?,
+        },
+        68 => CanonicalRequestV1::NetDatagramReceiveFromNonblocking { buffer_start: cursor.u64()?, length: cursor.u64()? },
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1154,7 +1170,9 @@ fn validate_transfer_request_bound(
             CanonicalRequestV1::FsReadAt { length, .. }
             | CanonicalRequestV1::ResourceStreamRead { length, .. }
             | CanonicalRequestV1::NetReceive { length, .. }
+            | CanonicalRequestV1::NetReceiveNonblocking { length, .. }
             | CanonicalRequestV1::NetDatagramReceiveFrom { length, .. }
+            | CanonicalRequestV1::NetDatagramReceiveFromNonblocking { length, .. }
                 if transferred.effective_request() <= *length =>
             {
                 Ok(())
@@ -1165,6 +1183,7 @@ fn validate_transfer_request_bound(
             CanonicalRequestV1::FsWriteAt { length, .. }
             | CanonicalRequestV1::ResourceStreamWrite { length, .. }
             | CanonicalRequestV1::NetSend { length, .. }
+            | CanonicalRequestV1::NetSendNonblocking { length, .. }
                 if transferred.effective_request() <= *length =>
             {
                 Ok(())
@@ -1321,6 +1340,7 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
             }
             CanonicalReplyV1::SocketAddresses(addresses)
         }
+        21 => CanonicalReplyV1::WouldBlock,
         20 => CanonicalReplyV1::Readiness(match cursor.u8()? {
             0 => crate::ReadinessOutcomeV1::Expired,
             1 => {
@@ -1596,6 +1616,7 @@ pub fn decode_linked_effect_trace(bytes: &[u8]) -> Result<LinkedEffectTrace, Eff
             1 => CanonicalOutcomeV1::Error(get_error(&mut cursor)?),
             _ => return Err(EffectTraceWireError),
         };
+        validate_nonblocking_shape(operation, &request, &outcome)?;
         validate_transfer_request_bound(&request, &outcome)?;
         effect_trace.push(EffectEvent {
             sequence,
@@ -1640,11 +1661,51 @@ pub fn decode_linked_effect_trace(bytes: &[u8]) -> Result<LinkedEffectTrace, Eff
     })
 }
 
+fn validate_nonblocking_shape(
+    op: HostOpV1,
+    request: &CanonicalRequestV1,
+    outcome: &CanonicalOutcomeV1,
+) -> Result<(), EffectTraceWireError> {
+    use CanonicalReplyV1 as Reply;
+    use CanonicalRequestV1 as Request;
+    let request_op = match request {
+        Request::NetAcceptNonblocking => Some(HostOpV1::NetAcceptNonblocking),
+        Request::NetReceiveNonblocking { .. } => Some(HostOpV1::NetReceiveNonblocking),
+        Request::NetSendNonblocking { .. } => Some(HostOpV1::NetSendNonblocking),
+        Request::NetDatagramSendToNonblocking { .. } => Some(HostOpV1::NetDatagramSendToNonblocking),
+        Request::NetDatagramReceiveFromNonblocking { .. } => Some(HostOpV1::NetDatagramReceiveFromNonblocking),
+        _ => None,
+    };
+    let nonblocking = matches!(op,
+        HostOpV1::NetAcceptNonblocking
+        | HostOpV1::NetReceiveNonblocking
+        | HostOpV1::NetSendNonblocking
+        | HostOpV1::NetDatagramSendToNonblocking
+        | HostOpV1::NetDatagramReceiveFromNonblocking
+    );
+    if (nonblocking || request_op.is_some()) && request_op != Some(op) {
+        return Err(EffectTraceWireError);
+    }
+    let CanonicalOutcomeV1::Success(reply) = outcome else { return Ok(()); };
+    let valid = match (op, reply) {
+        (_, Reply::WouldBlock) => nonblocking,
+        (HostOpV1::NetAcceptNonblocking, Reply::ResourceAcquired {
+            resource_kind: ResourceKindV1::SocketStream, ..
+        })
+        | (HostOpV1::NetReceiveNonblocking, Reply::ReadProgress(_))
+        | (HostOpV1::NetSendNonblocking, Reply::WriteProgress(_))
+        | (HostOpV1::NetDatagramSendToNonblocking, Reply::Unit)
+        | (HostOpV1::NetDatagramReceiveFromNonblocking, Reply::DatagramReceipt(_)) => true,
+        _ => !nonblocking,
+    };
+    if valid { Ok(()) } else { Err(EffectTraceWireError) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// MEASURED: absent time consumes only its tag; Some(0) adds 16 payload
+/// MEASURED: absent time consumes only its tag; Some(0) adds 16 payload
     /// bytes and malformed tags do not decode. CLAIMED: wire absence has no
     /// numeric representation. THE GAP: both execution lanes must honor it.
     #[test]
@@ -2587,6 +2648,50 @@ mod tests {
         assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Ok(reply));
         bytes[15..17].copy_from_slice(&[0, 0]);
         assert_eq!(get_reply(&mut Cursor { bytes: &bytes, position: 0 }), Err(EffectTraceWireError));
+    }
+
+    /// Normative compatibility vector: §1.13.4 tags and operation-local replies.
+    #[test]
+    fn nonblocking_tags_round_trip_and_reply_shapes_are_operation_local() {
+        use CanonicalReplyV1 as Reply;
+        use CanonicalRequestV1 as Request;
+        use HostOpV1 as Op;
+        let rows = [
+            (Op::NetAcceptNonblocking, 64, Request::NetAcceptNonblocking),
+            (Op::NetReceiveNonblocking, 65, Request::NetReceiveNonblocking { buffer_start: 3, length: 7 }),
+            (Op::NetSendNonblocking, 66, Request::NetSendNonblocking { buffer_start: 4, length: 8 }),
+            (Op::NetDatagramSendToNonblocking, 67, Request::NetDatagramSendToNonblocking {
+                buffer_start: 5, length: 9, peer: crate::SocketAddressV1::Inet4 { octets: [127, 0, 0, 1], port: 1234 },
+            }),
+            (Op::NetDatagramReceiveFromNonblocking, 68, Request::NetDatagramReceiveFromNonblocking { buffer_start: 6, length: 10 }),
+        ];
+        let mut trace = representative_trace();
+        trace.effect_trace.clear();
+        for (operation, tag, request) in rows {
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, &request).unwrap();
+            assert_eq!(bytes[0], tag);
+            let mut cursor = Cursor { bytes: &bytes, position: 0 };
+            assert_eq!(get_request(&mut cursor), Ok(request.clone()));
+            assert_eq!(cursor.remaining(), 0);
+            trace.effect_trace.push(EffectEvent {
+                sequence: trace.effect_trace.len() as u64, operation, request,
+                capability: None, resource_bindings: vec![],
+                outcome: CanonicalOutcomeV1::Success(Reply::WouldBlock),
+            });
+        }
+        let mut reply = Vec::new();
+        put_reply(&mut reply, &Reply::WouldBlock).unwrap();
+        assert_eq!(reply, [21]);
+        assert_eq!(decode_linked_effect_trace(&encode_linked_effect_trace(&trace).unwrap()), Ok(trace.clone()));
+        trace.effect_trace[0].request = Request::NetAccept;
+        assert!(encode_linked_effect_trace(&trace).is_err());
+        trace.effect_trace[0].operation = Op::NetAccept;
+        assert!(encode_linked_effect_trace(&trace).is_err());
+        trace.effect_trace[0].operation = Op::NetAcceptNonblocking;
+        trace.effect_trace[0].request = Request::NetAcceptNonblocking;
+        trace.effect_trace[0].outcome = CanonicalOutcomeV1::Success(Reply::Unit);
+        assert!(encode_linked_effect_trace(&trace).is_err());
     }
 
     fn representative_trace() -> LinkedEffectTrace {

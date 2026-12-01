@@ -11,6 +11,10 @@ Socket descriptors remain bracket-owned and opaque.
 import Data.Vector.Vector (Vec, VNil, VCons)
 
 export SocketAddress,
+  Nonblocking,
+  with_socket_accept_nonblocking,
+  receive_socket_nonblocking,
+  send_socket_nonblocking,
   socket_unix_path,
   SocketShutdown,
   ShutdownRead,

@@ -1642,7 +1642,7 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             // reserved; the native parity node defines this reply's payload.
             reply.tag = REPLY_DATAGRAM_RECEIPT;
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_)) => {
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock) => {
             // Unreachable from native code: `require_native_operation_v1`
             // refuses resolution and readiness before dispatch. Neither
             // payload has a native reply tag.

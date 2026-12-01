@@ -143,3 +143,8 @@ operation|ReadinessOpen|0901|unavailable|UnitRequestV1|0|HostReplyV1|1
 operation|ReadinessRegister|0902|unavailable|ReadinessRegisterRequestV1|6|HostReplyV1|1
 operation|ReadinessDeregister|0903|unavailable|ReadinessDeregisterRequestV1|2|HostReplyV1|1
 operation|ReadinessWait|0904|unavailable|ReadinessWaitRequestV1|2|HostReplyV1|1
+operation|NetAcceptNonblocking|070F|unavailable|NetAcceptRequestV1|1|HostReplyV1|1
+operation|NetReceiveNonblocking|0710|unavailable|NetReceiveRequestV1|4|HostReplyV1|1
+operation|NetSendNonblocking|0711|unavailable|NetSendRequestV1|5|HostReplyV1|1
+operation|NetDatagramSendToNonblocking|0712|unavailable|NetDatagramSendToRequestV1|6|HostReplyV1|1
+operation|NetDatagramReceiveFromNonblocking|0713|unavailable|NetDatagramReceiveFromRequestV1|4|HostReplyV1|1

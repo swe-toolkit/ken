@@ -119,6 +119,11 @@ pub enum HostOpV1 {
     ReadinessRegister = 0x0902,
     ReadinessDeregister = 0x0903,
     ReadinessWait = 0x0904,
+    NetAcceptNonblocking = 0x070F,
+    NetReceiveNonblocking = 0x0710,
+    NetSendNonblocking = 0x0711,
+    NetDatagramSendToNonblocking = 0x0712,
+    NetDatagramReceiveFromNonblocking = 0x0713,
 }
 
 impl HostOpV1 {
@@ -239,7 +244,12 @@ impl HostOpV1 {
             Self::ReadinessOpen => Some(Self::ReadinessRegister),
             Self::ReadinessRegister => Some(Self::ReadinessDeregister),
             Self::ReadinessDeregister => Some(Self::ReadinessWait),
-            Self::ReadinessWait => None,
+            Self::ReadinessWait => Some(Self::NetAcceptNonblocking),
+            Self::NetAcceptNonblocking => Some(Self::NetReceiveNonblocking),
+            Self::NetReceiveNonblocking => Some(Self::NetSendNonblocking),
+            Self::NetSendNonblocking => Some(Self::NetDatagramSendToNonblocking),
+            Self::NetDatagramSendToNonblocking => Some(Self::NetDatagramReceiveFromNonblocking),
+            Self::NetDatagramReceiveFromNonblocking => None,
         }
     }
 
@@ -325,7 +335,12 @@ impl HostOpV1 {
             | Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
-            | Self::ReadinessWait => HostOpAvailabilityV1::RepresentedUnavailable,
+            | Self::ReadinessWait
+            | Self::NetAcceptNonblocking
+            | Self::NetReceiveNonblocking
+            | Self::NetSendNonblocking
+            | Self::NetDatagramSendToNonblocking
+            | Self::NetDatagramReceiveFromNonblocking => HostOpAvailabilityV1::RepresentedUnavailable,
         }
     }
 
@@ -346,6 +361,11 @@ impl HostOpV1 {
                     | Self::ReadinessRegister
                     | Self::ReadinessDeregister
                     | Self::ReadinessWait
+                    | Self::NetAcceptNonblocking
+                    | Self::NetReceiveNonblocking
+                    | Self::NetSendNonblocking
+                    | Self::NetDatagramSendToNonblocking
+                    | Self::NetDatagramReceiveFromNonblocking
             ),
         }
     }
@@ -400,7 +420,12 @@ impl HostOpV1 {
             | Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
-            | Self::ReadinessWait => false,
+            | Self::ReadinessWait
+            | Self::NetAcceptNonblocking
+            | Self::NetReceiveNonblocking
+            | Self::NetSendNonblocking
+            | Self::NetDatagramSendToNonblocking
+            | Self::NetDatagramReceiveFromNonblocking => false,
         }
     }
 }
@@ -855,14 +880,14 @@ pub fn host_effect_wire_layout_v1(
                 checked_u32(address("port")?)?,
             ]
         }
-        HostOpV1::NetAccept => vec![checked_u32(field("listener")?)?],
-        HostOpV1::NetReceive => vec![
+        HostOpV1::NetAccept | HostOpV1::NetAcceptNonblocking => vec![checked_u32(field("listener")?)?],
+        HostOpV1::NetReceive | HostOpV1::NetReceiveNonblocking => vec![
             checked_u32(field("stream")?)?,
             checked_u32(field("buffer")?)?,
             checked_u32(field("buffer_start")?)?,
             checked_u32(field("length")?)?,
         ],
-        HostOpV1::NetSend => vec![
+        HostOpV1::NetSend | HostOpV1::NetSendNonblocking => vec![
             checked_u32(field("stream")?)?,
             checked_u32(field("buffer")?)?,
             checked_u32(field("buffer_start")?)?,
@@ -883,7 +908,7 @@ pub fn host_effect_wire_layout_v1(
                 checked_u32(address("port")?)?,
             ]
         }
-        HostOpV1::NetDatagramSendTo => {
+        HostOpV1::NetDatagramSendTo | HostOpV1::NetDatagramSendToNonblocking => {
             let base = field("peer")?;
             let peer = |name| offset("SocketAddressRecordV1", name).map(|n| base + n);
             let bytes = peer("bytes")?;
@@ -899,7 +924,7 @@ pub fn host_effect_wire_layout_v1(
                 checked_u32(peer("port")?)?,
             ]
         }
-        HostOpV1::NetDatagramReceiveFrom => vec![
+        HostOpV1::NetDatagramReceiveFrom | HostOpV1::NetDatagramReceiveFromNonblocking => vec![
             checked_u32(field("socket")?)?,
             checked_u32(field("buffer")?)?,
             checked_u32(field("buffer_start")?)?,
@@ -3063,6 +3088,10 @@ pub trait HostEffectBackendV1 {
         crate::net_v1::accept(listener).map_err(|error| io_error_identity_v1(&error))
     }
 
+    fn net_accept_nonblocking(&mut self, listener: &std::os::fd::OwnedFd) -> Result<Option<std::os::fd::OwnedFd>, IoErrorIdentityV1> {
+        crate::net_v1::accept_nonblocking(listener).map_err(|error| io_error_identity_v1(&error))
+    }
+
     fn net_connect(&mut self, root: &crate::FsHandle, address: &crate::SocketAddressV1) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
         crate::net_v1::connect(root, address)
     }
@@ -3071,8 +3100,16 @@ pub trait HostEffectBackendV1 {
         crate::net_v1::receive(stream, bytes).map_err(|error| io_error_identity_v1(&error))
     }
 
+    fn net_receive_nonblocking(&mut self, stream: &std::os::fd::OwnedFd, bytes: &mut [u8]) -> Result<Option<usize>, IoErrorIdentityV1> {
+        crate::net_v1::receive_nonblocking(stream, bytes).map_err(|error| io_error_identity_v1(&error))
+    }
+
     fn net_send(&mut self, stream: &std::os::fd::OwnedFd, bytes: &[u8]) -> Result<usize, IoErrorIdentityV1> {
         crate::net_v1::send(stream, bytes).map_err(|error| io_error_identity_v1(&error))
+    }
+
+    fn net_send_nonblocking(&mut self, stream: &std::os::fd::OwnedFd, bytes: &[u8]) -> Result<Option<usize>, IoErrorIdentityV1> {
+        crate::net_v1::send_nonblocking(stream, bytes).map_err(|error| io_error_identity_v1(&error))
     }
 
     fn net_shutdown(&mut self, stream: &std::os::fd::OwnedFd, how: u64) -> Result<(), IoErrorIdentityV1> {
@@ -3103,8 +3140,16 @@ pub trait HostEffectBackendV1 {
         crate::net_v1::datagram_send_to(socket, root, peer, bytes)
     }
 
+    fn net_datagram_send_to_nonblocking(&mut self, socket: &crate::net_v1::DatagramSocketV1, root: &crate::FsHandle, peer: &crate::SocketAddressV1, bytes: &[u8]) -> Result<Option<()>, IoErrorIdentityV1> {
+        crate::net_v1::datagram_send_to_nonblocking(socket, root, peer, bytes)
+    }
+
     fn net_datagram_receive_from(&mut self, socket: &crate::net_v1::DatagramSocketV1, bytes: &mut [u8]) -> Result<crate::net_v1::DatagramReceivedV1, IoErrorIdentityV1> {
         crate::net_v1::datagram_receive_from(socket, bytes).map_err(|error| io_error_identity_v1(&error))
+    }
+
+    fn net_datagram_receive_from_nonblocking(&mut self, socket: &crate::net_v1::DatagramSocketV1, bytes: &mut [u8]) -> Result<Option<crate::net_v1::DatagramReceivedV1>, IoErrorIdentityV1> {
+        crate::net_v1::datagram_receive_from_nonblocking(socket, bytes).map_err(|error| io_error_identity_v1(&error))
     }
 
     fn net_datagram_local_address(&mut self, socket: &crate::net_v1::DatagramSocketV1) -> Result<crate::SocketAddressV1, IoErrorIdentityV1> {
@@ -3348,6 +3393,11 @@ impl HostOpV1 {
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
             | Self::ReadinessWait
+            | Self::NetAcceptNonblocking
+            | Self::NetReceiveNonblocking
+            | Self::NetSendNonblocking
+            | Self::NetDatagramSendToNonblocking
+            | Self::NetDatagramReceiveFromNonblocking
             | Self::EntropyRandomBytes => CapabilityRequirementV1::None,
         }
     }
@@ -3367,7 +3417,7 @@ impl HostOpV1 {
             | Self::ProcessTakePipe
             | Self::ProcessWait
             | Self::ProcessSignal
-            | Self::NetAccept
+            | Self::NetAccept | Self::NetAcceptNonblocking
             | Self::NetShutdown
             | Self::NetLocalAddress
             | Self::NetDatagramLocalAddress
@@ -3376,10 +3426,10 @@ impl HostOpV1 {
             | Self::ReadinessDeregister
             | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
             Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
-            Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive
-            | Self::NetDatagramReceiveFrom => ResourceAdmissionRequirementV1::FileBuffer,
-            Self::FsWriteAt | Self::ResourceStreamWrite | Self::NetSend
-            | Self::NetDatagramSendTo => ResourceAdmissionRequirementV1::FileBufferSpan,
+            Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
+            | Self::NetDatagramReceiveFrom | Self::NetDatagramReceiveFromNonblocking => ResourceAdmissionRequirementV1::FileBuffer,
+            Self::FsWriteAt | Self::ResourceStreamWrite | Self::NetSend | Self::NetSendNonblocking
+            | Self::NetDatagramSendTo | Self::NetDatagramSendToNonblocking => ResourceAdmissionRequirementV1::FileBufferSpan,
             Self::FsSetLength | Self::FsSync => ResourceAdmissionRequirementV1::Target,
             Self::ConsoleRead
             | Self::ConsoleWrite
@@ -3621,9 +3671,9 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             HostOpV1::MappingReadView | HostOpV1::MappingWriteView,
             ResourceInputsV1::MappingSpanTarget { .. }
         ) | (HostOpV1::MappingAcquireFile, ResourceInputsV1::Target(_))
-            | (HostOpV1::FsReadAt | HostOpV1::ResourceStreamRead | HostOpV1::NetReceive | HostOpV1::NetDatagramReceiveFrom, ResourceInputsV1::FileBuffer { .. })
-            | (HostOpV1::FsWriteAt | HostOpV1::ResourceStreamWrite | HostOpV1::NetSend | HostOpV1::NetDatagramSendTo, ResourceInputsV1::FileBufferSpan { .. })
-            | (HostOpV1::ProcessPlanPush | HostOpV1::ProcessSpawn | HostOpV1::ProcessTakePipe | HostOpV1::ProcessWait | HostOpV1::ProcessSignal | HostOpV1::NetAccept | HostOpV1::NetShutdown | HostOpV1::NetLocalAddress | HostOpV1::NetDatagramLocalAddress | HostOpV1::NetStreamOptionSet | HostOpV1::NetStreamOptionGet, ResourceInputsV1::Target(_))
+            | (HostOpV1::FsReadAt | HostOpV1::ResourceStreamRead | HostOpV1::NetReceive | HostOpV1::NetReceiveNonblocking | HostOpV1::NetDatagramReceiveFrom | HostOpV1::NetDatagramReceiveFromNonblocking, ResourceInputsV1::FileBuffer { .. })
+            | (HostOpV1::FsWriteAt | HostOpV1::ResourceStreamWrite | HostOpV1::NetSend | HostOpV1::NetSendNonblocking | HostOpV1::NetDatagramSendTo | HostOpV1::NetDatagramSendToNonblocking, ResourceInputsV1::FileBufferSpan { .. })
+            | (HostOpV1::ProcessPlanPush | HostOpV1::ProcessSpawn | HostOpV1::ProcessTakePipe | HostOpV1::ProcessWait | HostOpV1::ProcessSignal | HostOpV1::NetAccept | HostOpV1::NetAcceptNonblocking | HostOpV1::NetShutdown | HostOpV1::NetLocalAddress | HostOpV1::NetDatagramLocalAddress | HostOpV1::NetStreamOptionSet | HostOpV1::NetStreamOptionGet, ResourceInputsV1::Target(_))
             | (HostOpV1::ReadinessRegister, ResourceInputsV1::ReadinessMember { .. })
             | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessWait, ResourceInputsV1::Target(_))
             | (
@@ -3735,14 +3785,19 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::ProcessSignal, CanonicalRequestV1::ProcessSignal { .. })
             | (HostOpV1::NetListen, CanonicalRequestV1::NetListen { .. })
             | (HostOpV1::NetAccept, CanonicalRequestV1::NetAccept)
+            | (HostOpV1::NetAcceptNonblocking, CanonicalRequestV1::NetAcceptNonblocking)
             | (HostOpV1::NetConnect, CanonicalRequestV1::NetConnect { .. })
             | (HostOpV1::NetReceive, CanonicalRequestV1::NetReceive { .. })
+            | (HostOpV1::NetReceiveNonblocking, CanonicalRequestV1::NetReceiveNonblocking { .. })
             | (HostOpV1::NetSend, CanonicalRequestV1::NetSend { .. })
+            | (HostOpV1::NetSendNonblocking, CanonicalRequestV1::NetSendNonblocking { .. })
             | (HostOpV1::NetShutdown, CanonicalRequestV1::NetShutdown { .. })
             | (HostOpV1::NetLocalAddress, CanonicalRequestV1::NetLocalAddress)
             | (HostOpV1::NetDatagramBind, CanonicalRequestV1::NetDatagramBind { .. })
             | (HostOpV1::NetDatagramSendTo, CanonicalRequestV1::NetDatagramSendTo { .. })
+            | (HostOpV1::NetDatagramSendToNonblocking, CanonicalRequestV1::NetDatagramSendToNonblocking { .. })
             | (HostOpV1::NetDatagramReceiveFrom, CanonicalRequestV1::NetDatagramReceiveFrom { .. })
+            | (HostOpV1::NetDatagramReceiveFromNonblocking, CanonicalRequestV1::NetDatagramReceiveFromNonblocking { .. })
             | (HostOpV1::NetDatagramLocalAddress, CanonicalRequestV1::NetDatagramLocalAddress)
             | (HostOpV1::NetListenReusable, CanonicalRequestV1::NetListenReusable { .. })
             | (HostOpV1::NetStreamOptionSet, CanonicalRequestV1::NetStreamOptionSet { .. })
@@ -4368,7 +4423,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 }
             }).map_err(SemanticErrorV1::Io)
         }
-        (HostOpV1::NetAccept, CanonicalRequestV1::NetAccept) => {
+        (HostOpV1::NetAccept, CanonicalRequestV1::NetAccept)
+        | (HostOpV1::NetAcceptNonblocking, CanonicalRequestV1::NetAcceptNonblocking) => {
             let ResourceInputsV1::Target(listener) = resource else { unreachable!("validated resource shape") };
             let accepted = (|| {
                 let (owner, identity, provenance) = resources.typed_owner(listener, ResourceKindV1::SocketListener)
@@ -4376,11 +4432,17 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 let provenance = provenance.ok_or(SemanticErrorV1::Resource(ResourceErrorV1::MalformedResource))?;
                 resource_bindings.push((ResourceBindingRole::Target, identity));
                 let ResourceOwnerV1::SocketListener { fd, address, family } = owner else { unreachable!("validated socket kind") };
-                backend.net_accept(fd)
-                    .map(|fd| (fd, provenance, address.clone(), *family))
-                    .map_err(SemanticErrorV1::Io)
+                let accepted = if operation == HostOpV1::NetAcceptNonblocking {
+                    backend.net_accept_nonblocking(fd)
+                } else {
+                    backend.net_accept(fd).map(Some)
+                }.map_err(SemanticErrorV1::Io)?;
+                Ok(accepted.map(|fd| (fd, provenance, address.clone(), *family)))
             })();
-            accepted.map(|(fd, provenance, address, family)| {
+            accepted.map(|accepted| {
+                let Some((fd, provenance, address, family)) = accepted else {
+                    return CanonicalReplyV1::WouldBlock;
+                };
                 let (token, identity) = resources.insert_socket(
                     fd, ResourceKindV1::SocketStream, provenance, address, family,
                 );
@@ -4483,7 +4545,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 }
             }).map_err(SemanticErrorV1::Io)
         }
-        (HostOpV1::NetDatagramSendTo, CanonicalRequestV1::NetDatagramSendTo { buffer_start, length, peer }) => {
+        (HostOpV1::NetDatagramSendTo, CanonicalRequestV1::NetDatagramSendTo { buffer_start, length, peer })
+        | (HostOpV1::NetDatagramSendToNonblocking, CanonicalRequestV1::NetDatagramSendToNonblocking { buffer_start, length, peer }) => {
             let ResourceInputsV1::FileBufferSpan { file: socket, target_buffer, span_origin } = resource else { unreachable!("validated resource shape") };
             resources.with_datagram_and_buffer_mut(socket, target_buffer, |socket, scope, root, socket_id, region, buffer_id| {
                 resource_bindings.extend([(ResourceBindingRole::File, socket_id), (ResourceBindingRole::Buffer, buffer_id)]);
@@ -4502,19 +4565,32 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     return Err(SemanticErrorV1::Io(IoErrorIdentityV1::InvalidInput));
                 }
                 let bytes = region.initialized_slice(start, effective).map_err(SemanticErrorV1::Resource)?;
-                backend.net_datagram_send_to(socket, root, peer, bytes).map_err(SemanticErrorV1::Io)?;
-                Ok(CanonicalReplyV1::Unit)
+                let sent = if operation == HostOpV1::NetDatagramSendToNonblocking {
+                    backend.net_datagram_send_to_nonblocking(socket, root, peer, bytes)
+                } else {
+                    backend.net_datagram_send_to(socket, root, peer, bytes).map(Some)
+                }.map_err(SemanticErrorV1::Io)?;
+                Ok(sent.map_or(CanonicalReplyV1::WouldBlock, |()| CanonicalReplyV1::Unit))
             })
         }
-        (HostOpV1::NetDatagramReceiveFrom, CanonicalRequestV1::NetDatagramReceiveFrom { buffer_start, length }) => {
+        (HostOpV1::NetDatagramReceiveFrom, CanonicalRequestV1::NetDatagramReceiveFrom { buffer_start, length })
+        | (HostOpV1::NetDatagramReceiveFromNonblocking, CanonicalRequestV1::NetDatagramReceiveFromNonblocking { buffer_start, length }) => {
             let ResourceInputsV1::FileBuffer { file: socket, buffer } = resource else { unreachable!("validated resource shape") };
             resources.with_datagram_and_buffer_mut(socket, buffer, |socket, _, _, socket_id, region, buffer_id| {
                 resource_bindings.extend([(ResourceBindingRole::File, socket_id), (ResourceBindingRole::Buffer, buffer_id)]);
                 let (start, effective) = checked_buffer_range(region.capacity(), *buffer_start, *length).map_err(SemanticErrorV1::Resource)?;
+                let nonblocking = operation == HostOpV1::NetDatagramReceiveFromNonblocking;
+                if nonblocking && effective == 0 {
+                    return Err(SemanticErrorV1::Resource(ResourceErrorV1::InvalidBounds));
+                }
                 region.clear_window();
-                let received = backend
-                    .net_datagram_receive_from(socket, &mut region.bytes[start..start + effective])
-                    .map_err(SemanticErrorV1::Io)?;
+                let bytes = &mut region.bytes[start..start + effective];
+                let received = if nonblocking {
+                    backend.net_datagram_receive_from_nonblocking(socket, bytes)
+                } else {
+                    backend.net_datagram_receive_from(socket, bytes).map(Some)
+                }.map_err(SemanticErrorV1::Io)?;
+                let Some(received) = received else { return Ok(CanonicalReplyV1::WouldBlock); };
                 let crate::net_v1::DatagramReceivedV1 { delivered, datagram_length, sender } = received;
                 if delivered > effective || delivered > datagram_length
                     || (datagram_length > 0 && delivered == 0)
@@ -4657,18 +4733,20 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             })()
         }
         (HostOpV1::ResourceStreamRead, CanonicalRequestV1::ResourceStreamRead { buffer_start, length })
-        | (HostOpV1::NetReceive, CanonicalRequestV1::NetReceive { buffer_start, length }) => {
+        | (HostOpV1::NetReceive, CanonicalRequestV1::NetReceive { buffer_start, length })
+        | (HostOpV1::NetReceiveNonblocking, CanonicalRequestV1::NetReceiveNonblocking { buffer_start, length }) => {
             let ResourceInputsV1::FileBuffer { file: stream, buffer } = resource else { unreachable!("validated resource shape") };
-            let kind = if operation == HostOpV1::NetReceive { ResourceKindV1::SocketStream } else { ResourceKindV1::PipeRead };
+            let kind = if matches!(operation, HostOpV1::NetReceive | HostOpV1::NetReceiveNonblocking) { ResourceKindV1::SocketStream } else { ResourceKindV1::PipeRead };
             resources.with_pipe_and_buffer_mut(stream, kind, buffer, |fd, stream_id, region, buffer_id| {
                 resource_bindings.extend([(ResourceBindingRole::File, stream_id), (ResourceBindingRole::Buffer, buffer_id)]);
                 let (start, effective) = checked_buffer_range(region.capacity(), *buffer_start, *length).map_err(SemanticErrorV1::Resource)?;
                 region.clear_window();
-                let count = if operation == HostOpV1::NetReceive {
-                    backend.net_receive(fd, &mut region.bytes[start..start + effective])
-                } else {
-                    backend.resource_stream_read(fd, &mut region.bytes[start..start + effective])
+                let count = match operation {
+                    HostOpV1::NetReceive => backend.net_receive(fd, &mut region.bytes[start..start + effective]).map(Some),
+                    HostOpV1::NetReceiveNonblocking => backend.net_receive_nonblocking(fd, &mut region.bytes[start..start + effective]),
+                    _ => backend.resource_stream_read(fd, &mut region.bytes[start..start + effective]).map(Some),
                 }.map_err(SemanticErrorV1::Io)?;
+                let Some(count) = count else { return Ok(CanonicalReplyV1::WouldBlock); };
                 if count > effective { return Err(SemanticErrorV1::Resource(ResourceErrorV1::InvalidBounds)); }
                 if count == 0 { Ok(CanonicalReplyV1::ReadProgress(ReadProgressV1::ReadEof)) }
                 else {
@@ -4681,19 +4759,21 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             })
         }
         (HostOpV1::ResourceStreamWrite, CanonicalRequestV1::ResourceStreamWrite { buffer_start, length })
-        | (HostOpV1::NetSend, CanonicalRequestV1::NetSend { buffer_start, length }) => {
+        | (HostOpV1::NetSend, CanonicalRequestV1::NetSend { buffer_start, length })
+        | (HostOpV1::NetSendNonblocking, CanonicalRequestV1::NetSendNonblocking { buffer_start, length }) => {
             let ResourceInputsV1::FileBufferSpan { file: stream, target_buffer, span_origin } = resource else { unreachable!("validated resource shape") };
-            let kind = if operation == HostOpV1::NetSend { ResourceKindV1::SocketStream } else { ResourceKindV1::PipeWrite };
+            let kind = if matches!(operation, HostOpV1::NetSend | HostOpV1::NetSendNonblocking) { ResourceKindV1::SocketStream } else { ResourceKindV1::PipeWrite };
             resources.with_pipe_and_buffer_mut(stream, kind, target_buffer, |fd, stream_id, region, buffer_id| {
                 resource_bindings.extend([(ResourceBindingRole::File, stream_id), (ResourceBindingRole::Buffer, buffer_id)]);
                 let (start, effective) = checked_buffer_range(region.capacity(), *buffer_start, *length).map_err(SemanticErrorV1::Resource)?;
                 checked_span_origin(target_buffer, span_origin).map_err(SemanticErrorV1::Resource)?;
                 let bytes = region.initialized_slice(start, effective).map_err(SemanticErrorV1::Resource)?;
-                let count = if operation == HostOpV1::NetSend {
-                    backend.net_send(fd, bytes)
-                } else {
-                    backend.resource_stream_write(fd, bytes)
+                let count = match operation {
+                    HostOpV1::NetSend => backend.net_send(fd, bytes).map(Some),
+                    HostOpV1::NetSendNonblocking => backend.net_send_nonblocking(fd, bytes),
+                    _ => backend.resource_stream_write(fd, bytes).map(Some),
                 }.map_err(SemanticErrorV1::Io)?;
+                let Some(count) = count else { return Ok(CanonicalReplyV1::WouldBlock); };
                 if count == 0 { return Err(SemanticErrorV1::Resource(ResourceErrorV1::NoProgress)); }
                 if count > effective { return Err(SemanticErrorV1::Resource(ResourceErrorV1::InvalidBounds)); }
                 Ok(CanonicalReplyV1::WriteProgress(WriteProgressV1::Wrote(
@@ -5069,6 +5149,11 @@ pub enum CanonicalRequestV1 {
     /// `None` represents a well-typed deadline outside the host domain. It
     /// remains an admitted request so set admission precedes `InvalidInput`.
     ReadinessWait { deadline: Option<u64> },
+    NetAcceptNonblocking,
+    NetReceiveNonblocking { buffer_start: u64, length: u64 },
+    NetSendNonblocking { buffer_start: u64, length: u64 },
+    NetDatagramSendToNonblocking { buffer_start: u64, length: u64, peer: crate::SocketAddressV1 },
+    NetDatagramReceiveFromNonblocking { buffer_start: u64, length: u64 },
     ResourceRelease,
 }
 
@@ -5184,6 +5269,7 @@ pub enum CanonicalReplyV1 {
     /// Spec 38 §1.13.3: a resolver answer, in table order.
     SocketAddresses(Vec<crate::SocketAddressV1>),
     Readiness(ReadinessOutcomeV1),
+    WouldBlock,
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -5348,6 +5434,7 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::MonotonicInstant(_)
                 | CanonicalReplyV1::SocketAddresses(_)
                 | CanonicalReplyV1::Readiness(_)
+                | CanonicalReplyV1::WouldBlock
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -6128,6 +6215,11 @@ mod tests {
             HostOpV1::ReadinessRegister,
             HostOpV1::ReadinessDeregister,
             HostOpV1::ReadinessWait,
+            HostOpV1::NetAcceptNonblocking,
+            HostOpV1::NetReceiveNonblocking,
+            HostOpV1::NetSendNonblocking,
+            HostOpV1::NetDatagramSendToNonblocking,
+            HostOpV1::NetDatagramReceiveFromNonblocking,
         ];
         for operation in HostOpV1::ALL {
             let capability_admitted = expected.contains(&operation);
@@ -6198,6 +6290,11 @@ mod tests {
             HostOpV1::ReadinessRegister,
             HostOpV1::ReadinessDeregister,
             HostOpV1::ReadinessWait,
+            HostOpV1::NetAcceptNonblocking,
+            HostOpV1::NetReceiveNonblocking,
+            HostOpV1::NetSendNonblocking,
+            HostOpV1::NetDatagramSendToNonblocking,
+            HostOpV1::NetDatagramReceiveFromNonblocking,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6542,6 +6639,11 @@ mod tests {
             HostOpV1::ReadinessRegister,
             HostOpV1::ReadinessDeregister,
             HostOpV1::ReadinessWait,
+            HostOpV1::NetAcceptNonblocking,
+            HostOpV1::NetReceiveNonblocking,
+            HostOpV1::NetSendNonblocking,
+            HostOpV1::NetDatagramSendToNonblocking,
+            HostOpV1::NetDatagramReceiveFromNonblocking,
         ];
         let px10_process = [
             HostOpV1::ResourceStreamRead,
@@ -6904,6 +7006,11 @@ mod tests {
             HostOpV1::ReadinessRegister,
             HostOpV1::ReadinessDeregister,
             HostOpV1::ReadinessWait,
+            HostOpV1::NetAcceptNonblocking,
+            HostOpV1::NetReceiveNonblocking,
+            HostOpV1::NetSendNonblocking,
+            HostOpV1::NetDatagramSendToNonblocking,
+            HostOpV1::NetDatagramReceiveFromNonblocking,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();

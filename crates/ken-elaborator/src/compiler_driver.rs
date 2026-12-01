@@ -4410,6 +4410,11 @@ fn checked_host_operation_pairs(
         (prelude.px12_op_ids[1], ken_host::HostOpV1::ReadinessRegister),
         (prelude.px12_op_ids[2], ken_host::HostOpV1::ReadinessDeregister),
         (prelude.px12_op_ids[3], ken_host::HostOpV1::ReadinessWait),
+        (prelude.px12_nonblocking_op_ids[0], ken_host::HostOpV1::NetAcceptNonblocking),
+        (prelude.px12_nonblocking_op_ids[1], ken_host::HostOpV1::NetReceiveNonblocking),
+        (prelude.px12_nonblocking_op_ids[2], ken_host::HostOpV1::NetSendNonblocking),
+        (prelude.px12_nonblocking_op_ids[3], ken_host::HostOpV1::NetDatagramSendToNonblocking),
+        (prelude.px12_nonblocking_op_ids[4], ken_host::HostOpV1::NetDatagramReceiveFromNonblocking),
     ]
     .into_iter()
 }

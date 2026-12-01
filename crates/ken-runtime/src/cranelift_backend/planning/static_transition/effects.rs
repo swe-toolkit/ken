@@ -637,7 +637,8 @@ fn host_effect_seat_contract(
                 | Op::NetDatagramLocalAddress => None,
                 // PX11-INJECTED-RESOLVER: no native capability seat.
                 Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
-                | Op::ReadinessDeregister | Op::ReadinessWait => None,
+                | Op::ReadinessDeregister | Op::ReadinessWait
+                | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => None,
             };
         }
         EffectSeatSlot::Argument(ordinal) => ordinal,
@@ -893,7 +894,8 @@ fn host_effect_seat_contract(
             | Op::NetStreamOptionGet
             // PX11-INJECTED-RESOLVER: no native seat either.
             | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
-            | Op::ReadinessDeregister | Op::ReadinessWait,
+            | Op::ReadinessDeregister | Op::ReadinessWait
+                | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking,
             _,
         ) => None,
     }

@@ -215,6 +215,7 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
     );
     assert!(floor.contains("ConsoleStream") && floor.contains("eqChar"));
     assert!(floor.contains("Decimal"));
+    assert!(floor.contains("Nonblocking"));
     assert!(!floor.contains("Stream"));
     for (_, name) in PACKAGED {
         assert!(!floor.contains(name), "{name}: package, never floor");
@@ -300,6 +301,9 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
         "send_socket",
         "shutdown_socket",
         "socket_local_address",
+        "with_socket_accept_nonblocking",
+        "receive_socket_nonblocking",
+        "send_socket_nonblocking",
     ] {
         expected_added.insert(("Capability.Net.Stream".to_string(), name.to_string()));
     }
@@ -316,6 +320,8 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
         "send_datagram",
         "receive_datagram",
         "datagram_local_address",
+        "send_datagram_nonblocking",
+        "receive_datagram_nonblocking",
     ] {
         expected_added.insert(("Capability.Net.Datagram".to_string(), name.to_string()));
     }

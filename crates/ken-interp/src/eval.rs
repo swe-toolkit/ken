@@ -5508,6 +5508,8 @@ pub struct FSIds {
     /// `PrivateResolveName` (spec 38 §1.13.3), apart from the Net fourteen.
     pub resolve_op_id: GlobalId,
     pub px12_op_ids: [GlobalId; 4],
+    pub px12_nonblocking_op_ids: [GlobalId; 5],
+    pub px12_nonblocking_ids: [GlobalId; 2],
     pub px12_kind_ids: [GlobalId; 1],
     pub px12_interest_ids: [GlobalId; 4],
     pub px12_mode_ids: [GlobalId; 1],
@@ -5612,6 +5614,8 @@ impl FSIds {
             px11_option_ids: prelude.px11_option_ids,
             resolve_op_id: prelude.resolve_op_id,
             px12_op_ids: prelude.px12_op_ids,
+            px12_nonblocking_op_ids: prelude.px12_nonblocking_op_ids,
+            px12_nonblocking_ids: prelude.px12_nonblocking_ids,
             px12_kind_ids: prelude.px12_kind_ids,
             px12_interest_ids: prelude.px12_interest_ids,
             px12_mode_ids: prelude.px12_mode_ids,
@@ -7023,6 +7027,24 @@ fn fs_dispatch<H: HostHandler>(
         };
         (ken_host::HostOpV1::ResolveName,
          ken_host::CanonicalRequestV1::ResolveName { name, port }, fs.op_metadata_id)
+    } else if let Some(index) = fs.px12_nonblocking_op_ids.iter().position(|&id| id == op_id) {
+        use ken_host::{CanonicalRequestV1 as Request, HostOpV1 as Op};
+        let (operation, request) = if index == 0 {
+            (Op::NetAcceptNonblocking, Request::NetAcceptNonblocking)
+        } else {
+            let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+            let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+            match index {
+                1 => (Op::NetReceiveNonblocking, Request::NetReceiveNonblocking { buffer_start, length }),
+                2 => (Op::NetSendNonblocking, Request::NetSendNonblocking { buffer_start, length }),
+                3 => (Op::NetDatagramSendToNonblocking, Request::NetDatagramSendToNonblocking {
+                    buffer_start, length, peer: decode_socket_address_v1(args.get(6)?, fs)?,
+                }),
+                4 => (Op::NetDatagramReceiveFromNonblocking, Request::NetDatagramReceiveFromNonblocking { buffer_start, length }),
+                _ => unreachable!("checked nonblocking operation inventory"),
+            }
+        };
+        (operation, request, fs.op_metadata_id)
     } else if op_id == fs.px12_op_ids[0] {
         let [_auth] = args else { return Some(Err(())); };
         (ken_host::HostOpV1::ReadinessOpen, ken_host::CanonicalRequestV1::ReadinessOpen, fs.op_metadata_id)
@@ -7077,13 +7099,13 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::ProcessTakePipe
             | ken_host::HostOpV1::ProcessWait
             | ken_host::HostOpV1::ProcessSignal
-            | ken_host::HostOpV1::NetAccept
-            | ken_host::HostOpV1::NetReceive
-            | ken_host::HostOpV1::NetSend
+            | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
+            | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking
+            | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
             | ken_host::HostOpV1::NetShutdown
             | ken_host::HostOpV1::NetLocalAddress
-            | ken_host::HostOpV1::NetDatagramSendTo
-            | ken_host::HostOpV1::NetDatagramReceiveFrom
+            | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking
+            | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
             | ken_host::HostOpV1::NetStreamOptionGet
@@ -7114,7 +7136,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::ProcessPlanPush | ken_host::HostOpV1::ProcessSpawn
             | ken_host::HostOpV1::ProcessTakePipe | ken_host::HostOpV1::ProcessWait
             | ken_host::HostOpV1::ProcessSignal
-            | ken_host::HostOpV1::NetAccept
+            | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
             | ken_host::HostOpV1::NetShutdown
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
@@ -7144,14 +7166,14 @@ fn fs_dispatch<H: HostHandler>(
         None
     };
     let resource_inputs = match operation {
-        ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
-        | ken_host::HostOpV1::NetDatagramReceiveFrom => match (args.get(1), args.get(2)) {
+        ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking
+        | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => match (args.get(1), args.get(2)) {
             (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer))) =>
                 ken_host::ResourceInputsV1::FileBuffer { file: *stream, buffer: *buffer },
             _ => return Some(Err(())),
         },
-        ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
-        | ken_host::HostOpV1::NetDatagramSendTo => match (args.get(1), args.get(2), args.get(5)) {
+        ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
+        | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking => match (args.get(1), args.get(2), args.get(5)) {
             (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer)),
              Some(EvalVal::ResourceToken(origin))) => ken_host::ResourceInputsV1::FileBufferSpan {
                 file: *stream, target_buffer: *buffer, span_origin: *origin,
@@ -7286,7 +7308,9 @@ fn validate_transfer_request_bound(
             ken_host::CanonicalRequestV1::FsReadAt { length, .. }
             | ken_host::CanonicalRequestV1::ResourceStreamRead { length, .. }
             | ken_host::CanonicalRequestV1::NetReceive { length, .. }
+            | ken_host::CanonicalRequestV1::NetReceiveNonblocking { length, .. }
             | ken_host::CanonicalRequestV1::NetDatagramReceiveFrom { length, .. }
+            | ken_host::CanonicalRequestV1::NetDatagramReceiveFromNonblocking { length, .. }
                 if transferred.effective_request() <= *length =>
             {
                 Ok(())
@@ -7297,6 +7321,7 @@ fn validate_transfer_request_bound(
             ken_host::CanonicalRequestV1::FsWriteAt { length, .. }
             | ken_host::CanonicalRequestV1::ResourceStreamWrite { length, .. }
             | ken_host::CanonicalRequestV1::NetSend { length, .. }
+            | ken_host::CanonicalRequestV1::NetSendNonblocking { length, .. }
                 if transferred.effective_request() <= *length =>
             {
                 Ok(())
@@ -7319,6 +7344,36 @@ fn reify_host_reply_v1(
     store: &mut EvalStore,
 ) -> Result<EvalVal, ()> {
     validate_transfer_request_bound(request, &outcome)?;
+    use ken_host::{CanonicalOutcomeV1 as Outcome, CanonicalReplyV1 as Reply};
+    use ken_host::CanonicalRequestV1 as Request;
+    let nonblocking = match request {
+        Request::NetAcceptNonblocking => Some(0),
+        Request::NetReceiveNonblocking { .. } => Some(1),
+        Request::NetSendNonblocking { .. } => Some(2),
+        Request::NetDatagramSendToNonblocking { .. } => Some(3),
+        Request::NetDatagramReceiveFromNonblocking { .. } => Some(4),
+        _ => None,
+    };
+    let completed_payload = if let (Some(index), Outcome::Success(reply)) = (nonblocking, &outcome) {
+        let family = globals.constructor(fs.px12_nonblocking_ids[0]).ok_or(())?.0.id;
+        let slots = reply_slots.ok_or(())?;
+        let payload = type_value_slots(slots.get(1).ok_or(())?, family, globals)
+            .and_then(|mut slots| (slots.len() == 1).then(|| slots.remove(0)))
+            .ok_or(())?;
+        if matches!(reply, Reply::WouldBlock) {
+            let value = make_ctor(fs.px12_nonblocking_ids[1], vec![payload], store);
+            return Ok(make_result(true, value, reply_slots, ids, store));
+        }
+        if !matches!((index, reply),
+            (0, Reply::ResourceAcquired { resource_kind: ken_host::ResourceKindV1::SocketStream, .. })
+            | (1, Reply::ReadProgress(_)) | (2, Reply::WriteProgress(_))
+            | (3, Reply::Unit) | (4, Reply::DatagramReceipt(_))) {
+            return Err(());
+        }
+        Some(payload)
+    } else {
+        None
+    };
     let value = match outcome {
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit) => {
             make_ctor(ids.unit_id, vec![], store)
@@ -7617,6 +7672,11 @@ fn reify_host_reply_v1(
             return Ok(make_result(false, error, reply_slots, ids, store));
         }
         _ => return Err(()),
+    };
+    let value = if let Some(payload) = completed_payload {
+        make_ctor(fs.px12_nonblocking_ids[0], vec![payload, value], store)
+    } else {
+        value
     };
     Ok(make_result(true, value, reply_slots, ids, store))
 }
@@ -8683,6 +8743,8 @@ mod px5b_effect_observation_tests {
             px11_option_ids: std::array::from_fn(|_| id()),
             resolve_op_id: id(),
             px12_op_ids: std::array::from_fn(|_| id()),
+            px12_nonblocking_op_ids: std::array::from_fn(|_| id()),
+            px12_nonblocking_ids: std::array::from_fn(|_| id()),
             px12_kind_ids: std::array::from_fn(|_| id()),
             px12_interest_ids: std::array::from_fn(|_| id()),
             px12_mode_ids: std::array::from_fn(|_| id()),
