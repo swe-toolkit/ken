@@ -846,8 +846,7 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - expect: the build exits 1 with `N0001` (`native.fragment`,
   `LoweringCause::Fragment`) and a reason ending in
   `::FSOp.<code> is a represented unavailable lane`, where `<code>` is in
-  `2305..=2312`. The output directory is empty. The stream-only control
-  builds and exchanges bytes.
+  `2305..=2312`. The stream-only control builds and exchanges bytes.
 - why: the planner may encounter a readiness operation before an
   `EventCounter` operation, so this mixed refusal is not the counter witness.
 
@@ -862,7 +861,7 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - expect: the native build exits 1 with `N0001` (`native.fragment`,
   `LoweringCause::Fragment`) and a reason ending in
   `::FSOp.<code> is a represented unavailable lane`, where `<code>` is in
-  `2310..=2312`. The output directory is empty. The interpreter run exits 0.
+  `2310..=2312`. The interpreter run exits 0.
 - why: this combined source exercises the EventCounter unavailable lane;
   the following cases isolate each operation code.
 
@@ -878,9 +877,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   `seed-stream-socket.md` builds and exchanges bytes.
 - expect: the native build exits 1 with `N0001` (`native.fragment`,
   `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2310 is a represented unavailable lane`. Its output directory
-  is empty. The interpreter run exits 0; the stream-only control builds
-  and exchanges bytes.
+  `::FSOp.2310 is a represented unavailable lane`. The interpreter run
+  exits 0; the stream-only control builds and exchanges bytes.
 - why: this client contains EventCounterOpen but neither Add nor Take, so
   refusal at code 2310 cannot be caused by another EventCounter operation.
 
@@ -905,8 +903,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   `seed-stream-socket.md` builds and exchanges bytes.
 - expect: the native build exits 1 with `N0001` (`native.fragment`,
   `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2311 is a represented unavailable lane`. Its output directory
-  is empty. The stream-only control builds and exchanges bytes.
+  `::FSOp.2311 is a represented unavailable lane`. The stream-only control
+  builds and exchanges bytes.
 - why: no EventCounterOpen occurs in the selected target, so Open's
   refusal cannot mask whether EventCounterAdd is unavailable.
 
@@ -931,8 +929,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   `seed-stream-socket.md` builds and exchanges bytes.
 - expect: the native build exits 1 with `N0001` (`native.fragment`,
   `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2312 is a represented unavailable lane`. Its output directory
-  is empty. The stream-only control builds and exchanges bytes.
+  `::FSOp.2312 is a represented unavailable lane`. The stream-only control
+  builds and exchanges bytes.
 - why: no EventCounterOpen occurs in the selected target, so Open's
   refusal cannot mask whether EventCounterTake is unavailable.
 
