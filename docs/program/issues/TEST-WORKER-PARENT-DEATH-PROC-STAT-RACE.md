@@ -1,7 +1,7 @@
 ---
 id: TEST-WORKER-PARENT-DEATH-PROC-STAT-RACE
 title: "lang_elab_worker_parent_death's process_gone panics when the watched child is reaped between opening and reading /proc/<pid>/stat, because that read fails with ESRCH and the helper treats only NotFound as gone: SPEC-GRAPHS-REACHABLE-TARGET-OR's exact candidate went red on shard 7 with the child already gone. Classify a vanished process as gone, so the rows fail only when the child persists"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T2

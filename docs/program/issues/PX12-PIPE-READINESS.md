@@ -1,7 +1,7 @@
 ---
 id: PX12-PIPE-READINESS
 title: "Spec 38 §1.16.2 refuses PipeRead and PipeWrite as readiness members, so a Ken supervisor that holds a child's stdout, stderr and stdin cannot wait for whichever pipe is ready and must block on one of them. Admit parent pipe ends as readiness members, PipeRead for readable and peer-closed and PipeWrite for writable, on the host and interpreter lanes, the native lane keeping its existing typed refusal"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1
