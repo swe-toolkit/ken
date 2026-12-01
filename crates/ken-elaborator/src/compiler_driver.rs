@@ -9494,6 +9494,16 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
         plan.allow_root_execution = false;
         plan.fs_root_spec = ken_host::FsRootSpec::ExecutionStartCwd(b"data".to_vec());
         assert!(!plan.matches_transport_hash(stale_hash));
+
+        plan.fs_root_spec = ken_host::FsRootSpec::default();
+        assert!(plan.matches_transport_hash(stale_hash));
+        plan.resolve_table = Some(ken_host::FsRootSpec::ExecutionStartCwd(b"hosts".to_vec()));
+        assert!(!plan.matches_transport_hash(stale_hash));
+        let declared_hash = fingerprint(&canonical_native_entrypoint_plan_bytes(&plan));
+        plan.resolve_table = Some(ken_host::FsRootSpec::EffectiveUserHome(b"hosts".to_vec()));
+        assert!(!plan.matches_transport_hash(declared_hash));
+        plan.resolve_table = Some(ken_host::FsRootSpec::ExecutionStartCwd(b"other".to_vec()));
+        assert!(!plan.matches_transport_hash(declared_hash));
     }
 }
 
