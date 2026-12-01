@@ -486,6 +486,19 @@ struct ReadinessWaitRequestV1 {
 }
 
 #[repr(C)]
+#[cfg(test)]
+struct EventCounterAddRequestV1 {
+    counter: u64,
+    amount: u64,
+}
+
+#[repr(C)]
+#[cfg(test)]
+struct EventCounterTakeRequestV1 {
+    counter: u64,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ResourceErrorReplyV1 {
     schema_version: u64,
@@ -1657,7 +1670,7 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
                     socket_address_reply_v1(address, context);
             }
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock) => {
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_)) => {
             // Unreachable from native code: `require_native_operation_v1`
             // refuses resolution and readiness before dispatch. Neither
             // payload has a native reply tag.
@@ -1731,6 +1744,7 @@ fn resource_kind_tag(kind: crate::ResourceKindV1) -> u64 {
         crate::ResourceKindV1::SocketStream => 8,
         crate::ResourceKindV1::SocketDatagram => 9,
         crate::ResourceKindV1::ReadinessSet => 10,
+        crate::ResourceKindV1::EventCounter => 11,
     }
 }
 
@@ -1800,6 +1814,7 @@ fn decode_resource_error_reply(
         8 => Some(crate::ResourceKindV1::SocketStream),
         9 => Some(crate::ResourceKindV1::SocketDatagram),
         10 => Some(crate::ResourceKindV1::ReadinessSet),
+        11 => Some(crate::ResourceKindV1::EventCounter),
         _ => None,
     };
     let all_zero = payload == ResourceErrorReplyV1::default();
@@ -4028,6 +4043,7 @@ mod tests {
             (crate::ResourceKindV1::SocketStream, "resource_kind.SocketStream", 8),
             (crate::ResourceKindV1::SocketDatagram, "resource_kind.SocketDatagram", 9),
             (crate::ResourceKindV1::ReadinessSet, "resource_kind.ReadinessSet", 10),
+            (crate::ResourceKindV1::EventCounter, "resource_kind.EventCounter", 11),
         ];
         assert_eq!(
             crate::resource_kind_population_v1().expect("native resource-kind catalog"),
@@ -4044,7 +4060,7 @@ mod tests {
                 | crate::ResourceKindV1::PipeWrite
                 | crate::ResourceKindV1::SocketListener
                 | crate::ResourceKindV1::SocketStream
-                | crate::ResourceKindV1::SocketDatagram | crate::ResourceKindV1::ReadinessSet => {}
+                | crate::ResourceKindV1::SocketDatagram | crate::ResourceKindV1::ReadinessSet | crate::ResourceKindV1::EventCounter => {}
             }
             assert_eq!(effect_binding("tag", binding), tag, "catalog {binding}");
             assert_eq!(resource_kind_tag(kind), tag, "encoder {kind:?}");
@@ -4340,6 +4356,7 @@ mod tests {
             (crate::ResourceKindV1::SocketStream, 8),
             (crate::ResourceKindV1::SocketDatagram, 9),
             (crate::ResourceKindV1::ReadinessSet, 10),
+            (crate::ResourceKindV1::EventCounter, 11),
         ] {
             assert_eq!(
                 project(crate::ResourceErrorV1::ReleaseFailed {

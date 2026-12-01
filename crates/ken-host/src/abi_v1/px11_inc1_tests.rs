@@ -834,7 +834,7 @@ fn px11_native_init_dispatch_confines_unix_listen_to_declared_root() {
 }
 
 /// Transition sentinel until native readiness parity. MEASURED: well-sized
-/// aligned C request records refuse all four operations at both ABI seats.
+/// aligned C request records refuse readiness operations at both ABI seats.
 /// CLAIMED: an unavailable readiness lane cannot enter native execution by
 /// directly calling the ABI. GAP: source N0001 is separately measured.
 #[test]
@@ -851,6 +851,22 @@ fn readiness_records_are_represented_but_native_decode_refuses() {
     refuse(Op::ReadinessDeregister, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
     refuse(Op::ReadinessRearm, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
     refuse(Op::ReadinessWait, &ReadinessWaitRequestV1 { set: 1, deadline: 100 });
+    for (op, code, expected_offsets) in [
+        (Op::EventCounterOpen, 0x0906, vec![]),
+        (Op::EventCounterAdd, 0x0907, vec![
+            std::mem::offset_of!(EventCounterAddRequestV1, counter) as u32,
+            std::mem::offset_of!(EventCounterAddRequestV1, amount) as u32,
+        ]),
+        (Op::EventCounterTake, 0x0908, vec![
+            std::mem::offset_of!(EventCounterTakeRequestV1, counter) as u32,
+        ]),
+    ] {
+        assert_eq!(op as u16, code);
+        assert_eq!(crate::host_effect_wire_layout_v1(op).unwrap().request_offsets, expected_offsets);
+    }
+    refuse(Op::EventCounterOpen, &UnitRequestV1 { reserved: 0 });
+    refuse(Op::EventCounterAdd, &EventCounterAddRequestV1 { counter: 1, amount: u64::MAX - 1 });
+    refuse(Op::EventCounterTake, &EventCounterTakeRequestV1 { counter: 1 });
 }
 
 /// Transition sentinel, retired by native nonblocking parity. The attested

@@ -62,15 +62,73 @@ pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
           (\acquired. private_readiness_after_acquire a e r body acquired)
     "#,
     )?;
-    for (name, params, private_op, payload) in [
-        ("readiness_register", "(kind : ResourceKind) (member : Resource kind) (interest : ReadinessInterest) (mode : ReadinessMode) (tag : UInt16)",
+    for (name, kind, member, params, private_op, payload) in [
+        ("readiness_register", "ReadinessSet", "set", "(kind : ResourceKind) (member : Resource kind) (interest : ReadinessInterest) (mode : ReadinessMode) (tag : UInt16)",
          "PrivateReadinessRegister a set kind member interest mode tag", "Unit"),
-        ("readiness_deregister", "(tag : UInt16)", "PrivateReadinessDeregister a set tag", "Unit"),
-        ("readiness_rearm", "(tag : UInt16)", "PrivateReadinessRearm a set tag", "Unit"),
-        ("readiness_wait", "(deadline : Deadline)", "PrivateReadinessWait a set deadline", "ReadinessOutcome"),
+        ("readiness_deregister", "ReadinessSet", "set", "(tag : UInt16)", "PrivateReadinessDeregister a set tag", "Unit"),
+        ("readiness_rearm", "ReadinessSet", "set", "(tag : UInt16)", "PrivateReadinessRearm a set tag", "Unit"),
+        ("readiness_wait", "ReadinessSet", "set", "(deadline : Deadline)", "PrivateReadinessWait a set deadline", "ReadinessOutcome"),
     ] {
         checked(elab, &format!(r#"
-          proc {name} (a : Auth) (set : Resource ResourceKind.ReadinessSet) {params}
+          proc {name} (a : Auth) ({member} : Resource ResourceKind.{kind}) {params}
+            : HostIO a (Result ResourceError {payload}) visits [FS] =
+            Vis (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError {payload}) (InL (FSOp a) AmbientOp ({private_op}))
+              (\outcome. Ret (Coproduct (FSOp a) AmbientOp)
+                (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                (Result ResourceError {payload}) outcome)
+        "#))?;
+    }
+    checked(
+        elab,
+        r#"
+      proc private_event_counter_after_acquire (a : Auth) (e : Type) (r : Type)
+        (body : Resource ResourceKind.EventCounter -> HostIO a (ResourceBodyResult e r))
+        (acquired : Result ResourceError (Resource ResourceKind.EventCounter))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        match acquired {
+          Err error |-> Ret (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (ResourceBracketResult e r))
+            (Err ResourceError (ResourceBracketResult e r) error);
+          Ok counter |-> bind (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (ResourceBodyResult e r) (Result ResourceError (ResourceBracketResult e r))
+            (body counter)
+            (\body_result. Vis (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError (ResourceBracketResult e r))
+              (InL (FSOp a) AmbientOp
+                (PrivateBracketRelease a ResourceKind.EventCounter counter))
+              (\settled. Ret (Coproduct (FSOp a) AmbientOp)
+                (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                (Result ResourceError (ResourceBracketResult e r))
+                (resource_settle_result_for ResourceError e r body_result settled)))
+        }
+    "#,
+    )?;
+    checked(
+        elab,
+        r#"
+      proc with_event_counter (a : Auth) (e : Type) (r : Type)
+        (body : Resource ResourceKind.EventCounter -> HostIO a (ResourceBodyResult e r))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        Vis (Coproduct (FSOp a) AmbientOp)
+          (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+          (Result ResourceError (ResourceBracketResult e r))
+          (InL (FSOp a) AmbientOp (PrivateEventCounterOpen a))
+          (\acquired. private_event_counter_after_acquire a e r body acquired)
+    "#,
+    )?;
+    for (name, kind, member, params, private_op, payload) in [
+        ("event_counter_add", "EventCounter", "counter", "(amount : UInt64)",
+         "PrivateEventCounterAdd a counter amount", "(Nonblocking Unit)"),
+        ("event_counter_take", "EventCounter", "counter", "",
+         "PrivateEventCounterTake a counter", "(Nonblocking UInt64)"),
+    ] {
+        checked(elab, &format!(r#"
+          proc {name} (a : Auth) ({member} : Resource ResourceKind.{kind}) {params}
             : HostIO a (Result ResourceError {payload}) visits [FS] =
             Vis (Coproduct (FSOp a) AmbientOp)
               (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)

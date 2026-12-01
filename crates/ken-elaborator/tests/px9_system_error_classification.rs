@@ -21,8 +21,8 @@ const SYSTEM_ERROR_IMPORT: &str =
     RetryUnsafeNonIdempotent, DoNotRetryPermanent, Operation, FilesystemOp, \
     ProcessOp, SignalChild, SocketOperation, SocketOp, ConnectSocket, \
     LocalSocketAddress, BindSocket, SetSocketOption, GetSocketOption, ResolveName, SocketResource, \
-    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, RearmReadiness, \
-    ResourceRef, FilesystemResource, ReadinessResource, SafeContext, NoSafeContext, RedactedSafeContext, \
+    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, RearmReadiness, OpenEventCounter, AddEventCounter, TakeEventCounter, \
+    ResourceRef, FilesystemResource, ReadinessResource, EventCounterResource, SafeContext, NoSafeContext, RedactedSafeContext, \
     SystemError, MkSystemError, file_error_to_system, error_transience, \
     operation_idempotence, retry_guidance)";
 
@@ -172,6 +172,10 @@ fn fresh_prelude_omits_system_error_and_package_adds_no_trust() {
         "DeregisterReadiness",
         "WaitReadiness",
         "RearmReadiness",
+        "OpenEventCounter",
+        "AddEventCounter",
+        "TakeEventCounter",
+        "EventCounterResource",
         "FilesystemResource",
         "NoSafeContext",
         "RedactedSafeContext",
@@ -287,7 +291,8 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
     );
     assert_eq!(
         system_constructor_names(&env, &owned, "ReadinessOperation"),
-        ["OpenReadinessSet", "RegisterReadiness", "DeregisterReadiness", "WaitReadiness", "RearmReadiness"]
+        ["OpenReadinessSet", "RegisterReadiness", "DeregisterReadiness", "WaitReadiness", "RearmReadiness",
+         "OpenEventCounter", "AddEventCounter", "TakeEventCounter"]
     );
     assert_eq!(
         system_inductive(&env, &owned, "Operation").constructors[3].args,
@@ -295,7 +300,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
     );
     assert_eq!(
         system_constructor_names(&env, &owned, "ResourceRef"),
-        ["FilesystemResource", "ProcessResource", "SocketResource", "ReadinessResource"]
+        ["FilesystemResource", "ProcessResource", "SocketResource", "ReadinessResource", "EventCounterResource"]
     );
     assert!(system_inductive(&env, &owned, "ResourceRef").constructors[3].args.is_empty());
     assert_eq!(
@@ -433,6 +438,10 @@ theorem px12_readiness_register : Equal Idempotence (operation_idempotence (Read
 theorem px12_readiness_deregister : Equal Idempotence (operation_idempotence (ReadinessOp DeregisterReadiness)) NonIdempotent = Proved
 theorem px12_readiness_wait : Equal Idempotence (operation_idempotence (ReadinessOp WaitReadiness)) NonIdempotent = Proved
 theorem px12_readiness_rearm : Equal Idempotence (operation_idempotence (ReadinessOp RearmReadiness)) Idempotent = Proved
+theorem px12_counter_open : Equal Idempotence (operation_idempotence (ReadinessOp OpenEventCounter)) NonIdempotent = Proved
+theorem px12_counter_add : Equal Idempotence (operation_idempotence (ReadinessOp AddEventCounter)) NonIdempotent = Proved
+theorem px12_counter_take : Equal Idempotence (operation_idempotence (ReadinessOp TakeEventCounter)) NonIdempotent = Proved
+const px12_counter_invalid : SystemError = MkSystemError (ReadinessOp AddEventCounter) EventCounterResource IOError.InvalidInput NoSafeContext
 const px12_wait_interrupted : SystemError = MkSystemError (ReadinessOp WaitReadiness) ReadinessResource IOError.Interrupted NoSafeContext
 fn px12_retry_from_envelope (error : SystemError) : RetryGuidance =
   match error {

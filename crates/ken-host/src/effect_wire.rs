@@ -334,6 +334,12 @@ fn put_request(
             put_u8(out, *mode as u8);
             put_u16(out, *tag);
         }
+        CanonicalRequestV1::EventCounterOpen => put_u8(out, 70),
+        CanonicalRequestV1::EventCounterAdd { amount } => {
+            put_u8(out, 71);
+            put_u64(out, *amount);
+        }
+        CanonicalRequestV1::EventCounterTake => put_u8(out, 72),
         CanonicalRequestV1::ReadinessRearm { tag } => {
             put_u8(out, 69); put_u16(out, *tag);
         }
@@ -505,6 +511,10 @@ fn put_reply(out: &mut Vec<u8>, reply: &CanonicalReplyV1) -> Result<(), EffectTr
                 put_socket_address(out, address)?;
             }
         }
+        CanonicalReplyV1::EventCount(count) => {
+            put_u8(out, 22);
+            put_u64(out, *count);
+        }
         CanonicalReplyV1::WouldBlock => put_u8(out, 21),
         CanonicalReplyV1::Readiness(outcome) => {
             put_u8(out, 20);
@@ -581,6 +591,7 @@ fn put_resource_kind(out: &mut Vec<u8>, kind: ResourceKindV1) {
         ResourceKindV1::SocketStream => put_u8(out, 8),
         ResourceKindV1::SocketDatagram => put_u8(out, 9),
         ResourceKindV1::ReadinessSet => put_u8(out, 10),
+        ResourceKindV1::EventCounter => put_u8(out, 11),
     }
 }
 
@@ -1133,6 +1144,9 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         },
         68 => CanonicalRequestV1::NetDatagramReceiveFromNonblocking { buffer_start: cursor.u64()?, length: cursor.u64()? },
         69 => CanonicalRequestV1::ReadinessRearm { tag: cursor.u16()? },
+        70 => CanonicalRequestV1::EventCounterOpen,
+        71 => CanonicalRequestV1::EventCounterAdd { amount: cursor.u64()? },
+        72 => CanonicalRequestV1::EventCounterTake,
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1342,6 +1356,7 @@ fn get_reply(cursor: &mut Cursor<'_>) -> Result<CanonicalReplyV1, EffectTraceWir
             CanonicalReplyV1::SocketAddresses(addresses)
         }
         21 => CanonicalReplyV1::WouldBlock,
+        22 => CanonicalReplyV1::EventCount(cursor.u64()?),
         20 => CanonicalReplyV1::Readiness(match cursor.u8()? {
             0 => crate::ReadinessOutcomeV1::Expired,
             1 => {
@@ -1391,6 +1406,7 @@ fn get_resource_kind(cursor: &mut Cursor<'_>) -> Result<ResourceKindV1, EffectTr
         8 => Ok(ResourceKindV1::SocketStream),
         9 => Ok(ResourceKindV1::SocketDatagram),
         10 => Ok(ResourceKindV1::ReadinessSet),
+        11 => Ok(ResourceKindV1::EventCounter),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -1670,6 +1686,8 @@ fn validate_nonblocking_shape(
     use CanonicalReplyV1 as Reply;
     use CanonicalRequestV1 as Request;
     let request_op = match request {
+        Request::EventCounterAdd { .. } => Some(HostOpV1::EventCounterAdd),
+        Request::EventCounterTake => Some(HostOpV1::EventCounterTake),
         Request::NetAcceptNonblocking => Some(HostOpV1::NetAcceptNonblocking),
         Request::NetReceiveNonblocking { .. } => Some(HostOpV1::NetReceiveNonblocking),
         Request::NetSendNonblocking { .. } => Some(HostOpV1::NetSendNonblocking),
@@ -1683,6 +1701,8 @@ fn validate_nonblocking_shape(
         | HostOpV1::NetSendNonblocking
         | HostOpV1::NetDatagramSendToNonblocking
         | HostOpV1::NetDatagramReceiveFromNonblocking
+        | HostOpV1::EventCounterAdd
+        | HostOpV1::EventCounterTake
     );
     if (nonblocking || request_op.is_some()) && request_op != Some(op) {
         return Err(EffectTraceWireError);
@@ -1690,6 +1710,8 @@ fn validate_nonblocking_shape(
     let CanonicalOutcomeV1::Success(reply) = outcome else { return Ok(()); };
     let valid = match (op, reply) {
         (_, Reply::WouldBlock) => nonblocking,
+        (_, Reply::EventCount(_)) => op == HostOpV1::EventCounterTake,
+        (HostOpV1::EventCounterAdd, Reply::Unit) => true,
         (HostOpV1::NetAcceptNonblocking, Reply::ResourceAcquired {
             resource_kind: ResourceKindV1::SocketStream, ..
         })
@@ -2569,6 +2591,7 @@ mod tests {
             (ResourceKindV1::SocketStream, "resource_kind.SocketStream", 8),
             (ResourceKindV1::SocketDatagram, "resource_kind.SocketDatagram", 9),
             (ResourceKindV1::ReadinessSet, "resource_kind.ReadinessSet", 10),
+            (ResourceKindV1::EventCounter, "resource_kind.EventCounter", 11),
         ];
         for (kind, name, tag) in kinds {
             match kind {
@@ -2581,7 +2604,7 @@ mod tests {
                 | ResourceKindV1::PipeWrite
                 | ResourceKindV1::SocketListener
                 | ResourceKindV1::SocketStream
-                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet => {}
+                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter => {}
             }
             let catalog_tag = crate::HOST_EFFECT_ABI_V1_BINDINGS
                 .iter()
@@ -2612,6 +2635,52 @@ mod tests {
             };
             assert_eq!(get_resource_kind(&mut cursor), Err(EffectTraceWireError));
         }
+    }
+
+    /// Normative compatibility vector. MEASURED: appended bytes and
+    /// operation/request/reply admission. CLAIMED: existing WouldBlock and
+    /// counter-only EventCount remain distinct. GAP: dispatch is tested
+    /// independently against eventfd.
+    #[test]
+    fn event_counter_wire_tags_and_nonblocking_reply_shapes_are_closed() {
+        use CanonicalReplyV1 as Reply;
+        use CanonicalRequestV1 as Request;
+        use HostOpV1 as Op;
+        let amount = 0xf1_e2_d3_c4_b5_a6_97_88;
+        let counter = [
+            (Op::EventCounterOpen, 0x0906, Request::EventCounterOpen, vec![70]),
+            (Op::EventCounterAdd, 0x0907, Request::EventCounterAdd { amount },
+                vec![71, 0x88, 0x97, 0xa6, 0xb5, 0xc4, 0xd3, 0xe2, 0xf1]),
+            (Op::EventCounterTake, 0x0908, Request::EventCounterTake, vec![72]),
+        ];
+        for (op, code, req, expected) in &counter {
+            assert_eq!(*op as u16, *code);
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, req).unwrap();
+            assert_eq!(&bytes, expected);
+            let mut cursor = Cursor { bytes: &bytes, position: 0 };
+            assert_eq!(get_request(&mut cursor).as_ref(), Ok(req));
+            assert_eq!(cursor.position, bytes.len());
+        }
+        for (reply, expected) in [(Reply::WouldBlock, vec![21]),
+            (Reply::EventCount(amount), vec![22, 0x88, 0x97, 0xa6, 0xb5, 0xc4, 0xd3, 0xe2, 0xf1])] {
+            let mut bytes = Vec::new();
+            put_reply(&mut bytes, &reply).unwrap();
+            assert_eq!(bytes, expected);
+            let mut cursor = Cursor { bytes: &bytes, position: 0 };
+            assert_eq!(get_reply(&mut cursor), Ok(reply));
+            assert_eq!(cursor.position, bytes.len());
+        }
+        for (op, _, req, _) in &counter {
+            for (reply, allowed) in [(Reply::WouldBlock, *op != Op::EventCounterOpen),
+                (Reply::EventCount(amount), *op == Op::EventCounterTake)] {
+                let outcome = CanonicalOutcomeV1::Success(reply);
+                assert_eq!(validate_nonblocking_shape(*op, req, &outcome).is_ok(), allowed);
+                assert!(validate_nonblocking_shape(Op::ReadinessOpen, &Request::ReadinessOpen, &outcome).is_err());
+            }
+        }
+        assert!(validate_nonblocking_shape(Op::EventCounterAdd, &Request::EventCounterTake,
+            &CanonicalOutcomeV1::Success(Reply::WouldBlock)).is_err());
     }
 
     /// Normative compatibility vector. MEASURED: readiness requests and a

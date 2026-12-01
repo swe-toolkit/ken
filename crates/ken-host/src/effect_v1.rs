@@ -7,6 +7,8 @@
 
 use std::io::{self, Read};
 
+#[path = "effect_v1/event_counter.rs"]
+mod event_counter;
 #[path = "effect_v1/readiness.rs"]
 mod readiness;
 pub use readiness::{ReadinessControlV1, ReadinessEventV1, ReadinessInterestV1, ReadinessModeV1, ReadinessOutcomeV1, ReadinessRegistrationV1};
@@ -125,6 +127,9 @@ pub enum HostOpV1 {
     NetDatagramSendToNonblocking = 0x0712,
     NetDatagramReceiveFromNonblocking = 0x0713,
     ReadinessRearm = 0x0905,
+    EventCounterOpen = 0x0906,
+    EventCounterAdd = 0x0907,
+    EventCounterTake = 0x0908,
 }
 
 impl HostOpV1 {
@@ -251,7 +256,10 @@ impl HostOpV1 {
             Self::NetSendNonblocking => Some(Self::NetDatagramSendToNonblocking),
             Self::NetDatagramSendToNonblocking => Some(Self::NetDatagramReceiveFromNonblocking),
             Self::NetDatagramReceiveFromNonblocking => Some(Self::ReadinessRearm),
-            Self::ReadinessRearm => None,
+            Self::ReadinessRearm => Some(Self::EventCounterOpen),
+            Self::EventCounterOpen => Some(Self::EventCounterAdd),
+            Self::EventCounterAdd => Some(Self::EventCounterTake),
+            Self::EventCounterTake => None,
         }
     }
 
@@ -337,6 +345,9 @@ impl HostOpV1 {
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
             | Self::ReadinessRearm
+            | Self::EventCounterOpen
+            | Self::EventCounterAdd
+            | Self::EventCounterTake
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -359,6 +370,9 @@ impl HostOpV1 {
                     | Self::ReadinessRegister
                     | Self::ReadinessDeregister
                     | Self::ReadinessRearm
+                    | Self::EventCounterOpen
+                    | Self::EventCounterAdd
+                    | Self::EventCounterTake
                     | Self::ReadinessWait
                     | Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
@@ -420,6 +434,9 @@ impl HostOpV1 {
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
             | Self::ReadinessRearm
+            | Self::EventCounterOpen
+            | Self::EventCounterAdd
+            | Self::EventCounterTake
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -954,7 +971,9 @@ pub fn host_effect_wire_layout_v1(
             let name = slice("name")?;
             vec![checked_u32(field("capability")?)?, name[0], name[1], checked_u32(field("port")?)?]
         }
-        HostOpV1::ReadinessOpen => Vec::new(),
+        HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen => Vec::new(),
+        HostOpV1::EventCounterAdd => vec![checked_u32(field("counter")?)?, checked_u32(field("amount")?)?],
+        HostOpV1::EventCounterTake => vec![checked_u32(field("counter")?)?],
         HostOpV1::ReadinessRegister => ["set", "member", "member_kind", "interest", "mode", "tag"]
             .into_iter().map(|name| checked_u32(field(name)?)).collect::<Result<_, _>>()?,
         HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm => vec![checked_u32(field("set")?)?, checked_u32(field("tag")?)?],
@@ -1243,6 +1262,7 @@ pub enum ResourceKindV1 {
     SocketStream,
     SocketDatagram,
     ReadinessSet,
+    EventCounter,
 }
 
 impl ResourceKindV1 {
@@ -1260,7 +1280,8 @@ impl ResourceKindV1 {
             Self::SocketListener => ("resource_kind.SocketListener", Some(Self::SocketStream)),
             Self::SocketStream => ("resource_kind.SocketStream", Some(Self::SocketDatagram)),
             Self::SocketDatagram => ("resource_kind.SocketDatagram", Some(Self::ReadinessSet)),
-            Self::ReadinessSet => ("resource_kind.ReadinessSet", None),
+            Self::ReadinessSet => ("resource_kind.ReadinessSet", Some(Self::EventCounter)),
+            Self::EventCounter => ("resource_kind.EventCounter", None),
         }
     }
 }
@@ -1698,6 +1719,7 @@ pub enum ResourceOwnerV1 {
         epoll: std::os::fd::OwnedFd,
         registrations: std::collections::BTreeMap<u16, ReadinessRegistrationV1>,
     },
+    EventCounter(std::os::fd::OwnedFd),
 }
 
 #[derive(Debug)]
@@ -2640,7 +2662,7 @@ impl ResourceTableV1 {
             | ResourceOwnerV1::PipeWrite(_)
             | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
-            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } => None,
+            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_) => None,
             ResourceOwnerV1::Buffer(buffer) => Some(buffer.capacity() as u64),
             ResourceOwnerV1::Mapping(region) => Some(
                 mapping_accounted_capacity(region.length() as u64)
@@ -2679,7 +2701,7 @@ impl ResourceTableV1 {
             ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
             | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
-            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } => Ok(()),
+            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_) => Ok(()),
             ResourceOwnerV1::Child(child) => backend.process_settle(child.process, false),
         };
         match closed {
@@ -2746,7 +2768,7 @@ impl ResourceTableV1 {
                     ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
                     | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
                     | ResourceOwnerV1::SocketStream { .. }
-                    | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } => Ok(()),
+                    | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_) => Ok(()),
                     ResourceOwnerV1::Child(child) => backend.process_settle(child.process, terminal_error),
                 };
                 Some(match closed {
@@ -2786,7 +2808,7 @@ impl ResourceTableV1 {
                     | ResourceKindV1::SpawnPlan | ResourceKindV1::ChildProcess
                     | ResourceKindV1::PipeRead | ResourceKindV1::PipeWrite
                     | ResourceKindV1::SocketListener | ResourceKindV1::SocketStream
-                    | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet => ResourceKindV1::FsHandle,
+                    | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter => ResourceKindV1::FsHandle,
                 },
                 actual: *actual,
             });
@@ -2961,6 +2983,19 @@ pub trait HostEffectBackendV1 {
     ) -> Result<(), IoErrorIdentityV1>;
     fn console_flush(&mut self, stream: ConsoleStreamV1) -> Result<(), IoErrorIdentityV1>;
     fn console_is_terminal(&mut self, stream: ConsoleStreamV1) -> bool;
+    fn event_counter_open(&mut self) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
+        event_counter::open()
+    }
+    fn event_counter_add(
+        &mut self, counter: std::os::fd::BorrowedFd<'_>, amount: u64,
+    ) -> Result<Option<()>, SemanticErrorV1> {
+        event_counter::add(counter, amount)
+    }
+    fn event_counter_take(
+        &mut self, counter: std::os::fd::BorrowedFd<'_>,
+    ) -> Result<Option<u64>, SemanticErrorV1> {
+        event_counter::take(counter)
+    }
     fn readiness_open(&mut self) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
         readiness::open()
     }
@@ -3411,6 +3446,9 @@ impl HostOpV1 {
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
             | Self::ReadinessRearm
+            | Self::EventCounterOpen
+            | Self::EventCounterAdd
+            | Self::EventCounterTake
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -3444,6 +3482,8 @@ impl HostOpV1 {
             | Self::NetStreamOptionGet
             | Self::ReadinessDeregister
             | Self::ReadinessRearm
+            | Self::EventCounterAdd
+            | Self::EventCounterTake
             | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
             Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
             Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
@@ -3478,6 +3518,7 @@ impl HostOpV1 {
             | Self::NetListenReusable
             | Self::ResolveName
             | Self::ReadinessOpen
+            | Self::EventCounterOpen
             | Self::ResourceRelease
             | Self::BufferAllocate
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
@@ -3695,7 +3736,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::FsWriteAt | HostOpV1::ResourceStreamWrite | HostOpV1::NetSend | HostOpV1::NetSendNonblocking | HostOpV1::NetDatagramSendTo | HostOpV1::NetDatagramSendToNonblocking, ResourceInputsV1::FileBufferSpan { .. })
             | (HostOpV1::ProcessPlanPush | HostOpV1::ProcessSpawn | HostOpV1::ProcessTakePipe | HostOpV1::ProcessWait | HostOpV1::ProcessSignal | HostOpV1::NetAccept | HostOpV1::NetAcceptNonblocking | HostOpV1::NetShutdown | HostOpV1::NetLocalAddress | HostOpV1::NetDatagramLocalAddress | HostOpV1::NetStreamOptionSet | HostOpV1::NetStreamOptionGet, ResourceInputsV1::Target(_))
             | (HostOpV1::ReadinessRegister, ResourceInputsV1::ReadinessMember { .. })
-            | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm | HostOpV1::ReadinessWait, ResourceInputsV1::Target(_))
+            | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm | HostOpV1::ReadinessWait
+                | HostOpV1::EventCounterAdd | HostOpV1::EventCounterTake, ResourceInputsV1::Target(_))
             | (
                 HostOpV1::BufferAllocate
                     | HostOpV1::MappingAllocate
@@ -3724,7 +3766,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::NetDatagramBind
                     | HostOpV1::NetListenReusable
                     | HostOpV1::ResolveName
-                    | HostOpV1::ReadinessOpen,
+                    | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen,
                 ResourceInputsV1::None
             )
     );
@@ -3827,6 +3869,9 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::ReadinessRegister, CanonicalRequestV1::ReadinessRegister { .. })
             | (HostOpV1::ReadinessDeregister, CanonicalRequestV1::ReadinessDeregister { .. })
             | (HostOpV1::ReadinessRearm, CanonicalRequestV1::ReadinessRearm { .. })
+            | (HostOpV1::EventCounterOpen, CanonicalRequestV1::EventCounterOpen)
+            | (HostOpV1::EventCounterAdd, CanonicalRequestV1::EventCounterAdd { .. })
+            | (HostOpV1::EventCounterTake, CanonicalRequestV1::EventCounterTake)
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -4856,6 +4901,39 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             let ResourceInputsV1::Target(set) = resource else { unreachable!("validated resource shape") };
             resources.readiness_wait(backend, revocation, set, *deadline, &mut resource_bindings).map(CanonicalReplyV1::Readiness)
         }
+        (HostOpV1::EventCounterOpen, CanonicalRequestV1::EventCounterOpen) => {
+            backend.event_counter_open().map_err(SemanticErrorV1::Io).map(|fd| {
+                let (token, identity) = resources.insert_owner(
+                    ResourceOwnerV1::EventCounter(fd), ResourceKindV1::EventCounter,
+                    crate::RightSet::NONE, None,
+                );
+                minted_resource = Some(token);
+                resource_bindings.push((ResourceBindingRole::Target, identity));
+                CanonicalReplyV1::ResourceAcquired {
+                    schema_version: RESOURCE_OBSERVATION_SCHEMA_VERSION_V1,
+                    resource_kind: ResourceKindV1::EventCounter,
+                    identity,
+                }
+            })
+        }
+        (HostOpV1::EventCounterAdd, request @ CanonicalRequestV1::EventCounterAdd { .. })
+        | (HostOpV1::EventCounterTake, request @ CanonicalRequestV1::EventCounterTake) => {
+            let ResourceInputsV1::Target(counter) = resource else { unreachable!("validated resource shape") };
+            resources.event_counter_fd(counter, &mut resource_bindings).and_then(|fd| match request {
+                CanonicalRequestV1::EventCounterAdd { amount } => {
+                    if *amount == 0 || *amount == u64::MAX {
+                        return Err(SemanticErrorV1::Io(IoErrorIdentityV1::InvalidInput));
+                    }
+                    backend.event_counter_add(fd, *amount).map(|result| {
+                        result.map_or(CanonicalReplyV1::WouldBlock, |()| CanonicalReplyV1::Unit)
+                    })
+                }
+                CanonicalRequestV1::EventCounterTake => backend.event_counter_take(fd).map(|result| {
+                    result.map_or(CanonicalReplyV1::WouldBlock, CanonicalReplyV1::EventCount)
+                }),
+                _ => unreachable!("validated event counter request"),
+            })
+        }
         _ => unreachable!("operation/request shape validated before resource admission"),
     };
     if let Some(lease) = resource_admission {
@@ -5181,6 +5259,9 @@ pub enum CanonicalRequestV1 {
     NetDatagramReceiveFromNonblocking { buffer_start: u64, length: u64 },
     ReadinessRearm { tag: u16 },
     ResourceRelease,
+    EventCounterOpen,
+    EventCounterAdd { amount: u64 },
+    EventCounterTake,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -5296,6 +5377,7 @@ pub enum CanonicalReplyV1 {
     SocketAddresses(Vec<crate::SocketAddressV1>),
     Readiness(ReadinessOutcomeV1),
     WouldBlock,
+    EventCount(u64),
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -5461,6 +5543,7 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::SocketAddresses(_)
                 | CanonicalReplyV1::Readiness(_)
                 | CanonicalReplyV1::WouldBlock
+                | CanonicalReplyV1::EventCount(_)
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -6247,6 +6330,9 @@ mod tests {
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
             HostOpV1::ReadinessRearm,
+            HostOpV1::EventCounterOpen,
+            HostOpV1::EventCounterAdd,
+            HostOpV1::EventCounterTake,
         ];
         for operation in HostOpV1::ALL {
             let capability_admitted = expected.contains(&operation);
@@ -6323,6 +6409,8 @@ mod tests {
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
             HostOpV1::ReadinessRearm,
+            HostOpV1::EventCounterAdd,
+            HostOpV1::EventCounterTake,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6673,6 +6761,9 @@ mod tests {
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
             HostOpV1::ReadinessRearm,
+            HostOpV1::EventCounterOpen,
+            HostOpV1::EventCounterAdd,
+            HostOpV1::EventCounterTake,
         ];
         let px10_process = [
             HostOpV1::ResourceStreamRead,
@@ -7037,6 +7128,9 @@ mod tests {
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
             HostOpV1::ReadinessRearm,
+            HostOpV1::EventCounterOpen,
+            HostOpV1::EventCounterAdd,
+            HostOpV1::EventCounterTake,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();

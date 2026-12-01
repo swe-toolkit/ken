@@ -4151,6 +4151,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         // newly admitted consumer with no tree is a compile error here.
         Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
         | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
+        | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
         | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
         | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };
@@ -13034,6 +13035,7 @@ mod tests {
                     R::ResourceKindSocketStream,
                     R::ResourceKindSocketDatagram,
                     R::ResourceKindReadinessSet,
+                    R::ResourceKindEventCounter,
                 ]
                     .into_iter()
                     .enumerate()
@@ -13676,6 +13678,7 @@ mod tests {
                 Fixed(R::ResourceKindSocketStream),
                 Fixed(R::ResourceKindSocketDatagram),
                 Fixed(R::ResourceKindReadinessSet),
+                Fixed(R::ResourceKindEventCounter),
             ],
         );
 

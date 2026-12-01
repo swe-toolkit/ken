@@ -1,6 +1,6 @@
 # Capability.System.Readiness
 
-Wait for a registered socket to be ready without blocking on any one member.
+Wait for a registered resource to be ready without blocking on any one member.
 
 ## Contents
 
@@ -40,7 +40,11 @@ export ReadinessInterest,
   readiness_register,
   readiness_deregister,
   readiness_rearm,
-  readiness_wait
+  readiness_wait,
+  Nonblocking,
+  with_event_counter,
+  event_counter_add,
+  event_counter_take
 ```
 
 ## Using it
@@ -52,10 +56,17 @@ process's monotonic clock to `readiness_wait`. Match `ReadinessExpired` or
 inspect the head and tail of `ReadinessReady` in ascending tag order. Use
 `readiness_deregister` to remove a tag without releasing its member.
 
-Use `EdgeTriggered` on a socket to wait for readiness transitions, and drain
+Use `EdgeTriggered` on a socket or event counter to report arrivals. Drain
 with the corresponding nonblocking operation after each report. `OneShot`
-reports once, even if the socket stays ready. Use `readiness_rearm` with the
+reports once, even if the member stays ready. Use `readiness_rearm` with the
 same set and tag to allow the next report.
+
+`with_event_counter` opens a counter at zero without a grant and closes it
+when the body settles. `event_counter_add` rejects zero and `2^64-1` before
+writing. An add that would exceed `2^64-2` returns `WouldBlock` without changing
+the count. `event_counter_take` returns the whole count and resets it to zero,
+or returns `WouldBlock` if already empty. Both use the same `Nonblocking`
+identity as the socket packages; `WouldBlock` is not an I/O error.
 
 ## Laws & proofs
 
@@ -66,7 +77,8 @@ host's readiness and clock observations are not Ken theorems.
 
 The set borrows registrations, not ownership of members. A member released
 while registered is reported once, unless deregistered first. Every still-live
-member's originating grant must be admitted before a wait can report anything.
+member's originating grant, if any, must be admitted before a wait can report
+anything.
 The host admits these resource kinds and interests:
 
 - `SocketStream`: `ReadableInterest`, `WritableInterest`, or
@@ -76,10 +88,13 @@ The host admits these resource kinds and interests:
 - `ChildProcess`: `ChildExitedInterest`.
 - `PipeRead`: `ReadableInterest` or `PeerClosedInterest`.
 - `PipeWrite`: `WritableInterest`.
+- `EventCounter`: `ReadableInterest`.
 
 `LevelTriggered` fits every admitted kind. `EdgeTriggered` and `OneShot`
-fit only `SocketStream`, `SocketListener`, and `SocketDatagram`; pipes and
-child processes are level-only. Child readiness uses the held pidfd, or
+fit only `SocketStream`, `SocketListener`, `SocketDatagram`, and
+`EventCounter`; pipes and child processes are level-only. Each successful
+add to a counter is an arrival, even if no take followed its last edge report.
+Child readiness uses the held pidfd, or
 reports a known exit without polling. This does not consume the child's
 exit status.
 

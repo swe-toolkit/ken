@@ -223,7 +223,8 @@ operation:
 `Member` is used only by `ReadinessRegister` (spec 38 §1.16.2). It labels the
 registered member's identity, which belongs to the member's own resource
 kind. The plan of each registrable kind (`SocketListener`, `SocketStream`,
-`SocketDatagram`, `ChildProcess`, `PipeRead` and `PipeWrite`) lists
+`SocketDatagram`, `ChildProcess`, `PipeRead`, `PipeWrite` and
+`EventCounter`) lists
 `(ReadinessRegister, Member)` in its global inventory, immediately before
 `(ResourceRelease, Target)`. In the `PipeRead` plan this point follows
 `(ResourceStreamRead, File)`; in the `PipeWrite` plan it follows
@@ -233,6 +234,23 @@ inventory places `(ReadinessRearm, Target)` after `(ReadinessWait, Target)`
 and before `(ResourceRelease, Target)`. Deregistration, re-arm and wait
 bind only `(Target, set)`, because each can lawfully succeed after a
 member's settlement. No member plan gains a re-arm binding point.
+
+The `EventCounter` plan follows `ReadinessSet` in the plan inventory.
+It binds at `Successful(EventCounterOpen, Target)`. Its global
+`require_same_at` inventory is ordered as follows:
+
+```text
+[(EventCounterAdd, Target), (EventCounterTake, Target),
+ (ReadinessRegister, Member), (ResourceRelease, Target)]
+```
+
+Add and Take bind only `(Target, counter)` after admission.
+Registration uses the existing ordered set and member roles, with no
+`Member` binding on an interest refusal (spec 38 §§1.16.2, 1.16.5).
+When `EventCounterOpen` is reachable, include its plan with the ordered
+subsequence of the listed uses reachable in the target's `Σ`. Add or
+Take without a reachable counter acquisition is refused by the existing
+use-without-acquire check.
 
 Here `file`, `buffer`, and `released` stand for runtime-bound
 `ResourceTraceIdentityV1` values, not target-level serialized witnesses. In Ken

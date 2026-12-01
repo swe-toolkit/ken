@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 #[derive(Default)]
 struct CountingBackend {
     controls: usize,
+    counter_transfers: usize,
     last_control: Option<ReadinessControlV1>,
     rearm_failure: Option<IoErrorIdentityV1>,
     timeouts: Vec<i32>,
@@ -40,6 +41,21 @@ impl HostEffectBackendV1 for CountingBackend {
         _: &[u8],
     ) -> Result<(), FileErrorCauseV1> {
         unreachable!()
+    }
+    fn event_counter_add(
+        &mut self,
+        counter: BorrowedFd<'_>,
+        amount: u64,
+    ) -> Result<Option<()>, SemanticErrorV1> {
+        self.counter_transfers += 1;
+        event_counter::add(counter, amount)
+    }
+    fn event_counter_take(
+        &mut self,
+        counter: BorrowedFd<'_>,
+    ) -> Result<Option<u64>, SemanticErrorV1> {
+        self.counter_transfers += 1;
+        event_counter::take(counter)
     }
     fn readiness_control(
         &mut self,
@@ -1336,4 +1352,286 @@ fn registration_binds_target_then_only_a_fitting_member() {
         [(Target, set_id), (Member, child_id)],
         "child registration binding order"
     );
+}
+
+const COUNTER_TAG: u16 = 11;
+const COUNTER: ResourceKindV1 = ResourceKindV1::EventCounter;
+
+impl Harness {
+    fn counter(&mut self) -> (ResourceTokenV1, ResourceTraceIdentityV1) {
+        let reply = self.dispatch(
+            HostOpV1::EventCounterOpen,
+            ResourceInputsV1::None,
+            CanonicalRequestV1::EventCounterOpen,
+        );
+        let CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceAcquired {
+            resource_kind: ResourceKindV1::EventCounter,
+            identity,
+            ..
+        }) = reply.outcome
+        else {
+            panic!("open counter: {reply:?}");
+        };
+        assert_eq!(reply.capability_identity, None);
+        assert_eq!(
+            reply.resource_bindings,
+            [(ResourceBindingRole::Target, identity)]
+        );
+        (reply.resource_token.unwrap(), identity)
+    }
+
+    fn counter_add(&mut self, token: ResourceTokenV1, amount: u64) -> HostDispatchReplyV1 {
+        self.dispatch(
+            HostOpV1::EventCounterAdd,
+            ResourceInputsV1::Target(token),
+            CanonicalRequestV1::EventCounterAdd { amount },
+        )
+    }
+
+    fn counter_take(&mut self, token: ResourceTokenV1) -> HostDispatchReplyV1 {
+        self.dispatch(
+            HostOpV1::EventCounterTake,
+            ResourceInputsV1::Target(token),
+            CanonicalRequestV1::EventCounterTake,
+        )
+    }
+}
+
+fn registered_counter(
+    h: &mut Harness,
+    mode: ReadinessModeV1,
+) -> (ResourceTokenV1, ResourceTokenV1, ResourceTraceIdentityV1) {
+    use ResourceBindingRole::{Member, Target};
+    let set = h.open();
+    let (counter, id) = h.counter();
+    let (_, set_id, _) = h
+        .resources
+        .typed_owner(set, ResourceKindV1::ReadinessSet)
+        .unwrap();
+    let reply = h.register_mode(
+        set,
+        counter,
+        COUNTER,
+        ReadinessInterestV1::Readable,
+        mode,
+        COUNTER_TAG,
+    );
+    assert_eq!(
+        reply.outcome,
+        ok(CanonicalReplyV1::Unit),
+        "register {mode:?} counter"
+    );
+    assert_eq!(reply.resource_bindings, [(Target, set_id), (Member, id)]);
+    (set, counter, id)
+}
+
+fn counter_ready() -> CanonicalOutcomeV1 {
+    ready(
+        ReadinessEventV1::MemberReady(COUNTER_TAG, ReadinessInterestV1::Readable),
+        vec![],
+    )
+}
+
+fn counter_deadline() -> Option<u64> {
+    Some(u64::try_from(monotonic_nanoseconds_v1() + 5_000_000).unwrap())
+}
+
+/// Durable invariant. MEASURED: real Level expiry, post-write readiness,
+/// drain, empty take and expiry through dispatch. CLAIMED: Level tracks
+/// outstanding arrivals. GAP: this does not measure scheduler latency.
+#[test]
+fn event_counter_level_reports_arrival_then_expires_after_drain() {
+    use CanonicalReplyV1::{EventCount, Unit, WouldBlock};
+    let mut h = Harness::default();
+    let (set, counter, id) = registered_counter(&mut h, ReadinessModeV1::LevelTriggered);
+    assert_eq!(h.wait(set, counter_deadline()), expired(), "fresh counter");
+    let add = h.counter_add(counter, 3);
+    assert_eq!(add.resource_bindings, [(ResourceBindingRole::Target, id)]);
+    assert_eq!(add.outcome, ok(Unit));
+    assert_eq!(
+        h.wait(set, counter_deadline()),
+        counter_ready(),
+        "post-write readiness"
+    );
+    let take = h.counter_take(counter);
+    assert_eq!(take.resource_bindings, [(ResourceBindingRole::Target, id)]);
+    assert_eq!(take.outcome, ok(EventCount(3)));
+    assert_eq!(
+        h.counter_take(counter).outcome,
+        ok(WouldBlock),
+        "empty take"
+    );
+    assert_eq!(h.wait(set, counter_deadline()), expired(), "after drain");
+}
+
+/// Durable invariant. MEASURED: a second add without an intervening drain
+/// reports again under ET. CLAIMED: each successful add is an arrival.
+/// GAP: the trace uses serial writes, not concurrent producers.
+#[test]
+fn event_counter_edge_reports_each_add_even_without_a_drain() {
+    use CanonicalReplyV1::{EventCount, Unit};
+    let mut h = Harness::default();
+    let (set, counter, _) = registered_counter(&mut h, ReadinessModeV1::EdgeTriggered);
+    assert_eq!(h.counter_add(counter, 1).outcome, ok(Unit));
+    assert_eq!(h.wait(set, counter_deadline()), counter_ready());
+    assert_eq!(h.wait(set, counter_deadline()), expired());
+    assert_eq!(h.counter_add(counter, 1).outcome, ok(Unit));
+    assert_eq!(h.wait(set, counter_deadline()), counter_ready());
+    assert_eq!(h.counter_take(counter).outcome, ok(EventCount(2)));
+    assert_eq!(h.wait(set, counter_deadline()), expired());
+}
+
+/// Durable invariant. MEASURED: a further add stays silent until MOD.
+/// CLAIMED: reporting consumes the arm, not the counter value. GAP: this
+/// pins the public sequence, not the kernel's epoll implementation.
+#[test]
+fn event_counter_one_shot_suppresses_until_rearmed() {
+    use CanonicalReplyV1::{EventCount, Unit};
+    let mut h = Harness::default();
+    let (set, counter, _) = registered_counter(&mut h, ReadinessModeV1::OneShot);
+    assert_eq!(h.counter_add(counter, 1).outcome, ok(Unit));
+    assert_eq!(h.wait(set, counter_deadline()), counter_ready());
+    assert_eq!(h.counter_add(counter, 1).outcome, ok(Unit));
+    assert_eq!(h.wait(set, counter_deadline()), expired());
+    assert_eq!(h.rearm(set, COUNTER_TAG).outcome, ok(Unit));
+    assert_eq!(h.wait(set, counter_deadline()), counter_ready());
+    assert_eq!(h.counter_take(counter).outcome, ok(EventCount(2)));
+}
+
+/// Durable invariant. MEASURED: a pending counter becomes one MemberReleased
+/// and its tag is reusable. CLAIMED: release retires its membership.
+/// GAP: the token check observes closure, not a raw descriptor number.
+#[test]
+fn event_counter_release_reports_once_and_retires_tag() {
+    let mut h = Harness::default();
+    let (set, counter, _) = registered_counter(&mut h, ReadinessModeV1::LevelTriggered);
+    assert_eq!(
+        h.counter_add(counter, 1).outcome,
+        ok(CanonicalReplyV1::Unit)
+    );
+    h.release(counter);
+    assert_eq!(
+        h.wait(set, counter_deadline()),
+        ready(ReadinessEventV1::MemberReleased(COUNTER_TAG), vec![])
+    );
+    assert_eq!(h.wait(set, counter_deadline()), expired());
+    let (replacement, _) = h.counter();
+    assert_eq!(
+        h.register(
+            set,
+            replacement,
+            COUNTER,
+            ReadinessInterestV1::Readable,
+            COUNTER_TAG
+        ),
+        ok(CanonicalReplyV1::Unit)
+    );
+}
+
+/// Normative compatibility vector. MEASURED: max fits; +1 WouldBlock;
+/// exact max survives until drained. CLAIMED: overflow does not mutate.
+/// GAP: no upper-half Ken arithmetic is needed or exercised by this test.
+#[test]
+fn event_counter_overflow_preserves_exact_u64_count() {
+    use CanonicalReplyV1::{EventCount, Unit, WouldBlock};
+    let mut h = Harness::default();
+    let (counter, _) = h.counter();
+    let max = u64::MAX - 1;
+    assert_eq!(h.counter_add(counter, max).outcome, ok(Unit));
+    assert_eq!(h.counter_add(counter, 1).outcome, ok(WouldBlock));
+    assert_eq!(h.counter_take(counter).outcome, ok(EventCount(max)));
+    assert_eq!(h.counter_take(counter).outcome, ok(WouldBlock));
+}
+
+/// Durable invariant. MEASURED: both forbidden amounts and three interest
+/// misfits return InvalidInput without invoking the leaf; live positive
+/// controls do invoke it. CLAIMED: invalid input is rejected before Linux.
+/// GAP: the counter measures backend entries, not general process syscalls.
+#[test]
+fn event_counter_invalid_inputs_bind_only_target_before_syscalls() {
+    use ResourceBindingRole::Target;
+    let mut h = Harness::default();
+    let set = h.open();
+    let (counter, id) = h.counter();
+    let (_, set_id, _) = h
+        .resources
+        .typed_owner(set, ResourceKindV1::ReadinessSet)
+        .unwrap();
+    for amount in [0, u64::MAX] {
+        let reply = h.counter_add(counter, amount);
+        assert_eq!(
+            reply.outcome,
+            io(IoErrorIdentityV1::InvalidInput),
+            "amount {amount}"
+        );
+        assert_eq!(reply.resource_bindings, [(Target, id)]);
+        assert_eq!(h.backend.counter_transfers, 0);
+    }
+    for interest in [
+        ReadinessInterestV1::Writable,
+        ReadinessInterestV1::PeerClosed,
+        ReadinessInterestV1::ChildExited,
+    ] {
+        let reply = h.register_mode(
+            set,
+            counter,
+            COUNTER,
+            interest,
+            ReadinessModeV1::LevelTriggered,
+            COUNTER_TAG,
+        );
+        assert_eq!(
+            reply.outcome,
+            io(IoErrorIdentityV1::InvalidInput),
+            "interest {interest:?}"
+        );
+        assert_eq!(reply.resource_bindings, [(Target, set_id)]);
+        assert_eq!(h.backend.controls, 0);
+    }
+    assert_eq!(
+        h.counter_add(counter, 1).outcome,
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(h.backend.counter_transfers, 1);
+    assert_eq!(
+        h.register(
+            set,
+            counter,
+            COUNTER,
+            ReadinessInterestV1::Readable,
+            COUNTER_TAG
+        ),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(h.backend.controls, 1);
+}
+
+/// Durable invariant. MEASURED: stale tokens yield Closed before the amount
+/// or interest guard, without bindings or leaf entries. CLAIMED: ordinary
+/// admission dominates counter semantics. GAP: this is synchronous dispatch.
+#[test]
+fn event_counter_closed_refuses_add_take_and_register_before_guards() {
+    let mut h = Harness::default();
+    let set = h.open();
+    let (counter, _) = h.counter();
+    h.release(counter);
+    for reply in [
+        h.counter_add(counter, 0),
+        h.counter_take(counter),
+        h.register_mode(
+            set,
+            counter,
+            COUNTER,
+            ReadinessInterestV1::Writable,
+            ReadinessModeV1::LevelTriggered,
+            COUNTER_TAG,
+        ),
+    ] {
+        assert_eq!(
+            reply.outcome,
+            CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::Closed))
+        );
+        assert!(reply.resource_bindings.is_empty());
+    }
+    assert_eq!((h.backend.counter_transfers, h.backend.controls), (0, 0));
 }

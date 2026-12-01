@@ -443,7 +443,7 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
         assert_region_exit_owners(
             "smoke",
             &owners,
-            &[(ReturnFold, 904, 12), (ReturnedVisSettlement, 904, 939)],
+            &[(ReturnFold, 928, 12), (ReturnedVisSettlement, 928, 963)],
         );
         let _built = built.expect("smoke emits an artifact with Process authority");
     });
@@ -482,10 +482,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_argv_env_pipe",
             ARGV_ENV_PIPE,
             &[
-                (ReturnFold, 1722, 852),
-                (ReturnFold, 1967, 1727),
-                (ReturnedVisSettlement, 1722, 2345),
-                (ReturnedVisSettlement, 1967, 2062),
+                (ReturnFold, 1770, 876),
+                (ReturnFold, 2015, 1775),
+                (ReturnedVisSettlement, 1770, 2393),
+                (ReturnedVisSettlement, 2015, 2110),
             ][..],
             None,
         ),
@@ -493,10 +493,10 @@ fn px10_argv_and_live_emit_below_process_gate() {
             "px10_census_live_child",
             LIVE_CHILD,
             &[
-                (ReturnFold, 882, 12),
-                (ReturnFold, 1127, 887),
-                (ReturnedVisSettlement, 882, 1581),
-                (ReturnedVisSettlement, 1127, 1300),
+                (ReturnFold, 906, 12),
+                (ReturnFold, 1151, 911),
+                (ReturnedVisSettlement, 906, 1605),
+                (ReturnedVisSettlement, 1151, 1324),
             ][..],
             None,
         ),
