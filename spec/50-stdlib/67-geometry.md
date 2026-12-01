@@ -2005,3 +2005,39 @@ The scaling twin therefore refuses.
 
 NatBox's public checked-law count grows from forty-five to forty-six.
 No operation or law type from §§1–25 changes.
+
+## 27. Three points on the main diagonal are collinear
+
+> **Section 27 status: DRAFT v0 (SPEC-GEOMETRY-ORIENT-DIAGONAL-COLLINEAR).**
+> Architect AC-0 (`evt_2zxpqzfm3bmv5`) reports scratch checks on
+> `1adf6731f`, with no added `Axiom` and unchanged exact trusted
+> `GlobalId` sets (114 → 114). This is not assembled AC-T, official
+> seed execution, CI or landing evidence.
+
+`Algorithm.Geometry.NatOrientation` must export this public Transparent
+checked theorem directly after `orient_shared_y` and before
+`orient_translate`:
+
+```ken
+pub theorem orient_diagonal
+      (xa : Nat) (xb : Nat) (xc : Nat)
+    : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq =
+  (proof self_eq for compare) (add (add (mul xa xb) (mul xb xc)) (mul xc xa))
+```
+
+All three points lie on `x = y`. They may all be distinct, and the
+law requires no order or distinctness premise. Unfolding `orient` on
+these three constructors makes both cross sums the same term,
+`add (add (mul xa xb) (mul xb xc)) (mul xc xa)`. The public Nat Order
+law `compare::self_eq` gives `Eq` without an `orient_cross` step or any
+rearrangement. No helper, import, `Axiom` or export outside NatOrientation
+is added.
+
+The closed points `(0, 0)`, `(1, 1)` and `(2, 2)` give `Eq`. Moving the
+third point to `(1, 0)` gives cross sums `0` and `1`, hence `Lt`; the law
+says nothing about that triple. In the Architect's scratch check the open
+row refuses bare `Refl` and `Proved`, but it can also close by applying
+`compare::self_eq` directly.
+
+The NatOrientation public law roster grows from nine to ten.
+No operation or law type from §§1–26 changes.
