@@ -1,0 +1,30 @@
+program capabilities FS APartial
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_program)
+
+data Seq (A : Type) : Type where {
+  SNil : Seq A;
+  SCons : A -> Seq A -> Seq A
+}
+
+fn filler (n : Nat) : Seq String =
+  match n {
+    Zero |-> SNil String;
+    Suc k |-> SCons String "x" (filler k)
+  }
+
+fn zipS (v : Seq String) (w : Seq String) : Seq String =
+  match v {
+    SNil |-> SNil String;
+    SCons a xs |-> match w {
+      SNil |-> SNil String;
+      SCons b ys |-> SCons String a (zipS xs ys)
+    }
+  }
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode visits [Console] =
+  host_program APartial (print_line (match SCons String "seven" (filler (Suc Zero)) {
+    SCons head _ |-> head;
+    SNil |-> "none"
+  }))

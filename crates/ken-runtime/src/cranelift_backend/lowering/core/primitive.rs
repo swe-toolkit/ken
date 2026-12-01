@@ -130,7 +130,7 @@ impl NativePrimitive {
             Self::BytesAt => OperandRoute::BytesAndIndex,
             Self::BytesSlice => OperandRoute::SpecializedOnly,
             Self::BytesConcat => OperandRoute::Emitted,
-            Self::BytesEncode => OperandRoute::SpecializedOnly,
+            Self::BytesEncode => OperandRoute::Emitted,
             Self::BytesDecode => OperandRoute::SpecializedOnly,
             Self::BytesToList => OperandRoute::Emitted,
             Self::ListToBytes => OperandRoute::Emitted,
@@ -195,7 +195,7 @@ mod operand_table_tests {
             (NativePrimitive::BytesAt, OperandRoute::BytesAndIndex),
             (NativePrimitive::BytesSlice, OperandRoute::SpecializedOnly),
             (NativePrimitive::BytesConcat, OperandRoute::Emitted),
-            (NativePrimitive::BytesEncode, OperandRoute::SpecializedOnly),
+            (NativePrimitive::BytesEncode, OperandRoute::Emitted),
             (NativePrimitive::BytesDecode, OperandRoute::SpecializedOnly),
             (NativePrimitive::BytesToList, OperandRoute::Emitted),
             (NativePrimitive::ListToBytes, OperandRoute::Emitted),
@@ -320,13 +320,21 @@ impl<'a> Lowering<'a> {
                 return self.lower_bytes_to_list(builder, static_origin, operand)
                     .map(LoweringOperand::Carried);
             }
-            debug_assert_eq!(native, Some(NativePrimitive::BytesConcat));
-            // Two literals still use the specialized fold below.
-            if !matches!(
-                lowered_args.as_slice(),
-                [LoweringOperand::Specialized(Lowered::Bytes(_)), LoweringOperand::Specialized(Lowered::Bytes(_))],
-            ) {
-                return self.lower_dynamic_bytes_concat(builder, &lowered_args).map(LoweringOperand::Carried);
+            if native == Some(NativePrimitive::BytesEncode) {
+                // A literal String still uses the specialized fold below.
+                if let [operand @ LoweringOperand::Carried(_)] = lowered_args.as_slice() {
+                    return self.lower_carried_bytes_encode(builder, operand)
+                        .map(LoweringOperand::Carried);
+                }
+            } else {
+                debug_assert_eq!(native, Some(NativePrimitive::BytesConcat));
+                // Two literals still use the specialized fold below.
+                if !matches!(
+                    lowered_args.as_slice(),
+                    [LoweringOperand::Specialized(Lowered::Bytes(_)), LoweringOperand::Specialized(Lowered::Bytes(_))],
+                ) {
+                    return self.lower_dynamic_bytes_concat(builder, &lowered_args).map(LoweringOperand::Carried);
+                }
             }
         }
         let lowered_args = match route {
@@ -1604,6 +1612,23 @@ impl<'a> Lowering<'a> {
                 ))
             }
         }
+    }
+
+    /// `bytes_encode` of a carried String. A String node's span already holds
+    /// the bytes the literal fold returns, so the result is a fresh Bytes claim
+    /// of the same length with that span copied in. The source is viewed again
+    /// after the claim, as in `bytes_concat`, because a view is stable only
+    /// until the next reservation (AC-11).
+    fn lower_carried_bytes_encode(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        operand: &LoweringOperand,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        let len = self.bytes_concat_operand_len(builder, operand)?;
+        let (tag, class) = Self::carrier_handle_disposition(&Lowered::Bytes(Vec::new()))?;
+        let word = self.emit_carrier_bytes_claim(builder, tag, class, len)?;
+        self.copy_bytes_concat_operand(builder, word, operand, len, None)?;
+        Ok(word)
     }
 
     fn lower_bytes_encode(&mut self, args: Vec<Lowered>) -> Result<Lowered, CraneliftBackendError> {
