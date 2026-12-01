@@ -13035,6 +13035,7 @@ mod tests {
                     R::ResourceKindSocketStream,
                     R::ResourceKindSocketDatagram,
                     R::ResourceKindReadinessSet,
+                    R::ResourceKindEventCounter,
                 ]
                     .into_iter()
                     .enumerate()
@@ -13677,6 +13678,7 @@ mod tests {
                 Fixed(R::ResourceKindSocketStream),
                 Fixed(R::ResourceKindSocketDatagram),
                 Fixed(R::ResourceKindReadinessSet),
+                Fixed(R::ResourceKindEventCounter),
             ],
         );
 
