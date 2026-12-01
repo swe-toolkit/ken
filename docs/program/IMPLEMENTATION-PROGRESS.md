@@ -24,7 +24,7 @@ the committed file matches the generator's output.
 
 ## Last generated
 
-2026-11-30 14:46:17Z — from 1393 issue file(s) in `docs/program/issues/`.
+2026-11-30 17:02:54Z — from 1394 issue file(s) in `docs/program/issues/`.
 
 ## Work-item status
 
@@ -1368,6 +1368,7 @@ the committed file matches the generator's output.
 | `TEST-PX10-SIGNAL-PID-MARKER-RACE` | revoked_child_signal_dispatch_reifies_without_delivery reads its child's PID marker while the child's shell has created the file but not yet written it, so the parse of an empty file panics and a CI shard is red with no product change. Make the marker read wait for the whole PID, so the row is deterministic | merged | runtime | S | runtime-qa | — |
 | `TEST-SOURCE-TEXT-ORACLE-RETIRE` | Retire the remaining source-text test oracles: 22 test functions in 16 files read Rust source with include_str! and assert on its text, so behaviour-neutral edits redden them; the Architect disposes each function first, then each is dropped, replaced by a behavioural control, or retired to review | merged | verify | M | architect | — |
 | `TEST-STATED-STACK-SITE-RECONCILE` | Reconcile the 15 stated-stack sites to the ruling -- and the first deliverable is CLASSIFYING each into one of the three acts, because the twelve 256 MiB sites need a measured peak that nobody has ever taken | ready | runtime | M | none | — |
+| `TEST-WORKER-PARENT-DEATH-PROC-STAT-RACE` | lang_elab_worker_parent_death's process_gone panics when the watched child is reaped between opening and reading /proc/<pid>/stat, because that read fails with ESRCH and the helper treats only NotFound as gone: SPEC-GRAPHS-REACHABLE-TARGET-OR's exact candidate went red on shard 7 with the child already gone. Classify a vanished process as gone, so the rows fail only when the child persists | ready | language | S | qa | — |
 | `V3-D-OPEN-GOAL-WITNESS-ROUTE` | The z3 round-trip's own stated population -- linear arithmetic over Int with universally-quantified parameters -- appears to reach neither fragment D nor FO, because is_first_order_intuit excludes Term::Eq outright and is_ground_decidable demands both sides be IntLit; the first obstacle to the round-trip is the classifier, not the solver | merged | verify | S | none | — |
 | `V3-FO-CHECKER-SOUNDNESS` | Author FokDerivation, fok_derives and fok_classically_valid, and prove checker_soundness in Ken over the check_cert that now exists -- the first of the two theorems 23 section 4.4 requires before route FO may return proved | merged | language | L | none | — |
 | `V3-FO-CONVERSION-LOAD-MEASURED` | Establish source-level provenance for FO obligations and measure the Rust reference checker over their certificate trees, recording that the kernel-conversion quantity 23 section 4.4 names is not takeable at this SHA | merged | language | M | none | https://github.com/swe-toolkit/ken/pull/2363 |
@@ -1467,6 +1468,7 @@ itself `merged` or `closed` (i.e. nothing left blocking a kickoff):
 - `SPEC-LINEAR-ALGEBRA-TRACE-ZERO` — Spec 65 gives the trace of the identity (§18, trace_identity) and the transpose of the zero matrix (§13, transpose_zero), and §22 concludes a zero matrix from a zero Gram trace, but no law gives the trace of the zero matrix itself: a client that sums a diagonal of zeros cannot rewrite it to Zero without unfolding trace by induction. Rule from a checked D0 at zero trust that trace n (matrix_zero n n) is Zero for every n, and state it with an open seed that separates Zero from the dimension
 - `SPEC-NUMERICAL-INTERVAL-MUL-POINT-WIDTH` — Spec 68 §26 proves that adding a point keeps an interval's width with no endpoint-order premise, but the matching law for scaling is missing: §17's interval_width_mul needs both operands ordered and states a two-term sum, so a client that scales an enclosure by a known factor must re-derive its width. Rule from a checked D0 at zero trust that the width of i times the point t is t times the width of i, for every interval, and give a seed whose refused twin claims the same for adding the point
 - `TEST-STATED-STACK-SITE-RECONCILE` — Reconcile the 15 stated-stack sites to the ruling -- and the first deliverable is CLASSIFYING each into one of the three acts, because the twelve 256 MiB sites need a measured peak that nobody has ever taken
+- `TEST-WORKER-PARENT-DEATH-PROC-STAT-RACE` — lang_elab_worker_parent_death's process_gone panics when the watched child is reaped between opening and reading /proc/<pid>/stat, because that read fails with ESRCH and the helper treats only NotFound as gone: SPEC-GRAPHS-REACHABLE-TARGET-OR's exact candidate went red on shard 7 with the child already gone. Classify a vanished process as gone, so the rows fail only when the child persists
 - `VERIFY-SORT-CONGRUENCE-STACK-HEADROOM` — The ken-elaborator test discarded_bool_last_pair_cost_is_bounded_by_kernel_conversion has less than 8 KiB of headroom on the 2 MiB default test thread: it overflows at 2040 KiB and passes at 2048 KiB on main. Any change that adds a frame on the declaration-elaboration path reddens it in CI, as LANG-STRICT-ISOLATED-ROUTES Increment 1 did. Either reduce the frames on its deep path or give it a stated stack, as the D0 rules
 
 ## Blockers
@@ -1502,7 +1504,7 @@ for every item, gated or not):
 - **language**: `LANG-ELAB-NESTED-FORMER-RECURSION` (merged)
 - **language-qa**: `TEST-MAPPING-UNMAP-OBSERVATION-RACE` (merged)
 - **operator**: `KERNEL-RECURSOR-UNUSED-IH-REDUCTION` (merged) `KERNEL-SCT-TELESCOPE-CANON` (merged) `LANG-RECORD-INDEX-REFINEMENT` (merged)
-- **qa**: `CI-SHARD-FILTER-ARGUMENT-LIMIT` (merged)
+- **qa**: `CI-SHARD-FILTER-ARGUMENT-LIMIT` (merged) `TEST-WORKER-PARENT-DEATH-PROC-STAT-RACE` (ready)
 - **runtime**: `RT-MAPPING-MULTIOP-DISPATCH` (merged)
 - **runtime-qa**: `TEST-PX10-SIGNAL-PID-MARKER-RACE` (merged)
 - **runtime-qa+architect**: `RT-COMPOSED-RETURN-ATOMIC-CLOSEOUT` (closed) `RT-COMPOSED-RETURN-RUNTIME-CLOSURE` (draft) `RT-COMPOSED-RETURN-SSA-SPECIALIZATION` (merged)
