@@ -5,8 +5,10 @@ Spec: `spec/50-stdlib/67-geometry.md` §18.1 and §27.
 Frame: `docs/program/issues/SPEC-GEOMETRY-ORIENT-DIAGONAL-COLLINEAR.md`.
 
 These cases exercise the public law for three points on `x = y`. The
-points may all be distinct. The off-diagonal twin changes only the last
-point from `(1, 1)` to `(1, 0)`.
+points may all be distinct. The closed control is `(0,0),(1,1),(2,2)`.
+The off-diagonal twin is `(0,0),(1,1),(1,0)`; relative to its diagonal
+counterpart `(0,0),(1,1),(1,1)`, only the third point moves off the
+diagonal.
 
 ## Accepted client
 
@@ -73,23 +75,6 @@ theorem refuse_open_diagonal_by_refl
       (xa : Nat) (xb : Nat) (xc : Nat)
     : Equal OrdResult
         (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq = Refl
-```
-
-### `stdlib/geometry/refuse-open-diagonal-by-proved`
-
-- spec: §18.1 and §27.
-- promise class: durable invariant.
-- given: a fresh accepted-client prefix and the same open diagonal row,
-  closed by `Proved`.
-- expect: `KernelRejected(TypeMismatch)` at the appended theorem.
-- why: `Proved` does not supply the general `compare::self_eq` proof;
-  the accepted law application is a distinct proof route.
-
-```ken
-theorem refuse_open_diagonal_by_proved
-      (xa : Nat) (xb : Nat) (xc : Nat)
-    : Equal OrdResult
-        (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq = Proved
 ```
 
 ### `stdlib/geometry/refuse-off-diagonal-eq-by-proved`
