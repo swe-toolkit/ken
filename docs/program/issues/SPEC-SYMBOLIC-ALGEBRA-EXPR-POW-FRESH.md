@@ -1,7 +1,7 @@
 ---
 id: SPEC-SYMBOLIC-ALGEBRA-EXPR-POW-FRESH
 title: "Spec 66 proves that substitution (§23), differentiation (§24) and normalization (§27) preserve a variable's absence, but no law says a power does: a client that raises an expression to expr_pow and then applies deriv_absent or substitute_absent must re-derive by induction that the power adds no variable. Rule from a checked D0 at zero trust that occurs v e = False gives occurs v (expr_pow e n) = False for every n, and give a seed whose refused twin shows the converse fails, because the zeroth power drops the variable"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1
