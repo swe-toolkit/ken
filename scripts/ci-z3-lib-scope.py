@@ -3,7 +3,7 @@
 
 `filter` emits a nextest expression. `check FULL SELECTED` verifies that the
 actual nextest selection (not merely the expression's text) differs from the
-live lib-test inventory by exactly the seven measured no-route identities.
+live lib-test inventory by exactly the measured no-route identities.
 """
 import json
 import sys
@@ -17,8 +17,9 @@ EXCLUDED = frozenset({
     "r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_3_of_4",
     "r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_4_of_4",
     "r_layer_tests::lang_mod_catalog_evidence_frontier::population_pin_rejects_omission_replacement_and_duplicate",
-    "r_layer_tests::kenfmt_b3_layout::ac7_whole_catalog_is_parse_preserved_idempotent_and_width_bounded",
-    "r_layer_tests::kenfmt_b4_splicing::ac6_whole_literate_corpus_preserves_prose_ast_and_idempotence_read_only",
+    "r_layer_tests::kenfmt_b4_splicing::formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_1_of_3",
+    "r_layer_tests::kenfmt_b4_splicing::formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_2_of_3",
+    "r_layer_tests::kenfmt_b4_splicing::formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_3_of_3",
 })
 
 

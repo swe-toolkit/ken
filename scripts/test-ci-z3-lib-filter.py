@@ -20,8 +20,8 @@ spec = importlib.util.spec_from_file_location("ci_z3_lib_scope", SCRIPT)
 scope = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scope)
 
-NAME = "ac7_whole_catalog_is_parse_preserved_idempotent_and_width_bounded"
-PREFIX = "r_layer_tests::kenfmt_b3_layout::"
+NAME = "formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_1_of_3"
+PREFIX = "r_layer_tests::kenfmt_b4_splicing::"
 assert PREFIX + NAME in scope.EXCLUDED
 SUFFIX = PREFIX + NAME + "_suffix_sibling"
 EXCLUDED_MARKER = "excluded.executed"
@@ -39,7 +39,7 @@ def assert_only_sibling(root):
 
 
 def check_fixture_listings(full_listing, selected_listing):
-    """Check this two-test fixture, not the real inventory's seven-name floor."""
+    """Check this two-test fixture, not the real exclusion inventory."""
     discovered, full_selected = ci_workspace_timings.listed_identities(full_listing)
     selected_discovered, selected = ci_workspace_timings.listed_identities(selected_listing)
     excluded = f"{scope.BINARY_ID} {PREFIX}{NAME}"
@@ -102,7 +102,7 @@ def run():
         )
         (root / "src" / "lib.rs").write_text(f'''
 #[cfg(test)] mod r_layer_tests {{
-    mod kenfmt_b3_layout {{
+    mod kenfmt_b4_splicing {{
         #[test] fn {NAME}() {{
             std::fs::write(
                 std::path::Path::new(&std::env::var("CI_Z3_FILTER_PROBE_MARKER_DIR").unwrap())
@@ -132,7 +132,7 @@ def run():
         full_listing = json.loads(full.stdout)
         selected_listing = json.loads(filtered.stdout)
         check_fixture_listings(full_listing, selected_listing)
-        # The seven-live-exclusion floor is checked by ci-z3-lib-scope.py on
+        # The live-exclusion inventory is checked by ci-z3-lib-scope.py on
         # the real lib inventory in this job; this tiny crate holds only one.
         subprocess.run(base + ["run", *args, "-E", filter_expr], check=True, env=env)
         assert_only_sibling(root)

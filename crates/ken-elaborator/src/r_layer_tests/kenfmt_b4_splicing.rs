@@ -1,10 +1,12 @@
 //! WP B4 — literate `.ken.md` canonicalization and byte-exact splicing.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ken_elaborator::error::ElabError;
 use ken_elaborator::format::canonicalize_lexed_tokens;
+use ken_elaborator::layout::{display_width, format_ken, CANONICAL_WIDTH};
 use ken_elaborator::lossless::parse_lossless;
 use ken_elaborator::resolve::resolve_decls;
 use ken_elaborator::{extract_ken_md, format_ken_md, KenMdFenceRole};
@@ -174,91 +176,235 @@ fn ac5_empty_fences_are_first_pass_fixed_points_in_all_roles() {
     assert_eq!(format_ken_md(source).unwrap(), source);
 }
 
-#[test]
-fn ac6_whole_literate_corpus_preserves_prose_ast_and_idempotence_read_only() {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut paths = Vec::new();
-    for root in ["catalog", "examples/rosetta", "spec"] {
-        collect_literate_sources(&repository.join(root), &mut paths);
-    }
-    paths.sort();
+const CORPUS_PARTS: usize = 3;
 
-    let mut documents = 0usize;
-    let mut parseable_bodies = 0usize;
-    for path in paths {
-        let source = fs::read_to_string(&path).unwrap();
-        let formatted =
-            format_ken_md(&source).unwrap_or_else(|error| panic!("{}: {error:?}", path.display()));
-        assert_eq!(
-            non_body_bytes(&formatted),
-            non_body_bytes(&source),
-            "{}: prose or marker drift",
-            path.display()
-        );
-        assert_eq!(
-            format_ken_md(&formatted).unwrap(),
-            formatted,
-            "{}: not byte-idempotent",
-            path.display()
-        );
-
-        let before = extract_ken_md(&source).unwrap();
-        let after = extract_ken_md(&formatted).unwrap();
-        assert_eq!(before.fences.len(), after.fences.len());
-        assert_eq!(
-            before
-                .fences
-                .iter()
-                .map(|fence| fence.role)
-                .collect::<Vec<_>>(),
-            after
-                .fences
-                .iter()
-                .map(|fence| fence.role)
-                .collect::<Vec<_>>()
-        );
-        for (original, canonical) in before.fences.iter().zip(&after.fences) {
-            let original_body = &source[original.body_range.clone()];
-            if parse_lossless(original_body).is_ok() {
-                let canonical_body = &formatted[canonical.body_range.clone()];
-                if ast_shape(original_body) != ast_shape(canonical_body) {
-                    assert_eq!(
-                        resolved_shape(original_body),
-                        resolved_shape(canonical_body),
-                        "{}: lowered body AST drift",
-                        path.display()
-                    );
-                }
-                parseable_bodies += 1;
-            }
-        }
-        documents += 1;
-    }
-
-    assert!(
-        documents > 0,
-        "whole-corpus gate found no literate documents"
-    );
-    assert!(
-        parseable_bodies > 0,
-        "whole-corpus gate found no parseable fence bodies"
-    );
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CorpusKind {
+    PlainKen,
+    Literate,
 }
 
-fn collect_literate_sources(directory: &Path, out: &mut Vec<PathBuf>) {
-    if !directory.exists() {
-        return;
+struct CorpusUnit {
+    path: PathBuf,
+    bytes: u64,
+    kind: CorpusKind,
+}
+
+fn discover_formatter_corpus() -> Vec<CorpusUnit> {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut units = Vec::new();
+    collect_sources(&repository.join("catalog"), true, &mut units);
+    for root in ["examples/rosetta", "spec"] {
+        let directory = repository.join(root);
+        if directory.exists() {
+            collect_sources(&directory, false, &mut units);
+        }
     }
+    units
+}
+
+fn collect_sources(directory: &Path, include_plain: bool, out: &mut Vec<CorpusUnit>) {
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            collect_literate_sources(&path, out);
-        } else if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.ends_with(".ken.md"))
-        {
-            out.push(path);
+            collect_sources(&path, include_plain, out);
+            continue;
+        }
+        let kind = if include_plain && path.extension().is_some_and(|ext| ext == "ken") {
+            CorpusKind::PlainKen
+        } else if path.to_string_lossy().ends_with(".ken.md") {
+            CorpusKind::Literate
+        } else {
+            continue;
+        };
+        let bytes = fs::metadata(&path).unwrap().len();
+        out.push(CorpusUnit { path, bytes, kind });
+    }
+}
+
+fn partition_corpus(units: &[CorpusUnit]) -> [Vec<&CorpusUnit>; CORPUS_PARTS] {
+    let mut order: Vec<_> = units.iter().collect();
+    order.sort_unstable_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+    let mut parts: [Vec<_>; CORPUS_PARTS] = std::array::from_fn(|_| Vec::new());
+    let mut bytes = [0; CORPUS_PARTS];
+    for unit in order {
+        let part = (0..CORPUS_PARTS).min_by_key(|&i| (bytes[i], i)).unwrap();
+        parts[part].push(unit);
+        bytes[part] += unit.bytes;
+    }
+    parts
+}
+
+/// Promise class: durable invariant.
+/// MEASURED: the partition of the discovered population contains each path
+/// exactly once. CLAIMED: no discovered formatter unit is omitted or repeated
+/// across parts. THE GAP: the part tests share this partitioner; this test
+/// does not check the roots or whether a part runs its oracles on every unit.
+#[test]
+fn formatter_corpus_parts_cover_every_unit_exactly_once() {
+    let units = discover_formatter_corpus();
+    let expected: BTreeSet<_> = units.iter().map(|unit| &unit.path).collect();
+    let mut seen = BTreeSet::new();
+    for part in partition_corpus(&units) {
+        for unit in part {
+            assert!(
+                seen.insert(&unit.path),
+                "duplicate unit: {}",
+                unit.path.display()
+            );
         }
     }
+    let missing: Vec<_> = expected.difference(&seen).collect();
+    assert!(
+        missing.is_empty(),
+        "formatter corpus partition dropped units: {missing:?}"
+    );
+    assert_eq!(seen, expected);
+    assert!(
+        units
+            .iter()
+            .filter(|unit| unit.kind == CorpusKind::Literate)
+            .any(|unit| {
+                let source = fs::read_to_string(&unit.path).unwrap();
+                extract_ken_md(&source)
+                    .unwrap()
+                    .fences
+                    .iter()
+                    .any(|fence| parse_lossless(&source[fence.body_range.clone()]).is_ok())
+            }),
+        "whole-corpus gate found no parseable literate fence bodies"
+    );
+}
+
+// Durable invariant (all three parts). MEASURED: each assigned unit keeps its
+// prose where applicable, parsed shape (or lowered shape), byte fixed point,
+// and width bound. CLAIMED: corpus canonicalization preserves these oracles.
+// THE GAP: this covers the discovered corpus, not every possible Ken input;
+// the exactness test independently checks completeness of part membership.
+fn check_formatter_corpus_part(part: usize) {
+    let units = discover_formatter_corpus();
+    for unit in &partition_corpus(&units)[part] {
+        let source = fs::read_to_string(&unit.path).unwrap();
+        let label = unit.path.display().to_string();
+        match unit.kind {
+            CorpusKind::PlainKen => check_unit(&label, &source),
+            CorpusKind::Literate => check_literate_unit(&label, &source),
+        }
+    }
+}
+
+#[test]
+fn formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_1_of_3() {
+    check_formatter_corpus_part(0);
+}
+
+#[test]
+fn formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_2_of_3() {
+    check_formatter_corpus_part(1);
+}
+
+#[test]
+fn formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_3_of_3() {
+    check_formatter_corpus_part(2);
+}
+
+fn check_literate_unit(label: &str, source: &str) {
+    let formatted = format_ken_md(source).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+    assert_eq!(
+        non_body_bytes(&formatted),
+        non_body_bytes(source),
+        "{label}: prose or marker drift"
+    );
+    assert_eq!(
+        format_ken_md(&formatted).unwrap(),
+        formatted,
+        "{label}: not byte-idempotent"
+    );
+
+    let before = extract_ken_md(source).unwrap();
+    let after = extract_ken_md(&formatted).unwrap();
+    assert_eq!(
+        before.fences.len(),
+        after.fences.len(),
+        "{label}: fence count drift"
+    );
+    for (index, (original, canonical)) in before.fences.iter().zip(&after.fences).enumerate() {
+        let label = format!("{label} fence {index}");
+        assert_eq!(original.role, canonical.role, "{label}: fence role drift");
+        let original_body = &source[original.body_range.clone()];
+        if parse_lossless(original_body).is_ok() {
+            let canonical_body = &formatted[canonical.body_range.clone()];
+            // The shape check serves both former corpus oracles. The full
+            // document fixed point also checks the second format of each body,
+            // except where the literate formatter permits a token fallback.
+            check_unit_shapes(&label, original_body, canonical_body);
+            if matches!(
+                original.role,
+                KenMdFenceRole::Ignore | KenMdFenceRole::Reject
+            ) {
+                let reformatted = format_ken(canonical_body);
+                let reformatted = reformatted.unwrap_or_else(|error| panic!("{label}: {error:?}"));
+                assert_eq!(
+                    reformatted, canonical_body,
+                    "{label}: formatter is not byte-idempotent"
+                );
+            }
+            check_unit_width(&label, canonical_body);
+        }
+    }
+}
+
+pub(super) fn check_unit(label: &str, source: &str) {
+    let formatted = format_ken(source).unwrap_or_else(|error| panic!("{label}: {error:?}"));
+    check_unit_shapes(label, source, &formatted);
+    assert_eq!(
+        format_ken(&formatted).unwrap(),
+        formatted,
+        "{label}: formatter is not byte-idempotent"
+    );
+    check_unit_width(label, &formatted);
+}
+
+fn check_unit_shapes(label: &str, source: &str, formatted: &str) {
+    parse_lossless(formatted).unwrap_or_else(|error| {
+        panic!("{label}: formatted output does not parse: {error:?}\n{formatted}")
+    });
+    if ast_shape(source) != ast_shape(formatted) {
+        assert_eq!(
+            resolved_shape(source),
+            resolved_shape(formatted),
+            "{label}: lowered AST drift"
+        );
+    } else {
+        assert_eq!(
+            token_shape(source),
+            token_shape(formatted),
+            "{label}: token-stream drift"
+        );
+    }
+}
+
+fn token_shape(source: &str) -> Vec<String> {
+    parse_lossless(source)
+        .expect("source must parse")
+        .tokens()
+        .iter()
+        .map(|token| format!("{:?}", token.kind))
+        .collect()
+}
+
+fn check_unit_width(label: &str, formatted: &str) {
+    for (line_index, line) in formatted.lines().enumerate() {
+        assert!(
+            display_width(line) <= CANONICAL_WIDTH || indivisible_overflow(line),
+            "{label}: breakable line {} is {} columns: {line}",
+            line_index + 1,
+            display_width(line)
+        );
+    }
+}
+
+fn indivisible_overflow(line: &str) -> bool {
+    line.split_whitespace()
+        .any(|word| display_width(word) > CANONICAL_WIDTH)
 }

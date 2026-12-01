@@ -1,14 +1,12 @@
 //! WP B3 — document algebra, deterministic layout, and preservation gates.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-
 use ken_elaborator::layout::{
     display_width, format_ken, render, Doc, CANONICAL_WIDTH, INDENT_WIDTH,
 };
 use ken_elaborator::lossless::parse_lossless;
-use ken_elaborator::resolve::resolve_decls;
 use ken_elaborator::{Decl, ElabEnv, ElabError, ExportForm, ImportKind};
+
+use super::kenfmt_b4_splicing::check_unit;
 
 fn ast_shape(source: &str) -> String {
     let parsed = parse_lossless(source).expect("source must parse");
@@ -22,12 +20,6 @@ fn token_shape(source: &str) -> Vec<String> {
         .iter()
         .map(|token| format!("{:?}", token.kind))
         .collect()
-}
-
-fn resolved_shape(source: &str) -> String {
-    let parsed = parse_lossless(source).expect("source must parse");
-    let resolved = resolve_decls(parsed.typed_decls()).expect("source must resolve");
-    erase_debug_spans(format!("{resolved:?}"))
 }
 
 fn erase_debug_spans(mut debug: String) -> String {
@@ -348,106 +340,6 @@ fn ac6_reachable_fmt9_fences_remain_parse_preserved_after_horizontal_supersessio
     }
 
     assert!(executed > 0, "FMT9 reachability gate executed no fixtures");
-}
-
-#[test]
-fn ac7_whole_catalog_is_parse_preserved_idempotent_and_width_bounded() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("catalog");
-    let mut paths = Vec::new();
-    collect_sources(&root, &mut paths);
-    paths.sort();
-
-    let mut checked = 0usize;
-    for path in paths {
-        let source = fs::read_to_string(&path).unwrap();
-        if path.extension().and_then(|extension| extension.to_str()) == Some("ken") {
-            check_unit(&path.display().to_string(), &source);
-            checked += 1;
-        } else {
-            for (index, body) in ken_fence_bodies(&source).into_iter().enumerate() {
-                if parse_lossless(body).is_ok() {
-                    check_unit(&format!("{} fence {index}", path.display()), body);
-                    checked += 1;
-                }
-            }
-        }
-    }
-    assert!(checked > 0, "catalog gate found no parseable Ken units");
-}
-
-fn check_unit(label: &str, source: &str) {
-    let formatted = format_ken(source).unwrap_or_else(|error| panic!("{label}: {error:?}"));
-    parse_lossless(&formatted).unwrap_or_else(|error| {
-        panic!("{label}: formatted output does not parse: {error:?}\n{formatted}")
-    });
-    if ast_shape(source) != ast_shape(&formatted) {
-        assert_eq!(
-            resolved_shape(source),
-            resolved_shape(&formatted),
-            "{label}: lowered AST drift"
-        );
-    } else {
-        assert_eq!(
-            token_shape(source),
-            token_shape(&formatted),
-            "{label}: token-stream drift"
-        );
-    }
-    assert_eq!(
-        format_ken(&formatted).unwrap(),
-        formatted,
-        "{label}: formatter is not byte-idempotent"
-    );
-    for (line_index, line) in formatted.lines().enumerate() {
-        assert!(
-            display_width(line) <= CANONICAL_WIDTH || indivisible_overflow(line),
-            "{label}: breakable line {} is {} columns: {line}",
-            line_index + 1,
-            display_width(line)
-        );
-    }
-}
-
-fn indivisible_overflow(line: &str) -> bool {
-    line.split_whitespace()
-        .any(|word| display_width(word) > CANONICAL_WIDTH)
-}
-
-fn collect_sources(directory: &Path, out: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            collect_sources(&path, out);
-        } else if path.extension().and_then(|extension| extension.to_str()) == Some("ken")
-            || path.to_string_lossy().ends_with(".ken.md")
-        {
-            out.push(path);
-        }
-    }
-}
-
-fn ken_fence_bodies(source: &str) -> Vec<&str> {
-    let mut bodies = Vec::new();
-    let mut body_start = None;
-    let mut offset = 0usize;
-    for line in source.split_inclusive('\n') {
-        let text = line.strip_suffix('\n').unwrap_or(line);
-        if let Some(start) = body_start {
-            if text == "```" {
-                bodies.push(&source[start..offset]);
-                body_start = None;
-            }
-        } else if matches!(
-            text,
-            "```ken" | "```ken ignore" | "```ken reject" | "```ken example"
-        ) {
-            body_start = Some(offset + line.len());
-        }
-        offset += line.len();
-    }
-    bodies
 }
 
 fn indented_ken_blocks(section: &str) -> Vec<(usize, String)> {

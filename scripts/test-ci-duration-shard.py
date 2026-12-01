@@ -217,7 +217,7 @@ class DurationShardControls(unittest.TestCase):
                             for identity in identities
                         ])
 
-    def test_formatter_projection_excludes_only_two_exact_rows_when_gated(self):
+    def test_formatter_projection_excludes_only_the_exact_rows_when_gated(self):
         corpus = _planner.FORMATTER_CORPUS_TESTS
         sibling = ("ken-elaborator", next(iter(corpus))[1] + "_future")
         rows = list(corpus) + [sibling, ("fixture::other", "ordinary")]

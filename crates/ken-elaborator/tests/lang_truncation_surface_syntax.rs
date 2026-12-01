@@ -487,10 +487,9 @@ fn ac5_derives_exact_shape_elaborates_and_kernel_checks() {
 //   - `crates/ken-cli/tests/ken_fmt.rs::strict_frozen_corpus_gate_is_green`
 //   - `crates/ken-elaborator/tests/kenfmt_b1_lossless.rs::
 //      whole_catalog_and_every_parseable_ken_fence_round_trip_byte_exactly`
-//   - `crates/ken-elaborator/tests/kenfmt_b3_layout.rs::
-//      ac7_whole_catalog_is_parse_preserved_idempotent_and_width_bounded`
-//   - `crates/ken-elaborator/tests/kenfmt_b4_splicing.rs` (catalog +
-//      examples/rosetta + spec walk)
+//   - `r_layer_tests::kenfmt_b4_splicing::formatter_corpus_*_part_*_of_3`
+//     (replaces the separate b3 layout and b4 splicing walks; catalog +
+//      examples/rosetta + spec)
 //   - `crates/ken-elaborator/tests/kenfmt_c_capstone.rs`
 // All five were run (targeted, `-p ken-cli`/`-p ken-elaborator --test
 // <name>`) and stay green under this candidate -- expected, since nothing
