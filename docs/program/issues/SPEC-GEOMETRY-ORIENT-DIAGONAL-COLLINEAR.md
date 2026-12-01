@@ -1,7 +1,7 @@
 ---
 id: SPEC-GEOMETRY-ORIENT-DIAGONAL-COLLINEAR
 title: "Spec 67 proves that three points sharing an x or a y coordinate have turn Eq (§19), but says nothing about three points on the main diagonal, which are collinear too: a client with points of the form (t, t) must unfold the cross sums itself. Rule from a checked D0 at zero trust that three diagonal points have turn Eq, and state it with a seed that separates it from a claim about points near the diagonal"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: SPEC-OPTIMIZATION-LEAST-K-SORTED-INPUT
 title: "Spec 72 §4 proves least_k's length, order, ties, prefix, saturation, merge, map and shortlist laws, but none says what it returns on input that is already in cost order: a client that keeps its candidates sorted by cost must re-derive that selection is just the first k. Rule from a checked D0 at zero trust that a cost-sorted xs gives least_k k xs = take k xs, and give a seed whose refused twin drops the sortedness premise"
-status: active
+status: merged
 owner: spec
 size: S
 tier: T1
