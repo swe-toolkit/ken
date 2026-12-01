@@ -449,11 +449,7 @@ struct NetStreamOptionGetRequestV1 {
     option: u64,
 }
 
-// PX11-INJECTED-RESOLVER: the same dead-code posture as the option records.
-// ResolveName is RepresentedUnavailable, so the record is attested against
-// the C probe but has no native decoder arm.
 #[repr(C)]
-#[cfg_attr(not(test), allow(dead_code))]
 struct ResolveNameRequestV1 {
     capability: u64,
     name: SliceV1,
@@ -598,6 +594,7 @@ const REPLY_WRITE_PROGRESS: u64 = 8;
 const REPLY_CHILD_EXIT: u64 = 9;
 const REPLY_SOCKET_ADDRESS: u64 = 10;
 const REPLY_DATAGRAM_RECEIPT: u64 = 11;
+const REPLY_SOCKET_ADDRESSES: u64 = 12;
 
 struct ProcessContext {
     _posture: ProcessPostureV1,
@@ -1016,6 +1013,10 @@ pub unsafe extern "C" fn ken_host_invocation_v1_init(
     allow_root_execution: u64,
     process_declared: u64,
     net_scope: u64,
+    resolve_declared: u64,
+    resolve_table_tag: u64,
+    resolve_table: *const u8,
+    resolve_table_len: usize,
     root_denied_exit_status: i64,
     target_abi_hash: *const u8,
     host_effect_abi_hash: *const u8,
@@ -1056,6 +1057,22 @@ pub unsafe extern "C" fn ken_host_invocation_v1_init(
         0 => FsRootSpec::Absolute(fs_root.to_vec()),
         1 => FsRootSpec::ExecutionStartCwd(fs_root.to_vec()),
         2 => FsRootSpec::EffectiveUserHome(fs_root.to_vec()),
+        _ => return -1,
+    };
+    let resolve_table_spec = match resolve_declared {
+        0 if resolve_table_len == 0 => None,
+        1 => {
+            let path = SliceV1 { data: resolve_table, len: resolve_table_len };
+            let Some(bytes) = (unsafe { borrowed_slice(&path) }) else {
+                return -1;
+            };
+            Some(match resolve_table_tag {
+                0 => FsRootSpec::Absolute(bytes.to_vec()),
+                1 => FsRootSpec::ExecutionStartCwd(bytes.to_vec()),
+                2 => FsRootSpec::EffectiveUserHome(bytes.to_vec()),
+                _ => return -1,
+            })
+        }
         _ => return -1,
     };
     let Some(authority) = authority(authority_tag) else {
@@ -1125,6 +1142,7 @@ pub unsafe extern "C" fn ken_host_invocation_v1_init(
         plan_hash,
         process_declared != 0,
         crate::NetScopeV1::from_bits_v1(net_scope).expect("net scope was checked above"),
+        resolve_table_spec,
         observation_path,
         posture,
         effective_uid.ok(),
@@ -1164,6 +1182,7 @@ fn initialize_process_context(
     plan_hash: u64,
     process_declared: bool,
     net_scope: crate::NetScopeV1,
+    resolve_table_spec: Option<FsRootSpec>,
     observation_path: &[u8],
     posture: Result<ProcessPostureV1, PostureErrorV1>,
     effective_uid: Option<EffectiveUidSnapshotV1>,
@@ -1175,6 +1194,7 @@ fn initialize_process_context(
         plan_hash,
         process_declared,
         net_scope,
+        resolve_table_spec,
         observation_path,
         posture,
         effective_uid,
@@ -1189,6 +1209,7 @@ fn initialize_process_context_with_lookup(
     plan_hash: u64,
     process_declared: bool,
     net_scope: crate::NetScopeV1,
+    resolve_table_spec: Option<FsRootSpec>,
     observation_path: &[u8],
     posture: Result<ProcessPostureV1, PostureErrorV1>,
     effective_uid: Option<EffectiveUidSnapshotV1>,
@@ -1204,10 +1225,11 @@ fn initialize_process_context_with_lookup(
     } else {
         rights
     };
+    let effective_uid = effective_uid.ok_or(ProcessContextInitError::Ordinary)?;
     let scope = crate::resolve_fs_root_spec_with_lookup_v1(
         &fs_root_spec,
         &cwd_root,
-        effective_uid.ok_or(ProcessContextInitError::Ordinary)?,
+        effective_uid,
         rights,
         SymlinkPolicy::NoFollow,
         home_lookup,
@@ -1220,6 +1242,12 @@ fn initialize_process_context_with_lookup(
     })?;
     let mut revocation = RevocationDomain::default();
     let cap = Cap::mint_scoped(authority, "FS", scope).with_declared_net_scope(net_scope);
+    let cap = match resolve_table_spec {
+        Some(spec) => cap.with_declared_resolver(
+            crate::resolve_v1::load_resolver_table_with_lookup_v1(&spec, effective_uid, home_lookup),
+        ),
+        None => cap,
+    };
     let mut capabilities = CapabilityTableV1::default();
     let capability = capabilities.insert(CapabilityGrantV1::mint_root(
         crate::program_caps_fs_trace_identity_v1(),
@@ -1696,10 +1724,34 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
                     socket_address_reply_v1(address, context);
             }
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_) | CanonicalReplyV1::SignalReceived(_)) => {
-            // Unreachable from native code: `require_native_operation_v1`
-            // refuses resolution and readiness before dispatch. Neither
-            // payload has a native reply tag.
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(addresses)) => {
+            let mut bytes = (addresses.len() as u64).to_le_bytes().to_vec();
+            for address in addresses {
+                match address {
+                    crate::SocketAddressV1::Inet4 { octets, port } => {
+                        bytes.push(0);
+                        bytes.extend_from_slice(&port.to_le_bytes());
+                        bytes.extend_from_slice(&octets);
+                    }
+                    crate::SocketAddressV1::Inet6 { octets, port } => {
+                        bytes.push(1);
+                        bytes.extend_from_slice(&port.to_le_bytes());
+                        bytes.extend_from_slice(&octets);
+                    }
+                    crate::SocketAddressV1::Unix { .. } => {
+                        unreachable!("resolver answers contain only IP addresses")
+                    }
+                }
+            }
+            context.response_arena.push(bytes.into_boxed_slice());
+            let bytes = context.response_arena.last().expect("reply just stored");
+            reply.tag = REPLY_SOCKET_ADDRESSES;
+            reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_) | CanonicalReplyV1::SignalReceived(_)) => {
+            // The native operation gate refuses readiness, nonblocking,
+            // event-counter and signal operations before dispatch; their
+            // replies have no native tag.
             reply.tag = REPLY_ERROR;
             reply.detail = io_error_tag(crate::IoErrorIdentityV1::Unsupported);
         }
@@ -2723,6 +2775,19 @@ unsafe fn decode_native_request_v1(
                     wire.stream,
                 )),
                 CanonicalRequestV1::NetStreamOptionGet { option: wire.option },
+            )
+        }
+        HostOpV1::ResolveName if request_size == std::mem::size_of::<ResolveNameRequestV1>() => {
+            if !request.cast::<ResolveNameRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<ResolveNameRequestV1>() };
+            let name = unsafe { borrowed_slice(&wire.name) }.ok_or(-1)?;
+            let port = u16::try_from(wire.port).map_err(|_| -1)?;
+            (
+                Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
+                crate::ResourceInputsV1::None,
+                CanonicalRequestV1::ResolveName { name: name.to_vec(), port },
             )
         }
         HostOpV1::NetDatagramBind if request_size == std::mem::size_of::<NetDatagramBindRequestV1>() => {
@@ -5298,6 +5363,10 @@ mod tests {
                 0,
                 0,
                 0,
+                0,
+                0,
+                std::ptr::null(),
+                0,
                 1,
                 crate::TARGET_ABI_MANIFEST_HASH.as_ptr(),
                 crate::HOST_EFFECT_ABI_V1_HASH.as_ptr(),
@@ -5333,6 +5402,10 @@ mod tests {
                 0,
                 0,
                 0,
+                0,
+                0,
+                std::ptr::null(),
+                0,
                 1,
                 crate::TARGET_ABI_MANIFEST_HASH.as_ptr(),
                 wrong.as_ptr(),
@@ -5365,6 +5438,10 @@ mod tests {
                 0,
                 0,
                 0,
+                0,
+                0,
+                std::ptr::null(),
+                0,
                 1,
                 crate::TARGET_ABI_MANIFEST_HASH.as_ptr(),
                 crate::HOST_EFFECT_ABI_V1_HASH.as_ptr(),
@@ -5390,6 +5467,7 @@ mod tests {
             1,
             false,
             crate::NetScopeV1::default(),
+            None,
             &[],
             Err(PostureErrorV1::HostPostureUnavailable),
             Some(EffectiveUidSnapshotV1::scripted(1000)),
@@ -5476,6 +5554,7 @@ mod tests {
                 31,
                 false,
                 crate::NetScopeV1::default(),
+                None,
                 &[],
                 establish_process_posture_v1(Ok(EffectiveUidSnapshotV1::scripted(1000)), false),
                 Some(EffectiveUidSnapshotV1::scripted(1000)),
@@ -5550,6 +5629,7 @@ mod tests {
             41,
             false,
             crate::NetScopeV1::default(),
+            None,
             &[],
             establish_process_posture_v1(Ok(uid), false),
             Some(uid),
@@ -5604,6 +5684,10 @@ mod tests {
                 0,
                 0,
                 0,
+                0,
+                0,
+                std::ptr::null(),
+                0,
                 1,
                 crate::TARGET_ABI_MANIFEST_HASH.as_ptr(),
                 crate::HOST_EFFECT_ABI_V1_HASH.as_ptr(),
@@ -5641,6 +5725,10 @@ mod tests {
                 19,
                 1,
                 0,
+                0,
+                0,
+                0,
+                std::ptr::null(),
                 0,
                 1,
                 crate::TARGET_ABI_MANIFEST_HASH.as_ptr(),

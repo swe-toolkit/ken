@@ -37,6 +37,8 @@ pub struct BoundProcessEntrypoint {
     pub process_declared: bool,
     pub net_scope: u8,
     pub fs_root_binding: u64,
+    pub resolve_table: Option<ken_host::FsRootSpec>,
+    pub resolve_table_binding: u64,
     pub plan_hash: u64,
     pub allow_root_execution: bool,
     pub root_execution_binding: u64,
@@ -53,6 +55,11 @@ impl BoundProcessEntrypoint {
     pub fn fs_root_binding_is_valid(&self) -> bool {
         self.fs_root_binding == fs_root_plan_binding_v1(self.plan_hash, &self.fs_root_spec)
     }
+
+    pub fn resolve_table_binding_is_valid(&self) -> bool {
+        self.resolve_table_binding
+            == resolve_table_plan_binding_v1(self.plan_hash, self.resolve_table.as_ref())
+    }
 }
 
 pub fn root_execution_plan_binding_v1(plan_hash: u64, allow_root_execution: bool) -> u64 {
@@ -68,6 +75,18 @@ pub fn fs_root_plan_binding_v1(plan_hash: u64, spec: &ken_host::FsRootSpec) -> u
     bytes.extend_from_slice(&spec.tag_v1().to_le_bytes());
     bytes.extend_from_slice(&(spec.bytes().len() as u64).to_le_bytes());
     bytes.extend_from_slice(spec.bytes());
+    fnv1a_64(&bytes)
+}
+
+pub fn resolve_table_plan_binding_v1(plan_hash: u64, spec: Option<&ken_host::FsRootSpec>) -> u64 {
+    let mut bytes = b"ken.resolve-table-plan-binding.v1\0".to_vec();
+    bytes.extend_from_slice(&plan_hash.to_le_bytes());
+    bytes.push(u8::from(spec.is_some()));
+    if let Some(spec) = spec {
+        bytes.extend_from_slice(&spec.tag_v1().to_le_bytes());
+        bytes.extend_from_slice(&(spec.bytes().len() as u64).to_le_bytes());
+        bytes.extend_from_slice(spec.bytes());
+    }
     fnv1a_64(&bytes)
 }
 
@@ -1182,6 +1201,13 @@ pub fn build_bound_process_starter_executable_artifact(
             "filesystem-root metadata does not match the checked plan binding",
         ));
     }
+    if !entrypoint.resolve_table_binding_is_valid() {
+        return Err(packaging_error(
+            ObjectLinkerPackagingStage::EntrypointPackage,
+            "resolve_table_binding",
+            "resolver-table metadata does not match the checked plan binding",
+        ));
+    }
     if !program
         .declarations
         .iter()
@@ -1265,6 +1291,7 @@ pub fn build_bound_process_starter_executable_artifact(
             &entrypoint.fs_root_spec,
             entrypoint.process_declared,
             entrypoint.net_scope,
+            entrypoint.resolve_table.as_ref(),
             &profile,
         ),
     )
@@ -2421,6 +2448,7 @@ pub(crate) fn process_starter_c_stub(
         &ken_host::FsRootSpec::default(),
         false,
         0,
+        None,
         profile,
     )
 }
@@ -2483,8 +2511,10 @@ fn process_starter_c_stub_for_authority(
     fs_root_spec: &ken_host::FsRootSpec,
     process_declared: bool,
     net_scope: u8,
+    resolve_table: Option<&ken_host::FsRootSpec>,
     profile: &crate::boundary_resource_profile::BoundaryResourceProfileV3,
 ) -> String {
+    let resolve_bytes = resolve_table.map_or(&[][..], ken_host::FsRootSpec::bytes);
     r#"#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2553,6 +2583,10 @@ extern long long ken_host_invocation_v1_init(
     uint64_t allow_root_execution,
     uint64_t process_declared,
     uint64_t net_scope,
+    uint64_t resolve_declared,
+    uint64_t resolve_table_tag,
+    const unsigned char *resolve_table,
+    size_t resolve_table_len,
     long long root_denied_exit_status,
     const unsigned char *target_abi_hash,
     const unsigned char *host_effect_abi_hash,
@@ -2566,6 +2600,7 @@ extern long long ken_host_invocation_v1_finish(void *context, long long terminal
 static const unsigned char KEN_TARGET_ABI_HASH[32] = { __KEN_TARGET_HASH__ };
 static const unsigned char KEN_HOST_EFFECT_ABI_HASH[32] = { __KEN_EFFECT_HASH__ };
 static const unsigned char KEN_FS_ROOT[__KEN_FS_ROOT_ARRAY_LEN__] = { __KEN_FS_ROOT_BYTES__ };
+static const unsigned char KEN_RESOLVE_TABLE[__KEN_RESOLVE_TABLE_ARRAY_LEN__] = { __KEN_RESOLVE_TABLE_BYTES__ };
 static const uint64_t KEN_ENTRYPOINT_PLAN_HASH = __KEN_PLAN_HASH__;
 
 static int constructor(
@@ -2688,6 +2723,10 @@ int main(int argc, char **argv, char **envp) {
         __KEN_ALLOW_ROOT_EXECUTION__,
         __KEN_PROCESS_DECLARED__,
         __KEN_NET_SCOPE__,
+        __KEN_RESOLVE_DECLARED__,
+        __KEN_RESOLVE_TABLE_TAG__,
+        KEN_RESOLVE_TABLE,
+        __KEN_RESOLVE_TABLE_LEN__,
         __KEN_ROOT_DENIED_EXIT_STATUS__,
         KEN_TARGET_ABI_HASH,
         KEN_HOST_EFFECT_ABI_HASH,
@@ -2808,6 +2847,21 @@ int main(int argc, char **argv, char **envp) {
     )
     .replace("__KEN_PROCESS_DECLARED__", &u8::from(process_declared).to_string())
     .replace("__KEN_NET_SCOPE__", &net_scope.to_string())
+    .replace("__KEN_RESOLVE_DECLARED__", &u8::from(resolve_table.is_some()).to_string())
+    .replace(
+        "__KEN_RESOLVE_TABLE_TAG__",
+        &resolve_table.map_or(0, ken_host::FsRootSpec::tag_v1).to_string(),
+    )
+    .replace("__KEN_RESOLVE_TABLE_LEN__", &resolve_bytes.len().to_string())
+    .replace("__KEN_RESOLVE_TABLE_ARRAY_LEN__", &resolve_bytes.len().max(1).to_string())
+    .replace(
+        "__KEN_RESOLVE_TABLE_BYTES__",
+        &if resolve_bytes.is_empty() {
+            "0".to_string()
+        } else {
+            resolve_bytes.iter().map(|byte| byte.to_string()).collect::<Vec<_>>().join(", ")
+        },
+    )
     .replace("__KEN_STATUS_REPORT__", &starter_status_report_c())
     .replace(
         "__KEN_ROOT_DENIED_EXIT_STATUS__",
@@ -5669,6 +5723,8 @@ mod tests {
             program_caps_constructor: "MkProgramCaps".to_string(),
             authority: 2,
             fs_root_binding: fs_root_plan_binding_v1(plan_hash, &fs_root_spec),
+            resolve_table: None,
+            resolve_table_binding: resolve_table_plan_binding_v1(plan_hash, None),
             fs_root_spec,
             process_declared: false,
             net_scope: 0,
@@ -5692,6 +5748,8 @@ mod tests {
             program_caps_constructor: "MkProgramCaps".to_string(),
             authority: 2,
             fs_root_binding: fs_root_plan_binding_v1(plan_hash, &original),
+            resolve_table: None,
+            resolve_table_binding: resolve_table_plan_binding_v1(plan_hash, None),
             fs_root_spec: original,
             process_declared: false,
             net_scope: 0,
