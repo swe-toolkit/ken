@@ -152,3 +152,4 @@ operation|NetReceiveNonblocking|0710|unavailable|NetReceiveRequestV1|4|HostReply
 operation|NetSendNonblocking|0711|unavailable|NetSendRequestV1|5|HostReplyV1|1
 operation|NetDatagramSendToNonblocking|0712|unavailable|NetDatagramSendToRequestV1|6|HostReplyV1|1
 operation|NetDatagramReceiveFromNonblocking|0713|unavailable|NetDatagramReceiveFromRequestV1|4|HostReplyV1|1
+operation|ReadinessRearm|0905|unavailable|ReadinessDeregisterRequestV1|2|HostReplyV1|1

@@ -21,7 +21,7 @@ const SYSTEM_ERROR_IMPORT: &str =
     RetryUnsafeNonIdempotent, DoNotRetryPermanent, Operation, FilesystemOp, \
     ProcessOp, SignalChild, SocketOperation, SocketOp, ConnectSocket, \
     LocalSocketAddress, BindSocket, SetSocketOption, GetSocketOption, ResolveName, SocketResource, \
-    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, \
+    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, RearmReadiness, \
     ResourceRef, FilesystemResource, ReadinessResource, SafeContext, NoSafeContext, RedactedSafeContext, \
     SystemError, MkSystemError, file_error_to_system, error_transience, \
     operation_idempotence, retry_guidance)";
@@ -171,6 +171,7 @@ fn fresh_prelude_omits_system_error_and_package_adds_no_trust() {
         "RegisterReadiness",
         "DeregisterReadiness",
         "WaitReadiness",
+        "RearmReadiness",
         "FilesystemResource",
         "NoSafeContext",
         "RedactedSafeContext",
@@ -286,7 +287,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
     );
     assert_eq!(
         system_constructor_names(&env, &owned, "ReadinessOperation"),
-        ["OpenReadinessSet", "RegisterReadiness", "DeregisterReadiness", "WaitReadiness"]
+        ["OpenReadinessSet", "RegisterReadiness", "DeregisterReadiness", "WaitReadiness", "RearmReadiness"]
     );
     assert_eq!(
         system_inductive(&env, &owned, "Operation").constructors[3].args,
@@ -431,6 +432,7 @@ theorem px12_readiness_open : Equal Idempotence (operation_idempotence (Readines
 theorem px12_readiness_register : Equal Idempotence (operation_idempotence (ReadinessOp RegisterReadiness)) NonIdempotent = Proved
 theorem px12_readiness_deregister : Equal Idempotence (operation_idempotence (ReadinessOp DeregisterReadiness)) NonIdempotent = Proved
 theorem px12_readiness_wait : Equal Idempotence (operation_idempotence (ReadinessOp WaitReadiness)) NonIdempotent = Proved
+theorem px12_readiness_rearm : Equal Idempotence (operation_idempotence (ReadinessOp RearmReadiness)) Idempotent = Proved
 const px12_wait_interrupted : SystemError = MkSystemError (ReadinessOp WaitReadiness) ReadinessResource IOError.Interrupted NoSafeContext
 fn px12_retry_from_envelope (error : SystemError) : RetryGuidance =
   match error {

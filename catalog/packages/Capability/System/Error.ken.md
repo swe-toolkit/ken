@@ -106,13 +106,15 @@ export ReadinessOperation,
   OpenReadinessSet,
   RegisterReadiness,
   DeregisterReadiness,
-  WaitReadiness
+  WaitReadiness,
+  RearmReadiness
 
 data ReadinessOperation =
   OpenReadinessSet
   | RegisterReadiness
   | DeregisterReadiness
   | WaitReadiness
+  | RearmReadiness
 
 export Operation, FilesystemOp, ProcessOp, SocketOp, ReadinessOp
 
@@ -256,7 +258,8 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         OpenReadinessSet ↦ NonIdempotent;
         RegisterReadiness ↦ NonIdempotent;
         DeregisterReadiness ↦ NonIdempotent;
-        WaitReadiness ↦ NonIdempotent
+        WaitReadiness ↦ NonIdempotent;
+        RearmReadiness ↦ Idempotent
       }
   }
 

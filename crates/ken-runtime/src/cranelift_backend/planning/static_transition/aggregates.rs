@@ -4150,7 +4150,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         // before any synthesized producer runs. Listed rather than `_`, so a
         // newly admitted consumer with no tree is a compile error here.
         Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
-        | Op::ReadinessDeregister | Op::ReadinessWait
+        | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
         | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
         | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };

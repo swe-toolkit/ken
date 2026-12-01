@@ -655,7 +655,7 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => HostOpFamilyV1::Net,
         ken_host::HostOpV1::ResolveName => HostOpFamilyV1::Resolve,
         ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::ReadinessRegister
-        | ken_host::HostOpV1::ReadinessDeregister | ken_host::HostOpV1::ReadinessWait => HostOpFamilyV1::Fs,
+        | ken_host::HostOpV1::ReadinessDeregister | ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::ReadinessRearm => HostOpFamilyV1::Fs,
     }
 }
 
@@ -774,6 +774,7 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::ReadinessRegister => "ReadinessRegister",
         ken_host::HostOpV1::ReadinessDeregister => "ReadinessDeregister",
         ken_host::HostOpV1::ReadinessWait => "ReadinessWait",
+        ken_host::HostOpV1::ReadinessRearm => "ReadinessRearm",
         ken_host::HostOpV1::NetAcceptNonblocking => "NetAcceptNonblocking",
         ken_host::HostOpV1::NetReceiveNonblocking => "NetReceiveNonblocking",
         ken_host::HostOpV1::NetSendNonblocking => "NetSendNonblocking",
@@ -1133,10 +1134,11 @@ const SOCKET_DATAGRAM_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 7] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
 
-const READINESS_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
+const READINESS_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 5] = [
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRegister, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessDeregister, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessWait, role: ken_host::ResourceBindingRole::Target },
+    ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ReadinessRearm, role: ken_host::ResourceBindingRole::Target },
     ResourceLifetimeBindingPoint { operation: ken_host::HostOpV1::ResourceRelease, role: ken_host::ResourceBindingRole::Target },
 ];
 
@@ -1280,7 +1282,7 @@ fn validate_resource_use_acquisitions(alphabet: &BTreeSet<String>) -> Result<(),
     if !alphabet_contains_host_op(alphabet, ken_host::HostOpV1::ReadinessOpen) {
         if let Some(operation) = first_reachable_operation(alphabet, &[
             ken_host::HostOpV1::ReadinessRegister, ken_host::HostOpV1::ReadinessDeregister,
-            ken_host::HostOpV1::ReadinessWait,
+            ken_host::HostOpV1::ReadinessWait, ken_host::HostOpV1::ReadinessRearm,
         ]) {
             return Err(ExportError::ResourceLifetimeUseWithoutAcquire {
                 resource_kind: ken_host::ResourceKindV1::ReadinessSet, operation,
@@ -2106,6 +2108,37 @@ mod resource_lifetime_hash_tests {
                 resource_kind: ken_host::ResourceKindV1::ChildProcess,
                 operation: ken_host::HostOpV1::ProcessSignal,
             })
+        );
+    }
+
+    /// Durable invariant: re-arm belongs to the set lifetime, not a member.
+    /// The export alphabet needs an acquisition even if re-arm is its only use.
+    #[test]
+    fn rearm_requires_a_set_and_correlates_only_its_target() {
+        use ken_host::{HostOpV1 as Op, ResourceBindingRole as Role, ResourceKindV1 as Kind};
+        let mut alphabet = BTreeSet::from([
+            canonical_host_perform_signature_v1(Op::ReadinessRearm).to_string(),
+        ]);
+        assert_eq!(
+            project_resource_lifetime_obligation(&alphabet),
+            Err(ExportError::ResourceLifetimeUseWithoutAcquire {
+                resource_kind: Kind::ReadinessSet,
+                operation: Op::ReadinessRearm,
+            })
+        );
+        alphabet.insert(canonical_host_perform_signature_v1(Op::ReadinessOpen).to_string());
+        let obligation = project_resource_lifetime_obligation(&alphabet).unwrap().unwrap();
+        let [plan] = obligation.plans.as_slice() else {
+            panic!("expected one set plan");
+        };
+        assert_eq!(plan.resource_kind, Kind::ReadinessSet);
+        assert_eq!(
+            plan.bind_at,
+            ResourceLifetimeBindingPoint { operation: Op::ReadinessOpen, role: Role::Target }
+        );
+        assert_eq!(
+            plan.require_same_at,
+            [ResourceLifetimeBindingPoint { operation: Op::ReadinessRearm, role: Role::Target }]
         );
     }
 

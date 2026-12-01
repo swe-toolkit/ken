@@ -28,6 +28,8 @@ export ReadinessInterest,
   ChildExitedInterest,
   ReadinessMode,
   LevelTriggered,
+  EdgeTriggered,
+  OneShot,
   ReadinessEvent,
   MemberReady,
   MemberReleased,
@@ -37,17 +39,23 @@ export ReadinessInterest,
   with_readiness_set,
   readiness_register,
   readiness_deregister,
+  readiness_rearm,
   readiness_wait
 ```
 
 ## Using it
 
-Inside `with_readiness_set`, register a held socket with
+Inside `with_readiness_set`, register a held resource with
 `readiness_register`, passing its resource kind, a fitting interest,
-`LevelTriggered` and a unique `UInt16` tag. Pass a `Deadline` from the
+a fitting mode and a unique `UInt16` tag. Pass a `Deadline` from the
 process's monotonic clock to `readiness_wait`. Match `ReadinessExpired` or
 inspect the head and tail of `ReadinessReady` in ascending tag order. Use
 `readiness_deregister` to remove a tag without releasing its member.
+
+Use `EdgeTriggered` on a socket to wait for readiness transitions, and drain
+with the corresponding nonblocking operation after each report. `OneShot`
+reports once, even if the socket stays ready. Use `readiness_rearm` with the
+same set and tag to allow the next report.
 
 ## Laws & proofs
 
@@ -59,16 +67,28 @@ host's readiness and clock observations are not Ken theorems.
 The set borrows registrations, not ownership of members. A member released
 while registered is reported once, unless deregistered first. Every still-live
 member's originating grant must be admitted before a wait can report anything.
-The three socket kinds and child processes are admitted with their fitting
-interests. Child readiness uses the held pidfd, or reports a known exit
-without polling. This does not consume the child's exit status.
+The host admits these resource kinds and interests:
+
+- `SocketStream`: `ReadableInterest`, `WritableInterest`, or
+  `PeerClosedInterest`.
+- `SocketListener`: `ReadableInterest`.
+- `SocketDatagram`: `ReadableInterest` or `WritableInterest`.
+- `ChildProcess`: `ChildExitedInterest`.
+- `PipeRead`: `ReadableInterest` or `PeerClosedInterest`.
+- `PipeWrite`: `WritableInterest`.
+
+`LevelTriggered` fits every admitted kind. `EdgeTriggered` and `OneShot`
+fit only `SocketStream`, `SocketListener`, and `SocketDatagram`; pipes and
+child processes are level-only. Child readiness uses the held pidfd, or
+reports a known exit without polling. This does not consume the child's
+exit status.
 
 ## References
 
 - [Bracketed readiness sets and deadline waits](../../../../spec/30-surface/38-ffi-io.md#116-bracketed-readiness-sets-and-deadline-waits)
   — the contract for fit, admission order, expiry and native refusal.
 - [epoll(7)](https://man7.org/linux/man-pages/man7/epoll.7.html) — Linux's
-  level-triggered event notification interface.
+  readiness notification interface.
 
 ## Trust & derivation
 

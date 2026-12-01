@@ -640,7 +640,7 @@ fn host_effect_seat_contract(
                 | Op::NetDatagramSendTo => None,
                 // Resolver and readiness have no native capability seat.
                 Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
-                | Op::ReadinessDeregister | Op::ReadinessWait
+                | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => None,
             };
         }
@@ -898,7 +898,7 @@ fn host_effect_seat_contract(
             | Op::NetStreamOptionGet
             // PX11-INJECTED-RESOLVER: no native seat either.
             | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
-            | Op::ReadinessDeregister | Op::ReadinessWait
+            | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking,
             _,
         ) => None,
