@@ -26,4 +26,3 @@ fn main (_input : ProcessInput) (_caps : ProgramCaps APartial)
     True |-> host_pure APartial ExitCode ExitCode.Success;
     False |-> host_pure APartial ExitCode (ExitCode.Failure 1)
   }
-
