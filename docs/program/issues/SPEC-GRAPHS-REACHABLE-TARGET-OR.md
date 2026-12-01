@@ -1,7 +1,7 @@
 ---
 id: SPEC-GRAPHS-REACHABLE-TARGET-OR
 title: "Spec 62 proves that reachability is monotone in its target (§6), but no law says how it treats a disjunctive target: a client that searches for either of two vertex kinds must rebuild the witness argument to split the answer into one search per kind. Rule from a checked D0 at zero trust that graph_reachable g s (λv. bool_or (p v) (r v)) is bool_or (graph_reachable g s p) (graph_reachable g s r), and give a seed whose refused twin claims the same for bool_and"
-status: active
+status: merged
 owner: spec
 size: M
 tier: T1

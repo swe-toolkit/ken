@@ -1,7 +1,7 @@
 ---
 id: SPEC-NUMERICAL-INTERVAL-MUL-POINT-WIDTH
 title: "Spec 68 §26 proves that adding a point keeps an interval's width with no endpoint-order premise, but the matching law for scaling is missing: §17's interval_width_mul needs both operands ordered and states a two-term sum, so a client that scales an enclosure by a known factor must re-derive its width. Rule from a checked D0 at zero trust that the width of i times the point t is t times the width of i, for every interval, and give a seed whose refused twin claims the same for adding the point"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1
