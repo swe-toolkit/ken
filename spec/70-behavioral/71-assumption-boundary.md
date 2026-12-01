@@ -223,10 +223,10 @@ operation:
 `Member` is used only by `ReadinessRegister` (spec 38 §1.16.2). It labels the
 registered member's identity, which belongs to the member's own resource
 kind. The plan of each registrable kind (`SocketListener`, `SocketStream`,
-`SocketDatagram`, `ChildProcess`, `PipeRead`, `PipeWrite` and
-`EventCounter`) lists
-`(ReadinessRegister, Member)` in its global inventory, immediately before
-`(ResourceRelease, Target)`. In the `PipeRead` plan this point follows
+`SocketDatagram`, `ChildProcess`, `PipeRead`, `PipeWrite`, `EventCounter`
+and `MonotonicTimer`) lists `(ReadinessRegister, Member)` in its global
+inventory immediately before `(ResourceRelease, Target)`. In the
+`PipeRead` plan this point follows
 `(ResourceStreamRead, File)`; in the `PipeWrite` plan it follows
 `(ResourceStreamWrite, File)`. The `ReadinessSet` plan lists both
 `ReadinessRegister` and `ReadinessRearm` only at `Target`. Its global
@@ -251,6 +251,24 @@ When `EventCounterOpen` is reachable, include its plan with the ordered
 subsequence of the listed uses reachable in the target's `Σ`. Add or
 Take without a reachable counter acquisition is refused by the existing
 use-without-acquire check.
+
+The `MonotonicTimer` plan follows `EventCounter`. It binds at
+`Successful(MonotonicTimerOpen, Target)`. Its global `require_same_at`
+inventory is ordered as follows:
+
+```text
+[(MonotonicTimerArm, Target), (MonotonicTimerDisarm, Target),
+ (MonotonicTimerTake, Target), (ReadinessRegister, Member),
+ (ResourceRelease, Target)]
+```
+
+Arm, Disarm and Take bind only `(Target, timer)` after admission.
+Registration follows the existing set and member roles; a fit refusal
+has no `Member` binding (spec 38 §§1.16.2, 1.16.6). When
+`MonotonicTimerOpen` is reachable, include its plan with the ordered
+subsequence of listed uses reachable in the target's `Σ`. Arm, Disarm
+or Take without a reachable timer acquisition is refused by the
+existing use-without-acquire check.
 
 Here `file`, `buffer`, and `released` stand for runtime-bound
 `ResourceTraceIdentityV1` values, not target-level serialized witnesses. In Ken

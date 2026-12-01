@@ -477,8 +477,9 @@ is a **surface error** (`24`) — it never reaches the kernel:
   `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`,
   `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`,
   `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`,
-  `ResourceKind.ReadinessSet`, and `ResourceKind.EventCounter` are its twelve
-  public paths. None is a bare reserved name.
+  `ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`, and
+  `ResourceKind.MonotonicTimer` are its thirteen public paths. None is a
+  bare reserved name.
   `ExitCode` is scoped: `ExitCode.Success` and `ExitCode.Failure` resolve,
   but bare `Success` and `Failure` do not enter B. `ProgramCaps` is scoped:
   `MkProgramCaps` is not bare-reserved; qualification does not widen its
