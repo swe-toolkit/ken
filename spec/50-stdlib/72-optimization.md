@@ -2293,3 +2293,31 @@ landing evidence.
 Section 4.10 adds one public theorem (51 → 52, or 57 → 58 public
 declarations) and one public Derived attached law, and changes no
 existing operation or law type.
+
+### 4.11 Selection from cost-sorted input
+
+`Algorithm.Optimization.Argmin` must export this public Transparent
+checked theorem immediately after `least_k_shortlist` and before `argmax`:
+
+```ken
+pub theorem least_k_sorted_input
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a)
+    : is_sorted a (cost_le a cost) xs → Equal (List a) (least_k a cost k xs) (take a k xs)
+```
+
+On input already sorted by cost, `least_k` returns the first `k`
+candidates, with no additional bound premise. This is structural list
+equality and retains input order among tied candidates. Unfold
+`least_k` to `take a k (sort a (cost_le a cost) xs)`. Derived's public
+`sort::sorted_fixed` turns the sole sortedness premise into equality of
+the sorted list and `xs`; `cong` carries it under `take a k`. This is
+the same step §4.10 applies to a shortlist. It requires no new helper,
+import, `Axiom` or export outside Argmin.
+
+Sortedness cannot be dropped: for `[P, Q]` with costs `2, 1` and `k = 1`,
+`least_k` gives `[Q]` but `take` gives `[P]`. On `[R, Q, P]` with costs
+`1, 1, 2` and `k = 2`, both return `[R, Q]`; the swapped tie order
+`[Q, R]` would be cost-sorted but not the required prefix.
+
+Section 4.11 adds one public theorem (52 → 53, or 58 → 59 public
+declarations) and changes no existing operation or law type.

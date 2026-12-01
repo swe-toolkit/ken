@@ -642,6 +642,18 @@ pub theorem least_k_shortlist
       (take a k (least_k a cost (add k m) xs))
       (least_k_prefix a cost k m xs))
 
+pub theorem least_k_sorted_input
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a)
+    : is_sorted a (cost_le a cost) xs → Equal (List a) (least_k a cost k xs) (take a k xs) =
+  λsorted_xs.
+    cong
+      (List a)
+      (List a)
+      (sort a (cost_le a cost) xs)
+      xs
+      (take a k)
+      ((proof sorted_fixed for sort) a (cost_le a cost) xs sorted_xs)
+
 pub fn argmax (a : Type) (cost : a → Nat) (xs : NonEmpty a) : a =
   argmax_from a cost (nonempty_head a xs) (nonempty_tail a xs)
 
@@ -2191,6 +2203,12 @@ sortedness of the shortlist; `sort::sorted_fixed` removes the second sort
 under `take`, and `sym` of `least_k_prefix` identifies that prefix with the
 result of selecting `k` from the original input. No extra premise is needed.
 
+`least_k_sorted_input` gives the prefix directly when the original input
+is already in cost order. `sort::sorted_fixed` removes the sort, and
+`cong` carries that equality under `take`. This is the same step
+`least_k_shortlist` uses on its shortlist. Without sortedness, selection
+can put a cheaper later candidate ahead of the first one.
+
 `argmin_map` and `argmax_map` use the same proof with different strict
 comparisons. The private `select_from_map` inducts on the tail: the original
 candidate under the composed cost and the mapped candidate give the same
@@ -2267,12 +2285,13 @@ which members survive without promising a complexity bound.
 
 ## Trust & derivation
 
-**Public API:** `cost_le`, `least_k` and its fourteen declarations for thirteen
+**Public API:** `cost_le`, `least_k` and its fifteen declarations for fourteen
 law families (`least_k_length`, `least_k_member`, `least_k_sorted`,
 `least_k_ties_earliest`, `least_k_cheaper_class_selected`,
 `least_k_separation`, `least_k_one_nil`, `least_k_one_cons`,
 `least_k_cost_order_invariant`, `least_k_prefix`, `least_k_saturated`,
-`least_k_append_merge`, `least_k_map`, `least_k_shortlist`);
+`least_k_append_merge`, `least_k_map`, `least_k_shortlist`,
+`least_k_sorted_input`);
 `argmin`, its seven §1.2 theorems,
 `argmin_cost_order_invariant`, `argmin_append_keeps_left`,
 `argmin_append_takes_right` and `argmin_map`; `argmin_option` and its eight
@@ -2346,6 +2365,11 @@ rejects the uncomposed-cost equality at its law application.
 The [§4.10 shortlist seed][shortlist-seed] and its package test check the
 open law and closed values, refusing both swapped nesting and a later tied
 candidate at the cutoff; the test also compares exact trust identities.
+The [§4.11 sorted-input seed][sorted-input-seed] pairs an open law
+application with a stable tied prefix and two isolated refusals on
+unsorted input. The `cat_optimization_least_k_sorted_input` package test
+checks the law's citation, the controls and refusals, and exact
+trusted-base identities.
 The `cat_optimization_argmin_map` package test checks exact trusted-base
 identities and clients that cite the two owned laws, including a `Some`
 lift of `argmin_map`. On `[0, 1, 2]`, `reverse_three` reverses the costs:
@@ -2364,6 +2388,7 @@ cannot be imported. This is a package check, not an official conformance run.
 [append-merge-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-append-merge.md
 [map-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-map.md
 [shortlist-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-shortlist.md
+[sorted-input-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-sorted-input.md
 [prefix-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-prefix.md
 [saturation-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-saturated.md
 
