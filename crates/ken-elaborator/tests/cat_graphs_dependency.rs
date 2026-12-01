@@ -786,85 +786,110 @@ fn cycle_return_walk_two_cycle() {
     );
 }
 
+struct ReturnWalk {
+    name: &'static str,
+    carrier: &'static str,
+    dec: &'static str,
+    graph: &'static str,
+    result: &'static str,
+    expected_steps: usize,
+}
+
+const TRI_RETURN_WALK: ReturnWalk = ReturnWalk {
+    name: "tri",
+    carrier: "(Pair Bool Bool)",
+    dec: "pair_dec",
+    graph: "tri",
+    result: "tri_result",
+    expected_steps: 2,
+};
+
+fn return_walk_fixture() -> (ElabEnv, EvalStore) {
+    let (mut env, store) = fixture();
+    env.elaborate_file(MORE_CYCLES)
+        .expect("three additional real graph fixtures must elaborate");
+    (env, store)
+}
+
+fn check_return_edges(env: &mut ElabEnv, store: &mut EvalStore, walk: &ReturnWalk) {
+    let ReturnWalk {
+        name,
+        carrier,
+        dec,
+        graph,
+        result,
+        ..
+    } = walk;
+    let edges = format!("result_return_edges_at {carrier} {dec} {graph} {result}");
+    kernel_truth(env, &format!("{name}_edges"), &edges, true);
+    let runtime_edges = observe(env, store, &format!("{name}_edges_runtime"), "Bool", &edges);
+    assert!(boolean(env, &runtime_edges), "{name}: runtime return edges");
+}
+
+fn check_return_steps(env: &mut ElabEnv, store: &mut EvalStore, walk: &ReturnWalk) {
+    let ReturnWalk {
+        name,
+        carrier,
+        dec,
+        graph,
+        result,
+        expected_steps,
+    } = walk;
+    let steps = format!("result_return_steps_at {carrier} {dec} {graph} {result}");
+    kernel_number(env, &format!("{name}_steps"), &steps, *expected_steps);
+    let runtime_steps = observe(env, store, &format!("{name}_steps_runtime"), "Nat", &steps);
+    assert_eq!(
+        nat(env, &runtime_steps),
+        *expected_steps,
+        "{name}: runtime return steps"
+    );
+}
+
 /// Promise class: durable invariant (15 §4, 42 §3.6). MEASURED: each
 /// checked Cycle return walk agrees with kernel conversion on its real edges
 /// and constructor-valued step count. CLAIMED: computational J is reached in
 /// generic graph clients, including pair-indexed and reflexive cycles.
 /// THE GAP: these are selected closed observations, not all graph walks.
-fn check_cycle_return_walk(
-    name: &str,
-    carrier: &str,
-    dec: &str,
-    graph: &str,
-    result: &str,
-    expected_steps: usize,
-) {
-    let (mut env, mut store) = fixture();
-    env.elaborate_file(MORE_CYCLES)
-        .expect("three additional real graph fixtures must elaborate");
-    let edges = format!("result_return_edges_at {carrier} {dec} {graph} {result}");
-    let steps = format!("result_return_steps_at {carrier} {dec} {graph} {result}");
-    kernel_truth(&mut env, &format!("{name}_edges"), &edges, true);
-    kernel_number(&mut env, &format!("{name}_steps"), &steps, expected_steps);
-    let runtime_edges = observe(
-        &mut env,
-        &mut store,
-        &format!("{name}_edges_runtime"),
-        "Bool",
-        &edges,
-    );
-    assert!(
-        boolean(&env, &runtime_edges),
-        "{name}: runtime return edges"
-    );
-    let runtime_steps = observe(
-        &mut env,
-        &mut store,
-        &format!("{name}_steps_runtime"),
-        "Nat",
-        &steps,
-    );
-    assert_eq!(
-        nat(&env, &runtime_steps),
-        expected_steps,
-        "{name}: runtime return steps"
-    );
+fn check_cycle_return_walk(walk: &ReturnWalk) {
+    let (mut env, mut store) = return_walk_fixture();
+    check_return_edges(&mut env, &mut store, walk);
+    check_return_steps(&mut env, &mut store, walk);
 }
 
 #[test]
 fn cycle_return_walk_part_cycle() {
-    check_cycle_return_walk(
-        "part_cycle",
-        "(Pair Bool Bool)",
-        "pair_dec",
-        "part_cycle",
-        "part_result",
-        1,
-    );
+    check_cycle_return_walk(&ReturnWalk {
+        name: "part_cycle",
+        carrier: "(Pair Bool Bool)",
+        dec: "pair_dec",
+        graph: "part_cycle",
+        result: "part_result",
+        expected_steps: 1,
+    });
 }
 
 #[test]
-fn cycle_return_walk_tri() {
-    check_cycle_return_walk(
-        "tri",
-        "(Pair Bool Bool)",
-        "pair_dec",
-        "tri",
-        "tri_result",
-        2,
-    );
+fn cycle_return_walk_tri_edges() {
+    let (mut env, mut store) = return_walk_fixture();
+    check_return_edges(&mut env, &mut store, &TRI_RETURN_WALK);
+}
+
+#[test]
+fn cycle_return_walk_tri_steps() {
+    let (mut env, mut store) = return_walk_fixture();
+    check_return_steps(&mut env, &mut store, &TRI_RETURN_WALK);
 }
 
 #[test]
 fn cycle_return_walk_selfc() {
-    check_cycle_return_walk(
-        "selfc",
-        "Bool",
-        "DecEq_instance_Bool",
-        "selfc",
-        "selfc_result",
-        0,
-    );
+    check_cycle_return_walk(&ReturnWalk {
+        name: "selfc",
+        carrier: "Bool",
+        dec: "DecEq_instance_Bool",
+        graph: "selfc",
+        result: "selfc_result",
+        expected_steps: 0,
+    });
 }
 
 /// Promise class: durable invariant. MEASURED: checked empty-carrier evidence
