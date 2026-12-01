@@ -1,7 +1,7 @@
 ---
 id: PX12-NONBLOCKING
 title: "Spec 38 §1.16 admits level-triggered readiness waits, but every stream and datagram operation still blocks, so a Ken program that waits for readiness and then drains a socket can block on the drain, and edge-triggered and one-shot registration stay refused because without a nonblocking drain they lose wakeups. Admit nonblocking stream and datagram operations that answer a typed WouldBlock, then the EdgeTriggered and OneShot registration modes with a one-shot re-arm, on the host and interpreter lanes, the native lane refusing the new operations by typed cause"
-status: active
+status: merged
 owner: language
 size: L
 tier: T1

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CARRIED-BYTES-PRIMITIVE-OPERAND
 title: "A String read out of a recursive function's result reaches a bytes primitive such as bytes_encode as a carried operand, and native lowering refuses it with N0003 because the primitive's operand routes decode a carried Int or Bool but send everything else through specialized_operands_at, which refuses a carried word. The interpreter runs the same program. Route a carried String or Bytes operand to the bytes primitives through the emitted-helper route the refusal names, so the non-convoy control X4 and the String convoy W2' build and agree with the interpreter"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
