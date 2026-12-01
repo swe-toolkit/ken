@@ -5,16 +5,19 @@ Spec: `spec/30-surface/38-ffi-io.md` §1.16.
 Architect AC-0: `evt_3jzm3s5nnjrrb`.
 Architect clarification: `evt_3dp1jsk39tkcg`.
 Pipe readiness AC-0: `evt_19ctvagpefsh7`.
-Spec child: `938b77b5a332c6907835e927a0d895156c635edb`.
+Pipe readiness Spec child: `938b77b5a332c6907835e927a0d895156c635edb`.
+PX12-NONBLOCKING Inc B AC-0: `evt_432fk9wq6jk7r`.
+PX12-NONBLOCKING Inc B Spec child: `dc5932e377d8de59521d13f47f139c67b7cfdb40`.
+Inc B base: `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`.
 Parent: `26d97b31f91bad317759fa7ab23c520469f8e47a`.
 
-This seed covers Inc A sockets and `PX12-PIPE-READINESS` pipe ends.
-`PipeRead` admits `ReadableInterest` and `PeerClosedInterest`; `PipeWrite`
-admits `WritableInterest`. Pipes use the host and interpreter lanes;
-native readiness operations retain their typed refusal. Inc A includes
-`ChildExitedInterest` in the types but refuses registration of a held
-`ChildProcess` as specified below. ChildProcess registration support and
-the known-exit sweep are Inc B.
+This seed retains the Inc A socket cases and `PX12-PIPE-READINESS`
+`PipeRead`/`PipeWrite` cases. It adds PX12-NONBLOCKING Inc B's socket
+modes and one-shot re-arm; the separate `seed-readiness-wait-child.md`
+covers Inc B child members. `PipeRead` admits `ReadableInterest` and
+`PeerClosedInterest`; `PipeWrite` admits `WritableInterest`. Both pipe
+kinds remain `LevelTriggered`-only. Pipes use the host and interpreter
+lanes; native readiness operations retain their typed refusal.
 
 These are authored conformance expectations, not seed execution or
 official conformance-runner results. The AC-0 was a reading ruling, and
@@ -23,7 +26,7 @@ publication, or landing result is claimed.
 
 ## Shared setup
 
-Use Strict imports from `Capability.System.Readiness` for the four
+Use Strict imports from `Capability.System.Readiness` for the five
 operations and four checked data types in §1.16. Use a declared `[FS]`
 row for readiness operations; socket acquisition retains its `[Net]` row.
 Use `Net Loopback` for IP socket fixtures. Run source cases through the
@@ -43,9 +46,10 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - promise class: durable invariant.
 - spec: §1.16.1; `36 §1.4`.
 - given: for each readiness operation, call it in a client that already
-  has the set and any member as parameters. Compare a client with
-  `visits [FS]` to the otherwise identical client with only `FS` removed.
-  Keep socket acquisition in a separate `Net` operation.
+  has the set and any operation-specific member or tag parameters.
+  Compare a client with `visits [FS]` to the otherwise identical client
+  with only `FS` removed. Keep socket acquisition in a separate `Net`
+  operation.
 - expect: the `[FS]` clients accept; each omission is rejected by the
   effect-escape check. Socket acquisition still requires `Net`.
 - why: the set adds no authority or effect row beyond `[FS]`.
@@ -139,6 +143,165 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - why: `LevelTriggered` remains ready while the corresponding receive
   can return; waiting does not consume the socket data.
 
+### `surface/ffi-io/readiness-registration-modes-use-socket-allow-list`
+
+- promise class: normative compatibility vector.
+- spec: §1.16.2.
+- given: at the host-operation boundary, use fresh sets and tags for
+  `SocketStream` with `ReadableInterest`, `WritableInterest` and
+  `PeerClosedInterest`; `SocketListener` with `ReadableInterest`; and
+  `SocketDatagram` with `ReadableInterest` and `WritableInterest`. Register
+  each fitted pair with both `EdgeTriggered` and `OneShot`; record the
+  `EPOLL_CTL_ADD` mask and report mask.
+- expect: all twelve registrations return `Ok Unit`. Each Edge mask is
+  the interest bit plus `EPOLLET`; each OneShot mask is the interest bit
+  plus `EPOLLONESHOT` without `EPOLLET`. Report masks remain exactly
+  `EPOLLIN`/`EPOLLERR`/`EPOLLHUP` for Readable,
+  `EPOLLOUT`/`EPOLLERR`/`EPOLLHUP` for Writable, and
+  `EPOLLRDHUP`/`EPOLLERR`/`EPOLLHUP` for PeerClosed.
+- why: the mode changes registration behavior, not interest identity or
+  report classification.
+
+### `surface/ffi-io/readiness-mode-and-rearm-wire-identities`
+
+- promise class: normative compatibility vector.
+- spec: §1.16.1.
+- given: at the canonical request boundary, use a valid ReadinessRegister
+  request and vary only its mode byte. Round-trip the three known modes and
+  feed raw requests for every possible `u8` mode byte. Also encode a
+  `ReadinessRearm` request for tag `0x1234` and observe its host-operation
+  code, request tag, and success reply.
+- expect: mode bytes `0`, `1`, and `2` denote `LevelTriggered`,
+  `EdgeTriggered`, and `OneShot` respectively; every other byte returns
+  `EffectTraceWireError` without coercion. `ReadinessRearm` is host op
+  `0x0905`, uses canonical request tag `69` followed by the `u16` tag,
+  and returns the same unit reply shape as `ReadinessDeregister`.
+- why: mode and re-arm identities are fixed parts of the host contract.
+
+### `surface/ffi-io/readiness-edge-triggered-reports-transitions`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: register a connected stream with `ReadableInterest` and
+  `EdgeTriggered` at tag `1`. Have its peer write fixed bytes `A` and `B`
+  in separate writes before waiting. Wait once, then wait again near a
+  same-process deadline without receiving. Use a one-byte window with
+  `receive_socket_nonblocking`, wait again, drain to
+  `Nonblocking.WouldBlock`, have the peer write `C`, and wait again.
+- expect: the first wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`. The second
+  and post-partial-read waits return `Ok ReadinessExpired`, despite unread
+  data. The one-byte receive returns
+  `Ok (Nonblocking.Completed (ReadProgress.ReadSome span 1))` for byte
+  `A`; draining consumes `B` and ends with `Ok (Nonblocking.WouldBlock)`.
+  After the new arrival, the next wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`.
+- control: `readiness-level-triggered-repeats-until-consumed` reports
+  again while unread data remains.
+- why: edge readiness reports a transition after registration or the last
+  report, not every wait while a socket remains ready.
+
+### `surface/ffi-io/readiness-one-shot-requires-rearm`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: keep a readiness set outside a connected stream's bracket.
+  Register the stream with `ReadableInterest` and `OneShot` at tag `1`.
+  Call `readiness_rearm` once while the registration is already armed.
+  Have the peer write `A` and wait. The peer writes `B`; wait again
+  without receiving. Re-arm the tag, wait with the data undrained, release
+  the stream, then wait twice without deregistering.
+- expect: re-arming the already-armed tag returns `Ok Unit`. The first
+  wait returns exactly
+  `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`; the next
+  returns `Ok ReadinessExpired`. Re-arm returns `Ok Unit`, and the next
+  wait returns the same `MemberReady` event with data unread. After stream
+  release, the first wait returns exactly
+  `Ok (ReadinessReady (MemberReleased 1) [])`; the next expires.
+- why: one-shot uses the existing event constructor, rearms without a
+  drain, and still reports release after the one-shot has fired.
+
+### `surface/ffi-io/readiness-rearm-rejects-level-mode`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: register a live stream at a fresh tag with `LevelTriggered`;
+  call `readiness_rearm` on that tag and observe `EPOLL_CTL_MOD` calls.
+- expect: re-arm returns `ResourceHostIO IOError.InvalidInput` before
+  `EPOLL_CTL_MOD`; its event bindings contain only `(Target, set)`.
+- why: re-arm applies only to a one-shot registration.
+
+### `surface/ffi-io/readiness-rearm-rejects-edge-mode`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: register a live stream at a fresh tag with `EdgeTriggered`;
+  call `readiness_rearm` on that tag and observe `EPOLL_CTL_MOD` calls.
+- expect: re-arm returns `ResourceHostIO IOError.InvalidInput` before
+  `EPOLL_CTL_MOD`; its event bindings contain only `(Target, set)`.
+- why: edge-triggered members are not one-shot registrations.
+
+### `surface/ffi-io/readiness-rearm-unknown-tag-is-not-found`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: call `readiness_rearm` on a never-registered tag in a live set.
+  Separately, register a OneShot member, deregister its tag, and call
+  `readiness_rearm` on that retired tag. Observe `EPOLL_CTL_MOD` calls.
+- expect: both calls return `ResourceHostIO IOError.NotFound`, carry only
+  the `(Target, set)` binding, and make no `EPOLL_CTL_MOD` call.
+- why: an unknown tag is refused before re-arm reaches the member.
+
+### `surface/ffi-io/readiness-rearm-stale-member-defers-to-sweep`
+
+- promise class: durable invariant.
+- spec: §1.16.2–1.16.3.
+- given: register a one-shot stream, release it through its own bracket,
+  then call `readiness_rearm` on the retained tag before waiting. Observe
+  `EPOLL_CTL_MOD` calls and wait twice without deregistering.
+- expect: re-arm returns `Ok Unit` without `EPOLL_CTL_MOD`; its event
+  binding is exactly `[(Target, set)]`. The first wait reports exactly
+  `MemberReleased tag`, and the next wait expires.
+- why: the stale-member check precedes the re-arm syscall, and release is
+  still reported once.
+
+### `surface/ffi-io/readiness-rearm-revoked-originating-grant`
+
+- promise class: durable authority invariant.
+- spec: §1.16.2; `62 §4.1`.
+- given: register a live one-shot stream under a valid originating grant.
+  Revoke that grant out of band, then call `readiness_rearm`; observe
+  `EPOLL_CTL_MOD` calls.
+- expect: re-arm returns `ResourceHostIO IOError.Revoked` before
+  `EPOLL_CTL_MOD`; its event bindings contain only `(Target, set)`.
+- why: re-arm re-admits a live member's originating grant.
+
+### `surface/ffi-io/readiness-child-edge-mode-refused`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: after valid admission, register a live held `ChildProcess` with
+  `ChildExitedInterest` and `EdgeTriggered`. Record `epoll_ctl` calls and
+  the registration event's resource bindings.
+- expect: registration returns `ResourceHostIO IOError.InvalidInput`
+  before `epoll_ctl`; the event binds only `(Target, set)`.
+- control: `readiness-child-exit-preserves-wait-status` accepts the same
+  child kind and interest with `LevelTriggered`.
+- why: edge-triggered mode is restricted to socket kinds.
+
+### `surface/ffi-io/readiness-child-one-shot-mode-refused`
+
+- promise class: durable invariant.
+- spec: §1.16.2.
+- given: after valid admission, register a live held `ChildProcess` with
+  `ChildExitedInterest` and `OneShot`. Record `epoll_ctl` calls and the
+  registration event's resource bindings.
+- expect: registration returns `ResourceHostIO IOError.InvalidInput`
+  before `epoll_ctl`; the event binds only `(Target, set)`.
+- control: `readiness-child-exit-preserves-wait-status` accepts the same
+  child kind and interest with `LevelTriggered`.
+- why: one-shot mode is restricted to socket kinds.
+
 ## Deadline, release, and authority
 
 ### `surface/ffi-io/readiness-empty-set-expires-no-earlier-than-deadline`
@@ -215,7 +378,7 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   returns `ResourceHostIO IOError.Revoked`. None calls `epoll_ctl`.
 - why: registration admits the set and member before the host syscall.
 
-### `surface/ffi-io/readiness-registration-fit-and-inc-a-boundary`
+### `surface/ffi-io/readiness-registration-fit-and-nonregistrable-kinds`
 
 - promise class: durable invariant.
 - spec: §1.16.2.
@@ -224,14 +387,13 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   - `SocketListener` with `WritableInterest`;
   - `SocketDatagram` with `PeerClosedInterest`;
   - `SocketStream` with `ChildExitedInterest`;
-  - a held `ChildProcess` with `ChildExitedInterest` in Inc A;
   - `FsHandle`, `Buffer`, `Mapping`, `SpawnPlan` and `ReadinessSet`.
-- expect: the first three return `ResourceHostIO IOError.InvalidInput`;
-  `ChildProcess` returns `ResourceHostIO IOError.Unsupported` in Inc A.
-  The remaining nonregistrable kinds also return `Unsupported`.
-  None reaches `epoll_ctl`.
-- why: interest-fit errors differ from unsupported kinds, and the
-  presence of `ChildExitedInterest` does not pull Inc B into Inc A.
+- expect: the interest mismatches return `ResourceHostIO IOError.InvalidInput`;
+  the remaining nonregistrable kinds return `IOError.Unsupported`.
+  None reaches `epoll_ctl`. ChildProcess admission and its valid
+  `ChildExitedInterest` registration are covered by the separate child seed.
+- why: interest-fit errors differ from unsupported kinds; the unsupported
+  inventory contains no kind admitted by §1.16.2.
 
 ### `surface/ffi-io/readiness-pipe-registration-fit-and-refusals`
 
@@ -253,14 +415,16 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 ### `surface/ffi-io/readiness-pipe-modes-remain-level-triggered`
 
 - promise class: durable invariant.
-- status: **RED-UNTIL-PX12-NONBLOCKING-INC-B**.
 - spec: §1.16.2.
-- given: when `EdgeTriggered` and `OneShot` are added for other members,
-  try each mode with both `PipeRead` and `PipeWrite` at a live set.
+- given: after valid resource admission, first register a fitted
+  `PipeRead` with `ReadableInterest` and `LevelTriggered` in a separate
+  live set as a positive control. Then try both `EdgeTriggered` and
+  `OneShot` with each of `PipeRead` and `PipeWrite` at a live set.
 - expect: each recognized non-`LevelTriggered` mode returns
   `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`. The fitted
   `LevelTriggered` registrations remain accepted.
-- why: nonblocking modes do not make pipe transfers nonblocking.
+- why: §1.16.2 limits these modes to socket kinds; nonblocking modes do
+  not make pipe transfers nonblocking.
 
 ### `surface/ffi-io/readiness-pipe-readable-selects-written-end`
 
@@ -423,25 +587,46 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 
 - promise class: normative compatibility vector.
 - spec: §1.16.4.
-- given: native-build a program using the readiness interface. In the
-  same suite, build and run the existing stream-only control from
+- given: native-build a one-shot readiness client that opens a set,
+  registers a stream, waits, and calls `readiness_rearm`. In the same
+  suite, build and run the existing stream-only control from
   `seed-stream-socket.md`.
 - expect: the readiness program refuses with `N0001` (`native.fragment`,
   `LoweringCause::Fragment`) and a reason containing
   `is a represented unavailable lane`, naming a readiness `FSOp` code
-  from 2305 through 2308. The stream-only control builds and runs.
-- why: the four Inc A operations are represented but unavailable on the
-  native lane; the control rules out blanket refusal of socket programs.
+  from 2305 through 2309. Which operation is refused first is not pinned.
+  The stream-only control builds and runs.
+- why: all five readiness operations remain represented but unavailable
+  on the native lane; the control rules out blanket refusal of sockets.
+
+### `surface/ffi-io/readiness-rearm-native-build-refuses-by-typed-cause`
+
+- promise class: normative compatibility vector.
+- spec: §1.16.4.
+- given: native-build a checked program whose only readiness operation
+  is `readiness_rearm` on a `ReadinessSet` parameter and tag parameter;
+  it declares `[FS]` and does not open, register or wait. Build and run
+  the existing stream-only control in the same suite.
+- expect: the readiness program refuses with `N0001` (`native.fragment`,
+  `LoweringCause::Fragment`) and reason
+  `effect <owner>::FSOp.2309 is a represented unavailable lane`. The
+  stream-only control builds and runs.
+- why: this isolates the new re-arm operation's native refusal from the
+  earlier readiness-operation codes.
 
 ## Evidence boundary
 
 The approved §1.16 and Architect clarification define the existing
-socket expectations. The pipe cases align with Spec child
+socket expectations. The pipe cases align with Pipe Readiness Spec child
 `938b77b5a332c6907835e927a0d895156c635edb` and Architect AC-0
-`evt_19ctvagpefsh7`. In particular, the released-A/revoked-B wait order
+`evt_19ctvagpefsh7`. PX12-NONBLOCKING Inc B socket modes and re-arm follow
+Architect AC-0 refresh `evt_432fk9wq6jk7r` and reviewed Spec child
+`dc5932e377d8de59521d13f47f139c67b7cfdb40` on base
+`0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`. The separate child seed
+covers Inc B child-member behavior. The released-A/revoked-B wait order
 and single initial zero-timeout poll follow clarification
-`evt_3dp1jsk39tkcg`, which supersedes the corresponding AC-0 details.
-The `EPOLLERR`-only mask remains an explicit unwitnessed gap; no case
-claims to cover it. These are authored expectations, not seed execution
-or official conformance-runner results. No tests or builds were run for
-this child, and no CI, publication, or landing result is claimed.
+`evt_3dp1jsk39tkcg`, which supersedes the corresponding earlier AC-0
+details. The `EPOLLERR`-only mask remains an explicit unwitnessed gap; no
+case claims to cover it. These are authored expectations, not seed or
+official conformance-runner results. No tests or builds were run for this
+child, and no CI, publication, or landing result is claimed.

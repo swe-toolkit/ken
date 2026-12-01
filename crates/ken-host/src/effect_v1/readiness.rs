@@ -66,6 +66,49 @@ impl ReadinessInterestV1 {
 #[repr(u8)]
 pub enum ReadinessModeV1 {
     LevelTriggered = 0,
+    EdgeTriggered = 1,
+    OneShot = 2,
+}
+
+impl ReadinessModeV1 {
+    pub fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::LevelTriggered,
+            1 => Self::EdgeTriggered,
+            2 => Self::OneShot,
+            _ => return None,
+        })
+    }
+
+    fn check_fit(self, kind: ResourceKindV1) -> Result<(), SemanticErrorV1> {
+        use ResourceKindV1 as K;
+        if self == Self::LevelTriggered
+            || matches!(
+                kind,
+                K::SocketStream | K::SocketListener | K::SocketDatagram
+            )
+        {
+            Ok(())
+        } else {
+            Err(SemanticErrorV1::Io(IoErrorIdentityV1::InvalidInput))
+        }
+    }
+
+    fn mask(self) -> u32 {
+        match self {
+            Self::LevelTriggered => 0,
+            Self::EdgeTriggered => libc::EPOLLET as u32,
+            Self::OneShot => libc::EPOLLONESHOT as u32,
+        }
+    }
+}
+
+/// Synchronous descriptor operation at the readiness backend boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadinessControlV1 {
+    Add(u16, ReadinessInterestV1, ReadinessModeV1),
+    Delete,
+    Rearm(u16, ReadinessInterestV1),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +146,7 @@ pub struct ReadinessRegistrationV1 {
     identity: ResourceTraceIdentityV1,
     kind: ResourceKindV1,
     interest: ReadinessInterestV1,
-    _mode: ReadinessModeV1,
+    mode: ReadinessModeV1,
     installed: bool,
 }
 
@@ -124,15 +167,21 @@ pub(super) fn open() -> Result<OwnedFd, IoErrorIdentityV1> {
 pub(super) fn control(
     epoll: BorrowedFd<'_>,
     member: BorrowedFd<'_>,
-    add: Option<(u16, ReadinessInterestV1)>,
+    action: ReadinessControlV1,
 ) -> Result<(), IoErrorIdentityV1> {
     let mut event = libc::epoll_event { events: 0, u64: 0 };
-    let op = if let Some((tag, interest)) = add {
-        event.events = interest.bit();
-        event.u64 = u64::from(tag);
-        libc::EPOLL_CTL_ADD
-    } else {
-        libc::EPOLL_CTL_DEL
+    let op = match action {
+        ReadinessControlV1::Add(tag, interest, mode) => {
+            event.events = interest.bit() | mode.mask();
+            event.u64 = u64::from(tag);
+            libc::EPOLL_CTL_ADD
+        }
+        ReadinessControlV1::Delete => libc::EPOLL_CTL_DEL,
+        ReadinessControlV1::Rearm(tag, interest) => {
+            event.events = interest.bit() | ReadinessModeV1::OneShot.mask();
+            event.u64 = u64::from(tag);
+            libc::EPOLL_CTL_MOD
+        }
     };
     // SAFETY: both fds are borrowed for this call; event is live and writable.
     let result = unsafe { libc::epoll_ctl(epoll.as_raw_fd(), op, member.as_raw_fd(), &mut event) };
@@ -255,6 +304,7 @@ impl ResourceTableV1 {
             .map_err(SemanticErrorV1::Resource)?;
         bindings.push((ResourceBindingRole::Target, set_identity));
         interest.check_fit(kind)?;
+        mode.check_fit(kind)?;
         bindings.push((ResourceBindingRole::Member, identity));
         if registrations.contains_key(&tag) || registrations.values().any(|r| r.member == member) {
             return Err(SemanticErrorV1::Io(IoErrorIdentityV1::AlreadyExists));
@@ -263,7 +313,11 @@ impl ResourceTableV1 {
         if installed {
             let fd = member_fd(owner).expect("registrable live member has a descriptor");
             backend
-                .readiness_control(epoll.as_fd(), fd, Some((tag, interest)))
+                .readiness_control(
+                    epoll.as_fd(),
+                    fd,
+                    ReadinessControlV1::Add(tag, interest, mode),
+                )
                 .map_err(SemanticErrorV1::Io)?;
         }
         self.readiness_registrations_mut(set).insert(
@@ -273,7 +327,7 @@ impl ResourceTableV1 {
                 identity,
                 kind,
                 interest,
-                _mode: mode,
+                mode,
                 installed,
             },
         );
@@ -304,11 +358,50 @@ impl ResourceTableV1 {
             .and_then(member_fd)
         {
             backend
-                .readiness_control(epoll.as_fd(), fd, None)
+                .readiness_control(epoll.as_fd(), fd, ReadinessControlV1::Delete)
                 .map_err(SemanticErrorV1::Io)?;
         }
         self.readiness_registrations_mut(set).remove(&tag);
         Ok(())
+    }
+
+    pub(super) fn readiness_rearm(
+        &mut self,
+        backend: &mut impl HostEffectBackendV1,
+        revocation: &crate::RevocationDomain,
+        set: ResourceTokenV1,
+        tag: u16,
+        bindings: &mut Vec<(ResourceBindingRole, ResourceTraceIdentityV1)>,
+    ) -> Result<(), SemanticErrorV1> {
+        let (_, registrations, identity) = self.readiness_set(set)?;
+        bindings.push((ResourceBindingRole::Target, identity));
+        let registration = *registrations
+            .get(&tag)
+            .ok_or(SemanticErrorV1::Io(IoErrorIdentityV1::NotFound))?;
+        if registration.mode != ReadinessModeV1::OneShot {
+            return Err(SemanticErrorV1::Io(IoErrorIdentityV1::InvalidInput));
+        }
+        if self.live_readiness_member(&registration).is_none() {
+            return Ok(());
+        }
+        let lease = self.admit_resources(revocation, &[registration.member])?;
+        let (epoll, _, _) = self.readiness_set(set).expect("set remains leased");
+        let fd = self
+            .live_readiness_member(&registration)
+            .and_then(member_fd)
+            .expect("live one-shot member has a descriptor");
+        let result = backend
+            .readiness_control(
+                epoll.as_fd(),
+                fd,
+                ReadinessControlV1::Rearm(tag, registration.interest),
+            )
+            .map_err(SemanticErrorV1::Io);
+        assert!(
+            self.finish_admission(lease).is_empty(),
+            "synchronous readiness borrow"
+        );
+        result
     }
 
     pub(super) fn readiness_wait(

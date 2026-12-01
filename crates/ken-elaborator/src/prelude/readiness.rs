@@ -11,7 +11,7 @@ fn checked(elab: &mut ElabEnv, declaration: &str) -> Result<(), ElabError> {
 pub(super) fn register_types(elab: &mut ElabEnv) -> Result<(), ElabError> {
     for declaration in [
         "data ReadinessInterest = ReadableInterest | WritableInterest | PeerClosedInterest | ChildExitedInterest",
-        "data ReadinessMode = LevelTriggered",
+        "data ReadinessMode = LevelTriggered | EdgeTriggered | OneShot",
         "data ReadinessEvent = MemberReady UInt16 ReadinessInterest | MemberReleased UInt16",
         "data ReadinessOutcome = ReadinessReady ReadinessEvent (List ReadinessEvent) | ReadinessExpired",
     ] {
@@ -66,6 +66,7 @@ pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
         ("readiness_register", "(kind : ResourceKind) (member : Resource kind) (interest : ReadinessInterest) (mode : ReadinessMode) (tag : UInt16)",
          "PrivateReadinessRegister a set kind member interest mode tag", "Unit"),
         ("readiness_deregister", "(tag : UInt16)", "PrivateReadinessDeregister a set tag", "Unit"),
+        ("readiness_rearm", "(tag : UInt16)", "PrivateReadinessRearm a set tag", "Unit"),
         ("readiness_wait", "(deadline : Deadline)", "PrivateReadinessWait a set deadline", "ReadinessOutcome"),
     ] {
         checked(elab, &format!(r#"

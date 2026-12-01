@@ -341,7 +341,7 @@ pub const PRELUDE_FLOOR_NAMES: [&str; 58] = [
 /// Each checked package identity has exactly one explicit-import home. The
 /// pre-source ID is bound only in that home's scope, then published by its
 /// ordinary `export`; it does not become an ambient floor binding.
-pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 230] = [
+pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 233] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -564,6 +564,8 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 230] = [
     ("Capability.System.Readiness", "PeerClosedInterest"),
     ("Capability.System.Readiness", "ChildExitedInterest"),
     ("Capability.System.Readiness", "LevelTriggered"),
+    ("Capability.System.Readiness", "EdgeTriggered"),
+    ("Capability.System.Readiness", "OneShot"),
     ("Capability.System.Readiness", "MemberReady"),
     ("Capability.System.Readiness", "MemberReleased"),
     ("Capability.System.Readiness", "ReadinessReady"),
@@ -572,6 +574,7 @@ pub const PRELUDE_PACKAGE_HOMES: [(&str, &str); 230] = [
     ("Capability.System.Readiness", "readiness_register"),
     ("Capability.System.Readiness", "readiness_deregister"),
     ("Capability.System.Readiness", "readiness_wait"),
+    ("Capability.System.Readiness", "readiness_rearm"),
 ];
 
 /// Checked bindings admitted with the exact compiler-bootstrap `Pair` type.

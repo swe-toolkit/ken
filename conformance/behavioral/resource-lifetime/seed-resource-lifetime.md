@@ -4,7 +4,7 @@ Format: `../../README.md`. RL-A–RL-G pin the direct file-only
 `ResourceLifetimeObligation` body in the behavioral export's `T` channel.
 RL-H and RL-I add PX12 readiness-member plans and ordered event bindings,
 including the `PipeRead` and `PipeWrite` extension for
-`PX12-PIPE-READINESS`.
+`PX12-PIPE-READINESS`. RL-J adds the `ReadinessRearm` set-only binding.
 These contracts correlate resource lifetimes for external Ward to monitor.
 They do not make resources affine in Ken, discharge the obligation, or
 promote a Ward result to `proved`.
@@ -242,8 +242,8 @@ event(ResourceRelease)
 - promise class: durable invariant.
 - spec: `71 §2.3` and `38 §1.16.2`.
 - given: a checked target whose denotation-derived `Σ` contains a
-  readiness-set acquisition, registration, deregistration, wait, and
-  release, plus the acquisition, `ReadinessRegister`, and
+  readiness-set acquisition, registration, deregistration, wait, re-arm,
+  and release, plus the acquisition, `ReadinessRegister`, and
   `ResourceRelease` for one member of each registrable kind:
   `SocketListener`, `SocketStream`, `SocketDatagram`, `ChildProcess`,
   `PipeRead`, and `PipeWrite`. The pipe members also have their
@@ -265,11 +265,15 @@ event(ResourceRelease)
     `[(ResourceStreamWrite, File), (ReadinessRegister, Member),
       (ResourceRelease, Target)]`
 - expect: the `ReadinessSet` plan lists `(ReadinessRegister, Target)`
-  and no Member role. Its `require_same_at` entries are Target-only,
-  matching the `READINESS_REQUIRE_SAME_AT` contract; the set identity
-  remains bound at Target.
-- control: with all six kinds in `Σ`, omitting any one plan, moving its
-  Member point past release, or adding Member to the set plan fails the
+  and `(ReadinessRearm, Target)` with no Member role. Its
+  `require_same_at` entries are Target-only, matching the
+  `READINESS_REQUIRE_SAME_AT` contract. In the global inventory,
+  `(ReadinessRearm, Target)` follows `(ReadinessWait, Target)` and
+  precedes `(ResourceRelease, Target)`; the set identity remains bound
+  at Target.
+- control: with all six kinds and `ReadinessRearm` in `Σ`, omitting any
+  member plan, moving a Member point past release, adding Member to the set
+  plan, omitting the re-arm point, or moving it past release fails the
   expected output.
 - why: each kind is asserted independently; no one plan's presence can
   witness another kind's lifetime.
@@ -324,13 +328,33 @@ PipeWrite stdin -> [(Target, s), (Member, stdin)]
 - why: successful registrations directly witness Member; the refusal
   is a separate stage control, not positive evidence for that binding.
 
+## RL-J. Readiness re-arm event binding
+
+### resource-lifetime/readiness-rearm-set-only-binding
+
+- promise class: durable invariant.
+- spec: `38 §1.16.2` and `71 §2.3`.
+- given: one live, admitted set with trace identity `s` and a live,
+  admitted stream member with identity `member` and a valid originating
+  grant. Register the member with `ReadableInterest`, `OneShot`, and tag
+  `1`; then call `ReadinessRearm` on that tag while it is still armed.
+- expect: the successful `ReadinessRegister` event binds exactly
+  `[(Target, s), (Member, member)]`. `ReadinessRearm` returns `Ok Unit`
+  and its `EffectEvent.resource_bindings` is exactly `[(Target, s)]`.
+- gap: this pins the re-arm event binding and exported plan, not an
+  external Ward monitor verdict.
+- why: re-arm acts on the set and tag; it does not bind the member.
+
 ## PX12 provenance and evidence boundary
 
-The RL-H and RL-I expectations are grounded in `/spec/70-behavioral/71`
-§2.3, `/spec/30-surface/38` §1.16.2, Architect AC-0
-`evt_2t5ccdbkh6h09`, and the pipe-readiness AC-0 `evt_19ctvagpefsh7`.
-The pipe plan points align with Spec child
-`938b77b5a332c6907835e927a0d895156c635edb`. No reference implementations
+RL-H and RL-I are grounded in `/spec/70-behavioral/71` §2.3,
+`/spec/30-surface/38` §1.16.2, Architect AC-0
+`evt_2t5ccdbkh6h09`, Pipe Readiness AC-0 `evt_19ctvagpefsh7`, and Pipe
+Readiness Spec child `938b77b5a332c6907835e927a0d895156c635edb`. RL-J's
+re-arm expectation follows PX12-NONBLOCKING Inc B AC-0
+`evt_432fk9wq6jk7r` and reviewed Spec child
+`dc5932e377d8de59521d13f47f139c67b7cfdb40` on exact Inc B base
+`0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`. No reference implementations
 were consulted; there was no copyleft contact. These are authored
 expectations, not official runner results. No tests or builds were run for
 this child, and external Ward monitor execution remains delegated.
@@ -344,8 +368,9 @@ this child, and external Ward monitor execution remains delegated.
 | PX7-T AC3: positive validates; malformed body rejects | RL-A, RL-B, RL-G |
 | PX7-T AC4: correlation-only; Temporal route unchanged | RL-F |
 | PX7-T AC5: file-only operation set and I3 closure | RL-D, RL-G |
-| PX12: six member-kind plans and Target-only set plan | RL-H |
+| PX12: six member-kind plans and Target-only register/re-arm set plan | RL-H |
 | PX12: seven registration, refusal, deregister and wait bindings | RL-I |
+| PX12: ReadinessRearm Target-only event binding | RL-J |
 
 ## Cross-case and reachability sweep
 
@@ -355,16 +380,17 @@ this child, and external Ward monitor execution remains delegated.
   changes. Correct route: accept/reject. Operation-name-only route:
   accept/accept.
 - **PX12 plan coverage is non-vacuous.** RL-H places all six member kinds
-  in the fixture's `Σ` and checks each plan independently. A missing plan
-  cannot be hidden by another kind's registration.
+  in the fixture's `Σ` and checks each plan independently. It also checks
+  `ReadinessRearm` at Target after wait and before release in the set plan.
+  A missing plan cannot be hidden by another kind's registration.
 - **PX12 bindings are directly reached.** RL-I checks seven successful
   registrations, including separate PipeRead readable and peer-closed ends
   and a PipeWrite writable end, the live/admitted step-2 refusal,
-  deregistration of each known tag, and a wait on the empty set. The
-  refusal, each deregistration and the wait have separate Target-only
-  binding expectations. The refusal
-  only pins the pre-fit boundary; it is not evidence for successful Member
-  binding.
+  deregistration of each known tag, and a wait on the empty set. RL-J also
+  reaches a successful `ReadinessRearm` and asserts its Target-only binding.
+  The refusal, each deregistration, wait and re-arm have separate Target-only
+  expectations. The refusal only pins the pre-fit boundary; it is not
+  evidence for successful Member binding.
 - **The runtime identity flip is isolated.** RL-C holds operations, order, and
   template fixed and varies only `r1` versus `r2`. It is explicitly staged to
   the external Ward monitor consumer rather than presented as PX7-F emitter
