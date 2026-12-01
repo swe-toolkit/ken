@@ -6353,16 +6353,14 @@ fn console_read_rejects_a_response_referent_misclassified_as_a_scalar() {
 /// Promise class: transition sentinel, named for the PX11 interpreter-only
 /// boundary. MEASURED: the RepresentedUnavailable host operations, and the
 /// host operations absent from `CRANELIFT_HOST_EFFECT_CONSUMERS_V1`, are each
-/// the resolver and readiness operations. CLAIMED: the
-/// native consumer roster excludes those operations and no others.
-/// THE GAP: actual build refusals are measured by
-/// `px11_resolver_program_refuses_native_build_by_typed_cause`. The roster
-/// narrows as resolver and readiness native parity land.
+/// the readiness and per-call nonblocking operations. CLAIMED: the native
+/// consumer roster excludes those operations and no others. THE GAP: this
+/// checks rosters, not source-level execution. The roster narrows when
+/// native parity lands for either deferred family.
 #[test]
 fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_boundary() {
     use std::collections::BTreeSet;
     let interpreter_only = [
-        ken_host::HostOpV1::ResolveName,
         ken_host::HostOpV1::ReadinessOpen,
         ken_host::HostOpV1::ReadinessRegister,
         ken_host::HostOpV1::ReadinessDeregister,

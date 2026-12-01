@@ -80,5 +80,5 @@ This package adds no trusted primitive and no host facility. Its operation is
 a checked prelude identity carried on the existing FSOp under the `Resolve`
 row label, and the host answers it from the grant's parsed table without a
 syscall. A system resolver, a host resolver library or a live name server is
-not a source in this slice. The native lane refuses resolution at build time
-until a parity node lands.
+not a source in this slice. The native starter loads the declared table at
+grant time, and resolution uses the same table and error rules on both lanes.
