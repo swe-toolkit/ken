@@ -1,0 +1,211 @@
+program capabilities FS AFull, Net Unix, RootExecution Allow
+
+import Capability.Net.Stream
+  (SocketAddress, socket_unix_path, with_socket_listener, with_socket_connection)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Readiness
+  (ReadableInterest,
+    PeerClosedInterest,
+    ChildExitedInterest,
+    MemberReleased,
+    EdgeTriggered,
+    OneShot,
+    MemberReady,
+    ReadinessOutcome,
+    ReadinessReady,
+    ReadinessExpired,
+    WritableInterest,
+    readiness_deregister,
+    readiness_rearm,
+    readiness_register,
+    readiness_wait,
+    with_readiness_set)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const Socket : Type = Resource ResourceKind.SocketStream
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const deadline : Deadline = Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (0 : Int))
+
+proc on_ok
+      (a : Type) (action : HostIO AFull (Result ResourceError a)) (next : a → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError a)
+    Body
+    action
+    (λobserved.
+      match observed {
+        Ok got ↦ next got;
+        Err _ ↦ failed
+      })
+
+proc expect_ready (set : Set) (next : HostIO AFull Body) : HostIO AFull Body visits [FS, Net] =
+  on_ok
+    ReadinessOutcome
+    (readiness_wait AFull set deadline)
+    (λobserved.
+      match observed {
+        ReadinessReady event tail ↦
+          match tail {
+            Nil ↦
+              match event {
+                MemberReady tag interest ↦
+                  match interest {
+                    WritableInterest ↦
+                      match eq_int (uint16_to_int tag) (1 : Int) {
+                        True ↦ next;
+                        False ↦ failed
+                      };
+                    ReadableInterest ↦ failed;
+                    PeerClosedInterest ↦ failed;
+                    ChildExitedInterest ↦ failed
+                  };
+                MemberReleased _ ↦ failed
+              };
+            Cons _ _ ↦ failed
+          };
+        ReadinessExpired ↦ failed
+      })
+
+proc expect_expired
+      (set : Set) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  on_ok
+    ReadinessOutcome
+    (readiness_wait AFull set deadline)
+    (λobserved.
+      match observed {
+        ReadinessExpired ↦ next;
+        ReadinessReady _ _ ↦ failed
+      })
+
+proc watch (socket : Socket) (set : Set) : HostIO AFull Body visits [FS, Net] =
+  on_ok
+    Unit
+    (readiness_register
+      AFull
+      set
+      ResourceKind.SocketStream
+      socket
+      WritableInterest
+      EdgeTriggered
+      (1 : UInt16))
+    (λ_.
+      expect_ready
+        set
+        (expect_expired
+          set
+          (on_ok
+            Unit
+            (readiness_deregister AFull set (1 : UInt16))
+            (λ_.
+              on_ok
+                Unit
+                (readiness_register
+                  AFull
+                  set
+                  ResourceKind.SocketStream
+                  socket
+                  WritableInterest
+                  OneShot
+                  (1 : UInt16))
+                (λ_.
+                  expect_ready
+                    set
+                    (expect_expired
+                      set
+                      (on_ok
+                        Unit
+                        (readiness_rearm AFull set (1 : UInt16))
+                        (λ_. expect_ready set passed))))))))
+
+proc socket_body (socket : Socket) : HostIO AFull Body visits [FS, Net] =
+  on_ok
+    (ResourceBracketResult Unit Unit)
+    (with_readiness_set AFull Unit Unit (watch socket))
+    (λobserved.
+      match observed {
+        ResourceBracketOk _ ↦ passed;
+        ResourceBracketBodyError _ ↦ failed;
+        ResourceBracketReleaseError _ ↦ failed;
+        ResourceBracketBodyAndReleaseError _ _ ↦ failed
+      })
+
+proc listen_body
+      (cap : Cap AFull)
+      (address : SocketAddress)
+      (_listener : Resource ResourceKind.SocketListener)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  on_ok
+    (ResourceBracketResult Unit Unit)
+    (with_socket_connection AFull Unit Unit cap address socket_body)
+    (λobserved.
+      match observed {
+        ResourceBracketOk _ ↦ passed;
+        ResourceBracketBodyError _ ↦ failed;
+        ResourceBracketReleaseError _ ↦ failed;
+        ResourceBracketBodyAndReleaseError _ _ ↦ failed
+      })
+
+proc run_modes (path : Bytes) (cap : Cap AFull) : HostIO AFull ExitCode visits [FS, Net] =
+  match socket_unix_path path {
+    Ok address ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (with_socket_listener AFull Unit Unit cap address (listen_body cap address))
+        (λobserved.
+          match observed {
+            Ok bracket ↦
+              match bracket {
+                ResourceBracketOk _ ↦ host_pure AFull ExitCode ExitCode.Success;
+                ResourceBracketBodyError _ ↦
+                  host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+                ResourceBracketReleaseError _ ↦
+                  host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8));
+                ResourceBracketBodyAndReleaseError _ _ ↦
+                  host_pure AFull ExitCode (ExitCode.Failure (71 : UInt8))
+              };
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (72 : UInt8))
+          });
+    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (73 : UInt8))
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net] =
+  match input {
+    MkProcessInput args _ _ ↦
+      match args {
+        Cons path _ ↦
+          match caps {
+            ProgramCaps.MkProgramCaps cap ↦ run_modes path cap
+          };
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (74 : UInt8))
+      }
+  }

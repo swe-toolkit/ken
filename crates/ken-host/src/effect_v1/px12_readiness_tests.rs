@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 #[derive(Default)]
 struct CountingBackend {
     controls: usize,
+    rearm_failure: Option<IoErrorIdentityV1>,
     timeouts: Vec<i32>,
 }
 
@@ -43,10 +44,13 @@ impl HostEffectBackendV1 for CountingBackend {
         &mut self,
         epoll: BorrowedFd<'_>,
         member: BorrowedFd<'_>,
-        add: Option<(u16, ReadinessInterestV1)>,
+        action: ReadinessControlV1,
     ) -> Result<(), IoErrorIdentityV1> {
         self.controls += 1;
-        readiness::control(epoll, member, add)
+        if let (ReadinessControlV1::Rearm(..), Some(error)) = (action, self.rearm_failure) {
+            return Err(error);
+        }
+        readiness::control(epoll, member, action)
     }
     fn readiness_poll(
         &mut self,
@@ -132,17 +136,44 @@ impl Harness {
         interest: ReadinessInterestV1,
         tag: u16,
     ) -> CanonicalOutcomeV1 {
+        self.register_mode(
+            set,
+            member,
+            kind,
+            interest,
+            ReadinessModeV1::LevelTriggered,
+            tag,
+        )
+        .outcome
+    }
+
+    fn register_mode(
+        &mut self,
+        set: ResourceTokenV1,
+        member: ResourceTokenV1,
+        kind: ResourceKindV1,
+        interest: ReadinessInterestV1,
+        mode: ReadinessModeV1,
+        tag: u16,
+    ) -> HostDispatchReplyV1 {
         self.dispatch(
             HostOpV1::ReadinessRegister,
             ResourceInputsV1::ReadinessMember { set, member },
             CanonicalRequestV1::ReadinessRegister {
                 kind,
                 interest,
-                mode: ReadinessModeV1::LevelTriggered,
+                mode,
                 tag,
             },
         )
-        .outcome
+    }
+
+    fn rearm(&mut self, set: ResourceTokenV1, tag: u16) -> HostDispatchReplyV1 {
+        self.dispatch(
+            HostOpV1::ReadinessRearm,
+            ResourceInputsV1::Target(set),
+            CanonicalRequestV1::ReadinessRearm { tag },
+        )
     }
 
     fn deregister(&mut self, set: ResourceTokenV1, tag: u16) -> CanonicalOutcomeV1 {
@@ -215,6 +246,80 @@ fn pipe_owner(h: &mut Harness, owner: ResourceOwnerV1, kind: ResourceKindV1) -> 
             Some(grant.revocation_node),
         )
         .0
+}
+
+fn assert_pipe_mode_misfit(
+    kind: ResourceKindV1,
+    interest: ReadinessInterestV1,
+    mode: ReadinessModeV1,
+) {
+    use ResourceBindingRole::{Member, Target};
+    let mut h = Harness::default();
+    let set = h.open();
+    let (_, set_id, _) = h
+        .resources
+        .typed_owner(set, ResourceKindV1::ReadinessSet)
+        .unwrap();
+    let (reader, writer) = blocking_pipe();
+    let (owner, _peer) = match kind {
+        ResourceKindV1::PipeRead => (ResourceOwnerV1::PipeRead(reader), writer),
+        ResourceKindV1::PipeWrite => (ResourceOwnerV1::PipeWrite(writer), reader),
+        _ => unreachable!("pipe test requires a pipe kind"),
+    };
+    let pipe = pipe_owner(&mut h, owner, kind);
+    let (_, pipe_id, _) = h.resources.typed_owner(pipe, kind).unwrap();
+
+    let refusal = h.register_mode(set, pipe, kind, interest, mode, 1);
+    assert_eq!(refusal.outcome, io(IoErrorIdentityV1::InvalidInput));
+    assert_eq!(refusal.resource_bindings, [(Target, set_id)]);
+    assert_eq!(h.backend.controls, 0);
+
+    let level = h.register_mode(
+        set,
+        pipe,
+        kind,
+        interest,
+        ReadinessModeV1::LevelTriggered,
+        1,
+    );
+    assert_eq!(level.outcome, ok(CanonicalReplyV1::Unit));
+    assert_eq!(
+        level.resource_bindings,
+        [(Target, set_id), (Member, pipe_id)]
+    );
+    assert_eq!(h.backend.controls, 1);
+}
+
+// Durable invariants under the current mode contract. MEASURED: exact
+// replies, bindings and backend control counts on a real admitted pipe,
+// changing only mode for the same set/member/interest/tag. CLAIMED: these
+// modes are refused before Member binding or epoll. GAP: host dispatch only;
+// the landed checked CLI pipe test separately witnesses interpreter admission.
+#[test]
+fn pipe_readable_edge_misfit_binds_only_set_before_control() {
+    assert_pipe_mode_misfit(
+        ResourceKindV1::PipeRead,
+        ReadinessInterestV1::Readable,
+        ReadinessModeV1::EdgeTriggered,
+    );
+}
+
+#[test]
+fn pipe_peer_closed_one_shot_misfit_binds_only_set_before_control() {
+    assert_pipe_mode_misfit(
+        ResourceKindV1::PipeRead,
+        ReadinessInterestV1::PeerClosed,
+        ReadinessModeV1::OneShot,
+    );
+}
+
+#[test]
+fn pipe_writable_edge_misfit_binds_only_set_before_control() {
+    assert_pipe_mode_misfit(
+        ResourceKindV1::PipeWrite,
+        ReadinessInterestV1::Writable,
+        ReadinessModeV1::EdgeTriggered,
+    );
 }
 
 /// Durable invariant. MEASURED: a real pipe goes from idle to readable to
@@ -431,6 +536,229 @@ fn pipe_interest_and_unsupported_kind_refusals_precede_epoll_control() {
         ok(CanonicalReplyV1::Unit)
     );
     assert_eq!(h.backend.controls, 1);
+}
+
+fn readable_stream(
+    h: &mut Harness,
+    mode: ReadinessModeV1,
+) -> (ResourceTokenV1, ResourceTokenV1, UnixStream) {
+    let grant = h.grant();
+    let set = h.open();
+    let (stream, peer) = h.stream(&grant);
+    assert_eq!(
+        h.register_mode(
+            set,
+            stream,
+            ResourceKindV1::SocketStream,
+            ReadinessInterestV1::Readable,
+            mode,
+            1
+        )
+        .outcome,
+        ok(CanonicalReplyV1::Unit)
+    );
+    (set, stream, peer)
+}
+
+fn stream_readable() -> CanonicalOutcomeV1 {
+    ready(
+        ReadinessEventV1::MemberReady(1, ReadinessInterestV1::Readable),
+        vec![],
+    )
+}
+
+/// B1, durable invariant: two waits report the same undrained level.
+#[test]
+fn level_reports_again_without_draining() {
+    let mut h = Harness::default();
+    let (set, _, mut peer) = readable_stream(&mut h, ReadinessModeV1::LevelTriggered);
+    peer.write_all(b"x").unwrap();
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+}
+
+/// B2, durable invariant: partial drain does not restore an edge; an
+/// arrival after drain-to-WouldBlock does. GAP: stream/readable only.
+#[test]
+fn edge_does_not_repeat_until_later_arrival() {
+    let mut h = Harness::default();
+    let (set, stream, mut peer) = readable_stream(&mut h, ReadinessModeV1::EdgeTriggered);
+    peer.write_all(b"a").unwrap();
+    peer.write_all(b"b").unwrap();
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+    let deadline = u64::try_from(monotonic_nanoseconds_v1()).unwrap() + 10_000_000;
+    assert_eq!(
+        h.wait(set, Some(deadline)),
+        expired(),
+        "undrained edge does not repeat"
+    );
+    let (ResourceOwnerV1::SocketStream { fd, .. }, _, _) = h
+        .resources
+        .typed_owner(stream, ResourceKindV1::SocketStream)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    let mut byte = [0];
+    assert_eq!(
+        crate::net_v1::receive_nonblocking(fd, &mut byte).unwrap(),
+        Some(1)
+    );
+    assert_eq!(byte, *b"a");
+    assert_eq!(
+        h.wait(set, Some(0)),
+        expired(),
+        "partial drain leaves no new edge"
+    );
+    let (ResourceOwnerV1::SocketStream { fd, .. }, _, _) = h
+        .resources
+        .typed_owner(stream, ResourceKindV1::SocketStream)
+        .unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        crate::net_v1::receive_nonblocking(fd, &mut byte).unwrap(),
+        Some(1)
+    );
+    assert_eq!(byte, *b"b");
+    assert_eq!(
+        crate::net_v1::receive_nonblocking(fd, &mut byte).unwrap(),
+        None
+    );
+    peer.write_all(b"c").unwrap();
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+}
+
+/// B3, durable invariant: new bytes cannot rearm one-shot, but MOD reports
+/// the still-readable socket without draining it. GAP: no concurrent reader.
+#[test]
+fn one_shot_requires_rearm_even_after_new_arrival() {
+    let mut h = Harness::default();
+    let (set, _, mut peer) = readable_stream(&mut h, ReadinessModeV1::OneShot);
+    peer.write_all(b"a").unwrap();
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+    peer.write_all(b"b").unwrap();
+    assert_eq!(h.wait(set, Some(0)), expired(), "second wait before rearm");
+    let (_, id, _) = h
+        .resources
+        .typed_owner(set, ResourceKindV1::ReadinessSet)
+        .unwrap();
+    for _ in 0..2 {
+        let reply = h.rearm(set, 1);
+        assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, id)]);
+        assert_eq!(reply.outcome, ok(CanonicalReplyV1::Unit));
+    }
+    assert_eq!(h.backend.controls, 3);
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+    assert_eq!(h.wait(set, Some(0)), expired());
+}
+
+/// B4, durable invariant: only a live, admitted one-shot reaches MOD;
+/// releasing a fired member still produces exactly one release event.
+#[test]
+fn rearm_checks_mode_release_and_revocation_before_control() {
+    let mut h = Harness::default();
+    for mode in [
+        ReadinessModeV1::LevelTriggered,
+        ReadinessModeV1::EdgeTriggered,
+    ] {
+        let (set, _, _peer) = readable_stream(&mut h, mode);
+        let before = h.backend.controls;
+        let (_, id, _) = h
+            .resources
+            .typed_owner(set, ResourceKindV1::ReadinessSet)
+            .unwrap();
+        for (tag, error) in [
+            (9, IoErrorIdentityV1::NotFound),
+            (1, IoErrorIdentityV1::InvalidInput),
+        ] {
+            let reply = h.rearm(set, tag);
+            assert_eq!(reply.outcome, io(error));
+            assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, id)]);
+        }
+        assert_eq!(h.backend.controls, before);
+    }
+    let grant = h.grant();
+    let set = h.open();
+    let (stream, mut peer) = h.stream(&grant);
+    assert_eq!(
+        h.register_mode(
+            set,
+            stream,
+            ResourceKindV1::SocketStream,
+            ReadinessInterestV1::Readable,
+            ReadinessModeV1::OneShot,
+            1
+        )
+        .outcome,
+        ok(CanonicalReplyV1::Unit)
+    );
+    peer.write_all(b"x").unwrap();
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+    let (_, id, _) = h
+        .resources
+        .typed_owner(set, ResourceKindV1::ReadinessSet)
+        .unwrap();
+    let before = h.backend.controls;
+    assert!(grant.revoke(&mut h.revocation));
+    let reply = h.rearm(set, 1);
+    assert_eq!(reply.outcome, io(IoErrorIdentityV1::Revoked));
+    assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, id)]);
+    assert_eq!(h.backend.controls, before);
+
+    let (set, stream, mut peer) = readable_stream(&mut h, ReadinessModeV1::OneShot);
+    let before = h.backend.controls;
+    h.backend.rearm_failure = Some(IoErrorIdentityV1::Interrupted);
+    assert_eq!(h.rearm(set, 1).outcome, io(IoErrorIdentityV1::Interrupted));
+    assert_eq!(h.backend.controls, before + 1);
+    h.backend.rearm_failure = None;
+    peer.write_all(b"x").unwrap();
+    assert_eq!(h.wait(set, Some(0)), stream_readable());
+    h.release(stream);
+    let before = h.backend.controls;
+    let (_, id, _) = h
+        .resources
+        .typed_owner(set, ResourceKindV1::ReadinessSet)
+        .unwrap();
+    let reply = h.rearm(set, 1);
+    assert_eq!(reply.outcome, ok(CanonicalReplyV1::Unit));
+    assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, id)]);
+    assert_eq!(
+        h.wait(set, Some(0)),
+        ready(ReadinessEventV1::MemberReleased(1), vec![])
+    );
+    assert_eq!(h.rearm(set, 1).outcome, io(IoErrorIdentityV1::NotFound));
+    assert_eq!(h.backend.controls, before);
+}
+
+/// B5, durable invariant: non-level child modes refuse before binding the
+/// member or calling epoll. The same live pidfd registers at Level.
+#[test]
+fn child_mode_misfit_binds_only_set_before_control() {
+    let mut h = Harness::default();
+    let grant = h.grant();
+    let set = h.open();
+    let (_, id, _) = h
+        .resources
+        .typed_owner(set, ResourceKindV1::ReadinessSet)
+        .unwrap();
+    let child = child_plan().spawn().unwrap();
+    let (child, _) = h.resources.insert_child(child, grant.revocation_node);
+    let kind = ResourceKindV1::ChildProcess;
+    let interest = ReadinessInterestV1::ChildExited;
+    for mode in [ReadinessModeV1::EdgeTriggered, ReadinessModeV1::OneShot] {
+        let reply = h.register_mode(set, child, kind, interest, mode, 1);
+        assert_eq!(reply.outcome, io(IoErrorIdentityV1::InvalidInput));
+        assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, id)]);
+        assert_eq!(h.backend.controls, 0);
+    }
+    assert_eq!(
+        h.register(set, child, kind, interest, 1),
+        ok(CanonicalReplyV1::Unit)
+    );
+    assert_eq!(h.backend.controls, 1);
+    h.release(child);
 }
 
 /// Durable invariant. MEASURED: zero-time polls distinguish no data, second
