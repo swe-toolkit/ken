@@ -1,9 +1,10 @@
 # Natural-point orientation
 
 Three natural points determine an exact turn by comparing two cross sums.
-The nine public laws include `orient_shared_x` and `orient_shared_y`: each
-returns `Eq` when all three points share the named coordinate. They do not
-state a general collinearity theorem for arbitrary distinct points.
+The ten public laws include three collinearity cases: `orient_shared_x` and
+`orient_shared_y` give `Eq` when all three points share the named coordinate,
+and `orient_diagonal` gives `Eq` when all three lie on `x = y`. These laws do
+not cover arbitrary collinear triples.
 `orient_translate` preserves the turn when the same natural offset is added
 to all three points on each axis. It does not apply to moving just one point.
 `orient_scale` preserves the turn when all six coordinates are multiplied by
@@ -16,6 +17,8 @@ exchanged, swapping `Lt` and `Gt` and leaving `Eq` unchanged.
 Both shared-axis proofs turn one cross sum into the other with the private
 `orient_reorder`, a swap of the inner sum, and commutativity of each product.
 The checked `compare::self_eq` law closes the resulting turn.
+On the main diagonal the two cross sums are already the same term, so
+`compare::self_eq` closes the turn without rearrangement.
 
 The translation proof inducts on the horizontal offset and then on the
 vertical offset. Moving every point one unit horizontally adds the sum of
@@ -448,6 +451,11 @@ pub theorem orient_shared_y
                 ((proof comm for mul) xa y)))))))
     ((proof self_eq for compare) (add (add (mul y xb) (mul y xc)) (mul y xa))))
 
+pub theorem orient_diagonal
+      (xa : Nat) (xb : Nat) (xc : Nat)
+    : Equal OrdResult (orient (MkPoint xa xa) (MkPoint xb xb) (MkPoint xc xc)) Eq =
+  (proof self_eq for compare) (add (add (mul xa xb) (mul xb xc)) (mul xc xa))
+
 pub theorem orient_translate
       (xa : Nat) (ya : Nat) (xb : Nat) (yb : Nat) (xc : Nat) (yc : Nat) (dx : Nat) (dy : Nat)
     : Equal OrdResult
@@ -869,6 +877,11 @@ theorem orient_reorder
 ```
 
 ## Trust & derivation
+
+`orient_diagonal` realizes the main-diagonal collinearity law in
+[§27 of the geometry spec](../../../../spec/50-stdlib/67-geometry.md).
+It uses the checked Nat Order law `compare::self_eq` and adds no trusted
+declaration.
 
 `orient_translate` realizes the shared-translation law in the
 [geometry spec](../../../../spec/50-stdlib/67-geometry.md) §21. It consumes the
