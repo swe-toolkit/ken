@@ -4,11 +4,9 @@ import Capability.Net.Stream (SocketAddress)
 
 import Capability.Filesystem.Authority (writeFile)
 
-import Capability.Filesystem.File (host_fs)
-
 import Capability.Net.Resolve (resolve_name)
 
-import Capability.Process.Exit (host_bind, host_pure)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
 import Data.Numeric.FixedWidth (intToUInt8)
 

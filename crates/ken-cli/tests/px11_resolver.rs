@@ -2,8 +2,11 @@
 //! the checked Ken surface, the runner's grant-time table read, the reference
 //! interpreter and the shared host dispatcher. Listeners are held by this
 //! harness, outside the program, so the row observes which address a
-//! program-side connection reached. The native lane refuses resolution at
-//! build time.
+//! program-side connection reached. The native table rows exercise carried
+//! CarriedConstructorDispatch at NetConnect Argument(0): address_at passes
+//! the resolver's own address, not a rebuilt or substituted address.
+//! THE GAP: directly passing the head of a Cons as a specialized dynamic
+//! constructor still fails closed at NetConnect; that shape is out of scope.
 
 use std::io::ErrorKind;
 use std::net::TcpListener;
@@ -32,19 +35,26 @@ fn ken(cwd: &Path, arguments: &[&str]) -> Output {
 }
 
 fn run(name: &str, cwd: &Path, arguments: &[&str]) -> Output {
-    let source = fixture(name);
+    run_source(&fixture(name), cwd, arguments)
+}
+
+fn run_source(source: &Path, cwd: &Path, arguments: &[&str]) -> Output {
     let mut all = vec!["run", source.to_str().unwrap(), "--"];
     all.extend_from_slice(arguments);
     ken(cwd, &all)
 }
 
 fn native_build(name: &str, work: &Path) -> (Output, PathBuf) {
+    native_build_source(&fixture(name), work)
+}
+
+fn native_build_source(source: &Path, work: &Path) -> (Output, PathBuf) {
     let build_dir = tempfile::tempdir_in(work).expect("private native output directory");
     let profile = work.join("px11-profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_ken"))
         .arg("native-build")
-        .arg(fixture(name))
+        .arg(source)
         .arg(build_dir.path())
         .arg(profile)
         .output()
@@ -109,7 +119,6 @@ fn reached(listener: &TcpListener) -> bool {
 /// port, and connecting to the head reaches a local listener. THE GAP: the
 /// address bytes are observed through where a connection lands, not read
 /// back; the in-memory list is pinned by the host rows.
-/// AC-2 (carried name answers [127.0.0.1:port]) reddens this row.
 #[test]
 fn px11_resolver_table_answers_in_file_order_and_reaches_the_head_listener() {
     let (_root, cwd) = root_with_table("px11-resolver.hosts", AC1_TABLE);
@@ -117,7 +126,12 @@ fn px11_resolver_table_answers_in_file_order_and_reaches_the_head_listener() {
     let port = port.to_string();
     for (index, at_head) in [("0", true), ("1", false)] {
         let output = run("px11_resolver_table.ken", &cwd, &[index, &port, "SVC"]);
-        assert_eq!(output.status.code(), Some(22), "element {index}: {}", describe(&output));
+        assert_eq!(
+            output.status.code(),
+            Some(22),
+            "element {index}: {}",
+            describe(&output)
+        );
         assert_eq!(reached(&head), at_head, "element {index} at 127.0.0.3");
         assert_eq!(reached(&second), !at_head, "element {index} at 127.0.0.2");
     }
@@ -133,14 +147,20 @@ fn px11_resolver_table_answers_in_file_order_and_reaches_the_head_listener() {
 /// table does not carry is NotFound. THE GAP: that resolution creates no
 /// socket is measured at the host level, where the resource table is
 /// observed unchanged; here only the absence of a connection is observed.
-/// AC-2 leaves this row green.
 #[test]
 fn px11_resolver_absent_name_is_not_found() {
     let (_root, cwd) = root_with_table("px11-resolver.hosts", AC1_TABLE);
     let (head, second, port) = listener_pair();
-    let output = run("px11_resolver_table.ken", &cwd, &["0", &port.to_string(), "nosuch"]);
+    let output = run(
+        "px11_resolver_table.ken",
+        &cwd,
+        &["0", &port.to_string(), "nosuch"],
+    );
     assert_eq!(output.status.code(), Some(40), "{}", describe(&output));
-    assert!(!reached(&head) && !reached(&second), "no connection was made");
+    assert!(
+        !reached(&head) && !reached(&second),
+        "no connection was made"
+    );
 }
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.3 (AC-1 admission twin).
@@ -171,15 +191,29 @@ fn px11_resolver_program_without_grant_is_refused_before_main() {
         describe(&refused)
     );
     let admitted = run("px11_resolver_no_grant_twin.ken", &cwd, &[]);
-    assert_eq!(admitted.status.code(), Some(22), "the twin reaches main: {}", describe(&admitted));
-    assert!(!String::from_utf8_lossy(&admitted.stderr).contains("X0008"), "{}", describe(&admitted));
+    assert_eq!(
+        admitted.status.code(),
+        Some(22),
+        "the twin reaches main: {}",
+        describe(&admitted)
+    );
+    assert!(
+        !String::from_utf8_lossy(&admitted.stderr).contains("X0008"),
+        "{}",
+        describe(&admitted)
+    );
 
     // The opposite authority axis: a Net class does not stand in for the
     // Resolve family. Byte-identical to the no-grant program but for
     // `, Net Loopback`, and refused at admission the same way.
     let net_only = run("px11_resolver_net_no_resolve.ken", &cwd, &[]);
     let net_stderr = String::from_utf8_lossy(&net_only.stderr);
-    assert_eq!(net_only.status.code(), Some(1), "Net only: {}", describe(&net_only));
+    assert_eq!(
+        net_only.status.code(),
+        Some(1),
+        "Net only: {}",
+        describe(&net_only)
+    );
     assert!(
         net_stderr.contains("error[X0008]") && net_stderr.contains("invalid entrypoint 'main'"),
         "Net without Resolve is refused by entrypoint admission: {}",
@@ -188,10 +222,20 @@ fn px11_resolver_program_without_grant_is_refused_before_main() {
 
     std::fs::remove_file(cwd.join("t.hosts")).unwrap();
     let missing = run("px11_resolver_no_grant_twin.ken", &cwd, &[]);
-    assert_eq!(missing.status.code(), Some(40), "missing table: {}", describe(&missing));
+    assert_eq!(
+        missing.status.code(),
+        Some(40),
+        "missing table: {}",
+        describe(&missing)
+    );
     std::fs::write(cwd.join("t.hosts"), b"10.0.0.1 svc\n10.0.0.01 other\n").unwrap();
     let malformed = run("px11_resolver_no_grant_twin.ken", &cwd, &[]);
-    assert_eq!(malformed.status.code(), Some(41), "malformed table: {}", describe(&malformed));
+    assert_eq!(
+        malformed.status.code(),
+        Some(41),
+        "malformed table: {}",
+        describe(&malformed)
+    );
 }
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.3 (the declaration).
@@ -228,10 +272,18 @@ fn px11_resolver_declaration_admits_only_the_table_spelling() {
             r#"program capabilities FS APartial, Resolve Table "t.hosts""#,
             "Resolve table path must be absolute or begin with './' or '~/'",
         ),
-        (r#"program capabilities FS APartial, Resolve Table"#, "Resolve Table needs a table path"),
+        (
+            r#"program capabilities FS APartial, Resolve Table"#,
+            "Resolve Table needs a table path",
+        ),
     ] {
         let output = check(header);
-        assert_ne!(output.status.code(), Some(0), "{header}: {}", describe(&output));
+        assert_ne!(
+            output.status.code(),
+            Some(0),
+            "{header}: {}",
+            describe(&output)
+        );
         assert!(
             String::from_utf8_lossy(&output.stderr).contains(expected),
             "{header}: expected {expected:?}: {}",
@@ -240,44 +292,168 @@ fn px11_resolver_declaration_admits_only_the_table_spelling() {
     }
 }
 
-/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.3 (Native refusal).
-/// Promise class: durable invariant. MEASURED: native-building the granted
-/// admission twin, whose only native gap is `resolve_name`, fails with
-/// N0001 "unsupported runtime-IR lowering: Effect: effect
-/// <owner>::FSOp.2049 is a represented unavailable lane" and leaves no
-/// artifact; native-building the declaration-only program succeeds and its
-/// artifact runs with exit 0. CLAIMED: the native lane refuses resolution
-/// at build time by a typed cause, and merely declaring Resolve still
-/// builds and runs natively. THE GAP: the owner spelling is incidental and
-/// is not pinned. The table program is not this row's subject: its argv
-/// decimal parse is refused natively first, by an unrelated N0003
-/// BoundaryCarrier cause.
-#[test]
-fn px11_resolver_program_refuses_native_build_by_typed_cause() {
-    let work = tempfile::tempdir().unwrap();
-    let (output, build_dir) = native_build("px11_resolver_no_grant_twin.ken", work.path());
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_ne!(output.status.code(), Some(0), "{}", describe(&output));
-    let refusal = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("no diagnostic: {stderr}"));
-    assert!(refusal.starts_with("error[N0001]"), "typed lowering code: {refusal}");
-    let reason = refusal
-        .split_once("unsupported runtime-IR lowering: Effect: effect ")
-        .unwrap_or_else(|| panic!("construct Effect: {refusal}"))
-        .1;
+fn built_artifact((build, dir): (Output, PathBuf)) -> PathBuf {
+    assert_eq!(build.status.code(), Some(0), "{}", describe(&build));
+    let artifact = PathBuf::from(std::str::from_utf8(&build.stdout).unwrap().trim());
     assert!(
-        reason.ends_with("::FSOp.2049 is a represented unavailable lane"),
-        "the refusal names ResolveName, 0x0801: {refusal}"
+        artifact.starts_with(&dir) && artifact.is_file(),
+        "{artifact:?}"
     );
-    let produced = std::fs::read_dir(&build_dir).map(|entries| entries.count()).unwrap_or(0);
-    assert_eq!(produced, 0, "a refused build emits no artifact");
+    artifact
+}
 
-    let (declared, declared_dir) = native_build("px11_resolver_declared_only.ken", work.path());
-    assert_eq!(declared.status.code(), Some(0), "{}", describe(&declared));
-    let artifact = PathBuf::from(String::from_utf8(declared.stdout.clone()).unwrap().trim());
-    assert!(artifact.starts_with(&declared_dir) && artifact.is_file(), "{artifact:?}");
-    let ran = Command::new(&artifact).current_dir(work.path()).output().unwrap();
-    assert_eq!(ran.status.code(), Some(0), "{}", describe(&ran));
+fn run_native(artifact: &Path, cwd: &Path, arguments: &[&str]) -> Output {
+    Command::new(artifact)
+        .current_dir(cwd)
+        .args(arguments)
+        .output()
+        .unwrap()
+}
+
+fn observe(output: &Output) -> (Option<i32>, Vec<u8>, Vec<u8>) {
+    (
+        output.status.code(),
+        output.stdout.clone(),
+        output.stderr.clone(),
+    )
+}
+
+fn assert_source_parity(source: &str, cwd: &Path, expected: i32) {
+    let reference = run(source, cwd, &[]);
+    let artifact = built_artifact(native_build(source, cwd));
+    let native = run_native(&artifact, cwd, &[]);
+    assert_eq!(observe(&reference), (Some(expected), vec![], vec![]));
+    assert_eq!(observe(&native), observe(&reference), "{source}");
+}
+
+/// Spec 38 §1.13.3; durable invariant. MEASURED: the formerly refusing
+/// caller counts three answers on both lanes. CLAIMED: Resolve permits
+/// calls without Net. THE GAP: the connection test observes the addresses.
+#[test]
+fn px11_resolver_granted_caller_has_native_parity() {
+    let (_root, cwd) = root_with_table("t.hosts", NATIVE_TABLE);
+    assert_source_parity("px11_resolver_no_grant_twin.ken", &cwd, 23);
+}
+
+/// Spec 38 §1.13.3; durable invariant. MEASURED: a declaration-only program
+/// runs on both lanes with its table absent. CLAIMED: load failure does not
+/// fail init. THE GAP: no ResolveName operation consumes the load result.
+#[test]
+fn px11_resolver_declaration_only_survives_missing_table_on_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_source_parity("px11_resolver_declared_only.ken", root.path(), 0);
+}
+
+const NATIVE_TABLE: &[u8] = b"127.0.0.3 svc\n::1 svc\n127.0.0.2 svc alias\n";
+const TABLE_NAME: &str = "px11-resolver.hosts";
+
+fn parity_listeners() -> ([TcpListener; 4], u16) {
+    for _ in 0..32 {
+        let head = TcpListener::bind("127.0.0.3:0").unwrap();
+        let port = head.local_addr().unwrap().port();
+        let (Ok(ipv6), Ok(last), Ok(decoy)) = (
+            TcpListener::bind(("::1", port)),
+            TcpListener::bind(("127.0.0.2", port)),
+            TcpListener::bind(("127.0.0.1", port)),
+        ) else {
+            continue;
+        };
+        // The decoy also makes the fixed-loopback mutant observable as
+        // exit 21 (one answer) rather than a connection failure.
+        let listeners = [head, ipv6, last, decoy];
+        for listener in &listeners {
+            listener.set_nonblocking(true).unwrap();
+        }
+        return (listeners, port);
+    }
+    panic!("no port free across the IPv4 and IPv6 loopback listeners");
+}
+
+/// Spec 38 §1.13.3; durable invariant. MEASURED: exact exit and stdout on
+/// both lanes, and which listener was reached, for each of the three
+/// addresses and each refusal. CLAIMED: file order, IPv4/IPv6 addresses
+/// and requested port, and the same typed errors. THE GAP: address bytes
+/// are observed through delivery; raw wire bytes are pinned in ken-host.
+#[test]
+fn px11_resolver_native_table_preserves_answers_and_errors() {
+    let (listeners, port) = parity_listeners();
+    // Keep the generated source under the repo for catalog-root discovery,
+    // but run both lanes in a fresh directory with the case's own table.
+    let sources = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let source = sources.path().join("resolver.ken");
+    let template = include_str!("fixtures/px11_resolver_native_table.ken");
+    std::fs::write(&source, template.replace("__PORT__", &port.to_string())).unwrap();
+    let build = tempfile::tempdir().unwrap();
+    let mut cases = Vec::new();
+    for (label, table, argc, status, index) in [
+        ("first IPv4", Some(NATIVE_TABLE), 1, 23, Some(0)),
+        ("IPv6", Some(NATIVE_TABLE), 2, 23, Some(1)),
+        ("last IPv4", Some(NATIVE_TABLE), 3, 23, Some(2)),
+        ("absent name", Some(NATIVE_TABLE), 4, 40, None),
+        ("invalid name", Some(NATIVE_TABLE), 5, 45, None),
+        (
+            "malformed table",
+            Some(&b"bad-address svc\n"[..]),
+            1,
+            45,
+            None,
+        ),
+        ("IsDirectory read error", None, 1, 46, None),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(TABLE_NAME);
+        match table {
+            Some(bytes) => std::fs::write(path, bytes).unwrap(),
+            None => std::fs::create_dir(path).unwrap(),
+        }
+        let args = vec!["select"; argc];
+        let reference = run_source(&source, root.path(), &args);
+        let hits = listeners.each_ref().map(reached);
+        let expected = std::array::from_fn(|i| Some(i) == index);
+        assert_eq!(
+            observe(&reference),
+            (Some(status), vec![], vec![]),
+            "{label}"
+        );
+        assert_eq!(hits, expected, "{label}: interpreter listener selection");
+        eprintln!("{label}: interpreter exit {status}, listeners {hits:?}");
+        cases.push((label, root, args, reference, expected));
+    }
+    let artifact = built_artifact(native_build_source(&source, build.path()));
+    let mut failures = Vec::new();
+    for (label, root, args, reference, expected) in cases {
+        let native = run_native(&artifact, root.path(), &args);
+        let hits = listeners.each_ref().map(reached);
+        eprintln!("{label}: native {}, listeners {hits:?}", describe(&native));
+        if observe(&native) != observe(&reference) || hits != expected {
+            failures.push(format!(
+                "{label}: {} listeners {hits:?}; expected {} listeners {expected:?}",
+                describe(&native),
+                describe(&reference)
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Spec 38 §1.13.3; durable invariant. MEASURED: both lanes write a table
+/// without svc, then count three svc answers. CLAIMED: the root grant reads
+/// the table before main. THE GAP: this is the execution-start cwd case.
+#[test]
+fn px11_resolver_native_grant_keeps_table_after_overwrite() {
+    let source = "px11_resolver_native_snapshot.ken";
+    let build = tempfile::tempdir().unwrap();
+    let artifact = built_artifact(native_build(source, build.path()));
+    let (reference_root, cwd) = root_with_table(TABLE_NAME, NATIVE_TABLE);
+    let reference = run(source, &cwd, &[]);
+    let (_native_root, cwd) = root_with_table(TABLE_NAME, NATIVE_TABLE);
+    let native = run_native(&artifact, &cwd, &[]);
+    assert_eq!(observe(&reference), (Some(23), vec![], vec![]));
+    assert_eq!(observe(&native), observe(&reference));
+    for root in [reference_root.path(), cwd.as_path()] {
+        assert_eq!(
+            std::fs::read(root.join(TABLE_NAME)).unwrap(),
+            b"127.0.0.9 other"
+        );
+    }
 }

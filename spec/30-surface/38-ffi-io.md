@@ -1578,8 +1578,8 @@ signature is homed by analogy.
 > execute on the checked interpreter and on the native lane, and a
 > declared `Net` grant no longer refuses a native build. The four
 > datagram operations of §1.13.1 and three option-family operations of
-> §1.13.2 are also `NativeTested`. The §1.13.3 resolver operation remains
-> interpreter-only. PX12-NONBLOCKING Inc A adds the interpreter-only
+> §1.13.2 are also `NativeTested`. The §1.13.3 resolver operation is also
+> `NativeTested`. PX12-NONBLOCKING Inc A adds the interpreter-only
 > operations of §1.13.4 without changing the blocking operations'
 > availability. No seed execution, official conformance, CI, publication,
 > landing or trusted-base measurement is claimed by this Spec addition.
@@ -2096,12 +2096,10 @@ No new kernel rule, trusted postulate or host facility is authorized;
 
 #### 1.13.3 Injected name resolver (PX11-INJECTED-RESOLVER)
 
-> **Status: specified; host and interpreter lanes only.** The resolver
-> operation is `RepresentedUnavailable`. The shared executor admits it
-> through its explicit interpreter-only roster. The native ABI keeps its
-> own `NativeTested` gate. No seed execution, official conformance, CI,
-> publication, landing or trusted-base measurement is claimed by this Spec
-> addition.
+> **Status: specified; `NativeTested` on the checked interpreter and native
+> lanes (PX11-NATIVE-RESOLVER-PARITY).** No seed execution, official
+> conformance, CI, publication, landing or trusted-base measurement is claimed
+> by this Spec addition.
 
 A program turns a host name into socket addresses only through a resolver
 its manifest declares. Resolution is a service boundary, not a syscall, so
@@ -2123,7 +2121,9 @@ admission, before `main`.
 
 **Grant time.** When the runner mints the capability, it reads the table
 file once and fixes its parsed contents, or its load failure, for the run.
-Later changes to the file are never seen. A program can name any readable
+Later changes to the file are never seen. A native artifact's starter reads the
+table at the same point, when it mints the root capability before `main`, from
+the declared spelling its entrypoint plan binds. A program can name any readable
 file, including a host's hosts file. It then gets a snapshot taken at grant
 time, not a system resolver.
 
@@ -2173,13 +2173,14 @@ operations are. `Capability.System.Error`'s `SocketOperation` gains
 idempotent. Its envelope carries `SocketResource None`. No new `IOError`
 constructor is added.
 
-**Native refusal.** A native build of a program that calls `resolve_name`
-fails at build time with the existing refusal: `N0001`,
-`LoweringCause::Fragment`, reason
-`effect <owner>::FSOp.2049 is a represented unavailable lane`. The
-operation is absent from the native host-effect consumer roster, the native
-ABI refuses it at run time, and its request decoder has no arm for it. A
-program that only declares `Resolve` still builds and runs natively.
+**Native parity.** A native build of a program that calls `resolve_name`
+succeeds. Its artifact answers as the interpreter does, with the same addresses
+in the same order, each with the requested port, and the same result for checks
+1 to 6. The previous represented-unavailable `N0001` refusal no longer applies.
+The native reply carries the answer as a count-prefixed list of IPv4 and IPv6
+addresses. No new kernel rule, trusted postulate or host facility is authorized.
+A program that only declares `Resolve` still builds and runs natively, and its
+starter still reads the table once.
 
 A system source, a host resolver library or a live name server, is
 subsequent work, because its answers cannot be fixed at grant time or

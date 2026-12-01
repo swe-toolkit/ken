@@ -387,11 +387,10 @@ mod tests {
             all
         );
         assert!(native.is_disjoint(&unavailable));
-        // Transition sentinel: ResolveName remains deferred until native parity.
+        // Transition sentinel: these operations remain deferred until native parity.
         assert_eq!(
             unavailable,
             [
-                HostOpV1::ResolveName,
                 HostOpV1::ReadinessOpen,
                 HostOpV1::ReadinessRegister,
                 HostOpV1::ReadinessDeregister,
