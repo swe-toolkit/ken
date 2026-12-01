@@ -259,6 +259,8 @@ left-cancellation laws are the only proof.
 This seed is authored on exact base
 `7274dfe4aaf26badb317229bd28d96eb5a999477` from Architect AC-0 and the
 existing Ken specification. No external reference was consulted or copied.
-The AC-0 scratch checks are not this seed's execution. No Ken check,
-package test, official conformance execution, CI, publication, or landing
-is claimed.
+The AC-0 scratch checks are not this seed file's execution. The Rust
+package test checks corresponding embedded Ken source strings, but does not
+read or execute this seed file. No direct Ken-file check or official
+conformance-runner execution is claimed. No CI, publication, or landing
+result is claimed.
