@@ -601,7 +601,8 @@ fn checked_event_counter_level_and_overflow_outcomes() {
 /// refusal emits an artifact. CLAIMED: the counter lane is unavailable in
 /// native execution. THE GAP: the planner reports one unavailable operation
 /// per build; the ABI test independently checks all three counter codes. The
-/// stream-only native control is in the readiness sentinel above.
+/// stream-only native control is the test
+/// `stream_only_native_control_builds_and_exchanges_bytes`.
 #[test]
 fn event_counter_program_refuses_native_by_typed_cause() {
     let root = tempfile::tempdir().unwrap();
