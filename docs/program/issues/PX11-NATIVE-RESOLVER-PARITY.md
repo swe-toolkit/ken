@@ -94,6 +94,12 @@ constructor or table rule, and no system resolver.
   name, including `rt_ignored_response_occurrence_native`. Full-workspace
   CI is green on the exact candidate.
 
+## Symptom inventory
+
+1. Carried `SocketAddress` dispatch at `NetConnect` had no constructor
+   authority, keyed on whether the program spells the constructor
+   (Architect `evt_5fwpczhxxvzxn`; §1a 1).
+
 ## Stop conditions
 
 - The native lane needs a kernel rule, trusted postulate or new host
