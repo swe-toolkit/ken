@@ -420,7 +420,8 @@ fn scoped_resource_kind_qualifies_every_arm_and_checks_coverage() {
            ResourceKind.SocketStream |-> Zero;\
            ResourceKind.SocketDatagram |-> Zero; \
            ResourceKind.ReadinessSet |-> Zero ;
-           ResourceKind.EventCounter |-> Zero }",
+           ResourceKind.EventCounter |-> Zero ;
+           ResourceKind.MonotonicTimer |-> Zero }",
     )
     .expect("every checked ResourceKind member qualifies");
     assert_eq!(env.env.constructor(buffer).unwrap().0.id, kind_id);
@@ -459,6 +460,7 @@ fn scoped_resource_kind_bare_member_neither_resolves_nor_binds() {
         "SocketDatagram",
         "ReadinessSet",
         "EventCounter",
+        "MonotonicTimer",
     ] {
         assert!(
             !env.globals.contains_key(bare),

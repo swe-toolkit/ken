@@ -869,6 +869,29 @@ fn readiness_records_are_represented_but_native_decode_refuses() {
     refuse(Op::EventCounterTake, &EventCounterTakeRequestV1 { counter: 1 });
 }
 
+#[test]
+fn timer_records_attest_layout_but_refuse_native_requests() {
+    use HostOpV1 as Op;
+    fn refuse<T>(op: Op, code: u16, request: &T, offsets: &[u32]) {
+        assert_eq!(op as u16, code);
+        let layout = crate::host_effect_wire_layout_v1(op).unwrap();
+        assert_eq!(layout.request_offsets, offsets);
+        assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
+        assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
+    }
+    refuse(Op::MonotonicTimerOpen, 0x0909, &UnitRequestV1 { reserved: 0 }, &[]);
+    refuse(Op::MonotonicTimerArm, 0x090A, &MonotonicTimerArmRequestV1 { timer: 1, first: 100, period: 0 }, &[
+        std::mem::offset_of!(MonotonicTimerArmRequestV1, timer) as u32,
+        std::mem::offset_of!(MonotonicTimerArmRequestV1, first) as u32,
+        std::mem::offset_of!(MonotonicTimerArmRequestV1, period) as u32,
+    ]);
+    for (op, code) in [(Op::MonotonicTimerDisarm, 0x090B), (Op::MonotonicTimerTake, 0x090C)] {
+        refuse(op, code, &MonotonicTimerRequestV1 { timer: 1 }, &[
+            std::mem::offset_of!(MonotonicTimerRequestV1, timer) as u32,
+        ]);
+    }
+}
+
 /// Transition sentinel, retired by native nonblocking parity. The attested
 /// layouts are the counterpart records; neither ABI entry admits the lane.
 #[test]

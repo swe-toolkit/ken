@@ -110,7 +110,11 @@ export ReadinessOperation,
   RearmReadiness,
   OpenEventCounter,
   AddEventCounter,
-  TakeEventCounter
+  TakeEventCounter,
+  OpenMonotonicTimer,
+  ArmMonotonicTimer,
+  DisarmMonotonicTimer,
+  TakeMonotonicTimer
 
 data ReadinessOperation =
   OpenReadinessSet
@@ -121,6 +125,10 @@ data ReadinessOperation =
   | OpenEventCounter
   | AddEventCounter
   | TakeEventCounter
+  | OpenMonotonicTimer
+  | ArmMonotonicTimer
+  | DisarmMonotonicTimer
+  | TakeMonotonicTimer
 
 export Operation, FilesystemOp, ProcessOp, SocketOp, ReadinessOp
 
@@ -135,7 +143,8 @@ export ResourceRef,
   ProcessResource,
   SocketResource,
   ReadinessResource,
-  EventCounterResource
+  EventCounterResource,
+  MonotonicTimerResource
 
 data ResourceRef =
   FilesystemResource (Option Bytes)
@@ -143,6 +152,7 @@ data ResourceRef =
   | SocketResource (Option SocketAddress)
   | ReadinessResource
   | EventCounterResource
+  | MonotonicTimerResource
 
 export SafeContext, NoSafeContext, RedactedSafeContext
 
@@ -274,7 +284,11 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         RearmReadiness ↦ Idempotent;
         OpenEventCounter ↦ NonIdempotent;
         AddEventCounter ↦ NonIdempotent;
-        TakeEventCounter ↦ NonIdempotent
+        TakeEventCounter ↦ NonIdempotent;
+        OpenMonotonicTimer ↦ NonIdempotent;
+        ArmMonotonicTimer ↦ NonIdempotent;
+        DisarmMonotonicTimer ↦ Idempotent;
+        TakeMonotonicTimer ↦ NonIdempotent
       }
   }
 
@@ -312,6 +326,11 @@ For an event counter's `ResourceHostIO` cause, use
 The context includes neither the resource token nor its descriptor. Opening,
 adding and taking are non-idempotent. `WouldBlock` is a successful outcome, not
 an error to wrap or classify.
+
+For a timer's `ResourceHostIO` cause, use
+`MkSystemError (ReadinessOp operation) MonotonicTimerResource cause NoSafeContext`.
+Opening, arming and taking are non-idempotent. Disarm is idempotent. The context
+carries neither the token nor the descriptor, and an empty take is not an error.
 
 Classify the error and operation separately, then combine them. This example
 uses the prelude's `IOError.Revoked` constructor without minting another

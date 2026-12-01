@@ -1,0 +1,379 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+
+import Capability.System.Readiness
+  (Nonblocking,
+    ReadinessOutcome,
+    ReadinessReady,
+    ReadinessExpired,
+    MemberReady,
+    ReadableInterest,
+    WritableInterest,
+    PeerClosedInterest,
+    ChildExitedInterest,
+    MemberReleased,
+    LevelTriggered,
+    with_readiness_set,
+    readiness_register,
+    readiness_wait,
+    with_monotonic_timer,
+    monotonic_timer_arm,
+    monotonic_timer_disarm,
+    monotonic_timer_take)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+import Capability.Time.Monotonic (monotonic_now, sleep_until)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const Timer : Type = Resource ResourceKind.MonotonicTimer
+
+fn fail (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+proc on_ok
+      (a : Type)
+      (action : HostIO AFull (Result ResourceError a))
+      (code : UInt8)
+      (next : a → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError a)
+    Body
+    action
+    (λobserved.
+      match observed {
+        Ok value ↦ next value;
+        Err _ ↦ fail code
+      })
+
+fn deadline (now : MonotonicInstant) (delay : Int) : Deadline =
+  match now {
+    MonotonicInstant.MkMonotonicInstant n ↦
+      Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int n delay))
+  }
+
+proc read_clock
+      (next : MonotonicInstant → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  host_bind AFull MonotonicInstant Body (host_clock AFull MonotonicInstant monotonic_now) next
+
+proc wait
+      (set : Set) (delay : Int) (code : UInt8) (next : ReadinessOutcome → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  read_clock
+    (λnow. on_ok ReadinessOutcome (readiness_wait AFull set (deadline now delay)) code next)
+
+proc expect_expiry
+      (set : Set) (delay : Int) (code : UInt8) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  wait
+    set
+    delay
+    code
+    (λobserved.
+      match observed {
+        ReadinessExpired ↦ next;
+        ReadinessReady _ _ ↦ fail code
+      })
+
+proc expect_ready
+      (set : Set) (code : UInt8) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  wait
+    set
+    5000000000
+    code
+    (λobserved.
+      match observed {
+        ReadinessExpired ↦ fail code;
+        ReadinessReady head tail ↦
+          match tail {
+            Cons _ _ ↦ fail code;
+            Nil ↦
+              match head {
+                MemberReady tag interest ↦
+                  match interest {
+                    ReadableInterest ↦
+                      match eq_int (uint16_to_int tag) (12 : Int) {
+                        True ↦ next;
+                        False ↦ fail code
+                      };
+                    WritableInterest ↦ fail code;
+                    PeerClosedInterest ↦ fail code;
+                    ChildExitedInterest ↦ fail code
+                  };
+                MemberReleased _ ↦ fail code
+              }
+          }
+      })
+
+proc arm
+      (timer : Timer) (delay : Int) (code : UInt8) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  read_clock
+    (λnow.
+      on_ok
+        Unit
+        (monotonic_timer_arm AFull timer (deadline now delay) (None Int))
+        code
+        (λ_. next))
+
+proc expect_empty
+      (timer : Timer) (code : UInt8) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  on_ok
+    (Nonblocking UInt64)
+    (monotonic_timer_take AFull timer)
+    code
+    (λtaken.
+      match taken {
+        Nonblocking.WouldBlock ↦ next;
+        Nonblocking.Completed _ ↦ fail code
+      })
+
+proc expect_count
+      (timer : Timer) (accept : Int → Bool) (code : UInt8) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  on_ok
+    (Nonblocking UInt64)
+    (monotonic_timer_take AFull timer)
+    code
+    (λtaken.
+      match taken {
+        Nonblocking.WouldBlock ↦ fail code;
+        Nonblocking.Completed count ↦
+          match accept (uint64_to_int count) {
+            True ↦ next;
+            False ↦ fail code
+          }
+      })
+
+proc sleep
+      (until : Deadline) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  host_bind AFull Unit Body (host_clock AFull Unit (sleep_until until)) (λ_. next)
+
+fn invalid_input (cause : IOError) : Bool =
+  match cause {
+    IOError.NotFound ↦ False;
+    IOError.PermissionDenied ↦ False;
+    IOError.CapabilityDenied ↦ False;
+    IOError.BrokenPipe ↦ False;
+    IOError.Interrupted ↦ False;
+    IOError.AlreadyExists ↦ False;
+    IOError.InvalidInput ↦ True;
+    IOError.IsDirectory ↦ False;
+    IOError.NotDirectory ↦ False;
+    IOError.NotEmpty ↦ False;
+    IOError.Unsupported ↦ False;
+    IOError.Revoked ↦ False;
+    IOError.Other _ ↦ False
+  }
+
+fn invalid_arm (reason : ResourceError) : Bool =
+  match reason {
+    ResourceError.ResourceHostIO cause ↦ invalid_input cause;
+    ResourceError.Closed ↦ False;
+    ResourceError.MalformedResource ↦ False;
+    ResourceError.RightNotHeld _ _ ↦ False;
+    ResourceError.ReleaseFailed _ _ _ ↦ False;
+    ResourceError.ResourceKindMismatch _ _ ↦ False;
+    ResourceError.BufferLimit ↦ False;
+    ResourceError.AllocationFailed ↦ False;
+    ResourceError.InvalidOffset ↦ False;
+    ResourceError.InvalidBounds ↦ False;
+    ResourceError.NoProgress ↦ False;
+    ResourceError.MappingLimit ↦ False
+  }
+
+proc expect_invalid
+      (timer : Timer) (d : Int) (period : Option Int) (code : UInt8) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (monotonic_timer_arm
+      AFull
+      timer
+      (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant d))
+      period)
+    (λobserved.
+      match observed {
+        Err reason ↦
+          match invalid_arm reason {
+            True ↦ next;
+            False ↦ fail code
+          };
+        Ok _ ↦ fail code
+      })
+
+proc invalid_operands (timer : Timer) : HostIO AFull Body visits [FS, Clock] =
+  expect_invalid
+    timer
+    (sub_int 0 1)
+    (None Int)
+    41
+    (expect_invalid
+      timer
+      18446744073709551616
+      (None Int)
+      42
+      (expect_invalid
+        timer
+        0
+        (Some Int 0)
+        43
+        (expect_invalid
+          timer
+          0
+          (Some Int (sub_int 0 1))
+          44
+          (expect_invalid timer 0 (Some Int 18446744073709551616) 45 pass))))
+
+proc past_one_shot (timer : Timer) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+  on_ok
+    Unit
+    (monotonic_timer_arm
+      AFull
+      timer
+      (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant 0))
+      (None Int))
+    35
+    (λ_. expect_ready set 36 (expect_count timer (λn. eq_int n 1) 37 (invalid_operands timer)))
+
+proc past_periodic (timer : Timer) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+  read_clock
+    (λnow.
+      sleep
+        (deadline now 30000000)
+        (on_ok
+          Unit
+          (monotonic_timer_arm AFull timer (deadline now 0) (Some Int 10000000))
+          32
+          (λ_.
+            expect_ready set 33 (expect_count timer (leq_int 3) 34 (past_one_shot timer set)))))
+
+proc periodic (timer : Timer) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+  read_clock
+    (λnow.
+      on_ok
+        Unit
+        (monotonic_timer_arm AFull timer (deadline now 10000000) (Some Int 10000000))
+        30
+        (λ_.
+          sleep
+            (deadline now 50000000)
+            (expect_count timer (leq_int 2) 31 (past_periodic timer set))))
+
+proc disarm (timer : Timer) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+  arm
+    timer
+    30000000
+    18
+    (on_ok
+      Unit
+      (monotonic_timer_disarm AFull timer)
+      19
+      (λ_. expect_expiry set 200000000 20 (expect_empty timer 21 (periodic timer set))))
+
+proc one_shot (timer : Timer) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+  arm
+    timer
+    20000000
+    13
+    (expect_ready
+      set
+      14
+      (expect_count
+        timer
+        (λn. eq_int n 1)
+        15
+        (expect_empty timer 16 (expect_expiry set 50000000 17 (disarm timer set)))))
+
+proc check_timer (timer : Timer) (set : Set) : HostIO AFull Body visits [FS, Clock] =
+  on_ok
+    Unit
+    (readiness_register
+      AFull
+      set
+      ResourceKind.MonotonicTimer
+      timer
+      ReadableInterest
+      LevelTriggered
+      12)
+    9
+    (λ_.
+      expect_expiry
+        set
+        50000000
+        10
+        (expect_empty
+          timer
+          11
+          (arm timer 3000000000 12 (expect_expiry set 100000000 22 (one_shot timer set)))))
+
+proc with_set (timer : Timer) : HostIO AFull Body visits [FS, Clock] =
+  on_ok
+    Bracket
+    (with_readiness_set AFull UInt8 Unit (check_timer timer))
+    21
+    (λbracket.
+      match bracket {
+        ResourceBracketOk _ ↦ pass;
+        ResourceBracketBodyError code ↦ fail code;
+        ResourceBracketReleaseError _ ↦ fail 21;
+        ResourceBracketBodyAndReleaseError _ _ ↦ fail 21
+      })
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    ExitCode
+    (with_monotonic_timer AFull UInt8 Unit with_set)
+    (λobserved.
+      host_pure
+        AFull
+        ExitCode
+        (match observed {
+          Ok bracket ↦
+            match bracket {
+              ResourceBracketOk _ ↦ ExitCode.Success;
+              ResourceBracketBodyError code ↦ ExitCode.Failure code;
+              ResourceBracketReleaseError _ ↦ ExitCode.Failure 22;
+              ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 22
+            };
+          Err _ ↦ ExitCode.Failure 23
+        }))

@@ -11,7 +11,7 @@ import Capability.Net.Stream (SocketAddress, socket_unix_path, with_socket_liste
 import Capability.Net.Datagram (with_datagram_socket)
 import Capability.Process.Child (ChildPipe, spawn_plan, take_stdin, take_stdout, withChild, with_stdin, with_stdout)
 import Capability.Process.Exit (host_bind, host_pure)
-import Capability.System.Readiness (with_readiness_set, with_event_counter, event_counter_add, event_counter_take, Nonblocking, readiness_register, ReadableInterest, WritableInterest, ChildExitedInterest, LevelTriggered)
+import Capability.System.Readiness (with_readiness_set, with_event_counter, event_counter_add, event_counter_take, with_monotonic_timer, monotonic_timer_arm, monotonic_timer_disarm, monotonic_timer_take, Nonblocking, readiness_register, ReadableInterest, WritableInterest, ChildExitedInterest, LevelTriggered)
 import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk)
 
 proc after_register
@@ -44,6 +44,24 @@ proc register_counter (set : Resource ResourceKind.ReadinessSet)
         (event_counter_take AFull counter)
         (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
 
+proc register_timer (set : Resource ResourceKind.ReadinessSet)
+      (timer : Resource ResourceKind.MonotonicTimer)
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  after_register
+    (readiness_register AFull set ResourceKind.MonotonicTimer timer ReadableInterest LevelTriggered (8 : UInt16))
+    (after_register
+      (monotonic_timer_arm AFull timer (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant 0)) (None Int))
+      (after_register (monotonic_timer_disarm AFull timer)
+        (host_bind AFull (Result ResourceError (Nonblocking UInt64)) (ResourceBodyResult Unit Unit)
+          (monotonic_timer_take AFull timer)
+          (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))))
+
+proc register_counters (set : Resource ResourceKind.ReadinessSet) (counter : Resource ResourceKind.EventCounter)
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  host_bind AFull (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
+    (register_counter set counter)
+    (λ_. as_body (with_monotonic_timer AFull Unit Unit (register_timer set)))
+
 proc register_pipes (child : Resource ResourceKind.ChildProcess)
       (set : Resource ResourceKind.ReadinessSet)
     : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Process, Net] =
@@ -57,7 +75,7 @@ proc register_pipes (child : Resource ResourceKind.ChildProcess)
           (λtaken. match taken {
             Ok stdin ↦ after_register
               (readiness_register AFull set ResourceKind.PipeWrite stdin WritableInterest LevelTriggered (6 : UInt16))
-              (as_body (with_event_counter AFull Unit Unit (register_counter set)));
+              (as_body (with_event_counter AFull Unit Unit (register_counters set)));
             Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
           }));
       Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
@@ -140,6 +158,7 @@ fn exported_lifetime_plans_bind_each_registrable_member_kind() {
         ResourceKindV1::PipeRead,
         ResourceKindV1::PipeWrite,
         ResourceKindV1::EventCounter,
+        ResourceKindV1::MonotonicTimer,
     ];
     for kind in kinds {
         assert!(
@@ -203,6 +222,17 @@ fn exported_lifetime_plans_bind_each_registrable_member_kind() {
             expected[1],
         ]
     );
+    let timer = plans.iter().find(|p| p.resource_kind == ResourceKindV1::MonotonicTimer)
+        .expect("monotonic timer lifetime plan");
+    assert_eq!(timer.bind_at, ResourceLifetimeBindingPoint {
+        operation: HostOpV1::MonotonicTimerOpen, role: ResourceBindingRole::Target,
+    });
+    assert_eq!(timer.require_same_at, [
+        ResourceLifetimeBindingPoint { operation: HostOpV1::MonotonicTimerArm, role: ResourceBindingRole::Target },
+        ResourceLifetimeBindingPoint { operation: HostOpV1::MonotonicTimerDisarm, role: ResourceBindingRole::Target },
+        ResourceLifetimeBindingPoint { operation: HostOpV1::MonotonicTimerTake, role: ResourceBindingRole::Target },
+        expected[0], expected[1],
+    ]);
     let member_count = plans
         .iter()
         .flat_map(|p| &p.require_same_at)

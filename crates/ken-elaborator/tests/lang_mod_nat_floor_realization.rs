@@ -83,8 +83,9 @@ const FLOOR_CASES: [FloorCase; 10] = [
             "ResourceKind.SocketDatagram",
             "ResourceKind.ReadinessSet",
             "ResourceKind.EventCounter",
+            "ResourceKind.MonotonicTimer",
         ],
-        source: "fn witness (x : ResourceKind) : ResourceKind = match x { ResourceKind.FsHandle |-> ResourceKind.Buffer ; ResourceKind.Buffer |-> ResourceKind.Mapping ; ResourceKind.Mapping |-> ResourceKind.SpawnPlan ; ResourceKind.SpawnPlan |-> ResourceKind.ChildProcess ; ResourceKind.ChildProcess |-> ResourceKind.PipeRead ; ResourceKind.PipeRead |-> ResourceKind.PipeWrite ; ResourceKind.PipeWrite |-> ResourceKind.SocketListener ; ResourceKind.SocketListener |-> ResourceKind.SocketStream ; ResourceKind.SocketStream |-> ResourceKind.SocketDatagram ; ResourceKind.SocketDatagram |-> ResourceKind.ReadinessSet ; ResourceKind.ReadinessSet |-> ResourceKind.EventCounter ; ResourceKind.EventCounter |-> ResourceKind.FsHandle }",
+        source: "fn witness (x : ResourceKind) : ResourceKind = match x { ResourceKind.FsHandle |-> ResourceKind.Buffer ; ResourceKind.Buffer |-> ResourceKind.Mapping ; ResourceKind.Mapping |-> ResourceKind.SpawnPlan ; ResourceKind.SpawnPlan |-> ResourceKind.ChildProcess ; ResourceKind.ChildProcess |-> ResourceKind.PipeRead ; ResourceKind.PipeRead |-> ResourceKind.PipeWrite ; ResourceKind.PipeWrite |-> ResourceKind.SocketListener ; ResourceKind.SocketListener |-> ResourceKind.SocketStream ; ResourceKind.SocketStream |-> ResourceKind.SocketDatagram ; ResourceKind.SocketDatagram |-> ResourceKind.ReadinessSet ; ResourceKind.ReadinessSet |-> ResourceKind.EventCounter ; ResourceKind.EventCounter |-> ResourceKind.MonotonicTimer ; ResourceKind.MonotonicTimer |-> ResourceKind.FsHandle }",
     },
     FloorCase {
         name: "Result",

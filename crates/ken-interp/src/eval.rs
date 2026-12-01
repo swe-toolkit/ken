@@ -5509,9 +5509,10 @@ pub struct FSIds {
     pub resolve_op_id: GlobalId,
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
+    pub px12_timer_op_ids: [GlobalId; 4],
     pub px12_nonblocking_op_ids: [GlobalId; 5],
     pub px12_nonblocking_ids: [GlobalId; 2],
-    pub px12_kind_ids: [GlobalId; 2],
+    pub px12_kind_ids: [GlobalId; 3],
     pub px12_interest_ids: [GlobalId; 4],
     pub px12_mode_ids: [GlobalId; 3],
     pub px12_event_ids: [GlobalId; 2],
@@ -5616,6 +5617,7 @@ impl FSIds {
             resolve_op_id: prelude.resolve_op_id,
             px12_op_ids: prelude.px12_op_ids,
             px12_counter_op_ids: prelude.px12_counter_op_ids,
+            px12_timer_op_ids: prelude.px12_timer_op_ids,
             px12_nonblocking_op_ids: prelude.px12_nonblocking_op_ids,
             px12_nonblocking_ids: prelude.px12_nonblocking_ids,
             px12_kind_ids: prelude.px12_kind_ids,
@@ -6421,6 +6423,7 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
                 ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
                 ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
+                ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
             };
             let trace = make_ctor(
                 fs.private_resource_trace_identity_id,
@@ -6447,6 +6450,7 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
                 ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
                 ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
+                ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
             };
             let expected = kind(expected, store);
             let actual = kind(actual, store);
@@ -6529,6 +6533,7 @@ fn decode_readiness_kind(value: &EvalVal, fs: &FSIds) -> Option<ken_host::Resour
             Kind::SocketDatagram => fs.px11_kind_ids[2],
             Kind::ReadinessSet => fs.px12_kind_ids[0],
             Kind::EventCounter => fs.px12_kind_ids[1],
+            Kind::MonotonicTimer => fs.px12_kind_ids[2],
         };
         (id == expected).then_some(kind)
     })
@@ -7090,6 +7095,25 @@ fn fs_dispatch<H: HostHandler>(
     } else if op_id == fs.px12_counter_op_ids[2] {
         let [_auth, _counter] = args else { return Some(Err(())); };
         (ken_host::HostOpV1::EventCounterTake, ken_host::CanonicalRequestV1::EventCounterTake, fs.op_metadata_id)
+    } else if op_id == fs.px12_timer_op_ids[0] {
+        let [_auth] = args else { return Some(Err(())); };
+        (ken_host::HostOpV1::MonotonicTimerOpen, ken_host::CanonicalRequestV1::MonotonicTimerOpen, fs.op_metadata_id)
+    } else if op_id == fs.px12_timer_op_ids[1] {
+        let [_auth, _timer, first, period] = args else { return Some(Err(())); };
+        let first = deadline_nanoseconds(first, fs.readiness_deadline_ids)?.to_u64();
+        let EvalVal::Ctor { id, args, .. } = period else { return None; };
+        let period = match (*id, args.as_slice()) {
+            (id, [_type]) if id == fs.none_id => None,
+            (id, [_type, payload]) if id == fs.some_id => Some(eval_to_bigint(payload)?.to_u64()),
+            _ => return None,
+        };
+        (ken_host::HostOpV1::MonotonicTimerArm, ken_host::CanonicalRequestV1::MonotonicTimerArm { first, period }, fs.op_metadata_id)
+    } else if op_id == fs.px12_timer_op_ids[2] {
+        let [_auth, _timer] = args else { return Some(Err(())); };
+        (ken_host::HostOpV1::MonotonicTimerDisarm, ken_host::CanonicalRequestV1::MonotonicTimerDisarm, fs.op_metadata_id)
+    } else if op_id == fs.px12_timer_op_ids[3] {
+        let [_auth, _timer] = args else { return Some(Err(())); };
+        (ken_host::HostOpV1::MonotonicTimerTake, ken_host::CanonicalRequestV1::MonotonicTimerTake, fs.op_metadata_id)
     } else if op_id == fs.private_resource_release_id || op_id == fs.private_bracket_release_id {
         (
             ken_host::HostOpV1::ResourceRelease,
@@ -7134,12 +7158,16 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::NetStreamOptionGet
             | ken_host::HostOpV1::ReadinessOpen
             | ken_host::HostOpV1::EventCounterOpen
+            | ken_host::HostOpV1::MonotonicTimerOpen
             | ken_host::HostOpV1::ReadinessRegister
             | ken_host::HostOpV1::ReadinessDeregister
             | ken_host::HostOpV1::ReadinessWait
             | ken_host::HostOpV1::ReadinessRearm
             | ken_host::HostOpV1::EventCounterAdd
             | ken_host::HostOpV1::EventCounterTake
+            | ken_host::HostOpV1::MonotonicTimerArm
+            | ken_host::HostOpV1::MonotonicTimerDisarm
+            | ken_host::HostOpV1::MonotonicTimerTake
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
@@ -7173,6 +7201,9 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::ReadinessRearm
             | ken_host::HostOpV1::EventCounterAdd
             | ken_host::HostOpV1::EventCounterTake
+            | ken_host::HostOpV1::MonotonicTimerArm
+            | ken_host::HostOpV1::MonotonicTimerDisarm
+            | ken_host::HostOpV1::MonotonicTimerTake
     ) {
         match args.get(1) {
             Some(EvalVal::ResourceToken(token)) => Some(*token),
@@ -7384,6 +7415,7 @@ fn reify_host_reply_v1(
         Request::NetDatagramReceiveFromNonblocking { .. } => Some(4),
         Request::EventCounterAdd { .. } => Some(5),
         Request::EventCounterTake => Some(6),
+        Request::MonotonicTimerTake => Some(7),
         _ => None,
     };
     let completed_payload = if let (Some(index), Outcome::Success(reply)) = (nonblocking, &outcome) {
@@ -7399,7 +7431,7 @@ fn reify_host_reply_v1(
         if !matches!((index, reply),
             (0, Reply::ResourceAcquired { resource_kind: ken_host::ResourceKindV1::SocketStream, .. })
             | (1, Reply::ReadProgress(_)) | (2, Reply::WriteProgress(_))
-            | (3 | 5, Reply::Unit) | (4, Reply::DatagramReceipt(_)) | (6, Reply::EventCount(_))) {
+            | (3 | 5, Reply::Unit) | (4, Reply::DatagramReceipt(_)) | (6 | 7, Reply::EventCount(_))) {
             return Err(());
         }
         Some(payload)
@@ -7407,7 +7439,7 @@ fn reify_host_reply_v1(
         None
     };
     let value = match outcome {
-        Outcome::Success(Reply::EventCount(count)) if nonblocking == Some(6) => {
+        Outcome::Success(Reply::EventCount(count)) if matches!(nonblocking, Some(6 | 7)) => {
             EvalVal::from(count as i128)
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit) => {
@@ -8779,6 +8811,7 @@ mod px5b_effect_observation_tests {
             resolve_op_id: id(),
             px12_op_ids: std::array::from_fn(|_| id()),
             px12_counter_op_ids: std::array::from_fn(|_| id()),
+            px12_timer_op_ids: std::array::from_fn(|_| id()),
             px12_nonblocking_op_ids: std::array::from_fn(|_| id()),
             px12_nonblocking_ids: std::array::from_fn(|_| id()),
             px12_kind_ids: std::array::from_fn(|_| id()),

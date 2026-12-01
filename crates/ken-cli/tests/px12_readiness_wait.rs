@@ -548,6 +548,8 @@ fn readiness_programs_refuse_native_by_typed_cause_but_streams_still_run() {
 
 const COUNTER: &str = "px12_event_counter.ken";
 const COUNTER_ONLY: &str = "px12_event_counter_only.ken";
+const TIMER: &str = "px12_monotonic_timer.ken";
+const TIMER_ONLY: &str = "px12_monotonic_timer_only.ken";
 
 /// Durable invariant. MEASURED: checked code observes Level expiry, arrival,
 /// exact small take, empty take, expiry and the overflow outcome shapes.
@@ -587,4 +589,43 @@ fn event_counter_program_refuses_native_by_typed_cause() {
         assert!(codes.into_iter().any(|code| reason.ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))), "{name}: {refusal}");
         assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
     }
+}
+
+/// Durable invariant. Measured: the checked program visits the timer's
+/// empty, armed, drained, disarmed, periodic and invalid-operand cases on
+/// one Level set. Gap: the positive waits bound the harness, not latency.
+#[test]
+fn checked_monotonic_timer_expiry_counts_and_invalid_operands() {
+    let root = tempfile::tempdir().unwrap();
+    assert_success(TIMER, &run(TIMER, root.path()));
+}
+
+/// Transition sentinel until native timer parity. Measured: a program using
+/// only timer operations and native-supported companions succeeds interpreted
+/// and refuses native lowering without an artifact. Gap: the native planner
+/// reports just one timer operation; the ABI and inventory gates pin all four.
+#[test]
+fn monotonic_timer_program_refuses_native_by_typed_cause() {
+    let root = tempfile::tempdir().unwrap();
+    assert_success(TIMER_ONLY, &run(TIMER_ONLY, root.path()));
+    let profile = root.path().join("profile.json");
+    std::fs::write(&profile, PROFILE).unwrap();
+    let out = tempfile::tempdir_in(root.path()).unwrap();
+    let output = native_build(TIMER_ONLY, out.path(), &profile);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refusal = stderr
+        .lines()
+        .find(|line| line.starts_with("error["))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(refusal.starts_with("error[N0001]"), "{refusal}");
+    let (_, reason) = refusal
+        .split_once("unsupported runtime-IR lowering: Effect: effect ")
+        .unwrap_or_else(|| panic!("{refusal}"));
+    assert!(
+        (2313..=2316).any(|code| reason
+            .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))),
+        "{refusal}"
+    );
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
 }

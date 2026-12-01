@@ -44,7 +44,11 @@ export ReadinessInterest,
   Nonblocking,
   with_event_counter,
   event_counter_add,
-  event_counter_take
+  event_counter_take,
+  with_monotonic_timer,
+  monotonic_timer_arm,
+  monotonic_timer_disarm,
+  monotonic_timer_take
 ```
 
 ## Using it
@@ -68,6 +72,14 @@ the count. `event_counter_take` returns the whole count and resets it to zero,
 or returns `WouldBlock` if already empty. Both use the same `Nonblocking`
 identity as the socket packages; `WouldBlock` is not an I/O error.
 
+`with_monotonic_timer` opens a disarmed timer without a grant and closes it
+when the body settles. Arm it with a process-local `Deadline` and either
+`None Int` for one expiry or `Some Int p` for a positive period of `p`
+nanoseconds. Arm replaces the schedule; arm and disarm both discard unread
+expiries. Take returns the count of expiries since the last take or arm, or
+`WouldBlock` if there are none. Taking a count does not disarm a periodic
+timer.
+
 ## Laws & proofs
 
 No new lemmas. The head-and-tail type rules out an empty ready outcome; the
@@ -89,11 +101,15 @@ The host admits these resource kinds and interests:
 - `PipeRead`: `ReadableInterest` or `PeerClosedInterest`.
 - `PipeWrite`: `WritableInterest`.
 - `EventCounter`: `ReadableInterest`.
+- `MonotonicTimer`: `ReadableInterest`.
 
 `LevelTriggered` fits every admitted kind. `EdgeTriggered` and `OneShot`
-fit only `SocketStream`, `SocketListener`, `SocketDatagram`, and
-`EventCounter`; pipes and child processes are level-only. Each successful
+fit only `SocketStream`, `SocketListener`, `SocketDatagram`, `EventCounter`,
+and `MonotonicTimer`; pipes and child processes are level-only. Each successful
 add to a counter is an arrival, even if no take followed its last edge report.
+An edge-triggered timer reports one expiry after registration or a take.
+Further expiries before a take accumulate in the count without another edge.
+Re-arming a one-shot registration can report a timer's unread expiries.
 Child readiness uses the held pidfd, or
 reports a known exit without polling. This does not consume the child's
 exit status.
