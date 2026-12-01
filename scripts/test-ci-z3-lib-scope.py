@@ -49,7 +49,7 @@ class Z3LibScopeTests(unittest.TestCase):
             second.write_text(json.dumps(selected))
             result = subprocess.run([sys.executable, str(SCRIPT), "check", str(first), str(second)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("2 selected, 4 exact exclusions", result.stdout)
+            self.assertIn("2 selected, 7 exact exclusions", result.stdout)
 
     def test_substring_skip_sibling_loss_reddens_realized_check(self):
         sibling = sorted(scope.EXCLUDED)[0] + "_suffix_sibling"

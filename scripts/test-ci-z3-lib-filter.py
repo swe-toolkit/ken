@@ -39,7 +39,7 @@ def assert_only_sibling(root):
 
 
 def check_fixture_listings(full_listing, selected_listing):
-    """Check this two-test fixture, not the real inventory's four-name floor."""
+    """Check this two-test fixture, not the real inventory's seven-name floor."""
     discovered, full_selected = ci_workspace_timings.listed_identities(full_listing)
     selected_discovered, selected = ci_workspace_timings.listed_identities(selected_listing)
     excluded = f"{scope.BINARY_ID} {PREFIX}{NAME}"
@@ -132,7 +132,7 @@ def run():
         full_listing = json.loads(full.stdout)
         selected_listing = json.loads(filtered.stdout)
         check_fixture_listings(full_listing, selected_listing)
-        # The four-live-exclusion floor is checked by ci-z3-lib-scope.py on
+        # The seven-live-exclusion floor is checked by ci-z3-lib-scope.py on
         # the real lib inventory in this job; this tiny crate holds only one.
         subprocess.run(base + ["run", *args, "-E", filter_expr], check=True, env=env)
         assert_only_sibling(root)

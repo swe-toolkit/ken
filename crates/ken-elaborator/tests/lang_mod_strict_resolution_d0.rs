@@ -3,7 +3,7 @@
 //! D0 measures Legacy fallback and the catalog's independent Strict-era
 //! floor/home migration census. Resolution enforcement lives in the loader.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -268,37 +268,32 @@ fn console_char_homes_and_all_direct_catalog_consumers_need_no_ambient_names() {
     }
 }
 
-/// Promise class: durable invariant.
-/// MEASURED: every discovered catalog unit loads against the floor plus home
-/// identities without requiring an ambient convenience. CLAIMED: no catalog
-/// unit depends on a bare ambient prelude name. THE GAP: home identities are
-/// admitted globally here; the strict frontier owns their non-home refusal.
-#[test]
-fn catalog_ambient_passthrough_migration_census() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let root = repo.join("catalog/packages");
-    let mut discovered = BTreeSet::new();
-    let mut census = Vec::new();
-    let mut clean = Vec::new();
-    let mut residuals = Vec::new();
+const CENSUS_PARTS: usize = 4;
+const SYSTEM_ERROR_MODULE: &str = "Capability.System.Error";
 
-    for path in source_leaves(&root) {
+fn discover_catalog_addresses(root: &Path) -> BTreeMap<String, PathBuf> {
+    let mut units = BTreeMap::new();
+    for path in source_leaves(root) {
         let address = catalog_module_from_path(&path).expect("catalog leaf has a module address");
-        discovered.insert(address.entry.clone());
-        let mut baseline = ElabEnv::new().expect("base environment");
-        if let Err(error) = baseline
-            .elaborate_module_from_roots(std::slice::from_ref(&address.root), &address.entry)
-        {
-            residuals.push((address.entry, format!("baseline: {error}")));
-            continue;
-        }
-        match ambient_dependencies(&address.root, &address.entry) {
-            Ok(names) if !names.is_empty() => census.push((address.entry, names)),
-            Ok(_) => clean.push(address.entry),
-            Err(error) => residuals.push((address.entry, error)),
-        }
+        assert!(
+            units.insert(address.entry.clone(), address.root).is_none(),
+            "duplicate catalog module address: {}",
+            address.entry
+        );
     }
+    units
+}
 
+fn census_part(units: &BTreeMap<String, PathBuf>, index: usize) -> BTreeSet<String> {
+    units
+        .keys()
+        .skip(index)
+        .step_by(CENSUS_PARTS)
+        .cloned()
+        .collect()
+}
+
+fn expected_ambient_dependencies() -> Vec<(String, Vec<String>)> {
     // Preserve the last-cut exact baseline as an independent behavioral
     // census oracle. This catalog flip closes the five remaining Strict
     // refusals by checked package homes; its exact post-flip ambient set is
@@ -945,7 +940,7 @@ fn catalog_ambient_passthrough_migration_census() {
     ]
     .into_iter()
     .collect::<BTreeSet<_>>();
-    let expected = prior
+    prior
         .into_iter()
         .filter_map(|(entry, names)| {
             let remaining = names
@@ -954,7 +949,41 @@ fn catalog_ambient_passthrough_migration_census() {
                 .collect::<Vec<_>>();
             (!remaining.is_empty()).then_some((entry, remaining))
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// Promise class: durable invariant.
+/// MEASURED: every unit in this part loads against the floor plus home
+/// identities without requiring an ambient convenience. CLAIMED: no unit
+/// in the part depends on a bare ambient prelude name. THE GAP: home identities
+/// are admitted globally here; the strict frontier owns their non-home refusal.
+fn check_catalog_ambient_passthrough_census_part(index: usize) {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let units = discover_catalog_addresses(&repo.join("catalog/packages"));
+    let part = census_part(&units, index);
+    let mut census = Vec::new();
+    let mut clean = Vec::new();
+    let mut residuals = Vec::new();
+
+    for entry in &part {
+        let root = &units[entry];
+        let mut baseline = ElabEnv::new().expect("base environment");
+        if let Err(error) = baseline.elaborate_module_from_roots(std::slice::from_ref(root), entry)
+        {
+            residuals.push((entry.clone(), format!("baseline: {error}")));
+            continue;
+        }
+        match ambient_dependencies(root, entry) {
+            Ok(names) if !names.is_empty() => census.push((entry.clone(), names)),
+            Ok(_) => clean.push(entry.clone()),
+            Err(error) => residuals.push((entry.clone(), error)),
+        }
+    }
+
+    let expected: Vec<_> = expected_ambient_dependencies()
+        .into_iter()
+        .filter(|(entry, _)| part.contains(entry))
+        .collect();
     assert_eq!(
         census, expected,
         "checked-home catalog flip: exact ambient pairs must all disappear"
@@ -963,10 +992,12 @@ fn catalog_ambient_passthrough_migration_census() {
         residuals.is_empty(),
         "unexpected census residuals: {residuals:?}"
     );
-    assert!(
-        clean.iter().any(|entry| entry == "Capability.System.Error"),
-        "scoped FileOperation floor must clear Error's former census row"
-    );
+    if part.contains(SYSTEM_ERROR_MODULE) {
+        assert!(
+            clean.iter().any(|entry| entry == SYSTEM_ERROR_MODULE),
+            "scoped FileOperation floor must clear Error's former census row"
+        );
+    }
 
     let ambient = census
         .iter()
@@ -978,8 +1009,8 @@ fn catalog_ambient_passthrough_migration_census() {
         .map(|(entry, _)| entry.clone())
         .collect::<BTreeSet<_>>();
     assert_eq!(
-        clean, discovered,
-        "every discovered catalog unit must be floor/home clean"
+        clean, part,
+        "every discovered catalog unit in the part must be floor/home clean"
     );
     assert!(
         residual_names.is_empty(),
@@ -996,9 +1027,61 @@ fn catalog_ambient_passthrough_migration_census() {
         .cloned()
         .collect::<BTreeSet<_>>();
     assert_eq!(
-        partition, discovered,
-        "ambient, clean, and residual sets exhaust discovered catalog addresses"
+        partition, part,
+        "ambient, clean, and residual sets exhaust the part's catalog addresses"
     );
+
+    println!("D0 residuals = {residuals:#?}");
+}
+
+#[test]
+fn catalog_ambient_passthrough_migration_census_part_1_of_4() {
+    check_catalog_ambient_passthrough_census_part(0);
+}
+
+#[test]
+fn catalog_ambient_passthrough_migration_census_part_2_of_4() {
+    check_catalog_ambient_passthrough_census_part(1);
+}
+
+#[test]
+fn catalog_ambient_passthrough_migration_census_part_3_of_4() {
+    check_catalog_ambient_passthrough_census_part(2);
+}
+
+#[test]
+fn catalog_ambient_passthrough_migration_census_part_4_of_4() {
+    check_catalog_ambient_passthrough_census_part(3);
+}
+
+/// Promise class: durable invariant.
+/// MEASURED: the four parts cover every discovered catalog address exactly
+/// once, including the named System.Error control; library paths have no
+/// catalog module address. CLAIMED: partitioning preserves the catalog and
+/// library discovery boundaries. THE GAP: this test does not elaborate units.
+#[test]
+fn catalog_ambient_passthrough_census_parts_cover_discovery_exactly_once() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let units = discover_catalog_addresses(&repo.join("catalog/packages"));
+    let mut seen = BTreeSet::new();
+    let mut system_error_parts = 0;
+    for index in 0..CENSUS_PARTS {
+        let part = census_part(&units, index);
+        assert!(seen.is_disjoint(&part), "census parts overlap at {index}");
+        system_error_parts += usize::from(part.contains(SYSTEM_ERROR_MODULE));
+        seen.extend(part);
+    }
+    assert_eq!(seen, units.keys().cloned().collect());
+    assert_eq!(
+        system_error_parts, 1,
+        "System.Error must be in exactly one part"
+    );
+    for (entry, _) in expected_ambient_dependencies() {
+        assert!(
+            seen.contains(&entry),
+            "expected catalog address not discovered: {entry}"
+        );
+    }
 
     let library = repo.join("library");
     for path in source_leaves(&library) {
@@ -1008,6 +1091,4 @@ fn catalog_ambient_passthrough_migration_census() {
             path.display()
         );
     }
-
-    println!("D0 residuals = {residuals:#?}");
 }

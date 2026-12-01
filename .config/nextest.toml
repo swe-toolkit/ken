@@ -10,19 +10,38 @@
 [profile.default]
 fail-fast = false
 
-# These catalog tests each run for several minutes on a CI runner. In run
-# 40190674778 shard 1 started the census about 530s into a 1,904s Test step
-# and it finished last (1,375s), with the frontier test second to last. Start
-# them first so the long tail overlaps the shard's short tests instead of
-# trailing them. The population pin is the same family and ran 300-440s.
+# CI-LONG-POLE-TESTS: on run 46624408950, the three catalog-evidence tests
+# took 4,733 test-seconds in total. Start the remaining eight census parts
+# early so each shard overlaps these still-expensive loads with shorter tests.
+
 [[profile.default.overrides]]
-filter = 'binary_id(=ken-elaborator::lang_mod_strict_resolution_d0) & test(=catalog_ambient_passthrough_migration_census)'
+filter = 'binary_id(=ken-elaborator::lang_mod_strict_resolution_d0) & test(=catalog_ambient_passthrough_migration_census_part_1_of_4)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'binary_id(=ken-elaborator) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest)'
+filter = 'binary_id(=ken-elaborator::lang_mod_strict_resolution_d0) & test(=catalog_ambient_passthrough_migration_census_part_2_of_4)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'binary_id(=ken-elaborator) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::population_pin_rejects_omission_replacement_and_duplicate)'
+filter = 'binary_id(=ken-elaborator::lang_mod_strict_resolution_d0) & test(=catalog_ambient_passthrough_migration_census_part_3_of_4)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'binary_id(=ken-elaborator::lang_mod_strict_resolution_d0) & test(=catalog_ambient_passthrough_migration_census_part_4_of_4)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'binary_id(=ken-elaborator) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_1_of_4)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'binary_id(=ken-elaborator) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_2_of_4)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'binary_id(=ken-elaborator) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_3_of_4)'
+priority = 100
+
+[[profile.default.overrides]]
+filter = 'binary_id(=ken-elaborator) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_4_of_4)'
 priority = 100
