@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use ken_elaborator::lexer::{Lexer, Token};
 use ken_elaborator::modules::{
@@ -284,17 +283,6 @@ fn observe_strict(root: &Path, module: &str) -> LoaderObservation {
         Err(error) => LoaderObservation::Refused {
             stage: failure_stage(&error)
                 .unwrap_or_else(|| panic!("strict refusal has unrecorded typed stage: {error:?}")),
-        },
-    }
-}
-
-fn observe_legacy(root: &Path, module: &str) -> LoaderObservation {
-    let mut env = ElabEnv::new().expect("base environment");
-    match env.elaborate_module_from_roots(&[root.to_path_buf()], module) {
-        Ok(_) => LoaderObservation::Succeeded,
-        Err(error) => LoaderObservation::Refused {
-            stage: failure_stage(&error)
-                .unwrap_or_else(|| panic!("legacy refusal has unrecorded typed stage: {error:?}")),
         },
     }
 }
@@ -760,58 +748,65 @@ fn legacy_evidence(
     }
 }
 
-fn build_census() -> (BTreeMap<String, DiscoveredUnit>, Vec<UnitCensusRow>) {
-    let root = catalog_root();
-    let units = discover_units(&root);
-    let strict_observations: BTreeMap<_, _> = units
+const FRONTIER_PARTS: usize = 4;
+
+fn frontier_part(units: &BTreeMap<String, DiscoveredUnit>, index: usize) -> BTreeSet<String> {
+    units
         .keys()
-        .map(|module| (module.clone(), observe_strict(&root, module)))
-        .collect();
-    let legacy_observations: BTreeMap<_, _> = units
-        .keys()
-        .map(|module| (module.clone(), observe_legacy(&root, module)))
-        .collect();
-    let mut rows = Vec::with_capacity(units.len());
-    for (module, unit) in &units {
-        let evidence = legacy_evidence(&root, module, unit, &units);
-        rows.push(UnitCensusRow {
-            canonical_module: module.clone(),
-            parsed_direct_imports: unit.direct_imports.clone(),
-            strict_observation: strict_observations[module].clone(),
-            legacy_observation: legacy_observations[module].clone(),
-            legacy_identity_evidence: evidence,
-        });
-    }
-    (units, rows)
+        .skip(index)
+        .step_by(FRONTIER_PARTS)
+        .cloned()
+        .collect()
 }
 
-fn collect_census() -> &'static (BTreeMap<String, DiscoveredUnit>, Vec<UnitCensusRow>) {
-    static CENSUS: OnceLock<(BTreeMap<String, DiscoveredUnit>, Vec<UnitCensusRow>)> =
-        OnceLock::new();
-    CENSUS.get_or_init(build_census)
+fn build_census(
+    root: &Path,
+    units: &BTreeMap<String, DiscoveredUnit>,
+    part: &BTreeSet<String>,
+) -> Vec<UnitCensusRow> {
+    part.iter()
+        .map(|module| {
+            let unit = &units[module];
+            let observation = observe_strict(root, module);
+            let evidence = legacy_evidence(root, module, unit, units);
+            UnitCensusRow {
+                canonical_module: module.clone(),
+                parsed_direct_imports: unit.direct_imports.clone(),
+                // Since the strict-roots aliases retired, both observations
+                // use the same loader. The checked ledger still loads afresh.
+                strict_observation: observation.clone(),
+                legacy_observation: observation,
+                legacy_identity_evidence: evidence,
+            }
+        })
+        .collect()
 }
 
 fn validate_population(
     discovered: &BTreeSet<String>,
-    rows: &[UnitCensusRow],
+    row_modules: &[String],
 ) -> Result<(), String> {
-    let row_modules: BTreeSet<_> = rows
-        .iter()
-        .map(|row| row.canonical_module.clone())
-        .collect();
-    if row_modules.len() != rows.len() {
+    let unique: BTreeSet<_> = row_modules.iter().cloned().collect();
+    if unique.len() != row_modules.len() {
         return Err("duplicate canonical census row".to_string());
     }
-    if &row_modules != discovered {
+    if &unique != discovered {
         return Err("census population differs from real loader discovery".to_string());
     }
     Ok(())
 }
 
-fn validate_evidence_frontier(rows: &[UnitCensusRow]) -> Result<(), String> {
-    let strict_by_module: BTreeMap<_, _> = rows
+fn validate_evidence_frontier(
+    rows: &[UnitCensusRow],
+    outside: &BTreeMap<String, LoaderObservation>,
+) -> Result<(), String> {
+    let strict_by_module: BTreeMap<_, _> = outside
         .iter()
-        .map(|row| (row.canonical_module.as_str(), &row.strict_observation))
+        .map(|(module, observation)| (module.as_str(), observation))
+        .chain(
+            rows.iter()
+                .map(|row| (row.canonical_module.as_str(), &row.strict_observation)),
+        )
         .collect();
     for row in rows {
         match (&row.legacy_observation, &row.legacy_identity_evidence) {
@@ -888,16 +883,20 @@ fn validate_evidence_frontier(rows: &[UnitCensusRow]) -> Result<(), String> {
 /// imports on Strict-success rows; Strict resolution guards that boundary.
 /// Operators are absent from lexical written segments and may be explained by
 /// closure. Lexical spelling coincidences can only make the census louder.
-#[test]
-fn catalog_evidence_frontier_is_closed_and_honest() {
+fn check_catalog_evidence_frontier_part(index: usize) {
     let root = catalog_root();
-    let before: BTreeMap<_, _> = discover_units(&root)
-        .into_iter()
-        .map(|(module, unit)| (module, fs::read(&unit.path).expect("source bytes")))
+    let units = discover_units(&root);
+    let before: BTreeMap<_, _> = units
+        .iter()
+        .map(|(module, unit)| (module.clone(), fs::read(&unit.path).expect("source bytes")))
         .collect();
-    let (units, rows) = build_census();
-    let discovered: BTreeSet<_> = units.keys().cloned().collect();
-    validate_population(&discovered, &rows).expect("one row per discovered canonical unit");
+    let part = frontier_part(&units, index);
+    let rows = build_census(&root, &units, &part);
+    let row_modules: Vec<_> = rows
+        .iter()
+        .map(|row| row.canonical_module.clone())
+        .collect();
+    validate_population(&part, &row_modules).expect("one row per discovered canonical unit");
 
     for row in &rows {
         assert_eq!(
@@ -907,7 +906,18 @@ fn catalog_evidence_frontier_is_closed_and_honest() {
         println!("{row:#?}");
     }
 
-    validate_evidence_frontier(&rows)
+    // The full frontier knew the status of every discovered import. Recover
+    // that context for refusals only; do not re-load imports on the green path.
+    let outside: BTreeMap<_, _> = rows
+        .iter()
+        .filter(|row| matches!(row.strict_observation, LoaderObservation::Refused { .. }))
+        .flat_map(|row| &row.parsed_direct_imports)
+        .filter(|module| units.contains_key(*module) && !part.contains(*module))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|module| (module.clone(), observe_strict(&root, module)))
+        .collect();
+    validate_evidence_frontier(&rows, &outside)
         .expect("every ExactLedger strict observation must be identity-explained");
     assert!(
         rows.iter()
@@ -923,6 +933,42 @@ fn catalog_evidence_frontier_is_closed_and_honest() {
         before, after,
         "the census must leave every source byte-stable"
     );
+}
+
+#[test]
+fn catalog_evidence_frontier_is_closed_and_honest_part_1_of_4() {
+    check_catalog_evidence_frontier_part(0);
+}
+
+#[test]
+fn catalog_evidence_frontier_is_closed_and_honest_part_2_of_4() {
+    check_catalog_evidence_frontier_part(1);
+}
+
+#[test]
+fn catalog_evidence_frontier_is_closed_and_honest_part_3_of_4() {
+    check_catalog_evidence_frontier_part(2);
+}
+
+#[test]
+fn catalog_evidence_frontier_is_closed_and_honest_part_4_of_4() {
+    check_catalog_evidence_frontier_part(3);
+}
+
+/// Promise class: durable invariant.
+/// MEASURED: the four scheduled parts are disjoint and cover real discovery.
+/// CLAIMED: splitting moves each discovered unit to exactly one part.
+/// THE GAP: the part tests independently check that all their rows are built.
+#[test]
+fn catalog_evidence_frontier_parts_cover_discovery_exactly_once() {
+    let units = discover_units(&catalog_root());
+    let mut seen = BTreeSet::new();
+    for index in 0..FRONTIER_PARTS {
+        let part = frontier_part(&units, index);
+        assert!(seen.is_disjoint(&part), "frontier parts overlap at {index}");
+        seen.extend(part);
+    }
+    assert_eq!(seen, units.keys().cloned().collect());
 }
 
 /// Promise class: durable invariant.
@@ -947,13 +993,16 @@ fn minimisation_indirect_length_is_not_a_source_prerequisite() {
     let length = env.globals["Data.Collections.List.length"];
     let evidence = legacy_evidence(&root, module, &units[module], &units);
     assert_eq!(
-        validate_evidence_frontier(&[UnitCensusRow {
-            canonical_module: module.to_string(),
-            parsed_direct_imports: units[module].direct_imports.clone(),
-            strict_observation: LoaderObservation::Succeeded,
-            legacy_observation: LoaderObservation::Succeeded,
-            legacy_identity_evidence: evidence.clone(),
-        }]),
+        validate_evidence_frontier(
+            &[UnitCensusRow {
+                canonical_module: module.to_string(),
+                parsed_direct_imports: units[module].direct_imports.clone(),
+                strict_observation: LoaderObservation::Succeeded,
+                legacy_observation: LoaderObservation::Succeeded,
+                legacy_identity_evidence: evidence.clone(),
+            }],
+            &BTreeMap::new()
+        ),
         Ok(())
     );
     match evidence {
@@ -1003,13 +1052,16 @@ fn console_home_grants_and_char_literal_dependency_are_explained() {
     assert!(home_ids.contains(&io) && home_ids.contains(&write));
     let evidence = legacy_evidence(&root, module, &units[module], &units);
     assert_eq!(
-        validate_evidence_frontier(&[UnitCensusRow {
-            canonical_module: module.to_string(),
-            parsed_direct_imports: units[module].direct_imports.clone(),
-            strict_observation: LoaderObservation::Succeeded,
-            legacy_observation: LoaderObservation::Succeeded,
-            legacy_identity_evidence: evidence.clone(),
-        }]),
+        validate_evidence_frontier(
+            &[UnitCensusRow {
+                canonical_module: module.to_string(),
+                parsed_direct_imports: units[module].direct_imports.clone(),
+                strict_observation: LoaderObservation::Succeeded,
+                legacy_observation: LoaderObservation::Succeeded,
+                legacy_identity_evidence: evidence.clone(),
+            }],
+            &BTreeMap::new()
+        ),
         Ok(()),
         "Console.Text prerequisites: {evidence:?}"
     );
@@ -1058,13 +1110,16 @@ fn facade_exported_length_is_directly_import_explained() {
         .contains(&length));
     let evidence = legacy_evidence(&root, module, &units[module], &units);
     assert_eq!(
-        validate_evidence_frontier(&[UnitCensusRow {
-            canonical_module: module.to_string(),
-            parsed_direct_imports: units[module].direct_imports.clone(),
-            strict_observation: LoaderObservation::Succeeded,
-            legacy_observation: LoaderObservation::Succeeded,
-            legacy_identity_evidence: evidence.clone(),
-        }]),
+        validate_evidence_frontier(
+            &[UnitCensusRow {
+                canonical_module: module.to_string(),
+                parsed_direct_imports: units[module].direct_imports.clone(),
+                strict_observation: LoaderObservation::Succeeded,
+                legacy_observation: LoaderObservation::Succeeded,
+                legacy_identity_evidence: evidence.clone(),
+            }],
+            &BTreeMap::new()
+        ),
         Ok(()),
         "Property facade import: {evidence:?}"
     );
@@ -1115,7 +1170,7 @@ fn written_file_operation_resolves_from_the_scoped_floor() {
         legacy_identity_evidence: evidence.clone(),
     };
     assert_eq!(
-        validate_evidence_frontier(&[row]),
+        validate_evidence_frontier(&[row], &BTreeMap::new()),
         Ok(()),
         "written scoped-floor identity: {evidence:?}"
     );
@@ -1493,30 +1548,28 @@ fn global_ledger_collector_reaches_every_decl_variant_and_inductive_field() {
 
 /// Promise class: durable invariant.
 ///
-/// MEASURED: the population validator compares identities, not counts, and
-/// independently rejects an omitted row and a duplicate row. CLAIMED: neither
-/// equal cardinality nor row multiplicity can masquerade as population closure.
-/// THE GAP: canonical path validity remains production `catalog_module_from_path`'s
-/// responsibility and is exercised by the real-discovery test above.
+/// MEASURED: the population validator accepts the discovered module names and
+/// rejects omission, replacement, and duplication without loading any unit.
+/// CLAIMED: neither equal cardinality nor row multiplicity can masquerade as
+/// population closure. THE GAP: the frontier part tests compare actual census
+/// rows against discovery; this test exercises just the validator.
 #[test]
 fn population_pin_rejects_omission_replacement_and_duplicate() {
-    let (_, rows) = collect_census();
-    let discovered: BTreeSet<_> = rows
-        .iter()
-        .map(|row| row.canonical_module.clone())
-        .collect();
-    assert!(validate_population(&discovered, &rows).is_ok());
+    let units = discover_units(&catalog_root());
+    let discovered: BTreeSet<_> = units.keys().cloned().collect();
+    let row_modules: Vec<_> = units.keys().cloned().collect();
+    assert!(validate_population(&discovered, &row_modules).is_ok());
 
-    let mut omitted = (*rows).clone();
+    let mut omitted = row_modules.clone();
     omitted.pop();
     assert!(validate_population(&discovered, &omitted).is_err());
 
-    let mut replaced = (*rows).clone();
-    replaced[0].canonical_module = "Synthetic.NotDiscovered".to_string();
+    let mut replaced = row_modules.clone();
+    replaced[0] = "Synthetic.NotDiscovered".to_string();
     assert!(validate_population(&discovered, &replaced).is_err());
 
-    let mut duplicated = (*rows).clone();
-    duplicated.push(rows[0].clone());
+    let mut duplicated = row_modules.clone();
+    duplicated.push(row_modules[0].clone());
     assert!(validate_population(&discovered, &duplicated).is_err());
 }
 
@@ -1799,7 +1852,7 @@ fn evidence_status_is_typed_and_independent_from_strict_observation() {
         ]),
     };
     assert!(
-        validate_evidence_frontier(&forged).is_err(),
+        validate_evidence_frontier(&forged, &BTreeMap::new()).is_err(),
         "a failed legacy load cannot be relabelled as a nonempty ExactLedger"
     );
 
@@ -1808,21 +1861,21 @@ fn evidence_status_is_typed_and_independent_from_strict_observation() {
         failing_stage: PipelineStage::Kernel,
     };
     assert!(
-        validate_evidence_frontier(&wrong_stage).is_err(),
+        validate_evidence_frontier(&wrong_stage, &BTreeMap::new()).is_err(),
         "unavailable evidence must retain the independently observed failure stage"
     );
 
     let mut missing_success_ledger = vec![unavailable.clone()];
     missing_success_ledger[0].legacy_observation = LoaderObservation::Succeeded;
     assert!(
-        validate_evidence_frontier(&missing_success_ledger).is_err(),
+        validate_evidence_frontier(&missing_success_ledger, &BTreeMap::new()).is_err(),
         "a successful legacy load must carry an ExactLedger"
     );
 
     let mut orthogonal = vec![unavailable];
     orthogonal[0].strict_observation = LoaderObservation::Succeeded;
     assert!(
-        validate_evidence_frontier(&orthogonal).is_ok(),
+        validate_evidence_frontier(&orthogonal, &BTreeMap::new()).is_ok(),
         "strict outcome must not manufacture legacy identity evidence"
     );
 }
