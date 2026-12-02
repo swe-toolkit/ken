@@ -909,6 +909,37 @@ fn signal_claim_records_attest_layout_but_refuse_native_requests() {
         std::mem::offset_of!(SignalClaimRequestV1, claim));
 }
 
+/// Transition sentinel, retired by native BufferThaw parity. The C/Rust
+/// request layout is attested independently of admission to the native lane.
+#[test]
+fn buffer_thaw_layout_is_attested_but_not_admitted_to_native() {
+    let op = HostOpV1::BufferThaw;
+    let request = BufferThawRequestV1 {
+        resource: 1,
+        start: 2,
+        bytes: SliceV1 {
+            data: b"hello".as_ptr(),
+            len: 5,
+        },
+    };
+    assert_eq!(HostOpV1::try_from(0x040A), Ok(op));
+    assert!(HostOpV1::ALL.windows(2).any(|pair| pair == [HostOpV1::SignalClaimTake, op]));
+    let row = crate::HOST_EFFECT_ABI_V1_CATALOG.iter().find(|r| r.1 == 0x040A);
+    assert_eq!(
+        row,
+        Some(&("BufferThaw", 0x040A, "unavailable", "BufferThawRequestV1", 3, "HostReplyV1", 1))
+    );
+    assert_eq!(
+        crate::host_effect_wire_layout_v1(op).unwrap().request_offsets,
+        [0, 8, 16, 24]
+    );
+    assert_eq!(
+        require_native_operation_v1(op),
+        Err(crate::TerminalErrorV1::OperationUnavailable(op))
+    );
+    assert_eq!(unsafe { decode(op, &request) }.err(), Some(-3));
+}
+
 /// Transition sentinel, retired by native nonblocking parity. The attested
 /// layouts are the counterpart records; neither ABI entry admits the lane.
 #[test]

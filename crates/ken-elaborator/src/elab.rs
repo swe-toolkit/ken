@@ -23098,7 +23098,7 @@ fn row_label_summand(label: &str) -> Option<RowSummand> {
         | ResolveName | ReadinessOpen | ReadinessRegister | ReadinessDeregister | ReadinessWait | ReadinessRearm
         | EventCounterOpen | EventCounterAdd | EventCounterTake
         | MonotonicTimerOpen | MonotonicTimerArm | MonotonicTimerDisarm | MonotonicTimerTake
-        | SignalClaimOpen | SignalClaimTake
+        | SignalClaimOpen | SignalClaimTake | BufferThaw
         | NetAcceptNonblocking | NetReceiveNonblocking | NetSendNonblocking | NetDatagramSendToNonblocking | NetDatagramReceiveFromNonblocking => RowSummand::HostAuth,
     })
 }

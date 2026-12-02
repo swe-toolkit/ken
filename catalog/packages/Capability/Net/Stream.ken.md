@@ -3,7 +3,9 @@
 This checked stream-socket surface uses typed IPv4, IPv6 and absolute Unix
 addresses. The existing `Cap a` holds the declared Net class; `Net` is the
 operation row. A Unix address must lie beneath that capability's FS root.
-Socket descriptors remain bracket-owned and opaque.
+Socket descriptors remain bracket-owned and opaque. `close_socket` releases a
+stream inside its bracket body; the peer reads EOF, and the bracket can still
+settle. Closing again or using the closed stream returns `Closed`.
 
 ## Definition
 
@@ -29,6 +31,7 @@ export SocketAddress,
   receive_socket,
   send_socket,
   shutdown_socket,
+  close_socket,
   socket_local_address
 
 pub fn socket_ipv4

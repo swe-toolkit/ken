@@ -625,6 +625,7 @@ pub(crate) const fn host_operation_family_v1(
         | ken_host::HostOpV1::ResourceRelease
         | ken_host::HostOpV1::BufferAllocate
         | ken_host::HostOpV1::BufferFreeze
+        | ken_host::HostOpV1::BufferThaw
         | ken_host::HostOpV1::MappingAllocate
         | ken_host::HostOpV1::MappingReadView
         | ken_host::HostOpV1::MappingWriteView
@@ -746,6 +747,7 @@ pub const fn canonical_host_perform_signature_v1(operation: ken_host::HostOpV1) 
         ken_host::HostOpV1::ResourceRelease => "ResourceRelease",
         ken_host::HostOpV1::BufferAllocate => "BufferAllocate",
         ken_host::HostOpV1::BufferFreeze => "BufferFreeze",
+        ken_host::HostOpV1::BufferThaw => "BufferThaw",
         ken_host::HostOpV1::MappingAllocate => "MappingAllocate",
         ken_host::HostOpV1::MappingReadView => "MappingReadView",
         ken_host::HostOpV1::MappingWriteView => "MappingWriteView",
@@ -1043,7 +1045,7 @@ const FS_HANDLE_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 4] = [
     },
 ];
 
-const BUFFER_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 12] = [
+const BUFFER_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 13] = [
     ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::FsReadAt,
         role: ken_host::ResourceBindingRole::Buffer,
@@ -1086,6 +1088,10 @@ const BUFFER_REQUIRE_SAME_AT: [ResourceLifetimeBindingPoint; 12] = [
     },
     ResourceLifetimeBindingPoint {
         operation: ken_host::HostOpV1::BufferFreeze,
+        role: ken_host::ResourceBindingRole::Target,
+    },
+    ResourceLifetimeBindingPoint {
+        operation: ken_host::HostOpV1::BufferThaw,
         role: ken_host::ResourceBindingRole::Target,
     },
     ResourceLifetimeBindingPoint {
@@ -1212,6 +1218,7 @@ fn validate_resource_use_acquisitions(alphabet: &BTreeSet<String>) -> Result<(),
                 ken_host::HostOpV1::FsReadAt,
                 ken_host::HostOpV1::FsWriteAt,
                 ken_host::HostOpV1::BufferFreeze,
+                ken_host::HostOpV1::BufferThaw,
                 ken_host::HostOpV1::NetReceive,
                 ken_host::HostOpV1::NetSend,
                 ken_host::HostOpV1::NetReceiveNonblocking,
@@ -2230,14 +2237,17 @@ mod resource_lifetime_hash_tests {
 
     #[test]
     fn buffer_use_without_acquire_is_a_named_pre_export_error() {
-        let alphabet = BTreeSet::from(["BufferFreeze".to_string(), "ResourceRelease".to_string()]);
-        assert_eq!(
-            project_resource_lifetime_obligation(&alphabet),
-            Err(ExportError::ResourceLifetimeUseWithoutAcquire {
-                resource_kind: ken_host::ResourceKindV1::Buffer,
-                operation: ken_host::HostOpV1::BufferFreeze,
-            })
-        );
+        use ken_host::HostOpV1 as Op;
+        for (name, operation) in [("BufferFreeze", Op::BufferFreeze), ("BufferThaw", Op::BufferThaw)] {
+            let alphabet = BTreeSet::from([name.to_string(), "ResourceRelease".to_string()]);
+            assert_eq!(
+                project_resource_lifetime_obligation(&alphabet),
+                Err(ExportError::ResourceLifetimeUseWithoutAcquire {
+                    resource_kind: ken_host::ResourceKindV1::Buffer,
+                    operation,
+                })
+            );
+        }
     }
 
     /// Promise class: durable invariant. MEASURED: a Mapping alphabet projects
@@ -2411,6 +2421,7 @@ proc second (_value : Unit)
             (ken_host::HostOpV1::FsWriteAt, "FsWriteAt"),
             (ken_host::HostOpV1::BufferAllocate, "BufferAllocate"),
             (ken_host::HostOpV1::BufferFreeze, "BufferFreeze"),
+            (ken_host::HostOpV1::BufferThaw, "BufferThaw"),
         ];
         let all_spellings = ken_host::HostOpV1::ALL
             .into_iter()

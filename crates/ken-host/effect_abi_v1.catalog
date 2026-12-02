@@ -165,3 +165,4 @@ operation|MonotonicTimerDisarm|090B|unavailable|MonotonicTimerRequestV1|1|HostRe
 operation|MonotonicTimerTake|090C|unavailable|MonotonicTimerRequestV1|1|HostReplyV1|1
 operation|SignalClaimOpen|090D|unavailable|SignalClaimOpenRequestV1|1|HostReplyV1|1
 operation|SignalClaimTake|090E|unavailable|SignalClaimRequestV1|1|HostReplyV1|1
+operation|BufferThaw|040A|unavailable|BufferThawRequestV1|3|HostReplyV1|1

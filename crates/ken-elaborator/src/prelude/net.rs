@@ -297,6 +297,12 @@ pub(super) fn register_prelude_net(elab: &mut ElabEnv) -> Result<(), ElabError> 
             "Unit",
         ),
         (
+            "close_socket",
+            "(stream : Resource ResourceKind.SocketStream)",
+            "PrivateResourceRelease a ResourceKind.SocketStream stream",
+            "Unit",
+        ),
+        (
             "socket_local_address",
             "(target : SocketTarget)",
             "PrivateNetLocalAddress a target",
