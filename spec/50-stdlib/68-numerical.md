@@ -2275,3 +2275,55 @@ not assembled AC-T, official seed execution, CI or landing evidence.
 Section 27 raises the public theorem count from sixty-six to sixty-seven
 and leaves the public function count at nine. No operation or law type
 from §§1-26 changes.
+
+## 28. An inverted interval has width zero
+
+`Algorithm.Numeric.RationalInterval` must export this public Transparent
+checked theorem in the §2 fence, immediately after
+`interval_width_zero_equiv` and before `interval_split_covers`:
+
+```ken
+pub theorem interval_width_inverted
+      (lo : Rational) (hi : Rational)
+    : Equal Bool (rational_leq lo hi) False
+      → rational_equiv (interval_width (MkInterval lo hi)) rational_zero
+```
+
+When `rational_leq lo hi` is `False`, the width of `MkInterval lo hi`
+is equivalent to zero by Rational value, not by representation. This
+states as a public law the truncation used in §§16, 22 and 26:
+`Rational` is non-negative and subtraction truncates at zero (§15).
+
+`interval_width (MkInterval lo hi)` reduces to `rational_sub hi lo`.
+Rational's `(proof total for rational_leq) lo hi` turns the inverted
+comparison into `hi ≤ lo`. The existing `rational_leq_sub_zero hi lo`
+uses that comparison to equate the truncated difference with zero.
+The helper stays private. No helper, import, export outside
+RationalInterval or `Axiom` is added.
+
+Architect AC-0 (`evt_4bkw80rc3fh6g`) checked the proposed law in scratch
+on `5c3b8cf0d` (`arch_d0_inverted_width`, 1/1, rc 0). The exact trusted
+`GlobalId` sets were equal after loading five providers, then Rational,
+then RationalInterval (114 → 114 → 114). The law was owned by
+RationalInterval and Transparent; a selective import of
+`rational_leq_sub_zero` refused with `UnboundName`.
+
+The [seed](../../conformance/stdlib/numerical/seed-interval-inverted-width-zero.md)
+uses `inverted_open`, open in both endpoints, to cite the law. In D0,
+replacing its body with `λinverted. Refl` (r1) refused at `Refl`, and
+`λinverted. Proved` (r1p) failed the kernel's conversion check. The
+`Proved` comparison with the closed controls distinguishes the stuck
+open width from a reflexivity diagnostic on a closed goal.
+
+The closed controls use `Proved` and give width zero at `[3, 1]` and
+width two at `[1, 3]`, independently of the law. The claim that `[1, 3]`
+has width zero refused both by `Proved` alone (r2) and by applying
+`interval_width_inverted one three Proved` (r3) on separate accepted
+prefixes. The latter must discharge the inverted comparison, which is
+false for those endpoints; assuming it instead gives a vacuous
+implication. These are scratch results, not assembled AC-T, official
+seed execution, CI or landing evidence.
+
+Section 28 raises the public theorem count from sixty-seven to sixty-eight
+and leaves the public function count at nine. No operation or law type
+from §§1-27 changes.
