@@ -11,17 +11,22 @@ PX12-NONBLOCKING Inc B Spec child: `dc5932e377d8de59521d13f47f139c67b7cfdb40`.
 Inc B base: `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`.
 PX12-EVENTFD Architect AC-0: `evt_xxtdvmd7w3sq` on exact base
 `1b9e29428e82068bba9b8f8b4568590cec13b887`.
+PX12-TIMERFD Architect AC-0: `evt_7qge9qddm64f8` on exact base
+`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`.
 Parent: `26d97b31f91bad317759fa7ab23c520469f8e47a`.
 
 This seed retains the Inc A socket cases and `PX12-PIPE-READINESS`
 `PipeRead`/`PipeWrite` cases. It adds PX12-NONBLOCKING Inc B's socket
 modes and one-shot re-arm; the separate `seed-readiness-wait-child.md`
-covers Inc B child members. `PX12-EVENTFD` adds `EventCounter`, which
-admits `ReadableInterest` in all three modes; its Level, Edge, OneShot,
-release, refusal, overflow, and native-refusal cases follow. `PipeRead`
-admits `ReadableInterest` and `PeerClosedInterest`; `PipeWrite` admits
-`WritableInterest`. Both pipe kinds remain `LevelTriggered`-only. Pipes
-and `EventCounter` use the host and interpreter lanes; native readiness
+covers Inc B child members. `PX12-EVENTFD` adds `EventCounter`, and
+`PX12-TIMERFD` adds `MonotonicTimer`; both admit `ReadableInterest` in all
+three modes. The counter's Level, Edge, OneShot, release, refusal,
+overflow, and native-refusal cases follow. Timer expiry-count behavior and
+its distinct Edge/OneShot report delivery are in
+`seed-monotonic-timer.md`. `PipeRead` admits `ReadableInterest` and
+`PeerClosedInterest`; `PipeWrite` admits `WritableInterest`. Both pipe
+kinds remain `LevelTriggered`-only. Pipes, `EventCounter`, and
+`MonotonicTimer` use the host and interpreter lanes; native readiness
 operations retain their typed refusal.
 
 These are authored conformance expectations, not seed or official
@@ -238,6 +243,58 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   nonblocking replies are admitted only for the operations that specify
   them. The value reply is reserved for Take, not aliased to another tag.
 
+### `surface/ffi-io/monotonic-timer-wire-identities-and-replies`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4–§1.16.6`.
+- given: at the canonical request boundary, encode and decode
+  `MonotonicTimerOpen`, `MonotonicTimerArm`, `MonotonicTimerDisarm` and
+  `MonotonicTimerTake`. Use first values `Some(123)` and `None`, and
+  period values `None`, `Some(None)` and `Some(Some(10))`. Inspect
+  operation codes, request tags, resource inputs and payloads. Decode
+  valid and invalid reply shapes.
+- expect: Open uses code `0x0909` (2313), tag 73, and no resource input
+  or request operand. Arm uses `0x090A` (2314), tag 74 and
+  `Target(timer)`, with `first: Option<u64>` followed by
+  `period: Option<Option<u64>>`. Disarm uses `0x090B` (2315), tag 75,
+  and `Target(timer)`; Take uses `0x090C` (2316), tag 76, and
+  `Target(timer)`. The kind catalog tag for `ResourceKind.MonotonicTimer`
+  is 12. The nested period options retain distinct wire shapes.
+- expect: Open accepts `ResourceAcquired` with kind `MonotonicTimer`;
+  Arm and Disarm accept `Unit`; Take accepts `EventCount(u64)` or
+  `WouldBlock`. The unchanged EventCount reply tag 22 is admitted only
+  for `EventCounterTake` and `MonotonicTimerTake`. The WouldBlock reply
+  tag 21 is admitted for `EventCounterAdd`, `EventCounterTake` and
+  `MonotonicTimerTake`, not for Open, Arm or Disarm. Do not pin a
+  diagnostic for malformed shapes.
+- control: the adjacent EventCounter wire case keeps its existing codes,
+  request tags and kind tag.
+- why: the timer appends four identities while reusing the existing count
+  and empty-read replies only for take operations.
+
+### `surface/ffi-io/monotonic-timer-c-abi-unavailability`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4` and `§1.16.6`.
+- given: at the C ABI operation boundary, prepare a valid record for each
+  timer operation. Use `UnitRequestV1` for Open;
+  `MonotonicTimerArmRequestV1 { timer, first, period }` for Arm, with
+  fields in that order; and `MonotonicTimerRequestV1 { timer }` for
+  Disarm and Take. Query each C
+  ABI catalog/probe entry, `require_native_operation_v1` and the native
+  request decoder.
+- expect: Open is code `0x0909`, Arm `0x090A`, Disarm `0x090B` and
+  Take `0x090C`; all are `unavailable`. Open uses `UnitRequestV1` with
+  no fields. Arm has `MonotonicTimerArmRequestV1` with `uint64_t` fields
+  `timer`, `first` and `period` in that order. Disarm and Take use
+  `MonotonicTimerRequestV1` with one `uint64_t timer`. In this C record
+  only, period zero means no period. Each gate call returns
+  `OperationUnavailable` and each decoder call returns `Err(-3)`.
+- control: the stream-only native client from `seed-stream-socket.md`
+  builds and exchanges bytes.
+- why: each well-formed record reaches its own unavailable row, gate and
+  decoder without introducing native lowering.
+
 ### `surface/ffi-io/event-counter-c-abi-unavailability`
 
 - promise class: normative compatibility vector.
@@ -373,8 +430,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - control: `readiness-child-exit-preserves-wait-status` accepts the same
   child kind and interest with `LevelTriggered`.
 - why: `ChildProcess` remains LevelTriggered-only for
-  `ChildExitedInterest`; admitting `EventCounter` modes does not widen this
-  separate kind.
+  `ChildExitedInterest`; admitting `EventCounter` or `MonotonicTimer` modes
+  does not widen this separate kind.
 
 ### `surface/ffi-io/readiness-child-one-shot-mode-refused`
 
@@ -388,8 +445,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - control: `readiness-child-exit-preserves-wait-status` accepts the same
   child kind and interest with `LevelTriggered`.
 - why: `ChildProcess` remains LevelTriggered-only for
-  `ChildExitedInterest`; admitting `EventCounter` modes does not widen this
-  separate kind.
+  `ChildExitedInterest`; admitting `EventCounter` or `MonotonicTimer` modes
+  does not widen this separate kind.
 
 ## Deadline, release, and authority
 
@@ -513,9 +570,9 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - expect: each recognized non-`LevelTriggered` mode returns
   `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`. The fitted
   `LevelTriggered` registrations remain accepted.
-- why: `EventCounter` fits these modes because `take` is nonblocking.
-  `PipeRead` and `PipeWrite` remain `LevelTriggered`-only; their transfer
-  operations are not nonblocking.
+- why: `EventCounter` and `MonotonicTimer` fit these modes because each
+  has a nonblocking take. `PipeRead` and `PipeWrite` remain
+  `LevelTriggered`-only; their transfer operations are not nonblocking.
 
 ### `surface/ffi-io/readiness-pipe-readable-selects-written-end`
 
@@ -960,8 +1017,11 @@ Architect AC-0 refresh `evt_432fk9wq6jk7r` and reviewed Spec child
 `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`. The separate child seed
 covers Inc B child-member behavior. The `EventCounter` cases follow Architect
 AC-0 `evt_xxtdvmd7w3sq` and AC-4 restatement `evt_4gtca9hssf5gq`
-on exact base `1b9e29428e82068bba9b8f8b4568590cec13b887`. The
-no-Cap declared-tree interpretation follows Spec Leader clarification
+on exact base `1b9e29428e82068bba9b8f8b4568590cec13b887`. The Timer wire and C ABI
+rows follow PX12-TIMERFD Architect AC-0 `evt_7qge9qddm64f8` on exact base
+`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`; its runtime rows are in
+`seed-monotonic-timer.md`. The no-Cap declared-tree interpretation follows
+Spec Leader clarification
 `evt_4zfx21hef8pd8`. The released-A/revoked-B
 wait order and single initial zero-timeout poll follow clarification
 `evt_3dp1jsk39tkcg`, which supersedes the corresponding earlier AC-0

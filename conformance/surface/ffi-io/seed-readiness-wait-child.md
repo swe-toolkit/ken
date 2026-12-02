@@ -6,7 +6,9 @@ is `evt_432fk9wq6jk7r`. Reviewed Spec child:
 `dc5932e377d8de59521d13f47f139c67b7cfdb40`.
 Inc B base: `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`.
 PX12-EVENTFD Architect AC-0: `evt_xxtdvmd7w3sq` on exact base
-`1b9e29428e82068bba9b8f8b4568590cec13b887`. These describe conformance
+`1b9e29428e82068bba9b8f8b4568590cec13b887`.
+PX12-TIMERFD Architect AC-0: `evt_7qge9qddm64f8` on exact base
+`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`. These describe conformance
 cases, not results from an official runner. The native readiness
 operations remain unavailable.
 
@@ -55,23 +57,27 @@ operations remain unavailable.
 
 - promise class: normative compatibility vector for the exported sums and
   existing `IOError` identity.
-- spec: `38 §1.8`, `§1.13`, `§1.16.4` and `§1.16.5`.
+- spec: `38 §1.8`, `§1.13`, `§1.16.4–§1.16.6`.
 - given: import `ReadinessOperation`, its constructors in order
   `OpenReadinessSet`, `RegisterReadiness`, `DeregisterReadiness`,
   `WaitReadiness`, `RearmReadiness`, `OpenEventCounter`, `AddEventCounter`,
-  and `TakeEventCounter`, plus `ReadinessOp`, `ReadinessResource`,
-  `EventCounterResource`, `MkSystemError`, and the classification functions
-  from `Capability.System.Error`. Wrap `IOError.Interrupted` for each
+  `TakeEventCounter`, `OpenMonotonicTimer`, `ArmMonotonicTimer`,
+  `DisarmMonotonicTimer` and `TakeMonotonicTimer`, plus `ReadinessOp`,
+  `ReadinessResource`, `EventCounterResource`, `MonotonicTimerResource`,
+  `MkSystemError`, and the classification functions from
+  `Capability.System.Error`. Wrap `IOError.Interrupted` for each
   `ReadinessOperation` with `NoSafeContext`. Wrap `IOError.InvalidInput`
-  for each new `EventCounter` operation with `EventCounterResource`. Check
-  every constructor via exhaustive matches.
+  for each EventCounter and MonotonicTimer operation with its matching
+  resource reference. Check every constructor via exhaustive matches.
 - expect: the envelope carries the original cause, the exact operation and
   the nullary resource reference; it has no token, fd, or member address.
   The five readiness-set operation classifications remain unchanged:
   `OpenReadinessSet`, `RegisterReadiness`, `DeregisterReadiness` and
   `WaitReadiness` are `NonIdempotent`; `RearmReadiness` is `Idempotent`.
   `OpenEventCounter`, `AddEventCounter` and `TakeEventCounter` are each
-  `NonIdempotent`. A transient wait failure yields
+  `NonIdempotent`. `OpenMonotonicTimer`, `ArmMonotonicTimer` and
+  `TakeMonotonicTimer` are `NonIdempotent`; `DisarmMonotonicTimer` is
+  `Idempotent`. A transient wait failure yields
   `RetryUnsafeNonIdempotent`; a transient re-arm failure yields
   `RetryAdvised`. `IOError.Revoked` remains `Permanent` and yields
   `DoNotRetryPermanent`.
