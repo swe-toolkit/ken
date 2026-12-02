@@ -1,7 +1,7 @@
 ---
 id: PX12-SIGNALFD
 title: "Spec 38 §1.16.3 and §1.16.4 leave signal-driven cancellation of readiness waits and sleep_until to a signalfd successor, so a Ken service blocked in a wait cannot notice SIGTERM or SIGINT and shut down cleanly. Add a signal resource that claims a declared set of signals, reports them as a ReadableInterest readiness member and reads each delivery, on the host and interpreter lanes, the native lane keeping its typed refusal"
-status: ready
+status: active
 owner: language
 size: L
 tier: T1
