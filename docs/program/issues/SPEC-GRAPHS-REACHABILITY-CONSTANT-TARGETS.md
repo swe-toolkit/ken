@@ -1,7 +1,7 @@
 ---
 id: SPEC-GRAPHS-REACHABILITY-CONSTANT-TARGETS
 title: "Spec 62 gives reachability laws for every target shape except the two constant ones, so a client that needs reachability of a never-satisfied target to be False, or of an always-satisfied target to be True, must extract a walk or build one itself. Rule from a checked D0 at zero trust that graph_reachable of the never target is False and of the always target is True for every graph and start, and state both with a seed whose refused twin swaps the constants"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1
@@ -65,15 +65,18 @@ operation or law type moves, and there is no kernel or surface change.
     export roster and count-bearing sentence.
 - **AC-1.** §27 states both laws by their public types. CV and the
   Architect review it, with a Decision.
-- **AC-2.** The seed's accepted rows must not close by computation alone.
-  - Its accepted rows are open in `g` and `s`. AC-0 shows that `Refl`
-    refuses them and that their closing terms need the laws.
-  - Its refused twin, on a fresh accepted prefix and in the same form,
-    swaps the constants: a claim that the always target is unreachable
-    from the start of a closed one-vertex graph must refuse. Closed
-    controls show both values on that graph.
-  - Refusal rows must be grounded in the contract, not in a prover
-    incompleteness.
+- **AC-2 (amended by Architect AC-0 `evt_59zhb4myesavd`).** The seed's
+  accepted law rows are open in `q`, `fq`, `g` and `s`, and each cites its
+  law.
+  - The never row closed by `Refl` refuses; with `q` and `fq` open the
+    search is stuck. It is the only computation refusal.
+  - The always side has no computation row of either outcome: the search
+    tests the start vertex first, so the row computes, and that order is
+    not contract. The seed states this as its residual.
+  - Two twins, each on a fresh accepted prefix, swap the constants on a
+    closed one-vertex loop graph: always claimed unreachable by the never
+    law, and never claimed reachable by the always law. Both refuse
+    against closed controls that cite neither law.
 - **AC-T.** The package test asserts `trusted_base()` unchanged as an
   identity set on the assembled candidate. No Decision opens until it
   passes.
