@@ -2041,3 +2041,78 @@ row refuses bare `Refl` and `Proved`, but it can also close by applying
 
 The NatOrientation public law roster grows from nine to ten.
 No operation or law type from §§1–26 changes.
+
+## 28. Manhattan distance scales by the shared coordinate factor
+
+> **Section 28 status: DRAFT v0 (SPEC-GEOMETRY-MANHATTAN-SCALE).**
+> Architect AC-0 (`evt_4h60p6kykr2g3`) checked the law and its client in
+> isolated D0 on `0b4c434d7`, without a new `Axiom` and with identical
+> exact trusted `GlobalId` sets (114 → 114). This is not assembled AC-T,
+> official seed execution, CI, publication or landing evidence.
+
+`Algorithm.Geometry.NatBox` must export this public Transparent checked
+law, attached to `manhattan` as `manhattan::scale`. It is the fifth
+metric law in the §2 fence, immediately after `manhattan::translate`
+and before `contains_lo_corner`:
+
+```ken
+pub proof scale for manhattan
+      (px : Nat) (py : Nat) (qx : Nat) (qy : Nat) (k : Nat)
+    : Equal Nat
+        (manhattan (MkPoint (mul px k) (mul py k)) (MkPoint (mul qx k) (mul qy k)))
+        (mul (manhattan (MkPoint px py) (MkPoint qx qy)) k)
+```
+
+Both points use the same right factor `k` on both axes, and the
+original distance is multiplied on the right by `k`. There is no
+premise: `Zero` is allowed and sends both points to `(0, 0)`. This is
+scaling, not the distance invariance of §26. Clients use
+`(proof scale for manhattan) px py qx qy k`.
+
+NatBox adds one private theorem, `axis_distance_scale`, immediately
+after `axis_distance_translate` and before `point_with_x`. It equates
+`axis_distance (mul a k) (mul b k)` with `mul (axis_distance a b) k`.
+Unfolding `axis_distance` gives the sum of two saturated differences.
+The helper distributes the right factor over the sum with
+`mul_add_distrib_l`, rewrites each difference with `mul_sub_distrib_l`
+and congruence, then reverses the resulting equality. The existing
+`Data.Numeric.Nat.Order` import gains only `mul_sub_distrib_l`;
+`mul_add_distrib_l` is already imported from Nat Arithmetic.
+
+The attached proof rewrites the x distance by congruence with the
+private `add_right`, then the y distance by congruence with the rewritten
+x distance fixed. It joins the steps with `trans` and uses
+`mul_add_distrib_l` in reverse to factor `k` out of the sum. No operation,
+`Axiom` or public export outside NatBox is added.
+
+The seed is
+[`seed-manhattan-scale.md`](../../conformance/stdlib/geometry/seed-manhattan-scale.md).
+In D0, `scaled_distance_open` applies the attached proof with all five
+binders open. Bare `Refl` and `Proved` did not close that goal, nor the
+variants with points `(0, 0)` and `(1, 0)` fixed and `k` open, or with
+`k = 2` and the coordinates open. With `k = Zero`, both sides compute
+to zero even with open coordinates; that case is not open law evidence.
+These probes describe scratch results, not required refusals of valid
+proofs. Changing the factor to the left and citing the law also refused
+in scratch: the two factor placements are not definitionally equal for
+open inputs. Selectively importing the private helper refused with
+`UnboundName`.
+
+The closed controls compute distance `1` for `(0, 0)` and `(1, 0)` and
+`2` for the same pair scaled by `2`. The closed law application checks
+use of the attached proof; the same-form control `control_scaled_closed`
+uses `Proved` instead. On a fresh copy of the accepted prefix,
+`refuse_scale_preserves_distance` keeps the scaled points and changes
+only the right side to the original distance. Its `Proved` refused
+with `KernelRejected(TypeMismatch)` within the appended declaration:
+the equality compares `2` with `1`. The seed does not pin a finer span
+or diagnostic wording.
+
+The Architect's scratch target `arch_d0_mscale` passed 1/1. With
+LawfulClasses, Transport, Nat Arithmetic and Nat Order preloaded,
+the exact trusted identity set stayed unchanged across the NatBox load
+and the accepted client. This is scratch evidence, not a result on an
+assembled candidate or a measurement of landed trust.
+
+NatBox's public checked-law count grows from forty-six to forty-seven.
+No operation or law type from §§1–27 changes.
