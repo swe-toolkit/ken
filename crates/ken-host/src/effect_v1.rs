@@ -358,7 +358,8 @@ impl HostOpV1 {
             Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
-            | Self::ReadinessRearm
+            | Self::ReadinessWait => HostOpAvailabilityV1::NativeTested,
+            Self::ReadinessRearm
             | Self::EventCounterOpen
             | Self::EventCounterAdd
             | Self::EventCounterTake
@@ -368,7 +369,6 @@ impl HostOpV1 {
             | Self::MonotonicTimerTake
             | Self::SignalClaimTake
             | Self::SignalClaimOpen
-            | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
             | Self::NetSendNonblocking
@@ -385,10 +385,7 @@ impl HostOpV1 {
             HostOpAvailabilityV1::NativeTested => true,
             HostOpAvailabilityV1::RepresentedUnavailable => matches!(
                 self,
-                Self::ReadinessOpen
-                    | Self::ReadinessRegister
-                    | Self::ReadinessDeregister
-                    | Self::ReadinessRearm
+                Self::ReadinessRearm
                     | Self::EventCounterOpen
                     | Self::EventCounterAdd
                     | Self::EventCounterTake
@@ -398,7 +395,6 @@ impl HostOpV1 {
                     | Self::MonotonicTimerTake
                     | Self::SignalClaimTake
                     | Self::SignalClaimOpen
-                    | Self::ReadinessWait
                     | Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
                     | Self::NetSendNonblocking
@@ -498,7 +494,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 55] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 59] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -554,6 +550,10 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 55] = [
     HostOpV1::NetStreamOptionSet,
     HostOpV1::NetStreamOptionGet,
     HostOpV1::ResolveName,
+    HostOpV1::ReadinessOpen,
+    HostOpV1::ReadinessRegister,
+    HostOpV1::ReadinessDeregister,
+    HostOpV1::ReadinessWait,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -625,6 +625,7 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_socket_address_tag: u64,
     pub reply_datagram_receipt_tag: u64,
     pub reply_socket_addresses_tag: u64,
+    pub reply_readiness_tag: u64,
     pub reply_datagram_received_offset: u32,
     pub reply_datagram_span_start_offset: u32,
     pub reply_datagram_fit_offset: u32,
@@ -1015,7 +1016,7 @@ pub fn host_effect_wire_layout_v1(
         HostOpV1::ReadinessRegister => ["set", "member", "member_kind", "interest", "mode", "tag"]
             .into_iter().map(|name| checked_u32(field(name)?)).collect::<Result<_, _>>()?,
         HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm => vec![checked_u32(field("set")?)?, checked_u32(field("tag")?)?],
-        HostOpV1::ReadinessWait => vec![checked_u32(field("set")?)?, checked_u32(field("deadline")?)?],
+        HostOpV1::ReadinessWait => vec![checked_u32(field("set")?)?, checked_u32(field("deadline")?)?, checked_u32(field("deadline_in_domain")?)?],
         // Every operation has a wire layout above. There is deliberately no
         // wildcard: a new operation is a build break here until it gets one.
     };
@@ -1072,6 +1073,7 @@ pub fn host_effect_wire_layout_v1(
         reply_socket_address_tag: generated_binding("tag", "reply.socket_address")?,
         reply_datagram_receipt_tag: generated_binding("tag", "reply.datagram_receipt")?,
         reply_socket_addresses_tag: generated_binding("tag", "reply.socket_addresses")?,
+        reply_readiness_tag: generated_binding("tag", "reply.readiness")?,
         reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
         reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
         reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
@@ -1288,7 +1290,7 @@ impl ResourceTokenV1 {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ResourceKindV1 {
     FsHandle,
     Buffer,
@@ -7284,10 +7286,6 @@ mod tests {
     fn executor_admits_exactly_native_tested_plus_interpreter_only_set() {
         use std::collections::BTreeSet;
         let expected_interpreter_only = [
-            HostOpV1::ReadinessOpen,
-            HostOpV1::ReadinessRegister,
-            HostOpV1::ReadinessDeregister,
-            HostOpV1::ReadinessWait,
             HostOpV1::NetAcceptNonblocking,
             HostOpV1::NetReceiveNonblocking,
             HostOpV1::NetSendNonblocking,

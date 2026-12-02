@@ -300,6 +300,17 @@ runtime_host_spine_v1! {
     px11_datagram_truncated,
     px11_datagram_empty,
     px11_datagram_received,
+    px12_outcome_0,
+    px12_outcome_1,
+    px12_event_0,
+    px12_event_1,
+    px12_interest_0,
+    px12_interest_1,
+    px12_interest_2,
+    px12_interest_3,
+    px12_mode_0,
+    px12_mode_1,
+    px12_mode_2,
 }
 
 /// The decoded, validated checked-runtime role record.

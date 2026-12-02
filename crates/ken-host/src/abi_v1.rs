@@ -457,7 +457,6 @@ struct ResolveNameRequestV1 {
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct ReadinessRegisterRequestV1 {
     set: u64,
     member: u64,
@@ -468,17 +467,16 @@ struct ReadinessRegisterRequestV1 {
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct ReadinessDeregisterRequestV1 {
     set: u64,
     tag: u64,
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct ReadinessWaitRequestV1 {
     set: u64,
     deadline: u64,
+    deadline_in_domain: u64,
 }
 
 #[repr(C)]
@@ -595,6 +593,7 @@ const REPLY_CHILD_EXIT: u64 = 9;
 const REPLY_SOCKET_ADDRESS: u64 = 10;
 const REPLY_DATAGRAM_RECEIPT: u64 = 11;
 const REPLY_SOCKET_ADDRESSES: u64 = 12;
+const REPLY_READINESS: u64 = 13;
 
 struct ProcessContext {
     _posture: ProcessPostureV1,
@@ -1748,7 +1747,27 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             reply.tag = REPLY_SOCKET_ADDRESSES;
             reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_) | CanonicalReplyV1::SignalReceived(_)) => {
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::Readiness(outcome)) => {
+            let events: Vec<crate::ReadinessEventV1> = match outcome {
+                crate::ReadinessOutcomeV1::Expired => Vec::new(),
+                crate::ReadinessOutcomeV1::Ready(head, tail) => std::iter::once(head).chain(tail).collect(),
+            };
+            let mut bytes = (events.len() as u64).to_le_bytes().to_vec();
+            for event in events {
+                let (kind, interest, tag) = match event {
+                    crate::ReadinessEventV1::MemberReady(tag, interest) => (0u8, interest as u8, tag),
+                    crate::ReadinessEventV1::MemberReleased(tag) => (1u8, 0u8, tag),
+                };
+                bytes.push(kind);
+                bytes.push(interest);
+                bytes.extend_from_slice(&tag.to_le_bytes());
+            }
+            context.response_arena.push(bytes.into_boxed_slice());
+            let bytes = context.response_arena.last().expect("reply just stored");
+            reply.tag = REPLY_READINESS;
+            reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_) | CanonicalReplyV1::SignalReceived(_)) => {
             // The native operation gate refuses readiness, nonblocking,
             // event-counter and signal operations before dispatch; their
             // replies have no native tag.
@@ -2663,6 +2682,63 @@ unsafe fn decode_native_request_v1(
                 Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
                 crate::ResourceInputsV1::None,
                 CanonicalRequestV1::NetListenReusable { address },
+            )
+        }
+        HostOpV1::ReadinessOpen if request_size == std::mem::size_of::<UnitRequestV1>() => {
+            if !request.cast::<UnitRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            (None, crate::ResourceInputsV1::None, CanonicalRequestV1::ReadinessOpen)
+        }
+        HostOpV1::ReadinessRegister if request_size == std::mem::size_of::<ReadinessRegisterRequestV1>() => {
+            if !request.cast::<ReadinessRegisterRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<ReadinessRegisterRequestV1>() };
+            let kind = crate::resource_kind_population_v1()
+                .and_then(|population| population.into_iter().find(|&(_, tag)| tag == wire.member_kind))
+                .map(|(kind, _)| kind)
+                .ok_or(-1)?;
+            let interest = u8::try_from(wire.interest).ok()
+                .and_then(crate::ReadinessInterestV1::from_code).ok_or(-1)?;
+            let mode = u8::try_from(wire.mode).ok()
+                .and_then(crate::ReadinessModeV1::from_code).ok_or(-1)?;
+            let tag = u16::try_from(wire.tag).map_err(|_| -1)?;
+            (
+                None,
+                crate::ResourceInputsV1::ReadinessMember {
+                    set: crate::ResourceTokenV1::from_erased_identity(wire.set),
+                    member: crate::ResourceTokenV1::from_erased_identity(wire.member),
+                },
+                CanonicalRequestV1::ReadinessRegister { kind, interest, mode, tag },
+            )
+        }
+        HostOpV1::ReadinessDeregister if request_size == std::mem::size_of::<ReadinessDeregisterRequestV1>() => {
+            if !request.cast::<ReadinessDeregisterRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<ReadinessDeregisterRequestV1>() };
+            let tag = u16::try_from(wire.tag).map_err(|_| -1)?;
+            (
+                None,
+                crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(wire.set)),
+                CanonicalRequestV1::ReadinessDeregister { tag },
+            )
+        }
+        HostOpV1::ReadinessWait if request_size == std::mem::size_of::<ReadinessWaitRequestV1>() => {
+            if !request.cast::<ReadinessWaitRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<ReadinessWaitRequestV1>() };
+            let deadline = match wire.deadline_in_domain {
+                1 => Some(wire.deadline),
+                0 if wire.deadline == 0 => None,
+                _ => return Err(-1),
+            };
+            (
+                None,
+                crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(wire.set)),
+                CanonicalRequestV1::ReadinessWait { deadline },
             )
         }
         HostOpV1::NetAccept if request_size == std::mem::size_of::<NetAcceptRequestV1>() => {

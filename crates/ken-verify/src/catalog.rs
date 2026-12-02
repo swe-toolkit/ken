@@ -391,10 +391,6 @@ mod tests {
         assert_eq!(
             unavailable,
             [
-                HostOpV1::ReadinessOpen,
-                HostOpV1::ReadinessRegister,
-                HostOpV1::ReadinessDeregister,
-                HostOpV1::ReadinessWait,
                 HostOpV1::ReadinessRearm,
                 HostOpV1::EventCounterOpen,
                 HostOpV1::EventCounterAdd,

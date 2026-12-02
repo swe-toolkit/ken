@@ -4085,6 +4085,31 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
                 ],
             },
         ]));
+    const READINESS_INTEREST: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::ReadinessInterestReadable),
+            N::nullary(R::ReadinessInterestWritable),
+            N::nullary(R::ReadinessInterestPeerClosed),
+            N::nullary(R::ReadinessInterestChildExited),
+        ]));
+    const READINESS_EVENT: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::Fixed { role: R::ReadinessMemberReady, children: &[N::native_int(), READINESS_INTEREST] },
+            N::Fixed { role: R::ReadinessMemberReleased, children: &[N::native_int()] },
+        ]));
+    const READINESS_EVENTS: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::ListNil),
+            N::Fixed { role: R::ListCons, children: &[
+                READINESS_EVENT,
+                N::RepeatedAggregateLink { class: BoundaryClass::Constructor },
+            ] },
+        ]));
+    const READINESS_OUTCOME: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::Fixed { role: R::ReadinessReady, children: &[READINESS_EVENT, READINESS_EVENTS] },
+            N::nullary(R::ReadinessExpired),
+        ]));
     const OPTIONAL_SOCKET_ADDRESS: SynthesizedAggregateNode =
         N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
             N::nullary(R::OptionNone),
@@ -4160,11 +4185,13 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::NetDatagramSendTo => (RESOURCE_SURFACE, UNIT),
         Op::NetDatagramReceiveFrom => (RESOURCE_SURFACE, DATAGRAM_RECEIPT),
         Op::ResolveName => (RESOURCE_SURFACE, ADDRESS_LIST),
+        Op::ReadinessOpen => (RESOURCE_SURFACE, N::Absent),
+        Op::ReadinessRegister | Op::ReadinessDeregister => (RESOURCE_SURFACE, UNIT),
+        Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
         // Not admitted consumers; `lower_process_host_effect` refuses them
         // before any synthesized producer runs. Listed rather than `_`, so a
         // newly admitted consumer with no tree is a compile error here.
-        Op::ReadinessOpen | Op::ReadinessRegister
-        | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
+        Op::ReadinessRearm
         | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
         | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
         | Op::SignalClaimOpen | Op::SignalClaimTake

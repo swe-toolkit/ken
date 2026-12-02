@@ -345,6 +345,7 @@ fn runtime_producible_constructors(
         px10_exit_symbols,
         px11_address_symbols,
         px11_datagram_symbols,
+        px12_readiness_symbols,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -419,6 +420,8 @@ fn runtime_producible_constructors(
     producible.extend(px10_exit_symbols.iter().cloned());
     producible.extend(px11_address_symbols.iter().cloned());
     producible.extend(px11_datagram_symbols.iter().cloned());
+    // The last three entries are request-only mode constructors.
+    producible.extend(px12_readiness_symbols[..8].iter().cloned());
     producible.extend(resource_kind_symbols.iter().cloned());
     producible
 }
@@ -1816,7 +1819,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
     {
         let (seat, operand) = seats.operand(EffectSeatSlot::Argument(index))?;
-        if seat.operation == ken_host::HostOpV1::ClockSleepUntil {
+        if matches!(seat.operation, ken_host::HostOpV1::ClockSleepUntil | ken_host::HostOpV1::ReadinessWait) {
             let deadline = seats.specialized(EffectSeatSlot::Argument(index))?;
             let reading = self.checked_unary_effect_field(deadline, &self.process_symbols.mk_deadline)?;
             let nanoseconds = self.checked_unary_effect_field(reading, &self.process_symbols.mk_monotonic_instant)?.clone();
@@ -3175,6 +3178,171 @@ impl<'a> Lowering<'a> {
     /// `List DirEntry` result. Validation consumes the entire payload before
     /// any response-derived aggregate is published; construction then makes a
     /// second linear pass and links persistent Cons nodes in encoded order.
+    fn lower_readiness_event(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        entry: cranelift_codegen::ir::Value,
+        root: &SynthesizedAggregatePath,
+        origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use SynthesizedFixedConstructorRole as R;
+        use cranelift_codegen::ir::Endianness;
+        let event = builder.ins().load(types::I8, MemFlags::trusted(), entry, 0);
+        let event = builder.ins().uextend(types::I64, event);
+        let interest = builder.ins().load(types::I8, MemFlags::trusted(), entry, 1);
+        let interest = builder.ins().uextend(types::I64, interest);
+        let tag = builder.ins().load(types::I16, MemFlags::new().with_endianness(Endianness::Little), entry, 2);
+        let tag = builder.ins().uextend(types::I64, tag);
+        let tag = self.lower_dynamic_small_int(builder, tag);
+        let interest_path = root.alternative(0).field(1);
+        let interests = [R::ReadinessInterestReadable, R::ReadinessInterestWritable,
+            R::ReadinessInterestPeerClosed, R::ReadinessInterestChildExited];
+        let mut alternatives = Vec::new();
+        for (i, role) in interests.into_iter().enumerate() {
+            alternatives.push(self.synthesized_dynamic_alternative(origin, &interest_path,
+                i as u32, i as i64, role, self.process_symbols.px12_readiness_symbols[4 + i].clone(),
+                Vec::new(), seats)?);
+        }
+        let interest = Lowered::DynamicConstructor(DynamicConstructorV1 {
+            discriminator: interest, alternatives,
+        });
+        let ready = self.synthesized_dynamic_alternative(origin, root, 0, 0,
+            R::ReadinessMemberReady, self.process_symbols.px12_readiness_symbols[2].clone(),
+            vec![SynthesizedArgument::Scalar(tag.clone()), SynthesizedArgument::Dynamic(interest)], seats)?;
+        let released = self.synthesized_dynamic_alternative(origin, root, 1, 1,
+            R::ReadinessMemberReleased, self.process_symbols.px12_readiness_symbols[3].clone(),
+            vec![SynthesizedArgument::Scalar(tag)], seats)?;
+        self.emit_carrier_transfer(builder, origin, &Lowered::DynamicConstructor(DynamicConstructorV1 {
+            discriminator: event, alternatives: vec![ready, released],
+        }))
+    }
+
+    fn lower_readiness_outcome_reply(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        response: SafeByteSpan,
+        root: &SynthesizedAggregatePath,
+        origin: StaticOriginId,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<CarriedBoundaryWord, CraneliftBackendError> {
+        use crate::cranelift_backend::planning::{PlannedAggregateShape, SynthesizedAggregateNode};
+        use cranelift_codegen::ir::{condcodes::IntCC, Endianness};
+        use super::aggregates::CarrierAllocationRequest;
+        use SynthesizedFixedConstructorRole as R;
+
+        let pointer = response.pointer();
+        let length = response.len();
+        Self::require_nonzero(builder, pointer);
+        let header_fits = builder.ins().icmp_imm(IntCC::UnsignedGreaterThanOrEqual, length, 8);
+        Self::require_nonzero(builder, header_fits);
+        let count = builder.ins().load(types::I64, MemFlags::trusted().with_endianness(Endianness::Little), pointer, 0);
+        let count_fits = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, count, 65_536);
+        Self::require_nonzero(builder, count_fits);
+        let payload_size = builder.ins().ishl_imm(count, 2);
+        let expected_size = builder.ins().iadd_imm(payload_size, 8);
+        let same_size = builder.ins().icmp(IntCC::Equal, expected_size, length);
+        Self::require_nonzero(builder, same_size);
+        let payload = builder.ins().iadd_imm(pointer, 8);
+
+        // Validate the entire wire span before materializing any event.
+        let validate = builder.create_block();
+        let validate_body = builder.create_block();
+        let validated = builder.create_block();
+        builder.append_block_param(validate, types::I64);
+        let zero = builder.ins().iconst(types::I64, 0);
+        builder.ins().jump(validate, &[zero.into()]);
+        builder.switch_to_block(validate);
+        let offset = builder.block_params(validate)[0];
+        let more = builder.ins().icmp(IntCC::UnsignedLessThan, offset, payload_size);
+        builder.ins().brif(more, validate_body, &[], validated, &[]);
+        builder.switch_to_block(validate_body);
+        let entry = builder.ins().iadd(payload, offset);
+        let event = builder.ins().load(types::I8, MemFlags::trusted(), entry, 0);
+        let interest = builder.ins().load(types::I8, MemFlags::trusted(), entry, 1);
+        let valid_event = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, event, 1);
+        let valid_interest = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, interest, 3);
+        let ready = builder.ins().icmp_imm(IntCC::Equal, event, 0);
+        let zero_interest = builder.ins().icmp_imm(IntCC::Equal, interest, 0);
+        let fits_event = builder.ins().bor(ready, zero_interest);
+        let valid = builder.ins().band(valid_event, valid_interest);
+        let valid = builder.ins().band(valid, fits_event);
+        Self::require_nonzero(builder, valid);
+        let offset = builder.ins().iadd_imm(offset, 4);
+        builder.ins().jump(validate, &[offset.into()]);
+
+        builder.switch_to_block(validated);
+        let expired = builder.create_block();
+        let nonempty = builder.create_block();
+        let finish = builder.create_block();
+        builder.append_block_param(finish, types::I64);
+        let empty = builder.ins().icmp_imm(IntCC::Equal, count, 0);
+        builder.ins().brif(empty, expired, &[], nonempty, &[]);
+
+        builder.switch_to_block(expired);
+        let value = self.synthesized_constructor(origin, &root.alternative(1), R::ReadinessExpired,
+            self.process_symbols.px12_readiness_symbols[1].clone(), Vec::new(), seats)?;
+        let value = self.emit_carrier_transfer(builder, origin, &value)?;
+        builder.ins().jump(finish, &[value.word.into()]);
+
+        builder.switch_to_block(nonempty);
+        let owner = self.defining_emission_owner.ok_or_else(|| unsupported(
+            LoweringCause::PlannerInvariant, "ReadinessWait", "missing response emission owner"))?;
+        let ready_path = root.alternative(0);
+        let tail_path = ready_path.field(1);
+        let cons_path = tail_path.alternative(1);
+        let cons_role = SynthesizedConstructorRole::Fixed(R::ListCons);
+        let cons_fields = self.static_transition_plan.synthesized_aggregate_children(owner, origin, &cons_path, cons_role)?;
+        if !matches!(cons_fields, [SynthesizedAggregateNode::Dynamic(_),
+            SynthesizedAggregateNode::RepeatedAggregateLink { class: BoundaryClass::Constructor }]) {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "ReadinessWait",
+                "the response list lacks its event and repeated link"));
+        }
+        let cons_occurrence = self.static_transition_plan.synthesized_aggregate_occurrence(owner, origin, &cons_path, cons_role)?;
+        let cons_identity = self.synthesized_fixed_identity(R::ListCons)?.tag_abi_word()?;
+        let nil = self.synthesized_constructor(origin, &tail_path.alternative(0), R::ListNil,
+            self.process_symbols.list_nil.clone(), Vec::new(), seats)?;
+        let nil = self.emit_carrier_transfer(builder, origin, &nil)?;
+        let build = builder.create_block();
+        builder.append_block_param(build, types::I64);
+        builder.append_block_param(build, types::I64);
+        let cons = builder.create_block();
+        let head = builder.create_block();
+        builder.ins().jump(build, &[payload_size.into(), nil.word.into()]);
+        builder.switch_to_block(build);
+        let offset = builder.block_params(build)[0];
+        let tail = CarriedBoundaryWord { word: builder.block_params(build)[1] };
+        let more_tail = builder.ins().icmp_imm(IntCC::UnsignedGreaterThan, offset, 4);
+        builder.ins().brif(more_tail, cons, &[], head, &[]);
+        // Construct backwards so every Cons already has a complete tail.
+        builder.switch_to_block(cons);
+        let offset = builder.ins().iadd_imm(offset, -4);
+        let entry = builder.ins().iadd(payload, offset);
+        let event = self.lower_readiness_event(builder, entry, &cons_path.field(0), origin, seats)?;
+        let node = self.emit_carrier_alloc(builder, CarrierAllocationRequest::PlannedAggregate {
+            occurrence: cons_occurrence, shape: PlannedAggregateShape::Constructor,
+        }, BoundaryClass::Constructor, 2)?;
+        self.emit_carrier_store_tag_id(builder, node, cons_identity)?;
+        self.emit_carrier_store_field(builder, node, 0, event)?;
+        self.emit_carrier_store_field(builder, node, 1, tail)?;
+        builder.ins().jump(build, &[offset.into(), node.word.into()]);
+
+        builder.switch_to_block(head);
+        let event = self.lower_readiness_event(builder, payload, &ready_path.field(0), origin, seats)?;
+        let ready_role = SynthesizedConstructorRole::Fixed(R::ReadinessReady);
+        let occurrence = self.static_transition_plan.synthesized_aggregate_occurrence(owner, origin, &ready_path, ready_role)?;
+        let value = self.emit_carrier_alloc(builder, CarrierAllocationRequest::PlannedAggregate {
+            occurrence, shape: PlannedAggregateShape::Constructor,
+        }, BoundaryClass::Constructor, 2)?;
+        let identity = self.synthesized_fixed_identity(R::ReadinessReady)?.tag_abi_word()?;
+        self.emit_carrier_store_tag_id(builder, value, identity)?;
+        self.emit_carrier_store_field(builder, value, 0, event)?;
+        self.emit_carrier_store_field(builder, value, 1, tail)?;
+        builder.ins().jump(finish, &[value.word.into()]);
+        builder.switch_to_block(finish);
+        Ok(CarriedBoundaryWord { word: builder.block_params(finish)[0] })
+    }
+
     fn lower_socket_address_list_reply(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -4296,6 +4464,48 @@ impl<'a> Lowering<'a> {
                 builder.switch_to_block(dispatch);
                 builder.ins().stack_store(deadline, request, request_offset(0));
             }
+            ken_host::HostOpV1::ReadinessOpen => {}
+            ken_host::HostOpV1::ReadinessRegister | ken_host::HostOpV1::ReadinessDeregister => {
+                use cranelift_codegen::ir::condcodes::IntCC;
+                let set = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
+                    "readiness registration", "set")?;
+                builder.ins().stack_store(set, request, request_offset(0));
+                let tag_index = if operation == ken_host::HostOpV1::ReadinessRegister {
+                    let member = self.lower_resource_token_seat(builder, seats.operand(EffectSeatSlot::Argument(2))?.1,
+                        "readiness registration", "member")?;
+                    builder.ins().stack_store(member, request, request_offset(1));
+                    for (seat, record_index) in [(1, 2), (3, 3), (4, 4)] {
+                        let fields = self.wire_socket_constructor_seat(builder, &seats, EffectSeatSlot::Argument(seat))?;
+                        let [tag] = fields.as_slice() else {
+                            return Err(unsupported(LoweringCause::PlannerInvariant,
+                                "ReadinessRegister", "closed constructor path must emit exactly one tag"));
+                        };
+                        builder.ins().stack_store(*tag, request, request_offset(record_index));
+                    }
+                    5
+                } else {
+                    1
+                };
+                let (tag, valid) = self.narrow_positioned_int_seat(builder, &seats, tag_index, "readiness tag")?;
+                let fits = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, tag, 0xffff);
+                let valid = builder.ins().band(valid, fits);
+                let invalid = builder.ins().icmp_imm(IntCC::Equal, valid, 0);
+                let detail = builder.ins().iconst(types::I64, IO_ERROR_INVALID_INPUT_DISCRIMINATOR);
+                record_narrow_failure(builder, invalid, error_reply_tag, detail);
+                builder.ins().stack_store(tag, request, request_offset(tag_index as usize));
+            }
+            ken_host::HostOpV1::ReadinessWait => {
+                let set = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
+                    "readiness wait", "set")?;
+                let (deadline, valid) = self.narrow_positioned_int_seat(builder, &seats, 1, "deadline")?;
+                let zero = builder.ins().iconst(types::I64, 0);
+                let deadline = builder.ins().select(valid, deadline, zero);
+                let domain = builder.ins().uextend(types::I64, valid);
+                // Let the shared executor admit the set before checking the deadline.
+                for (index, value) in [set, deadline, domain].into_iter().enumerate() {
+                    builder.ins().stack_store(value, request, request_offset(index));
+                }
+            }
             ken_host::HostOpV1::EntropyRandomBytes => {
                 let (count, valid) = self.narrow_positioned_int_seat(builder, &seats, 0, "entropy count")?;
                 let invalid = builder.ins().icmp_imm(cranelift_codegen::ir::condcodes::IntCC::Equal, valid, 0);
@@ -5347,6 +5557,8 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::NetLocalAddress | ken_host::HostOpV1::NetDatagramLocalAddress => wire.reply_socket_address_tag,
                 ken_host::HostOpV1::NetDatagramReceiveFrom => wire.reply_datagram_receipt_tag,
                 ken_host::HostOpV1::ResolveName => wire.reply_socket_addresses_tag,
+                ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
+                ken_host::HostOpV1::ReadinessOpen => wire.reply_resource_tag,
                 ken_host::HostOpV1::NetStreamOptionGet => wire.reply_bool_tag,
                 _ => wire.reply_unit_tag,
             } as i64;
@@ -5391,6 +5603,10 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::NetStreamOptionSet
                 | ken_host::HostOpV1::NetStreamOptionGet
                 | ken_host::HostOpV1::ResolveName
+                | ken_host::HostOpV1::ReadinessOpen
+                | ken_host::HostOpV1::ReadinessRegister
+                | ken_host::HostOpV1::ReadinessDeregister
+                | ken_host::HostOpV1::ReadinessWait
                 | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                 | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                 | ken_host::HostOpV1::MappingAllocate
@@ -5684,6 +5900,10 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::NetStreamOptionSet
                     | ken_host::HostOpV1::NetStreamOptionGet
                 | ken_host::HostOpV1::ResolveName
+                | ken_host::HostOpV1::ReadinessOpen
+                | ken_host::HostOpV1::ReadinessRegister
+                | ken_host::HostOpV1::ReadinessDeregister
+                | ken_host::HostOpV1::ReadinessWait
                     | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                     | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                     | ken_host::HostOpV1::ProcessPlanOpen
@@ -5934,7 +6154,7 @@ impl<'a> Lowering<'a> {
                     success_tag,
                 )
             };
-            if operation == ken_host::HostOpV1::ResolveName {
+            if matches!(operation, ken_host::HostOpV1::ResolveName | ken_host::HostOpV1::ReadinessWait) {
                 let success_block = builder.create_block();
                 let error_block = builder.create_block();
                 let selected = builder.create_block();
@@ -5948,9 +6168,11 @@ impl<'a> Lowering<'a> {
                 ) else {
                     unreachable!("masked reply bytes always produce a SafeByteSpan")
                 };
-                let list = self.lower_socket_address_list_reply(
-                    builder, response, &ok_root, static_origin, &seats,
-                )?;
+                let list = if operation == ken_host::HostOpV1::ResolveName {
+                    self.lower_socket_address_list_reply(builder, response, &ok_root, static_origin, &seats)?
+                } else {
+                    self.lower_readiness_outcome_reply(builder, response, &ok_root, static_origin, &seats)?
+                };
                 builder.ins().jump(selected, &[list.word.into()]);
 
                 builder.switch_to_block(error_block);
@@ -6159,6 +6381,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::NetDatagramBind
                     | ken_host::HostOpV1::MappingAllocate
                     | ken_host::HostOpV1::MappingAcquireFile
+                    | ken_host::HostOpV1::ReadinessOpen
             ) {
                 Lowered::ResourceToken { value: detail }
             } else if operation == ken_host::HostOpV1::NetStreamOptionGet {

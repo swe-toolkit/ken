@@ -89,6 +89,7 @@ pub struct NativeProcessSymbols {
     pub resource_kind_symbols: [RuntimeSymbol; ken_host::RESOURCE_KIND_COUNT_V1],
     pub px11_address_symbols: [RuntimeSymbol; 3],
     pub px11_datagram_symbols: [RuntimeSymbol; 4],
+    pub px12_readiness_symbols: [RuntimeSymbol; 11],
 }
 
 impl NativeProcessSymbols {
@@ -194,6 +195,20 @@ impl NativeProcessSymbols {
             px11_address_symbols: ["PrivateSocketIPv4", "PrivateSocketIPv6", "PrivateSocketUnix"]
                 .map(|name| format!("ctor:prelude::SocketAddress::{name}")),
             px11_datagram_symbols: [("DatagramFit", "WholeDatagram"), ("DatagramFit", "TruncatedDatagram"), ("DatagramReceipt", "EmptyDatagram"), ("DatagramReceipt", "ReceivedDatagram")]
+                .map(|(owner, name)| format!("ctor:prelude::{owner}::{name}")),
+            px12_readiness_symbols: [
+                ("ReadinessOutcome", "ReadinessReady"),
+                ("ReadinessOutcome", "ReadinessExpired"),
+                ("ReadinessEvent", "MemberReady"),
+                ("ReadinessEvent", "MemberReleased"),
+                ("ReadinessInterest", "ReadableInterest"),
+                ("ReadinessInterest", "WritableInterest"),
+                ("ReadinessInterest", "PeerClosedInterest"),
+                ("ReadinessInterest", "ChildExitedInterest"),
+                ("ReadinessMode", "LevelTriggered"),
+                ("ReadinessMode", "EdgeTriggered"),
+                ("ReadinessMode", "OneShot"),
+            ]
                 .map(|(owner, name)| format!("ctor:prelude::{owner}::{name}")),
         }
     }

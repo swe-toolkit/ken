@@ -39,7 +39,7 @@ fn px11_native_net_layout_matches_c_and_stream_offsets_pairwise() {
     record!(ResolveNameRequestV1; capability, name, port);
     record!(ReadinessRegisterRequestV1; set, member, member_kind, interest, mode, tag);
     record!(ReadinessDeregisterRequestV1; set, tag);
-    record!(ReadinessWaitRequestV1; set, deadline);
+    record!(ReadinessWaitRequestV1; set, deadline, deadline_in_domain);
     for field in ["stream", "buffer", "buffer_start", "length"] {
         assert_eq!(
             fact(&format!("OFFSET_NetReceiveRequestV1_{field}")),
@@ -846,24 +846,15 @@ fn px11_native_init_dispatch_confines_unix_listen_to_declared_root() {
     );
 }
 
-/// Transition sentinel until native readiness parity. MEASURED: well-sized
-/// aligned C request records refuse readiness operations at both ABI seats.
-/// CLAIMED: an unavailable readiness lane cannot enter native execution by
-/// directly calling the ABI. GAP: source N0001 is separately measured.
+/// Transition sentinel for future native rearm and event-counter support.
 #[test]
-fn readiness_records_are_represented_but_native_decode_refuses() {
+fn rearm_and_counter_records_refuse_native_requests() {
     use HostOpV1 as Op;
     fn refuse<T>(op: Op, request: &T) {
         assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
         assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
     }
-    refuse(Op::ReadinessOpen, &UnitRequestV1 { reserved: 0 });
-    refuse(Op::ReadinessRegister, &ReadinessRegisterRequestV1 {
-        set: 1, member: 2, member_kind: 8, interest: 0, mode: 0, tag: 7,
-    });
-    refuse(Op::ReadinessDeregister, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
     refuse(Op::ReadinessRearm, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
-    refuse(Op::ReadinessWait, &ReadinessWaitRequestV1 { set: 1, deadline: 100 });
     for (op, code, expected_offsets) in [
         (Op::EventCounterOpen, 0x0906, vec![]),
         (Op::EventCounterAdd, 0x0907, vec![
@@ -951,4 +942,102 @@ fn nonblocking_records_reuse_pairwise_layouts_but_native_decode_refuses() {
         });
     pair(Op::NetDatagramReceiveFrom, Op::NetDatagramReceiveFromNonblocking, 0x0713,
         &NetDatagramReceiveFromRequestV1 { socket: 1, buffer: 2, buffer_start: 3, length: 4 });
+}
+
+/// Normative compatibility vector: native readiness request and reply fields,
+/// with set admission before deadline-domain rejection.
+#[test]
+fn readiness_native_records_dispatch_and_reply_known_answers() {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::path::PathBuf;
+    struct TestDir(PathBuf);
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("ken-arch-d0-rdy-{}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let dir = TestDir(dir);
+    let cwd = std::fs::canonicalize(&dir.0).unwrap();
+    let uid = EffectiveUidSnapshotV1::scripted(1000);
+    let mut context = initialize_process_context_with_lookup(
+        RootPath::new(&cwd).unwrap(),
+        FsRootSpec::ExecutionStartCwd(Vec::new()),
+        AUTH_FULL,
+        1,
+        false,
+        crate::NetScopeV1::from_bits_v1(4).unwrap(),
+        None,
+        &[],
+        establish_process_posture_v1(Ok(uid), false),
+        Some(uid),
+        &crate::account_db_v1::LibcAccountHomeLookupV1,
+    )
+    .unwrap_or_else(|_| panic!("init"));
+    macro_rules! run {
+        ($op:expr, $record:expr) => {{
+            assert!(require_native_operation_v1($op).is_ok());
+            let (capability, resource, request) = unsafe { decode($op, $record) }.unwrap();
+            let result = dispatch_host_op_v1(
+                &mut context.host, &context.capabilities, &context.revocation,
+                &mut context.resources, $op, capability, resource, &request,
+            ).unwrap();
+            let mut reply: HostReplyV1 = unsafe { std::mem::zeroed() };
+            set_reply(&mut reply, result.outcome.clone(), &mut context);
+            let bytes = if reply.bytes.len == 0 { Vec::new() } else {
+                unsafe { std::slice::from_raw_parts(reply.bytes.data, reply.bytes.len) }.to_vec()
+            };
+            (result, reply.tag, reply.detail, bytes)
+        }};
+    }
+    let cap = context.capability.erased_identity();
+    let mut listen = |name: &str| -> (u64, PathBuf) {
+        let path = cwd.join(name);
+        let bytes = path.as_os_str().as_encoded_bytes().to_vec();
+        let record = NetListenRequestV1 {
+            capability: cap,
+            address: SocketAddressRecordV1 { family: 2, bytes: SliceV1 { data: bytes.as_ptr(), len: bytes.len() }, port: 0 },
+        };
+        let (result, tag, _, _) = run!(HostOpV1::NetListen, &record);
+        assert_eq!(tag, REPLY_RESOURCE, "{:?}", result.outcome);
+        (result.resource_token.unwrap().erased_identity(), path)
+    };
+    let (quiet, _) = listen("quiet.sock");
+    let (busy, busy_path) = listen("busy.sock");
+    let (open, tag, _, _) = run!(HostOpV1::ReadinessOpen, &UnitRequestV1 { reserved: 0 });
+    assert_eq!(tag, REPLY_RESOURCE);
+    assert!(matches!(open.outcome, CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceAcquired { resource_kind: crate::ResourceKindV1::ReadinessSet, .. })));
+    let set = open.resource_token.unwrap().erased_identity();
+    let listener_kind = 7; // resource_kind.SocketListener
+    for (member, member_tag) in [(quiet, 1u64), (busy, 2u64)] {
+        let (r, tag, _, _) = run!(HostOpV1::ReadinessRegister, &ReadinessRegisterRequestV1 {
+            set, member, member_kind: listener_kind, interest: 0, mode: 0, tag: member_tag });
+        assert_eq!(tag, REPLY_UNIT, "{:?}", r.outcome);
+    }
+    let _client = std::os::unix::net::UnixStream::connect(&busy_path).unwrap();
+    // Only the second-registered member is ready.
+    let (_, tag, _, bytes) = run!(HostOpV1::ReadinessWait, &ReadinessWaitRequestV1 { set, deadline: 0, deadline_in_domain: 1 });
+    assert_eq!(tag, REPLY_READINESS);
+    assert_eq!(bytes, [1, 0, 0, 0, 0, 0, 0, 0, /* MemberReady */ 0, /* Readable */ 0, 2, 0]);
+    // Deregister the ready tag: the next wait expires with count 0.
+    let (r, tag, _, _) = run!(HostOpV1::ReadinessDeregister, &ReadinessDeregisterRequestV1 { set, tag: 2 });
+    assert_eq!(tag, REPLY_UNIT, "{:?}", r.outcome);
+    let (_, tag, _, bytes) = run!(HostOpV1::ReadinessWait, &ReadinessWaitRequestV1 { set, deadline: 0, deadline_in_domain: 1 });
+    assert_eq!((tag, bytes), (REPLY_READINESS, vec![0u8; 8]));
+    // Out-of-domain deadline on a live set: InvalidInput, after admission.
+    let (r, tag, detail, _) = run!(HostOpV1::ReadinessWait, &ReadinessWaitRequestV1 { set, deadline: 0, deadline_in_domain: 0 });
+    assert_eq!(r.outcome, CanonicalOutcomeV1::Error(crate::SemanticErrorV1::Io(crate::IoErrorIdentityV1::InvalidInput)));
+    assert_eq!((tag, detail), (REPLY_ERROR, io_error_tag(crate::IoErrorIdentityV1::InvalidInput)));
+    // Release the quiet listener: the next wait reports MemberReleased 1.
+    let (_, _, _, _) = run!(HostOpV1::ResourceRelease, &ResourceRequestV1 { resource: quiet });
+    let (_, tag, _, bytes) = run!(HostOpV1::ReadinessWait, &ReadinessWaitRequestV1 { set, deadline: 0, deadline_in_domain: 1 });
+    assert_eq!((tag, bytes), (REPLY_READINESS, vec![1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0]));
+    // Release the set itself; an out-of-domain wait now reports Closed, not InvalidInput.
+    let (_, _, _, _) = run!(HostOpV1::ResourceRelease, &ResourceRequestV1 { resource: set });
+    let (r, tag, detail, _) = run!(HostOpV1::ReadinessWait, &ReadinessWaitRequestV1 { set, deadline: 0, deadline_in_domain: 0 });
+    assert_eq!(r.outcome, CanonicalOutcomeV1::Error(crate::SemanticErrorV1::Resource(crate::ResourceErrorV1::Closed)));
+    assert_eq!((tag, detail), (REPLY_RESOURCE_ERROR, 0));
+    // Malformed domain flag is refused by the decoder.
+    assert_eq!(unsafe { decode(HostOpV1::ReadinessWait, &ReadinessWaitRequestV1 { set, deadline: 0, deadline_in_domain: 2 }) }.err(), Some(-1));
 }

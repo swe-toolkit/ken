@@ -75,7 +75,7 @@ struct NetStreamOptionGetRequestV1 { uint64_t stream; uint64_t option; };
 struct ResolveNameRequestV1 { uint64_t capability; struct SliceV1 name; uint64_t port; };
 struct ReadinessRegisterRequestV1 { uint64_t set; uint64_t member; uint64_t member_kind; uint64_t interest; uint64_t mode; uint64_t tag; };
 struct ReadinessDeregisterRequestV1 { uint64_t set; uint64_t tag; };
-struct ReadinessWaitRequestV1 { uint64_t set; uint64_t deadline; };
+struct ReadinessWaitRequestV1 { uint64_t set; uint64_t deadline; uint64_t deadline_in_domain; };
 struct EventCounterAddRequestV1 { uint64_t counter; uint64_t amount; };
 struct EventCounterTakeRequestV1 { uint64_t counter; };
 struct MonotonicTimerArmRequestV1 { uint64_t timer; uint64_t first; uint64_t period; };
@@ -183,7 +183,7 @@ int main(void) {
     FACT_SIZE(ResolveNameRequestV1); FACT_ALIGN(ResolveNameRequestV1); FACT_OFFSET(ResolveNameRequestV1, capability); FACT_OFFSET(ResolveNameRequestV1, name); FACT_OFFSET(ResolveNameRequestV1, port);
     FACT_SIZE(ReadinessRegisterRequestV1); FACT_ALIGN(ReadinessRegisterRequestV1); FACT_OFFSET(ReadinessRegisterRequestV1, set); FACT_OFFSET(ReadinessRegisterRequestV1, member); FACT_OFFSET(ReadinessRegisterRequestV1, member_kind); FACT_OFFSET(ReadinessRegisterRequestV1, interest); FACT_OFFSET(ReadinessRegisterRequestV1, mode); FACT_OFFSET(ReadinessRegisterRequestV1, tag);
     FACT_SIZE(ReadinessDeregisterRequestV1); FACT_ALIGN(ReadinessDeregisterRequestV1); FACT_OFFSET(ReadinessDeregisterRequestV1, set); FACT_OFFSET(ReadinessDeregisterRequestV1, tag);
-    FACT_SIZE(ReadinessWaitRequestV1); FACT_ALIGN(ReadinessWaitRequestV1); FACT_OFFSET(ReadinessWaitRequestV1, set); FACT_OFFSET(ReadinessWaitRequestV1, deadline);
+    FACT_SIZE(ReadinessWaitRequestV1); FACT_ALIGN(ReadinessWaitRequestV1); FACT_OFFSET(ReadinessWaitRequestV1, set); FACT_OFFSET(ReadinessWaitRequestV1, deadline); FACT_OFFSET(ReadinessWaitRequestV1, deadline_in_domain);
     FACT_SIZE(EventCounterAddRequestV1); FACT_ALIGN(EventCounterAddRequestV1); FACT_OFFSET(EventCounterAddRequestV1, counter); FACT_OFFSET(EventCounterAddRequestV1, amount);
     FACT_SIZE(EventCounterTakeRequestV1); FACT_ALIGN(EventCounterTakeRequestV1); FACT_OFFSET(EventCounterTakeRequestV1, counter);
     FACT_SIZE(MonotonicTimerArmRequestV1); FACT_ALIGN(MonotonicTimerArmRequestV1); FACT_OFFSET(MonotonicTimerArmRequestV1, timer); FACT_OFFSET(MonotonicTimerArmRequestV1, first); FACT_OFFSET(MonotonicTimerArmRequestV1, period);
