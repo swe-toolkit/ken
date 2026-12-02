@@ -259,7 +259,7 @@ possession.
   `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush`, and
   `ConsoleOp.IsTerminal`. These retain their exact parents and do not reserve
   bare scoped leaves. `ResourceKind` contributes exactly
-  the twelve qualified paths `ResourceKind.FsHandle`, `ResourceKind.Buffer`,
+  the thirteen qualified paths `ResourceKind.FsHandle`, `ResourceKind.Buffer`,
   `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`,
   `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
   `ResourceKind.SocketListener`, `ResourceKind.SocketStream`,
