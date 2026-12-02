@@ -199,12 +199,12 @@ boundary.
 
 - promise class: durable host-behavior invariant.
 - spec: §1.16.2 and §1.16.6.
-- given: on a real host timerfd, read `n = monotonic_now`, arm a periodic
-  timer with `first = n + 20 ms` and `period = Some 20 ms`, and register
-  it at tag `1` with `EdgeTriggered` and `ReadableInterest`. Wait to
-  `n + 5 s`; read a fresh `r = monotonic_now` and, without taking, wait to
-  `r + 100 ms`; then
-  Take, read a fresh `s = monotonic_now`, and wait to `s + 5 s`.
+- given: on a real host timerfd, register a fresh disarmed timer at tag `1`
+  with `EdgeTriggered` and `ReadableInterest`. After registration, read
+  `n = monotonic_now` and arm a periodic timer with `first = n + 20 ms`
+  and `period = Some 20 ms`. Wait to `n + 5 s`; read a fresh
+  `r = monotonic_now` and, without taking, wait to `r + 100 ms`; then Take,
+  read a fresh `s = monotonic_now`, and wait to `s + 5 s`.
 - expect: the first wait returns
   `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`; the second
   returns `Ok ReadinessExpired` even though expiries are unread. Take
@@ -219,12 +219,13 @@ boundary.
 
 - promise class: durable host-behavior invariant.
 - spec: §1.16.2 and §1.16.6.
-- given: on a real host timerfd, read `n = monotonic_now`, arm with
-  `first = n + 10 ms` and `period = Some 10 ms`, and register it at tag
-  `1` as `OneShot` with `ReadableInterest`. Wait to `n + 5 s`, then read
-  a fresh `r = monotonic_now` and wait to `r + 100 ms` without taking.
-  Call `readiness_rearm`, read a fresh `s = monotonic_now`, wait to
-  `s + 5 s`, then Take.
+- given: on a real host timerfd, register a fresh disarmed timer at tag `1`
+  as `OneShot` with `ReadableInterest`. After registration, read
+  `n = monotonic_now` and arm with `first = n + 10 ms` and
+  `period = Some 10 ms`. Wait to `n + 5 s`, then read a fresh
+  `r = monotonic_now` and wait to `r + 100 ms` without taking. Call
+  `readiness_rearm`, read a fresh `s = monotonic_now`, wait to `s + 5 s`,
+  then Take.
 - expect: the first wait returns
   `Ok (ReadinessReady (MemberReady 1 ReadableInterest) [])`; the second
   returns `Ok ReadinessExpired` while expiries remain unread. Re-arm
