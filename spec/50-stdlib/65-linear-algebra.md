@@ -2223,3 +2223,61 @@ trace is one, and equality of that factor with zero would imply
 
 The §§1–27 roster is twelve operations, seventy laws and eighty-two
 public names. No operation or law type from §§1–26 changes.
+
+## 28. Left cancellation of vector and matrix sums
+
+> **Section 28 status: DRAFT v1 (SPEC-LINEAR-ALGEBRA-ADD-CANCEL-LEFT).**
+> Architect AC-0 (`evt_1197xjjvghwfx`) checked both laws in detached
+> scratch on `7274dfe4a`, with identical exact trusted `GlobalId` sets
+> (109 → 109) and no added `Axiom`. This is not assembled AC-T,
+> official seed execution, CI or landing evidence.
+
+`Algorithm.LinearAlgebra.NatMatrix` must export these public Transparent
+checked theorems in the main fence. Place `vector_add_cancel_left`
+immediately after `vector_add_zero_right` and before
+`vector_add_cancel_right`. Place `matrix_add_cancel_left` immediately
+after `matrix_add_zero_right` and before `matrix_add_cancel_right`.
+
+```ken
+pub theorem vector_add_cancel_left
+      (n : Nat)
+    : (xs : Vec Nat n)
+      → (ys : Vec Nat n)
+      → (zs : Vec Nat n)
+      → Equal (Vec Nat n) (vector_add n zs xs) (vector_add n zs ys)
+      → Equal (Vec Nat n) xs ys
+
+pub theorem matrix_add_cancel_left
+      (m : Nat) (n : Nat)
+    : (a : Vec (Vec Nat n) m)
+      → (b : Vec (Vec Nat n) m)
+      → (c : Vec (Vec Nat n) m)
+      → Equal (Vec (Vec Nat n) m) (matrix_add m n c a) (matrix_add m n c b)
+      → Equal (Vec (Vec Nat n) m) a b
+```
+
+In each law the same left summand, `zs` or `c`, appears on both sides
+of the sole sum-equality premise. The conclusion equates the right
+operands structurally. There is no distinctness, positivity or
+nonzero-dimension requirement. Without a shared summand the implication
+is false: at length one, `[1] + [0] = [0] + [1]`, but `[0]` and `[1]`
+are different. The same counterexample works for `1 × 1` matrices.
+
+Use `vector_add_comm` or `matrix_add_comm` to rewrite each side of the
+premise. For vectors, commute `xs + zs` to `zs + xs`, use the premise to
+reach `zs + ys`, then commute to `ys + zs`. Compose these equalities
+with `trans` and apply the corresponding §20 right-cancellation law.
+The matrix proof follows the same steps with `a`, `b` and `c`. No helper,
+import, induction, operation or export outside NatMatrix is added.
+Section 20 leaves left cancellation to clients; §28 publishes both left
+forms without changing either §20 law type.
+
+The [seed](../../conformance/stdlib/linear-algebra/seed-add-cancel-left.md)
+uses open applications of both laws and controls with equal sums but
+unshared left summands. An open application does not close by `Refl`:
+the right operands are distinct variables, not definitionally equal.
+The same conclusion can be proved by writing the commutativity and
+right-cancellation steps inline.
+
+The §§1–28 roster is twelve operations, seventy-two laws and eighty-four
+public names. No operation or law type from §§1–27 changes.

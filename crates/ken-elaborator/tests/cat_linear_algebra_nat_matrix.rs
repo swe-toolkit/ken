@@ -322,11 +322,11 @@ fn matrix_env() -> ElabEnv {
 /// PROMISE CLASS: transition sentinel for the exact published API: the next
 /// approved public declaration requires a reviewed inventory update. The
 /// trust, ownership and generic-law checks are durable invariants.
-/// MEASURED: the exact set of eighty-two public identities is selectively
+/// MEASURED: the exact set of eighty-four public identities is selectively
 /// importable, all have transparent bodies, and generic clients instantiate
 /// seventeen earlier propositions; the eight §16 laws have their own clients;
 /// the §14 law has a separate exact generic client in its named test;
-/// the §17, §22, §23, §25, §26 and §27 laws have separate open-dimension clients.
+/// the §17, §22, §23 and §§25–28 laws have separate open-dimension clients.
 /// CLAIMED: the public module exports checked, reusable dimension-safe laws.
 /// Private proof refactoring stays green; missing or extra exports and a
 /// changed trusted identity set fail.
@@ -416,6 +416,7 @@ fn public_operations_and_generic_laws_preserve_provider_trust_set() {
         "vector_scale_one",
         "vector_add_zero_left",
         "vector_add_zero_right",
+        "vector_add_cancel_left",
         "vector_add_cancel_right",
         "vector_add_eq_zero_left",
         "vector_add_eq_zero_right",
@@ -428,6 +429,7 @@ fn public_operations_and_generic_laws_preserve_provider_trust_set() {
         "matrix_vector_zero",
         "matrix_add_zero_left",
         "matrix_add_zero_right",
+        "matrix_add_cancel_left",
         "matrix_add_cancel_right",
         "matrix_add_eq_zero_left",
         "matrix_add_eq_zero_right",
@@ -471,7 +473,7 @@ fn public_operations_and_generic_laws_preserve_provider_trust_set() {
     }
     assert_eq!(
         visible, expected,
-        "the exact public set has eighty-two checked names and no private helper"
+        "the exact public set has eighty-four checked names and no private helper"
     );
     env.elaborate_file(
         r#"
@@ -1049,6 +1051,240 @@ fn false_sum_premise_refuses_at_its_own_refl_after_fresh_accepted_prefix() {
             && failure.start == refl
             && failure.end == refl + "Refl".len() => {}
         other => panic!("false sum premise must reject at its Refl: {other:?}"),
+    }
+}
+
+const LEFT_CANCEL_ACCEPTED: &str = r#"import Data.Vector.Vector (Vec, VNil, VCons)
+import Algorithm.LinearAlgebra.NatMatrix
+  (vector_add, matrix_add, vector_add_cancel_left, matrix_add_cancel_left)
+
+const n0 : Nat = Zero
+const n1 : Nat = Suc n0
+
+fn vector1 (x : Nat) : Vec Nat n1 = VCons Nat n0 x (VNil Nat)
+fn matrix1 (x : Nat) : Vec (Vec Nat n1) n1 =
+  VCons (Vec Nat n1) n0 (vector1 x) (VNil (Vec Nat n1))
+
+const v0 : Vec Nat n1 = vector1 n0
+const v1 : Vec Nat n1 = vector1 n1
+const m0 : Vec (Vec Nat n1) n1 = matrix1 n0
+const m1 : Vec (Vec Nat n1) n1 = matrix1 n1
+
+theorem vector_left_sum_is_one : Equal (Vec Nat n1) (vector_add n1 v1 v0) v1 = Refl
+theorem vector_right_sum_is_one : Equal (Vec Nat n1) (vector_add n1 v0 v1) v1 = Refl
+theorem matrix_left_sum_is_one : Equal (Vec (Vec Nat n1) n1) (matrix_add n1 n1 m1 m0) m1 = Refl
+theorem matrix_right_sum_is_one : Equal (Vec (Vec Nat n1) n1) (matrix_add n1 n1 m0 m1) m1 = Refl
+theorem vector_unshared_sums_equal
+  : Equal (Vec Nat n1) (vector_add n1 v1 v0) (vector_add n1 v0 v1) = Refl
+theorem matrix_unshared_sums_equal
+  : Equal (Vec (Vec Nat n1) n1) (matrix_add n1 n1 m1 m0) (matrix_add n1 n1 m0 m1) = Refl
+
+theorem vector_cancel_left_closed : Equal (Vec Nat n1) v0 v0 =
+  vector_add_cancel_left n1 v0 v0 v1 Refl
+theorem matrix_cancel_left_closed : Equal (Vec (Vec Nat n1) n1) m0 m0 =
+  matrix_add_cancel_left n1 n1 m0 m0 m1 Refl
+
+theorem vector_cancel_left_open
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n) (zs : Vec Nat n)
+      (sum_eq : Equal (Vec Nat n) (vector_add n zs xs) (vector_add n zs ys))
+    : Equal (Vec Nat n) xs ys =
+  vector_add_cancel_left n xs ys zs sum_eq
+
+theorem matrix_cancel_left_open
+      (rows : Nat) (cols : Nat)
+      (a : Vec (Vec Nat cols) rows)
+      (b : Vec (Vec Nat cols) rows)
+      (c : Vec (Vec Nat cols) rows)
+      (sum_eq : Equal
+        (Vec (Vec Nat cols) rows)
+        (matrix_add rows cols c a)
+        (matrix_add rows cols c b))
+    : Equal (Vec (Vec Nat cols) rows) a b =
+  matrix_add_cancel_left rows cols a b c sum_eq
+"#;
+
+/// SOURCE: Architect AC-0 and spec/50-stdlib/65-linear-algebra.md §28.
+/// PROMISE CLASS: durable invariant for the public laws and their clients.
+/// MEASURED: both public owners have checked bodies citing commutativity and
+/// right cancellation, and each open client cites its exact owner. Closed
+/// shared-summand clients and independently computed unshared sums also check.
+/// CLAIMED: left cancellation is checked and reusable at variable dimensions.
+/// THE GAP: citation measures the ruled route, not the only possible proof;
+/// the commutativity and right-cancellation steps can also be written inline.
+#[test]
+fn vector_and_matrix_add_left_cancel_public_clients_check() {
+    let mut env = matrix_env();
+    env.elaborate_file(LEFT_CANCEL_ACCEPTED)
+        .expect("open and closed left-cancellation clients check together");
+    for (law, comm, right, client) in [
+        (
+            "vector_add_cancel_left",
+            "vector_add_comm",
+            "vector_add_cancel_right",
+            "vector_cancel_left_open",
+        ),
+        (
+            "matrix_add_cancel_left",
+            "matrix_add_comm",
+            "matrix_add_cancel_right",
+            "matrix_cancel_left_open",
+        ),
+    ] {
+        let owner = env.globals[&format!("{MATRIX}.{law}")];
+        let (_, body) = env
+            .env
+            .transparent_body(owner)
+            .unwrap_or_else(|| panic!("{law} is a Transparent NatMatrix declaration"));
+        for dependency in [comm, right] {
+            let id = env.globals[&format!("{MATRIX}.{dependency}")];
+            assert!(term_contains_const(&body, id), "{law} cites {dependency}");
+        }
+        let (_, checked) = env
+            .env
+            .transparent_body(env.globals[client])
+            .unwrap_or_else(|| panic!("{client} has a checked body"));
+        assert!(term_contains_const(&checked, owner), "{client} cites {law}");
+    }
+}
+
+fn left_cancel_refusal(label: &str, appended: &str) -> (ElabError, Span) {
+    matrix_env()
+        .elaborate_file(LEFT_CANCEL_ACCEPTED)
+        .unwrap_or_else(|error| panic!("{label}: fresh accepted prefix: {error:?}"));
+    let candidate = format!("{LEFT_CANCEL_ACCEPTED}{appended}");
+    let declarations = parse_decls(appended).expect("isolated refusal parses");
+    let [SourceDecl::TheoremDecl { span, .. }] = declarations.as_slice() else {
+        panic!("{label}: append exactly one theorem");
+    };
+    let offset = LEFT_CANCEL_ACCEPTED.len();
+    let theorem = Span::new(offset + span.start, offset + span.end);
+    let error = matrix_env().elaborate_file(&candidate).expect_err(label);
+    (error, theorem)
+}
+
+/// SOURCE: Architect AC-0 r1, r2 and r7, spec/50-stdlib/65-linear-algebra.md §28.
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: each appended claim refuses at its own Refl token after a
+/// complete accepted control checks in a fresh environment.
+/// CLAIMED: distinct open operands are not convertible, and the closed
+/// unshared-sum twin's conclusion is false on the fixed one-entry vectors.
+/// THE GAP: this checks Refl, not the prover's ability to close true goals.
+#[test]
+fn left_cancellation_refl_refuses_at_its_own_token() {
+    for (label, row) in [
+        (
+            "r1_vector_open_refl",
+            r#"
+theorem r1_vector_open_refl
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n) (zs : Vec Nat n)
+      (sum_eq : Equal (Vec Nat n) (vector_add n zs xs) (vector_add n zs ys))
+    : Equal (Vec Nat n) xs ys = Refl
+"#,
+        ),
+        (
+            "r2_matrix_open_refl",
+            r#"
+theorem r2_matrix_open_refl
+      (rows : Nat) (cols : Nat)
+      (a : Vec (Vec Nat cols) rows)
+      (b : Vec (Vec Nat cols) rows)
+      (c : Vec (Vec Nat cols) rows)
+      (sum_eq : Equal
+        (Vec (Vec Nat cols) rows)
+        (matrix_add rows cols c a)
+        (matrix_add rows cols c b))
+    : Equal (Vec (Vec Nat cols) rows) a b = Refl
+"#,
+        ),
+        (
+            "r7_vector_conclusion_false",
+            r#"
+theorem r7_vector_conclusion_false : Equal (Vec Nat n1) v0 v1 = Refl
+"#,
+        ),
+    ] {
+        let (error, theorem) = left_cancel_refusal(label, row);
+        let refl = LEFT_CANCEL_ACCEPTED.len() + row.rfind("Refl").expect("row uses Refl");
+        let end = refl + "Refl".len();
+        assert!(theorem.start <= refl && end <= theorem.end);
+        match error {
+            ElabError::TypeMismatch { span, .. } if span.start == refl && span.end == end => {
+                eprintln!("{label}: TypeMismatch at its Refl token");
+            }
+            other => panic!("{label}: expected TypeMismatch at its Refl token, got {other:?}"),
+        }
+    }
+}
+
+/// SOURCE: Architect AC-0 r3–r6 and spec/50-stdlib/65-linear-algebra.md §28.
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: the closed and open unshared-summand applications each reach a
+/// kernel type mismatch in their own theorem, after fresh accepted controls.
+/// CLAIMED: equal sums without a shared left summand do not justify this
+/// cancellation. The closed controls show the twin's premise is inhabited.
+/// THE GAP: the tests distinguish these applications, not all ways two sums
+/// can be equal or all ways to prove equality of their right operands.
+#[test]
+fn left_cancellation_requires_a_shared_summand() {
+    for (label, row) in [
+        (
+            "r3_vector_unshared",
+            r#"
+theorem r3_vector_unshared
+      (sum_eq : Equal (Vec Nat n1) (vector_add n1 v1 v0) (vector_add n1 v0 v1))
+    : Equal (Vec Nat n1) v0 v1 =
+  vector_add_cancel_left n1 v0 v1 v1 sum_eq
+"#,
+        ),
+        (
+            "r4_matrix_unshared",
+            r#"
+theorem r4_matrix_unshared
+      (sum_eq : Equal (Vec (Vec Nat n1) n1) (matrix_add n1 n1 m1 m0) (matrix_add n1 n1 m0 m1))
+    : Equal (Vec (Vec Nat n1) n1) m0 m1 =
+  matrix_add_cancel_left n1 n1 m0 m1 m1 sum_eq
+"#,
+        ),
+        (
+            "r5_vector_open_unshared",
+            r#"
+theorem r5_vector_open_unshared
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n) (zs : Vec Nat n) (ws : Vec Nat n)
+      (sum_eq : Equal (Vec Nat n) (vector_add n zs xs) (vector_add n ws ys))
+    : Equal (Vec Nat n) xs ys =
+  vector_add_cancel_left n xs ys zs sum_eq
+"#,
+        ),
+        (
+            "r6_matrix_open_unshared",
+            r#"
+theorem r6_matrix_open_unshared
+      (rows : Nat) (cols : Nat)
+      (a : Vec (Vec Nat cols) rows)
+      (b : Vec (Vec Nat cols) rows)
+      (c : Vec (Vec Nat cols) rows)
+      (d : Vec (Vec Nat cols) rows)
+      (sum_eq : Equal
+        (Vec (Vec Nat cols) rows)
+        (matrix_add rows cols c a)
+        (matrix_add rows cols d b))
+    : Equal (Vec (Vec Nat cols) rows) a b =
+  matrix_add_cancel_left rows cols a b c sum_eq
+"#,
+        ),
+    ] {
+        let (error, theorem) = left_cancel_refusal(label, row);
+        match error {
+            ElabError::KernelRejected {
+                error: KernelError::TypeMismatch { .. },
+                span,
+            } if theorem.start <= span.start && span.end <= theorem.end => {
+                eprintln!("{label}: KernelRejected(TypeMismatch) at {span:?}");
+            }
+            other => {
+                panic!("{label}: expected a kernel type mismatch inside {theorem:?}, got {other:?}")
+            }
+        }
     }
 }
 

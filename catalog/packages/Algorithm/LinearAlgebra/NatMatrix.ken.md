@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and seventy algebraic laws have checked proofs.
+all arithmetic is exact, and seventy-two algebraic laws have checked proofs.
 
 ## Contents
 
@@ -26,8 +26,8 @@ The canonical operations follow their contract: componentwise addition,
 scaling, the zero vector and dot product, followed by matrix-vector
 multiplication, transpose, matrix product and diagonal identity. Row-wise
 matrix addition follows those operations and laws. Vector and matrix sum
-laws cover commutativity, associativity and right cancellation. The zero-sum
-laws show that each summand of a zero vector or matrix sum is itself zero.
+laws cover commutativity, associativity and left and right cancellation. The
+zero-sum laws show that each summand of a zero vector or matrix sum is itself zero.
 The vector laws also cover four scaling identities, successor-scale
 cancellation, four zero-vector unit laws and three
 zero-annihilation laws, followed by the zero matrix,
@@ -964,6 +964,33 @@ pub theorem vector_add_zero_right
         (vector_add_zero_right k tail_u)
   }
 
+pub theorem vector_add_cancel_left
+      (n : Nat)
+    : (xs : Vec Nat n)
+      → (ys : Vec Nat n)
+      → (zs : Vec Nat n)
+      → Equal (Vec Nat n) (vector_add n zs xs) (vector_add n zs ys)
+      → Equal (Vec Nat n) xs ys =
+  λxs ys zs sum_eq.
+    vector_add_cancel_right
+      n
+      xs
+      ys
+      zs
+      (trans
+        (Vec Nat n)
+        (vector_add n xs zs)
+        (vector_add n zs ys)
+        (vector_add n ys zs)
+        (trans
+          (Vec Nat n)
+          (vector_add n xs zs)
+          (vector_add n zs xs)
+          (vector_add n zs ys)
+          (vector_add_comm n xs zs)
+          sum_eq)
+        (vector_add_comm n zs ys))
+
 pub theorem vector_add_cancel_right
       (n : Nat)
     : (xs : Vec Nat n)
@@ -1190,6 +1217,34 @@ pub theorem matrix_add_zero_right
     a
     (matrix_add_comm m n a (matrix_zero m n))
     (matrix_add_zero_left m n a)
+
+pub theorem matrix_add_cancel_left
+      (m : Nat) (n : Nat)
+    : (a : Vec (Vec Nat n) m)
+      → (b : Vec (Vec Nat n) m)
+      → (c : Vec (Vec Nat n) m)
+      → Equal (Vec (Vec Nat n) m) (matrix_add m n c a) (matrix_add m n c b)
+      → Equal (Vec (Vec Nat n) m) a b =
+  λa b c sum_eq.
+    matrix_add_cancel_right
+      m
+      n
+      a
+      b
+      c
+      (trans
+        (Vec (Vec Nat n) m)
+        (matrix_add m n a c)
+        (matrix_add m n c b)
+        (matrix_add m n b c)
+        (trans
+          (Vec (Vec Nat n) m)
+          (matrix_add m n a c)
+          (matrix_add m n c a)
+          (matrix_add m n c b)
+          (matrix_add_comm m n a c)
+          sum_eq)
+        (matrix_add_comm m n c b))
 
 pub theorem matrix_add_cancel_right
       (m : Nat) (n : Nat)
@@ -5165,8 +5220,10 @@ private head and tail views to bring each
 sum into cons form. It cancels each head with `add_cancel_r` and combines
 head and tail equalities with the private vector eta bridge. Right
 cancellation for matrix addition applies the vector law to each head row
-and recurses on the remaining rows. Both proofs cover zero dimensions;
-left cancellation follows from the existing commutativity laws.
+and recurses on the remaining rows. Both proofs cover zero dimensions.
+The public left-cancellation laws commute each side of their premise with
+`vector_add_comm` or `matrix_add_comm`, then apply the corresponding right law
+without a helper or second induction.
 
 The left zero-sum laws use the same cons views. For vectors, `add::eq_zero_l`
 extracts a zero head and induction extracts a zero tail; the private eta
@@ -5282,8 +5339,8 @@ transposed-product reversal connect the same operations without adding a new
 matrix carrier; the row, empty-width and prepend proof stages stay private.
 `matrix_add` adds rows with `vector_add`; it neither truncates nor broadcasts,
 and the matrix sum laws hold for arbitrary well-typed dimensions. The
-vector sum laws supply commutativity, associativity and right cancellation,
-plus a zero-sum law for each summand. Matrix-vector application also
+vector sum laws supply commutativity, associativity and left and right
+cancellation, plus a zero-sum law for each summand. Matrix-vector application also
 preserves a sum or scaling in its vector argument;
 this differs from adding matrices while keeping the vector fixed. Vector
 scaling acts on an indexed sum, distributes a sum of factors, composes
@@ -5314,8 +5371,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–27 owns
-eighty-two public names across twelve operations and seventy laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–28 owns
+eighty-four public names across twelve operations and seventy-two laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -5370,16 +5427,19 @@ not `a × transpose a`, and adds no helper. None of the four laws requires a
 square input or introduces a Gram operation. The
 trace helpers for the corner entry, the minor and their transport steps
 also stay private.
-`vector_add_cancel_right` follows `vector_add_zero_right`, and
-`matrix_add_cancel_right` follows `matrix_add_zero_right`; their private
-projection, cons-view and eta proofs use the public Nat `add_cancel_r` and
-cancel each matrix row by the checked vector law. Each §23 zero-sum pair
-follows the corresponding right-cancellation law, left form first. Their
+`vector_add_cancel_left` and `vector_add_cancel_right` follow
+`vector_add_zero_right` in that order; `matrix_add_cancel_left` and
+`matrix_add_cancel_right` follow `matrix_add_zero_right` in that order. The
+left laws commute their premise and apply the right law, adding no helper.
+The right laws' private projection, cons-view and eta proofs use the public
+Nat `add_cancel_r` and cancel each matrix row by the checked vector law.
+Each §23 zero-sum pair follows the corresponding right-cancellation law,
+left form first. Their
 private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All seventy laws have
+and `mul_cancel_left` helpers remain private. All seventy-two laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
@@ -5426,7 +5486,9 @@ its generic law, checks rectangular and square trace and product values,
 and isolates the false square product-equality claim. The matrix package
 test also checks generic and closed right-cancellation clients, both
 zero-dimensional cases, the exact trusted-identity set and an isolated
-false sum premise. The
+false sum premise. The package test for the [left-cancellation
+seed][left-cancel-seed] checks both open laws, the closed shared-summand rows,
+the unshared-sum controls and the isolated refusals r1–r7. The
 [scale-cancellation seed](../../../../conformance/stdlib/linear-algebra/seed-scale-cancel.md)
 states generic successor-factor applications and contrasts inhabited
 factor-zero premises with false conclusions. The matrix package test checks
@@ -5453,4 +5515,5 @@ runs or claims of CI, publication or landing.
 [gram-kernel-seed]: ../../../../conformance/stdlib/linear-algebra/seed-gram-kernel.md
 [gram-zero-seed]: ../../../../conformance/stdlib/linear-algebra/seed-gram-zero.md
 [trace-zero-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-zero.md
+[left-cancel-seed]: ../../../../conformance/stdlib/linear-algebra/seed-add-cancel-left.md
 [scale-zero-matrix-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md
