@@ -949,7 +949,9 @@ Section 2.4 adds one public `find_below_stable` law: if the result is
 remains at the larger bound. `leq_suc_not_leq_same` stays private;
 there is no upward `None`-stability law, since a larger range can contain
 a first hit. §2.9 adds the downward law, `find_below_none_shrink`: `None`
-below a larger bound gives `None` below a smaller one. Architect's D0
+below a larger bound gives `None` below a smaller one. §2.10 adds
+`find_below_witness_rebound`: a `Some n` result below any bound is the
+result below every bound above `n`. Architect's D0
 checked the §2.4 generic proof with no new `Axiom` and equal scratch
 trusted identities 114 → 114. The §2.4
 catalog export, seed and package-owned test are now on main; the
