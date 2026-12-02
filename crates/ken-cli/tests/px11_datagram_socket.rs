@@ -136,14 +136,12 @@ fn assert_exchange(selector: &str) {
 /// so the fixture proves the sender by routing a reply to it; byte-exact
 /// equality with the sender's local address is the host-unit row
 /// `three_datagram_families_report_exact_bytes_and_sender`.
-#[test]
 fn px11_datagram_ipv4_exchange_reports_bytes_fit_and_routable_sender() {
     assert_exchange("4");
 }
 
 /// Promise class: durable invariant. The IPv6 loopback form of the IPv4 row,
 /// with the same MEASURED/CLAIMED/GAP statement for `::1`.
-#[test]
 fn px11_datagram_ipv6_exchange_reports_bytes_fit_and_routable_sender() {
     assert_exchange("6");
 }
@@ -155,7 +153,6 @@ fn px11_datagram_ipv6_exchange_reports_bytes_fit_and_routable_sender() {
 /// not; both pathnames remain after release. CLAIMED: the Unix sender is
 /// reported as its validated bind address. THE GAP: byte-exact equality is
 /// the host-unit row; the unlink-and-rebind residual is not exercised.
-#[test]
 fn px11_datagram_unix_exchange_reports_bytes_fit_and_validated_sender() {
     assert_exchange("unix");
 }
@@ -166,9 +163,45 @@ fn px11_datagram_unix_exchange_reports_bytes_fit_and_validated_sender() {
 /// truncation is reported as a typed fit, exactly when the datagram exceeds
 /// the window. THE GAP: dropping MSG_TRUNC from the receive leaf turns the
 /// fit into WholeDatagram and this row exits 54; that mutation is run by hand.
-#[test]
 fn px11_datagram_truncation_reports_truncated_fit_and_prefix() {
     assert_exchange("t");
+}
+
+/// Runs every named case, even after one fails, then fails naming each case
+/// that panicked. The cases share this test process's one native build.
+fn run_cases(cases: &[(&str, fn())]) {
+    let failed: Vec<&str> = cases
+        .iter()
+        .filter(|(_, case)| std::panic::catch_unwind(*case).is_err())
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(failed.is_empty(), "failed cases: {failed:?}");
+}
+
+/// Promise class: durable invariant. The rows below share one native build of
+/// `px11_datagram_exchange.ken`; each row runs in its own fresh roots on both
+/// lanes, and every row runs even when an earlier one fails.
+#[test]
+fn px11_datagram_exchange_rows_share_one_native_build() {
+    native_artifact("px11_datagram_exchange.ken", &EXCHANGE);
+    run_cases(&[
+        (
+            "ipv4",
+            px11_datagram_ipv4_exchange_reports_bytes_fit_and_routable_sender,
+        ),
+        (
+            "ipv6",
+            px11_datagram_ipv6_exchange_reports_bytes_fit_and_routable_sender,
+        ),
+        (
+            "unix",
+            px11_datagram_unix_exchange_reports_bytes_fit_and_validated_sender,
+        ),
+        (
+            "truncation",
+            px11_datagram_truncation_reports_truncated_fit_and_prefix,
+        ),
+    ]);
 }
 
 const RECEIPT_REPLY: &[u8] = b"ack";
@@ -433,7 +466,6 @@ fn stale_sender(later_leaf: &str, native: Option<&Path>) -> (Output, PathBuf, te
 /// interpreter cannot observe the recorded names; that the two names
 /// collide is shown by the mutation's exit 99 and measured directly by the
 /// host row `released_unix_datagram_name_is_not_attributed_to_a_later_bind`.
-#[test]
 fn px11_datagram_released_sender_is_not_reported_as_a_later_bind() {
     let artifact = native_artifact("px11_datagram_stale_sender.ken", &STALE_SENDER);
     let (output, later, _root) = stale_sender("s.sock", None);
@@ -452,7 +484,6 @@ fn px11_datagram_released_sender_is_not_reported_as_a_later_bind() {
 /// kernel-recorded spelling, not a new refusal. THE GAP: the live
 /// non-colliding sender is the Unix exchange row above and the host row
 /// `unix_datagram_live_sender_keeps_attribution_beside_a_released_name`.
-#[test]
 fn px11_datagram_released_sender_control_reports_the_raw_spelling() {
     let artifact = native_artifact("px11_datagram_stale_sender.ken", &STALE_SENDER);
     let (output, later, _root) = stale_sender("t.sock", None);
@@ -461,4 +492,22 @@ fn px11_datagram_released_sender_control_reports_the_raw_spelling() {
     assert_eq!(candidate.exists(), later.exists());
     assert_eq!(output.status.code(), Some(53), "{}", describe(&output));
     assert!(later.exists(), "C was bound");
+}
+
+/// Promise class: durable invariant. The rows below share one native build of
+/// `px11_datagram_stale_sender.ken`; each row runs in its own fresh roots on both
+/// lanes, and every row runs even when an earlier one fails.
+#[test]
+fn px11_datagram_released_sender_rows_share_one_native_build() {
+    native_artifact("px11_datagram_stale_sender.ken", &STALE_SENDER);
+    run_cases(&[
+        (
+            "same_leaf",
+            px11_datagram_released_sender_is_not_reported_as_a_later_bind,
+        ),
+        (
+            "different_leaf",
+            px11_datagram_released_sender_control_reports_the_raw_spelling,
+        ),
+    ]);
 }

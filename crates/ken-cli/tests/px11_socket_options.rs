@@ -598,7 +598,6 @@ fn px11_option_unix_stream_refuses_get_and_set_on_both_lanes() {
 /// pr 98 and live 98. CLAIMED: the native NetListenReusable lowering sets
 /// address reuse exactly as the interpreter does. THE GAP: the interpreter
 /// rows' TIME_WAIT premise stands; IPv4 only.
-#[test]
 fn px11_option_reusable_listener_modes_agree_on_both_lanes() {
     for (mode, expected) in [("rr", 0), ("pp", 98), ("pr", 98), ("live", 98)] {
         assert_lane_parity(
@@ -617,7 +616,6 @@ fn px11_option_reusable_listener_modes_agree_on_both_lanes() {
 /// the native reusable acquisition refuses a Unix address before any bind,
 /// as the interpreter does. THE GAP: the zero-leaf order is the host-unit
 /// row.
-#[test]
 fn px11_option_reusable_listener_refuses_unix_on_both_lanes() {
     let bound = assert_lane_parity(
         "px11_option_reuse.ken",
@@ -630,6 +628,35 @@ fn px11_option_reusable_listener_refuses_unix_on_both_lanes() {
         !bound,
         "a refused reusable Unix listen must not create an inode"
     );
+}
+
+/// Runs every named case, even after one fails, then fails naming each case
+/// that panicked. The cases share this test process's one native build.
+fn run_cases(cases: &[(&str, fn())]) {
+    let failed: Vec<&str> = cases
+        .iter()
+        .filter(|(_, case)| std::panic::catch_unwind(*case).is_err())
+        .map(|(name, _)| *name)
+        .collect();
+    assert!(failed.is_empty(), "failed cases: {failed:?}");
+}
+
+/// Promise class: durable invariant. The rows below share one native build of
+/// `px11_option_reuse.ken`; each row runs in its own fresh roots on both
+/// lanes, and every row runs even when an earlier one fails.
+#[test]
+fn px11_option_reusable_listener_lane_rows_share_one_native_build() {
+    native_artifact("px11_option_reuse.ken", &REUSE_ARTIFACT);
+    run_cases(&[
+        (
+            "modes",
+            px11_option_reusable_listener_modes_agree_on_both_lanes,
+        ),
+        (
+            "unix",
+            px11_option_reusable_listener_refuses_unix_on_both_lanes,
+        ),
+    ]);
 }
 
 /// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2; PX10-NATIVE-BRANCH-ALTERNATIVES

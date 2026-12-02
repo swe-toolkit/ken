@@ -503,33 +503,67 @@ fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
 /// CLAIMED: refusal is typed and readiness-specific, not a blanket FS/Net
 /// native rejection. THE GAP: native planning reports just one unavailable
 /// operation per build; the ABI gate separately covers all five codes.
-#[test]
-fn readiness_programs_refuse_native_by_typed_cause_but_streams_still_run() {
+fn assert_refuses_native_by_typed_cause(name: &str) {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
-    for name in [EXPIRY, PAIRS, CHILD, MODES] {
-        let out = tempfile::tempdir_in(root.path()).unwrap();
-        let output = native_build(name, out.path(), &profile);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
-        let refusal = stderr
-            .lines()
-            .find(|line| line.starts_with("error["))
-            .unwrap_or_else(|| panic!("{name}: {stderr}"));
-        assert!(refusal.starts_with("error[N0001]"), "{name}: {refusal}");
-        let reason = refusal
-            .split_once("unsupported runtime-IR lowering: Effect: effect ")
-            .unwrap_or_else(|| panic!("{name}: {refusal}"))
-            .1;
-        let last_code = if name == MODES { 2309 } else { 2308 };
-        assert!(
-            (2305..=last_code).any(|code| reason
-                .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))),
-            "{name}: {refusal}"
-        );
-        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
-    }
+    let out = tempfile::tempdir_in(root.path()).unwrap();
+    let output = native_build(name, out.path(), &profile);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
+    let refusal = stderr
+        .lines()
+        .find(|line| line.starts_with("error["))
+        .unwrap_or_else(|| panic!("{name}: {stderr}"));
+    assert!(refusal.starts_with("error[N0001]"), "{name}: {refusal}");
+    let reason = refusal
+        .split_once("unsupported runtime-IR lowering: Effect: effect ")
+        .unwrap_or_else(|| panic!("{name}: {refusal}"))
+        .1;
+    let last_code = if name == MODES { 2309 } else { 2308 };
+    assert!(
+        (2305..=last_code).any(|code| reason
+            .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))),
+        "{name}: {refusal}"
+    );
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
+/// Transition sentinel (retires with native readiness parity); see
+/// `assert_refuses_native_by_typed_cause`.
+#[test]
+fn readiness_expiry_program_refuses_native_by_typed_cause() {
+    assert_refuses_native_by_typed_cause(EXPIRY);
+}
+
+/// Transition sentinel (retires with native readiness parity); see
+/// `assert_refuses_native_by_typed_cause`.
+#[test]
+fn readiness_pairs_program_refuses_native_by_typed_cause() {
+    assert_refuses_native_by_typed_cause(PAIRS);
+}
+
+/// Transition sentinel (retires with native readiness parity); see
+/// `assert_refuses_native_by_typed_cause`.
+#[test]
+fn readiness_child_program_refuses_native_by_typed_cause() {
+    assert_refuses_native_by_typed_cause(CHILD);
+}
+
+/// Transition sentinel (retires with native readiness parity); see
+/// `assert_refuses_native_by_typed_cause`.
+#[test]
+fn readiness_modes_program_refuses_native_by_typed_cause() {
+    assert_refuses_native_by_typed_cause(MODES);
+}
+
+/// Transition sentinel (retires with native readiness parity).
+/// A stream-only twin builds and exchanges bytes.
+#[test]
+fn stream_only_native_control_builds_and_exchanges_bytes() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile.json");
+    std::fs::write(&profile, PROFILE).unwrap();
     let build = tempfile::tempdir_in(root.path()).unwrap();
     let native = native_build("px11_stream_exchange.ken", build.path(), &profile);
     assert_eq!(native.status.code(), Some(0), "{native:?}");
@@ -567,7 +601,8 @@ fn checked_event_counter_level_and_overflow_outcomes() {
 /// refusal emits an artifact. CLAIMED: the counter lane is unavailable in
 /// native execution. THE GAP: the planner reports one unavailable operation
 /// per build; the ABI test independently checks all three counter codes. The
-/// stream-only native control is in the readiness sentinel above.
+/// stream-only native control is the test
+/// `stream_only_native_control_builds_and_exchanges_bytes`.
 #[test]
 fn event_counter_program_refuses_native_by_typed_cause() {
     let root = tempfile::tempdir().unwrap();

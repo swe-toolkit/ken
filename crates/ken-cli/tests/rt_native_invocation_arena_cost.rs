@@ -149,17 +149,17 @@ fn delta(higher: ActivationRegionEndV1, lower: ActivationRegionEndV1) -> Activat
 /// The pinned literal is the fixed F1/F2 fixture's measured baseline, not a
 /// general rule for all payloads, write shapes, or future closure layouts.
 #[test]
-fn ac1_first_chain_level_write_d1_and_controls() {
+fn ac1_first_chain_level_write_d1() {
     let f1 = run_source(F1, "F1", 1, 4, 7);
     let f2 = run_source(F2, "F2", 2, 4, 7);
-    let vf1 = run_source(VF1, "VF1", 1, 4, 3);
-    let vf2 = run_source(VF2, "VF2", 2, 4, 3);
-    let f1_eightfold = run_source(F1, "F1_8x", 1, 8, 7);
-    eprintln!("ARENA_COST F1={f1:?}; F2={f2:?}; VF1={vf1:?}; VF2={vf2:?}; F1_8x={f1_eightfold:?}");
-
     let d1 = delta(f2, f1);
-    let payload_d1 = delta(vf2, vf1);
-    let pinned = ActivationRegionEndV1 {
+    let pinned = ac1_pinned();
+    eprintln!("ARENA_COST F1={f1:?}; F2={f2:?}; D1={d1:?}; pinned={pinned:?}");
+    assert_eq!(d1, pinned, "first chain-level write cost changed");
+}
+
+fn ac1_pinned() -> ActivationRegionEndV1 {
+    ActivationRegionEndV1 {
         invocation: RegionCountsV1 {
             nodes: 6,
             words: 103,
@@ -172,10 +172,28 @@ fn ac1_first_chain_level_write_d1_and_controls() {
             data_bytes: 0,
             native_int_limbs: 0,
         },
-    };
-    eprintln!("ARENA_COST D1={d1:?}; payload_D1={payload_d1:?}; pinned={pinned:?}");
-    assert_eq!(d1, pinned, "first chain-level write cost changed");
+    }
+}
+
+/// Promise: transition sentinel for D1 with the fixed three-byte payload.
+/// The actual native write-cost delta must match the first-chain pin.
+#[test]
+fn ac1_payload_variant_d1() {
+    let vf1 = run_source(VF1, "VF1", 1, 4, 3);
+    let vf2 = run_source(VF2, "VF2", 2, 4, 3);
+    let payload_d1 = delta(vf2, vf1);
+    let pinned = ac1_pinned();
+    eprintln!("ARENA_COST VF1={vf1:?}; VF2={vf2:?}; payload_D1={payload_d1:?}; pinned={pinned:?}");
     assert_eq!(payload_d1, pinned, "payload-variant D1 cost changed");
+}
+
+/// Promise: durable invariant for F1 at two admitted resource profile limits.
+/// Both runs reach normal return with the same region-end counts.
+#[test]
+fn ac1_profile_limits_do_not_affect_end_counts() {
+    let f1 = run_source(F1, "F1", 1, 4, 7);
+    let f1_eightfold = run_source(F1, "F1_8x", 1, 8, 7);
+    eprintln!("ARENA_COST F1={f1:?}; F1_8x={f1_eightfold:?}");
     assert_eq!(f1, f1_eightfold, "profile limits do not affect end counts");
 }
 
