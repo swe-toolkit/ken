@@ -902,7 +902,9 @@ and right-weakening laws make the elementary steps of the canonical order
 available to other packages. Addition recurses on its second argument. Its
 first bound carries an induction hypothesis through a successor
 using the canonical order's transitivity; the second bound reduces directly to
-its induction hypothesis.
+its induction hypothesis. `leq_nat_add_mono` combines a bound on each summand
+using the private right-addition equivalence, commuting the fixed left summand
+for the second step.
 
 ```ken
 pub theorem leq_nat_successor_bound (n : Nat) : Equal Bool (leq_nat n (Suc n)) True =
@@ -952,6 +954,45 @@ pub theorem leq_nat_suc_add_right
     Zero ↦ λh. h;
     Suc rest2 ↦ λh. leq_nat_suc_add_right smaller larger rest2 h
   }
+
+pub theorem leq_nat_add_mono
+      (a : Nat)
+      (b : Nat)
+      (c : Nat)
+      (d : Nat)
+      (left : Equal Bool (leq_nat a b) True)
+      (right : Equal Bool (leq_nat c d) True)
+    : Equal Bool (leq_nat (add a c) (add b d)) True =
+  (proof trans for leq_nat)
+    (add a c)
+    (add b c)
+    (add b d)
+    (trans
+      Bool
+      (leq_nat (add a c) (add b c))
+      (leq_nat a b)
+      True
+      (leq_nat_add_right_equiv a b c)
+      left)
+    (trans
+      Bool
+      (leq_nat (add b c) (add b d))
+      (leq_nat c d)
+      True
+      (trans
+        Bool
+        (leq_nat (add b c) (add b d))
+        (leq_nat (add c b) (add d b))
+        (leq_nat c d)
+        (leq_nat_cong_two
+          (add b c)
+          (add c b)
+          (add b d)
+          (add d b)
+          ((proof comm for add) b c)
+          ((proof comm for add) b d))
+        (leq_nat_add_right_equiv c d b))
+      right)
 ```
 
 ## 3. Using it
@@ -1252,8 +1293,9 @@ argument and its bridge exposes the canonical successor relation.
    `leq_nat` with their provider identities. It exports its defined-at `min`,
    `max`, `sub`, `compare`, and `lt_nat` operations; their three zero computation
    facts; fourteen attached `lt_nat` proofs; the successor and right-weakening
-   laws; two non-strict addition bounds and `leq_nat_suc_add_right`; the two
-   positive-right-multiplication order transports; the six `min`/`max` bounds
+   laws; two non-strict addition bounds, `leq_nat_suc_add_right` and two-sided
+   `leq_nat_add_mono`; the two positive-right-multiplication order transports;
+   the six `min`/`max` bounds
    and their eight selectors (`comm`, `assoc`, `absorb`, and `distrib` for each);
    the three `compare` agreements; the eight inductive `sub` proofs,
    including `sub::add_cancel`, `sub::leq_left`, `sub::left_mono`, and
@@ -1301,7 +1343,7 @@ argument and its bridge exposes the canonical successor relation.
    `compare::add_cancel_r` to cancel the common term in both cross sums
    after a unit translation. Consumers of exact rational values
    can import both positive-scaling order directions without constructing a
-   new `Ord Nat`.
+   new `Ord Nat`. NatMatrix's Cauchy–Schwarz law imports `leq_nat_add_mono`.
 7. **Validation evidence.** Deferred-boundary and compatibility-root identity
    controls check the carried dictionary, canonical relation and bridge
    identities, zero local registration, zero trust delta, examples, and

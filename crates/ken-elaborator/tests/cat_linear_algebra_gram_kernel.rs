@@ -109,7 +109,7 @@ fn seed_case<'a>(seed: &'a str, theorem: &str) -> &'a str {
     selected.unwrap_or_else(|| panic!("missing seed theorem {theorem}"))
 }
 
-/// MEASURED: exact trusted identities after the three providers stay equal
+/// MEASURED: exact trusted identities after the provider preload stay equal
 /// across NatMatrix loading, and a generic selective import cites its owned
 /// Transparent declaration. CLAIMED: the law is public without new trust.
 /// THE GAP: existing assumptions of the providers are inherited, not erased.
@@ -121,6 +121,8 @@ fn generic_gram_kernel_is_owned_public_and_adds_no_trust() {
         "Core.Logic.Transport",
         "Data.Numeric.Nat.Arithmetic",
         "Data.Vector.Vector",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&roots, provider)
             .unwrap_or_else(|error| panic!("provider {provider} root-loads: {error:?}"));

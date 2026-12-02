@@ -23,6 +23,8 @@ fn load_providers(env: &mut ElabEnv) {
         "Data.Vector.Vector",
         "Data.Numeric.Nat.Arithmetic",
         "Core.Logic.Transport",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&[root()], provider)
             .unwrap_or_else(|error| panic!("{provider} roots-loads: {error:?}"));
@@ -137,7 +139,7 @@ const FALSE_PRODUCT_COMM: &str = r#"theorem square_products_commute
 "#;
 
 /// SOURCE: spec/50-stdlib/65-linear-algebra.md §19, Architect AC-0.
-/// PROMISE CLASS: durable invariant. MEASURED: three providers load first;
+/// PROMISE CLASS: durable invariant. MEASURED: providers load first;
 /// the exact trusted GlobalId set is unchanged by loading NatMatrix. The
 /// public law has an owner-local Transparent body, private helpers reject
 /// import, and the selective open client uses the exact checked owner Const.

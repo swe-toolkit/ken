@@ -76,6 +76,8 @@ fn self_dot_zero_public_law_is_owned_transparent_and_trust_free() {
         "Core.Logic.Transport",
         "Data.Numeric.Nat.Arithmetic",
         "Data.Vector.Vector",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&[root()], provider)
             .unwrap_or_else(|error| panic!("{provider} root-loads: {error:?}"));

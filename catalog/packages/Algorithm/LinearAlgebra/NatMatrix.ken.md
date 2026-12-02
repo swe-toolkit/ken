@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and seventy-two algebraic laws have checked proofs.
+all arithmetic is exact, and seventy-three algebraic laws have checked proofs.
 
 ## Contents
 
@@ -35,12 +35,13 @@ its two unit laws for matrix addition and its action on every vector.
 Three further laws establish that the zero matrix absorbs products on
 both sides and that its transpose is zero. A zero self-dot conversely
 identifies the vector as zero, using Nat Arithmetic's zero-sum inversion
-laws and a private squared-head step. `matrix_scale` maps vector scaling over
-rows. Nine laws describe how it interacts with matrix addition, factor
-arithmetic, the zero matrix, transpose and multiplication. A tenth cancels
-successor scaling. `trace`
-sums the diagonal of a square matrix by recursion on its dimension, adding
-the corner entry to the trace of the trailing minor. Its five checked laws
+laws and a private squared-head step. Without any premise, the squared dot
+product is bounded by the product of the two self-dots. `matrix_scale` maps
+vector scaling over rows. Nine laws describe how it interacts with matrix
+addition, factor arithmetic, the zero matrix, transpose and multiplication.
+A tenth cancels successor scaling. `trace` sums the diagonal of a square
+matrix by recursion on its dimension, adding the corner entry to the trace of
+the trailing minor. Its five checked laws
 make it additive over `matrix_add`, homogeneous under `matrix_scale`,
 invariant under `transpose`, equal to the dimension on `identity` and zero
 on `matrix_zero`. A sixth law exchanges factors of a product under the
@@ -55,6 +56,10 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Numeric.Nat.Arithmetic
   (add, add_cancel_r, mul, mul_add_distrib_l, mul_add_distrib_r)
+
+import Core.Classes.LawfulClasses (leq_nat)
+
+import Data.Numeric.Nat.Order (leq_nat_add_mono)
 
 pub fn vector_add (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n) : Vec Nat n =
   zip_with Nat Nat Nat n add xs ys
@@ -1132,6 +1137,219 @@ pub theorem vector_zero_of_dot_self_zero
             k
             tail
             ((proof eq_zero_r for add) (mul x x) (dot k tail tail) self_zero))
+  }
+
+pub theorem dot_cauchy_schwarz
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n)
+    : Equal Bool
+        (leq_nat (mul (dot n xs ys) (dot n xs ys)) (mul (dot n xs xs) (dot n ys ys)))
+        True =
+  match xs {
+    VNil ↦ Proved;
+    VCons k x tail_xs ↦
+      match ys {
+        VCons _ y tail_ys ↦
+          let
+            head_cross = mul x y;
+            head_left = mul x x;
+            head_right = mul y y;
+            tail_cross = dot k tail_xs tail_ys;
+            tail_left = dot k tail_xs tail_xs;
+            tail_right = dot k tail_ys tail_ys;
+            scaled_left = vector_scale k y tail_xs;
+            scaled_right = vector_scale k x tail_ys;
+            scaled_cross = dot k scaled_left scaled_right;
+            mixed_cross = mul head_cross tail_cross;
+            scaled_cross_value =
+              trans
+                Nat
+                scaled_cross
+                (mul y (dot k tail_xs scaled_right))
+                mixed_cross
+                (dot_scale k y tail_xs scaled_right)
+                (trans
+                  Nat
+                  (mul y (dot k tail_xs scaled_right))
+                  (mul y (mul x tail_cross))
+                  mixed_cross
+                  (cong
+                    Nat
+                    Nat
+                    (dot k tail_xs scaled_right)
+                    (mul x tail_cross)
+                    (λz. mul y z)
+                    (dot_scale_right k x tail_xs tail_ys))
+                  (trans
+                    Nat
+                    (mul y (mul x tail_cross))
+                    (mul (mul y x) tail_cross)
+                    mixed_cross
+                    ((proof assoc for mul) y x tail_cross)
+                    (cong
+                      Nat
+                      Nat
+                      (mul y x)
+                      head_cross
+                      (λz. mul z tail_cross)
+                      ((proof comm for mul) y x))));
+            scaled_left_value =
+              trans
+                Nat
+                (dot k scaled_left scaled_left)
+                (mul y (mul y tail_left))
+                (mul tail_left head_right)
+                (trans
+                  Nat
+                  (dot k scaled_left scaled_left)
+                  (mul y (dot k tail_xs scaled_left))
+                  (mul y (mul y tail_left))
+                  (dot_scale k y tail_xs scaled_left)
+                  (cong
+                    Nat
+                    Nat
+                    (dot k tail_xs scaled_left)
+                    (mul y tail_left)
+                    (λz. mul y z)
+                    (dot_scale_right k y tail_xs tail_xs)))
+                (trans
+                  Nat
+                  (mul y (mul y tail_left))
+                  (mul head_right tail_left)
+                  (mul tail_left head_right)
+                  ((proof assoc for mul) y y tail_left)
+                  ((proof comm for mul) head_right tail_left));
+            scaled_right_value =
+              trans
+                Nat
+                (dot k scaled_right scaled_right)
+                (mul x (mul x tail_right))
+                (mul head_left tail_right)
+                (trans
+                  Nat
+                  (dot k scaled_right scaled_right)
+                  (mul x (dot k tail_ys scaled_right))
+                  (mul x (mul x tail_right))
+                  (dot_scale k x tail_ys scaled_right)
+                  (cong
+                    Nat
+                    Nat
+                    (dot k tail_ys scaled_right)
+                    (mul x tail_right)
+                    (λz. mul x z)
+                    (dot_scale_right k x tail_ys tail_ys)))
+                ((proof assoc for mul) x x tail_right);
+            cross_bound =
+              leq_transport
+                (add scaled_cross scaled_cross)
+                (add mixed_cross (mul tail_cross head_cross))
+                (add (dot k scaled_left scaled_left) (dot k scaled_right scaled_right))
+                (add (mul head_left tail_right) (mul tail_left head_right))
+                (trans
+                  Nat
+                  (add scaled_cross scaled_cross)
+                  (add mixed_cross scaled_cross)
+                  (add mixed_cross (mul tail_cross head_cross))
+                  (cong
+                    Nat
+                    Nat
+                    scaled_cross
+                    mixed_cross
+                    (λz. add z scaled_cross)
+                    scaled_cross_value)
+                  (cong
+                    Nat
+                    Nat
+                    scaled_cross
+                    (mul tail_cross head_cross)
+                    (λz. add mixed_cross z)
+                    (trans
+                      Nat
+                      scaled_cross
+                      mixed_cross
+                      (mul tail_cross head_cross)
+                      scaled_cross_value
+                      ((proof comm for mul) head_cross tail_cross))))
+                (trans
+                  Nat
+                  (add (dot k scaled_left scaled_left) (dot k scaled_right scaled_right))
+                  (add (mul tail_left head_right) (mul head_left tail_right))
+                  (add (mul head_left tail_right) (mul tail_left head_right))
+                  (trans
+                    Nat
+                    (add (dot k scaled_left scaled_left) (dot k scaled_right scaled_right))
+                    (add (mul tail_left head_right) (dot k scaled_right scaled_right))
+                    (add (mul tail_left head_right) (mul head_left tail_right))
+                    (cong
+                      Nat
+                      Nat
+                      (dot k scaled_left scaled_left)
+                      (mul tail_left head_right)
+                      (λz. add z (dot k scaled_right scaled_right))
+                      scaled_left_value)
+                    (cong
+                      Nat
+                      Nat
+                      (dot k scaled_right scaled_right)
+                      (mul head_left tail_right)
+                      (λz. add (mul tail_left head_right) z)
+                      scaled_right_value))
+                  ((proof comm for add) (mul tail_left head_right) (mul head_left tail_right)))
+                (dot_two_leq_self_sum k scaled_left scaled_right);
+            head_bound =
+              leq_transport
+                (mul head_cross head_cross)
+                (mul head_cross head_cross)
+                (mul head_cross head_cross)
+                (mul head_left head_right)
+                Refl
+                (mul_shuffle x y x y)
+                ((proof refl for leq_nat) (mul head_cross head_cross))
+          in
+            leq_transport
+              (add
+                (add (mul head_cross head_cross) (add mixed_cross (mul tail_cross head_cross)))
+                (mul tail_cross tail_cross))
+              (mul (add head_cross tail_cross) (add head_cross tail_cross))
+              (add
+                (add
+                  (mul head_left head_right)
+                  (add (mul head_left tail_right) (mul tail_left head_right)))
+                (mul tail_left tail_right))
+              (mul (add head_left tail_left) (add head_right tail_right))
+              (sym
+                Nat
+                (mul (add head_cross tail_cross) (add head_cross tail_cross))
+                (add
+                  (add
+                    (mul head_cross head_cross)
+                    (add mixed_cross (mul tail_cross head_cross)))
+                  (mul tail_cross tail_cross))
+                (mul_add_expand head_cross tail_cross head_cross tail_cross))
+              (sym
+                Nat
+                (mul (add head_left tail_left) (add head_right tail_right))
+                (add
+                  (add
+                    (mul head_left head_right)
+                    (add (mul head_left tail_right) (mul tail_left head_right)))
+                  (mul tail_left tail_right))
+                (mul_add_expand head_left tail_left head_right tail_right))
+              (leq_nat_add_mono
+                (add (mul head_cross head_cross) (add mixed_cross (mul tail_cross head_cross)))
+                (add
+                  (mul head_left head_right)
+                  (add (mul head_left tail_right) (mul tail_left head_right)))
+                (mul tail_cross tail_cross)
+                (mul tail_left tail_right)
+                (leq_nat_add_mono
+                  (mul head_cross head_cross)
+                  (mul head_left head_right)
+                  (add mixed_cross (mul tail_cross head_cross))
+                  (add (mul head_left tail_right) (mul tail_left head_right))
+                  head_bound
+                  cross_bound)
+                (dot_cauchy_schwarz k tail_xs tail_ys))
+      }
   }
 
 pub theorem vector_scale_zero_vector
@@ -3138,6 +3356,322 @@ theorem mul_self_eq_zero (x : Nat) : Equal Nat (mul x x) Zero → Equal Nat x Ze
     Zero ↦ λsquare_zero. Proved;
     Suc j ↦ λsquare_zero. absurd square_zero
   }
+
+theorem dot_two_leq_self_sum
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n)
+    : Equal Bool
+        (leq_nat (add (dot n xs ys) (dot n xs ys)) (add (dot n xs xs) (dot n ys ys)))
+        True =
+  match xs {
+    VNil ↦ Proved;
+    VCons k x tail_xs ↦
+      match ys {
+        VCons _ y tail_ys ↦
+          let
+            tail_cross = dot k tail_xs tail_ys;
+            tail_left = dot k tail_xs tail_xs;
+            tail_right = dot k tail_ys tail_ys
+          in
+            leq_transport
+              (add (add (mul x y) (mul x y)) (add tail_cross tail_cross))
+              (add (add (mul x y) tail_cross) (add (mul x y) tail_cross))
+              (add (add (mul x x) (mul y y)) (add tail_left tail_right))
+              (add (add (mul x x) tail_left) (add (mul y y) tail_right))
+              (add_shuffle (mul x y) (mul x y) tail_cross tail_cross)
+              (add_shuffle (mul x x) (mul y y) tail_left tail_right)
+              (leq_nat_add_mono
+                (add (mul x y) (mul x y))
+                (add (mul x x) (mul y y))
+                (add tail_cross tail_cross)
+                (add tail_left tail_right)
+                (two_mul_leq_squares x y)
+                (dot_two_leq_self_sum k tail_xs tail_ys))
+      }
+  }
+
+theorem two_mul_leq_squares
+      (a : Nat)
+    : (b : Nat)
+      → Equal Bool (leq_nat (add (mul a b) (mul a b)) (add (mul a a) (mul b b))) True =
+  match a {
+    Zero ↦
+      λb.
+        leq_transport
+          Zero
+          (add (mul Zero b) (mul Zero b))
+          (add (mul Zero Zero) (mul b b))
+          (add (mul Zero Zero) (mul b b))
+          (sym
+            Nat
+            (add (mul Zero b) (mul Zero b))
+            Zero
+            (cong Nat Nat (mul Zero b) Zero (λz. add z z) ((proof zero_l for mul) b)))
+          Refl
+          Proved;
+    Suc a2 ↦
+      λb.
+        match b {
+          Zero ↦ Proved;
+          Suc b2 ↦
+            let
+              cross = mul a2 b2;
+              left_square = mul a2 a2;
+              right_square = mul b2 b2;
+              cross_step = Suc (add a2 b2);
+              left_step = Suc (add a2 a2);
+              right_step = Suc (add b2 b2)
+            in
+              leq_transport
+                (add (add cross cross) (add cross_step cross_step))
+                (add (mul (Suc a2) (Suc b2)) (mul (Suc a2) (Suc b2)))
+                (add (add left_square right_square) (add left_step right_step))
+                (add (mul (Suc a2) (Suc a2)) (mul (Suc b2) (Suc b2)))
+                (trans
+                  Nat
+                  (add (add cross cross) (add cross_step cross_step))
+                  (add (add cross cross_step) (add cross cross_step))
+                  (add (mul (Suc a2) (Suc b2)) (mul (Suc a2) (Suc b2)))
+                  (add_shuffle cross cross cross_step cross_step)
+                  (cong
+                    Nat
+                    Nat
+                    (add cross cross_step)
+                    (mul (Suc a2) (Suc b2))
+                    (λz. add z z)
+                    (sym
+                      Nat
+                      (mul (Suc a2) (Suc b2))
+                      (add cross cross_step)
+                      (mul_suc_suc a2 b2))))
+                (trans
+                  Nat
+                  (add (add left_square right_square) (add left_step right_step))
+                  (add (add left_square left_step) (add right_square right_step))
+                  (add (mul (Suc a2) (Suc a2)) (mul (Suc b2) (Suc b2)))
+                  (add_shuffle left_square right_square left_step right_step)
+                  (trans
+                    Nat
+                    (add (add left_square left_step) (add right_square right_step))
+                    (add (mul (Suc a2) (Suc a2)) (add right_square right_step))
+                    (add (mul (Suc a2) (Suc a2)) (mul (Suc b2) (Suc b2)))
+                    (cong
+                      Nat
+                      Nat
+                      (add left_square left_step)
+                      (mul (Suc a2) (Suc a2))
+                      (λz. add z (add right_square right_step))
+                      (sym
+                        Nat
+                        (mul (Suc a2) (Suc a2))
+                        (add left_square left_step)
+                        (mul_suc_suc a2 a2)))
+                    (cong
+                      Nat
+                      Nat
+                      (add right_square right_step)
+                      (mul (Suc b2) (Suc b2))
+                      (λz. add (mul (Suc a2) (Suc a2)) z)
+                      (sym
+                        Nat
+                        (mul (Suc b2) (Suc b2))
+                        (add right_square right_step)
+                        (mul_suc_suc b2 b2)))))
+                (leq_nat_add_mono
+                  (add cross cross)
+                  (add left_square right_square)
+                  (add cross_step cross_step)
+                  (add left_step right_step)
+                  (two_mul_leq_squares a2 b2)
+                  (leq_transport
+                    (add cross_step cross_step)
+                    (add cross_step cross_step)
+                    (add cross_step cross_step)
+                    (add left_step right_step)
+                    Refl
+                    (cong
+                      Nat
+                      Nat
+                      (add (Suc (add a2 b2)) (add a2 b2))
+                      (add (Suc (add a2 a2)) (add b2 b2))
+                      (λz. Suc z)
+                      (trans
+                        Nat
+                        (add (Suc (add a2 b2)) (add a2 b2))
+                        (Suc (add (add a2 b2) (add a2 b2)))
+                        (add (Suc (add a2 a2)) (add b2 b2))
+                        ((proof suc_l for add) (add a2 b2) (add a2 b2))
+                        (trans
+                          Nat
+                          (Suc (add (add a2 b2) (add a2 b2)))
+                          (Suc (add (add a2 a2) (add b2 b2)))
+                          (add (Suc (add a2 a2)) (add b2 b2))
+                          (cong
+                            Nat
+                            Nat
+                            (add (add a2 b2) (add a2 b2))
+                            (add (add a2 a2) (add b2 b2))
+                            (λz. Suc z)
+                            (add_shuffle a2 b2 a2 b2))
+                          (sym
+                            Nat
+                            (add (Suc (add a2 a2)) (add b2 b2))
+                            (Suc (add (add a2 a2) (add b2 b2)))
+                            ((proof suc_l for add) (add a2 a2) (add b2 b2))))))
+                    ((proof refl for leq_nat) (add cross_step cross_step))))
+        }
+  }
+
+theorem mul_add_expand
+      (a : Nat) (b : Nat) (c : Nat) (d : Nat)
+    : Equal Nat
+        (mul (add a b) (add c d))
+        (add (add (mul a c) (add (mul a d) (mul b c))) (mul b d)) =
+  trans
+    Nat
+    (mul (add a b) (add c d))
+    (add (mul a (add c d)) (mul b (add c d)))
+    (add (add (mul a c) (add (mul a d) (mul b c))) (mul b d))
+    (mul_add_distrib_l a b (add c d))
+    (trans
+      Nat
+      (add (mul a (add c d)) (mul b (add c d)))
+      (add (add (mul a c) (mul a d)) (add (mul b c) (mul b d)))
+      (add (add (mul a c) (add (mul a d) (mul b c))) (mul b d))
+      (trans
+        Nat
+        (add (mul a (add c d)) (mul b (add c d)))
+        (add (add (mul a c) (mul a d)) (mul b (add c d)))
+        (add (add (mul a c) (mul a d)) (add (mul b c) (mul b d)))
+        (cong
+          Nat
+          Nat
+          (mul a (add c d))
+          (add (mul a c) (mul a d))
+          (λz. add z (mul b (add c d)))
+          (mul_add_distrib_r a c d))
+        (cong
+          Nat
+          Nat
+          (mul b (add c d))
+          (add (mul b c) (mul b d))
+          (λz. add (add (mul a c) (mul a d)) z)
+          (mul_add_distrib_r b c d)))
+      (add_regroup (mul a c) (mul a d) (mul b c) (mul b d)))
+
+theorem add_regroup
+      (a : Nat) (b : Nat) (c : Nat) (d : Nat)
+    : Equal Nat (add (add a b) (add c d)) (add (add a (add b c)) d) =
+  trans
+    Nat
+    (add (add a b) (add c d))
+    (add (add (add a b) c) d)
+    (add (add a (add b c)) d)
+    ((proof assoc for add) (add a b) c d)
+    (cong
+      Nat
+      Nat
+      (add (add a b) c)
+      (add a (add b c))
+      (λz. add z d)
+      (sym Nat (add a (add b c)) (add (add a b) c) ((proof assoc for add) a b c)))
+
+theorem mul_shuffle
+      (a : Nat) (b : Nat) (c : Nat) (d : Nat)
+    : Equal Nat (mul (mul a b) (mul c d)) (mul (mul a c) (mul b d)) =
+  trans
+    Nat
+    (mul (mul a b) (mul c d))
+    (mul a (mul b (mul c d)))
+    (mul (mul a c) (mul b d))
+    (sym
+      Nat
+      (mul a (mul b (mul c d)))
+      (mul (mul a b) (mul c d))
+      ((proof assoc for mul) a b (mul c d)))
+    (trans
+      Nat
+      (mul a (mul b (mul c d)))
+      (mul a (mul c (mul b d)))
+      (mul (mul a c) (mul b d))
+      (cong
+        Nat
+        Nat
+        (mul b (mul c d))
+        (mul c (mul b d))
+        (λz. mul a z)
+        (trans
+          Nat
+          (mul b (mul c d))
+          (mul (mul b c) d)
+          (mul c (mul b d))
+          ((proof assoc for mul) b c d)
+          (trans
+            Nat
+            (mul (mul b c) d)
+            (mul (mul c b) d)
+            (mul c (mul b d))
+            (cong Nat Nat (mul b c) (mul c b) (λz. mul z d) ((proof comm for mul) b c))
+            (sym Nat (mul c (mul b d)) (mul (mul c b) d) ((proof assoc for mul) c b d)))))
+      ((proof assoc for mul) a c (mul b d)))
+
+theorem mul_suc_suc
+      (a : Nat) (b : Nat)
+    : Equal Nat (mul (Suc a) (Suc b)) (add (mul a b) (Suc (add a b))) =
+  cong
+    Nat
+    Nat
+    (add (mul (Suc a) b) a)
+    (add (mul a b) (add a b))
+    (λz. Suc z)
+    (trans
+      Nat
+      (add (mul (Suc a) b) a)
+      (add (add (mul a b) b) a)
+      (add (mul a b) (add a b))
+      (cong Nat Nat (mul (Suc a) b) (add (mul a b) b) (λz. add z a) (mul_suc_left a b))
+      (trans
+        Nat
+        (add (add (mul a b) b) a)
+        (add (mul a b) (add b a))
+        (add (mul a b) (add a b))
+        (sym
+          Nat
+          (add (mul a b) (add b a))
+          (add (add (mul a b) b) a)
+          ((proof assoc for add) (mul a b) b a))
+        (cong Nat Nat (add b a) (add a b) (λz. add (mul a b) z) ((proof comm for add) b a))))
+
+theorem mul_suc_left (a : Nat) (b : Nat) : Equal Nat (mul (Suc a) b) (add (mul a b) b) =
+  trans
+    Nat
+    (mul (Suc a) b)
+    (add (mul a b) (mul (Suc Zero) b))
+    (add (mul a b) b)
+    (mul_add_distrib_l a (Suc Zero) b)
+    (cong Nat Nat (mul (Suc Zero) b) b (λz. add (mul a b) z) ((proof one_l for mul) b))
+
+theorem leq_transport
+      (a : Nat)
+      (a2 : Nat)
+      (b : Nat)
+      (b2 : Nat)
+      (left : Equal Nat a a2)
+      (right : Equal Nat b b2)
+      (bounded : Equal Bool (leq_nat a b) True)
+    : Equal Bool (leq_nat a2 b2) True =
+  trans
+    Bool
+    (leq_nat a2 b2)
+    (leq_nat a b)
+    True
+    (trans
+      Bool
+      (leq_nat a2 b2)
+      (leq_nat a b2)
+      (leq_nat a b)
+      (cong Nat Bool a2 a (λz. leq_nat z b2) (sym Nat a a2 left))
+      (cong Nat Bool b2 b (leq_nat a) (sym Nat b b2 right)))
+    bounded
 
 theorem transpose_zip_cons_empty
       (k : Nat)
@@ -5260,6 +5794,16 @@ zero vector: Nat Arithmetic's `add::eq_zero_l` and `add::eq_zero_r`
 isolate the squared head and the tail self-dot; private `mul_self_eq_zero`
 discharges the squared head, and `vector_cons_eq` assembles the inductive
 result.
+
+`dot_cauchy_schwarz` inducts on the first vector. In the successor case,
+expanding both products separates the head, cross and tail terms. The head
+terms are equal by rearranging factors; the induction hypothesis bounds the
+tail terms. For the cross terms, `dot_two_leq_self_sum` bounds twice the dot
+of two scaled tails by the sum of their self-dots. That vector bound lifts the
+scalar inequality `two_mul_leq_squares` along the tails. The proof rewrites
+the scaled dots with `dot_scale` and `dot_scale_right`, then combines the
+three bounds with Nat Order's `leq_nat_add_mono`.
+
 `vector_scale_zero_vector` inducts on the written length;
 the multiplication head reduces to zero. `matrix_vector_zero` transports
 the zero input through `matrix_vector_homogeneous` and zero scaling at both
@@ -5371,8 +5915,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–28 owns
-eighty-four public names across twelve operations and seventy-two laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–29 owns
+eighty-five public names across twelve operations and seventy-three laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -5394,7 +5938,9 @@ proof's `vector_cons_eq` also remains private. `vector_zero`,
 `dot_zero_left` are public in source order. The §11 laws `dot_zero_right`,
 `vector_scale_zero_vector` and `matrix_vector_zero` retain their relative
 order. The converse `vector_zero_of_dot_self_zero` follows
-`dot_zero_right` directly. `matrix_zero` follows `matrix_add`. The §12
+`dot_zero_right` directly. `dot_cauchy_schwarz` follows
+`vector_zero_of_dot_self_zero` directly; its eight proof helpers stay private
+and follow `mul_self_eq_zero`. `matrix_zero` follows `matrix_add`. The §12
 laws `matrix_add_zero_left`, `matrix_add_zero_right` and
 `matrix_vector_zero_matrix` follow `matrix_vector_zero` in that order.
 The three §13 laws `matrix_product_zero_left`,
@@ -5439,7 +5985,7 @@ private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All seventy-two laws have
+and `mul_cancel_left` helpers remain private. All seventy-three laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
@@ -5508,6 +6054,10 @@ refusals, and the arbitrary-product twin with checked counterexample controls.
 The [zero-matrix scaling seed][scale-zero-matrix-seed] checks the law with
 an open row count and contrasts the scaled identity with the zero matrix.
 The matrix package test checks these clients and their isolated refusals.
+The [Cauchy–Schwarz seed][cauchy-schwarz-seed] applies the law to open vectors
+and contrasts a strict bound for orthogonal vectors with equality for parallel
+vectors. The package test checks those clients and refuses the same-form
+orthogonal equality.
 These tests use root-loaded exports and are not official conformance-runner
 runs or claims of CI, publication or landing.
 
@@ -5517,3 +6067,4 @@ runs or claims of CI, publication or landing.
 [trace-zero-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-zero.md
 [left-cancel-seed]: ../../../../conformance/stdlib/linear-algebra/seed-add-cancel-left.md
 [scale-zero-matrix-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md
+[cauchy-schwarz-seed]: ../../../../conformance/stdlib/linear-algebra/seed-dot-cauchy-schwarz.md
