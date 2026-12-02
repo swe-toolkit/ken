@@ -2102,3 +2102,74 @@ official seed execution, CI or landing evidence.
 Section 27 adds one theorem (thirty-nine public theorems in total) and
 leaves the nine public functions and all §§1–26 operation and law types
 unchanged.
+
+## 28. A nested window is absorbed by the wider window
+
+`Data.Time.EventTrace` must export this public Transparent checked
+theorem in the §2 fence, immediately after `trace_window_commute` and
+before `trace_window_split`:
+
+```ken
+pub theorem trace_window_nested_absorb
+      (p : Type) (lo1 : Nat) (hi1 : Nat) (lo2 : Nat) (hi2 : Nat) (tr : List (Event p))
+    : Equal Bool (leq_nat lo2 lo1) True
+      → Equal Bool (leq_nat hi1 hi2) True
+      → Equal
+        (List (Event p))
+        (trace_window p lo2 hi2 (trace_window p lo1 hi1 tr))
+        (trace_window p lo1 hi1 tr)
+```
+
+If `lo2 ≤ lo1` and `hi1 ≤ hi2`, applying the outer window `[lo2, hi2)`
+after the inner window `[lo1, hi1)` leaves the inner result unchanged
+as a list, not just as a set of members. These are the only premises;
+no trace ordering or nonempty window is required. Section 11's
+commutation law alone does not identify the fused bounds. This law
+identifies them with the inner bounds under nesting.
+
+Apply §5's `trace_window_window p lo1 hi1 lo2 hi2 tr` to fuse the windows
+at `max lo1 lo2` and `min hi1 hi2`. Use `antisym for leq_nat` to identify
+each fused bound:
+
+- For the lower bound, `least for max` uses reflexivity at `lo1` and the
+  first premise to give `max lo1 lo2 ≤ lo1`. `left_leq for max` gives
+  `lo1 ≤ max lo1 lo2`.
+- For the upper bound, `leq_left for min` gives `min hi1 hi2 ≤ hi1`.
+  `greatest for min` uses reflexivity at `hi1` and the second premise
+  to give `hi1 ≤ min hi1 hi2`.
+
+`IsTrue b` unfolds to `Equal Bool b True`, so the premises feed the
+Nat.Order proofs directly. Use `cong` under `trace_window` first on the
+lower bound with the fused upper bound fixed, then on the upper bound
+with `lo1` fixed. An inner `trans` composes those rewrites; an outer
+`trans` composes them with fusion. Both antisymmetry steps stay inline.
+No helper, import, export outside EventTrace, or `Axiom` is added.
+
+Architect AC-0 (`evt_2ftaqzwr4g1ke`) checked the law in scratch on
+`c638da4b7` (`arch_d0_nested_absorb`, 1/1, rc 0 on both runs). The exact
+trusted `GlobalId` sets before and after loading EventTrace with its
+providers preloaded were equal (114 → 114). The law was EventTrace-owned
+and Transparent and cited `trace_window_window`.
+
+The [seed](../../conformance/stdlib/time-and-events/seed-window-nested-absorb.md)
+uses the law with `p`, both pairs of bounds and the trace open and with
+both premises supplied. In D0, replacing that application with a proof
+that ignores the premises and uses `Refl` or `Proved` refused. These are
+scratch observations, not additional seed refusal rows. The closed
+instance uses the law with `Proved` for both premises: on events at
+1, 4 and 7, `[3, 6)` inside `[1, 9)` yields `[e4]` with or without the
+outer window, as independent `Refl` controls show.
+
+On the same trace, `[1, 6)` alone gives `[e1, e4]`, but applying
+`[3, 9)` afterward gives `[e4]`. Independent `Refl` controls check both
+lists. The twin appends only the false equality of these results to a
+fresh accepted prefix and refuses at its own `Refl`. The twin does not
+assume the nesting premises, which would make the implication vacuously
+true, or try to prove a false nesting premise, which would only test
+premise refusal. The closed rows compute; they distinguish the results
+but do not establish the generic law. These are scratch results, not
+assembled AC-T, official seed execution, CI or landing evidence.
+
+Section 28 adds one theorem (forty public theorems in total) and leaves
+the nine public functions and all §§1–27 operation and law types
+unchanged.
