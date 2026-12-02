@@ -3,7 +3,7 @@
 Points and axis-aligned boxes over `Nat` have total, exact membership and
 geometry operations. Six box-and-distance laws, ten structural
 commutativity, associativity, absorption, idempotence and distribution laws,
-four metric laws, two corner-membership laws, seven corner-wise containment
+five metric laws, two corner-membership laws, seven corner-wise containment
 laws, eight inclusion-order laws, three area laws, column-split and row-split
 area laws, and three point-box laws carry kernel-checked generic proofs.
 
@@ -31,8 +31,8 @@ The two constructors are exported separately from their carrier types so a
 client can build a point and a box. Five original operations and six
 box-and-distance laws lead the definition; ten structural commutativity,
 associativity, absorption, idempotence and distribution laws follow
-intersection and hull, ahead of the four metric laws. The two corner-membership
-laws follow the four metric laws, and `contains_point_box` and
+intersection and hull, ahead of the five metric laws. The two corner-membership
+laws follow the five metric laws, and `contains_point_box` and
 `contains_point_box_equal` follow them. The corner-wise `inside` operation
 and its seven laws come next, then the eight
 inclusion-order laws, followed by `area`, its three laws, `area_point_box`,
@@ -55,7 +55,13 @@ import Core.Classes.LawfulClasses (IsTrue, leq_nat, bool_and)
 import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_l, mul_add_distrib_r)
 
 import Data.Numeric.Nat.Order
-  (min, max, sub, leq_nat_add_left_bound, leq_nat_weaken_right, leq_nat_mul_right_mono)
+  (min,
+    max,
+    sub,
+    leq_nat_add_left_bound,
+    leq_nat_weaken_right,
+    leq_nat_mul_right_mono,
+    mul_sub_distrib_l)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -1124,6 +1130,41 @@ pub proof translate for manhattan
       (add (axis_distance px qx))
       (axis_distance_translate py qy dy))
 
+pub proof scale for manhattan
+      (px : Nat) (py : Nat) (qx : Nat) (qy : Nat) (k : Nat)
+    : Equal Nat
+        (manhattan (MkPoint (mul px k) (mul py k)) (MkPoint (mul qx k) (mul qy k)))
+        (mul (manhattan (MkPoint px py) (MkPoint qx qy)) k) =
+  trans
+    Nat
+    (add (axis_distance (mul px k) (mul qx k)) (axis_distance (mul py k) (mul qy k)))
+    (add (mul (axis_distance px qx) k) (mul (axis_distance py qy) k))
+    (mul (add (axis_distance px qx) (axis_distance py qy)) k)
+    (trans
+      Nat
+      (add (axis_distance (mul px k) (mul qx k)) (axis_distance (mul py k) (mul qy k)))
+      (add (mul (axis_distance px qx) k) (axis_distance (mul py k) (mul qy k)))
+      (add (mul (axis_distance px qx) k) (mul (axis_distance py qy) k))
+      (cong
+        Nat
+        Nat
+        (axis_distance (mul px k) (mul qx k))
+        (mul (axis_distance px qx) k)
+        (add_right (axis_distance (mul py k) (mul qy k)))
+        (axis_distance_scale px qx k))
+      (cong
+        Nat
+        Nat
+        (axis_distance (mul py k) (mul qy k))
+        (mul (axis_distance py qy) k)
+        (add (mul (axis_distance px qx) k))
+        (axis_distance_scale py qy k)))
+    (sym
+      Nat
+      (mul (add (axis_distance px qx) (axis_distance py qy)) k)
+      (add (mul (axis_distance px qx) k) (mul (axis_distance py qy) k))
+      (mul_add_distrib_l (axis_distance px qx) (axis_distance py qy) k))
+
 pub theorem contains_lo_corner
       (lo : Point) (hi : Point) (p : Point)
     : IsTrue (contains (MkBox lo hi) p) → IsTrue (contains (MkBox lo hi) lo) =
@@ -1405,6 +1446,39 @@ theorem axis_distance_translate
     Zero ↦ Refl;
     Suc k ↦ axis_distance_translate a b k
   }
+
+theorem axis_distance_scale
+      (a : Nat) (b : Nat) (k : Nat)
+    : Equal Nat (axis_distance (mul a k) (mul b k)) (mul (axis_distance a b) k) =
+  sym
+    Nat
+    (mul (axis_distance a b) k)
+    (axis_distance (mul a k) (mul b k))
+    (trans
+      Nat
+      (mul (add (sub a b) (sub b a)) k)
+      (add (mul (sub a b) k) (mul (sub b a) k))
+      (add (sub (mul a k) (mul b k)) (sub (mul b k) (mul a k)))
+      (mul_add_distrib_l (sub a b) (sub b a) k)
+      (trans
+        Nat
+        (add (mul (sub a b) k) (mul (sub b a) k))
+        (add (sub (mul a k) (mul b k)) (mul (sub b a) k))
+        (add (sub (mul a k) (mul b k)) (sub (mul b k) (mul a k)))
+        (cong
+          Nat
+          Nat
+          (mul (sub a b) k)
+          (sub (mul a k) (mul b k))
+          (add_right (mul (sub b a) k))
+          (mul_sub_distrib_l a b k))
+        (cong
+          Nat
+          Nat
+          (mul (sub b a) k)
+          (sub (mul b k) (mul a k))
+          (add (sub (mul a k) (mul b k)))
+          (mul_sub_distrib_l b a k))))
 
 fn point_with_x (x : Nat) (y : Nat) : Point = MkPoint x y
 
@@ -2778,6 +2852,11 @@ offset: zero leaves the coordinates unchanged, and a successor adds one to
 both ends of each saturated subtraction, which cancels by reduction. No
 ordering premise is needed. Scaling is different: doubling every coordinate
 of `(0, 0)` and `(1, 0)` changes the distance from one to two.
+`manhattan::scale` gives the exact change: multiplying both points'
+coordinates by the same factor `k` multiplies the distance by `k`. The
+private `axis_distance_scale` uses `mul_sub_distrib_l` for each saturated
+subtraction and `mul_add_distrib_l` for their sum. The public proof then
+combines the two scaled axis distances using `mul_add_distrib_l` again.
 
 `contains_lo_corner` and `contains_hi_corner` project both axis memberships
 from the point witness, apply the corresponding private
@@ -2914,10 +2993,11 @@ this interface.
 
 ## 7. Trust & derivation
 
-1. **Contract.** [Exact geometry, §§1–17, §20 and §§24–26](../../../../spec/50-stdlib/67-geometry.md)
-   specifies the seven operations and forty-six public checked law types,
+1. **Contract.** [Exact geometry, §§1–17, §20, §§24–26 and §28](../../../../spec/50-stdlib/67-geometry.md)
+   specifies the seven operations and forty-seven public checked law types,
    including the two structural distribution, two corner-membership,
-   inside-antisymmetry, three point-box and Manhattan translation laws.
+   inside-antisymmetry, three point-box and Manhattan translation and
+   scaling laws.
 2. **Public API.** `Point`, `MkPoint`, `Box`, `MkBox`, `axis_contains`,
    `contains`, `intersect`, `hull`, `manhattan`, `intersect_sound`,
    `intersect_complete`, `hull_contains_left`, `hull_contains_right`,
@@ -2926,8 +3006,9 @@ this interface.
    `intersect_idempotent`, `hull_idempotent`, `intersect_hull_distrib`,
    `hull_intersect_distrib`, `manhattan_symm`,
    `manhattan_self`, `manhattan_triangle`, `manhattan_zero_equal`,
-   `manhattan_box_diameter`, `manhattan::translate`, `contains_lo_corner`,
-   `contains_hi_corner`, `contains_point_box`, `contains_point_box_equal`,
+   `manhattan_box_diameter`, `manhattan::translate`, `manhattan::scale`,
+   `contains_lo_corner`, `contains_hi_corner`, `contains_point_box`,
+   `contains_point_box_equal`,
    `inside`, `inside_sound`, `inside_refl`, `intersect_inside_left`,
    `intersect_inside_right`,
    `inside_hull_left`, `inside_hull_right`, `inside_complete`, `inside_trans`,
@@ -3005,6 +3086,10 @@ this interface.
    both a computation-only proof and a false scaling claim. Its package test
    checks corresponding clients and compares trusted identities; it does
    not run the official conformance runner.
+   The [scaling seed][scale-seed] applies the law to arbitrary coordinates
+   and a shared factor, then checks that scaling a distance of one by two
+   gives a distance of two. Its package test checks both law uses, the
+   independent distance controls, and the refusal of scaling invariance.
    The [corner-membership seed](../../../../conformance/stdlib/geometry/seed-box-corner-membership.md)
    is authored in this candidate but has not been Ken-checked or officially
    conformance-run. The package-owned test checks both generic public laws and
@@ -3046,3 +3131,4 @@ this interface.
    generic law bodies.
 
 [id]: ../../../../conformance/stdlib/geometry/seed-box-intersect-hull-idempotence.md
+[scale-seed]: ../../../../conformance/stdlib/geometry/seed-manhattan-scale.md
