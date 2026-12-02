@@ -8,7 +8,11 @@ Inc B base: `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`.
 PX12-EVENTFD Architect AC-0: `evt_xxtdvmd7w3sq` on exact base
 `1b9e29428e82068bba9b8f8b4568590cec13b887`.
 PX12-TIMERFD Architect AC-0: `evt_7qge9qddm64f8` on exact base
-`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`. These describe conformance
+`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`.
+PX12-SIGNALFD Architect AC-0: `evt_3rtqj6cb0hpae` on exact base
+`3ac4e7e754d17346235a9fd9a82b757d57b2897d`.
+Reviewed Spec child: `b15902e210af1a050c6dfeb558b8f0538d56b254`,
+Spec Leader approval `evt_4r87enpyvd1aj`. These describe conformance
 cases, not results from an official runner. The native readiness
 operations remain unavailable.
 
@@ -57,18 +61,20 @@ operations remain unavailable.
 
 - promise class: normative compatibility vector for the exported sums and
   existing `IOError` identity.
-- spec: `38 §1.8`, `§1.13`, `§1.16.4–§1.16.6`.
+- spec: `38 §1.8`, `§1.13`, `§1.16.4–§1.16.7`.
 - given: import `ReadinessOperation`, its constructors in order
   `OpenReadinessSet`, `RegisterReadiness`, `DeregisterReadiness`,
   `WaitReadiness`, `RearmReadiness`, `OpenEventCounter`, `AddEventCounter`,
   `TakeEventCounter`, `OpenMonotonicTimer`, `ArmMonotonicTimer`,
-  `DisarmMonotonicTimer` and `TakeMonotonicTimer`, plus `ReadinessOp`,
-  `ReadinessResource`, `EventCounterResource`, `MonotonicTimerResource`,
-  `MkSystemError`, and the classification functions from
-  `Capability.System.Error`. Wrap `IOError.Interrupted` for each
+  `DisarmMonotonicTimer`, `TakeMonotonicTimer`, `ClaimSignals` and
+  `TakeSignal`, plus `ReadinessOp`, `ReadinessResource`,
+  `EventCounterResource`, `MonotonicTimerResource`, and
+  `SignalClaimResource`, `MkSystemError`, and the classification functions
+  from `Capability.System.Error`. Wrap `IOError.Interrupted` for each
   `ReadinessOperation` with `NoSafeContext`. Wrap `IOError.InvalidInput`
-  for each EventCounter and MonotonicTimer operation with its matching
-  resource reference. Check every constructor via exhaustive matches.
+  with `NoSafeContext` for each EventCounter, MonotonicTimer and SignalClaim
+  operation, using its matching resource reference. Check every constructor
+  via exhaustive matches.
 - expect: the envelope carries the original cause, the exact operation and
   the nullary resource reference; it has no token, fd, or member address.
   The five readiness-set operation classifications remain unchanged:
@@ -77,7 +83,9 @@ operations remain unavailable.
   `OpenEventCounter`, `AddEventCounter` and `TakeEventCounter` are each
   `NonIdempotent`. `OpenMonotonicTimer`, `ArmMonotonicTimer` and
   `TakeMonotonicTimer` are `NonIdempotent`; `DisarmMonotonicTimer` is
-  `Idempotent`. A transient wait failure yields
+  `Idempotent`. `ClaimSignals` and `TakeSignal` are each `NonIdempotent`,
+  appended in that order after `TakeMonotonicTimer`. `SignalClaimResource`
+  follows `MonotonicTimerResource`. A transient wait failure yields
   `RetryUnsafeNonIdempotent`; a transient re-arm failure yields
   `RetryAdvised`. `IOError.Revoked` remains `Permanent` and yields
   `DoNotRetryPermanent`.

@@ -33,6 +33,13 @@ shrinks by exactly the named ids) is **ES2's build-verification**, a separate
 `trusted_base()`-delta assertion. The sort-analysis below remains its own
 historical evidence, not a substitute for that execution.
 
+PX12-SIGNALFD adds `ResourceKind.SignalClaim` as the fourteenth scoped
+constructor path; it does not change the 58-name floor-identity count, because
+constructor paths are separate from that roster. This follows Architect AC-0
+`evt_3rtqj6cb0hpae` and reviewed Spec child
+`b15902e210af1a050c6dfeb558b8f0538d56b254` (`evt_4r87enpyvd1aj`) on the
+assigned base. It is not a measurement of this authored seed.
+
 ## A. The built-in set (irreducibility witnesses)
 
 The surface TCB — each is **irreducible** (no Ken derivation path); a path
@@ -73,7 +80,7 @@ Neither arm is a catch-all (`64 §1`).
 | **`eqChar`** | internal provision: comparator required by `Char ==` and character-literal matching (`30-taxonomy §4`, `37 §2.5`) | checked `Char → Char → Bool` operation with an exact registered ID; not a type or constructor family. |
 | **`List`** | signature: `String ↔ List Char` and `Bytes ↔ List UInt8` | ordinary checked `data List`; signature-named at two independent primitive surfaces. |
 | **`Option`** | signature: `bytes_at` and `bytes_slice` results | ordinary checked `data Option a = None \| Some a`; strict source must name and eliminate the exact result family. |
-| **`ResourceKind`** | signature: `Resource : ResourceKind → Type` | ordinary checked `data ResourceKind = FsHandle \| Buffer \| Mapping \| SpawnPlan \| ChildProcess \| PipeRead \| PipeWrite \| SocketListener \| SocketStream \| SocketDatagram \| ReadinessSet \| EventCounter \| MonotonicTimer`; the opaque primitive former needs this exact parameter identity. Source uses the thirteen scoped paths `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`, and `ResourceKind.MonotonicTimer`. |
+| **`ResourceKind`** | signature: `Resource : ResourceKind → Type` | ordinary checked `data ResourceKind = FsHandle \| Buffer \| Mapping \| SpawnPlan \| ChildProcess \| PipeRead \| PipeWrite \| SocketListener \| SocketStream \| SocketDatagram \| ReadinessSet \| EventCounter \| MonotonicTimer \| SignalClaim`; the opaque primitive former needs this exact parameter identity. Source uses the fourteen scoped paths `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`, `ResourceKind.MonotonicTimer`, and `ResourceKind.SignalClaim`. |
 | **`Result`** | signature: `bytes_decode : Bytes → Result Utf8Error String` | ordinary checked `data Result e a = Err e \| Ok a`; strict source must eliminate the exact result family. |
 | **`SocketAddress`** | internal provision: the checked Net operations and System.Error envelope require one source identity from both homes, without an import edge | keyed pre-source type identity; Stream re-exports the same identity. `PrivateSocketIPv4`, `PrivateSocketIPv6`, and `PrivateSocketUnix` are private at their qualified paths, and none is bare-reserved. |
 | **`MonotonicInstant`** | internal provision: the `monotonic_now` result and native response use the exact checked floor type (`38 §1.15`) | exact checked type identity; `MonotonicInstant.MkMonotonicInstant` is its only public qualified constructor path. |
@@ -137,13 +144,14 @@ includes the `eqChar` comparator operation and adds no primitive or
 `trusted_base()` entry.
 For every inductive member, the floor
 admits constructors only by matching their kernel-recorded parent `GlobalId`.
-`ResourceKind` is scoped: its thirteen constructors are available only as
+`ResourceKind` is scoped: its fourteen constructors are available only as
 `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`,
 `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`,
 `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`,
 `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`,
-`ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`, and
-`ResourceKind.MonotonicTimer`, not as bare names. `SocketAddress` is a floor type;
+`ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`,
+`ResourceKind.MonotonicTimer`, and `ResourceKind.SignalClaim`, not as bare
+names. `SocketAddress` is a floor type;
 its representation constructors are private at qualified paths and have no
 bare source names. `ConsoleStream` is scoped:
 its complete family is `ConsoleStream.Stdin`, `ConsoleStream.Stdout`, and
@@ -259,12 +267,13 @@ possession.
   `ConsoleOp.Read`, `ConsoleOp.Write`, `ConsoleOp.Flush`, and
   `ConsoleOp.IsTerminal`. These retain their exact parents and do not reserve
   bare scoped leaves. `ResourceKind` contributes exactly
-  the thirteen qualified paths `ResourceKind.FsHandle`, `ResourceKind.Buffer`,
+  the fourteen qualified paths `ResourceKind.FsHandle`, `ResourceKind.Buffer`,
   `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`,
   `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
   `ResourceKind.SocketListener`, `ResourceKind.SocketStream`,
   `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, and
-  `ResourceKind.EventCounter`, and `ResourceKind.MonotonicTimer`; none is a
+  `ResourceKind.EventCounter`, `ResourceKind.MonotonicTimer`, and
+  `ResourceKind.SignalClaim`; none is a
   bare constructor path.
   `SocketAddress` is source-visible as a floor type. `Nonblocking` is the
   shared Stream and Datagram floor identity; its complete scoped family is

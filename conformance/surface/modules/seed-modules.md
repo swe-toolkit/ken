@@ -839,7 +839,7 @@ sentinel beside the current contract.
   `trusted_base()`. Through strict roots elaborate an entry with checked
   declarations that reach every source-visible recorded id, including actual
   `bytes_at`/`bytes_slice`/`bytes_decode`, `Cap`, and `Resource` signatures.
-  For each of the thirteen `ResourceKind` constructors, pair an accepted
+  For each of the fourteen `ResourceKind` constructors, pair an accepted
   qualified value in expected type `ResourceKind` with a rejection of the bare
   leaf in the same position, using separate fresh source units.
   `SpawnPlan` is an explicit home, not a floor name. Through both roots
@@ -869,7 +869,8 @@ sentinel beside the current contract.
   `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
   `ResourceKind.SocketListener`, `ResourceKind.SocketStream`,
   `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`,
-  `ResourceKind.EventCounter`, and `ResourceKind.MonotonicTimer`; none is a
+  `ResourceKind.EventCounter`, `ResourceKind.MonotonicTimer`, and
+  `ResourceKind.SignalClaim`; none is a
   bare constructor path. An imported
   `SpawnPlan` type in type position is distinct from the
   `ResourceKind.SpawnPlan` constructor. The inductive members
@@ -889,7 +890,7 @@ sentinel beside the current contract.
   | `List` | `Nil`, `Cons` |
   | `Nat` | `Zero`, `Suc` |
   | `Option` | `None`, `Some` |
-  | `ResourceKind` | `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`, `ResourceKind.MonotonicTimer` |
+  | `ResourceKind` | `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`, `ResourceKind.MonotonicTimer`, `ResourceKind.SignalClaim` |
   | `ExitCode` | `ExitCode.Success`, `ExitCode.Failure` |
   | `Instant` | `Instant.MkInstant` |
   | `ITree` | `ITree.Ret`, `ITree.Vis` |
@@ -3328,13 +3329,19 @@ claimed for this corpus.
 The original executable closure derives the signature eight and exact
 internal `{Nat, Pair, Equal, Prop, Proved, Top, Bottom}` independently; it
 never widens resolution from compiler-global presence. Constructor capture
-remains exact-parent-derived, including the thirteen scoped `ResourceKind` paths:
+remains exact-parent-derived, including the fourteen scoped `ResourceKind` paths:
 `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`,
 `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`,
 `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
 `ResourceKind.SocketListener`, `ResourceKind.SocketStream`,
 `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`,
-`ResourceKind.EventCounter`, and `ResourceKind.MonotonicTimer`.
+`ResourceKind.EventCounter`, `ResourceKind.MonotonicTimer`, and
+`ResourceKind.SignalClaim`.
+PX12-SIGNALFD adds this fourteenth scoped path under Architect AC-0
+`evt_3rtqj6cb0hpae` and reviewed Spec child
+`b15902e210af1a050c6dfeb558b8f0538d56b254` (`evt_4r87enpyvd1aj`). The
+58-name floor identity count is unchanged because constructor paths are listed
+separately. This is an authored expectation, not a measurement.
 Pair-family capture
 reuses the four pre-source ids and keys every companion type to the exact Pair
 id. The fifteen-name landing closes the strict-Pair rows and every Pair-binding

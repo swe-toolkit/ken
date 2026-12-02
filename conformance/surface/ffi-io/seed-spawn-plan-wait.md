@@ -533,18 +533,21 @@ spawn clients declare `Process` and `FS AFull`. Spawn and wait use
 
 - promise class: durable invariant.
 - spec: §1.10 and §1.11.3; frame AC-2.
-- given: the harness establishes and verifies that the spawning thread ignores
-  SIGPIPE, inherits ignored SIGHUP, has a caught SIGUSR2 action, and has the
-  controlled mask `{SIGUSR1}`. Run the same `withChild` program and wait shape
-  as the descriptor case; inspect `SigIgn`, `SigCgt`, and `SigBlk` in
-  `/proc/<child>/status` while `wait_child` blocks.
+- given: with no live SignalClaim, the harness establishes and verifies that
+  the spawning thread ignores SIGPIPE, inherits ignored SIGHUP, has a caught
+  SIGUSR2 action, and has the controlled mask `{SIGUSR1}`. Run the same
+  `withChild` program and wait shape as the descriptor case; inspect `SigIgn`,
+  `SigCgt`, and `SigBlk` in `/proc/<child>/status` while `wait_child` blocks.
 - expect: SIGPIPE is absent from both `SigIgn` and `SigCgt` (`SIG_DFL`);
   inherited ignored SIGHUP remains in `SigIgn`; caught SIGUSR2 is absent from
   both fields after exec. The child's `SigBlk` equals the spawning thread's
-  controlled mask `{SIGUSR1}`. Disposition and mask assertions are independent.
+  controlled mask `{SIGUSR1}`. Disposition and mask assertions are
+  independent. With a live SignalClaim, AC-2(c) in `seed-signal-claim.md`
+  checks that only claim-added bits are removed from the child mask.
 - why: the measured parent state is non-degenerate on both axes. Resetting
   SIGPIPE does not authorize clearing the mask; inheriting the mask does not
-  excuse leaving SIGPIPE ignored.
+  excuse leaving SIGPIPE ignored. This no-claim vector does not cover the
+  claim-added mask exception.
 
 ### surface/ffi-io/process-spawn-ignored-sigchld-residual
 
