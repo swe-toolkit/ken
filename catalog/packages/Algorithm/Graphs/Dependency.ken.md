@@ -281,6 +281,33 @@ pub theorem graph_reachable_target_or
           (target_or q p r)
           (λv. or_right (p v) (r v))))
 
+pub fn target_never (q : Type) (v : q) : Bool = False
+
+pub theorem graph_reachable_target_never
+      (q : Type) (fq : Finite q) (g : Graph q) (s : q)
+    : Equal Bool (graph_reachable q fq g s (target_never q)) False =
+  bool_eq_from_iff
+    (graph_reachable q fq g s (target_never q))
+    False
+    (λreach.
+      let witness =
+        require_some
+          (ReachWitness q g s (target_never q))
+          (graph_find_walk q fq g s (target_never q))
+          (graph_find_walk_some q fq g s (target_never q) reach)
+      in
+        match witness {
+          MkReach t hit walk ↦ hit
+        })
+    (λnever. absurd never)
+
+pub fn target_always (q : Type) (v : q) : Bool = True
+
+pub theorem graph_reachable_target_always
+      (q : Type) (fq : Finite q) (g : Graph q) (s : q)
+    : Equal Bool (graph_reachable q fq g s (target_always q)) True =
+  graph_reachable_complete q fq g s s (target_always q) (WalkHere q g s) Proved
+
 pub theorem graph_reachable_graph_monotone
       (q : Type)
       (fq : Finite q)
@@ -1259,6 +1286,14 @@ at its end. `or_left` or `or_right` then gives the disjunction. Conversely,
 widens its target to `target_or q p r`. `bool_eq_from_iff` joins the two
 directions. The named `target_or` lets the law state its target without a
 lambda in the type; an equivalent client predicate works by conversion.
+
+`graph_reachable_target_never` extracts a witness from any positive search.
+Its hit gives `False = True` by conversion. In the reverse direction,
+`absurd` eliminates the impossible premise. `bool_eq_from_iff` joins the two
+directions. `graph_reachable_target_always`
+applies `graph_reachable_complete` to the empty walk at the start vertex,
+where `target_always` holds. Named targets keep both law types expressible
+without a lambda; an equivalent client predicate works by conversion.
 
 Transitivity extracts the first leg's witness with the private `require_some`,
 turns its hit into `Equal q t u` by `d.sound` and `sym`, moves the walk's end
@@ -3630,7 +3665,7 @@ conversion even for an open order.
 ## 7. Trust & derivation
 
 The behavioral contract is
-[graphs §§1–26](../../../../spec/50-stdlib/62-graphs.md).
+[graphs §§1–27](../../../../spec/50-stdlib/62-graphs.md).
 The [§1 seed](../../../../conformance/stdlib/graphs/seed-dependency.md)
 covers the original graph and order behavior; the §2 seed covers the
 cycle/order exclusion. The
@@ -3675,23 +3710,28 @@ target. The [§24 seed][edge-equiv-seed] is authored, not officially
 conformance-run. It applies the law to open meet graphs whose edges agree
 by case analysis and refuses equal reachability from a one-way inclusion.
 The [§26 seed][target-or-seed] splits an open disjunctive search and
-refutes the corresponding conjunction on a one-edge graph.
+refutes the corresponding conjunction on a one-edge graph. The
+[§27 seed][target-constants-seed] checks generic clients of both
+constant-target laws, the never-target open refusal, and swapped-constant
+claims against closed loop-graph controls.
 
 The public API exports six data families (`Graph`, `Walk`, `Cycle`,
 `ReachWitness`, `TopoOrder`, `OrderOrCycle`) and eight
 constructors (`MkGraph`, `WalkHere`, `WalkStep`, `MkCycle`, `MkReach`,
-`MkTopoOrder`, `HasOrder`, `HasCycle`). Its twenty-one functions are `edge`,
+`MkTopoOrder`, `HasOrder`, `HasCycle`). Its twenty-three functions are `edge`,
 `walk_append`, `graph_reachable`, `graph_find_walk`, `target_or`,
-`graph_reverse`, `walk_reverse`, `graph_union`, `graph_union_edge_cases`,
-`contains`, `before`, `no_duplicates`, `all_vertices`, `all_edges_forward`,
+`target_never`, `target_always`, `graph_reverse`, `walk_reverse`, `graph_union`,
+`graph_union_edge_cases`, `contains`, `before`, `no_duplicates`, `all_vertices`,
+`all_edges_forward`,
 `ordered_vertices`, `topo_order_edge_antitone`, `topo_order_reverse`,
 `topo_order_union`, `dependency_order_or_cycle`, `graph_from_successors`, and
-`successors_append`. Its one public constant is `graph_edgeless`. Forty-two
+`successors_append`. Its one public constant is `graph_edgeless`. Forty-four
 kernel-checked theorems expose the laws, including the appended-list edge
 equation, `topo_order_reverse_vertices`, `topo_order_union_vertices`,
 `graph_reachable_edgeless`, `graph_reachable_edge_equiv`,
-`graph_union_reachable_edgeless`, and `graph_reachable_target_or`. Every other
-helper is private to this package.
+`graph_union_reachable_edgeless`, `graph_reachable_target_or`,
+`graph_reachable_target_never`, and `graph_reachable_target_always`. Every
+other helper is private to this package.
 
 | Reader task | Section |
 |---|---|
@@ -3754,10 +3794,14 @@ exact trusted identity equality, and refusal of the one-edge twin after
 checking both independent reachability values. The disjunctive-target
 package test checks the generic law and open seed application, refuses both
 compute-only proofs and the conjunctive twin, and checks trusted identity
-equality and `require_some`'s import boundary. These package tests do not
-stand in for official conformance-runner execution or CI, and do not
+equality and `require_some`'s import boundary. The constant-target package
+test checks both generic laws and the seed's accepted clients, refuses r1 at
+its `Refl` token and r2/r3 inside their theorems, compares exact trusted
+identities, and checks `require_some`'s import boundary. These package tests
+stand in for neither official conformance-runner execution nor CI, and do not
 establish execution of the §2 seed.
 
 [edgeless-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-edgeless.md
 [edge-equiv-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-edge-equiv.md
 [target-or-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-target-or.md
+[target-constants-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-constant-targets.md

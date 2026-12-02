@@ -2201,3 +2201,69 @@ into `Equal Bool False True`, independently of the twin's refusal.
 
 The roster through §26 is twenty-one public functions, forty-two public
 theorems and one public constant. No §§1–25 operation or law type changes.
+
+## 27. Reachability of the never and always targets
+
+> **Section 27 status: DRAFT v0 (SPEC-GRAPHS-REACHABILITY-CONSTANT-TARGETS).**
+> Architect AC-0 (`evt_59zhb4myesavd`) checked all four declarations in
+> detached D0 on `1f3452170` plus the catalog change. The scratch test
+> target `arch_d0_reachconst` passed (2/2, rc 0). After loading eleven
+> providers, the exact trusted `GlobalId` sets were equal (114 → 114),
+> with no added `Axiom`. This is not assembled AC-T, official seed
+> execution, CI, publication or landing evidence.
+
+`Algorithm.Graphs.Dependency` must export the two Transparent functions
+and the two flat Transparent theorems below, in this order, as one block
+in its §2 fence directly after `graph_reachable_target_or` (§26) and
+before `graph_reachable_graph_monotone` (§7).
+
+```ken
+pub fn target_never (q : Type) (v : q) : Bool = False
+
+pub theorem graph_reachable_target_never
+      (q : Type) (fq : Finite q) (g : Graph q) (s : q)
+    : Equal Bool (graph_reachable q fq g s (target_never q)) False
+
+pub fn target_always (q : Type) (v : q) : Bool = True
+
+pub theorem graph_reachable_target_always
+      (q : Type) (fq : Finite q) (g : Graph q) (s : q)
+    : Equal Bool (graph_reachable q fq g s (target_always q)) True
+```
+
+For every carrier `q`, finite-carrier evidence `fq`, graph `g` and start
+`s`, reachability of the never target is `False` and reachability of the
+always target is `True`. Neither law has a premise. In particular, the
+always target holds at the start itself, reached by the empty walk.
+
+The laws name the targets because the type grammar does not admit an
+inline lambda in this position, as in §26. A client can use a predicate
+of its own definitionally equal to the corresponding constant-false or
+constant-true function by conversion.
+
+For the never law, assume the search returns `True`. Use
+`graph_find_walk_some` and the existing private `require_some` to extract
+its witness. The witness's `hit` at the reached vertex `t` has type
+`Equal Bool (target_never q t) True`, which is `Equal Bool False True`
+by conversion. This is the forward truth implication; `absurd` from
+`Equal Bool False True` gives the reverse, and `bool_eq_from_iff`
+combines them into the Boolean equality. The always law applies
+`graph_reachable_complete` at `s` with `WalkHere q g s` and `Proved` for
+the target hit. `require_some` stays private. No helper or import is
+added, and no export is added outside Dependency.
+
+The [seed](../../conformance/stdlib/graphs/seed-reachability-constant-targets.md)
+has `never_open` and `always_open` open in `q`, `fq`, `g` and `s`, each
+citing its law. The sole computation refusal, r1, replaces the body of
+`never_open` with `Refl`: with `fq` open, the search is stuck on the
+length of its element list, so the result is not convertible to `False`.
+The always row happens to compute in D0 because the search tests the
+start before inspecting its fuel. Neither that evaluation order nor a
+proof-terminal outcome on the always row is part of the contract.
+The swapped-constant twins r2 and r3 refuse on fresh accepted prefixes:
+the closed one-vertex loop graph reaches the always target and misses
+the never target, as the two controls show independently of the laws.
+
+The roster through §27 is twenty-three public functions, forty-four
+public theorems and one public constant. No §§1–26 operation or law type
+changes.
