@@ -23,7 +23,7 @@ arbitrary predicates or an unbounded search mechanism.
 
 ## Definition
 
-The public operation and its ten laws lead. The private outcome invariant
+The public operation and its eleven laws lead. The private outcome invariant
 records either the absence of every earlier hit or a least satisfying witness.
 
 ```ken
@@ -155,6 +155,24 @@ pub theorem find_below_none_shrink
                   larger
                   ((proof to_leq_suc for lt_nat) m bound earlier)
                   within)))
+
+pub theorem find_below_witness_rebound
+      (p : Nat → Bool) (bound : Nat) (other : Nat) (n : Nat)
+    : Equal Bool (lt_nat n other) True
+      → Equal (Option Nat) (find_below p bound) (Some Nat n)
+      → Equal (Option Nat) (find_below p other) (Some Nat n) =
+  λbelow.
+    λfound.
+      find_below_least_hit
+        p
+        other
+        n
+        below
+        (and_snd
+          (Equal Bool (lt_nat n bound) True)
+          (Equal Bool (p n) True)
+          (find_below_sound p bound n found))
+        (find_below_least p bound n found)
 
 pub theorem find_below_ext
       (p : Nat → Bool) (q : Nat → Bool) (bound : Nat)
@@ -661,6 +679,13 @@ Completeness at the larger bound refutes every candidate below it, `lt_nat`'s
 `bound <= larger` to `m < larger`, and `find_below_refuted` closes the smaller
 search. It needs no induction or private helper.
 
+`find_below_witness_rebound` carries an observed `Some n` to any new bound
+strictly above `n`, whether the bound grows or shrinks. `find_below_sound`
+supplies the hit, and `find_below_least` rules out all earlier candidates.
+`find_below_least_hit` combines those facts with the new bound on `n` to
+recover the same result. The proof needs no order between the two bounds and
+adds no helper or import.
+
 `find_below_ext` proves that two predicates agreeing at every candidate strictly
 below the bound yield the same result. It inducts over the bound, restricting
 agreement to the predecessor with `lt_nat` transitivity and `self_suc` before
@@ -737,7 +762,7 @@ range and can return `None`.
 ## Trust & derivation
 
 The source implements the contract in `spec/50-stdlib/72-optimization.md` §2.
-Its public interface consists of `find_below` and the ten named laws above;
+Its public interface consists of `find_below` and the eleven named laws above;
 all invariant and proof helpers are private. For the operation and its proof
 family, read Definition; for a closed client, follow Using it; for proof
 structure and scope, read Laws & proofs and Design notes.
@@ -788,5 +813,12 @@ the order premise. The [none-shrink package test](
   ../../../../crates/ken-elaborator/tests/cat_optimization_bounded_search_none_shrink.rs)
 checks the generic §2.9 type, package ownership, unchanged trusted `GlobalId`
 identities, and both seed clients.
+The [witness-rebound seed](
+  ../../../../conformance/stdlib/optimization/seed-bounded-search-witness-rebound.md)
+applies the law to an open predicate and a closed smaller bound, with exact
+controls for a bound that includes the witness and one that excludes it.
+The witness-rebound package test checks the owned law, unchanged trusted
+identities, the complete accepted seed, and the refused claim at the bound
+that excludes the witness.
 These package tests do not establish official conformance execution. No time,
 space, or predicate-call-count guarantee is claimed.
