@@ -121,11 +121,11 @@ jobs:
   # waited 427s and 499s. Those queued shards became the critical path before
   # the final gate at 1,415s (23m35s), even though all 28 jobs succeeded.
   #
-  # The first wave is 13 workspace, 4 parity, 2 Z3 and 1 px8f job.
-  # The tracker follows px8f; required status names are relayed after tests.
+  # The first wave is 13 workspace, 5 parity and 2 Z3 jobs. When Z3
+  # finishes or is skipped, px8f and the tracker can use those two slots.
   # The publisher checks the 20-job cap and start times after classification.
-  # The planner uses per-test maxima from the two latest committed timing
-  # runs, then binary, crate and global medians for unmeasured identities.
+  # The workspace planner balances sums of per-test means from three timing
+  # runs, with binary, crate and global medians for unmeasured identities.
   #
   # Increment 8's 1,056s projected job wall did not predict the next landed
   # run: run 36348681380 measured shard walls of 610-1,190s (median 724s,
@@ -283,9 +283,9 @@ jobs:
           fi
           phase_timestamp project-filtered end
           phase_timestamp planner start
-          # Two recent runs supply the per-test timing weights. The inventory
-          # baseline and reference are unchanged; run 36401179125 supplies
-          # only the fixed wall calibration.
+          # Three recent runs supply the per-test timing weights. The inventory
+          # baseline and reference are unchanged. Run 46853851813 also supplies
+          # the wall calibration for the projected fields.
           python3 scripts/ci-duration-shard.py inventory.json \
             docs/program/evidence/ci-workspace-run-46814361913/shard-1.json \
             docs/program/evidence/ci-workspace-run-46814361913/shard-2.json \
@@ -301,14 +301,28 @@ jobs:
             docs/program/evidence/ci-workspace-run-46806625208/shard-5.json \
             docs/program/evidence/ci-workspace-run-46806625208/shard-6.json \
             docs/program/evidence/ci-workspace-run-46806625208/shard-7.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-1.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-2.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-3.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-4.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-5.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-6.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-7.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-8.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-9.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-10.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-11.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-12.json \
+            docs/program/evidence/ci-workspace-run-46853851813/shard-13.json \
+            --objective sum-lpt \
             --population-baseline \
             docs/program/evidence/ci-workspace-run-36419387050/inventory.json \
             --population-reference \
             docs/program/evidence/ci-workspace-run-36372772505/inventory.json \
             --wall-calibration \
-            docs/program/evidence/ci-workspace-run-36401179125/job-steps.tsv \
+            docs/program/evidence/ci-workspace-run-46853851813/job-steps.tsv \
             --wall-calibration-artifacts \
-            docs/program/evidence/ci-workspace-run-36401179125 \
+            docs/program/evidence/ci-workspace-run-46853851813 \
             --output-dir duration-filters > /dev/null
           phase_timestamp planner end
           phase_timestamp realize-and-stage start
@@ -406,7 +420,7 @@ jobs:
   # The two px8f targets share an auxiliary job and build. Run 36276921102
   # measured one write-partition test and six buffer tests; their seven timing
   # rows are kept out of the parity planner. The parity target runs as an
-  # independent four-way duration-balanced matrix, with its realized-arm
+  # independent five-way duration-balanced matrix, with its realized-arm
   # roster checked by scripts/check-ci-shard-union.py.
   #
   # These native targets stay scoped to `-p <crate> --test <name>`, not
@@ -414,8 +428,8 @@ jobs:
   # of target test work, about 124s of avoidable compilation. The explicit
   # Build step remains workspace-wide to check `--locked` compilation.
   native-write-partition:
-    needs: classify-paths
-    if: needs.classify-paths.outputs.mode == 'full'
+    needs: [classify-paths, z3-process-adapter]
+    if: ${{ !cancelled() && needs.classify-paths.outputs.mode == 'full' }}
     name: native-slow (px8f auxiliary controls)
     runs-on: ubuntu-latest
     steps:
@@ -482,12 +496,12 @@ jobs:
   native-rt-parity:
     needs: classify-paths
     if: needs.classify-paths.outputs.mode == 'full'
-    name: native-slow (rt_parity_native) ${{ matrix.shard }}/4
+    name: native-slow (rt_parity_native) ${{ matrix.shard }}/5
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - name: Start resource monitor
@@ -531,6 +545,7 @@ jobs:
             rt-parity-artifact/inventory.json \
             docs/program/evidence/ci-rt-parity-timings-46814361913.tsv \
             docs/program/evidence/ci-rt-parity-timings-46806625208.tsv \
+            docs/program/evidence/ci-rt-parity-timings-46853851813.tsv \
             rt-parity-artifact/plan.json
           filter=$(python3 -c 'import json,os; print(json.load(open("rt-parity-artifact/plan.json"))["bins"][int(os.environ["SHARD"])-1]["filter"])')
           cargo nextest list --locked -p ken-cli --test rt_parity_native \
@@ -829,7 +844,7 @@ jobs:
           free -m
 
   issue-tracker:
-    needs: [classify-paths, native-write-partition]
+    needs: [classify-paths, z3-process-adapter]
     if: ${{ !cancelled() && needs.classify-paths.result == 'success' }}
     name: work-item tracker and ignored-row sweep
     runs-on: ubuntu-latest
