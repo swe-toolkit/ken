@@ -509,6 +509,34 @@ fn assert_native_parity(name: &str, cwd: &Path) {
     assert_success(name, &Command::new(executable).current_dir(cwd).output().unwrap());
 }
 
+/// Durable parity witnesses for carried deadlines and response ownership.
+/// MEASURED: the four checked fixtures return success with empty streams on
+/// both lanes. CLAIMED: constant and runtime deadlines and infallible clock
+/// answers work inside the bracket paths exercised here. GAP: v2 is a
+/// single-family control; these rows do not prove a multi-family relay is taken.
+#[test]
+fn bracket_deadlines_and_clock_response_owners_match_both_lanes() {
+    for name in [
+        "px12_readiness_wall_v1_noclock.ken",
+        "px12_readiness_wall_v4_dyn_deadline.ken",
+        "px12_readiness_wall_b4_buffer_clock_then_fs.ken",
+        "px12_readiness_wall_v2_fsonly_relay.ken",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        assert_native_parity(name, root.path());
+    }
+}
+
+/// Durable error-precedence invariant. MEASURED: the escaped, settled set
+/// returns Closed even with an out-of-domain deadline, on both lanes.
+/// CLAIMED: set admission takes precedence over the deadline check.
+/// GAP: the exit status checks the error, not the absence of an epoll wait.
+#[test]
+fn settled_set_refuses_before_checking_the_deadline_domain() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_readiness_closed_deadline.ken", root.path());
+}
+
 /// Transition sentinel until native rearm parity: the mode values themselves
 /// are admitted; the fixture refuses at ReadinessRearm and emits no artifact.
 #[test]

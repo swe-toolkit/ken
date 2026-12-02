@@ -1819,6 +1819,28 @@ impl<'a> Lowering<'a> {
     ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
     {
         let (seat, operand) = seats.operand(EffectSeatSlot::Argument(index))?;
+        if seat.operation == ken_host::HostOpV1::ReadinessWait {
+            if let LoweringOperand::Carried(word) = operand {
+                // ARCH-D0: a carried Deadline is MkDeadline (MkMonotonicInstant n).
+                use crate::cranelift_backend::planning::{
+                    SynthesizedConstructorRole, SynthesizedFixedConstructorRole as Role,
+                };
+                let word = *word;
+                let instant_tag = i64::try_from(self.static_transition_plan
+                    .synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(Role::MkMonotonicInstant))?
+                    .tag_abi_word()?)
+                    .map_err(|_| unsupported(LoweringCause::Capacity, "Effect", "instant tag exceeds range"))?;
+                let count = self.emit_carrier_field_count(builder, word)?;
+                Self::require_i64(builder, count, 1);
+                let reading = self.emit_carrier_field(builder, word, 0)?;
+                let tag = self.emit_carrier_tag(builder, reading)?;
+                Self::require_i64(builder, tag, instant_tag);
+                let count = self.emit_carrier_field_count(builder, reading)?;
+                Self::require_i64(builder, count, 1);
+                let nanoseconds = self.emit_carrier_field(builder, reading, 0)?;
+                return self.narrow_carried_int_u64(builder, nanoseconds);
+            }
+        }
         if matches!(seat.operation, ken_host::HostOpV1::ClockSleepUntil | ken_host::HostOpV1::ReadinessWait) {
             let deadline = seats.specialized(EffectSeatSlot::Argument(index))?;
             let reading = self.checked_unary_effect_field(deadline, &self.process_symbols.mk_deadline)?;
@@ -5523,6 +5545,8 @@ impl<'a> Lowering<'a> {
                 &seats,
             )?;
             self.reconcile_host_result_root(static_origin, &ok_root, &instant)?;
+            // ARCH-D0: the response-owner endpoint, as on ConsoleIsTerminal.
+            let _response_owner_endpoint = builder.ins().iconst(types::I64, 0);
             Ok(LoweringOperand::Specialized(instant))
         } else {
             let success_tag = match operation {
@@ -6192,6 +6216,9 @@ impl<'a> Lowering<'a> {
                 )?;
                 self.emit_carrier_store_scalar(builder, result, success_word)?;
                 self.emit_carrier_store_field(builder, result, 0, selected_value)?;
+                // ARCH-D0: static response ownership splits after the current
+                // block's last instruction, as on the ConsoleIsTerminal arm.
+                let _response_owner_endpoint = builder.ins().iconst(types::I64, 0);
                 return Ok(LoweringOperand::Carried(result));
             }
             if operation == ken_host::HostOpV1::FsReadDirectoryBatch {

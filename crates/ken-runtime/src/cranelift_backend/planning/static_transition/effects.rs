@@ -718,7 +718,9 @@ fn host_effect_seat_contract(
     match (operation, ordinal) {
         (Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessWait, 0)
         | (Op::ReadinessRegister, 2) => Some(phase_bearing_resource),
-        (Op::ReadinessRegister, 1 | 3 | 4) | (Op::ReadinessWait, 1) => Some(tag),
+        (Op::ReadinessRegister, 1 | 3 | 4) => Some(tag),
+        // ARCH-D0: the deadline is read field by field in either phase.
+        (Op::ReadinessWait, 1) => Some((tag.0, tag.1, Avail::EITHER_PHASE)),
         (Op::ReadinessRegister, 5) | (Op::ReadinessDeregister, 1) => Some(carried_exact_int),
         (Op::ResolveName, 0) => Some(bytes),
         (Op::ResolveName, 1) => Some(exact_int),

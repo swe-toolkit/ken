@@ -1874,8 +1874,8 @@ fn host_response_routes(
 }
 
 impl StaticTransitionPlan<'_> {
-    /// Select one leaf from the owner's actually returned non-relay effects,
-    /// and close every arm of that leaf before a relay can enter the owner.
+    /// Close the leaves of one checked Vis dispatch that contain the owner's
+    /// returned non-relay effects before a relay can enter the owner.
     pub(in crate::cranelift_backend) fn relay_host_response_arms(
         &self,
         non_relay_effects: &BTreeSet<StaticOriginId>,
@@ -1884,60 +1884,81 @@ impl StaticTransitionPlan<'_> {
         let leaves = routes.iter().filter(|(_, arms)| {
             arms.values().any(|route| non_relay_effects.contains(&route.effect_origin))
         }).collect::<Vec<_>>();
-        if leaves.len() != 1 || non_relay_effects.iter().any(|effect| {
+        if leaves.is_empty() || non_relay_effects.iter().any(|effect| {
             !leaves.iter().any(|(_, arms)| arms.values().any(|route| route.effect_origin == *effect))
         }) {
-            return Err(planner_error(format!("a relay owner's effects do not belong to one handler leaf: effects={non_relay_effects:?}, leaves={:?}", leaves.iter().map(|(leaf, _)| leaf).collect::<Vec<_>>() )));
+            return Err(planner_error(format!("a relay owner's effects do not belong to its handler leaves: effects={non_relay_effects:?}, leaves={:?}", leaves.iter().map(|(leaf, _)| leaf).collect::<Vec<_>>() )));
         }
-        let (leaf, arms) = leaves[0];
-        let RuntimeExpr::Match { cases, .. } = self.planned_occurrence_expr(*leaf)? else {
-            return Err(planner_error("a relay handler leaf is not a Match"));
-        };
-        arms.iter().map(|(constructor, route)| {
-            let (case_index, case) = cases.iter().enumerate()
-                .find(|(_, case)| case.constructor == *constructor)
-                .ok_or_else(|| planner_error("a relay handler arm has no matching pattern"))?;
-            let constructor_tag = self.case_constructor_identity(*leaf, case_index)?.tag_abi_word()?;
-            let case_body = self.child_static_origin(*leaf, 1 + case_index)?;
-            let source_owner = self.semantic.function_owner(route.effect_origin)?
-                .ok_or_else(|| planner_error("a relay handler Effect has no source owner"))?;
-            let root = super::continuations::continuation_owner_source_root(self, source_owner)?;
-            let entries = continuation_owner_entry_sources(self, source_owner)?
-                .into_iter().map(ContinuationValueSourceAuthority::source).collect::<Vec<_>>();
-            let (_, reached) = walk_continuation_value_environment(
-                self, root, route.effect_origin, &entries,
-            )?;
-            let reached = reached.ok_or_else(|| planner_error(
-                "a relay handler Effect is outside its source owner subtree",
-            ))?;
-            let mut free = BTreeSet::new();
-            free_environment_indices(self.planned_occurrence_expr(route.effect_origin)?, 0, &mut free)?;
-            let mut field_binders = Vec::new();
-            if let Some(maximum) = free.iter().next_back().copied() {
-                for index in 0..=maximum {
-                    let input = reached.get(index as usize).ok_or_else(|| planner_error(
-                        "a relay handler Effect indexes outside its source environment",
-                    ))?;
-                    let ContinuationValueSourceAuthority::Closed(sources) = input else {
-                        return Err(planner_error("an arm's Effect reads a binder that is not a field of its pattern"));
-                    };
-                    let [source] = sources.as_slice() else {
-                        return Err(planner_error("an arm's Effect reads a binder that is not a field of its pattern"));
-                    };
-                    let ContinuationSourceCoordinate::ProducerLocal { binding, .. } = source.coordinate else {
-                        return Err(planner_error("an arm's Effect reads a binder that is not a field of its pattern"));
-                    };
-                    field_binders.push(relay_pattern_field_ordinal(
-                        binding, source_owner, case_body, case.binders,
-                    )?);
-                }
+        // ARCH-D0: several leaves are admitted only as alternatives of ONE
+        // checked Vis operation dispatch.
+        let parents = response_parents(self)?;
+        let mut dispatch = None;
+        for (leaf, _) in &leaves {
+            let owner = response_leaf_owner(self, &parents, **leaf)?
+                .ok_or_else(|| planner_error("a relay handler leaf has no enclosing Vis case"))?;
+            if dispatch.replace(owner).is_some_and(|previous| previous != owner) {
+                return Err(planner_error("a relay owner's handler leaves belong to two operation dispatches"));
             }
-            Ok(RelayHostResponseArm {
-                constructor: constructor.clone(), constructor_tag,
-                pattern_fields: case.binders, case_body, source_owner,
-                route: *route, field_binders,
-            })
-        }).collect()
+        }
+        let mut all = Vec::new();
+        let mut tags = BTreeSet::new();
+        for (leaf, arms) in leaves.iter().copied() {
+            let RuntimeExpr::Match { cases, .. } = self.planned_occurrence_expr(*leaf)? else {
+                return Err(planner_error("a relay handler leaf is not a Match"));
+            };
+            let leaf_arms = arms.iter().map(|(constructor, route)| {
+                let (case_index, case) = cases.iter().enumerate()
+                    .find(|(_, case)| case.constructor == *constructor)
+                    .ok_or_else(|| planner_error("a relay handler arm has no matching pattern"))?;
+                let constructor_tag = self.case_constructor_identity(*leaf, case_index)?.tag_abi_word()?;
+                let case_body = self.child_static_origin(*leaf, 1 + case_index)?;
+                let source_owner = self.semantic.function_owner(route.effect_origin)?
+                    .ok_or_else(|| planner_error("a relay handler Effect has no source owner"))?;
+                let root = super::continuations::continuation_owner_source_root(self, source_owner)?;
+                let entries = continuation_owner_entry_sources(self, source_owner)?
+                    .into_iter().map(ContinuationValueSourceAuthority::source).collect::<Vec<_>>();
+                let (_, reached) = walk_continuation_value_environment(
+                    self, root, route.effect_origin, &entries,
+                )?;
+                let reached = reached.ok_or_else(|| planner_error(
+                    "a relay handler Effect is outside its source owner subtree",
+                ))?;
+                let mut free = BTreeSet::new();
+                free_environment_indices(self.planned_occurrence_expr(route.effect_origin)?, 0, &mut free)?;
+                let mut field_binders = Vec::new();
+                if let Some(maximum) = free.iter().next_back().copied() {
+                    for index in 0..=maximum {
+                        let input = reached.get(index as usize).ok_or_else(|| planner_error(
+                            "a relay handler Effect indexes outside its source environment",
+                        ))?;
+                        let ContinuationValueSourceAuthority::Closed(sources) = input else {
+                            return Err(planner_error("an arm's Effect reads a binder that is not a field of its pattern"));
+                        };
+                        let [source] = sources.as_slice() else {
+                            return Err(planner_error("an arm's Effect reads a binder that is not a field of its pattern"));
+                        };
+                        let ContinuationSourceCoordinate::ProducerLocal { binding, .. } = source.coordinate else {
+                            return Err(planner_error("an arm's Effect reads a binder that is not a field of its pattern"));
+                        };
+                        field_binders.push(relay_pattern_field_ordinal(
+                            binding, source_owner, case_body, case.binders,
+                        )?);
+                    }
+                }
+                Ok(RelayHostResponseArm {
+                    constructor: constructor.clone(), constructor_tag,
+                    pattern_fields: case.binders, case_body, source_owner,
+                    route: *route, field_binders,
+                })
+            }).collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+            for arm in leaf_arms {
+                if !tags.insert(arm.constructor_tag) {
+                    return Err(planner_error("two relay handler leaves claim one constructor identity"));
+                }
+                all.push(arm);
+            }
+        }
+        Ok(all)
     }
 }
 
