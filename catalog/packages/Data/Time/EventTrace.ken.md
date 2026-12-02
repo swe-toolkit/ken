@@ -3,8 +3,9 @@
 Finite events with natural-number times support half-open windows, a
 left-biased two-list merge, and a right-fold merge of multiple traces.
 Checked laws cover ordering, count and length, membership, window/merge
-distribution, window composition and commutation, and an adjacent-window
-split. Merge membership and length hold even for unordered inputs.
+distribution, window composition, commutation and nested absorption, and an
+adjacent-window split. Merge membership and length hold even for unordered
+inputs.
 
 ## Contents
 
@@ -33,11 +34,12 @@ original events. These operations never read a clock.
 The public carrier and operations lead the checked source; `trace_merge_all`
 follows `trace_merge` as a direct right fold, then `event_singleton` wraps
 one event in a trace. The first five generic laws follow, then the two-trace
-length law and their private recursive merge helpers and proof lemmas. The window/merge distribution, composition and
-commutation laws, the three
-merge membership laws, merge associativity and adjacent-window split lead
-their private lemmas later in the source. The ordered, complete, and sound
-merge-all laws follow the associativity helper family. The count and length
+length law and their private recursive merge helpers and proof lemmas. The
+window/merge distribution, three merge membership laws and merge associativity
+lead their private lemmas later in the source. Window composition leads
+commutation, then nested absorption, then the adjacent-window split. The
+ordered, complete, and sound merge-all laws follow the associativity helper
+family. The count and length
 laws follow them, then the window-distribution law, then the append law.
 The distinct-time commutation law follows the append law and leads its two
 private recursion helpers and its private timestamp lemma.
@@ -344,6 +346,50 @@ pub theorem trace_window_commute
         (trace_window p lo1 hi1 (trace_window p lo2 hi2 tr))
         (trace_window p (max lo2 lo1) (min hi2 hi1) tr)
         (trace_window_window p lo2 hi2 lo1 hi1 tr)))
+
+pub theorem trace_window_nested_absorb
+      (p : Type) (lo1 : Nat) (hi1 : Nat) (lo2 : Nat) (hi2 : Nat) (tr : List (Event p))
+    : Equal Bool (leq_nat lo2 lo1) True
+      → Equal Bool (leq_nat hi1 hi2) True
+      → Equal
+        (List (Event p))
+        (trace_window p lo2 hi2 (trace_window p lo1 hi1 tr))
+        (trace_window p lo1 hi1 tr) =
+  λlo_nested.
+    λhi_nested.
+      trans
+        (List (Event p))
+        (trace_window p lo2 hi2 (trace_window p lo1 hi1 tr))
+        (trace_window p (max lo1 lo2) (min hi1 hi2) tr)
+        (trace_window p lo1 hi1 tr)
+        (trace_window_window p lo1 hi1 lo2 hi2 tr)
+        (trans
+          (List (Event p))
+          (trace_window p (max lo1 lo2) (min hi1 hi2) tr)
+          (trace_window p lo1 (min hi1 hi2) tr)
+          (trace_window p lo1 hi1 tr)
+          (cong
+            Nat
+            (List (Event p))
+            (max lo1 lo2)
+            lo1
+            (λlo. trace_window p lo (min hi1 hi2) tr)
+            ((proof antisym for leq_nat)
+              (max lo1 lo2)
+              lo1
+              ((proof least for max) lo1 lo1 lo2 ((proof refl for leq_nat) lo1) lo_nested)
+              ((proof left_leq for max) lo1 lo2)))
+          (cong
+            Nat
+            (List (Event p))
+            (min hi1 hi2)
+            hi1
+            (λhi. trace_window p lo1 hi tr)
+            ((proof antisym for leq_nat)
+              (min hi1 hi2)
+              hi1
+              ((proof leq_left for min) hi1 hi2)
+              ((proof greatest for min) hi1 hi1 hi2 ((proof refl for leq_nat) hi1) hi_nested))))
 
 pub theorem trace_window_split
       (p : Type) (lo : Nat) (mid : Nat) (hi : Nat) (tr : List (Event p))
@@ -4788,6 +4834,8 @@ The commutation proof applies fusion in both orders, rewrites the two
 intersection bounds with public `max` and `min` commutativity, then reverses
 the second fusion equality. It equates the resulting lists in their original
 order without an ordering or range-validity premise, and needs no new helper.
+Nested absorption fuses the two windows, then uses antisymmetry to reduce
+both fused bounds to the inner bounds under the two nesting premises.
 
 Merge associativity holds as structural equality for arbitrary traces,
 not just `time_ordered` inputs. The proof compares current heads by
@@ -5005,12 +5053,12 @@ merging, not window multiplicity.
 
 1. **Public API.** `Event`, `MkEvent`, its two projections, the time
    comparison, ordering predicate, window predicate, `trace_window`,
-   `trace_merge`, `trace_merge_all`, `event_singleton`, and the thirty-nine
+   `trace_merge`, `trace_merge_all`, `event_singleton`, and the forty
    checked laws form the package surface. The nine public functions are
    unchanged by `trace_merge_ordered_sort`, `trace_merge_all_ordered_sort`,
    `trace_window_sort`, `trace_sort_idempotent`, the promotion of
-   `trace_ordered_sort_fixed`, `trace_merge_sorted_sort`, and
-   `trace_merge_all_sorted_sort`.
+   `trace_ordered_sort_fixed`, `trace_merge_sorted_sort`,
+   `trace_merge_all_sorted_sort`, and `trace_window_nested_absorb`.
 2. **Source map.** [Definition](#2-definition) contains every public
    declaration and private support; [Using it](#3-using-it) shows an
    observable tie; [Laws & proofs](#4-laws--proofs) traces the proof families.
@@ -5049,8 +5097,10 @@ merging, not window multiplicity.
    laws and remains private. Window composition reuses checked natural-order
    `max`/`min` bounds and structurally fuses generic list filters. Window
    commutation reuses fusion in both orders and the public commutativity
-   proofs for `max` and `min`, with no new helper. Both merge units use the
-   original merge operation; the right unit reuses its existing
+   proofs for `max` and `min`, with no new helper. Nested absorption uses
+   `trace_window_window` and the existing Nat order proofs for the fused
+   bounds, with no new helper or import. Both merge units use the original
+   merge operation; the right unit reuses its existing
    induction, now public under the same name. Merge associativity uses that
    public right unit and the three private head-selection lemmas, with seven
    new private support theorems; it needs no ordered-input premise. A
@@ -5083,7 +5133,7 @@ merging, not window multiplicity.
    `trace_sort_append_sorted_suffix`; no new import is needed.
    The premise-free batch law reuses `trace_merge_sorted_sort` without a
    new helper or import.
-4. **Trusted-base delta.** Zero: all thirty-nine exported laws have checked
+4. **Trusted-base delta.** Zero: all forty exported laws have checked
    proof bodies, and this package adds no `Axiom` or primitive. Imported logical,
    numeric and collection providers retain their inherited trust.
 5. **Validation.** The
@@ -5123,6 +5173,9 @@ merging, not window multiplicity.
    `cat_time_window_commutation` test imports the generic §11 law, measures
    trusted GlobalId identities, checks the complete accepted commutation seed
    and refuses its isolated dropped-inner-window claim at its own `Refl`.
+   The `cat_time_window_nested_absorb` test checks the generic §28 law and
+   its trust delta, accepts the complete [nested-absorption seed], and
+   refuses the non-nested twin at its own `Refl`.
    The `cat_time_merge_separated_append` package test checks the generic
    separated-merge law, its private helper and complete accepted seed; a
    same-form separated `Refl` control accepts while an isolated interleaved
@@ -5165,6 +5218,7 @@ merging, not window multiplicity.
    the swapped append after computing the two different tie orders.
    These package tests are not conformance-runner execution.
 
+[nested-absorption seed]: ../../../../conformance/stdlib/time-and-events/seed-window-nested-absorb.md
 [sorted merge seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-merge-sorted-sort.md
 [sort-idempotence seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-sort-idempotent.md
 [ordered batches seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-merge-all-ordered-sort.md
