@@ -737,5 +737,59 @@ on candidate `61e05cfbb1bd115cf58b3b36d6a07cf834f98a20`). The durable
 - why: this positive case requires a Net-free native build to produce and
   execute a working artifact; blanket native-build rejection would fail it.
 
-Clean-room provenance: no external references were consulted. This amendment
-is grounded in §1.13, the settled AC-0 ruling and first-principles behavior.
+## Early stream close
+
+### surface/ffi-io/stream-early-close-peer-eof-and-settlement
+
+- promise class: durable invariant.
+- spec: §1.13 close_socket and bracket settlement.
+- given: connect a loopback client and accept it. While both
+  `with_socket_connection` and `with_socket_accept` bodies are active, the
+  client has an empty receive queue and neither endpoint has been closed or
+  write-shut down. Call `close_socket` on the accepted stream and keep its
+  body active while the same client's `receive_socket` uses a live
+  capacity-16 buffer with an admitted window at start `0`, length `1`.
+  Observe EOF before the accept body returns.
+- expect: `close_socket` returns `Ok`, that positive-bound peer receive
+  observes `ReadEof` before bracket settlement, and the accept bracket
+  returns `ResourceBracketOk`.
+- controls: the successful first close is the positive control. The live
+  peer, empty receive queue and positive effective bound ensure EOF is
+  observed on the same connection, before body return and bracket settlement.
+- why: the close is visible before settlement, and the bracket still settles
+  the owner after its body has already closed the stream.
+
+### surface/ffi-io/stream-close-repeat-and-use-after-close
+
+- promise class: durable invariant.
+- spec: §1.13 close_socket.
+- given: use separate loopback accepted-stream fixtures, each with its
+  connected client endpoint. Before the first close, neither endpoint has
+  been closed or write-shut down; the receive queue is empty, and both
+  connection bodies stay active through the probe. First call
+  `close_socket` and require success. Then test one of: a second
+  `close_socket`, `send_socket` with a live span, or `receive_socket` on
+  the closed accepted stream with a live capacity-16 buffer and an admitted
+  window at start `0`, length `1`.
+- expect: the first close returns `Ok`; each repeated close or post-close
+  send/receive returns `Err Closed`.
+- controls: the first close succeeds in each fixture; span, positive-bound
+  window and authority remain valid so only the stream's settled state
+  changes.
+- why: repeat close and later stream use share the specified `Closed`
+  result, not a success or unrelated bounds failure.
+
+### surface/ffi-io/stream-early-close-native
+
+- promise class: durable host-behavior invariant.
+- spec: §1.13 close_socket, bracket settlement and native lane.
+- given: run the same early-close program as
+  `stream-early-close-peer-eof-and-settlement` through the native lane.
+- expect: close returns `Ok`, the peer observes `ReadEof` before body
+  return, and the accept bracket returns `ResourceBracketOk`.
+- why: this operation is lowered on native; its existing release path must
+  preserve the checked early-close behavior.
+
+Clean-room provenance: no external references were consulted for this
+amendment or these added rows. They are grounded in §1.13, Architect AC-0
+`evt_pd3knvsxk96g`, and first-principles behavior.
