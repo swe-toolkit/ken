@@ -1082,6 +1082,7 @@ blocked on normal exit. If it re-raises the worker's terminating
 signal, it sets that signal to `SIG_DFL`, unblocks it if it belongs to
 `F`, then raises it. The parent-death lifeline remains independent of
 forwarding; in particular, forwarding cannot replace it for SIGKILL.
+Claim releases synchronize with forwarding as described under Release fence.
 
 Signals blocked by the launcher are not forwarded and stay pending
 in the parent. The parent forwards a signal in `F` even if its
@@ -1090,11 +1091,29 @@ read from the descriptor. Without a claim, an unblocked signal in
 `FIVE` reaches the worker's program thread by its inherited disposition;
 an inherited ignore is still an ignore.
 
-**Delivery boundaries.** A signal sent to both parent and worker,
-for example a terminal's process-group SIGINT, can reach the worker
-once directly and once by forwarding. Standard signals coalesce only
-while pending, so a claim may read one or two deliveries. A program
-should treat either as the same request, not count sends from takes.
+**Release fence.** In `ken run`, settling a claim in the worker synchronizes
+with the parent's forwarding. Before draining the claim's descriptor, the
+worker sends the parent the claim's signal set and waits for its
+acknowledgement. The parent first forwards every signal it has pending, then
+discards the claim's signals it reads, forwarding all others. After closing
+the descriptor and before unblocking the added set, the worker sends the
+parent a completion and waits again. The parent discards the claim's signals
+it has pending, stops discarding, and acknowledges. If the parent has exited,
+each wait ends at once, and the lifeline then ends the worker. While only the
+parent is stopped, a release waits until it continues. The worker stays in the
+parent's process group, so job control acts on both as one job.
+
+**Delivery boundaries.** A signal sent to both parent and worker, for example
+a terminal's process-group SIGINT, a kill to the process group, or a send to
+each process, can reach the worker once directly and once by forwarding. While
+a claim blocks it, standard signals coalesce only while pending, so the claim
+may read one or two deliveries of one send. A program should treat either as
+the same request, not count sends from takes. After a claim's release, no
+forwarded copy reaches the worker of a send made before the claim's descriptor
+was drained. A send made after that drain and before the unblock follows the
+worker's disposition at unblock (§1.16.7). Its forwarded copy, if any, either
+coalesces with it or arrives later as any other unclaimed signal does. A
+pid-directed send to the worker is unaffected by forwarding.
 A thread-directed signal aimed at the worker's main or lifeline thread
 stays pending on that thread and is not readable by the program
 thread's claim. In-process embedding has no `ken run` mask or forwarding
