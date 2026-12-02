@@ -11374,6 +11374,7 @@ mod cat_numeric_interval_public_export_tests {
             "interval_width_inverted",
             "interval_split_covers",
             "interval_split_width",
+            "interval_width_hull",
             "interval_split_hull_inside",
             "interval_inside_split_hull",
             "interval_hull_contains_left",
