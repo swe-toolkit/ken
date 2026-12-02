@@ -14,6 +14,7 @@ const TRACE: &str = "Data.Time.EventTrace";
 const LAW: &str = "Data.Time.EventTrace.trace_window_nested_absorb";
 const FUSION: &str = "Data.Time.EventTrace.trace_window_window";
 const OPEN: &str = "nested_absorb_open";
+const CLOSED: &str = "nested_absorb_closed_instance";
 const TWIN: &str = "refuse_absorb_non_nested";
 const SEED: &str = "conformance/stdlib/time-and-events/seed-window-nested-absorb.md";
 
@@ -161,14 +162,22 @@ fn nested_absorption_is_owned_checked_and_adds_no_trust() {
         client.contains(&open) && cites(&env, open, law),
         "the public open client must cite the owned law"
     );
-    let closed_calls_law = parse_decls(accepted).unwrap().iter().any(|decl| {
-        matches!(decl, SourceDecl::TheoremDecl { name, params, .. }
-            if params.is_empty() && cites(&env, env.globals[name], law))
-    });
     assert!(
-        closed_calls_law,
-        "the closed nested instance must apply the law too"
+        parse_decls(accepted)
+            .expect("accepted seed parses")
+            .iter()
+            .any(
+                |decl| matches!(decl, SourceDecl::TheoremDecl { name, params, .. }
+                if name == CLOSED && params.is_empty())
+            ),
+        "{CLOSED} must be a closed theorem in the accepted seed"
     );
+    let closed = env.globals[CLOSED];
+    assert!(
+        client.contains(&closed),
+        "{CLOSED} must belong to the accepted client"
+    );
+    assert!(cites(&env, closed, law), "{CLOSED} must cite the owned law");
     assert_eq!(trusted(&env), after, "the accepted program adds no trust");
 }
 
