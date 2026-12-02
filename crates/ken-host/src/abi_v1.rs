@@ -513,6 +513,18 @@ struct MonotonicTimerRequestV1 {
 }
 
 #[repr(C)]
+#[cfg(test)]
+struct SignalClaimOpenRequestV1 {
+    signals: u64,
+}
+
+#[repr(C)]
+#[cfg(test)]
+struct SignalClaimRequestV1 {
+    claim: u64,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ResourceErrorReplyV1 {
     schema_version: u64,
@@ -1684,7 +1696,7 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
                     socket_address_reply_v1(address, context);
             }
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_)) => {
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SocketAddresses(_) | CanonicalReplyV1::Readiness(_) | CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_) | CanonicalReplyV1::SignalReceived(_)) => {
             // Unreachable from native code: `require_native_operation_v1`
             // refuses resolution and readiness before dispatch. Neither
             // payload has a native reply tag.
@@ -1760,6 +1772,7 @@ fn resource_kind_tag(kind: crate::ResourceKindV1) -> u64 {
         crate::ResourceKindV1::ReadinessSet => 10,
         crate::ResourceKindV1::EventCounter => 11,
         crate::ResourceKindV1::MonotonicTimer => 12,
+        crate::ResourceKindV1::SignalClaim => 13,
     }
 }
 
@@ -1831,6 +1844,7 @@ fn decode_resource_error_reply(
         10 => Some(crate::ResourceKindV1::ReadinessSet),
         11 => Some(crate::ResourceKindV1::EventCounter),
         12 => Some(crate::ResourceKindV1::MonotonicTimer),
+        13 => Some(crate::ResourceKindV1::SignalClaim),
         _ => None,
     };
     let all_zero = payload == ResourceErrorReplyV1::default();
@@ -4061,6 +4075,7 @@ mod tests {
             (crate::ResourceKindV1::ReadinessSet, "resource_kind.ReadinessSet", 10),
             (crate::ResourceKindV1::EventCounter, "resource_kind.EventCounter", 11),
             (crate::ResourceKindV1::MonotonicTimer, "resource_kind.MonotonicTimer", 12),
+            (crate::ResourceKindV1::SignalClaim, "resource_kind.SignalClaim", 13),
         ];
         assert_eq!(
             crate::resource_kind_population_v1().expect("native resource-kind catalog"),
@@ -4078,7 +4093,7 @@ mod tests {
                 | crate::ResourceKindV1::SocketListener
                 | crate::ResourceKindV1::SocketStream
                 | crate::ResourceKindV1::SocketDatagram | crate::ResourceKindV1::ReadinessSet | crate::ResourceKindV1::EventCounter
-                | crate::ResourceKindV1::MonotonicTimer => {}
+                | crate::ResourceKindV1::MonotonicTimer | crate::ResourceKindV1::SignalClaim => {}
             }
             assert_eq!(effect_binding("tag", binding), tag, "catalog {binding}");
             assert_eq!(resource_kind_tag(kind), tag, "encoder {kind:?}");
@@ -4376,6 +4391,7 @@ mod tests {
             (crate::ResourceKindV1::ReadinessSet, 10),
             (crate::ResourceKindV1::EventCounter, 11),
             (crate::ResourceKindV1::MonotonicTimer, 12),
+            (crate::ResourceKindV1::SignalClaim, 13),
         ] {
             assert_eq!(
                 project(crate::ResourceErrorV1::ReleaseFailed {

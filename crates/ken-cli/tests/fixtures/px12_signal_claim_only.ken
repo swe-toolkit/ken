@@ -1,0 +1,66 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Readiness (Nonblocking, Signal, with_signal_claim, signal_claim_take)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const Claim : Type = Resource ResourceKind.SignalClaim
+
+fn fail (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+proc body (claim : Claim) : HostIO AFull Body visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError (Nonblocking Signal))
+    Body
+    (signal_claim_take AFull claim)
+    (λobserved.
+      match observed {
+        Err _ ↦ fail 1;
+        Ok taken ↦
+          match taken {
+            Nonblocking.WouldBlock ↦ pass;
+            Nonblocking.Completed _ ↦ fail 2
+          }
+      })
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    ExitCode
+    (with_signal_claim AFull UInt8 Unit (Cons Signal Signal.User1 (Nil Signal)) body)
+    (λobserved.
+      host_pure
+        AFull
+        ExitCode
+        (match observed {
+          Ok bracket ↦
+            match bracket {
+              ResourceBracketOk _ ↦ ExitCode.Success;
+              ResourceBracketBodyError code ↦ ExitCode.Failure code;
+              ResourceBracketReleaseError _ ↦ ExitCode.Failure 22;
+              ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 22
+            };
+          Err _ ↦ ExitCode.Failure 23
+        }))

@@ -44,7 +44,10 @@ fn main() {
     // path on the stated stack; check/run/native-build also kernel re-check.
     // The Unix child boundary encloses this invocation without changing its
     // parsing path. Version/help retain their original thread.
-    let needs_source_parser_stack = std::env::args_os().nth(1).is_some_and(|arg| {
+    let subcommand = std::env::args_os().nth(1);
+    #[cfg(unix)]
+    let relay_run_signals = subcommand.as_deref() == Some(OsStr::new("run"));
+    let needs_source_parser_stack = subcommand.is_some_and(|arg| {
         matches!(
             arg.to_str(),
             Some("check" | "run" | "native-build" | "repl" | "fmt")
@@ -54,13 +57,13 @@ fn main() {
     if needs_source_parser_stack {
         match worker_process::role() {
             worker_process::Role::Child { fault, lifeline } => {
-                if let Err(error) = worker_process::enter_child(fault, lifeline) {
+                if let Err(error) = worker_process::enter_child(fault, lifeline, relay_run_signals) {
                     emit_cli_error(CliError::ElaborationWorkerSpawn(error));
                     std::process::exit(1);
                 }
             }
             worker_process::Role::Parent => {
-                let exit_code = worker_process::run_parent();
+                let exit_code = worker_process::run_parent(relay_run_signals);
                 if exit_code != 0 {
                     std::process::exit(exit_code);
                 }
@@ -78,7 +81,14 @@ fn main() {
         let worker = std::thread::Builder::new()
             .name("ken-elaboration".into())
             .stack_size(elaboration_stack_bytes())
-            .spawn(|| ken_runtime::with_child_match_recursor_census(dispatch))
+            .spawn(|| {
+                #[cfg(unix)]
+                if let Err(error) = worker_process::enter_program_thread() {
+                    emit_cli_error(CliError::ElaborationWorkerSpawn(error));
+                    return 1;
+                }
+                ken_runtime::with_child_match_recursor_census(dispatch)
+            })
             .unwrap_or_else(|error| {
                 emit_cli_error(CliError::ElaborationWorkerSpawn(error));
                 std::process::exit(1);

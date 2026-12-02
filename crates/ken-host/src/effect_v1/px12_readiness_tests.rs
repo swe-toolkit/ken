@@ -12,6 +12,7 @@ struct CountingBackend {
     controls: usize,
     counter_transfers: usize,
     timer_calls: usize,
+    signal_opens: usize,
     last_control: Option<ReadinessControlV1>,
     rearm_failure: Option<IoErrorIdentityV1>,
     timeouts: Vec<i32>,
@@ -71,6 +72,10 @@ impl HostEffectBackendV1 for CountingBackend {
     fn monotonic_timer_take(&mut self, fd: BorrowedFd<'_>) -> Result<Option<u64>, SemanticErrorV1> {
         self.timer_calls += 1;
         timer::take(fd)
+    }
+    fn signal_claim_create_fd(&mut self, signals: u8) -> Result<OwnedFd, IoErrorIdentityV1> {
+        self.signal_opens += 1;
+        signal::create_fd(signals)
     }
     fn readiness_control(
         &mut self,
@@ -1848,4 +1853,124 @@ fn monotonic_timer_invalid_operands_and_interests_do_not_call_backend() {
     assert_eq!(h.backend.timer_calls, 1);
     assert_eq!(h.register(set, t, TIMER, ReadinessInterestV1::Readable, TIMER_TAG), ok(CanonicalReplyV1::Unit));
     assert_eq!(h.backend.controls, 1);
+}
+
+// The kernel and the registry are process-wide. The signal rows need the
+// same controlled singleton population even when the test harness is parallel.
+static SIGNAL_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+const SIGNAL_KIND: ResourceKindV1 = ResourceKindV1::SignalClaim;
+const SIGNAL_TAG: u16 = 31;
+const USER1: u8 = 1 << SignalV1::User1.index();
+const USER2: u8 = 1 << SignalV1::User2.index();
+
+fn open_signal(h: &mut Harness, signals: u8) -> HostDispatchReplyV1 {
+    h.dispatch(HostOpV1::SignalClaimOpen, ResourceInputsV1::None,
+        CanonicalRequestV1::SignalClaimOpen { signals })
+}
+
+fn acquire_signal(h: &mut Harness, signals: u8) -> ResourceTokenV1 {
+    let reply = open_signal(h, signals);
+    assert!(matches!(reply.outcome, CanonicalOutcomeV1::Success(
+        CanonicalReplyV1::ResourceAcquired { resource_kind: SIGNAL_KIND, .. }
+    )), "{:?}", reply.outcome);
+    reply.resource_token.unwrap()
+}
+
+fn take_signal(h: &mut Harness, claim: ResourceTokenV1) -> HostDispatchReplyV1 {
+    h.dispatch(HostOpV1::SignalClaimTake, ResourceInputsV1::Target(claim),
+        CanonicalRequestV1::SignalClaimTake)
+}
+
+#[allow(unsafe_code)]
+fn send_to_program_thread(signal: SignalV1) {
+    // SAFETY: only the test's own current thread is the signal recipient.
+    assert_eq!(unsafe { libc::syscall(libc::SYS_tgkill, libc::getpid(), libc::gettid(), signal.to_raw()) }, 0);
+}
+
+fn signal_ready() -> CanonicalOutcomeV1 {
+    ready(ReadinessEventV1::MemberReady(SIGNAL_TAG, ReadinessInterestV1::Readable), vec![])
+}
+
+fn registered_claim(h: &mut Harness, mode: ReadinessModeV1) -> (ResourceTokenV1, ResourceTokenV1) {
+    let set = h.open();
+    let claim = acquire_signal(h, USER1 | USER2);
+    let reg = h.register_mode(set, claim, SIGNAL_KIND, ReadinessInterestV1::Readable, mode, SIGNAL_TAG);
+    assert_eq!(reg.outcome, ok(CanonicalReplyV1::Unit), "{mode:?}");
+    (set, claim)
+}
+
+/// Durable invariant: edges follow pending transitions, not send count.
+#[test]
+fn signal_claim_edge_coalesces_only_the_same_pending_signal() {
+    let _serial = SIGNAL_TEST.lock().unwrap();
+    let mut h = Harness::default();
+    let (set, claim) = registered_claim(&mut h, ReadinessModeV1::EdgeTriggered);
+    send_to_program_thread(SignalV1::User1);
+    assert_eq!(h.wait(set, Some(timer_deadline(10_000))), signal_ready());
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired(), "no second report");
+    send_to_program_thread(SignalV1::User1);
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired(), "coalesced repeat");
+    send_to_program_thread(SignalV1::User2);
+    assert_eq!(h.wait(set, Some(timer_deadline(10_000))), signal_ready(), "distinct arrival");
+    let taken = [take_signal(&mut h, claim).outcome, take_signal(&mut h, claim).outcome];
+    for signal in [SignalV1::User1, SignalV1::User2] {
+        assert!(taken.contains(&ok(CanonicalReplyV1::SignalReceived(signal))), "{taken:?}");
+    }
+    assert_eq!(take_signal(&mut h, claim).outcome, ok(CanonicalReplyV1::WouldBlock));
+    send_to_program_thread(SignalV1::User1);
+    assert_eq!(h.wait(set, Some(timer_deadline(10_000))), signal_ready(), "after drain");
+}
+
+/// Durable invariant: a registered claim obeys one-shot rearm and release.
+#[test]
+fn signal_claim_one_shot_rearm_and_release_report_once() {
+    let _serial = SIGNAL_TEST.lock().unwrap();
+    let mut h = Harness::default();
+    let (set, claim) = registered_claim(&mut h, ReadinessModeV1::OneShot);
+    send_to_program_thread(SignalV1::User1);
+    assert_eq!(h.wait(set, Some(timer_deadline(10_000))), signal_ready());
+    send_to_program_thread(SignalV1::User2);
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired());
+    assert_eq!(h.rearm(set, SIGNAL_TAG).outcome, ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.wait(set, Some(timer_deadline(10_000))), signal_ready());
+    h.release(claim);
+    assert_eq!(h.wait(set, Some(timer_deadline(10_000))), ready(ReadinessEventV1::MemberReleased(SIGNAL_TAG), vec![]));
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired());
+    let closed = CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::Closed));
+    assert_eq!(take_signal(&mut h, claim).outcome, closed);
+    assert_eq!(h.register(set, claim, SIGNAL_KIND, ReadinessInterestV1::Readable, SIGNAL_TAG), closed);
+}
+
+/// Durable invariant: invalid masks and fit refusals do not enter the backend.
+#[test]
+fn signal_claim_invalid_overlap_disjoint_and_interest_admission() {
+    let _serial = SIGNAL_TEST.lock().unwrap();
+    let mut h = Harness::default();
+    let set = h.open();
+    for signals in [0, 0x20, 0x80 | USER1] {
+        let reply = open_signal(&mut h, signals);
+        assert_eq!(reply.outcome, io(IoErrorIdentityV1::InvalidInput));
+        assert_eq!(reply.resource_token, None);
+        assert_eq!(h.backend.signal_opens, 0);
+    }
+    let claim = acquire_signal(&mut h, USER1);
+    std::thread::spawn(|| {
+        assert!(signal::child_mask().unwrap().is_none(), "the claim did not add bits on this thread");
+    }).join().unwrap();
+    assert_eq!(open_signal(&mut h, USER1 | USER2).outcome, io(IoErrorIdentityV1::AlreadyExists));
+    assert_eq!(h.backend.signal_opens, 1, "overlap never calls signalfd");
+    let disjoint = acquire_signal(&mut h, USER2);
+    for interest in [ReadinessInterestV1::Writable, ReadinessInterestV1::PeerClosed, ReadinessInterestV1::ChildExited] {
+        let refusal = h.register_mode(set, claim, SIGNAL_KIND, interest, ReadinessModeV1::LevelTriggered, SIGNAL_TAG);
+        assert_eq!(refusal.outcome, io(IoErrorIdentityV1::InvalidInput), "{interest:?}");
+        assert!(matches!(refusal.resource_bindings.as_slice(), [(ResourceBindingRole::Target, _)]));
+        assert_eq!(h.backend.controls, 0);
+    }
+    assert_eq!(h.register(set, claim, SIGNAL_KIND, ReadinessInterestV1::Readable, SIGNAL_TAG), ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.backend.controls, 1);
+    send_to_program_thread(SignalV1::User2);
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired(), "disjoint signal");
+    assert_eq!(take_signal(&mut h, disjoint).outcome, ok(CanonicalReplyV1::SignalReceived(SignalV1::User2)));
+    h.release(claim);
+    acquire_signal(&mut h, USER1);
 }

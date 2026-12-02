@@ -1,0 +1,198 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
+
+import Capability.System.Readiness
+  (with_readiness_set,
+    with_signal_claim,
+    signal_claim_take,
+    Signal,
+    Nonblocking,
+    readiness_register,
+    readiness_wait,
+    ReadinessOutcome,
+    ReadinessReady,
+    ReadinessExpired,
+    MemberReady,
+    MemberReleased,
+    ReadableInterest,
+    WritableInterest,
+    PeerClosedInterest,
+    ChildExitedInterest,
+    LevelTriggered)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+import Capability.Time.Monotonic (monotonic_now)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Claim : Type = Resource ResourceKind.SignalClaim
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+fn received_user1 (signal : Signal) : Bool =
+  match signal {
+    Signal.User1 ↦ True;
+    Signal.User2 ↦ False;
+    Signal.Hangup ↦ False;
+    Signal.Interrupt ↦ False;
+    Signal.Terminate ↦ False
+  }
+
+proc take_empty (claim : Claim) : HostIO AFull Body visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError (Nonblocking Signal))
+    Body
+    (signal_claim_take AFull claim)
+    (λanswer.
+      match answer {
+        Ok (Nonblocking.WouldBlock) ↦ passed;
+        Ok (Nonblocking.Completed _) ↦ failed;
+        Err _ ↦ failed
+      })
+
+proc take_user1 (claim : Claim) : HostIO AFull Body visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError (Nonblocking Signal))
+    Body
+    (signal_claim_take AFull claim)
+    (λanswer.
+      match answer {
+        Ok (Nonblocking.Completed signal) ↦
+          match received_user1 signal {
+            True ↦ take_empty claim;
+            False ↦ failed
+          };
+        Ok (Nonblocking.WouldBlock) ↦ failed;
+        Err _ ↦ failed
+      })
+
+fn deadline (now : MonotonicInstant) : Deadline =
+  match now {
+    MonotonicInstant.MkMonotonicInstant n ↦
+      Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int n (30000000000 : Int)))
+  }
+
+proc wait_for_claim
+      (set : Set) (claim : Claim) (until : Deadline)
+    : HostIO AFull Body
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result ResourceError ReadinessOutcome)
+    Body
+    (readiness_wait AFull set until)
+    (λanswer.
+      match answer {
+        Ok (ReadinessReady event tail) ↦
+          match tail {
+            Nil ↦
+              match event {
+                MemberReady tag interest ↦
+                  match interest {
+                    ReadableInterest ↦
+                      match eq_int (uint16_to_int tag) (1 : Int) {
+                        True ↦ take_user1 claim;
+                        False ↦ failed
+                      };
+                    WritableInterest ↦ failed;
+                    PeerClosedInterest ↦ failed;
+                    ChildExitedInterest ↦ failed
+                  };
+                MemberReleased _ ↦ failed
+              };
+            Cons _ _ ↦ failed
+          };
+        Ok ReadinessExpired ↦
+          host_bind
+            AFull
+            Unit
+            Body
+            (host_console AFull Unit (print_line "expired"))
+            (λ_. failed);
+        Err _ ↦ failed
+      })
+
+proc watch (set : Set) (claim : Claim) : HostIO AFull Body visits [FS, Console, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (readiness_register
+      AFull
+      set
+      ResourceKind.SignalClaim
+      claim
+      ReadableInterest
+      LevelTriggered
+      (1 : UInt16))
+    (λanswer.
+      match answer {
+        Ok _ ↦
+          host_bind
+            AFull
+            MonotonicInstant
+            Body
+            (host_clock AFull MonotonicInstant monotonic_now)
+            (λnow.
+              host_bind
+                AFull
+                Unit
+                Body
+                (host_console AFull Unit (print_line "ready"))
+                (λ_. wait_for_claim set claim (deadline now)));
+        Err _ ↦ failed
+      })
+
+proc install (set : Set) : HostIO AFull Body visits [FS, Console, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    Body
+    (with_signal_claim AFull Unit Unit (Cons Signal Signal.User1 (Nil Signal)) (watch set))
+    (λanswer.
+      match answer {
+        Ok (ResourceBracketOk _) ↦ passed;
+        Ok (ResourceBracketBodyError _) ↦ failed;
+        Ok (ResourceBracketReleaseError _) ↦ failed;
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed;
+        Err _ ↦ failed
+      })
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    ExitCode
+    (with_readiness_set AFull Unit Unit install)
+    (λanswer.
+      host_pure
+        AFull
+        ExitCode
+        (match answer {
+          Ok (ResourceBracketOk _) ↦ ExitCode.Success;
+          Ok (ResourceBracketBodyError _) ↦ ExitCode.Failure 61;
+          Ok (ResourceBracketReleaseError _) ↦ ExitCode.Failure 62;
+          Ok (ResourceBracketBodyAndReleaseError _ _) ↦ ExitCode.Failure 63;
+          Err _ ↦ ExitCode.Failure 64
+        }))

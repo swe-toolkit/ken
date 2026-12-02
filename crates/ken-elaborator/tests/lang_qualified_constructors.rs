@@ -421,7 +421,8 @@ fn scoped_resource_kind_qualifies_every_arm_and_checks_coverage() {
            ResourceKind.SocketDatagram |-> Zero; \
            ResourceKind.ReadinessSet |-> Zero ;
            ResourceKind.EventCounter |-> Zero ;
-           ResourceKind.MonotonicTimer |-> Zero }",
+           ResourceKind.MonotonicTimer |-> Zero; \
+           ResourceKind.SignalClaim |-> Zero }",
     )
     .expect("every checked ResourceKind member qualifies");
     assert_eq!(env.env.constructor(buffer).unwrap().0.id, kind_id);
@@ -461,6 +462,7 @@ fn scoped_resource_kind_bare_member_neither_resolves_nor_binds() {
         "ReadinessSet",
         "EventCounter",
         "MonotonicTimer",
+        "SignalClaim",
     ] {
         assert!(
             !env.globals.contains_key(bare),
@@ -665,4 +667,31 @@ fn forged_qualified_global_spelling_cannot_redirect_checked_member() {
     env.elaborate_decl("const selected : Colour = Colour.Red")
         .expect("the checked family member survives a forged spelling");
     assert_constructor(body(&env, "selected"), checked_red);
+}
+
+/// Durable invariant: the catalog exposes every checked Signal constructor;
+/// no bare leaf leaks into a strict module without that import.
+#[test]
+fn signal_constructors_are_qualified_checked_and_import_only() {
+    use std::path::PathBuf;
+    let roots = [PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
+    let source = "import Capability.System.Readiness (Signal, User1)\n\
+         const selected : Signal = Signal.User1\n\
+         const selected_leaf : Signal = User1\n\
+         fn classify (x : Signal) : Nat = match x { \
+           Signal.Hangup |-> Zero; Signal.Interrupt |-> Zero; Signal.User1 |-> Zero; \
+           Signal.User2 |-> Zero; Signal.Terminate |-> Zero }";
+    let mut checked = env();
+    let trust = checked.env.trusted_base();
+    let user1 = checked.prelude_env.px12_signal_ids[2];
+    checked.elaborate_isolated_file_strict_v1(&roots, source).expect("catalog import exposes Signal identities");
+    assert_constructor(body(&checked, "selected"), user1);
+    assert_constructor(body(&checked, "selected_leaf"), user1);
+    assert_eq!(checked.env.trusted_base(), trust);
+    for leaf in ["Hangup", "Interrupt", "User1", "User2", "Terminate"] {
+        let error = env().elaborate_isolated_file_strict_v1(&roots, &format!("const denied : Nat = {leaf}"))
+            .expect_err("bare leaf requires import");
+        assert!(matches!(error, ElabError::UnboundName { ref name, .. } | ElabError::UnresolvedCon { ref name, .. } if name == leaf),
+            "wrong bare-leaf refusal for {leaf}: {error:?}");
+    }
 }

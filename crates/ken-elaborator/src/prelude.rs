@@ -340,9 +340,12 @@ pub fn empty_prelude_env() -> PreludeEnv {
         px12_op_ids: [z; 5],
         px12_counter_op_ids: [z; 3],
         px12_timer_op_ids: [z; 4],
+        px12_signal_op_ids: [z; 2],
+        px12_signal_ids: [z; 5],
+        px12_signal_type_id: z,
         px12_nonblocking_op_ids: [z; 5],
         px12_nonblocking_ids: [z; 2],
-        px12_kind_ids: [z; 3],
+        px12_kind_ids: [z; 4],
         px12_interest_ids: [z; 4],
         px12_mode_ids: [z; 3],
         px12_event_ids: [z; 2],
@@ -536,9 +539,12 @@ pub struct PreludeEnv {
     pub px12_op_ids: [GlobalId; 5],
     pub px12_counter_op_ids: [GlobalId; 3],
     pub px12_timer_op_ids: [GlobalId; 4],
+    pub px12_signal_op_ids: [GlobalId; 2],
+    pub px12_signal_ids: [GlobalId; 5],
+    pub px12_signal_type_id: GlobalId,
     pub px12_nonblocking_op_ids: [GlobalId; 5],
     pub px12_nonblocking_ids: [GlobalId; 2],
-    pub px12_kind_ids: [GlobalId; 3],
+    pub px12_kind_ids: [GlobalId; 4],
     pub px12_interest_ids: [GlobalId; 4],
     pub px12_mode_ids: [GlobalId; 3],
     pub px12_event_ids: [GlobalId; 2],
@@ -948,6 +954,7 @@ struct PreludeOperationIds {
     px12_op_ids: [GlobalId; 5],
     px12_counter_op_ids: [GlobalId; 3],
     px12_timer_op_ids: [GlobalId; 4],
+    px12_signal_op_ids: [GlobalId; 2],
     px12_nonblocking_op_ids: [GlobalId; 5],
 }
 
@@ -971,7 +978,9 @@ struct PreludeResourceIds {
     px10_op_ids: [GlobalId; 9],
     px11_op_ids: [GlobalId; 14],
     resolve_op_id: GlobalId,
-    px12_kind_ids: [GlobalId; 3],
+    px12_kind_ids: [GlobalId; 4],
+    px12_signal_ids: [GlobalId; 5],
+    px12_signal_type_id: GlobalId,
     px12_interest_ids: [GlobalId; 4],
     px12_mode_ids: [GlobalId; 3],
     px12_event_ids: [GlobalId; 2],
@@ -980,6 +989,7 @@ struct PreludeResourceIds {
     px12_op_ids: [GlobalId; 5],
     px12_counter_op_ids: [GlobalId; 3],
     px12_timer_op_ids: [GlobalId; 4],
+    px12_signal_op_ids: [GlobalId; 2],
     px12_nonblocking_op_ids: [GlobalId; 5],
     px10_kind_ids: [GlobalId; 4],
     px10_exit_ids: [GlobalId; 2],
@@ -2150,7 +2160,7 @@ fn register_prelude_resource_seed(elab: &mut ElabEnv, type0: &Term) -> Result<Pr
     // generation-checked resource table is its sole interpreter. The trace
     // identity has one private two-u32-limb constructor so the native reply
     // can preserve all 64 bits without narrowing through signed Ken `Int`.
-    elab.elaborate_decl("data ResourceKind = FsHandle | Buffer | Mapping | SpawnPlan | ChildProcess | PipeRead | PipeWrite | SocketListener | SocketStream | SocketDatagram | ReadinessSet | EventCounter | MonotonicTimer")
+    elab.elaborate_decl("data ResourceKind = FsHandle | Buffer | Mapping | SpawnPlan | ChildProcess | PipeRead | PipeWrite | SocketListener | SocketStream | SocketDatagram | ReadinessSet | EventCounter | MonotonicTimer | SignalClaim")
         .map_err(|e| ElabError::Internal(format!("prelude ResourceKind failed: {e}")))?;
     let resource_kind_id = *elab
         .globals
@@ -2347,6 +2357,8 @@ fn register_prelude_buffer_views(elab: &mut ElabEnv) -> Result<PreludeBufferIds,
         .map_err(|e| ElabError::Internal(format!("prelude ReadProgress failed: {e}")))?;
     elab.elaborate_decl("data Nonblocking a = Completed a | WouldBlock")
         .map_err(|e| ElabError::Internal(format!("prelude Nonblocking failed: {e}")))?;
+    elab.elaborate_decl("data Signal = Hangup | Interrupt | User1 | User2 | Terminate")
+        .map_err(|e| ElabError::Internal(format!("prelude Signal failed: {e}")))?;
     elab.elaborate_decl("data WriteProgress = Wrote TransferCount")
         .map_err(|e| ElabError::Internal(format!("prelude WriteProgress failed: {e}")))?;
     // PX11-DATAGRAM-SOCKETS: truncation is a typed field of a successful
@@ -2520,6 +2532,9 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let resource_socket_stream_t = resource_of_kind("ResourceKind.SocketStream")?;
     let resource_socket_datagram_t = resource_of_kind("ResourceKind.SocketDatagram")?;
     let event_counter_t = resource_of_kind("ResourceKind.EventCounter")?;
+    let signal_claim_t = resource_of_kind("ResourceKind.SignalClaim")?;
+    let signals_t = Term::app(Term::indformer(elab.globals["List"], vec![]),
+        Term::indformer(elab.globals["Signal"], vec![]));
     let monotonic_timer_t = resource_of_kind("ResourceKind.MonotonicTimer")?;
     let uint64_t = Term::const_(elab.globals["UInt64"], vec![]);
     let readiness_set_t = resource_of_kind("ResourceKind.ReadinessSet")?;
@@ -2675,6 +2690,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                     Term::app(Term::indformer(elab.globals["Option"], vec![]), int_t.clone())]),
                 named(vec![monotonic_timer_t.clone()]),
                 named(vec![monotonic_timer_t]),
+                named(vec![signals_t]),
+                named(vec![signal_claim_t]),
             ]
         },
     })
@@ -2755,6 +2772,8 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateMonotonicTimerArm",
         "PrivateMonotonicTimerDisarm",
         "PrivateMonotonicTimerTake",
+        "PrivateSignalClaimOpen",
+        "PrivateSignalClaimTake",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2800,6 +2819,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     ].map(|name| elab.globals[name]);
     let px12_counter_op_ids = ["PrivateEventCounterOpen", "PrivateEventCounterAdd", "PrivateEventCounterTake"].map(|name| elab.globals[name]);
     let px12_timer_op_ids = ["PrivateMonotonicTimerOpen", "PrivateMonotonicTimerArm", "PrivateMonotonicTimerDisarm", "PrivateMonotonicTimerTake"].map(|name| elab.globals[name]);
+    let px12_signal_op_ids = ["PrivateSignalClaimOpen", "PrivateSignalClaimTake"].map(|name| elab.globals[name]);
     let px12_op_ids = ["PrivateReadinessOpen", "PrivateReadinessRegister", "PrivateReadinessDeregister", "PrivateReadinessWait", "PrivateReadinessRearm"].map(|name| elab.globals[name]);
     Ok(PreludeOperationIds {
         private_fs_open_id,
@@ -2824,6 +2844,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         px12_op_ids,
         px12_counter_op_ids,
         px12_timer_op_ids,
+        px12_signal_op_ids,
         px12_nonblocking_op_ids,
     })
 }
@@ -2860,9 +2881,17 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         px12_op_ids: op.px12_op_ids,
         px12_counter_op_ids: op.px12_counter_op_ids,
         px12_timer_op_ids: op.px12_timer_op_ids,
+        px12_signal_op_ids: op.px12_signal_op_ids,
         px12_nonblocking_op_ids: op.px12_nonblocking_op_ids,
         px12_nonblocking_ids: ["Completed", "WouldBlock"].map(|name| elab.globals[name]),
-        px12_kind_ids: ["ResourceKind.ReadinessSet", "ResourceKind.EventCounter", "ResourceKind.MonotonicTimer"].map(|name| elab.globals[name]),
+        px12_kind_ids: ["ResourceKind.ReadinessSet", "ResourceKind.EventCounter", "ResourceKind.MonotonicTimer", "ResourceKind.SignalClaim"].map(|name| elab.globals[name]),
+        px12_signal_ids: elab.env.inductive(elab.globals["Signal"])
+            .and_then(|family| {
+                let [hangup, interrupt, user1, user2, terminate] = family.constructors.as_slice() else { return None; };
+                Some([hangup.id, interrupt.id, user1.id, user2.id, terminate.id])
+            })
+            .ok_or_else(|| ElabError::Internal("prelude: Signal must have five checked constructors".into()))?,
+        px12_signal_type_id: elab.globals["Signal"],
         px12_interest_ids: ["ReadableInterest", "WritableInterest", "PeerClosedInterest", "ChildExitedInterest"].map(|name| elab.globals[name]),
         px12_mode_ids: ["LevelTriggered", "EdgeTriggered", "OneShot"].map(|name| elab.globals[name]),
         px12_event_ids: ["MemberReady", "MemberReleased"].map(|name| elab.globals[name]),
@@ -2969,7 +2998,9 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateMonotonicTimerOpen |-> Result ResourceError (Resource ResourceKind.MonotonicTimer); \
            PrivateMonotonicTimerArm timer first period |-> Result ResourceError Unit; \
            PrivateMonotonicTimerDisarm timer |-> Result ResourceError Unit; \
-           PrivateMonotonicTimerTake timer |-> Result ResourceError (Nonblocking UInt64) \
+           PrivateMonotonicTimerTake timer |-> Result ResourceError (Nonblocking UInt64); \
+           PrivateSignalClaimOpen signals |-> Result ResourceError (Resource ResourceKind.SignalClaim); \
+           PrivateSignalClaimTake claim |-> Result ResourceError (Nonblocking Signal) \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3517,11 +3548,14 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateMonotonicTimerArm",
         "PrivateMonotonicTimerDisarm",
         "PrivateMonotonicTimerTake",
+        "PrivateSignalClaimOpen",
+        "PrivateSignalClaimTake",
         "private_net_error",
         "private_net_after_acquire",
         "private_readiness_after_acquire",
         "private_event_counter_after_acquire",
         "private_monotonic_timer_after_acquire",
+        "private_signal_claim_after_acquire",
         "SpawnPlan.PrivateSpawnPlan",
         "private_process_error",
         "private_process_read_result",
@@ -3972,6 +4006,9 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         px12_op_ids: fs_ids.px12_op_ids,
         px12_counter_op_ids: fs_ids.px12_counter_op_ids,
         px12_timer_op_ids: fs_ids.px12_timer_op_ids,
+        px12_signal_op_ids: fs_ids.px12_signal_op_ids,
+        px12_signal_ids: fs_ids.px12_signal_ids,
+        px12_signal_type_id: fs_ids.px12_signal_type_id,
         px12_nonblocking_op_ids: fs_ids.px12_nonblocking_op_ids,
         px12_nonblocking_ids: fs_ids.px12_nonblocking_ids,
         px12_kind_ids: fs_ids.px12_kind_ids,

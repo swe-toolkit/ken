@@ -5512,7 +5512,10 @@ pub struct FSIds {
     pub px12_timer_op_ids: [GlobalId; 4],
     pub px12_nonblocking_op_ids: [GlobalId; 5],
     pub px12_nonblocking_ids: [GlobalId; 2],
-    pub px12_kind_ids: [GlobalId; 3],
+    pub px12_kind_ids: [GlobalId; 4],
+    pub px12_signal_op_ids: [GlobalId; 2],
+    pub px12_signal_ids: [GlobalId; 5],
+    pub px12_signal_type_id: GlobalId,
     pub px12_interest_ids: [GlobalId; 4],
     pub px12_mode_ids: [GlobalId; 3],
     pub px12_event_ids: [GlobalId; 2],
@@ -5621,6 +5624,9 @@ impl FSIds {
             px12_nonblocking_op_ids: prelude.px12_nonblocking_op_ids,
             px12_nonblocking_ids: prelude.px12_nonblocking_ids,
             px12_kind_ids: prelude.px12_kind_ids,
+            px12_signal_op_ids: prelude.px12_signal_op_ids,
+            px12_signal_ids: prelude.px12_signal_ids,
+            px12_signal_type_id: prelude.px12_signal_type_id,
             px12_interest_ids: prelude.px12_interest_ids,
             px12_mode_ids: prelude.px12_mode_ids,
             px12_event_ids: prelude.px12_event_ids,
@@ -6424,6 +6430,7 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
                 ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
                 ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
+                ken_host::ResourceKindV1::SignalClaim => make_ctor(fs.px12_kind_ids[3], vec![], store),
             };
             let trace = make_ctor(
                 fs.private_resource_trace_identity_id,
@@ -6451,6 +6458,7 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
                 ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
                 ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
+                ken_host::ResourceKindV1::SignalClaim => make_ctor(fs.px12_kind_ids[3], vec![], store),
             };
             let expected = kind(expected, store);
             let actual = kind(actual, store);
@@ -6534,6 +6542,7 @@ fn decode_readiness_kind(value: &EvalVal, fs: &FSIds) -> Option<ken_host::Resour
             Kind::ReadinessSet => fs.px12_kind_ids[0],
             Kind::EventCounter => fs.px12_kind_ids[1],
             Kind::MonotonicTimer => fs.px12_kind_ids[2],
+            Kind::SignalClaim => fs.px12_kind_ids[3],
         };
         (id == expected).then_some(kind)
     })
@@ -7114,6 +7123,27 @@ fn fs_dispatch<H: HostHandler>(
     } else if op_id == fs.px12_timer_op_ids[3] {
         let [_auth, _timer] = args else { return Some(Err(())); };
         (ken_host::HostOpV1::MonotonicTimerTake, ken_host::CanonicalRequestV1::MonotonicTimerTake, fs.op_metadata_id)
+    } else if op_id == fs.px12_signal_op_ids[0] {
+        let [_auth, signals] = args else { return Some(Err(())); };
+        let mut current = signals;
+        let mut mask = 0;
+        loop {
+            match current {
+                EvalVal::Ctor { id, args, .. } if *id == fs.nil_id && args.len() == 1 => break,
+                EvalVal::Ctor { id, args, .. } if *id == fs.cons_id => {
+                    let [_element, EvalVal::Ctor { id, args: head, .. }, tail] = args.as_slice() else { return None; };
+                    if !head.is_empty() { return None; }
+                    let i = fs.px12_signal_ids.iter().position(|ctor| ctor == id)?;
+                    mask |= 1 << i;
+                    current = tail;
+                }
+                _ => return None,
+            }
+        }
+        (ken_host::HostOpV1::SignalClaimOpen, ken_host::CanonicalRequestV1::SignalClaimOpen { signals: mask }, fs.op_metadata_id)
+    } else if op_id == fs.px12_signal_op_ids[1] {
+        let [_auth, _claim] = args else { return Some(Err(())); };
+        (ken_host::HostOpV1::SignalClaimTake, ken_host::CanonicalRequestV1::SignalClaimTake, fs.op_metadata_id)
     } else if op_id == fs.private_resource_release_id || op_id == fs.private_bracket_release_id {
         (
             ken_host::HostOpV1::ResourceRelease,
@@ -7159,6 +7189,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::ReadinessOpen
             | ken_host::HostOpV1::EventCounterOpen
             | ken_host::HostOpV1::MonotonicTimerOpen
+            | ken_host::HostOpV1::SignalClaimOpen
             | ken_host::HostOpV1::ReadinessRegister
             | ken_host::HostOpV1::ReadinessDeregister
             | ken_host::HostOpV1::ReadinessWait
@@ -7168,6 +7199,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::MonotonicTimerArm
             | ken_host::HostOpV1::MonotonicTimerDisarm
             | ken_host::HostOpV1::MonotonicTimerTake
+            | ken_host::HostOpV1::SignalClaimTake
             | ken_host::HostOpV1::ResourceRelease
     ) {
         None
@@ -7204,6 +7236,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::MonotonicTimerArm
             | ken_host::HostOpV1::MonotonicTimerDisarm
             | ken_host::HostOpV1::MonotonicTimerTake
+            | ken_host::HostOpV1::SignalClaimTake
     ) {
         match args.get(1) {
             Some(EvalVal::ResourceToken(token)) => Some(*token),
@@ -7416,6 +7449,7 @@ fn reify_host_reply_v1(
         Request::EventCounterAdd { .. } => Some(5),
         Request::EventCounterTake => Some(6),
         Request::MonotonicTimerTake => Some(7),
+        Request::SignalClaimTake => Some(8),
         _ => None,
     };
     let completed_payload = if let (Some(index), Outcome::Success(reply)) = (nonblocking, &outcome) {
@@ -7424,6 +7458,11 @@ fn reify_host_reply_v1(
         let payload = type_value_slots(slots.get(1).ok_or(())?, family, globals)
             .and_then(|mut slots| (slots.len() == 1).then(|| slots.remove(0)))
             .ok_or(())?;
+        let payload = if index == 8 {
+            checked_type_value(&Term::indformer(fs.px12_signal_type_id, vec![]), globals, store)
+        } else {
+            payload
+        };
         if matches!(reply, Reply::WouldBlock) {
             let value = make_ctor(fs.px12_nonblocking_ids[1], vec![payload], store);
             return Ok(make_result(true, value, reply_slots, ids, store));
@@ -7431,7 +7470,7 @@ fn reify_host_reply_v1(
         if !matches!((index, reply),
             (0, Reply::ResourceAcquired { resource_kind: ken_host::ResourceKindV1::SocketStream, .. })
             | (1, Reply::ReadProgress(_)) | (2, Reply::WriteProgress(_))
-            | (3 | 5, Reply::Unit) | (4, Reply::DatagramReceipt(_)) | (6 | 7, Reply::EventCount(_))) {
+            | (3 | 5, Reply::Unit) | (4, Reply::DatagramReceipt(_)) | (6 | 7, Reply::EventCount(_)) | (8, Reply::SignalReceived(_))) {
             return Err(());
         }
         Some(payload)
@@ -7439,6 +7478,9 @@ fn reify_host_reply_v1(
         None
     };
     let value = match outcome {
+        Outcome::Success(Reply::SignalReceived(signal)) if nonblocking == Some(8) => {
+            make_ctor(fs.px12_signal_ids[usize::from(signal.index())], vec![], store)
+        }
         Outcome::Success(Reply::EventCount(count)) if matches!(nonblocking, Some(6 | 7)) => {
             EvalVal::from(count as i128)
         }
@@ -8815,6 +8857,9 @@ mod px5b_effect_observation_tests {
             px12_nonblocking_op_ids: std::array::from_fn(|_| id()),
             px12_nonblocking_ids: std::array::from_fn(|_| id()),
             px12_kind_ids: std::array::from_fn(|_| id()),
+            px12_signal_op_ids: std::array::from_fn(|_| id()),
+            px12_signal_ids: std::array::from_fn(|_| id()),
+            px12_signal_type_id: id(),
             px12_interest_ids: std::array::from_fn(|_| id()),
             px12_mode_ids: std::array::from_fn(|_| id()),
             px12_event_ids: std::array::from_fn(|_| id()),

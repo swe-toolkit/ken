@@ -892,6 +892,23 @@ fn timer_records_attest_layout_but_refuse_native_requests() {
     }
 }
 
+/// Transition sentinel: represented layouts are not native admission.
+#[test]
+fn signal_claim_records_attest_layout_but_refuse_native_requests() {
+    use HostOpV1 as Op;
+    fn refuse<T>(op: Op, code: u16, request: &T, offset: usize) {
+        assert_eq!(op as u16, code);
+        let layout = crate::host_effect_wire_layout_v1(op).unwrap();
+        assert_eq!(layout.request_offsets, [offset as u32]);
+        assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
+        assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
+    }
+    refuse(Op::SignalClaimOpen, 0x090D, &SignalClaimOpenRequestV1 { signals: 4 },
+        std::mem::offset_of!(SignalClaimOpenRequestV1, signals));
+    refuse(Op::SignalClaimTake, 0x090E, &SignalClaimRequestV1 { claim: 1 },
+        std::mem::offset_of!(SignalClaimRequestV1, claim));
+}
+
 /// Transition sentinel, retired by native nonblocking parity. The attested
 /// layouts are the counterpart records; neither ABI entry admits the lane.
 #[test]

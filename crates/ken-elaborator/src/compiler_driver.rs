@@ -4419,6 +4419,8 @@ fn checked_host_operation_pairs(
         (prelude.px12_timer_op_ids[1], ken_host::HostOpV1::MonotonicTimerArm),
         (prelude.px12_timer_op_ids[2], ken_host::HostOpV1::MonotonicTimerDisarm),
         (prelude.px12_timer_op_ids[3], ken_host::HostOpV1::MonotonicTimerTake),
+        (prelude.px12_signal_op_ids[0], ken_host::HostOpV1::SignalClaimOpen),
+        (prelude.px12_signal_op_ids[1], ken_host::HostOpV1::SignalClaimTake),
         (prelude.px12_nonblocking_op_ids[0], ken_host::HostOpV1::NetAcceptNonblocking),
         (prelude.px12_nonblocking_op_ids[1], ken_host::HostOpV1::NetReceiveNonblocking),
         (prelude.px12_nonblocking_op_ids[2], ken_host::HostOpV1::NetSendNonblocking),
@@ -4479,6 +4481,7 @@ fn checked_host_spine_v1(
                 ReadinessSet => prelude.px12_kind_ids[0],
                 EventCounter => prelude.px12_kind_ids[1],
                 MonotonicTimer => prelude.px12_kind_ids[2],
+                SignalClaim => prelude.px12_kind_ids[3],
             })
         })
         .collect::<Result<Vec<_>, _>>()?

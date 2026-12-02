@@ -162,6 +162,47 @@ pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
           (\acquired. private_monotonic_timer_after_acquire a e r body acquired)
     "#,
     )?;
+    checked(
+        elab,
+        r#"
+      proc private_signal_claim_after_acquire (a : Auth) (e : Type) (r : Type)
+        (body : Resource ResourceKind.SignalClaim -> HostIO a (ResourceBodyResult e r))
+        (acquired : Result ResourceError (Resource ResourceKind.SignalClaim))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        match acquired {
+          Err error |-> Ret (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (ResourceBracketResult e r))
+            (Err ResourceError (ResourceBracketResult e r) error);
+          Ok claim |-> bind (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (ResourceBodyResult e r) (Result ResourceError (ResourceBracketResult e r))
+            (body claim)
+            (\body_result. Vis (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError (ResourceBracketResult e r))
+              (InL (FSOp a) AmbientOp
+                (PrivateBracketRelease a ResourceKind.SignalClaim claim))
+              (\settled. Ret (Coproduct (FSOp a) AmbientOp)
+                (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                (Result ResourceError (ResourceBracketResult e r))
+                (resource_settle_result_for ResourceError e r body_result settled)))
+        }
+    "#,
+    )?;
+    checked(
+        elab,
+        r#"
+      proc with_signal_claim (a : Auth) (e : Type) (r : Type) (signals : List Signal)
+        (body : Resource ResourceKind.SignalClaim -> HostIO a (ResourceBodyResult e r))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        Vis (Coproduct (FSOp a) AmbientOp)
+          (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+          (Result ResourceError (ResourceBracketResult e r))
+          (InL (FSOp a) AmbientOp (PrivateSignalClaimOpen a signals))
+          (\acquired. private_signal_claim_after_acquire a e r body acquired)
+    "#,
+    )?;
     for (name, kind, member, params, private_op, payload) in [
         ("event_counter_add", "EventCounter", "counter", "(amount : UInt64)",
          "PrivateEventCounterAdd a counter amount", "(Nonblocking Unit)"),
@@ -173,6 +214,8 @@ pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
          "PrivateMonotonicTimerDisarm a timer", "Unit"),
         ("monotonic_timer_take", "MonotonicTimer", "timer", "",
          "PrivateMonotonicTimerTake a timer", "(Nonblocking UInt64)"),
+        ("signal_claim_take", "SignalClaim", "claim", "",
+         "PrivateSignalClaimTake a claim", "(Nonblocking Signal)"),
     ] {
         checked(elab, &format!(r#"
           proc {name} (a : Auth) ({member} : Resource ResourceKind.{kind}) {params}

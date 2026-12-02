@@ -1,0 +1,133 @@
+program capabilities FS AFull, Process, RootExecution Allow
+
+import Capability.Console.Text (print_line, read)
+
+import Capability.Process.Child (spawn_plan, wait_child, withChild)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Readiness (with_signal_claim, Signal)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Claim : Type = Resource ResourceKind.SignalClaim
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+proc child_status
+      (child : Resource ResourceKind.ChildProcess)
+    : HostIO AFull Body
+    visits [FS, Process] =
+  host_bind
+    AFull
+    (Result ResourceError ChildExit)
+    Body
+    (wait_child AFull child)
+    (λanswer.
+      match answer {
+        Ok (ChildExit.Exited code) ↦
+          match eq_int (uint8_to_int code) (0 : Int) {
+            True ↦ passed;
+            False ↦ failed
+          };
+        Ok (ChildExit.Signaled _) ↦ failed;
+        Err _ ↦ failed
+      })
+
+proc sample (cap : Cap AFull) (command : String) : HostIO AFull Body visits [FS, Process] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    Body
+    (withChild
+      AFull
+      Unit
+      Unit
+      cap
+      (spawn_plan
+        (bytes_encode "/bin/sh")
+        (Cons
+          Bytes
+          (bytes_encode "sh")
+          (Cons Bytes (bytes_encode "-c") (Cons Bytes (bytes_encode command) (Nil Bytes)))))
+      child_status)
+    (λanswer.
+      match answer {
+        Ok (ResourceBracketOk _) ↦ passed;
+        Ok (ResourceBracketBodyError _) ↦ failed;
+        Ok (ResourceBracketReleaseError _) ↦ failed;
+        Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed;
+        Err _ ↦ failed
+      })
+
+proc during (cap : Cap AFull) (_claim : Claim) : HostIO AFull Body visits [FS, Process] =
+  sample cap "exec /bin/grep SigBlk /proc/self/status > during.txt"
+
+proc ready_read : HostIO AFull ExitCode visits [Console] =
+  host_bind
+    AFull
+    Unit
+    ExitCode
+    (host_console AFull Unit (print_line "ready"))
+    (λ_.
+      host_bind
+        AFull
+        (Result IOError ReadResult)
+        ExitCode
+        (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin 1))
+        (λanswer.
+          match answer {
+            Ok _ ↦ host_pure AFull ExitCode ExitCode.Success;
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 66)
+          }))
+
+proc after (cap : Cap AFull) : HostIO AFull ExitCode visits [FS, Process, Console] =
+  host_bind
+    AFull
+    Body
+    ExitCode
+    (sample cap "exec /bin/grep SigBlk /proc/self/status > after.txt")
+    (λanswer.
+      match answer {
+        ResourceBodyOk _ ↦ ready_read;
+        ResourceBodyErr _ ↦ host_pure AFull ExitCode (ExitCode.Failure 65)
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Process, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (with_signal_claim
+          AFull
+          Unit
+          Unit
+          (Cons Signal Signal.User1 (Cons Signal Signal.Terminate (Nil Signal)))
+          (during cap))
+        (λanswer.
+          match answer {
+            Ok (ResourceBracketOk _) ↦ after cap;
+            Ok (ResourceBracketBodyError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 61);
+            Ok (ResourceBracketReleaseError _) ↦ host_pure AFull ExitCode (ExitCode.Failure 62);
+            Ok (ResourceBracketBodyAndReleaseError _ _) ↦
+              host_pure AFull ExitCode (ExitCode.Failure 63);
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 64)
+          })
+  }
