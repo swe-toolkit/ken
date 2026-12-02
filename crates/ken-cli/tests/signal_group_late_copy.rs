@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -227,6 +228,45 @@ fn worker_pid_only_delivery_is_unchanged() {
 #[test]
 fn pending_parent_pid_copy_does_not_outlive_release() {
     once(Delivery::ParentThenWorker);
+}
+
+/// Durable invariant: the worker's live fence and ack pipe ends are marked
+/// close-on-exec. This observes the worker, not an embedded interpreter.
+#[test]
+fn worker_release_pipe_ends_are_close_on_exec() {
+    let mut run = Run::launch(false);
+    let proc = PathBuf::from(format!("/proc/{}", run.worker()));
+    let environ = fs::read(proc.join("environ")).expect("read worker exec environment");
+    let marker = environ
+        .split(|&b| b == 0)
+        .find_map(|entry| entry.strip_prefix(b"KEN_CLI_WORKER_CHILD_FAULT_FD="))
+        .expect("live worker must have a launch marker");
+    let fields: Vec<_> = std::str::from_utf8(marker).unwrap().split(':').collect();
+    assert_eq!(fields[1].parse::<i32>().unwrap(), run.pid());
+    // Resolve the two new pipe ends by their launch identities, not fixed fd
+    // numbers. Check that each still refers to that pipe before reading flags.
+    for (name, start) in [("fence", 7), ("ack", 10)] {
+        let fd = fields[start];
+        let device = fields[start + 1].parse::<u64>().unwrap();
+        let inode = fields[start + 2].parse::<u64>().unwrap();
+        let meta = fs::metadata(proc.join("fd").join(fd)).expect("worker pipe is live");
+        assert_eq!((meta.dev(), meta.ino()), (device, inode), "{name} identity");
+        let info = fs::read_to_string(proc.join("fdinfo").join(fd)).expect("read worker fdinfo");
+        let flags = info
+            .lines()
+            .find_map(|line| line.strip_prefix("flags:"))
+            .expect("Linux fdinfo must report flags");
+        let flags = i32::from_str_radix(flags.trim(), 8).expect("octal fdinfo flags");
+        assert_ne!(
+            flags & libc::O_CLOEXEC,
+            0,
+            "worker {name} fd {fd} must be CLOEXEC (flags {flags:#o})"
+        );
+    }
+    send(run.worker(), libc::SIGUSR1);
+    run.expect_line("taken", ROW_TIMEOUT);
+    run.expect_line("handled", ROW_TIMEOUT);
+    run.reap(Expected::Success);
 }
 
 /// Durable invariant: lifeline still owns parent death, even during a release.
