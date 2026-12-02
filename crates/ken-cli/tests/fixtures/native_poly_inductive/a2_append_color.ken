@@ -1,0 +1,42 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+import Data.Collections.Derived (list_append)
+
+data Color = Red | Blue
+
+fn third (colors : List Color) : Nat =
+  match colors {
+    Nil ↦ Zero;
+    Cons _ rest ↦
+      match rest {
+        Nil ↦ Zero;
+        Cons _ rest2 ↦
+          match rest2 {
+            Nil ↦ Zero;
+            Cons c _ ↦
+              match c {
+                Red ↦ Suc Zero;
+                Blue ↦ Suc (Suc Zero)
+              }
+          }
+      }
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match third
+    (list_append
+      Color
+      (Cons Color Blue (Nil Color))
+      (Cons Color Blue (Cons Color Red (Nil Color)))) {
+    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+    Suc k ↦
+      match k {
+        Zero ↦ host_pure AFull ExitCode (ExitCode.Failure 6);
+        Suc _ ↦ host_pure AFull ExitCode (ExitCode.Failure 3)
+      }
+  }

@@ -473,6 +473,11 @@ pub enum CheckedCoreBodyTerm {
     ErasedConstructorArgument {
         term: Vec<u8>,
     },
+    /// A type-level application argument. Its checked bytes stay hash-covered;
+    /// at runtime it is a placeholder that no well-typed term can eliminate.
+    CarriedTypeArgument {
+        term: Vec<u8>,
+    },
     ErasedOmegaSubterm,
     /// An absurd elimination whose checked proof child is erased.
     Unreachable,
@@ -1635,6 +1640,7 @@ pub(crate) fn checked_runtime_match_census(
             | CheckedCoreBodyTerm::PrimitiveLiteral(_)
             | CheckedCoreBodyTerm::ConstructorReference(_)
             | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+            | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
             | CheckedCoreBodyTerm::ErasedOmegaSubterm
             | CheckedCoreBodyTerm::Unreachable => {}
             CheckedCoreBodyTerm::PrimitiveApplication(view) => {
@@ -1722,6 +1728,7 @@ fn runtime_body_references_outer_binder_range(
         | CheckedCoreBodyTerm::PrimitiveLiteral(_)
         | CheckedCoreBodyTerm::ConstructorReference(_)
         | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
         | CheckedCoreBodyTerm::ErasedOmegaSubterm
         | CheckedCoreBodyTerm::Unreachable => false,
         CheckedCoreBodyTerm::PrimitiveApplication(view) => view.arguments.iter().any(|child| {
@@ -3406,6 +3413,11 @@ fn decode_supported_body_term_after_tag(
                     term: capture_canonical_term(cursor)
                         .map_err(|reason| malformed_body(owner, reason))?,
                 })
+            } else if let Some(term) =
+                carried_type_argument(cursor, semantic, type_context)
+                    .map_err(|reason| malformed_body(owner, reason))?
+            {
+                Box::new(CheckedCoreBodyTerm::CarriedTypeArgument { term })
             } else {
                 Box::new(decode_supported_body_term(
                     cursor,
@@ -5156,6 +5168,69 @@ fn delivered_sort_kind(
         _ => return Ok(None),
     };
     Ok(if cursor.remaining() == 0 { kind } else { None })
+}
+
+/// Consume the next argument when it is a type: a sort, a type former, or a
+/// spine whose head's checked type ends in a sort after its arguments and any
+/// remaining binders. The test reads checked declaration and binder types,
+/// never spellings. Otherwise the cursor is left at the argument.
+fn carried_type_argument(
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
+) -> Result<Option<Vec<u8>>, String> {
+    let start = cursor.pos;
+    let term = capture_canonical_term(cursor)?;
+    if checked_type_level_term(semantic, type_context, &term)? {
+        return Ok(Some(term));
+    }
+    cursor.pos = start;
+    Ok(None)
+}
+
+fn checked_type_level_term(
+    semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
+    term: &[u8],
+) -> Result<bool, String> {
+    let mut cursor = CanonicalCursor::new(term);
+    let mut arity = 0usize;
+    let head_type = loop {
+        match cursor.read_tag()?.as_str() {
+            "type" | "omega" | "pi" | "sigma" | "eq" | "trunc" => return Ok(true),
+            "app" => arity += 1,
+            "const" | "ind_former" => {
+                let symbol = decode_stable_symbol(&mut cursor)?;
+                break delivered_declaration_type(semantic, &symbol)?;
+            }
+            "var" => {
+                let index = usize::try_from(cursor.read_u64()?)
+                    .map_err(|_| "variable index does not fit usize".to_string())?;
+                break type_context.get(index).cloned();
+            }
+            _ => return Ok(false),
+        }
+    };
+    let Some(mut head_type) = head_type else {
+        return Ok(false);
+    };
+    let mut peeled = 0usize;
+    loop {
+        if delivered_sort_literal(semantic, &head_type)?.is_some() {
+            return Ok(peeled >= arity);
+        }
+        let mut binder = CanonicalCursor::new(&head_type);
+        if binder.read_tag()? != "pi" {
+            return Ok(false);
+        }
+        skip_term(&mut binder)?;
+        let codomain = capture_canonical_term(&mut binder)?;
+        if binder.remaining() != 0 {
+            return Ok(false);
+        }
+        head_type = codomain;
+        peeled += 1;
+    }
 }
 
 fn head_spine_sort_kind(

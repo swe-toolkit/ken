@@ -2235,6 +2235,7 @@ impl ComputationalIHTemplateCollector<'_> {
                 | CheckedCoreBodyTerm::PrimitiveLiteral(_)
                 | CheckedCoreBodyTerm::ConstructorReference(_)
                 | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+                | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
                 | CheckedCoreBodyTerm::ErasedOmegaSubterm,
             ) => {}
             (Term::Absurd(..), CheckedCoreBodyTerm::Unreachable) => {}
@@ -3764,6 +3765,7 @@ fn collect_runtime_support_from_term(
         | CheckedCoreBodyTerm::PrimitiveLiteral(_)
         | CheckedCoreBodyTerm::ConstructorReference(_)
         | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
         | CheckedCoreBodyTerm::ErasedOmegaSubterm
         | CheckedCoreBodyTerm::Unreachable => {}
         CheckedCoreBodyTerm::RecursiveDeclarationCall(_) => {
@@ -6243,6 +6245,7 @@ fn collect_runtime_declaration_dependencies(
         | CheckedCoreBodyTerm::PrimitiveLiteral(_)
         | CheckedCoreBodyTerm::ConstructorReference(_)
         | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
         | CheckedCoreBodyTerm::ErasedOmegaSubterm
         | CheckedCoreBodyTerm::Unreachable => {}
     }
@@ -6863,6 +6866,79 @@ mod tests {
         ClassInstanceMetadata, ObligationMetadata, ObligationStatus,
     };
     use crate::erasure::erase_checked_core_package_for_target;
+
+    /// Durable invariant. MEASURED: the checked body of `first` carries `f a`
+    /// into catalog `nth` with its canonical bytes intact and leaves `xs` as
+    /// a value. CLAIMED: a variable-headed type application is carried, not
+    /// evaluated. GAP: native/interpreter exit parity on this fixture cannot
+    /// distinguish a runtime application of the placeholder from a carried
+    /// type argument.
+    #[test]
+    fn variable_headed_type_argument_is_carried_in_checked_body() {
+        use crate::checked_core::checked_core_declaration_body_view;
+
+        const PACKAGE: &str = "polyind_family";
+        let source = include_str!("../tests/fixtures/polyind_x4_family_param.ken");
+        let prepared = prepare_native_program_sources(
+            PACKAGE,
+            vec![CompilerSource::new("src/main.ken", source).with_roots(native_fixture_roots())],
+        )
+        .expect("prepare the real native package with the catalog closure");
+        let first = StableSymbol::declaration(PACKAGE, &[], "first");
+        // Main normalizes independently. Select the original polymorphic
+        // declaration, not an instantiated copy from main's closure.
+        let closures = compute_target_closures(
+            &CompilerManifest::new(PACKAGE, Vec::new()),
+            &prepared.package,
+            TargetSelector::StableSymbol {
+                package_identity: prepared.package.header.package_identity.clone(),
+                symbol: first.clone(),
+                kind: CompilerTargetKind::Library,
+            },
+        )
+        .expect("select the unspecialized first");
+        let [closure] = closures.as_slice() else {
+            panic!("expected one closure for first");
+        };
+        let selection = body_view_selection_for_closure(&prepared.package, closure);
+        let view = checked_core_declaration_body_view(&prepared.package, &selection, &first)
+            .expect("checked body of first");
+        let mut body = &view.body;
+        for _ in 0..3 {
+            let CheckedCoreBodyTerm::Lambda { body: inner, .. } = body else {
+                panic!("expected binders f, a and xs in first: {body:?}");
+            };
+            body = inner;
+        }
+        let CheckedCoreBodyTerm::Application { function, argument } = body else {
+            panic!("expected nth (f a) Zero xs: {body:?}");
+        };
+        assert_eq!(
+            **argument,
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }
+        );
+        let CheckedCoreBodyTerm::Application { function, .. } = &**function else {
+            panic!("expected nth (f a) Zero: {function:?}");
+        };
+        let CheckedCoreBodyTerm::Application { function, argument } = &**function else {
+            panic!("expected nth (f a): {function:?}");
+        };
+        let callee = match &**function {
+            CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. } => symbol,
+            CheckedCoreBodyTerm::RecursiveDeclarationCall(call) => &call.symbol,
+            other => panic!("expected catalog nth: {other:?}"),
+        };
+        let nth = StableSymbol::declaration(PACKAGE, &["Data", "Collections", "Derived"], "nth");
+        assert_eq!(callee, &nth);
+        let CheckedCoreBodyTerm::CarriedTypeArgument { term } = &**argument else {
+            panic!("nth's f a argument must be carried: {argument:?}");
+        };
+        let f_a = Term::app(Term::var(2), Term::var(1));
+        assert_eq!(
+            *term,
+            canonical_term_bytes(&f_a, &StableSymbolTable::new()).unwrap()
+        );
+    }
 
     /// Promise class: durable invariant. MEASURED: one closed source with a
     /// symbolic recursive call inside a Vis operation's discarded payload

@@ -361,14 +361,13 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
 }
 
 /// Transition sentinel. MEASURED: native-build exits 1, emits no artifacts,
-/// and its first error line starts with error[E0075]. CLAIMED: the checked
-/// example is currently refused before it can exercise native claim/readiness.
-/// GAP: the lane and declaration named by E0075 are incidental; this is not
-/// evidence of unavailable-effect refusal. When native lowering admits a
-/// polymorphic application at an inductive type argument, retire this sentinel
-/// in favor of the N0001 claim/readiness refusal row.
+/// and its first error line starts with error[E0079]. CLAIMED: native lowering
+/// reaches the direct-style HostIO answer gap: a proc returns a HostIO
+/// computation as data for its caller to perform. GAP: the prefix alone
+/// does not identify the lane or declaration, or establish claim/readiness
+/// refusal. Revisit this sentinel when native lowering supports that answer.
 #[test]
-fn supervisor_native_build_refuses_before_effect_lowering() {
+fn supervisor_native_build_first_error_is_e0079() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -386,6 +385,6 @@ fn supervisor_native_build_refuses_before_effect_lowering() {
         .lines()
         .find(|line| line.starts_with("error"))
         .unwrap_or_else(|| panic!("expected a native error, got {stderr:?}"));
-    assert!(first_error.starts_with("error[E0075]"), "{first_error}");
+    assert!(first_error.starts_with("error[E0079]"), "{first_error}");
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
 }
