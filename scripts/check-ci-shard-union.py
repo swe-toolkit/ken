@@ -13,7 +13,7 @@ from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 
 
 SHARD_COUNT = 13
-RT_PARITY_SHARD_COUNT = 4
+RT_PARITY_SHARD_COUNT = 5
 ROOT = Path("realized-shards")
 RT_PARITY_ROOT = Path("realized-rt-parity")
 EXCLUDED_BINARIES = {

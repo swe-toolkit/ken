@@ -19,6 +19,8 @@ N = 13
 # Use the plain quadratic convex marginal cost, without fitting its power to
 # the A/B exploratory scores or the 90s target.
 WALL_BALANCE_POWER = 2.0
+WORKSPACE_OBJECTIVES = ("sum-lpt", "legacy-test-wall-lpt", "convex-test-wall")
+SOURCE_AGGREGATE = statistics.mean
 WALL_CALIBRATION_COLUMNS = [
     "run_id",
     "shard",
@@ -27,7 +29,7 @@ WALL_CALIBRATION_COLUMNS = [
     "test_step_seconds",
     "job_wall_seconds",
 ]
-# CI uses each identity's maximum passing duration across full-CI sources.
+# CI uses each identity's mean passing duration across full-CI sources.
 # A single-source observation is retained; unmeasured live identities use the
 # same-binary median, then the crate median of binary medians, then global.
 NEXTTEST_TIMING_ROW = re.compile(
@@ -219,6 +221,7 @@ def read_duration_sources(paths, source_shards=None):
 
 
 def read_durations(paths):
+    """Read the upper envelope for historical run replays, not live planning."""
     return {
         test_id: max(samples.values())
         for test_id, samples in read_duration_sources(paths).items()
@@ -226,7 +229,7 @@ def read_durations(paths):
 
 
 def resolve_duration_sources(live, samples):
-    """Resolve measured maxima, then binary, crate, and global fallbacks."""
+    """Resolve measured means, then binary, crate, and global fallbacks."""
     by_binary = {}
     measured_live = {}
     single_run = []
@@ -234,7 +237,7 @@ def resolve_duration_sources(live, samples):
         observations = samples.get(rendered, {})
         if not observations:
             continue
-        duration = max(observations.values())
+        duration = SOURCE_AGGREGATE(observations.values())
         measured_live[rendered] = duration
         by_binary.setdefault(binary_id, []).append(duration)
         if len(observations) == 1:
@@ -515,7 +518,7 @@ def _plan_bins(live, durations, wall_model=None, objective="default"):
     """Assign every live test once, using only the supplied training weights."""
     if objective == "default":
         objective = "sum-lpt" if wall_model is None else "convex-test-wall"
-    if objective not in {"sum-lpt", "legacy-test-wall-lpt", "convex-test-wall"}:
+    if objective not in WORKSPACE_OBJECTIVES:
         raise SystemExit(f"unknown workspace shard objective: {objective}")
     if objective != "sum-lpt" and wall_model is None:
         raise SystemExit("test-wall objectives require a fitted model")
@@ -694,6 +697,15 @@ def main():
     wall_calibration_artifacts = None
     population_baseline = None
     population_reference = None
+    objective = "default"
+    if "--objective" in arguments:
+        option = arguments.index("--objective")
+        if option < 2 or option + 1 >= len(arguments):
+            raise SystemExit("--objective must follow timing files and name an objective")
+        objective = arguments[option + 1]
+        if objective not in WORKSPACE_OBJECTIVES:
+            raise SystemExit(f"unknown workspace shard objective: {objective}")
+        del arguments[option : option + 2]
     if "--population-reference" in arguments:
         option = arguments.index("--population-reference")
         if option < 2 or option + 1 >= len(arguments):
@@ -742,17 +754,17 @@ def main():
             "usage: ci-duration-shard.py INVENTORY TIMING... "
             "[--population-baseline INVENTORY] [--population-reference INVENTORY] "
             "[--wall-calibration TSV [--wall-calibration-artifacts DIR]] "
-            "[--output-dir DIR]"
+            f"[--objective {'|'.join(WORKSPACE_OBJECTIVES)}] [--output-dir DIR]"
         )
     inventory = json.load(open(arguments[0]))
     timing_paths = arguments[1:]
     source_shards = {}
     samples = read_duration_sources(timing_paths, source_shards)
     durations = {
-        test_id: max(observations.values())
+        test_id: SOURCE_AGGREGATE(observations.values())
         for test_id, observations in samples.items()
     }
-    # Keep the fixed model-fit source out of the per-test weight population.
+    # The calibration does not add any sources to the per-test weights.
     calibration_paths = wall_calibration_artifacts or timing_paths
     wall_model = (
         fit_workspace_wall_model(calibration_paths, wall_calibration)
@@ -823,7 +835,7 @@ def main():
             RuntimeWarning,
             stacklevel=2,
         )
-    bins = _plan_bins(live, planned_durations, wall_model)
+    bins = _plan_bins(live, planned_durations, wall_model, objective)
 
     if output:
         os.makedirs(output, exist_ok=True)

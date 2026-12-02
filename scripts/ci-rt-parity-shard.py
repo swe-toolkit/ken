@@ -5,14 +5,16 @@ from __future__ import annotations
 import heapq
 import json
 import re
+import statistics
 import sys
 import warnings
 from pathlib import Path
 
-SHARD_COUNT = 4
-# Measured timing sources use six, eight, nine and ten parity shards. The
-# eight-, nine- and ten-shard sources also record seven auxiliary controls.
-SOURCE_SHARD_COUNTS = {6, 8, 9, 10}
+SHARD_COUNT = 5
+# Historical sources retain their measured shard counts. Some also carry
+# timing rows for the seven auxiliary controls.
+SOURCE_SHARD_COUNTS = {4, 6, 8, 9, 10}
+SOURCE_AGGREGATE = statistics.mean
 AUXILIARY_TIMING_ROWS = 7
 # The maximum per-test observations reduce sensitivity to timing noise. The
 # original median was 83.595s; use a round 90s estimate for unseen tests.
@@ -110,7 +112,7 @@ def read_timings(paths: list[Path]) -> dict[str, float]:
         source_shard_count = len(shard_counts)
         if source_shard_count not in SOURCE_SHARD_COUNTS:
             raise ValueError(
-                f"{path}: expected a six-, eight-, nine- or ten-shard parity source, "
+                f"{path}: expected parity source shard count in {sorted(SOURCE_SHARD_COUNTS)}, "
                 f"found {source_shard_count} shards"
             )
         if set(shard_counts) != set(range(1, source_shard_count + 1)):
@@ -123,7 +125,7 @@ def read_timings(paths: list[Path]) -> dict[str, float]:
             )
         for name, seconds in timings.items():
             observations.setdefault(name, []).append(seconds)
-    return {name: max(values) for name, values in observations.items()}
+    return {name: SOURCE_AGGREGATE(values) for name, values in observations.items()}
 
 
 def make_plan(

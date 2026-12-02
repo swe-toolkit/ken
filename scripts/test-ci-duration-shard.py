@@ -342,7 +342,7 @@ class DurationShardControls(unittest.TestCase):
         self.assertEqual(current[long_test], 591.502)
         self.assertEqual(combined[long_test], 591.502)
 
-    def test_two_run_upper_envelope_uses_computed_live_inventory(self):
+    def test_two_run_mean_uses_computed_live_inventory(self):
         """Keep the historical measurements separate from a synthetic live set.
 
         MEASURED: the two captured timing populations each equal their own
@@ -464,7 +464,7 @@ class DurationShardControls(unittest.TestCase):
             any(len(set(samples[test_id].values())) > 1 for test_id in measured_live_ids)
         )
         for test_id in measured_live_ids:
-            self.assertEqual(resolved[test_id], max(samples[test_id].values()))
+            self.assertEqual(resolved[test_id], statistics.mean(samples[test_id].values()))
         self.assertEqual(len(assignment["bins"]), SHARD_COUNT)
         assigned = [
             f"{binary_id} {name}"
@@ -502,7 +502,7 @@ class DurationShardControls(unittest.TestCase):
         for rendered, binary, _ in live:
             if rendered in samples:
                 measured_by_binary.setdefault(binary, []).append(
-                    max(samples[rendered].values())
+                    statistics.mean(samples[rendered].values())
                 )
         global_median = statistics.median(
             seconds for values in measured_by_binary.values() for seconds in values
@@ -637,7 +637,7 @@ class DurationShardControls(unittest.TestCase):
         for test_id in live_ids:
             observations = samples.get(test_id, {})
             if observations:
-                self.assertEqual(resolved[test_id], max(observations.values()))
+                self.assertEqual(resolved[test_id], statistics.mean(observations.values()))
             previous_values = [
                 seconds
                 for source, seconds in observations.items()
@@ -887,7 +887,7 @@ class DurationShardControls(unittest.TestCase):
         for test_id in live_ids:
             observations = samples.get(test_id, {})
             if observations:
-                self.assertEqual(resolved[test_id], max(observations.values()))
+                self.assertEqual(resolved[test_id], statistics.mean(observations.values()))
         previous_fallback_by_id = {
             row["test_id"]: row for row in previous_fallbacks
         }
@@ -1046,22 +1046,22 @@ class DurationShardControls(unittest.TestCase):
         resolved, fallbacks, single_run = _planner.resolve_duration_sources(
             live, samples
         )
-        self.assertEqual(resolved["fixture::ordinary both"], 4.0)
+        self.assertEqual(resolved["fixture::ordinary both"], 3.0)
         self.assertEqual(resolved["fixture::ordinary single"], 6.0)
-        self.assertEqual(resolved["fixture::ordinary missing"], 5.0)
-        self.assertEqual(resolved["unmeasured::binary global"], 5.0)
+        self.assertEqual(resolved["fixture::ordinary missing"], 4.5)
+        self.assertEqual(resolved["unmeasured::binary global"], 4.5)
         self.assertNotIn("fixture::ordinary removed", resolved)
         self.assertEqual(
             fallbacks,
             [
                 {
                     "test_id": "fixture::ordinary missing",
-                    "seconds": 5.0,
+                    "seconds": 4.5,
                     "method": "binary-median",
                 },
                 {
                     "test_id": "unmeasured::binary global",
-                    "seconds": 5.0,
+                    "seconds": 4.5,
                     "method": "global-median",
                 },
             ],
@@ -2052,6 +2052,61 @@ class DurationShardControls(unittest.TestCase):
         self.assertEqual(len(assigned), len(expected))
         self.assertEqual(set(assigned), expected)
         self.assertEqual(assignment["fallbacks"], [])
+
+    def test_cli_objective_selects_sum_lpt_and_refuses_unknown(self):
+        evidence = Path("docs/program/evidence/ci-workspace-run-36341523886")
+        inventory_path = evidence / "inventory.json"
+        paths = sorted(evidence.glob("shard-*.json"))
+        calibration = evidence / "job-steps.tsv"
+        model = _planner.fit_workspace_wall_model(paths, calibration)
+        inventory = json.loads(inventory_path.read_text())
+        live = sorted((f"{b} {name}", b, name) for b, name in _planner.tests(inventory))
+        weights = _planner.read_durations(paths)  # Single run: mean and max agree.
+        command = [sys.executable, str(SCRIPT), str(inventory_path), *map(str, paths),
+                   "--wall-calibration", str(calibration)]
+
+        def assignment(*options):
+            result = subprocess.run([*command, *options], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return [item["tests"] for item in json.loads(result.stdout)["bins"]]
+
+        def expected(objective):
+            bins = _planner._plan_bins(live, weights, model, objective)
+            return [[list(pair) for pair in item[4]] for item in bins]
+
+        summed = expected("sum-lpt")
+        convex = expected("convex-test-wall")
+        self.assertNotEqual(summed, convex)
+        self.assertEqual(assignment("--objective", "sum-lpt"), summed)
+        self.assertEqual(assignment(), convex)
+        refused = subprocess.run([*command, "--objective", "unknown"],
+                                 capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertEqual(refused.stderr.strip(), "unknown workspace shard objective: unknown")
+
+    def test_cli_uses_mean_of_two_runs_for_the_planned_weight(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps({"test-count": 1, "rust-suites": {"lib": {
+                "binary-id": "fixture", "binary-name": "fixture",
+                "testcases": {"test": {"filter-match": {
+                    "status": "matches",
+                }}},
+            }}}))
+            paths = []
+            for run_id, seconds in ((71, 2), (72, 10)):
+                path = root / f"run-{run_id}.json"
+                path.write_text(json.dumps(timing_artifact(
+                    [{"test_id": "fixture test", "seconds": seconds}], run_id=run_id,
+                )))
+                paths.append(path)
+            result = subprocess.run([sys.executable, str(SCRIPT), str(inventory),
+                                     *map(str, paths)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        assigned = [item for item in json.loads(result.stdout)["bins"] if item["tests"]]
+        self.assertEqual([(item["tests"], item["seconds"]) for item in assigned],
+                         [([["fixture", "test"]], 6.0)])
 
     def test_non_map_testcases_has_exact_error(self):
         with tempfile.TemporaryDirectory() as temporary:

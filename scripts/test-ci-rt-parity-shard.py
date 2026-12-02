@@ -209,7 +209,22 @@ class DurationPlanTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "malformed parity timing row"):
                 _SHARD.read_timings([path])
 
+    def test_four_shard_source_uses_mean_across_two_runs(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = []
+            for run_id, seconds in ((1, 2), (2, 10)):
+                path = Path(temporary) / f"run-{run_id}.tsv"
+                path.write_text("".join(
+                    f"{shard}\t{seconds + shard}\tken-cli::rt_parity_native\trow_{shard}\tPASS\n"
+                    for shard in range(1, 5)
+                ))
+                paths.append(path)
+            self.assertEqual(_SHARD.read_timings(paths), {
+                "row_1": 7.0, "row_2": 8.0, "row_3": 9.0, "row_4": 10.0,
+            })
+
     @patch.object(_SHARD, "SHARD_COUNT", 10)  # Replay the historical ten-bin plan.
+    @patch.object(_SHARD, "SOURCE_AGGREGATE", max)  # That plan used an upper envelope.
     def test_six_run_envelope_handles_timing_noise(self):
         paths = [
             Path("docs/program/evidence/ci-rt-parity-timings-36260020054.tsv"),

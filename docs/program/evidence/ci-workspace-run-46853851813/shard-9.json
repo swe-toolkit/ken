@@ -1,0 +1,2895 @@
+{
+  "run_id": 46853851813,
+  "shard": 9,
+  "shard_count": 13,
+  "unit": "seconds",
+  "records": [
+    {
+      "test_id": "ken-cli entrypoint_tests::anone_readfile_reaches_named_denial_before_capture_host_syscall",
+      "seconds": 1.811,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli entrypoint_tests::runner_has_no_implicit_fs_authority_default",
+      "seconds": 1.608,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli process_input_type_slot_tests::process_input_lists_and_product_use_checked_field_types",
+      "seconds": 1.776,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::abi_s6_mapping_surface_native offset_direct_map_write_then_window_read_preserves_process_local_bytes",
+      "seconds": 49.182,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::bin/ken cli_errors::tests::cli_causes_match_the_single_ledger",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::checked_export_alias_closure a_const_tree_does_not_hide_a_dynamic_perform",
+      "seconds": 3.625,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::checked_export_alias_closure readiness_pairs_exports_without_inlining_type_aliases",
+      "seconds": 11.886,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::dasm_c2_observation_artifact_identity dasm_c2_observation_is_native_artifact_identical",
+      "seconds": 227.322,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::deterministic_app checked_application_exposes_the_real_dispatch_observation",
+      "seconds": 7.341,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::fs_read_file_lines_flip_e2e missing_file_surfaces_total_not_found",
+      "seconds": 8.686,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::i8_clock_effect strict_clock_user_requires_homes_and_still_checks_the_clock_row",
+      "seconds": 11.389,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::ken_check_mode check_io_shaped_file_also_exits_zero_without_running_io",
+      "seconds": 3.677,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::ken_md_literate_cli ken_run_accepts_exact_ken_md_fence",
+      "seconds": 3.151,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::kernel_sct_transparent_companions rebuilt_argument_remains_k0014",
+      "seconds": 3.583,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_checked_ih_body_view_cause d5_inorder_compiles_runs_and_its_exit_value_discriminates_every_recursive_position",
+      "seconds": 30.769,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_cell_scrutinee_carried_row c07_record_projection",
+      "seconds": 3.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_closure_body alias_whole_result_type_releases_callback_row",
+      "seconds": 3.174,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_closure_body named_let_bound_closure_performs_before_continuation",
+      "seconds": 6.199,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_closure_body tree_typed_value_closure_requires_a_declared_row",
+      "seconds": 8.235,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_let_bound_scrutinee_latent q01_unannotated_constructor_application_releases_callback",
+      "seconds": 4.421,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_let_bound_scrutinee_latent q03_if_constructed_scrutinee_releases_callback",
+      "seconds": 4.156,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_match_binder_latent c1_lambda_parameter_pushed_inside_arm_keeps_its_pure_row",
+      "seconds": 9.6,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_effect_row_match_binder_latent r3_application_scrutinee_releases_its_evaluation_row",
+      "seconds": 4.289,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_proc_declared_tree_row_injection r6a_family_label_injects_into_its_own_tree",
+      "seconds": 5.087,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_proc_non_tree_let tree_typed_rhs_with_empty_row_is_a_value",
+      "seconds": 4.509,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::lang_proc_tree_scrutinee_slots recursive_result_pure_arm_scrutinee_executes",
+      "seconds": 5.256,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::mrc_4a_cross_crate_census mrc_4a_cross_crate_census_and_its_controls",
+      "seconds": 50.859,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::mrc_d8_manifest_premise mrc_d8_real_control_fact_three_reds_on_the_shipped_cli_manifest",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px10_recursive_performed_call_scrutinee p7_self_recursive_bind_scrutinee_refuses_before_native_emission",
+      "seconds": 52.265,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px10_spawn_plan_wait ac1_native_process_smoke_matches_fresh_interpreter",
+      "seconds": 127.881,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px10_spawn_plan_wait ac1b_native_write_after_close_matches_interpreter",
+      "seconds": 207.39,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px10_spawn_plan_wait declared_process_smoke_executes_and_reaps_in_interpreter",
+      "seconds": 5.687,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_datagram_socket px11_datagram_nonempty_receipt_distinguishes_unnamed_sender",
+      "seconds": 130.97,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_datagram_socket px11_datagram_unix_bind_outside_declared_root_refuses_without_inode",
+      "seconds": 34.264,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_socket_options px11_option_ipv4_invocation_return_resumes_on_both_lanes",
+      "seconds": 170.545,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_socket_options px11_option_ipv4_stream_reads_back_a_set_option_on_both_lanes",
+      "seconds": 172.267,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_socket_options px11_option_ipv4_streams_read_back_computed_true",
+      "seconds": 8.715,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_socket_options px11_option_ipv6_invocation_return_resumes_on_both_lanes",
+      "seconds": 172.411,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_socket_options px11_option_ipv6_stream_reads_back_keepalive_on_both_lanes",
+      "seconds": 171.814,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_socket_options px11_stream_ipv6_invocation_return_resumes_on_both_lanes",
+      "seconds": 166.953,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px11_stream_socket unix_connect_outside_declared_fs_root_refuses_live_peer",
+      "seconds": 75.217,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px12_readiness_wait checked_monotonic_timer_expiry_counts_and_invalid_operands",
+      "seconds": 3.118,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px4b_native_production naked_process_ir_helpers_are_not_public_production_api",
+      "seconds": 0.47,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px4b_native_production native_build_subcommand_reaches_the_same_public_producer",
+      "seconds": 3.607,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px4b_native_production one_vis_reaches_the_px5_native_host_dispatch",
+      "seconds": 4.747,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px4b_native_production unterminated_console_bytes_reach_native_stdout_at_finish",
+      "seconds": 5.04,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::px8ta_oriented_subcontinuation public_three_level_brackets_finish_and_release_lifo",
+      "seconds": 57.759,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_bracket_control_region_d0 d0_branched_scrutinee_out_of_bounds_exact_tuple",
+      "seconds": 59.085,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_bracket_control_region_d0 preregistered_tuple_normalizes_only_by_acquisition_ordinal",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_c5_producer_type_slots checked_producer_lists_and_source_lists_cast_reflexively",
+      "seconds": 1.544,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_escape_second_resource_native escaped_resource_used_by_fanning_host_op_matches_interpreter",
+      "seconds": 57.602,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_escape_second_resource_native r2_pre_schema_response_selection_retains_selected_transport",
+      "seconds": 84.475,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_escape_second_resource_native region_capacity_persistent_words_are_not_nodes",
+      "seconds": 18.553,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_native_invocation_arena_cost ac2_one_write_survives_fourfold_capacity_ceiling",
+      "seconds": 151.138,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_native_nonroot_hostio_effect_answer w0_three",
+      "seconds": 7.639,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_native_nonroot_hostio_effect_answer w2_three",
+      "seconds": 6.175,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_native_string_construction native_string_ground_ingress_normalizes",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_native_string_construction native_string_literal_ingress_normalizes",
+      "seconds": 0.023,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_native_string_construction native_string_scalar_above_u8_is_not_refused",
+      "seconds": 1.418,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_nested_ih_native_realization nested_checked_ih_native_result_is_exactly_interpreter_nat_three",
+      "seconds": 7.018,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_producer_match_borrowed_option fs_read_byte_borrowed_option_producer_matches_interpreter",
+      "seconds": 34.6,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::rt_selected_pending_call_admission selected_pending_write_arm_controls_agree_across_executors",
+      "seconds": 27.939,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::verify_entry_abi_checked_identity runner_main_arguments_use_checked_prelude_constructors",
+      "seconds": 9.246,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-cli::verify_example_boundary_header_isolation ken_run_keeps_its_own_anone_main_with_a_full_example",
+      "seconds": 3.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator checked_core::tests::body_view_rejects_unjustified_partial_primitive_contract",
+      "seconds": 0.038,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator checked_core::tests::elaborated_transfer_count_proof_motive_is_admitted_as_proof_only",
+      "seconds": 3.697,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator checked_core::tests::validator_rejects_missing_or_unsupported_artifact_versions",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator compiler_driver::closure_index_tests::px4b_closure_equals_eager_index",
+      "seconds": 62.044,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator compiler_driver::native_pre_source_stable_symbols::scoped_constructor_artifact_symbols_use_checked_family_leaves",
+      "seconds": 1.3,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator compiler_driver::px10_plan_census_tests::px10_g_erasure_live_has_unowned_self_transports_and_routed_relays",
+      "seconds": 107.951,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator compiler_driver::tests::executable_entrypoint_reports_imported_dependency_as_non_closed",
+      "seconds": 1.497,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator compiler_driver::tests::real_source_reaches_checked_core_and_selects_stable_target",
+      "seconds": 1.653,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator compiler_driver::tests::root_execution_marker_is_part_of_the_plan_transport_hash",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator compiler_driver::tests::session_retained_dictionary_use_keeps_first_premise",
+      "seconds": 6.982,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::convoy_companion_cycle_tests::companion_cannot_depend_on_a_late_c1_binder",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::nested_lift_association_tests::proof_relevant_type_result_uses_recursive_result_spelling",
+      "seconds": 1.351,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::phantom_type_argument_tests::direct_field_keeps_parameter_charged",
+      "seconds": 1.354,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::solved_index_equation_unifier_tests::dependent_index_false_equalities_refuse_as_type_mismatch",
+      "seconds": 2.691,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::type_position_argument_sort_tests::c5_type1_argument_is_not_cumulative",
+      "seconds": 1.356,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::type_position_argument_sort_tests::eq_chained_former_no_obligation",
+      "seconds": 1.354,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::type_position_argument_sort_tests::eq_chained_former_reversed",
+      "seconds": 1.336,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator elab::type_position_argument_sort_tests::n1_local_former",
+      "seconds": 1.323,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator erasure::px7l_tests::a_real_nullary_host_vis_continuation_is_one_operand_throughout",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator erasure::selected_host_binder_depth_tests::selected_host_leaf_free_var_resolves_through_actual_match_and_let_environments",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator export::resource_lifetime_hash_tests::px11_datagram_lifetimes_bind_socket_and_buffer_roles",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator fo_kripke::tests::mentions_var0_agrees_with_shift_round_trip_oracle",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::namespace_effect_tests::checked_current_local_and_its_inline_reexport_are_one_identity",
+      "seconds": 1.342,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::namespace_effect_tests::external_inline_edge_cannot_predeclare_later_same_unit_sibling",
+      "seconds": 6.755,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::namespace_effect_tests::file_unit_refuses_external_inline_grandchild_cold_and_preloaded",
+      "seconds": 2.718,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::namespace_effect_tests::imported_owner_grants_only_its_bound_inline_child_path",
+      "seconds": 4.053,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::namespace_effect_tests::inline_grandchild_preserves_transitive_authority_and_privacy",
+      "seconds": 2.767,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::namespace_effect_tests::selective_import_does_not_grant_qualified_access",
+      "seconds": 2.703,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::namespace_effect_tests::selective_or_loaded_owner_does_not_grant_inline_child_access",
+      "seconds": 4.057,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::prop_intro_identity_tests::prop_intro_helper_has_checked_minted_identity",
+      "seconds": 1.369,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator modules::strict_catalog_home_tests::itree_bind_alias_keeps_the_pre_source_symbol_and_trust",
+      "seconds": 1.403,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator omega_erasure::tests::nested_eliminator_scrutinees_bound_inference_input",
+      "seconds": 1.362,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator parser::atom_form_closure::every_pattern_form_is_reachable_through_at",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator parser::atom_form_closure::the_contextual_selectors_shadow_the_ordinary_variable",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator parser::atom_form_closure::the_derived_roster_refuses_what_no_form_claims",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::acceptance::base_type_app",
+      "seconds": 1.406,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::acceptance::id_pi_level_max",
+      "seconds": 1.387,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::cat_ord_nat_canonical_owner::compatibility_roots_still_build_lawful_classes_and_order",
+      "seconds": 6.248,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::cat_priority_queue_acceptance::recursive_leftist_validity_and_isolated_malformed_fixtures",
+      "seconds": 10.366,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::cat_tier_e_schema_import::schema_publication_is_visibility_only",
+      "seconds": 10.742,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::cc6b_path_posix_acceptance::package_roots_loads_and_adds_zero_trust",
+      "seconds": 6.771,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::constrained_instance_elaboration::compound_named_and_bare_d_boundaries_are_discriminating",
+      "seconds": 1.417,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::ds1_empty_dec_acceptance::real_empty_dec_imports_bind_canonical_class_and_transport_identities",
+      "seconds": 2.827,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::effects::handler_tail_resumptive_folds",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::effects::lower_elim_itree_wrong_method_count_rejected",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::effects::row_poly_apply_twice_infers_row_var",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::effects::row_poly_concrete_caller_substitution",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_fixity_decl_surface::distinct_user_operator_identities_use_distinct_precedence_entries",
+      "seconds": 1.449,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_fixity_decl_surface::non_associative_chain_requires_parentheses",
+      "seconds": 4.24,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_fixity_decl_surface::operator_run_stays_flat_through_resolution",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_mod_catalog_evidence_frontier::console_home_grants_and_char_literal_dependency_are_explained",
+      "seconds": 11.372,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_mod_catalog_evidence_frontier::global_ledger_collector_reaches_every_decl_variant_and_inductive_field",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_mod_catalog_evidence_frontier::population_pin_rejects_omission_replacement_and_duplicate",
+      "seconds": 7.568,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_structural_result_elab::binary_omega_residual_method_recheck_is_a_transition_sentinel",
+      "seconds": 1.597,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lang_structural_result_elab::d2_nested_join_method_selects_each_exact_trailing_result_binder",
+      "seconds": 1.429,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator r_layer_tests::lc_acceptance::ac8_law_field_is_real_proof_not_stub",
+      "seconds": 1.438,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator seal2_tests::adversary_repros::direct_buffer_span_forgery_routes_all_reject",
+      "seconds": 5.821,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator seal2_tests::producer_closure::closed_oracle_sees_carrier_off_head_under_result",
+      "seconds": 1.454,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::b1_acceptance disproved_claim_never_exported",
+      "seconds": 2.426,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::b2_acceptance block_elaborates_delegated_and_visible",
+      "seconds": 4.26,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::b2_acceptance closedness_metatheorem_typechecks_via_elim",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::bare_proof_selector_atom a_declaration_beginning_with_proof_terminates_the_previous_declarations_body",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat3_collections_package cat3_d1_structural_collections_package_elaborates_zero_delta",
+      "seconds": 7.514,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat3_collections_package slice_width_is_end_minus_start_through_production_slice",
+      "seconds": 7.341,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat5_parsing_package cat5_d1_source_span_surface_is_byte_artifact_and_source_explicit",
+      "seconds": 13.768,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_and_sorted_prelude_move sortedness_is_derived_checked_and_rejects_an_unordered_pair",
+      "seconds": 6.167,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_bool_eq_from_iff open_seed_uses_the_law_and_refuses_refl_and_proved",
+      "seconds": 8.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_capex_authority create_directory_surface_takes_path_not_recursion_flag",
+      "seconds": 3.108,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_decoder_recursive_succeeds_client printed_input_decodes_via_public_recursive_success_theorem",
+      "seconds": 8.255,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_deque_closeout deque_direct_provider_inventory_is_exact_and_canonical",
+      "seconds": 22.755,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_derived_filter_membership_law compatibility_premise_distinguishes_true_and_false_instances",
+      "seconds": 9.756,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_formal_languages_dfa map_consumes_public_bool_not_without_duplicate_or_trust_delta",
+      "seconds": 27.257,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_formal_languages_dfa seven_public_proofs_and_provider_identities_are_kernel_checked",
+      "seconds": 6.993,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_formal_languages_lexer_bridge seed_run_agrees_with_independent_list",
+      "seconds": 7.339,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_formal_languages_minimisation seed_equivalent_disagreement_after_transition",
+      "seconds": 10.19,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_geometry_manhattan_metric metric_laws_are_generic_checked_and_trust_set_is_unchanged",
+      "seconds": 5.604,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_geometry_nat_orientation natural_orientation_closed_rows_and_all_six_law_applications_check",
+      "seconds": 13.604,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_geometry_nat_orientation preserved_gt_refuses_after_fresh_diagonal_reflection_prefixes",
+      "seconds": 38.344,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_dependency seed_no_duplicates_rejects_duplicate_input",
+      "seconds": 11.618,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_reachability_along_walk accepted_chain_and_false_end_to_start_claim_have_distinct_outcomes",
+      "seconds": 12.879,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_reachability_constant_targets generic_constant_target_laws_are_owned_checked_and_trust_free",
+      "seconds": 11.747,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_reverse_involution seed_accepted_client_checks_and_one_reversal_refuses_at_refl",
+      "seconds": 23.432,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_successor_append_union each_operand_alone_refuses_after_fresh_opposite_edge_controls",
+      "seconds": 22.927,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_successor_list_adaptor generic_successor_list_laws_are_public_owned_and_trust_free",
+      "seconds": 11.642,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_topo_order_edge_antitone removing_a_shortcut_preserves_order_but_added_backward_edge_refuses",
+      "seconds": 45.782,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_graphs_union_reachable_comm union_reachable_comm_is_owned_transparent_open_and_zero_local_trust",
+      "seconds": 11.086,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_idf_trust_free_provider combinators_are_trust_free_canonical_checked_imports",
+      "seconds": 8.65,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_linear_algebra_gram_zero generic_gram_zero_is_owned_public_and_adds_no_trust",
+      "seconds": 22.149,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_linear_algebra_matrix_vector_linearity accepted_vector_linearity_seed_checks_independent_images",
+      "seconds": 22.806,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_linear_algebra_nat_matrix left_cancellation_requires_a_shared_summand",
+      "seconds": 177.43,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_linear_algebra_nat_matrix public_operations_and_generic_laws_preserve_provider_trust_set",
+      "seconds": 21.712,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_linear_algebra_nat_matrix zero_annihilation_seed_checks_and_nonzero_input_refuses_at_refl",
+      "seconds": 43.505,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_linear_algebra_nat_matrix zero_sum_cons_helpers_stay_private",
+      "seconds": 21.699,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_nat_compare_completeness_laws compare_flip_lt_has_exact_checked_proposition",
+      "seconds": 3.689,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_nat_min_max_bound_laws max_least_has_exact_checked_proposition",
+      "seconds": 3.454,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_numeric_interval_add_point_width open_width_uses_owned_law_without_added_trust",
+      "seconds": 6.79,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_numeric_interval_hull_intersect_bounds two_generic_bound_laws_are_owned_checked_private_and_zero_trust",
+      "seconds": 18.928,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_numeric_interval_inverted_empty accepted_seed_uses_all_three_laws_and_ordered_control",
+      "seconds": 6.039,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_numeric_interval_split_width split_above_hi_refuses_at_its_own_application",
+      "seconds": 6.351,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_numeric_interval_width_inside three_false_twins_refuse_after_accepted_same_form_controls",
+      "seconds": 20.093,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_optimization_argmin_option_map selector_and_cost_are_not_interchangeable_but_nil_computes",
+      "seconds": 30.403,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_optimization_bounded_search generic_laws_check_without_added_trust",
+      "seconds": 4.151,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_optimization_bounded_search_agree generic_agreement_law_is_owned_public_checked_and_trust_free",
+      "seconds": 3.95,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_optimization_least_k_saturated sorted_saturation_values_and_both_bound_cases_accept",
+      "seconds": 7.536,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_optimization_least_k_shortlist swapped_nesting_refuses_after_both_values_check",
+      "seconds": 8.462,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_sort_insertion_sort_acceptance entry_elaborates_with_exact_public_inventory",
+      "seconds": 6.902,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_statistics_empirical_sample seed_repeated_true_adds_twice_without_deduplication",
+      "seconds": 12.898,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_statistics_exact_distribution seed_rational_probability_bounded_and_complementary",
+      "seconds": 13.727,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_statistics_exact_distribution seed_skew_and_cross_multiplied_ratios",
+      "seconds": 12.305,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_symbolic_algebra_canonical_equality shipped_uncomposed_env_refuses_on_the_same_positive_operands",
+      "seconds": 13.781,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_symbolic_algebra_derivative_substitution full_seed_accepts_and_constant_replacement_false_hv_refuses",
+      "seconds": 25.752,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_symbolic_algebra_expr_pow_fresh open_expr_pow_fresh_cites_owned_law_without_added_trust",
+      "seconds": 11.524,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_symbolic_algebra_substitute_coincidence two_absent_changes_preserve_the_expression",
+      "seconds": 11.938,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_symbolic_algebra_substitution_composition shipped_composition_seed_positive_clients_check",
+      "seconds": 48.712,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_symbolic_algebra_substitution_composition shipped_reversed_composition_claim_refuses_on_checked_closed_fixture",
+      "seconds": 23.99,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_symbolic_algebra_substitution_pointwise generic_pointwise_law_is_owned_checked_and_trust_free",
+      "seconds": 12.291,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_time_merge_length complete_unordered_duplicate_and_empty_batch_client_checks",
+      "seconds": 9.095,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_time_merge_ordered_sort descending_input_on_either_side_breaks_merge_sort_equation",
+      "seconds": 17.897,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_time_merge_sorted_sort closed_swapped_append_refuses_after_tie_controls_check",
+      "seconds": 10.037,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_time_sort_idempotent seed_checks_against_owned_laws_without_new_trust",
+      "seconds": 18.43,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_time_trace_merge_all unordered_middle_trace_refuses_at_its_order_premise",
+      "seconds": 9.748,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_time_window_append generic_filter_and_window_append_are_checked_public_and_zero_trust",
+      "seconds": 19.975,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_time_window_sort seed_checks_against_owned_law_without_new_trust",
+      "seconds": 19.044,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_vec_acceptance vector_bridge_preserves_concrete_content_and_component_order",
+      "seconds": 3.537,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cat_vector_closeout vector_exports_only_checked_fin_family_and_constructors",
+      "seconds": 4.756,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cc3_parsing_cursor_decoder_acceptance cc3_checked_identity_closure_and_trust_are_structural",
+      "seconds": 13.761,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cc4_diagnostic_core_acceptance derived_fixture_retains_lawfulclasses_for_cc4_dependency_closure",
+      "seconds": 8.135,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cc6a_process_arguments_exit_acceptance cc6a_has_zero_trust_delta_and_no_new_carrier_or_string_hop",
+      "seconds": 7.423,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cc7_argparse_acceptance two_independent_bad_arguments_accumulate_exact_nonzero_locations",
+      "seconds": 15.3,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::cc8_env_config_decoder_acceptance schema_help_growth_reaches_both_clients_behaviorally",
+      "seconds": 15.513,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::conversions_acceptance float_conversion_floor_out_of_scope",
+      "seconds": 1.54,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::coproduct_effect_signature_acceptance coproduct_is_the_live_two_param_effect_signature_type",
+      "seconds": 1.547,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::decimal_char_acceptance decimal_eq_same_value_both_alignments_true",
+      "seconds": 1.567,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::dependent_match_declared_index_plain_acceptance universe_polymorphic_declared_index_pair_preserves_levels",
+      "seconds": 1.598,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::dependent_match_motive_rebase_acceptance control_no_match_reflexive_self_equality_still_elaborates",
+      "seconds": 1.536,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::dependent_match_wstyle_acceptance ac1_wtree_wstyle_match_elaborates_with_pi_shaped_ih_domain",
+      "seconds": 1.556,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds2_ord_nat_acceptance trusted_base_delta_is_empty_across_the_entry",
+      "seconds": 3.719,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds5b_dependent_match_refinement_acceptance real_fok_derivation_structural_consumers_cover_type_and_omega_motives",
+      "seconds": 4.838,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds5b_dependent_match_refinement_acceptance sibling_convoy_retypes_outer_binder_through_nested_match",
+      "seconds": 2.098,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds5b_dependent_match_refinement_acceptance string_type_argument_convoy_computes",
+      "seconds": 1.523,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds6c_intlit_elaborator_emission int_literal_mints_no_postulate_and_no_num_values_entry",
+      "seconds": 2.25,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds6c_intlit_elaborator_emission trusted_base_delta_is_exactly_empty_not_a_shrink",
+      "seconds": 1.363,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds7_applicative_monad_acceptance ac5_no_second_itree_bind_minted",
+      "seconds": 0.077,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds7_applicative_monad_acceptance derived_concat_map_import_identity_and_concrete_vector_are_pinned",
+      "seconds": 17.94,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds8b_pure_into_proc_widening ac6_proc_field_still_classifies_proc_at_projection_after_pure_instance",
+      "seconds": 1.821,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ds9_json_codec_acceptance json_size_consumes_array_and_pair_nested_object_results",
+      "seconds": 7.318,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::either_catalog_package_acceptance ac8_mapleft_leaves_right_untouched",
+      "seconds": 6.892,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::either_catalog_package_acceptance either_and_combinators_are_real_globals",
+      "seconds": 6.622,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::either_catalog_package_acceptance swap_involutive_concrete_examples",
+      "seconds": 7.255,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::es2_acceptance demoted_predicates_absent_from_trusted_base",
+      "seconds": 1.997,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::es3_modules_acceptance strict_roots_parameterized_abstract_export_keeps_two_faces",
+      "seconds": 2.03,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::explicit_data_elaboration explicit_where_named_constructor_field_sugar_lowers_to_positional_constructor",
+      "seconds": 2.002,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::fr2_absurd_collision_hygiene explicit_data_ctor_named_axiom_is_a_hard_error",
+      "seconds": 1.743,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::i7_env_process_projectors_acceptance working_directory_round_trip_preserves_argv_and_environment",
+      "seconds": 2.088,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::ken_md_literate elaboration_errors_report_original_markdown_offsets",
+      "seconds": 1.507,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::kenfmt_b2_token_kind ac2_and_ac4_preserve_identifiers_and_layout_while_spelling_notation",
+      "seconds": 0.015,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::km_sigma_eq_pair_refl componentwise_proof_is_not_unrelated_full_pair_equality",
+      "seconds": 1.545,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l2_acceptance ac2_nested_match_produces_nested_elim",
+      "seconds": 1.576,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l3_strings_roundtrip_acceptance derived_list_char_surface_out_of_scope",
+      "seconds": 1.516,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l3_strings_surface_acceptance list_append_and_bytes_concat_are_distinct_pure_operations",
+      "seconds": 6.576,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l3_strings_surface_acceptance list_eq_is_codepoint_wise_not_nfc_folding",
+      "seconds": 6.498,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l6_acceptance fs_and_console_real_producer_rows_are_distinct",
+      "seconds": 1.514,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l6_acceptance retired_placeholder_primitives_are_absent_and_trusted_base_shrinks",
+      "seconds": 3.037,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l7_acceptance trusted_base_delta_flips_on_dependency_not_scope",
+      "seconds": 1.536,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::l_resolver_globals ac3_uppercase_con_still_resolves",
+      "seconds": 1.538,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_application_atom_if_rejection ac_guard_unbroken_guarded_match_arms_still_parse",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_application_atom_if_rejection every_file_fixture_passes_the_one_directional_check",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_application_atom_if_rejection predicate_never_misses_a_forbidden_shape",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_ascription_introduction_inference open_refl_ascription_keeps_the_inferred_type",
+      "seconds": 1.621,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_atom_start_classification_closure a_bare_operator_name_is_never_a_declaration_body",
+      "seconds": 0.018,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_atom_start_classification_closure ac3_if_is_still_refused_as_an_argument_and_still_admitted_as_a_head",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_atom_start_classification_closure ac6_a_constructor_pattern_still_takes_several_arguments",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_atom_start_classification_closure ac9_the_binder_name_exclusion_admits_separator_free_class_fields",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_atom_start_classification_closure invariant_1_no_depth_zero_comma_precedes_the_first_arrow_in_an_arm_block",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_atom_start_classification_closure invariant_2_an_empty_brace_is_not_a_legal_record_literal",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_bytes_hex_list_literal bracketed_hex_pairs_lex_to_existing_byte_string_token",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_class_identity_checked_id imported_view_selects_its_checked_owner_in_all_three_modes",
+      "seconds": 8.817,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_close_goal_path_conditions let_body_requires_hole_pins_local_equation",
+      "seconds": 1.614,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_convoy_ambient_binder_coexistence ac3b_and_methods_under_sigma_keep_their_scope",
+      "seconds": 3.776,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_convoy_c1_after_c2_dependency p2_false_endpoint_refuses_typed",
+      "seconds": 1.807,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_convoy_c1_after_c2_dependency p5_other_proposition_retains_kernel_refusal",
+      "seconds": 2.2,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_convoy_c1_after_c2_dependency p6_refl_checks",
+      "seconds": 2.071,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_delete_rooted_driver_entries rooted_denotation_refuses_bare_not",
+      "seconds": 2.074,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_delete_rooted_driver_entries rooted_package_selects_checked_not_for_caller",
+      "seconds": 1.92,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_ensures_per_path result_postconditions_follow_match_and_if_leaves",
+      "seconds": 1.687,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_expression_sigma nested_list_sigma_checks_in_expression_body",
+      "seconds": 1.723,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_foreign_law_temporal_module_identity module_qualification_preserves_the_trusted_base_identity_set",
+      "seconds": 4.863,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_foreign_name_control_chars span_points_at_the_offending_literal_not_the_foreign_keyword",
+      "seconds": 1.888,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_foreign_name_format_chars formatter_recovery_advances_on_multibyte_boundaries",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_forward_reference_across_data_export prop_intro_forward_edge_preserves_neighboring_forward_routes",
+      "seconds": 8.816,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_forward_reference_across_data_export type_declaration_cannot_share_cycle_with_a_definition",
+      "seconds": 1.442,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_index_refinement_positional genuinely_wrong_constructor_arm_remains_rejected",
+      "seconds": 1.608,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_infer_match_index_coverage inferred_index_impossible_bucket_checks_without_new_trust",
+      "seconds": 1.538,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_infer_match_index_coverage inferred_nonnullary_impossible_bucket_checks_without_new_trust",
+      "seconds": 1.417,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_infer_match_indexed_complete nested_root_split_closes_the_remaining_method_telescope",
+      "seconds": 1.484,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_inline_module_enclosing_scope enclosing_import_does_not_leak_into_child",
+      "seconds": 3.424,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_inline_module_enclosing_scope grandchild_own_import_wins_over_parent_shadow",
+      "seconds": 1.811,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_inline_module_enclosing_scope grandchild_still_selects_mid_local_before_root_local",
+      "seconds": 1.469,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_instance_registry_identity_key valid_parameterized_nested_prerequisites_still_check",
+      "seconds": 1.513,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_j_recorded_eq_formation j_function_carrier_uses_recorded_equality",
+      "seconds": 1.667,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_let_annotation_moved_field_coordinate moved_field_let_skips_only_nonclosed_refinement_leaves",
+      "seconds": 4.026,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_let_hostio_action refinement_predicate_let_retains_value_binding_under_checked_rows",
+      "seconds": 1.636,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_arm_refl_indexed_motive indexed_alias_to_pair_refl_checks",
+      "seconds": 3.876,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_as_pattern top_level_variable_alias_remains_fail_closed",
+      "seconds": 1.959,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_literal_patterns boolean_constructor_patterns_and_general_top_catchall_refusal_are_unchanged",
+      "seconds": 3.872,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_literal_patterns literals_compose_inside_constructor_columns",
+      "seconds": 1.738,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_literal_patterns string_literal_comparison_uses_char_registered_id_despite_flat_name_takeover",
+      "seconds": 3.123,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_or_pattern definitionally_equal_common_context_binder_types_are_accepted",
+      "seconds": 1.475,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_result_refinement_identity heterogeneous_indexed_paths_with_no_usable_equation_need_no_convoy",
+      "seconds": 1.609,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_result_refinement_identity nonrecursive_result_matrix_keeps_each_open_leaf_checked",
+      "seconds": 1.394,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_match_tuple_pattern empty_and_trailing_comma_tuple_patterns_have_surface_diagnostics",
+      "seconds": 1.591,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_mod_nat_floor_realization strict_floor_export_allocates_nothing_and_nonmember_and_rejects",
+      "seconds": 3.024,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_mod_pair_floor_realization pair_floor_remains_available_after_unrelated_loads",
+      "seconds": 1.682,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_mod_pub_eligibility public_attached_proof_still_rejects_a_private_subject",
+      "seconds": 1.742,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_mod_strict_resolution_d1 strict_class_choke_covers_every_d0_direct_class_representation",
+      "seconds": 7.924,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_arm_stale_outer_coordinate d3_composes_three_levels_for_nat_result",
+      "seconds": 1.585,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_arm_stale_outer_coordinate p3_outer_index_in_inner_nat_result",
+      "seconds": 1.522,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_arm_stale_outer_coordinate p3e_inner_self_scrutinee_stays_accepted",
+      "seconds": 1.519,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_matrix_discovery_leaf_parity d4_check",
+      "seconds": 1.412,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_matrix_indexed_alias_boundary checked_indexed_inner_alias_preserves_saved_across_premises",
+      "seconds": 1.556,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_matrix_infer_rerun earlier_or_split_reuses_each_same_span_literal_request",
+      "seconds": 3.426,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_matrix_infer_rerun vcons_first_infers_string_and_decimal_once_before_ih",
+      "seconds": 7.198,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_matrix_motive_codomain_scope nat_or_high_universe_motive_checks",
+      "seconds": 2.985,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_matrix_result_seed_i1b plain_flat_match_late_level_solve_stays_a_transition_refusal",
+      "seconds": 1.833,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_split_field_dependence dependent_later_field_variable_row_uses_derived_telescope",
+      "seconds": 2.259,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_nested_split_field_dependence indexed_split_with_zero_index_and_suc_field_preserves_tail",
+      "seconds": 1.529,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_prelude_entrypoint_floor scoped_entrypoint_constructors_have_only_qualified_strict_paths",
+      "seconds": 12.052,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_prelude_floor_console_char admitted_console_char_resolves_qualified_family_in_each_entry_mode",
+      "seconds": 17.799,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_prelude_io_resource_law_homes unimported_advance_start_proposition_and_proof_refuse_at_each_name",
+      "seconds": 3.817,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_prelude_nonhome_families_home clock_floor_checks_the_strict_two_reading_program",
+      "seconds": 6.002,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_prop_intro_module_export_ambiguity lowercase_prop_intro_export_item_is_currently_unspellable",
+      "seconds": 1.49,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_proposition_goal_scrutinee_free_recursion g1_top_dual",
+      "seconds": 1.559,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_qualified_constructors prelude_qualified_constructor_expression_keeps_true_id",
+      "seconds": 1.428,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_qualified_constructors scoped_resource_kind_bare_member_neither_resolves_nor_binds",
+      "seconds": 1.442,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refined_parameter_dependent_result dependent_result_suc_call",
+      "seconds": 1.612,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_ensures_subset let_result_pair_uses_a_checked_rhs_equality",
+      "seconds": 1.491,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_introduction_coverage space_cells_and_operations_report_named_introductions",
+      "seconds": 1.443,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_introduction_coverage type_application_preserves_a_refinement_inside_an_alias",
+      "seconds": 1.479,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_subset_sigma_forgery binary_operator_classifies_a_projected_subset_carrier",
+      "seconds": 2.028,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_subset_sigma_forgery list_char_literal_has_a_visible_scalar_obligation",
+      "seconds": 1.416,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_subset_sigma_sort fixed_zero_cannot_enter_big_subset",
+      "seconds": 2.202,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_type_position_introduction anonymous_arrow_refinement_template_lifts_over_unnamed_domain",
+      "seconds": 1.448,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_refinement_type_position_introduction explicit_data_telescope_discharge_accepts_closed_argument",
+      "seconds": 2.786,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_standard_infix_call_completion a_facade_glyph_rename_republishes_the_defining_globalid",
+      "seconds": 1.477,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_standard_infix_call_completion a_glyph_is_a_legal_rename_target_in_a_facade_export",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_standard_infix_call_completion two_registered_head_spellings_rebound_to_one_live_name_select_by_id",
+      "seconds": 1.415,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_isolated_routes_inc1 nearest_source_ancestor_discovers_root_without_changing_catalog_path_routing",
+      "seconds": 0.153,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_isolated_routes_inc3a rewritten_hostio_fixtures_recheck_from_the_same_disk_sources_under_strict",
+      "seconds": 59.465,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_isolated_routes_inc3a ruled_h_names_import_at_the_original_checked_ids_only",
+      "seconds": 108.415,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_isolated_routes_inc3a ten_path_operation_cases_match_exhaustively_at_strict_entry",
+      "seconds": 1.413,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_local_binder_builtin_refusal explicit_family_index",
+      "seconds": 1.675,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_local_binder_builtin_refusal instance_dictionary",
+      "seconds": 1.589,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_local_binder_builtin_refusal non_builtin_local_shadows_source_declared_name_under_strict",
+      "seconds": 1.396,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_strict_local_binder_builtin_refusal space_cell",
+      "seconds": 1.411,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_surface_if non_bool_condition_has_if_specific_diagnostic",
+      "seconds": 1.598,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_truncation_surface_syntax d1_formation_wraps_a_full_expression_and_nests",
+      "seconds": 1.424,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_truncation_surface_syntax d2_trunc_intro_checks_against_a_trunc_shaped_goal",
+      "seconds": 1.405,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_type_position_sort_congruence_first eq_endpoints_with_meta_bearing_alias_avoid_delta",
+      "seconds": 1.388,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::lang_type_position_sort_nested_domain bare_nested_big_links_former_domain_to_type_one",
+      "seconds": 1.808,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::literal_escapes_lexer_unit char_cardinality_rejects_empty_and_multi_scalar",
+      "seconds": 0.019,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::literal_escapes_lexer_unit common_escapes_decode_in_every_kind",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::literal_escapes_lexer_unit incomplete_escape_takes_precedence_over_unterminated",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::map_build_acceptance pair_roundtrip",
+      "seconds": 26.615,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::n1_duplicate_definition duplicate_ordinary_definition_uses_specific_variant_and_payload",
+      "seconds": 1.66,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nat_arithmetic_laws_acceptance additive_cancellation_is_public_at_its_generic_type",
+      "seconds": 1.675,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nc13_core_expression_lowering generated_closure_arity_mismatch_stays_runtime_ir_error",
+      "seconds": 0.057,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nc13_core_expression_lowering source_derived_closed_function_target_lowers_to_runtime_ir",
+      "seconds": 1.795,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nc14_data_match_lowering nested_recursive_bag_type_result_rejects_induction_hypothesis_spelling",
+      "seconds": 1.633,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nc15_record_sigma_lowering record_construction_lowers_runtime_fields_and_preserves_erased_statuses",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nc15_record_sigma_lowering runtime_record_projection_from_constructed_sigma_lowers_and_evaluates",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nc5_erasure_runtime_ir proof_erasure_boundary_pair_only_emitter_rejects_ambiguous_record_targets",
+      "seconds": 0.062,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::nc5_erasure_runtime_ir proof_erasure_boundary_witness_rejects_missing_runtime_record_declaration",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::opaque_hole_discharge forged_prelude_id_passes_goal_check_but_cannot_be_discharged",
+      "seconds": 1.452,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::proof_vocabulary attached_proof_uses_occurs_applied_and_mixed_cycles_fail_closed",
+      "seconds": 4.683,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::px3_abi_scalars ac3_manifest_max_is_ok_and_max_plus_one_is_err_for_every_scalar",
+      "seconds": 5.797,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::px8x_static_export_projection real_body_rejects_missing_plan_and_unreachable_operation_by_named_error",
+      "seconds": 6.126,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::record_index_sigma_closure multi_constructor_component_projection_boundary_remains_fail_closed",
+      "seconds": 1.784,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::record_literal brace_neighbours_and_declaration_regressions_remain_live",
+      "seconds": 1.768,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::rt_bracket_normalized_regions nested_brackets_with_multiple_inner_ret_leaves_have_two_binder_groups",
+      "seconds": 43.894,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::rt_dasm_d1b_role_a_role_authority d1b_role_a_directory_roles_keep_their_prelude_ids_under_shadowing",
+      "seconds": 1.85,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::rt_dasm_d1b_role_a_role_authority d1b_role_a_package_cannot_declare_a_runtime_role_constructor_spelling",
+      "seconds": 1.452,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::rt_interp_j_computational_reduction checked_computed_endpoint_and_value_base_j_yields_one",
+      "seconds": 1.691,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::sec1ct_acceptance declassified_ct_value_steers_sink_accepted_and_listed",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::sec2_acceptance attenuate_bound_discharge_mirrors_elaborator",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::sec2_acceptance file_write_needs_capability_and_clearance",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::sec4_acceptance kernel_check_flips_on_abstract_index_convertibility_without_provenance",
+      "seconds": 1.502,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::sub1b_uint8_deceq ac1_trusted_base_delta_is_exactly_uint8_int_retract",
+      "seconds": 1.422,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::surf_space_cells_p1 ac_s5_space_label_is_emitted_and_required",
+      "seconds": 6.586,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::surface_arrow_in_expr_acceptance arrow_is_right_associative",
+      "seconds": 1.839,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::surface_def_refinement def_refinement_parses_and_elaborates_without_trusted_base_growth",
+      "seconds": 2.923,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::surface_unicode surf1_d3_unicode_and_ascii_lex_to_same_tokens",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::t1_acceptance obligation_id_stable_across_unrelated_edit",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v1_acceptance epistemic_projection_distinct",
+      "seconds": 1.838,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v2_acceptance partial_primitive_nonzero_placeholder",
+      "seconds": 2.038,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v2_acceptance v2_enriches_v1_obligations_with_context",
+      "seconds": 1.453,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v3_acceptance discharged_goal_cert_kernel_accepts",
+      "seconds": 0.041,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v3_acceptance unknown_hole_trusted_base_distinct_from_proved",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v3_fo_checker_soundness_d1a_elaborator_divergence_finding control_fn_parameter_with_recursive_fn_equality_elaborates",
+      "seconds": 4.286,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v3_fo_checker_soundness_d3 accepted_imp_right_init_tree_instantiates_full_checker_soundness",
+      "seconds": 4.857,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v3_fo_conversion_load_measured measure_rust_reference_checker_load_on_real_source_programs",
+      "seconds": 1.725,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v3_fo_obligation_signature_discovery_acceptance accepted_certificate_through_public_route_yields_unknown_never_proved",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::v3_fo_sorted_eigenparameter_wrong_sort_controls malformed_atomic_argument_role_is_refused",
+      "seconds": 12.444,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::val1_string_literals string_literal_evaluates_to_str_val",
+      "seconds": 2.215,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_call_site_precondition_discharge same_argument_int_recursion_reaches_sct_after_premise_insertion",
+      "seconds": 1.696,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_call_site_precondition_discharge space_operation_requires_hole_is_reported",
+      "seconds": 2.904,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_callsite_return_depth multiple_requires_split_before_a_function_valued_return",
+      "seconds": 3.16,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_instance_owner_key newly_qualified_kinds_have_distinct_module_owners",
+      "seconds": 4.272,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_named_head_instance_identity minted_named_identity_refuses_all_nine_collision_rows",
+      "seconds": 13.371,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_package_boundary_header_order conflicting_program_boundaries_refused_in_both_orders_and_routes",
+      "seconds": 6.147,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_package_duplicate_top_level_refusal example_repeated_constructor_name_is_refused",
+      "seconds": 1.537,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-elaborator::verify_package_example_binding_scope ordinary_predecessor_reference_still_erases_and_example_still_checks",
+      "seconds": 3.522,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host abi_v1::px11_inc1_tests::px11_native_datagram_request_decode_known_answers",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host abi_v1::tests::caller_control_trap_keeps_terminal_primary_and_appends_cleanup_failure",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host abi_v1::tests::console_read_raw_dispatch_no_longer_falls_to_the_deferred_boundary",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host abi_v1::tests::unavailable_operation_status_is_its_own_band",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::px11_datagram_tests::datagram_resources_keep_provenance_kind_and_release",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::px11_datagram_tests::datagram_send_refusals_precede_the_backend",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::stream_admits_both_nonlevel_modes_for_every_fitting_interest",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::tests::abi_s1_d6_preserves_native_fs_handle_metadata_abi",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::tests::abi_s6_d5a_mapping_accounting_is_fixed_4kib_and_buffer_is_byte_granular",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::tests::ac4_entropy_reports_unavailable_rather_than_supplying_bytes_from_elsewhere",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::tests::foreign_acquisition_span_rejects_on_both_consumers_before_bytes_or_backend",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_v1::tests::socket_local_address_tests::accepted_ip_local_address_keeps_os_assigned_port",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_wire::tests::linked_trace_codec_preserves_resource_origin_canonical_revoked_identity",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_wire::tests::retired_inheritance_and_duplication_wire_tags_refuse",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host effect_wire::tests::wire_decoder_rejects_read_some_effective_request_zero_below_count_and_above_raw",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host facility_v1::tests::proc_absent_refuses_tree_removal_and_leaves_the_tree",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host mapping_v1::tests::allocation_failure_classifies_only_enomem",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host mapping_v1::tests::consumed_mapping_is_actually_unmapped",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host process_v1::tests::default_sigchld_real_mint_emfile_kills_and_reaps_child",
+      "seconds": 0.017,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host revocation_v1::tests::copy_preserves_node_identity_without_minting",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-host tests::statx_metadata_demands_required_fields_and_preserves_each_optional_bit",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::capacity_tests::interp_at_limit_repeat_does_not_trip",
+      "seconds": 0.137,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::nested_lift_coordinate_tests::direct_lift_refuses_mismatched_parameterized_host_before_method_type",
+      "seconds": 0.026,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::nested_lift_coordinate_tests::generated_all_support_predicate_stays_noncomparable",
+      "seconds": 2.128,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::nfc_construction_tests::nfc_consumers_observe_normalized_literal_value",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::px5b_effect_observation_tests::actual_raw_requests_survive_descriptor_collision",
+      "seconds": 0.087,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::px5b_effect_observation_tests::buffer_reservation_failure_reifies_the_checked_allocation_error",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::px5b_effect_observation_tests::recording_is_behaviorally_inert",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp eval::px5b_effect_observation_tests::rt_parity_buffer_freeze_rejects_malformed_bounds_exactly",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp tests::unknown_from_hole_dependent",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::b3_acceptance no_event_outside_perform_point",
+      "seconds": 0.073,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::f1_bignum_acceptance f1_oracle_sign_boundary",
+      "seconds": 0.015,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::i5_scoped_capability absolute_and_right_pairs_have_exact_pre_operation_denials",
+      "seconds": 2.182,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::k1p5_ih_wstyle_vis_fold_acceptance wstyle_unused_ih_is_dead_code_skipped",
+      "seconds": 0.018,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::l1_acceptance sec24_char_excludes_surrogates",
+      "seconds": 1.696,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::l1_acceptance sec62_abstract_add_is_neutral",
+      "seconds": 1.468,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::leq_int_acceptance leq_int_bignum_differential_oracle",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::nc12_runtime_ir_evaluator caller_supplied_interpreter_agreement_binds_identities_without_live_path_claim",
+      "seconds": 0.043,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::nc9_proof_erasure_boundary_checker ken_checker_rejects_witness_program_mismatch_with_named_lane",
+      "seconds": 1.79,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::px8p_checked_buffer malformed_and_policy_invalid_capacities_have_exact_distinct_errors",
+      "seconds": 2.273,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::rt_c5_compound_higher_order_indices identical_endpoint_function_inside_pair_returns_value",
+      "seconds": 1.526,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::rt_c5_host_response_result_slots fs_file_error_unit",
+      "seconds": 1.469,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::rt_c5_host_response_result_slots fs_resource_error_resource_buffer",
+      "seconds": 1.461,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::rt_c6_function_parameter_cast closed_refl_captured_parameter_computes",
+      "seconds": 1.504,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::rt_c6_function_parameter_cast j_cpairfn_convertible_computes",
+      "seconds": 1.453,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-interp::rt_c6_function_parameter_cast nonclosure_refl_closure_to_ctor_computes",
+      "seconds": 1.419,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel conv::tests::closed_nil_positive_reduces_by_iota_without_refusal",
+      "seconds": 0.014,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel conv::tests::open_retry_pair_lifts_but_fresh_var_is_decided_afresh",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel env::recursive_transparent_tests::remove_last_recomputes_cycles_and_reused_ids_have_no_stale_membership",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel inductive::tests::method_ih_usage_treats_an_unexposed_method_as_all_live",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel sct::tests::is_exact_reconstruction_positive",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel sct::tests::is_exact_reconstruction_structural_increase_rejected",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::acceptance ac4_elim_nat_iota_suc",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::acceptance k2_j_on_refl_is_base",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::acceptance k2_propext_definitional",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::acceptance k2_seam1b_eq_inductive_dependent_stuck",
+      "seconds": 0.027,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::acceptance k2_trunc_eq_stays_neutral",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::ds6b_intlit_eq_reduction over_equate_distinct_literals_rejected",
+      "seconds": 0.015,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::env_mark_prefix_mutation_refusal suffix_only_upgrade_remains_removable",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::eq_at_inductive_multifield_binder two_field_unequal_later_field_witness_discriminates",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::int_lit_carrier_registration duplicate_registration_refuses_overwrite",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::k1p5_wstyle ac1_branching_domain_not_d_free_rejected",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::k1p5_wstyle ac1_tree_w_style_admitted",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::k2c_conversion mutual_and_permuted_pairs_terminate_against_self_and_distinct_twins",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::k2c_conversion sct_reject_bare_self_reference",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::k2c_series2 cast_inductive_open_index_stuck",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::k4_omega_motive type_motive_regression_still_admitted",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::level_closure_check body_only_escape_is_refused_before_transparent_upgrade",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::nested_inductives_remaining nested_negative_unknown_and_non_positive_paths_reject_separately",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::obs_pi_cast_gate j_motive_second_domain_uses_bound_endpoint_in_open_context",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::obs_sigma_quot_cast_gate sigma_proposition_domain_stays_stuck",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::obs_type_eq_structural pi_structural_equality_and_typed_cast",
+      "seconds": 0.014,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::obs_type_eq_structural sigma_structural_equality_and_typed_cast",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::opaque_upgrade_origin p1_p2_prelude_constants_cannot_be_given_opposite_bodies",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::opaque_upgrade_origin postulate_named_like_prelude_is_eligible_only_at_its_own_id",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::quot_eq_interim_cast_level constructor_field_with_nonreflexive_relation_cannot_prove_bottom",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::refl_endpoint_typed_conversion omega_carrier_eq_forms_at_declaration_classification",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::sct_completeness_nested_split recursing_on_a_deferred_ih_slot_stays_rejected",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-kernel::sigma_sort sigma_subset_relevant_stays_type",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime boundary_value_clif::tests::b2v_a_wrapped_limb_span_fails_closed",
+      "seconds": 0.084,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime boundary_value_clif::tests::b2v_acv5_an_already_owned_ground_root_still_takes_the_fast_path",
+      "seconds": 0.072,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime boundary_value_clif::tests::b2v_every_emitted_owner_band_test_is_the_plans",
+      "seconds": 0.175,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime boundary_value_clif::tests::b2v_referent_owner_distinguishes_persistent_from_borrowed",
+      "seconds": 0.032,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime boundary_value_clif::tests::b2v_the_layout_inventory_is_the_sole_authority",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime boundary_value_clif::tests::d3_a_wrong_owner_node_is_refused_on_the_owner_axis",
+      "seconds": 0.022,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::artifact::api::tests::nc8_certificate_rejects_add_int_non_literal_int_operand_shape",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::artifact::api::tests::nc8_certificate_rejects_let_expression_in_validated_example",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::artifact::api::tests::nc8_certificate_rejects_top_level_var_example",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::aggregates::tests::a_constructor_store_loop_child_reports_a_direct_boundary_transfer",
+      "seconds": 0.183,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::aggregates::tests::an_aggregate_with_no_producer_certificate_cannot_reach_the_carrier",
+      "seconds": 0.068,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::boundary::tests::recut2_the_emitted_helper_graph_changes_when_the_tag_sets_change",
+      "seconds": 0.045,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::calls::tests::terminal_ret_unwrap_uses_resolved_role_not_spelling",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::a_construction_time_occurrence_lookup_fails_closed",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::c1_d3_ac_c4_each_case_binder_reads_its_own_constructor_field",
+      "seconds": 0.042,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::carried_bool_dispatch_refuses_real_tag_seven_nodes_with_bool_shaped_scalars",
+      "seconds": 0.052,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::carried_bool_dispatch_selects_exact_false_and_true_ordinals",
+      "seconds": 0.023,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::carried_bool_family_refuses_a_duplicate_role_pre_arm",
+      "seconds": 0.022,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::constructor_field_aggregate_unconsumed_sibling_refuses_nonexit_projection",
+      "seconds": 0.025,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::constructor_field_binder_shift_mutation_recovers_exact_refusal",
+      "seconds": 0.063,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::constructor_field_middle_binder_preserves_trailing_environment_order",
+      "seconds": 0.034,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::constructor_field_outer_arity_rejects_before_field_lowering",
+      "seconds": 0.025,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::dynamic_host_result_producer_wrong_arity_rejects_specifically",
+      "seconds": 0.026,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::list_to_bytes_carried_cycle_fails_closed",
+      "seconds": 0.028,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::nested_worker_depends_on_both_levels",
+      "seconds": 0.1,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::selected_worker_generated_gate_rejects_reused_slot_generation",
+      "seconds": 0.043,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::selected_worker_generated_gate_rejects_wrong_target_and_duplicate",
+      "seconds": 0.063,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::constructors::static_worker_witness_contains_no_continuation_machinery",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::control::a_direct_source_of_another_constructor_is_outside_the_selected_bucket",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::control::nested_computational_outer_missing_selects_exact_outer_default",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::control::oriented_edge_mutations_reject_in_all_three_direct_consumers",
+      "seconds": 0.076,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::control::rt_escape_within_path_duplicate_frame_consume_still_rejects",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::control::the_branch_local_partition_mints_a_declared_body_for_a_capture_free_recursive_position",
+      "seconds": 0.297,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::effects::carried_constructor_dispatch_traps_non_matching_roots_before_host_dispatch",
+      "seconds": 0.412,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::effects::jit_crossed_metadata_size_wide",
+      "seconds": 0.281,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::effects::jit_handle_metadata_inode_immediate",
+      "seconds": 0.047,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::effects::native_nullary_resource_error_set_rejects_payloads_and_unknown_identities",
+      "seconds": 0.15,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::effects::px8i_host_narrowing_rejects_negative_and_over_u64_before_dispatch",
+      "seconds": 0.061,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::host_call_carrier::d4_an_unrecorded_continuation_emission_reds_the_clif_sweep",
+      "seconds": 0.066,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::host_call_carrier::d6a_a_specialization_binds_two_leading_static_workers_for_the_ih_and_its_recursive_argument",
+      "seconds": 0.339,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::host_call_carrier::rtfp_exchanging_the_two_occurrence_identities_rejects",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::recursor_fusion::d0_r3_fusion_gate_resolves_zero_for_the_seed_and_one_for_the_checked_twin",
+      "seconds": 0.062,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::recursor_fusion::r3_fused_capture_projection_refuses_before_emission",
+      "seconds": 0.119,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::recursor_fusion::r3_fused_nonempty_producer_captures_refuse_before_emission",
+      "seconds": 0.074,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::specialization_binding::d5a_a_specialization_owned_edge_separates_root_provenance_from_its_immediate_slot",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::core::tests::specialization_binding::d8j_the_composed_authority_is_discharged_once_after_the_call",
+      "seconds": 0.151,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::frame_validation::tests::non_i64_status_signature_refuses",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::frame_validation::tests::token_r2_second_direct_receipt_on_one_arm",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::units::captured_environment_bijection::a_gapped_ordinal_run_is_refused_even_at_the_right_length",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::units::generated_result_protocol_verifier::atomic_store_pointer_copy_clobbers_original_slot",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::units::generated_result_protocol_verifier::certified_caller_frame_header_context_pointer_refuses_exemption",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::units::generated_result_protocol_verifier::certified_caller_frame_offset_header_refuses_exemption",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::lowering::units::generated_result_protocol_verifier::escaped_pointer_clobbers_restored_slot_at_zero_argument_call",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::aggregates::checked_ih_captured_env_schema::capture_origin_rejects_a_force_owner_paired_with_the_wrong_seat",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::aggregates::checked_ih_captured_env_schema::each_records_ordered_run_matches_the_authoritative_roles",
+      "seconds": 0.082,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::aggregates::tests::a_lawful_non_dynamic_root_is_not_a_failed_lookup",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::aggregates::tests::the_planner_owns_the_ordered_alternative_population",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::brackets::tests::body_trap_without_settlement_edge_refuses",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::closure::tests::b2o_ac10_semantic_disposition_is_a_function_of_the_plan_graph_alone",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::closure::tests::b2o_check_every_function_unit_error_site_has_an_exact_disposition",
+      "seconds": 0.012,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::closure::tests::boundary_a_nested_resource_brackets_n3_through_n7_are_closed_and_affine",
+      "seconds": 0.265,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::closure::tests::boundary_c1_producer_and_eliminator_share_one_constructor_identity",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::construction::tests::collapsing_the_body_to_its_scheduling_entry_recreates_the_closeout_failure",
+      "seconds": 0.055,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::construction::tests::d4_the_declaration_call_partition_follows_the_seed_class",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::continuations::fusion::tests::d2f_3_one_region_is_taken_over_exactly_once_or_the_closeout_fails",
+      "seconds": 0.062,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::continuations::fusion::tests::d2i_ac2_suppressing_only_the_descent_takes_the_candidate_to_zero",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::continuations::tests::checked_binder_resolution_rederives_an_intervening_binder_shift",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::continuations::tests::contspec_nested_fixed_point_requires_interning_before_discovery",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::continuations::tests::contsrc_d4a_a_producer_local_environment_is_admitted_and_r_still_declines",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::continuations::tests::d3_a_seed_provenance_declaration_transports_with_its_own_carrier",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::immediate_bridge::tests::lifted_compile_time_constructor_match_producer_is_heterogeneous",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::joins_traps::tests::d8_bound_lexical_callable_provenance_reaches_the_exact_nested_join",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::responses::tests::mixed_caller_disagreeing_result_identities_refuse",
+      "seconds": 0.009,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::responses::tests::source_inl_match_is_not_the_generated_dispatch_root",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::returned_vis::tests::returned_vis_refuses_an_edgeless_non_ih_under_the_invocation_wrapper",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::planning::static_transition::units::tests::b2r_ac5_an_imported_capture_edge_is_refused_and_intra_module_recursion_is_not",
+      "seconds": 0.134,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime cranelift_backend::surface::surface_diagnostics_tests::validated_run_error_prefixes_validation_but_delegates_backend_verbatim",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime executable_artifact_contract::tests::available_native_artifact_rejects_blank_required_evidence_fields",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime executable_artifact_contract::tests::blocked_gate_rejects_available_native_artifact_claim",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime native_effect_v1::tests::checked_plan_identity_fails_before_host_construction",
+      "seconds": 0.006,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime native_execution_differential::tests::closeout_classifies_interpreter_mismatch_as_failed",
+      "seconds": 0.267,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime native_process_entrypoint::tests::trap_reports_to_runtime_stderr_and_clean_run_does_not",
+      "seconds": 0.044,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime object_linker_packaging::tests::aggregate_observation_rejects_as_non_scalar_smoke_lane",
+      "seconds": 0.118,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime object_linker_packaging::tests::linked_transport_classifies_all_terminal_arms",
+      "seconds": 0.813,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime object_linker_packaging::tests::starter_status_report_distinguishes_registered_operations_from_trap_tokens",
+      "seconds": 0.131,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime oriented_subcontinuation_plan::tests::canonical_roundtrip_keeps_full_checked_interfaces",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime platform_runtime_support::tests::stale_entrypoint_metadata_payload_rejects_before_runtime_support",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support activation_abi::tests::a_profile_from_a_layout_this_runtime_does_not_implement_is_refused",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support activation_abi::tests::region_capacity_recorder_attributes_each_resource_in_allocator_order",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support activation_abi::tests::zero_epoch_profile_refuses_before_publishing_an_activation_handle",
+      "seconds": 0.015,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support activation_services::tests::the_record_fields_sit_at_the_offsets_emitted_code_loads",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support boundary_activation::tests::cap_zero_cannot_be_raised_child",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support boundary_activation::tests::concurrent_epoch_child",
+      "seconds": 0.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support boundary_activation::tests::later_stores_may_change_only_their_own_region_limits",
+      "seconds": 0.017,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support boundary_activation::tests::one_past_max_epoch_has_an_exact_nonwrapping_request",
+      "seconds": 0.011,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support boundary_value::reservation_units_tests::region_reservation_can_shrink_before_publication",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support invocation_tickets::tests::exact_slot_and_generation_limits_refuse_before_half_issuance",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support ir::tests::acf2_default_trap_message_is_load_bearing",
+      "seconds": 0.01,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support ir::tests::checked_ih_binder_morphism_shifts_only_beneath_inserted_runtime_binders",
+      "seconds": 0.007,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime-support store::tests::loud_refusal_not_silent",
+      "seconds": 0.013,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime::value_depth_totality ac_v1_a_host_recursive_traversal_dies_on_this_population_at_depth_d",
+      "seconds": 0.371,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime::value_depth_totality ac_v1_new_encoder_exact_bytes_at_depth_d_through_all_child_positions",
+      "seconds": 0.141,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime::value_depth_totality ac_v9_projection_completes_at_depth_d_with_exact_closed_form_bytes",
+      "seconds": 0.174,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime::value_depth_totality every_chain_variant_builds_a_chain_of_that_variant",
+      "seconds": 0.014,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-runtime::value_depth_totality scenario_worker",
+      "seconds": 0.008,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-verify scenario::clock_promotion::tests::d_zero_dispatches_unit_and_returns",
+      "seconds": 7.715,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-verify scenario::clock_promotion::tests::real_entropy_checks_exact_lengths_and_confirms_promotion",
+      "seconds": 11.7,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-verify scenario::tests::change_mode_is_observed_and_matches_across_real_twin_roots",
+      "seconds": 11.005,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-verify scenario::tests::fs_descriptor::write_at_end_past_host_width_refuses_at_dispatch",
+      "seconds": 59.113,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-verify scenario::tests::fs_descriptor::write_at_one_past_host_width_refuses_before_dispatch",
+      "seconds": 67.273,
+      "result": "PASS"
+    },
+    {
+      "test_id": "ken-verify scenario::tests::wide_metadata::accessed_immediate_min",
+      "seconds": 28.378,
+      "result": "PASS"
+    }
+  ],
+  "fallbacks": [
+    {
+      "test_id": "ken-cli::px12_readiness_wait checked_monotonic_timer_expiry_counts_and_invalid_operands",
+      "seconds": 18.271,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-cli::px12_readiness_wait monotonic_timer_program_refuses_native_by_typed_cause",
+      "seconds": 18.271,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host abi_v1::px11_inc1_tests::timer_records_attest_layout_but_refuse_native_requests",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_counts_periods_including_past_deadlines",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_edge_does_not_repeat_before_take",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_fresh_take_would_block",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_invalid_operands_and_interests_do_not_call_backend",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_level_reports_expiry_and_disarm",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_one_shot_rearm_reports_unread_expiry",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_rearm_and_disarm_discard_unread_counts",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_v1::px12_readiness_tests::monotonic_timer_release_retires_registration_and_closes_operations",
+      "seconds": 0.012,
+      "method": "binary-median"
+    },
+    {
+      "test_id": "ken-host effect_wire::tests::monotonic_timer_wire_preserves_operand_and_reply_boundaries",
+      "seconds": 0.012,
+      "method": "binary-median"
+    }
+  ]
+}
