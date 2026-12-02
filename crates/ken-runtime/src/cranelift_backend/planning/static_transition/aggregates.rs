@@ -4072,6 +4072,19 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             N::nullary(R::DatagramWhole),
             N::nullary(R::DatagramTruncated),
         ]));
+    const ADDRESS_LIST: SynthesizedAggregateNode =
+        N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+            N::nullary(R::ListNil),
+            N::Fixed {
+                role: R::ListCons,
+                children: &[
+                    SOCKET_ADDRESS,
+                    N::RepeatedAggregateLink {
+                        class: BoundaryClass::Constructor,
+                    },
+                ],
+            },
+        ]));
     const OPTIONAL_SOCKET_ADDRESS: SynthesizedAggregateNode =
         N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
             N::nullary(R::OptionNone),
@@ -4146,10 +4159,11 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::NetDatagramBind => (RESOURCE_SURFACE, N::Absent),
         Op::NetDatagramSendTo => (RESOURCE_SURFACE, UNIT),
         Op::NetDatagramReceiveFrom => (RESOURCE_SURFACE, DATAGRAM_RECEIPT),
+        Op::ResolveName => (RESOURCE_SURFACE, ADDRESS_LIST),
         // Not admitted consumers; `lower_process_host_effect` refuses them
         // before any synthesized producer runs. Listed rather than `_`, so a
         // newly admitted consumer with no tree is a compile error here.
-        Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+        Op::ReadinessOpen | Op::ReadinessRegister
         | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
         | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
         | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake

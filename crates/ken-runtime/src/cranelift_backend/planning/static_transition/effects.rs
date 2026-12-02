@@ -18,6 +18,7 @@ use std::collections::BTreeSet;
 use super::{
     occurrence_authority, planner_capacity_error, planner_error, ConstructorIdentity,
     CraneliftBackendError, PredeclaredFunctionId, StaticOriginId, StaticTransitionPlan,
+    SynthesizedConstructorRole, SynthesizedFixedConstructorRole,
 };
 use super::aggregates::{collect_site_operand_ordinals, host_effect_recipe_tree};
 use crate::RuntimeExpr;
@@ -497,7 +498,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 54] = [
+    [ken_host::HostOpV1; 55] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -520,6 +521,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::NetListenReusable,
     ken_host::HostOpV1::NetStreamOptionSet,
     ken_host::HostOpV1::NetStreamOptionGet,
+    ken_host::HostOpV1::ResolveName,
     ken_host::HostOpV1::ConsoleRead,
     ken_host::HostOpV1::ConsoleWrite,
     ken_host::HostOpV1::ConsoleFlush,
@@ -594,7 +596,7 @@ fn host_effect_seat_contract(
                 | Op::NetListen
                 | Op::NetConnect
                 | Op::NetListenReusable
-                | Op::NetDatagramBind => Some((
+                | Op::NetDatagramBind | Op::ResolveName => Some((
                     Semantic::ObserveCapabilityToken,
                     Need::CapabilityTokenScalar,
                     // Both phases: the emitter reads a specialized
@@ -638,8 +640,7 @@ fn host_effect_seat_contract(
                 | Op::NetDatagramLocalAddress
                 | Op::NetDatagramReceiveFrom
                 | Op::NetDatagramSendTo => None,
-                // Resolver and readiness have no native capability seat.
-                Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+                Op::ReadinessOpen | Op::ReadinessRegister
                 | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
                 | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
                 | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
@@ -694,6 +695,8 @@ fn host_effect_seat_contract(
     );
     let carried_bool = (Semantic::ObserveBool, Need::BoolScalar, Avail::EITHER_PHASE);
     match (operation, ordinal) {
+        (Op::ResolveName, 0) => Some(bytes),
+        (Op::ResolveName, 1) => Some(exact_int),
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
         | (Op::NetDatagramBind, 0)
         | (Op::NetDatagramSendTo, 5)
@@ -898,8 +901,8 @@ fn host_effect_seat_contract(
             | Op::NetListenReusable
             | Op::NetStreamOptionSet
             | Op::NetStreamOptionGet
-            // PX11-INJECTED-RESOLVER: no native seat either.
-            | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
+            | Op::ResolveName
+            | Op::ReadinessOpen | Op::ReadinessRegister
             | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
             | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
             | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
@@ -1014,6 +1017,42 @@ fn native_capability_seats_agree_with_host_operands() {
     eprintln!("Cranelift host-effect consumers: {}", consumers.len());
 }
 
+/// Durable invariant. MEASURED: with no source constructor, the planner
+/// authorizes the three checked socket identities, without widening the seat.
+/// CLAIMED: spelling is not required for socket dispatch. THE GAP: this
+/// measures planner authority; the resolver CLI rows exercise consumption.
+#[test]
+fn carried_socket_dispatch_uses_checked_identities_without_source_spellings() {
+    use super::plan_static_transition_graph;
+    use ken_host::HostOpV1::NetConnect;
+    use SynthesizedFixedConstructorRole as Fixed;
+
+    let value = RuntimeExpr::Value(crate::RuntimeValue::Bool(true));
+    let plan = plan_static_transition_graph(&value, &Default::default()).expect("plan unit");
+    let slot = EffectSeatSlot::Argument(0);
+    let (semantic, need, avail) = host_effect_seat_contract_of(NetConnect, slot).unwrap();
+    assert_eq!(semantic, EffectSeatOperation::SelectClosedTag);
+    assert_eq!(need, EffectSeatNeed::ConstructorTag);
+    assert!(!avail.admits(EffectSeatPhase::CarriedWord));
+    let paths = plan.host_effect_constructor_dispatch(NetConnect, slot).unwrap().unwrap();
+    let roles = [
+        (EffectSeatConstructorRole::SocketIPv4, Fixed::SocketAddressIPv4, 2),
+        (EffectSeatConstructorRole::SocketIPv6, Fixed::SocketAddressIPv6, 2),
+        (EffectSeatConstructorRole::SocketUnix, Fixed::SocketAddressUnix, 1),
+    ];
+    assert_eq!(paths.len(), roles.len());
+    for (tag, ((source_role, fixed, arity), path)) in roles.into_iter().zip(paths).enumerate() {
+        assert_eq!(plan.semantic.source_constructor_identity_with_suffix(source_role.suffix()).unwrap(), None);
+        let expected = plan.semantic.synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(fixed)).unwrap();
+        match path {
+            EffectSeatConstructorPath::RootFields { identity, field_count, wire_tag, .. } => {
+                assert_eq!((identity, field_count, wire_tag), (expected, arity, tag as i64));
+            }
+            other => panic!("expected a root with fields, got {other:?}"),
+        }
+    }
+}
+
 #[cfg(test)]
 fn mutate_planned_effect_seat(mut record: PlannedEffectSeat) -> PlannedEffectSeat {
     let tag = (
@@ -1117,9 +1156,26 @@ impl<'src> StaticTransitionPlan<'src> {
         use EffectSeatConstructorPath::{PositionalChild, Root};
         use EffectSeatConstructorRole as Role;
 
-        let identity = |role: Role| {
-            self.semantic
-                .source_constructor_identity_with_suffix(role.suffix())
+        let identity = |role: Role| -> Result<Option<ConstructorIdentity>, CraneliftBackendError> {
+            let source = self
+                .semantic
+                .source_constructor_identity_with_suffix(role.suffix())?;
+            let fixed = match role {
+                Role::SocketIPv4 => Some(SynthesizedFixedConstructorRole::SocketAddressIPv4),
+                Role::SocketIPv6 => Some(SynthesizedFixedConstructorRole::SocketAddressIPv6),
+                Role::SocketUnix => Some(SynthesizedFixedConstructorRole::SocketAddressUnix),
+                _ => None,
+            };
+            let Some(fixed) = fixed else { return Ok(source) };
+            let synthesized = self
+                .semantic
+                .synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(fixed))?;
+            if source.is_some_and(|source| source != synthesized) {
+                return Err(planner_error(
+                    "a socket constructor's source and synthesized identities differ",
+                ));
+            }
+            Ok(Some(synthesized))
         };
         let roots = |roles: &[(Role, i64)]| -> Result<Vec<_>, CraneliftBackendError> {
             let mut paths = Vec::new();

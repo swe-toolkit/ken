@@ -93,5 +93,6 @@ This package adds no trusted primitive or raw socket descriptor. Its
 operations reuse checked prelude identities carried on the existing FSOp
 under the Net row label. The host validates each address again at the
 syscall boundary, gates the bind on the originating Net grant, and admits
-every send's peer against the grant the socket retains. The native lane
-refuses these operations at build time until a parity node lands.
+every send's peer against the grant the socket retains. The four blocking
+operations have native and interpreter parity. The two per-call nonblocking
+operations remain interpreter-only.

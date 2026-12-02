@@ -1,0 +1,118 @@
+program capabilities FS APartial, Net Loopback, Resolve Table "./px11-resolver.hosts"
+
+import Capability.Net.Stream (SocketAddress, with_socket_connection)
+
+import Capability.Net.Resolve (resolve_name)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk)
+
+import Data.Numeric.FixedWidth (intToUInt8)
+
+-- The harness supplies the port as a UInt16 literal. Select the name
+-- and list index by argc, without the unrelated native decimal-argv path.
+
+fn connected_body (_stream : Resource ResourceKind.SocketStream)
+    : HostIO APartial (ResourceBodyResult Unit Unit) =
+  host_pure APartial (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+
+fn address_count (addresses : List SocketAddress) : Int =
+  match addresses {
+    Nil ↦ (0 : Int);
+    Cons _ rest ↦ add_int (1 : Int) (address_count rest)
+  }
+
+fn address_at (addresses : List SocketAddress) (index : Int) : Option SocketAddress =
+  match addresses {
+    Nil ↦ None SocketAddress;
+    Cons first rest ↦
+      match eq_int index (0 : Int) {
+        True ↦ Some SocketAddress first;
+        False ↦ address_at rest (sub_int index (1 : Int))
+      }
+  }
+
+fn count_exit (count : Int) : ExitCode =
+  match intToUInt8 (add_int (20 : Int) count) {
+    None ↦ ExitCode.Failure 49;
+    Some code ↦ ExitCode.Failure code
+  }
+
+fn connected_exit
+      (count : Int) (outcome : Result ResourceError (ResourceBracketResult Unit Unit))
+    : ExitCode =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ count_exit count;
+    Ok _ ↦ ExitCode.Failure 44;
+    Err _ ↦ ExitCode.Failure 43
+  }
+
+proc connect_selected
+      (cap : Cap APartial) (index : Int) (addresses : List SocketAddress)
+    : HostIO APartial ExitCode
+    visits [Net] =
+  match address_at addresses index {
+    None ↦ host_pure APartial ExitCode (ExitCode.Failure 42);
+    Some address ↦
+      host_bind
+        APartial
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (with_socket_connection APartial Unit Unit cap address connected_body)
+        (λoutcome. host_pure APartial ExitCode (connected_exit (address_count addresses) outcome))
+  }
+
+proc resolve_then_connect
+      (cap : Cap APartial) (index : Int) (name : Bytes) (port : UInt16)
+    : HostIO APartial ExitCode
+    visits [Net, Resolve] =
+  host_bind
+    APartial
+    (Result ResourceError (List SocketAddress))
+    ExitCode
+    (resolve_name APartial cap name port)
+    (λresolved.
+      match resolved {
+        Err (ResourceError.ResourceHostIO IOError.NotFound) ↦
+          host_pure APartial ExitCode (ExitCode.Failure 40);
+        Err (ResourceError.ResourceHostIO IOError.InvalidInput) ↦
+          host_pure APartial ExitCode (ExitCode.Failure 45);
+        Err (ResourceError.ResourceHostIO IOError.IsDirectory) ↦
+          host_pure APartial ExitCode (ExitCode.Failure 46);
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 41);
+        Ok addresses ↦ connect_selected cap index addresses
+      })
+
+proc run_case (cap : Cap APartial) (arguments : List Bytes)
+    : HostIO APartial ExitCode visits [Net, Resolve] =
+  match arguments {
+    Nil ↦ host_pure APartial ExitCode (ExitCode.Failure 70);
+    Cons _ first ↦
+      match first {
+        Nil ↦ resolve_then_connect cap (0 : Int) (bytes_encode "SVC") (__PORT__ : UInt16);
+        Cons _ second ↦
+          match second {
+            Nil ↦ resolve_then_connect cap (1 : Int) (bytes_encode "SVC") (__PORT__ : UInt16);
+            Cons _ third ↦
+              match third {
+                Nil ↦ resolve_then_connect cap (2 : Int) (bytes_encode "SVC") (__PORT__ : UInt16);
+                Cons _ fourth ↦
+                  match fourth {
+                    Nil ↦ resolve_then_connect cap (0 : Int) (bytes_encode "absent") (__PORT__ : UInt16);
+                    Cons _ _ ↦ resolve_then_connect cap (0 : Int) (bytes_encode "bad name") (__PORT__ : UInt16)
+                  }
+              }
+          }
+      }
+  }
+
+proc main (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode visits [Net, Resolve] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match caps {
+        ProgramCaps.MkProgramCaps cap ↦ run_case cap arguments
+      }
+  }
