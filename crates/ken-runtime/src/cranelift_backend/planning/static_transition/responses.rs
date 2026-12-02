@@ -6377,6 +6377,67 @@ mod tests {
         );
     }
 
+    /// Durable invariant. MEASURED: two planned effects in distinct Vis
+    /// dispatches cannot supply one relay's arms. CLAIMED: full effect
+    /// coverage alone does not authorize a cross-dispatch relay. GAP: this
+    /// exercises the planner guard, not reachability from checked Ken source.
+    #[test]
+    fn relay_handler_leaves_from_distinct_vis_dispatches_refuse() {
+        use crate::cranelift_backend::surface::BackendFailure;
+
+        let dispatch = |constructor: &str| RuntimeExpr::ComputationalMatch {
+            scrutinee: Box::new(RuntimeExpr::Construct {
+                constructor: "ctor:fixture::ITree::Vis".into(),
+                args: vec![
+                    RuntimeExpr::Construct {
+                        constructor: constructor.into(),
+                        args: vec![RuntimeExpr::Value(RuntimeValue::Int(1.into()))],
+                    },
+                    RuntimeExpr::Value(RuntimeValue::Unknown),
+                ],
+            }),
+            cases: vec![RuntimeComputationalMatchCase {
+                constructor: "ctor:fixture::ITree::Vis".into(),
+                argument_binders: 2,
+                recursive_positions: vec![1],
+                body: host_response_root(constructor),
+            }],
+            default: trap(),
+        };
+        let root = RuntimeExpr::If {
+            scrutinee: Box::new(RuntimeExpr::Var(0)),
+            then_expr: Box::new(dispatch("ctor:fixture::FSOp::AllocateA")),
+            else_expr: Box::new(dispatch("ctor:fixture::FSOp::AllocateB")),
+        };
+        let plan = plan_fixture_itree_graph(&root, &BTreeMap::new())
+            .expect("the two independent Vis dispatches each plan successfully");
+        let routes = host_response_routes(&plan).expect("fixture response routes");
+        assert_eq!(routes.len(), 2);
+        let effects = routes
+            .values()
+            .map(|arms| {
+                assert_eq!(arms.len(), 1);
+                arms.values().next().unwrap().effect_origin
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(effects.len(), 2);
+        for &effect in &effects {
+            let arms = plan.relay_host_response_arms(&BTreeSet::from([effect]))
+                .expect("each dispatch may supply its own relay arms");
+            assert_eq!(arms.len(), 1);
+        }
+        let error = match plan.relay_host_response_arms(&effects) {
+            Err(error) => error,
+            Ok(arms) => panic!("cross-dispatch relay admitted {} arms", arms.len()),
+        };
+        assert_eq!(
+            error,
+            CraneliftBackendError::Backend(BackendFailure::PlannerInvariant(
+                "a relay owner's handler leaves belong to two operation dispatches".into(),
+            )),
+        );
+    }
+
     #[test]
     fn source_match_on_op_binder_selects_its_effect_leaf() {
         let constructor = "ctor:fixture::FSOp::Allocate";
