@@ -145,18 +145,51 @@ fn checked_theorem(env: &ElabEnv, ids: &[GlobalId], name: &str) -> GlobalId {
     id
 }
 
+fn assert_open_law_application(env: &ElabEnv, theorem: GlobalId, nat: &Term, law: GlobalId) {
+    let Some(Decl::Transparent { body, .. }) = env.env.lookup(theorem) else {
+        panic!("{OPEN} must have a checked Transparent body");
+    };
+    let mut application = body;
+    const BINDERS: [&str; 5] = ["px", "py", "qx", "qy", "k"];
+    for binder in BINDERS {
+        let Term::Lam(domain, inner) = application else {
+            panic!("{OPEN} must abstract five open Nat parameters: missing {binder}");
+        };
+        assert_eq!(domain.as_ref(), nat, "{OPEN}: {binder} must be Nat");
+        application = inner;
+    }
+    // Peel from the last argument (k, index 0) to the first (px, index 4).
+    // Merely counting lambdas would accept unused coordinate binders.
+    for (index, binder) in BINDERS.into_iter().rev().enumerate() {
+        let Term::App(function, argument) = application else {
+            panic!("{OPEN} must pass {binder} to the owned law");
+        };
+        assert_eq!(
+            argument.as_ref(),
+            &Term::Var(index),
+            "{OPEN} must pass the open variable {binder} to the owned law"
+        );
+        application = function;
+    }
+    assert!(
+        matches!(application, Term::Const { id, .. } if *id == law),
+        "{OPEN} must apply the owned law directly to the five open variables"
+    );
+}
+
 fn check_accepted(source: &str) -> ElabEnv {
     let mut env = provider_env();
     load(&mut env, PACKAGE);
     let before = trusted(&env);
     let law = env.globals[LAW];
+    let nat = Term::indformer(env.globals["Nat"], vec![]);
     let ids = env
         .elaborate_file(source)
         .expect("the complete accepted seed client checks");
-    for name in [OPEN, CLOSED] {
-        let id = checked_theorem(&env, &ids, name);
-        assert!(cites(&env, id, law), "{name} must cite the owned law");
-    }
+    let open = checked_theorem(&env, &ids, OPEN);
+    assert_open_law_application(&env, open, &nat, law);
+    let closed = checked_theorem(&env, &ids, CLOSED);
+    assert!(cites(&env, closed, law), "{CLOSED} must cite the owned law");
     for name in [
         "original_distance_is_one",
         "scaled_distance_is_two",
@@ -173,11 +206,13 @@ fn check_accepted(source: &str) -> ElabEnv {
 }
 
 /// Promise class: durable invariant.
-/// MEASURED: both named law clients cite the owner, the three independent
-/// controls check without it, and the twin refuses within its own declaration.
-/// CLAIMED: scaling these points by two takes the distance from one to two.
-/// THE GAP: this closed fixture discriminates invariance from scaling, but
-/// only the checked law establishes the result for arbitrary coordinates.
+/// MEASURED: the open client passes five distinct bound Nat variables to the
+/// owned law; the closed client cites it, the controls check without it, and
+/// the twin refuses within its own declaration.
+/// CLAIMED: clients can apply the law without fixing coordinates or scale;
+/// for the closed pair, scaling by two takes the distance from one to two.
+/// THE GAP: the direct application checks public usability, not the derivation
+/// of the law; the closed controls only discriminate this pair.
 #[test]
 fn checked_in_seed_scales_the_distance_and_refuses_invariance() {
     let path = root().join(SEED);
