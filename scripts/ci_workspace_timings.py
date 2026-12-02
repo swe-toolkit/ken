@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 
-SHARD_COUNT = 7
+SHARD_COUNT = 13
 TERMINAL_LINE = re.compile(
     r"^\s*(?P<status>PASS|FAIL|SLOW)\s+\[\s*"
     r"(?P<seconds>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))s\s*\]"
@@ -30,7 +30,7 @@ NONTERMINAL_STATUSES = {"RETRY", "RUN", "START"}
 ARTIFACT_KEYS = {"run_id", "shard", "shard_count", "unit", "records", "fallbacks"}
 RECORD_KEYS = {"test_id", "seconds", "result"}
 FALLBACK_KEYS = {"test_id", "seconds", "method"}
-FALLBACK_METHODS = {"binary-median", "global-median"}
+FALLBACK_METHODS = {"binary-median", "crate-median", "global-median"}
 
 
 class TimingArtifactError(ValueError):
@@ -101,9 +101,10 @@ def selected_identities(listing: Any) -> set[str]:
 
 
 def parse_terminal_log(
-    log_text: str, expected_ids: set[str], known_ids: set[str] | None = None
+    log_text: str, expected_ids: set[str], known_ids: set[str] | None = None,
+    *, require_complete: bool = True,
 ) -> list[dict[str, Any]]:
-    """Keep selected terminal rows; validate and ignore unselected SKIP rows."""
+    """Read terminal rows; partitioned callers check completeness at the union."""
     known_ids = expected_ids if known_ids is None else known_ids
     terminal: dict[str, dict[str, Any]] = {}
     for line_number, line in enumerate(log_text.splitlines(), 1):
@@ -122,7 +123,7 @@ def parse_terminal_log(
                 raise TimingArtifactError(
                     f"nextest output line {line_number}: unknown skipped identity {test_id}"
                 )
-            if test_id in expected_ids:
+            if require_complete and test_id in expected_ids:
                 raise TimingArtifactError(
                     f"nextest output line {line_number}: selected identity was skipped {test_id}"
                 )
@@ -185,7 +186,7 @@ def parse_terminal_log(
             "result": "PASS" if status == "SLOW" else status,
         }
     missing = sorted(expected_ids - set(terminal))
-    if missing:
+    if require_complete and missing:
         raise TimingArtifactError(
             "missing terminal results for selected identities: " + ", ".join(missing)
         )
@@ -197,6 +198,7 @@ def validate_artifact(
     *,
     expected_run_id: int | None = None,
     expected_shard: int | None = None,
+    expected_shard_count: int | None = None,
     expected_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     if not isinstance(value, dict) or set(value) != ARTIFACT_KEYS:
@@ -204,7 +206,7 @@ def validate_artifact(
     run_id = _positive_int(value.get("run_id"), "run_id")
     shard = _positive_int(value.get("shard"), "shard")
     shard_count = _positive_int(value.get("shard_count"), "shard_count")
-    if shard_count != SHARD_COUNT or shard > shard_count:
+    if shard > shard_count or (expected_shard_count is not None and shard_count != expected_shard_count):
         raise TimingArtifactError("timing artifact has invalid shard provenance")
     if value.get("unit") != "seconds":
         raise TimingArtifactError('timing artifact unit must be "seconds"')
@@ -306,7 +308,7 @@ def emit_artifact(
     run_id = _positive_int(run_id, "run_id")
     shard = _positive_int(shard, "shard")
     if shard > SHARD_COUNT:
-        raise TimingArtifactError("shard must be between 1 and 7")
+        raise TimingArtifactError(f"shard must be between 1 and {SHARD_COUNT}")
     known_ids, expected = listed_identities(listing)
     fallback_records = []
     if plan is not None:
@@ -314,7 +316,7 @@ def emit_artifact(
             raise TimingArtifactError("duration plan has invalid top-level fields")
         bins = plan.get("bins")
         if not isinstance(bins, list) or len(bins) != SHARD_COUNT:
-            raise TimingArtifactError("duration plan must contain seven bins")
+            raise TimingArtifactError(f"duration plan must contain {SHARD_COUNT} bins")
         all_planned: set[str] = set()
         planned_for_shard: set[str] = set()
         for index, bin_record in enumerate(bins, 1):
@@ -384,6 +386,7 @@ def emit_artifact(
         artifact,
         expected_run_id=run_id,
         expected_shard=shard,
+        expected_shard_count=SHARD_COUNT,
         expected_ids=expected,
     )
 

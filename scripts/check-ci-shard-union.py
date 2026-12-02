@@ -12,8 +12,8 @@ import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 
 
-SHARD_COUNT = 7
-RT_PARITY_SHARD_COUNT = 10
+SHARD_COUNT = 13
+RT_PARITY_SHARD_COUNT = 4
 ROOT = Path("realized-shards")
 RT_PARITY_ROOT = Path("realized-rt-parity")
 EXCLUDED_BINARIES = {
@@ -285,6 +285,7 @@ def main() -> int:
                     timing_artifact,
                     expected_run_id=expected_run_id,
                     expected_shard=shard,
+                    expected_shard_count=SHARD_COUNT,
                     expected_ids=selected_ids,
                 )
             except ci_workspace_timings.TimingArtifactError as error:

@@ -9,7 +9,7 @@ import sys
 import warnings
 from pathlib import Path
 
-SHARD_COUNT = 10
+SHARD_COUNT = 4
 # Measured timing sources use six, eight, nine and ten parity shards. The
 # eight-, nine- and ten-shard sources also record seven auxiliary controls.
 SOURCE_SHARD_COUNTS = {6, 8, 9, 10}

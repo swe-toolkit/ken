@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).with_name("ci-rt-parity-shard.py").resolve()
 _SPEC = importlib.util.spec_from_file_location("ci_rt_parity_shard", SCRIPT)
@@ -208,6 +209,7 @@ class DurationPlanTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "malformed parity timing row"):
                 _SHARD.read_timings([path])
 
+    @patch.object(_SHARD, "SHARD_COUNT", 10)  # Replay the historical ten-bin plan.
     def test_six_run_envelope_handles_timing_noise(self):
         paths = [
             Path("docs/program/evidence/ci-rt-parity-timings-36260020054.tsv"),
