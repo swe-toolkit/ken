@@ -29,11 +29,12 @@ without requiring either interval to contain a member.
 `Interval` holds two rational values and exports `MkInterval` so clients can
 construct boxes directly. The arithmetic and point laws, together with
 membership transport across rational-value equivalence, lead the checked
-source; their operations follow. The width operation and nine checked laws,
+source; their operations follow. The width operation and ten checked laws,
 including `interval_width_add_point`, `interval_width_mul_point`,
 `interval_width_mul`, `interval_width_inside`, `interval_width_bounds_sub`,
-`interval_width_zero_equiv` and `interval_split_width`, use Rational's
-truncated subtraction, not a subtraction of intervals. The checked
+`interval_width_zero_equiv`, `interval_width_inverted` and
+`interval_split_width`, use Rational's truncated subtraction, not a
+subtraction of intervals. The checked
 inverted-emptiness and two ordered-endpoint membership laws make the endpoint
 boundary explicit.
 Enclosure uses both membership premises and the checked Rational monotonicity
@@ -525,6 +526,12 @@ pub theorem interval_width_zero_equiv
                 rational_zero
                 (interval_width_bounds_sub i x y hx hy)
                 width_leq_zero))
+
+pub theorem interval_width_inverted
+      (lo : Rational) (hi : Rational)
+    : Equal Bool (rational_leq lo hi) False
+      → rational_equiv (interval_width (MkInterval lo hi)) rational_zero =
+  λinverted. rational_leq_sub_zero hi lo ((proof total for rational_leq) lo hi inverted)
 
 pub fn interval_split_covers
       (lo : Rational) (hi : Rational) (m : Rational) (x : Rational)
@@ -2556,6 +2563,13 @@ no new Rational or Nat API is required. Composing the public law with
 value-equivalent, even if their Rational spellings differ. Neither theorem
 claims structural equality of those spellings.
 
+`interval_width_inverted lo hi` proves that the width is equivalent to zero
+when `rational_leq lo hi` is `False`. Rational order totality gives `hi ≤ lo`,
+and the existing private `rational_leq_sub_zero hi lo` uses that comparison to
+show that `rational_sub hi lo` truncates to zero. This is the difference
+computed by `interval_width (MkInterval lo hi)`; the law compares rational
+values, not their stored representations.
+
 ### Splitting an enclosure (§21)
 
 `interval_split_covers lo hi m x` takes evidence that `x` belongs to
@@ -2668,12 +2682,12 @@ interval subtraction are not.
 1. **Public API.** `Interval`, `MkInterval`, `interval_contains`,
    `interval_add`, `interval_mul`, `interval_point`, `interval_width`,
    `interval_hull`, `interval_intersect`, `interval_inside` and
-   `interval_split_covers` form the public contract with sixty-seven checked
+   `interval_split_covers` form the public contract with sixty-eight checked
    public theorems, including `interval_width_add_point`, `interval_width_mul`,
-   `interval_width_mul_point`, `interval_width_inside`, `interval_width_bounds_sub`,
-   `interval_width_zero_equiv`, `interval_split_width`,
-   `interval_split_hull_inside` and
-   `interval_inside_split_hull`. Section 23 adds two theorems and leaves the
+   `interval_width_mul_point`, `interval_width_inside`,
+   `interval_width_bounds_sub`, `interval_width_zero_equiv`,
+   `interval_width_inverted`, `interval_split_width`, `interval_split_hull_inside`
+   and `interval_inside_split_hull`. Section 23 adds two theorems and leaves the
    nine public functions and all operation and law types from §§1–22 unchanged.
    Section 24 adds `interval_add_point_exact` and leaves the nine public
    functions and all operation and law types from §§1–23 unchanged.
@@ -2683,6 +2697,8 @@ interval subtraction are not.
    functions and all operation and law types from §§1–25 unchanged.
    Section 27 adds `interval_width_mul_point` and leaves the nine public
    functions and all operation and law types from §§1–26 unchanged.
+   Section 28 adds `interval_width_inverted` and leaves the nine public
+   functions and all operation and law types from §§1–27 unchanged.
 2. **Source map.** [Definition](#2-definition) has every exported law and
    operation, [Using it](#3-using-it) checks construction and membership,
    and [Laws & proofs](#4-laws--proofs) explains the proof families,
@@ -2736,6 +2752,8 @@ interval subtraction are not.
    `rational_sub_zero_leq` turn both truncated differences into order
    comparisons, and public Rational antisymmetry concludes value
    equivalence. These helpers are not part of the public API.
+   The inverted-width law uses Rational order totality and the existing
+   private `rational_leq_sub_zero`, with no new helper.
    [Splitting an enclosure](#splitting-an-enclosure-21) reuses Rational order
    totality and Boolean conjunction proofs through the private split helper.
    [Adding the widths of a split](#adding-the-widths-of-a-split-22) uses public
@@ -2758,7 +2776,7 @@ interval subtraction are not.
    imports public Nat `add` to name that factor's predecessor and imports
    the Nat cancellation law itself. `bool_eq_from_iff` joins the two
    implications; `cong` lifts the equal comparisons through `bool_and`.
-4. **Trusted-base delta.** Zero: all sixty-seven theorems and the split cover
+4. **Trusted-base delta.** Zero: all sixty-eight theorems and the split cover
    function have checked bodies, and the package declares no `Axiom` or new
    primitive. Imported rational, natural-number and logical providers retain
    their inherited trust.
@@ -2840,6 +2858,10 @@ interval subtraction are not.
    closed controls check that scaling `[1, 3]` by `2` gives width `4`, while
    shifting by `2` gives width `2`, and that the inverted `[3, 1]` still has
    width zero after scaling.
+   The [§28 seed][inverted-width-zero-seed] and the inverted-width package
+   test pair the open law with two independent closed widths and refuse the
+   zero-width claim for `[1, 3]` both directly and by the law with a false
+   premise.
    These package tests do not establish official conformance-runner execution,
    CI, publication or landing.
 
@@ -2847,3 +2869,4 @@ interval subtraction are not.
 [mul-point-exact-seed]: ../../../../conformance/stdlib/numerical/seed-interval-mul-point-exact.md
 [add-point-width-seed]: ../../../../conformance/stdlib/numerical/seed-interval-add-point-width.md
 [mul-point-width-seed]: ../../../../conformance/stdlib/numerical/seed-interval-mul-point-width.md
+[inverted-width-zero-seed]: ../../../../conformance/stdlib/numerical/seed-interval-inverted-width-zero.md
