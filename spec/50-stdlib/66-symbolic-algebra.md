@@ -2084,3 +2084,79 @@ landing evidence.
 The fifteen public operations and all §§1–27 operation and law types
 are unchanged. Section 28 raises the public theorem count from
 forty-six to forty-seven.
+
+## 29. Substitution propagates an occurrence
+
+`Algorithm.SymbolicAlgebra.NatPolynomial` must export this public
+Transparent checked theorem in the §2 fence, immediately after
+`substitute_fresh` and before `deriv_fresh`:
+
+```ken
+pub theorem substitute_occurs
+      (u : Nat) (w : Nat) (s : Nat → Expr) (e : Expr)
+    : Equal Bool (occurs w e) True
+      → Equal Bool (occurs u (s w)) True
+      → Equal Bool (occurs u (substitute s e)) True
+```
+
+Section 23's `substitute_fresh` gives the absence direction: if every
+replacement used by `e` lacks a variable, the substituted expression
+lacks it as well. This law gives the occurrence direction. The first
+premise says index `w` occurs in `e`; the second says `u` occurs in the
+replacement `s w`. Then `u` occurs in `substitute s e`, regardless of
+what the other replacements contain. This is syntactic occurrence, not
+an assertion about evaluation or normalization.
+
+The proof recurses structurally on `e`:
+
+- At `EConst`, the first premise reduces to `Equal Bool False True`,
+  so `absurd` closes the goal.
+- At `EVar x`, private `nat_same_sound` turns the first premise into
+  `Equal Nat w x`. Reverse it with `sym`, lift the resulting equality
+  with `cong` under `λy. occurs u (s y)`, then compose with the second
+  premise by `trans`. Substitution at this variable returns `s x`.
+- At `EAdd a b` or `EMul a b`, use `or_cases` on the first premise
+  with the rebuilt Boolean equality as its goal. In each branch,
+  recurse on the operand where `w` occurs with the same replacement
+  premise. Lift the result to the rebuilt disjunction with `or_left`
+  for the left operand or `or_right` for the right.
+
+The existing named import from `Core.Classes.LawfulClasses` gains
+`or_cases` immediately before `or_left`; the two introductions are
+already imported. `nat_same_sound` stays private. No helper, export
+outside NatPolynomial or `Axiom` is added.
+
+Architect AC-0 (`evt_5jc0f2f36s6xg`) checked the law in scratch on
+`dd59481cf` (`arch_d0_occurs`, 1/1, rc 0). With Transport, LawfulClasses,
+Nat Arithmetic, Nat Order and Derived preloaded, the exact trusted
+`GlobalId` sets before and after loading NatPolynomial were equal
+(114 → 114), with no NatPolynomial-owned trusted identity. The law
+was NatPolynomial-owned and Transparent and cited itself and
+LawfulClasses' `or_cases`. In D0 the generic client cited the law;
+`Refl`, `Proved` and the bare second premise each refused when used
+in place of the proof after introducing both premises. These probes
+are scratch observations, not extra seed rows.
+
+The [seed](../../conformance/stdlib/symbolic-algebra/seed-substitute-occurs.md)
+uses `substitute_occurs_open` with all four binders open, and
+`occurs_in_sum` applies the law to `EAdd (EVar one) (EVar Zero)` with
+`Proved` for both premises. Its replacement sends index zero to
+`EVar two` and every successor index to `EConst three`. Independent
+closed `Proved` controls compute both substituted expressions and show
+that the result contains variable two at `EVar Zero` but not at
+`EVar one`.
+
+The same-form control and the fresh-prefix twin keep the true premise
+that variable two occurs in the replacement for zero. The control
+starts from `EVar Zero`; the twin starts from `EVar one`, where index
+zero does not occur. The twin's `λhu. Proved` is rejected by the kernel
+with `TypeMismatch` inside its declaration. Assuming the false first
+premise instead would make the implication vacuously true; trying to
+supply a proof of that premise to the law would test premise refusal,
+not the false conclusion. Neither is a seed row. These are scratch
+results, not assembled AC-T, official seed execution, CI or landing
+evidence.
+
+The fifteen public operations and all §§1–28 operation and law types
+are unchanged. Section 29 raises the public theorem count from
+forty-seven to forty-eight.

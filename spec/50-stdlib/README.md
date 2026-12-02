@@ -526,6 +526,9 @@ normalization preserves syntactic absence of a variable; the converse
 fails because a zero coefficient drops its variables. Section 28
 (SPEC-SYMBOLIC-ALGEBRA-EXPR-POW-FRESH) specifies `expr_pow_fresh`:
 syntactic absence of a variable is preserved by every natural power.
+Section 29 (SPEC-SYMBOLIC-ALGEBRA-SUBSTITUTE-OCCURS) specifies
+`substitute_occurs`: a variable in the replacement for an occurring
+index occurs in the substituted expression.
 The second-derivative zero result is a client composition, not another
 public law. A sorted-list normal form and signed/field arithmetic remain
 deferred.

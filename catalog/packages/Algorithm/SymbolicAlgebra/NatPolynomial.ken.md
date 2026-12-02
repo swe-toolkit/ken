@@ -71,9 +71,11 @@ index where `occurs` answers `True` give the expression equal values.
 Likewise, `substitute_coincidence` gives structurally equal results when two
 substitutions produce equal expressions at every occurring index.
 `substitute_fresh` shows that a variable absent from all replacements used
-in the expression is absent from the substituted result. `deriv_fresh`
-follows it and preserves absence under differentiation. `normalize_fresh`
-follows and preserves absence under normalization.
+in the expression is absent from the substituted result. `substitute_occurs`
+follows it and gives the occurrence direction: a variable in the replacement
+for an occurring index occurs in the result. `deriv_fresh` follows and
+preserves absence under differentiation. `normalize_fresh` follows and
+preserves absence under normalization.
 `expr_pow_fresh` follows and preserves absence under powers.
 `deriv_absent_factor` pulls a left factor in which the variable does not occur
 out of a derivative, up to `poly_eq`; `deriv_const_factor` is its literal case.
@@ -94,7 +96,8 @@ structural `Equal Expr`, by induction through `cong`.
 ```ken
 import Core.Logic.Transport (cong, sym, trans)
 
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_or, leq_nat, or_left, or_right)
+import Core.Classes.LawfulClasses
+  (IsTrue, bool_and, bool_or, leq_nat, or_cases, or_left, or_right)
 
 import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_l, mul_add_distrib_r)
 
@@ -1476,6 +1479,61 @@ pub theorem substitute_fresh
             (λx. bool_or x (occurs v (substitute s b)))
             (substitute_fresh v s a (λw. λh. fresh w (or_left (occurs w a) (occurs w b) h))))
           (substitute_fresh v s b (λw. λh. fresh w (or_right (occurs w a) (occurs w b) h)))
+  }
+
+pub theorem substitute_occurs
+      (u : Nat) (w : Nat) (s : Nat → Expr) (e : Expr)
+    : Equal Bool (occurs w e) True
+      → Equal Bool (occurs u (s w)) True
+      → Equal Bool (occurs u (substitute s e)) True =
+  match e {
+    EConst c ↦ λhw. λhu. absurd hw;
+    EVar x ↦
+      λhw.
+        λhu.
+          trans
+            Bool
+            (occurs u (s x))
+            (occurs u (s w))
+            True
+            (cong Nat Bool x w (λy. occurs u (s y)) (sym Nat w x (nat_same_sound w x hw)))
+            hu;
+    EAdd a b ↦
+      λhw.
+        λhu.
+          or_cases
+            (occurs w a)
+            (occurs w b)
+            (Equal Bool (bool_or (occurs u (substitute s a)) (occurs u (substitute s b))) True)
+            hw
+            (λha.
+              or_left
+                (occurs u (substitute s a))
+                (occurs u (substitute s b))
+                (substitute_occurs u w s a ha hu))
+            (λhb.
+              or_right
+                (occurs u (substitute s a))
+                (occurs u (substitute s b))
+                (substitute_occurs u w s b hb hu));
+    EMul a b ↦
+      λhw.
+        λhu.
+          or_cases
+            (occurs w a)
+            (occurs w b)
+            (Equal Bool (bool_or (occurs u (substitute s a)) (occurs u (substitute s b))) True)
+            hw
+            (λha.
+              or_left
+                (occurs u (substitute s a))
+                (occurs u (substitute s b))
+                (substitute_occurs u w s a ha hu))
+            (λhb.
+              or_right
+                (occurs u (substitute s a))
+                (occurs u (substitute s b))
+                (substitute_occurs u w s b hb hu))
   }
 
 pub theorem deriv_fresh
@@ -3830,6 +3888,13 @@ the right operand's test, which the other induction hypothesis proves false.
 The resulting absence proof supplies the premise of `eval_absent` or
 `deriv_absent` on the substituted expression.
 
+`substitute_occurs` uses the occurrence of a particular index in the source
+expression. In the constant case that premise is impossible. At a variable,
+`nat_same_sound` identifies the index, so the occurrence proof transports to
+its replacement. In a sum or product, `or_cases` supplies the occurrence in
+one operand. The proof recurses on that operand, then `or_left` or `or_right`
+lifts the result to the rebuilt expression. This proof adds no helper.
+
 `deriv_fresh` splits the absence premise at each binary constructor. For a
 sum it combines the two induction hypotheses. For a product, the product
 rule keeps both original factors as well as their derivatives, so the proof
@@ -3965,6 +4030,7 @@ its [distributed seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-
 [absent-variable seed](../../../../conformance/stdlib/symbolic-algebra/seed-derivative-absent-variable.md),
 [evaluation-absent seed](../../../../conformance/stdlib/symbolic-algebra/seed-eval-absent-variable.md),
 [substitution-absent seed](../../../../conformance/stdlib/symbolic-algebra/seed-substitute-absent-variable.md),
+[substitution-occurrence seed],
 [evaluation-coincidence seed](../../../../conformance/stdlib/symbolic-algebra/seed-eval-coincidence.md),
 [substitution-coincidence seed](../../../../conformance/stdlib/symbolic-algebra/seed-substitute-coincidence.md),
 [derivative-substitution seed](../../../../conformance/stdlib/symbolic-algebra/seed-derivative-substitution.md),
@@ -3983,7 +4049,7 @@ specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
 `Expr`, `Monomial`, `Poly`, their exported constructors, fifteen operations,
-and forty-seven checked theorems; Horner, substitution, differentiation and
+and forty-eight checked theorems; Horner, substitution, differentiation and
 normalization expose no additional helper beyond those operations and laws. Definition
 locates the implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
@@ -4023,6 +4089,8 @@ the converse. Loading the package leaves the trusted identities unchanged.
  ../../../../conformance/stdlib/symbolic-algebra/seed-normalize-fresh.md
 [power-freshness seed]:
  ../../../../conformance/stdlib/symbolic-algebra/seed-expr-pow-fresh.md
+[substitution-occurrence seed]:
+ ../../../../conformance/stdlib/symbolic-algebra/seed-substitute-occurs.md
 
 The §13 package test applies the pointwise law under a selective import at
 arbitrary substitutions and expression, checks its owner and unchanged
@@ -4053,6 +4121,10 @@ The `cat_symbolic_algebra_substitute_fresh` package test compares exact trust
 identities, checks open uses with `eval_absent` and `deriv_absent`, and
 separates a fresh variable from one introduced by a replacement. The latter
 row refuses at the client's freshness premise, not at the law application.
+The `cat_symbolic_algebra_substitute_occurs` package test checks exact trust
+identities, the open and sum applications of the law, and the accepted
+[substitution-occurrence seed]. Its isolated refusal shows that an unused
+replacement need not introduce a variable.
 The differentiation-freshness package test compares exact trusted identities,
 checks the open second-derivative client, and applies `deriv_fresh` to a
 product in which variable two is absent. For variable one, the false premise
