@@ -83,6 +83,8 @@ fn generic_identity_symmetry_is_owned_public_private_and_trust_free() {
         "Core.Logic.Transport",
         "Data.Numeric.Nat.Arithmetic",
         "Data.Vector.Vector",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&[root()], provider)
             .unwrap_or_else(|error| panic!("{provider} root-loads: {error:?}"));

@@ -95,6 +95,8 @@ fn check_matrix(lambda: bool) {
         "Data.Vector.Vector",
         "Core.Logic.Transport",
         "Data.Numeric.Nat.Arithmetic",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&roots, provider)
             .unwrap_or_else(|error| panic!("provider {provider}: {error:?}"));

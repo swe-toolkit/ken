@@ -2281,3 +2281,119 @@ right-cancellation steps inline.
 
 The §§1–28 roster is twelve operations, seventy-two laws and eighty-four
 public names. No operation or law type from §§1–27 changes.
+
+## 29. The squared dot product is bounded by the product of the self-dots
+
+> **Section 29 status: DRAFT v0 (SPEC-LINEAR-ALGEBRA-DOT-CAUCHY-SCHWARZ).**
+> Architect AC-0 (`evt_37wxcre4spftv`) checked the law and its client in
+> isolated D0 on `be897ec6f`. No `Axiom` was added, and the exact trusted
+> `GlobalId` sets were identical (114 → 114). This is not assembled AC-T,
+> official seed execution, CI, publication or landing evidence.
+
+`Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
+checked theorem in its main fence immediately after
+`vector_zero_of_dot_self_zero` and before `vector_scale_zero_vector`:
+
+```ken
+pub theorem dot_cauchy_schwarz
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n)
+    : Equal Bool
+        (leq_nat (mul (dot n xs ys) (dot n xs ys)) (mul (dot n xs xs) (dot n ys ys)))
+        True
+```
+
+This is the natural-number Cauchy–Schwarz inequality for vectors of the
+same length. It needs no premise, including at length zero or when one
+self-dot vanishes. It is an inequality, not an equality in general.
+
+`Data.Numeric.Nat.Order` must export this public checked theorem at the
+end of its §2 fence, immediately after `leq_nat_suc_add_right`:
+
+```ken
+pub theorem leq_nat_add_mono
+      (a : Nat)
+      (b : Nat)
+      (c : Nat)
+      (d : Nat)
+      (left : Equal Bool (leq_nat a b) True)
+      (right : Equal Bool (leq_nat c d) True)
+    : Equal Bool (leq_nat (add a c) (add b d)) True
+```
+
+The Order proof composes `a + c ≤ b + c` and `b + c ≤ b + d` with
+`leq_nat::trans`. It uses the existing private `leq_nat_add_right_equiv`
+for both steps and `leq_nat_cong_two` with commutativity of `add` to put
+`b` on the right in the second step. Order adds no helper. NatMatrix
+adds selective imports of `leq_nat` from `Core.Classes.LawfulClasses`
+and `leq_nat_add_mono` from `Data.Numeric.Nat.Order`, in that order
+immediately after the Nat Arithmetic import. Existing private copies
+of addition monotonicity in NatBox, Statistics Exact and Rational stay
+unchanged.
+
+The proof uses induction with a strengthened step, not a double sum
+across pairs of indices:
+
+1. `two_mul_leq_squares` proves `ab + ab ≤ aa + bb` by recursion on the
+   two natural arguments. With `a = Zero` it rewrites `mul Zero b`
+   using `mul::zero_l`; with `b = Zero` in the successor arm it reduces
+   directly. For paired successors of `a` and `b`, `mul_suc_suc` exposes
+   the terms added to the predecessor products. `add::suc_l` and
+   `add_shuffle` show that `Suc(a+b) + Suc(a+b)` and
+   `Suc(a+a) + Suc(b+b)` are equal. Addition monotonicity combines that
+   comparison with the induction hypothesis.
+2. `dot_two_leq_self_sum` proves `x·y + x·y ≤ x·x + y·y` by induction
+   on the first vector. At a cons, `add_shuffle` regroups each side;
+   `leq_nat_add_mono` adds the scalar bound on the heads to the tail
+   hypothesis. The empty-vector case closes by `Proved`.
+3. `dot_cauchy_schwarz` also inducts on the first vector, with `Proved`
+   at `VNil`. For heads `x`, `y`, write `C = xt·yt`, `A = xt·xt`, and
+   `B = yt·yt` for the tail dots. `mul_add_expand` expands each product
+   into a head product, a sum of two mixed terms, and a tail product.
+   The head products are equal by `mul_shuffle`: `(xy)(xy) = (xx)(yy)`.
+   For the mixed terms, apply the vector bound to
+   `vector_scale k y xt` and `vector_scale k x yt`. The existing
+   `dot_scale` and `dot_scale_right` give the cross dot `(xy)C` and the
+   two self-dots `A(yy)` and `(xx)B`. This bounds the mixed sum. The tail
+   comparison `CC ≤ AB` is the induction hypothesis. Two applications
+   of `leq_nat_add_mono` combine the three comparisons, and
+   `leq_transport` rewrites the endpoints to the original products.
+
+The eight private NatMatrix helpers go immediately after
+`mul_self_eq_zero` and before `transpose_zip_cons_empty`, in this order:
+`dot_two_leq_self_sum`, `two_mul_leq_squares`, `mul_add_expand`,
+`add_regroup`, `mul_shuffle`, `mul_suc_suc`, `mul_suc_left`, and
+`leq_transport`. They reuse `add_shuffle` and `swap_middle`. The
+corrected `leq_transport` (`evt_13arhz1csq727`) transports both operands
+by congruence using the symmetric endpoint equalities, then composes the
+resulting Boolean equality with the original bound. The proof needs no
+square root, cancellation by a self-dot, new operation, `Axiom`, or
+public export outside NatMatrix and Nat Order.
+
+The [seed](../../conformance/stdlib/linear-algebra/seed-dot-cauchy-schwarz.md)
+uses `cauchy_schwarz_open` as its law evidence. All three arguments are
+open. Bare `Refl` and `Proved` did not close that goal in D0; citing
+`dot_cauchy_schwarz` did. Fixing `n` to one with open vectors or open
+heads, or to zero with open vectors, still did not let `Proved` close
+it. With both vectors `VNil`, the goal computes and `Proved` accepts.
+These are scratch observations, not required refusals of valid proofs.
+
+The closed orthogonal pair `[1, 0]`, `[0, 1]` gives a squared dot of
+zero and a self-dot product of one. The closed parallel pair `[1, 2]`,
+`[2, 4]` gives one hundred on both sides. Independent computations
+establish these values; the closed orthogonal law application checks
+use of the theorem. `control_parallel_equality` uses `Proved` for the
+closed equality. On a fresh copy of the accepted prefix, the appended
+`refuse_orthogonal_equality` changes only the pair and claims the same
+form of equality. Its `Proved` refused with `KernelRejected(TypeMismatch)`
+within its own declaration, because zero is not one. The seed does not
+pin finer spans, diagnostic wording or `GlobalId` values.
+
+With LawfulClasses, Transport, Nat Arithmetic and Vector preloaded,
+Architect D0 found identical trusted sets across loading the edited
+Order and NatMatrix and after checking the accepted prefix. NatMatrix
+owns the Transparent dot law, and Order owns the addition law. All
+eight selective imports of individual private helpers refused with
+`UnboundName` in scratch.
+
+The §§1–29 roster is twelve operations, seventy-three laws and eighty-five
+public names. No operation or law type from §§1–28 changes.

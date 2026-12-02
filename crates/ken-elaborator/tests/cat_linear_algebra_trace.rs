@@ -29,6 +29,8 @@ fn loaded() -> (
         "Data.Vector.Vector",
         "Data.Numeric.Nat.Arithmetic",
         "Core.Logic.Transport",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&[root()], provider)
             .unwrap_or_else(|error| panic!("{provider} roots-loads: {error:?}"));

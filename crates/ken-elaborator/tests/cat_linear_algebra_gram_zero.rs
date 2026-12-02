@@ -129,6 +129,8 @@ fn generic_gram_zero_is_owned_public_and_adds_no_trust() {
         "Core.Logic.Transport",
         "Data.Numeric.Nat.Arithmetic",
         "Data.Vector.Vector",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&roots, provider)
             .unwrap_or_else(|error| panic!("provider {provider} root-loads: {error:?}"));

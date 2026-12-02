@@ -46,6 +46,8 @@ fn public_right_dot_laws_are_checked_generic_and_zero_trust() {
         "Data.Vector.Vector",
         "Data.Numeric.Nat.Arithmetic",
         "Core.Logic.Transport",
+        "Core.Classes.LawfulClasses",
+        "Data.Numeric.Nat.Order",
     ] {
         env.elaborate_module_from_roots(&[root()], provider)
             .unwrap_or_else(|error| panic!("{provider} root-loads: {error:?}"));
