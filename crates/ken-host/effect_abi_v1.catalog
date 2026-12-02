@@ -54,6 +54,7 @@ tag|resource_kind.SocketDatagram|9
 tag|resource_kind.ReadinessSet|10
 tag|resource_kind.EventCounter|11
 tag|resource_kind.MonotonicTimer|12
+tag|resource_kind.SignalClaim|13
 tag|socket_family.inet4|0
 tag|socket_family.inet6|1
 tag|socket_family.unix|2
@@ -162,3 +163,5 @@ operation|MonotonicTimerOpen|0909|unavailable|UnitRequestV1|0|HostReplyV1|1
 operation|MonotonicTimerArm|090A|unavailable|MonotonicTimerArmRequestV1|3|HostReplyV1|1
 operation|MonotonicTimerDisarm|090B|unavailable|MonotonicTimerRequestV1|1|HostReplyV1|1
 operation|MonotonicTimerTake|090C|unavailable|MonotonicTimerRequestV1|1|HostReplyV1|1
+operation|SignalClaimOpen|090D|unavailable|SignalClaimOpenRequestV1|1|HostReplyV1|1
+operation|SignalClaimTake|090E|unavailable|SignalClaimRequestV1|1|HostReplyV1|1

@@ -11,7 +11,7 @@ import Capability.Net.Stream (SocketAddress, socket_unix_path, with_socket_liste
 import Capability.Net.Datagram (with_datagram_socket)
 import Capability.Process.Child (ChildPipe, spawn_plan, take_stdin, take_stdout, withChild, with_stdin, with_stdout)
 import Capability.Process.Exit (host_bind, host_pure)
-import Capability.System.Readiness (with_readiness_set, with_event_counter, event_counter_add, event_counter_take, with_monotonic_timer, monotonic_timer_arm, monotonic_timer_disarm, monotonic_timer_take, Nonblocking, readiness_register, ReadableInterest, WritableInterest, ChildExitedInterest, LevelTriggered)
+import Capability.System.Readiness (with_readiness_set, with_event_counter, event_counter_add, event_counter_take, with_monotonic_timer, monotonic_timer_arm, monotonic_timer_disarm, monotonic_timer_take, with_signal_claim, signal_claim_take, Signal, User1, Nonblocking, readiness_register, ReadableInterest, WritableInterest, ChildExitedInterest, LevelTriggered)
 import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult, ResourceBracketOk)
 
 proc after_register
@@ -56,11 +56,22 @@ proc register_timer (set : Resource ResourceKind.ReadinessSet)
           (monotonic_timer_take AFull timer)
           (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))))
 
+proc register_signal_claim (set : Resource ResourceKind.ReadinessSet)
+      (claim : Resource ResourceKind.SignalClaim)
+    : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
+  after_register
+    (readiness_register AFull set ResourceKind.SignalClaim claim ReadableInterest LevelTriggered (9 : UInt16))
+    (host_bind AFull (Result ResourceError (Nonblocking Signal)) (ResourceBodyResult Unit Unit)
+      (signal_claim_take AFull claim)
+      (λ_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+
 proc register_counters (set : Resource ResourceKind.ReadinessSet) (counter : Resource ResourceKind.EventCounter)
     : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS, Net, Process] =
   host_bind AFull (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
     (register_counter set counter)
-    (λ_. as_body (with_monotonic_timer AFull Unit Unit (register_timer set)))
+    (λ_. host_bind AFull (ResourceBodyResult Unit Unit) (ResourceBodyResult Unit Unit)
+      (as_body (with_monotonic_timer AFull Unit Unit (register_timer set)))
+      (λ_. as_body (with_signal_claim AFull Unit Unit (Cons Signal User1 (Nil Signal)) (register_signal_claim set))))
 
 proc register_pipes (child : Resource ResourceKind.ChildProcess)
       (set : Resource ResourceKind.ReadinessSet)
@@ -159,6 +170,7 @@ fn exported_lifetime_plans_bind_each_registrable_member_kind() {
         ResourceKindV1::PipeWrite,
         ResourceKindV1::EventCounter,
         ResourceKindV1::MonotonicTimer,
+        ResourceKindV1::SignalClaim,
     ];
     for kind in kinds {
         assert!(
@@ -231,6 +243,15 @@ fn exported_lifetime_plans_bind_each_registrable_member_kind() {
         ResourceLifetimeBindingPoint { operation: HostOpV1::MonotonicTimerArm, role: ResourceBindingRole::Target },
         ResourceLifetimeBindingPoint { operation: HostOpV1::MonotonicTimerDisarm, role: ResourceBindingRole::Target },
         ResourceLifetimeBindingPoint { operation: HostOpV1::MonotonicTimerTake, role: ResourceBindingRole::Target },
+        expected[0], expected[1],
+    ]);
+    let claim = plans.iter().find(|p| p.resource_kind == ResourceKindV1::SignalClaim)
+        .expect("signal claim lifetime plan");
+    assert_eq!(claim.bind_at, ResourceLifetimeBindingPoint {
+        operation: HostOpV1::SignalClaimOpen, role: ResourceBindingRole::Target,
+    });
+    assert_eq!(claim.require_same_at, [
+        ResourceLifetimeBindingPoint { operation: HostOpV1::SignalClaimTake, role: ResourceBindingRole::Target },
         expected[0], expected[1],
     ]);
     let member_count = plans

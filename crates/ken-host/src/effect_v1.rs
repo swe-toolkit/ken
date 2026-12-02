@@ -11,6 +11,8 @@ use std::io::{self, Read};
 mod event_counter;
 #[path = "effect_v1/timer.rs"]
 mod timer;
+pub(crate) mod signal;
+pub use signal::{SignalClaimOwnerV1, SignalV1};
 #[path = "effect_v1/readiness.rs"]
 mod readiness;
 pub use readiness::{ReadinessControlV1, ReadinessEventV1, ReadinessInterestV1, ReadinessModeV1, ReadinessOutcomeV1, ReadinessRegistrationV1};
@@ -136,6 +138,8 @@ pub enum HostOpV1 {
     MonotonicTimerArm = 0x090A,
     MonotonicTimerDisarm = 0x090B,
     MonotonicTimerTake = 0x090C,
+    SignalClaimOpen = 0x090D,
+    SignalClaimTake = 0x090E,
 }
 
 impl HostOpV1 {
@@ -269,7 +273,9 @@ impl HostOpV1 {
             Self::MonotonicTimerOpen => Some(Self::MonotonicTimerArm),
             Self::MonotonicTimerArm => Some(Self::MonotonicTimerDisarm),
             Self::MonotonicTimerDisarm => Some(Self::MonotonicTimerTake),
-            Self::MonotonicTimerTake => None,
+            Self::MonotonicTimerTake => Some(Self::SignalClaimOpen),
+            Self::SignalClaimOpen => Some(Self::SignalClaimTake),
+            Self::SignalClaimTake => None,
         }
     }
 
@@ -362,6 +368,8 @@ impl HostOpV1 {
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
+            | Self::SignalClaimTake
+            | Self::SignalClaimOpen
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -391,6 +399,8 @@ impl HostOpV1 {
                     | Self::MonotonicTimerArm
                     | Self::MonotonicTimerDisarm
                     | Self::MonotonicTimerTake
+                    | Self::SignalClaimTake
+                    | Self::SignalClaimOpen
                     | Self::ReadinessWait
                     | Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
@@ -459,6 +469,8 @@ impl HostOpV1 {
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
+            | Self::SignalClaimTake
+            | Self::SignalClaimOpen
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -999,6 +1011,8 @@ pub fn host_effect_wire_layout_v1(
         HostOpV1::MonotonicTimerOpen => Vec::new(),
         HostOpV1::MonotonicTimerArm => vec![checked_u32(field("timer")?)?, checked_u32(field("first")?)?, checked_u32(field("period")?)?],
         HostOpV1::MonotonicTimerDisarm | HostOpV1::MonotonicTimerTake => vec![checked_u32(field("timer")?)?],
+        HostOpV1::SignalClaimOpen => vec![checked_u32(field("signals")?)?],
+        HostOpV1::SignalClaimTake => vec![checked_u32(field("claim")?)?],
         HostOpV1::ReadinessRegister => ["set", "member", "member_kind", "interest", "mode", "tag"]
             .into_iter().map(|name| checked_u32(field(name)?)).collect::<Result<_, _>>()?,
         HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm => vec![checked_u32(field("set")?)?, checked_u32(field("tag")?)?],
@@ -1289,6 +1303,7 @@ pub enum ResourceKindV1 {
     ReadinessSet,
     EventCounter,
     MonotonicTimer,
+    SignalClaim,
 }
 
 impl ResourceKindV1 {
@@ -1308,7 +1323,8 @@ impl ResourceKindV1 {
             Self::SocketDatagram => ("resource_kind.SocketDatagram", Some(Self::ReadinessSet)),
             Self::ReadinessSet => ("resource_kind.ReadinessSet", Some(Self::EventCounter)),
             Self::EventCounter => ("resource_kind.EventCounter", Some(Self::MonotonicTimer)),
-            Self::MonotonicTimer => ("resource_kind.MonotonicTimer", None),
+            Self::MonotonicTimer => ("resource_kind.MonotonicTimer", Some(Self::SignalClaim)),
+            Self::SignalClaim => ("resource_kind.SignalClaim", None),
         }
     }
 }
@@ -1748,6 +1764,7 @@ pub enum ResourceOwnerV1 {
     },
     EventCounter(std::os::fd::OwnedFd),
     MonotonicTimer(std::os::fd::OwnedFd),
+    SignalClaim(SignalClaimOwnerV1),
 }
 
 #[derive(Debug)]
@@ -2691,7 +2708,7 @@ impl ResourceTableV1 {
             | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
             | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_)
-            | ResourceOwnerV1::MonotonicTimer(_) => None,
+            | ResourceOwnerV1::MonotonicTimer(_) | ResourceOwnerV1::SignalClaim(_) => None,
             ResourceOwnerV1::Buffer(buffer) => Some(buffer.capacity() as u64),
             ResourceOwnerV1::Mapping(region) => Some(
                 mapping_accounted_capacity(region.length() as u64)
@@ -2731,7 +2748,7 @@ impl ResourceTableV1 {
             | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
             | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_)
-            | ResourceOwnerV1::MonotonicTimer(_) => Ok(()),
+            | ResourceOwnerV1::MonotonicTimer(_) | ResourceOwnerV1::SignalClaim(_) => Ok(()),
             ResourceOwnerV1::Child(child) => backend.process_settle(child.process, false),
         };
         match closed {
@@ -2799,7 +2816,7 @@ impl ResourceTableV1 {
                     | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
                     | ResourceOwnerV1::SocketStream { .. }
                     | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_)
-                    | ResourceOwnerV1::MonotonicTimer(_) => Ok(()),
+                    | ResourceOwnerV1::MonotonicTimer(_) | ResourceOwnerV1::SignalClaim(_) => Ok(()),
                     ResourceOwnerV1::Child(child) => backend.process_settle(child.process, terminal_error),
                 };
                 Some(match closed {
@@ -2840,7 +2857,7 @@ impl ResourceTableV1 {
                     | ResourceKindV1::PipeRead | ResourceKindV1::PipeWrite
                     | ResourceKindV1::SocketListener | ResourceKindV1::SocketStream
                     | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter
-                    | ResourceKindV1::MonotonicTimer => ResourceKindV1::FsHandle,
+                    | ResourceKindV1::MonotonicTimer | ResourceKindV1::SignalClaim => ResourceKindV1::FsHandle,
                 },
                 actual: *actual,
             });
@@ -3041,6 +3058,9 @@ pub trait HostEffectBackendV1 {
     }
     fn monotonic_timer_take(&mut self, timer: std::os::fd::BorrowedFd<'_>) -> Result<Option<u64>, SemanticErrorV1> {
         timer::take(timer)
+    }
+    fn signal_claim_create_fd(&mut self, signals: u8) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
+        signal::create_fd(signals)
     }
     fn readiness_open(&mut self) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
         readiness::open()
@@ -3499,6 +3519,8 @@ impl HostOpV1 {
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
+            | Self::SignalClaimTake
+            | Self::SignalClaimOpen
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -3537,6 +3559,7 @@ impl HostOpV1 {
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
+            | Self::SignalClaimTake
             | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
             Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
             Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
@@ -3573,6 +3596,7 @@ impl HostOpV1 {
             | Self::ReadinessOpen
             | Self::EventCounterOpen
             | Self::MonotonicTimerOpen
+            | Self::SignalClaimOpen
             | Self::ResourceRelease
             | Self::BufferAllocate
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
@@ -3792,7 +3816,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::ReadinessRegister, ResourceInputsV1::ReadinessMember { .. })
             | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm | HostOpV1::ReadinessWait
                 | HostOpV1::EventCounterAdd | HostOpV1::EventCounterTake
-                | HostOpV1::MonotonicTimerArm | HostOpV1::MonotonicTimerDisarm | HostOpV1::MonotonicTimerTake, ResourceInputsV1::Target(_))
+                | HostOpV1::MonotonicTimerArm | HostOpV1::MonotonicTimerDisarm | HostOpV1::MonotonicTimerTake | HostOpV1::SignalClaimTake, ResourceInputsV1::Target(_))
             | (
                 HostOpV1::BufferAllocate
                     | HostOpV1::MappingAllocate
@@ -3821,7 +3845,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::NetDatagramBind
                     | HostOpV1::NetListenReusable
                     | HostOpV1::ResolveName
-                    | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen | HostOpV1::MonotonicTimerOpen,
+                    | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen | HostOpV1::MonotonicTimerOpen | HostOpV1::SignalClaimOpen,
                 ResourceInputsV1::None
             )
     );
@@ -3931,6 +3955,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::MonotonicTimerArm, CanonicalRequestV1::MonotonicTimerArm { .. })
             | (HostOpV1::MonotonicTimerDisarm, CanonicalRequestV1::MonotonicTimerDisarm)
             | (HostOpV1::MonotonicTimerTake, CanonicalRequestV1::MonotonicTimerTake)
+            | (HostOpV1::SignalClaimOpen, CanonicalRequestV1::SignalClaimOpen { .. })
+            | (HostOpV1::SignalClaimTake, CanonicalRequestV1::SignalClaimTake)
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -5028,6 +5054,29 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 _ => unreachable!("validated monotonic timer request"),
             })
         }
+        (HostOpV1::SignalClaimOpen, CanonicalRequestV1::SignalClaimOpen { signals }) => {
+            signal::open(*signals, |mask| backend.signal_claim_create_fd(mask))
+                .map_err(SemanticErrorV1::Io)
+                .map(|owner| {
+                    let (token, identity) = resources.insert_owner(
+                        ResourceOwnerV1::SignalClaim(owner), ResourceKindV1::SignalClaim,
+                        crate::RightSet::NONE, None,
+                    );
+                    minted_resource = Some(token);
+                    resource_bindings.push((ResourceBindingRole::Target, identity));
+                    CanonicalReplyV1::ResourceAcquired {
+                        schema_version: RESOURCE_OBSERVATION_SCHEMA_VERSION_V1,
+                        resource_kind: ResourceKindV1::SignalClaim,
+                        identity,
+                    }
+                })
+        }
+        (HostOpV1::SignalClaimTake, CanonicalRequestV1::SignalClaimTake) => {
+            let ResourceInputsV1::Target(claim) = resource else { unreachable!("validated resource shape") };
+            resources.signal_claim_owner(claim, &mut resource_bindings)
+                .and_then(signal::take)
+                .map(|s| s.map_or(CanonicalReplyV1::WouldBlock, CanonicalReplyV1::SignalReceived))
+        }
         _ => unreachable!("operation/request shape validated before resource admission"),
     };
     if let Some(lease) = resource_admission {
@@ -5360,6 +5409,8 @@ pub enum CanonicalRequestV1 {
     MonotonicTimerArm { first: Option<u64>, period: Option<Option<u64>> },
     MonotonicTimerDisarm,
     MonotonicTimerTake,
+    SignalClaimOpen { signals: u8 },
+    SignalClaimTake,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -5476,6 +5527,7 @@ pub enum CanonicalReplyV1 {
     Readiness(ReadinessOutcomeV1),
     WouldBlock,
     EventCount(u64),
+    SignalReceived(SignalV1),
 }
 
 /// One received datagram (spec 38 §1.13.1). A zero-length datagram is
@@ -5642,6 +5694,7 @@ impl CanonicalOutcomeV1 {
                 | CanonicalReplyV1::Readiness(_)
                 | CanonicalReplyV1::WouldBlock
                 | CanonicalReplyV1::EventCount(_)
+                | CanonicalReplyV1::SignalReceived(_)
                 | CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Empty { .. }) => None,
                 CanonicalReplyV1::DatagramReceipt(DatagramReceiptV1::Received { transferred, .. }) => {
                     Some(TransferRequestBoundV1::ReadAt(*transferred))
@@ -6435,6 +6488,8 @@ mod tests {
             HostOpV1::MonotonicTimerArm,
             HostOpV1::MonotonicTimerDisarm,
             HostOpV1::MonotonicTimerTake,
+            HostOpV1::SignalClaimOpen,
+            HostOpV1::SignalClaimTake,
         ];
         for operation in HostOpV1::ALL {
             let capability_admitted = expected.contains(&operation);
@@ -6516,6 +6571,7 @@ mod tests {
             HostOpV1::MonotonicTimerArm,
             HostOpV1::MonotonicTimerDisarm,
             HostOpV1::MonotonicTimerTake,
+            HostOpV1::SignalClaimTake,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6873,6 +6929,8 @@ mod tests {
             HostOpV1::MonotonicTimerArm,
             HostOpV1::MonotonicTimerDisarm,
             HostOpV1::MonotonicTimerTake,
+            HostOpV1::SignalClaimOpen,
+            HostOpV1::SignalClaimTake,
         ];
         let px10_process = [
             HostOpV1::ResourceStreamRead,
@@ -7244,6 +7302,8 @@ mod tests {
             HostOpV1::MonotonicTimerArm,
             HostOpV1::MonotonicTimerDisarm,
             HostOpV1::MonotonicTimerTake,
+            HostOpV1::SignalClaimOpen,
+            HostOpV1::SignalClaimTake,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();

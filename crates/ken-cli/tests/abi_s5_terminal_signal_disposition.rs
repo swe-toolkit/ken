@@ -129,7 +129,14 @@ fn signal_bit(number: libc::c_int) -> u64 {
     1u64 << (number - 1)
 }
 
-fn assert_live_posture(pid: u32, worker: bool) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Seat {
+    RunParent,
+    RunWorker,
+    NativeArtifact,
+}
+
+fn assert_live_posture(pid: u32, seat: Seat) {
     const LOW: u64 = (1u64 << 31) - 1;
     let ignored = status_mask(pid, None, "SigIgn");
     let caught = status_mask(pid, None, "SigCgt");
@@ -139,7 +146,7 @@ fn assert_live_posture(pid: u32, worker: bool) {
         "pid {pid}: ignored"
     );
     assert_eq!(ignored & !LOW, 0, "pid {pid}: high ignored signals");
-    let expected_caught = if worker {
+    let expected_caught = if seat != Seat::NativeArtifact {
         signal_bit(libc::SIGSEGV) | signal_bit(libc::SIGBUS)
     } else {
         0
@@ -157,13 +164,22 @@ fn assert_live_posture(pid: u32, worker: bool) {
         !threads.is_empty(),
         "observed process must have live threads"
     );
+    let five = [libc::SIGHUP, libc::SIGINT, libc::SIGUSR1, libc::SIGUSR2, libc::SIGTERM]
+        .into_iter().map(signal_bit).fold(0, |a, b| a | b);
+    let mut program_threads = 0;
     for tid in threads {
+        let comm = fs::read_to_string(format!("/proc/{pid}/task/{tid}/comm"))
+            .expect("live thread name");
+        // Linux TASK_COMM_LEN limits comm to 15 bytes, excluding the NUL.
+        let program = seat == Seat::RunWorker && comm.trim_end() == "ken-elaboration";
+        program_threads += usize::from(program);
+        let expected = if program || seat == Seat::NativeArtifact { 0 } else { five };
         assert_eq!(
-            status_mask(pid, Some(tid), "SigBlk"),
-            0,
-            "pid {pid}, tid {tid}: mask"
+            status_mask(pid, Some(tid), "SigBlk"), expected,
+            "pid {pid}, tid {tid} ({seat:?}, {}): mask", comm.trim_end()
         );
     }
+    assert_eq!(program_threads, usize::from(seat == Seat::RunWorker));
 }
 
 fn assert_reader_exits(mut child: Child) {
@@ -203,8 +219,8 @@ fn ken_run_worker_signal_posture_is_exact() {
         parent.id(),
         "the program runs in the worker, not the CLI parent"
     );
-    assert_live_posture(worker, true);
-    assert_live_posture(parent.id(), true);
+    assert_live_posture(worker, Seat::RunWorker);
+    assert_live_posture(parent.id(), Seat::RunParent);
     assert_reader_exits(parent);
 }
 
@@ -235,6 +251,6 @@ fn native_artifact_signal_posture_is_exact() {
     let mut child = launch_clean(&mut command).expect("launch clean native artifact");
     let artifact_pid = wait_until_read(&mut child, false);
     assert_eq!(artifact_pid, child.id());
-    assert_live_posture(artifact_pid, false);
+    assert_live_posture(artifact_pid, Seat::NativeArtifact);
     assert_reader_exits(child);
 }

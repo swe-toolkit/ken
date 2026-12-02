@@ -404,6 +404,8 @@ mod tests {
                 HostOpV1::MonotonicTimerArm,
                 HostOpV1::MonotonicTimerDisarm,
                 HostOpV1::MonotonicTimerTake,
+                HostOpV1::SignalClaimOpen,
+                HostOpV1::SignalClaimTake,
                 HostOpV1::NetAcceptNonblocking,
                 HostOpV1::NetReceiveNonblocking,
                 HostOpV1::NetSendNonblocking,

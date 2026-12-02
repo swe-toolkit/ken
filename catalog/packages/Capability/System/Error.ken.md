@@ -114,7 +114,9 @@ export ReadinessOperation,
   OpenMonotonicTimer,
   ArmMonotonicTimer,
   DisarmMonotonicTimer,
-  TakeMonotonicTimer
+  TakeMonotonicTimer,
+  ClaimSignals,
+  TakeSignal
 
 data ReadinessOperation =
   OpenReadinessSet
@@ -129,6 +131,8 @@ data ReadinessOperation =
   | ArmMonotonicTimer
   | DisarmMonotonicTimer
   | TakeMonotonicTimer
+  | ClaimSignals
+  | TakeSignal
 
 export Operation, FilesystemOp, ProcessOp, SocketOp, ReadinessOp
 
@@ -144,7 +148,8 @@ export ResourceRef,
   SocketResource,
   ReadinessResource,
   EventCounterResource,
-  MonotonicTimerResource
+  MonotonicTimerResource,
+  SignalClaimResource
 
 data ResourceRef =
   FilesystemResource (Option Bytes)
@@ -153,6 +158,7 @@ data ResourceRef =
   | ReadinessResource
   | EventCounterResource
   | MonotonicTimerResource
+  | SignalClaimResource
 
 export SafeContext, NoSafeContext, RedactedSafeContext
 
@@ -288,7 +294,9 @@ pub fn operation_idempotence (operation : Operation) : Idempotence =
         OpenMonotonicTimer ↦ NonIdempotent;
         ArmMonotonicTimer ↦ NonIdempotent;
         DisarmMonotonicTimer ↦ Idempotent;
-        TakeMonotonicTimer ↦ NonIdempotent
+        TakeMonotonicTimer ↦ NonIdempotent;
+        ClaimSignals ↦ NonIdempotent;
+        TakeSignal ↦ NonIdempotent
       }
   }
 
@@ -329,6 +337,8 @@ an error to wrap or classify.
 
 For a timer's `ResourceHostIO` cause, use
 `MkSystemError (ReadinessOp operation) MonotonicTimerResource cause NoSafeContext`.
+A signal claim uses the same shape with `SignalClaimResource` and either
+`ClaimSignals` or `TakeSignal`. An empty take is `WouldBlock`, not an error.
 Opening, arming and taking are non-idempotent. Disarm is idempotent. The context
 carries neither the token nor the descriptor, and an empty take is not an error.
 

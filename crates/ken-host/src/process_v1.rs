@@ -520,9 +520,12 @@ impl SpawnAttributesV1 {
             return Err(io::Error::last_os_error());
         }
         check_spawn(unsafe { libc::posix_spawnattr_setsigdefault(&mut value.0, &defaults) })?;
-        check_spawn(unsafe {
-            libc::posix_spawnattr_setflags(&mut value.0, libc::POSIX_SPAWN_SETSIGDEF as i16)
-        })?;
+        let mut flags = libc::POSIX_SPAWN_SETSIGDEF;
+        if let Some(mask) = crate::effect_v1::signal::child_mask()? {
+            check_spawn(unsafe { libc::posix_spawnattr_setsigmask(&mut value.0, &mask) })?;
+            flags |= libc::POSIX_SPAWN_SETSIGMASK;
+        }
+        check_spawn(unsafe { libc::posix_spawnattr_setflags(&mut value.0, flags as i16) })?;
         Ok(value)
     }
 }

@@ -4153,6 +4153,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
         | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
         | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
+        | Op::SignalClaimOpen | Op::SignalClaimTake
         | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
         | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };
@@ -13038,6 +13039,7 @@ mod tests {
                     R::ResourceKindReadinessSet,
                     R::ResourceKindEventCounter,
                     R::ResourceKindMonotonicTimer,
+                    R::ResourceKindSignalClaim,
                 ]
                     .into_iter()
                     .enumerate()
@@ -13682,6 +13684,7 @@ mod tests {
                 Fixed(R::ResourceKindReadinessSet),
                 Fixed(R::ResourceKindEventCounter),
                 Fixed(R::ResourceKindMonotonicTimer),
+                Fixed(R::ResourceKindSignalClaim),
             ],
         );
 

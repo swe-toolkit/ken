@@ -166,6 +166,7 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     ResourceKindReadinessSet,
     ResourceKindEventCounter,
     ResourceKindMonotonicTimer,
+    ResourceKindSignalClaim,
     DatagramWhole,
     DatagramTruncated,
     DatagramEmpty,
@@ -198,11 +199,12 @@ pub(in crate::cranelift_backend) const fn resource_kind_role(
         Kind::ReadinessSet => Role::ResourceKindReadinessSet,
         Kind::EventCounter => Role::ResourceKindEventCounter,
         Kind::MonotonicTimer => Role::ResourceKindMonotonicTimer,
+        Kind::SignalClaim => Role::ResourceKindSignalClaim,
     }
 }
 
 impl SynthesizedFixedConstructorRole {
-    pub(super) const ALL: [Self; 71] = [
+    pub(super) const ALL: [Self; 72] = [
         Self::FileError,
         Self::FileOperationRead,
         Self::FileOperationWrite,
@@ -270,6 +272,7 @@ impl SynthesizedFixedConstructorRole {
         Self::ResourceKindReadinessSet,
         Self::ResourceKindEventCounter,
         Self::ResourceKindMonotonicTimer,
+        Self::ResourceKindSignalClaim,
         Self::DatagramWhole,
         Self::DatagramTruncated,
         Self::DatagramEmpty,
@@ -288,7 +291,7 @@ impl SynthesizedFixedConstructorRole {
             | Self::ResourceKindSocketListener
             | Self::ResourceKindSocketStream
             | Self::ResourceKindSocketDatagram
-            | Self::ResourceKindReadinessSet | Self::ResourceKindEventCounter | Self::ResourceKindMonotonicTimer => {
+            | Self::ResourceKindReadinessSet | Self::ResourceKindEventCounter | Self::ResourceKindMonotonicTimer | Self::ResourceKindSignalClaim => {
                 let position = RESOURCE_KIND_POPULATION.iter()
                     .position(|&(kind, _)| resource_kind_role(kind) == self)
                     .expect("mapped resource kind role");

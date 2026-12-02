@@ -117,6 +117,7 @@ impl<'a> Collector<'a> {
             self.prelude.px12_op_ids[0],
             self.prelude.px12_counter_op_ids[0],
             self.prelude.px12_timer_op_ids[0],
+            self.prelude.px12_signal_op_ids[0],
         ]
         .contains(&op)
         {

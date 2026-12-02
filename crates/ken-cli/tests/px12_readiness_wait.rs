@@ -584,6 +584,10 @@ const COUNTER: &str = "px12_event_counter.ken";
 const COUNTER_ONLY: &str = "px12_event_counter_only.ken";
 const TIMER: &str = "px12_monotonic_timer.ken";
 const TIMER_ONLY: &str = "px12_monotonic_timer_only.ken";
+const SIGNAL_ONLY: &str = "px12_signal_claim_only.ken";
+#[cfg(target_os = "linux")]
+#[path = "px12_readiness_wait/signal_acceptance.rs"]
+mod signal_acceptance;
 
 /// Durable invariant. MEASURED: checked code observes Level expiry, arrival,
 /// exact small take, empty take, expiry and the overflow outcome shapes.
@@ -662,5 +666,30 @@ fn monotonic_timer_program_refuses_native_by_typed_cause() {
             .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))),
         "{refusal}"
     );
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+}
+
+/// Transition sentinel, retired by native signal parity. MEASURED: the
+/// checked signal-only program runs interpreted and refuses native before
+/// emitting artifacts. CLAIMED: refusal is signal-specific, not planner
+/// order among unrelated lanes. GAP: the planner reports one signal operation;
+/// the ABI and inventory gates pin both.
+#[test]
+fn signal_claim_program_refuses_native_by_typed_cause() {
+    let root = tempfile::tempdir().unwrap();
+    assert_success(SIGNAL_ONLY, &run(SIGNAL_ONLY, root.path()));
+    let profile = root.path().join("profile.json");
+    std::fs::write(&profile, PROFILE).unwrap();
+    let out = tempfile::tempdir_in(root.path()).unwrap();
+    let output = native_build(SIGNAL_ONLY, out.path(), &profile);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let refusal = stderr.lines().find(|line| line.starts_with("error["))
+        .unwrap_or_else(|| panic!("{stderr}"));
+    assert!(refusal.starts_with("error[N0001]"), "{refusal}");
+    let (_, reason) = refusal.split_once("unsupported runtime-IR lowering: Effect: effect ")
+        .unwrap_or_else(|| panic!("{refusal}"));
+    assert!((2317..=2318).any(|code| reason
+        .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))), "{refusal}");
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
 }

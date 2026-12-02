@@ -48,7 +48,15 @@ export ReadinessInterest,
   with_monotonic_timer,
   monotonic_timer_arm,
   monotonic_timer_disarm,
-  monotonic_timer_take
+  monotonic_timer_take,
+  Signal,
+  Hangup,
+  Interrupt,
+  User1,
+  User2,
+  Terminate,
+  with_signal_claim,
+  signal_claim_take
 ```
 
 ## Using it
@@ -80,6 +88,14 @@ expiries. Take returns the count of expiries since the last take or arm, or
 `WouldBlock` if there are none. Taking a count does not disarm a periodic
 timer.
 
+`with_signal_claim` claims a nonempty list of `Signal` constructors on the
+program thread, without a grant. Duplicate entries count once; overlapping
+live claims are rejected. `signal_claim_take` consumes one unread signal or
+returns `WouldBlock`. Repeats coalesce while that signal is unread, and the
+order of distinct signals is unspecified. Settlement discards pending claimed
+signals and removes only the mask bits that the claim added. To wait for
+cancellation, register the claim and wait on the set instead of sleeping.
+
 ## Laws & proofs
 
 No new lemmas. The head-and-tail type rules out an empty ready outcome; the
@@ -102,14 +118,18 @@ The host admits these resource kinds and interests:
 - `PipeWrite`: `WritableInterest`.
 - `EventCounter`: `ReadableInterest`.
 - `MonotonicTimer`: `ReadableInterest`.
+- `SignalClaim`: `ReadableInterest`.
 
 `LevelTriggered` fits every admitted kind. `EdgeTriggered` and `OneShot`
 fit only `SocketStream`, `SocketListener`, `SocketDatagram`, `EventCounter`,
-and `MonotonicTimer`; pipes and child processes are level-only. Each successful
+`MonotonicTimer`, and `SignalClaim`; pipes and child processes are level-only.
+Each successful
 add to a counter is an arrival, even if no take followed its last edge report.
 An edge-triggered timer reports one expiry after registration or a take.
 Further expiries before a take accumulate in the count without another edge.
 Re-arming a one-shot registration can report a timer's unread expiries.
+A claim's edge reports a newly pending signal, not a repeat of one already
+unread. Re-arming a one-shot claim can report still-unread signals.
 Child readiness uses the held pidfd, or
 reports a known exit without polling. This does not consume the child's
 exit status.

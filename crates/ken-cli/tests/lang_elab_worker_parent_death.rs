@@ -232,10 +232,10 @@ fn parent_kill_stops_run_child_and_delayed_effect() {
 }
 
 /// MEASURED: a parent SIGTERM is observed as TERM by its caller; its child
-/// is gone within two seconds. CLAIMED: the pipe covers catchable signals
-/// without forwarding them. THE GAP: P1 pins the delayed-effect absence.
+/// is gone within two seconds. CLAIMED: TERM is forwarded; the lifeline still
+/// covers SIGKILL. THE GAP: P1 pins the delayed-effect absence.
 #[test]
-fn parent_term_stops_run_child_without_forwarding() {
+fn parent_term_stops_run_child() {
     let (_dir, path) = deep_program(true);
     let output = tempfile::tempdir().expect("effect observation directory");
     let mut parent = start_parent("run", &path, &output.path().join("term.out"));

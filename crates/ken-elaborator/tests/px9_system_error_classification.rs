@@ -21,8 +21,8 @@ const SYSTEM_ERROR_IMPORT: &str =
     RetryUnsafeNonIdempotent, DoNotRetryPermanent, Operation, FilesystemOp, \
     ProcessOp, SignalChild, SocketOperation, SocketOp, ConnectSocket, \
     LocalSocketAddress, BindSocket, SetSocketOption, GetSocketOption, ResolveName, SocketResource, \
-    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, RearmReadiness, OpenEventCounter, AddEventCounter, TakeEventCounter, OpenMonotonicTimer, ArmMonotonicTimer, DisarmMonotonicTimer, TakeMonotonicTimer, \
-    ResourceRef, FilesystemResource, ReadinessResource, EventCounterResource, MonotonicTimerResource, SafeContext, NoSafeContext, RedactedSafeContext, \
+    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, RearmReadiness, OpenEventCounter, AddEventCounter, TakeEventCounter, OpenMonotonicTimer, ArmMonotonicTimer, DisarmMonotonicTimer, TakeMonotonicTimer, ClaimSignals, TakeSignal, \
+    ResourceRef, FilesystemResource, ReadinessResource, EventCounterResource, MonotonicTimerResource, SignalClaimResource, SafeContext, NoSafeContext, RedactedSafeContext, \
     SystemError, MkSystemError, file_error_to_system, error_transience, \
     operation_idempotence, retry_guidance)";
 
@@ -179,8 +179,11 @@ fn fresh_prelude_omits_system_error_and_package_adds_no_trust() {
         "ArmMonotonicTimer",
         "DisarmMonotonicTimer",
         "TakeMonotonicTimer",
+        "ClaimSignals",
+        "TakeSignal",
         "EventCounterResource",
         "MonotonicTimerResource",
+        "SignalClaimResource",
         "FilesystemResource",
         "NoSafeContext",
         "RedactedSafeContext",
@@ -298,7 +301,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
         system_constructor_names(&env, &owned, "ReadinessOperation"),
         ["OpenReadinessSet", "RegisterReadiness", "DeregisterReadiness", "WaitReadiness", "RearmReadiness",
          "OpenEventCounter", "AddEventCounter", "TakeEventCounter",
-         "OpenMonotonicTimer", "ArmMonotonicTimer", "DisarmMonotonicTimer", "TakeMonotonicTimer"]
+         "OpenMonotonicTimer", "ArmMonotonicTimer", "DisarmMonotonicTimer", "TakeMonotonicTimer", "ClaimSignals", "TakeSignal"]
     );
     assert_eq!(
         system_inductive(&env, &owned, "Operation").constructors[3].args,
@@ -306,7 +309,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
     );
     assert_eq!(
         system_constructor_names(&env, &owned, "ResourceRef"),
-        ["FilesystemResource", "ProcessResource", "SocketResource", "ReadinessResource", "EventCounterResource", "MonotonicTimerResource"]
+        ["FilesystemResource", "ProcessResource", "SocketResource", "ReadinessResource", "EventCounterResource", "MonotonicTimerResource", "SignalClaimResource"]
     );
     assert!(system_inductive(&env, &owned, "ResourceRef").constructors[3].args.is_empty());
     assert_eq!(
@@ -452,6 +455,9 @@ theorem px12_timer_open : Equal Idempotence (operation_idempotence (ReadinessOp 
 theorem px12_timer_arm : Equal Idempotence (operation_idempotence (ReadinessOp ArmMonotonicTimer)) NonIdempotent = Proved
 theorem px12_timer_disarm : Equal Idempotence (operation_idempotence (ReadinessOp DisarmMonotonicTimer)) Idempotent = Proved
 theorem px12_timer_take : Equal Idempotence (operation_idempotence (ReadinessOp TakeMonotonicTimer)) NonIdempotent = Proved
+theorem px12_signal_claim : Equal Idempotence (operation_idempotence (ReadinessOp ClaimSignals)) NonIdempotent = Proved
+theorem px12_signal_take : Equal Idempotence (operation_idempotence (ReadinessOp TakeSignal)) NonIdempotent = Proved
+const px12_signal_overlap : SystemError = MkSystemError (ReadinessOp ClaimSignals) SignalClaimResource IOError.AlreadyExists NoSafeContext
 const px12_timer_invalid : SystemError = MkSystemError (ReadinessOp ArmMonotonicTimer) MonotonicTimerResource IOError.InvalidInput NoSafeContext
 const px12_wait_interrupted : SystemError = MkSystemError (ReadinessOp WaitReadiness) ReadinessResource IOError.Interrupted NoSafeContext
 fn px12_retry_from_envelope (error : SystemError) : RetryGuidance =

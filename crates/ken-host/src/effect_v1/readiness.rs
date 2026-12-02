@@ -45,7 +45,7 @@ impl ReadinessInterestV1 {
         use ResourceKindV1 as K;
         let fits = match kind {
             K::SocketStream => matches!(self, Self::Readable | Self::Writable | Self::PeerClosed),
-            K::SocketListener | K::EventCounter | K::MonotonicTimer => self == Self::Readable,
+            K::SocketListener | K::EventCounter | K::MonotonicTimer | K::SignalClaim => self == Self::Readable,
             K::ChildProcess => self == Self::ChildExited,
             K::SocketDatagram => matches!(self, Self::Readable | Self::Writable),
             K::PipeRead => matches!(self, Self::Readable | Self::PeerClosed),
@@ -85,7 +85,7 @@ impl ReadinessModeV1 {
         if self == Self::LevelTriggered
             || matches!(
                 kind,
-                K::SocketStream | K::SocketListener | K::SocketDatagram | K::EventCounter | K::MonotonicTimer
+                K::SocketStream | K::SocketListener | K::SocketDatagram | K::EventCounter | K::MonotonicTimer | K::SignalClaim
             )
         {
             Ok(())
@@ -226,6 +226,7 @@ fn member_fd(owner: &ResourceOwnerV1) -> Option<BorrowedFd<'_>> {
         ResourceOwnerV1::Child(child) => child.process.readiness_pidfd(),
         ResourceOwnerV1::PipeRead(fd) | ResourceOwnerV1::PipeWrite(fd) | ResourceOwnerV1::EventCounter(fd)
         | ResourceOwnerV1::MonotonicTimer(fd) => Some(fd.as_fd()),
+        ResourceOwnerV1::SignalClaim(owner) => Some(owner.as_fd()),
         ResourceOwnerV1::FsHandle(_)
         | ResourceOwnerV1::Directory { .. }
         | ResourceOwnerV1::Buffer(_)
