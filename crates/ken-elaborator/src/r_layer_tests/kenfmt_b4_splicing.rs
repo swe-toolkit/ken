@@ -1,13 +1,13 @@
 //! WP B4 — literate `.ken.md` canonicalization and byte-exact splicing.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use ken_elaborator::error::ElabError;
 use ken_elaborator::format::canonicalize_lexed_tokens;
 use ken_elaborator::layout::{display_width, format_ken, CANONICAL_WIDTH};
-use ken_elaborator::lossless::parse_lossless;
+use ken_elaborator::lossless::{parse_lossless, TriviaKind};
 use ken_elaborator::resolve::resolve_decls;
 use ken_elaborator::{extract_ken_md, format_ken_md, KenMdFenceRole};
 
@@ -176,6 +176,51 @@ fn ac5_empty_fences_are_first_pass_fixed_points_in_all_roles() {
     assert_eq!(format_ken_md(source).unwrap(), source);
 }
 
+// Durable invariant: these fixtures observe the exact output, comment
+// multiplicity, and fixed point for end-of-unit comments. They do not cover
+// every source position or width; the corpus exercises other attachments.
+#[test]
+fn root_line_comment_survives_plain_formatting() {
+    let source = "const a : Nat = Zero\n-- tail\n";
+    check_unit("F1", source);
+    assert_eq!(
+        format_ken(source).unwrap(),
+        "const a : Nat = Zero\n\n-- tail\n",
+        "F1: exact output"
+    );
+}
+
+#[test]
+fn root_line_comment_survives_literate_formatting() {
+    let source = "```ken\nconst a : Nat = Zero\n-- tail\n```\n";
+    check_literate_unit("F2", source);
+    assert_eq!(
+        format_ken_md(source).unwrap(),
+        "```ken\nconst a : Nat = Zero\n\n-- tail\n```\n",
+        "F2: exact output"
+    );
+}
+
+#[test]
+fn comment_only_unit_is_retained_and_fixed() {
+    let source = "-- only\n";
+    check_unit("F3", source);
+    assert_eq!(format_ken(source).unwrap(), source);
+}
+
+#[test]
+fn root_doc_and_block_comments_survive_formatting() {
+    for (label, comment) in [("F4 doc", "--- doc tail"), ("F4 block", "{- blk -}")] {
+        let source = format!("const a : Nat = Zero\n{comment}\n");
+        check_unit(label, &source);
+        assert_eq!(
+            format_ken(&source).unwrap(),
+            format!("const a : Nat = Zero\n\n{comment}\n"),
+            "{label}: exact output"
+        );
+    }
+}
+
 const CORPUS_PARTS: usize = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -277,9 +322,9 @@ fn formatter_corpus_parts_cover_every_unit_exactly_once() {
 }
 
 // Durable invariant (all three parts). MEASURED: each assigned unit keeps its
-// prose where applicable, parsed shape (or lowered shape), byte fixed point,
-// and width bound. CLAIMED: corpus canonicalization preserves these oracles.
-// THE GAP: this covers the discovered corpus, not every possible Ken input;
+// prose where applicable, comment multiset, parsed shape (or lowered shape),
+// byte fixed point, and width bound. CLAIMED: corpus formatting preserves
+// these properties. THE GAP: this covers the discovered corpus, not all Ken;
 // the exactness test independently checks completeness of part membership.
 fn check_formatter_corpus_part(part: usize) {
     let units = discover_formatter_corpus();
@@ -338,10 +383,20 @@ fn check_literate_unit(label: &str, source: &str) {
             // document fixed point also checks the second format of each body,
             // except where the literate formatter permits a token fallback.
             check_unit_shapes(&label, original_body, canonical_body);
+            check_comment_texts(&label, original_body, canonical_body);
             if matches!(
                 original.role,
                 KenMdFenceRole::Ignore | KenMdFenceRole::Reject
             ) {
+                let original_formatted = format_ken(original_body).unwrap_or_else(|error| {
+                    panic!("{label}: parseable original failed to format: {error:?}")
+                });
+                if !original_body.is_empty() {
+                    assert_eq!(
+                        original_formatted, canonical_body,
+                        "{label}: literate formatter differs from formatting the parseable original"
+                    );
+                }
                 let reformatted = format_ken(canonical_body);
                 let reformatted = reformatted.unwrap_or_else(|error| panic!("{label}: {error:?}"));
                 assert_eq!(
@@ -357,6 +412,7 @@ fn check_literate_unit(label: &str, source: &str) {
 pub(super) fn check_unit(label: &str, source: &str) {
     let formatted = format_ken(source).unwrap_or_else(|error| panic!("{label}: {error:?}"));
     check_unit_shapes(label, source, &formatted);
+    check_comment_texts(label, source, &formatted);
     assert_eq!(
         format_ken(&formatted).unwrap(),
         formatted,
@@ -381,6 +437,51 @@ fn check_unit_shapes(label: &str, source: &str, formatted: &str) {
             token_shape(formatted),
             "{label}: token-stream drift"
         );
+    }
+}
+
+fn comment_texts(source: &str) -> Vec<String> {
+    let parsed = parse_lossless(source).expect("source must parse");
+    let mut texts: Vec<_> = parsed
+        .trivia()
+        .iter()
+        .filter(|trivia| {
+            matches!(
+                trivia.kind,
+                TriviaKind::LineComment
+                    | TriviaKind::DocLineComment
+                    | TriviaKind::BlockComment
+                    | TriviaKind::DocBlockComment
+            )
+        })
+        .map(|trivia| {
+            source[trivia.span.start..trivia.span.end]
+                .trim_end_matches([' ', '\t'])
+                .to_owned()
+        })
+        .collect();
+    texts.sort_unstable();
+    texts
+}
+
+fn check_comment_texts(label: &str, source: &str, formatted: &str) {
+    let original = comment_texts(source);
+    let canonical = comment_texts(formatted);
+    if original != canonical {
+        let mut counts = BTreeMap::<&str, isize>::new();
+        for text in &original {
+            *counts.entry(text).or_default() += 1;
+        }
+        for text in &canonical {
+            *counts.entry(text).or_default() -= 1;
+        }
+        let missing: Vec<_> = counts.iter().filter(|(_, count)| **count > 0).collect();
+        let added: Vec<_> = counts
+            .iter()
+            .filter(|(_, count)| **count < 0)
+            .map(|(text, count)| (text, -count))
+            .collect();
+        panic!("{label}: comment texts differ: missing {missing:?}; added {added:?}");
     }
 }
 

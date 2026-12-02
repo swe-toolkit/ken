@@ -43,6 +43,26 @@ fn fmt_rewrites_plain_and_literate_sources_through_landed_entry_points() {
     );
 }
 
+/// Durable invariant: the plain-file CLI writes the canonical end comment
+/// exactly once. The unit tests exercise other comment kinds and placements.
+#[test]
+fn fmt_preserves_end_comment_in_plain_file() {
+    let path = fixture("fmt_end_comment.ken", "const a : Nat = Zero\n-- tail\n");
+    let output = Command::new(ken_bin())
+        .arg("fmt")
+        .arg(&path)
+        .output()
+        .unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(written, "const a : Nat = Zero\n\n-- tail\n");
+}
+
 #[test]
 fn fmt_check_names_every_offender_and_never_writes() {
     let first = fixture("fmt_check_first.ken", "const first   : Nat = Zero\n");
