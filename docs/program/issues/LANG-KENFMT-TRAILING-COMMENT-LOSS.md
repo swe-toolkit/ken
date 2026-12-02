@@ -1,7 +1,7 @@
 ---
 id: LANG-KENFMT-TRAILING-COMMENT-LOSS
 title: "kenfmt drops a line comment that follows the last token of a source unit, so formatting a Ken file or a literate fence that ends in a comment silently deletes the comment, and no corpus oracle notices because the shape checks compare AST and tokens without trivia. Keep every comment through formatting and add a comment-preservation oracle over the formatter corpus that fails when an original comment is absent from the canonical output"
-status: ready
+status: active
 owner: verify
 size: M
 tier: T1

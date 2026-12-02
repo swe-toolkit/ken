@@ -1,7 +1,7 @@
 ---
 id: SPEC-NUMERICAL-INTERVAL-INVERTED-WIDTH-ZERO
 title: "Spec 68 relies on an inverted interval having width zero by truncation in four sections (§16, §22, §26, §27) but never states it as a law, so a client holding an empty enclosure must unfold interval_width and re-derive the truncated difference through private helpers. Rule from a checked D0 at zero trust that an interval whose lower endpoint is not at most its upper has width equivalent to zero, and give a seed whose refused twin claims the same for an ordered interval"
-status: active
+status: merged
 owner: spec
 size: S
 tier: T1

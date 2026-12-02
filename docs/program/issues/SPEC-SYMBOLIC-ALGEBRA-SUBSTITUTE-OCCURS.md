@@ -1,7 +1,7 @@
 ---
 id: SPEC-SYMBOLIC-ALGEBRA-SUBSTITUTE-OCCURS
 title: "Spec 66 §23 proves that substitution keeps a variable absent when every used replacement lacks it, but has no converse: a variable that occurs in the replacement for an occurring index occurs in the substituted expression. A client that needs occurrence, not absence, after substitution must re-run the structural induction itself. Rule from a checked D0 at zero trust that occurrence propagates through substitute, and give a seed whose refused twin drops the occurrence premise"
-status: ready
+status: merged
 owner: spec
 size: S
 tier: T1

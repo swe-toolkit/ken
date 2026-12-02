@@ -1,7 +1,7 @@
 ---
 id: PX12-NATIVE-READINESS-PARITY
 title: "Spec 38 §1.16.4 keeps the four original readiness operations RepresentedUnavailable, so a native build of any program that opens a readiness set fails with N0001 while the same program runs on the interpreter. Lower ReadinessOpen, ReadinessRegister, ReadinessDeregister and ReadinessWait natively, so a level-triggered readiness program built natively waits, reports and expires exactly as the interpreter does"
-status: ready
+status: active
 owner: runtime
 size: L
 tier: T1
