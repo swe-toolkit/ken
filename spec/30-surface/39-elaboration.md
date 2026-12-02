@@ -132,9 +132,11 @@ The loader proceeds as follows:
    `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`,
    `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
    `ResourceKind.SocketListener`, `ResourceKind.SocketStream`,
-   `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, and
-   `ResourceKind.EventCounter` use its exact parent; their bare spellings
-   are not reserved. `ExitCode.Success` and `ExitCode.Failure` are scoped;
+   `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`,
+   `ResourceKind.EventCounter`, and `ResourceKind.MonotonicTimer` are its
+   thirteen public constructors. They use its exact parent; their bare
+   spellings are not reserved. `ExitCode.Success` and `ExitCode.Failure`
+   are scoped;
    `ProgramCaps.MkProgramCaps` is scoped but remains runner-minted and is not
    made public by qualification.
    `Coproduct.InL`, `Coproduct.InR`, `Instant.MkInstant`, `ITree.Ret`, and

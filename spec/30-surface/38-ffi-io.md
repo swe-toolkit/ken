@@ -2636,7 +2636,7 @@ from Inc B.
 
 | Interest | Admitted kinds | Registered epoll bit | Report mask intersects |
 |---|---|---|---|
-| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram`, `PipeRead`, `EventCounter` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
+| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram`, `PipeRead`, `EventCounter`, `MonotonicTimer` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
 | `WritableInterest` | `SocketStream`, `SocketDatagram`, `PipeWrite` | `EPOLLOUT` | `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP` |
 | `PeerClosedInterest` | `SocketStream`, `PipeRead` | `EPOLLRDHUP` | `EPOLLRDHUP`, `EPOLLERR`, `EPOLLHUP` |
 | `ChildExitedInterest` | `ChildProcess` (accepted from Inc B) | `EPOLLIN` on the held pidfd | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
@@ -2713,11 +2713,11 @@ Registration checks and acts in this order:
    refuses `ReadableInterest`, `PeerClosedInterest` and
    `ChildExitedInterest`. Then check the mode: `LevelTriggered` fits
    any admitted kind; `EdgeTriggered` and `OneShot` fit only
-   `SocketStream`, `SocketListener`, `SocketDatagram` and `EventCounter`
-   (§1.16.5). For any other admitted kind, including `PipeRead` and
-   `PipeWrite`, these two modes return `ResourceHostIO IOError.InvalidInput`.
-   This mode check does not admit a kind or interest refused by the earlier
-   checks.
+   `SocketStream`, `SocketListener`, `SocketDatagram`, `EventCounter`
+   (§1.16.5) and `MonotonicTimer` (§1.16.6). For any other admitted kind,
+   including `PipeRead` and `PipeWrite`, these two modes return
+   `ResourceHostIO IOError.InvalidInput`. This mode check does not admit
+   a kind or interest refused by the earlier checks.
 3. Refuse a duplicate tag or a duplicate member in this set with
    `ResourceHostIO IOError.AlreadyExists`. Member identity includes the
    generation: reusing a slot does not make its new member a duplicate
@@ -2848,9 +2848,10 @@ planning and effect lowering refuses a native build that uses them with
 `N0001` (`native.fragment`, `LoweringCause::Fragment`):
 `effect <owner>::FSOp.<code> is a represented unavailable lane`, with
 decimal codes 2305–2309 for the operations in §1.16.1, in table order.
-The event-counter codes are 2310–2312 (§1.16.5). For an edge or one-shot
-program using only the §1.16.1 readiness operations, the first readiness
-refusal can name any applicable code in 2305–2309, not necessarily 2309.
+The event-counter codes are 2310–2312 (§1.16.5), and the timer codes are
+2313–2316 (§1.16.6). For an edge or one-shot program using only the
+§1.16.1 readiness operations, the first readiness refusal can name any
+applicable code in 2305–2309, not necessarily 2309.
 In the C ABI catalog, `ReadinessRearm` (`0905`) is `unavailable` and uses
 the same record shape as `ReadinessDeregister`.
 The existing `require_native_operation_v1` gate refuses with
@@ -2906,13 +2907,14 @@ lifetime plan (§71 §2.3). It does not change the interest bits, report
 masks, socket or child events, operations, ABI, wire encoding or native
 refusal.
 
-`PX12-EVENTFD` adds registrable event counters as specified in §1.16.5.
-`PX12-TIMERFD` and `PX12-SIGNALFD` add registrable resources with
-`ReadableInterest`, with signalfd supplying cancellation for waits and
-`sleep_until`. `PX12-NATIVE-READINESS-PARITY` adds native lowering of
-the original four readiness operations after Inc B of readiness wait.
-The remaining successors do not change this contract in advance. This
-slice adds no kernel rule or trusted postulate.
+`PX12-EVENTFD` adds registrable event counters as specified in §1.16.5,
+and `PX12-TIMERFD` adds registrable monotonic timers as specified in
+§1.16.6. `PX12-SIGNALFD` adds a registrable resource with
+`ReadableInterest` and supplies cancellation for waits and `sleep_until`.
+`PX12-NATIVE-READINESS-PARITY` adds native lowering of the original four
+readiness operations after Inc B of readiness wait. The remaining
+successors do not change this contract in advance. This slice adds no
+kernel rule or trusted postulate.
 
 #### 1.16.5 Event counters
 
@@ -2961,8 +2963,9 @@ follows the request tag. Open replies `ResourceAcquired` with kind
 `EventCounter`. Add replies `Unit` or the existing `WouldBlock` (reply
 tag 21). Take replies `EventCount(u64)` or `WouldBlock`. Append
 `EventCount` at reply tag 22; neither retired tag 13 nor unused tag 14
-is reused. The wire admits `EventCount` only for Take and extends the
-existing `WouldBlock` request roster only with Add and Take. The
+is reused. The wire admits `EventCount` only for `EventCounterTake`
+and `MonotonicTimerTake` (§1.16.6) and extends the existing `WouldBlock`
+request roster, among counter operations, only with Add and Take. The
 interpreter uses the same reply restrictions. Existing encodings and
 the five nonblocking socket operations' reply shapes are unchanged.
 
@@ -3081,6 +3084,211 @@ planning; no native-tested or consumer rows are added. The §1.16.4
 consumer census applies to the appended kind, operations and reply.
 This contract adds no second thread, signal handler, kernel rule or
 trusted postulate.
+
+#### 1.16.6 Monotonic timers
+
+**Kind and public surface.** Append `ResourceKind.MonotonicTimer` after
+`EventCounter` as the thirteenth resource kind. Its host counterpart,
+`ResourceKindV1::MonotonicTimer`, is last in the kind catalog and has wire
+and C ABI catalog tag 12 (`resource_kind.MonotonicTimer`). Its owner is
+`ResourceOwnerV1::MonotonicTimer(OwnedFd)`. Insert it through normal
+owner insertion with `RightSet::NONE` and no originating grant, not
+through socket-owner insertion. No new authority, row label, capability,
+header or program-admission rule is added.
+
+Strict source imports the four timer operations from
+`Capability.System.Readiness`. They use the existing checked `Deadline`
+and `Nonblocking` identities. As with `readiness_wait`, a timer expiry
+is a clock observation under `[FS]`; direct clock operations
+`monotonic_now` and `sleep_until` still visit `[Clock]` (§1.15).
+
+```ken
+proc with_monotonic_timer (a : Auth) (e : Type) (r : Type)
+  (body : Resource ResourceKind.MonotonicTimer -> HostIO a (ResourceBodyResult e r))
+  : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS]
+proc monotonic_timer_arm (a : Auth) (timer : Resource ResourceKind.MonotonicTimer)
+  (first : Deadline) (period : Option Int)
+  : HostIO a (Result ResourceError Unit) visits [FS]
+proc monotonic_timer_disarm (a : Auth) (timer : Resource ResourceKind.MonotonicTimer)
+  : HostIO a (Result ResourceError Unit) visits [FS]
+proc monotonic_timer_take (a : Auth) (timer : Resource ResourceKind.MonotonicTimer)
+  : HostIO a (Result ResourceError (Nonblocking UInt64)) visits [FS]
+```
+
+`with_monotonic_timer` acquires through `PrivateMonotonicTimerOpen a`.
+`private_monotonic_timer_after_acquire` follows the counter bracket and
+settles through `PrivateBracketRelease a ResourceKind.MonotonicTimer`.
+Settlement uses the existing host `ResourceRelease`, not a new operation.
+
+**Host and checked operations.** Append these operations in order after
+`EventCounterTake` in `HostOpV1`, in the readiness family `0x09`:
+
+| Host operation | Code | Decimal | Resource inputs | Request operands | Request tag |
+|---|---|---|---|---|---|
+| `MonotonicTimerOpen` | `0x0909` | 2313 | none | none | 73 |
+| `MonotonicTimerArm` | `0x090A` | 2314 | `Target(timer)` | `first: Option<u64>`, `period: Option<Option<u64>>` | 74 |
+| `MonotonicTimerDisarm` | `0x090B` | 2315 | `Target(timer)` | none | 75 |
+| `MonotonicTimerTake` | `0x090C` | 2316 | `Target(timer)` | none | 76 |
+
+The canonical requests are `MonotonicTimerOpen`, `MonotonicTimerArm`
+with the two operands shown above, `MonotonicTimerDisarm` and
+`MonotonicTimerTake`. Arm encodes `first` then `period` after tag 74,
+using the existing option encoding at each layer. The other requests
+consist of their tag alone. Encode `first` as `Some(d)` for a deadline
+payload `0 ≤ d < 2^64` and `None` otherwise. Encode no period as `None`;
+a supplied period outside `0 ≤ p < 2^64` as `Some(None)`; and any
+supplied period in range as `Some(Some(p))`. Zero is encoded and refused
+by the host; it is not converted to an absent period.
+
+Open replies `ResourceAcquired` with kind `MonotonicTimer`; Arm and
+Disarm reply `Unit`, never `WouldBlock`. Take uses the `EventCount(u64)`
+and `WouldBlock` replies from §1.16.5, including their existing tags
+and encodings. Only Take joins those reply admission rosters in the
+wire and interpreter. A successful count has the same checked
+`Nonblocking.Completed UInt64` representation as the counter's take.
+
+Append the private `FSOp` constructors after `PrivateEventCounterTake`:
+
+| Private `FSOp` constructor and operands | `fs_resp` |
+|---|---|
+| `PrivateMonotonicTimerOpen a` | `Result ResourceError (Resource ResourceKind.MonotonicTimer)` |
+| `PrivateMonotonicTimerArm a timer first period` | `Result ResourceError Unit` |
+| `PrivateMonotonicTimerDisarm a timer` | `Result ResourceError Unit` |
+| `PrivateMonotonicTimerTake a timer` | `Result ResourceError (Nonblocking UInt64)` |
+
+`px12_timer_op_ids` carries these four checked constructor identities
+in order, paired with the corresponding host operations. Append the
+checked `MonotonicTimer` identity to `px12_kind_ids`. The interpreter
+reads `first` through the existing checked `Deadline` and
+`MonotonicInstant` identities. Decode `period` by checked `Option`
+identity: `None` has its type argument alone, and `Some` has the type
+argument and integer payload. Refuse malformed identities or arities;
+use the same unsigned-range conversion as for the deadline payload.
+
+**Timer operations and expiry.** Open uses
+`timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC)`.
+A fresh timer is disarmed and has no unread expiry. A failure retains
+its I/O identity. Arm takes an absolute §1.15 process `Deadline`, not a
+relative delay or wall-clock time. The optional `Int` period is in
+nanoseconds, the same unit as the deadline payload.
+
+Arm checks and acts in this order:
+
+1. Admit the timer through ordinary resource admission. A released
+   timer is `Closed`. After admission bind only `(Target, timer)`.
+2. Refuse an out-of-range first instant (`first = None` in the request)
+   with `ResourceHostIO IOError.InvalidInput` before any syscall.
+3. Refuse an out-of-range or zero supplied period (`Some(None)` or
+   `Some(Some(0))` in the request) with the same error before any
+   syscall. Linux interprets a zero interval as one-shot; `Some 0`
+   must not silently become a source `None`.
+4. Read the process reading `ken_now` using `monotonic_nanoseconds_v1`,
+   then the raw `CLOCK_MONOTONIC` reading `raw_now`. Compute in `i128`
+   nanoseconds `abs = max(1, raw_now + d - ken_now)`. Set `it_value` to
+   `abs` as a `timespec` and `it_interval` to `p`, or to zero if no
+   period was supplied. Call `timerfd_settime` with `TFD_TIMER_ABSTIME`
+   and no old-value output. On success return `Unit`; on failure
+   retain the I/O identity.
+
+The later raw sample biases the translated deadline no earlier than
+`d` on the process clock; the separation of the two samples can delay
+it. The positive minimum prevents the Linux absolute-zero encoding
+from disarming the timer. The translated value is below
+`2^65` nanoseconds and its seconds fit `i64`; the kernel accepts far
+values and can saturate them. Successful Arm replaces the earlier
+schedule and discards all unread expiries from it.
+
+The expiry instants are `d` alone without a period, or `d`, `d + p`,
+`d + 2p`, and so on, on the process clock. An expiry is never earlier
+than that clock reaching its instant; there is no upper bound on
+lateness. An arm at or before the current reading is due immediately.
+Take accounts for the missed instants as well as those since the arm:
+for a due one-shot the count is `1`; for a past periodic start, the
+number of instants due by a reading `now` is `1 + floor((now - d) / p)`.
+This counts instants, not readiness reports. Do not infer an exact
+periodic count from a previously sampled time or a wait's return.
+
+Disarm admits and binds as Arm does, then calls `timerfd_settime` with
+flags zero, an all-zero `itimerspec` and no old-value output. Success
+returns `Unit`, including when already disarmed, and discards unread
+expiries. A following Take with no intervening arm answers `WouldBlock`.
+Other failures retain their I/O identity.
+
+Take admits and binds as Arm does, then reads eight bytes. With no
+unread expiry, it uses §1.16.5's empty-take outcome, mapping raw
+`EAGAIN` or `EWOULDBLOCK` at the leaf to
+`Ok (Nonblocking.WouldBlock UInt64)` before I/O error mapping (§1.13.4).
+A successful eight-byte read returns `Ok (Nonblocking.Completed UInt64 n)`
+with a nonzero unsigned 64-bit count and resets the unread count to zero.
+A periodic timer keeps running. Any other successful read length is
+`ResourceError.InvalidBounds`; Linux does not produce one. Other
+syscall failures retain their I/O identity. §1.16.5's `UInt64`
+representation and `WouldBlock` error boundary apply unchanged.
+
+**Fit and reports.** Only `ReadableInterest` fits a timer. After
+admission, `WritableInterest`, `PeerClosedInterest` and
+`ChildExitedInterest` yield `ResourceHostIO IOError.InvalidInput`
+before Member binding or a syscall. A released timer is `Closed` at
+admission, including for registration. The held timer descriptor uses
+the existing `EPOLLIN` interest bit and `EPOLLIN`, `EPOLLERR`,
+`EPOLLHUP` report mask. A timer does not raise `EPOLLOUT`. All three
+modes fit; Take is its nonblocking drain. Pipes and children remain
+`LevelTriggered` only.
+
+- `LevelTriggered` reports `MemberReady tag ReadableInterest` while
+  at least one expiry is unread. A fresh, disarmed or drained timer
+  supplies no readiness event until an expiry is unread.
+- `EdgeTriggered` reports the first unread expiry after registration
+  or a take. Unlike successive adds to an event counter, further
+  periodic expiries before a take accumulate in the count without
+  another edge report. After a take the next expiry produces a new edge.
+- `OneShot` reports once, then stays silent for ordinary readiness
+  until `readiness_rearm`. Re-arm with expiries still unread makes the
+  next wait report readiness. This re-arms the registration, not the
+  timer schedule, and does not discard the unread count.
+
+Closing a registered timer removes its descriptor from epoll. Unless
+already deregistered, the wait sweep reports `MemberReleased tag` once
+and retires the registration (§1.16.3). Spec 71 §2.3 supplies the timer
+lifetime plan. Signal-driven cancellation remains out of scope.
+
+**Error context.** In `Capability.System.Error`, append
+`OpenMonotonicTimer`, `ArmMonotonicTimer`, `DisarmMonotonicTimer` and
+`TakeMonotonicTimer` to `ReadinessOperation` after `TakeEventCounter`,
+in that order. Open, Arm and Take are `NonIdempotent`: they acquire,
+replace a schedule and discard intervening expiries, or consume the
+unread count, respectively. Disarm is `Idempotent`. Append the nullary
+`MonotonicTimerResource` after `EventCounterResource` in `ResourceRef`;
+it contains no token or descriptor. Wrap `ResourceHostIO` with
+`MkSystemError`, using `ReadinessOp` with the matching case,
+`MonotonicTimerResource`, the original `IOError` and `NoSafeContext`.
+Other `ResourceError` cases remain resource errors; no `IOError` case
+is added.
+
+**Lane and C ABI.** All four operations are nonambient, require no
+grant, use the `Fs` family and are `RepresentedUnavailable`. The shared
+executor admits them on the interpreter lane, with no native emitters
+or Cranelift consumers. The `N0001` refusal in §1.16.4 applies to each
+with its corresponding decimal code 2313–2316. The C ABI catalog
+appends these `unavailable` rows after `EventCounterTake`:
+
+| Operation | Code | Request record | Fields |
+|---|---|---|---|
+| `MonotonicTimerOpen` | `0909` | `UnitRequestV1` | none |
+| `MonotonicTimerArm` | `090A` | `MonotonicTimerArmRequestV1` | `uint64_t timer; uint64_t first; uint64_t period;` |
+| `MonotonicTimerDisarm` | `090B` | `MonotonicTimerRequestV1` | `uint64_t timer;` |
+| `MonotonicTimerTake` | `090C` | `MonotonicTimerRequestV1` | `uint64_t timer;` |
+
+These records carry plain unsigned 64-bit operands. In the C record
+only, period zero denotes no period; native operand-domain encoding is
+left to a future native slice. The C ABI gate refuses these operations
+with `OperationUnavailable`; the native request decoder refuses them
+with `Err(-3)`. Add only exhaustive unavailable arms and the kind role
+for native planning. The §1.16.4 consumer census applies to the appended
+kind and operations, without new native-tested or consumer rows.
+No existing kind's interests, report masks, events or wire encodings
+change. No §1.15 clock operation changes, and no second thread, signal
+handler, wall clock, kernel rule or trusted postulate is introduced.
 
 ## 2. The FFI surface — the `foreign` declaration
 

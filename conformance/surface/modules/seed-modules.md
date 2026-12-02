@@ -839,7 +839,7 @@ sentinel beside the current contract.
   `trusted_base()`. Through strict roots elaborate an entry with checked
   declarations that reach every source-visible recorded id, including actual
   `bytes_at`/`bytes_slice`/`bytes_decode`, `Cap`, and `Resource` signatures.
-  For each of the twelve `ResourceKind` constructors, pair an accepted
+  For each of the thirteen `ResourceKind` constructors, pair an accepted
   qualified value in expected type `ResourceKind` with a rejection of the bare
   leaf in the same position, using separate fresh source units.
   `SpawnPlan` is an explicit home, not a floor name. Through both roots
@@ -868,8 +868,9 @@ sentinel beside the current contract.
   `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`,
   `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
   `ResourceKind.SocketListener`, `ResourceKind.SocketStream`,
-  `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, and
-  `ResourceKind.EventCounter`; none is a bare constructor path. An imported
+  `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`,
+  `ResourceKind.EventCounter`, and `ResourceKind.MonotonicTimer`; none is a
+  bare constructor path. An imported
   `SpawnPlan` type in type position is distinct from the
   `ResourceKind.SpawnPlan` constructor. The inductive members
   and their exact constructors are:
@@ -888,7 +889,7 @@ sentinel beside the current contract.
   | `List` | `Nil`, `Cons` |
   | `Nat` | `Zero`, `Suc` |
   | `Option` | `None`, `Some` |
-  | `ResourceKind` | `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, `ResourceKind.EventCounter` |
+  | `ResourceKind` | `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`, `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`, `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`, `ResourceKind.SocketListener`, `ResourceKind.SocketStream`, `ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, `ResourceKind.EventCounter`, `ResourceKind.MonotonicTimer` |
   | `ExitCode` | `ExitCode.Success`, `ExitCode.Failure` |
   | `Instant` | `Instant.MkInstant` |
   | `ITree` | `ITree.Ret`, `ITree.Vis` |
@@ -3327,13 +3328,14 @@ claimed for this corpus.
 The original executable closure derives the signature eight and exact
 internal `{Nat, Pair, Equal, Prop, Proved, Top, Bottom}` independently; it
 never widens resolution from compiler-global presence. Constructor capture
-remains exact-parent-derived, including the twelve scoped `ResourceKind` paths:
+remains exact-parent-derived, including the thirteen scoped `ResourceKind` paths:
 `ResourceKind.FsHandle`, `ResourceKind.Buffer`, `ResourceKind.Mapping`,
 `ResourceKind.SpawnPlan`, `ResourceKind.ChildProcess`,
 `ResourceKind.PipeRead`, `ResourceKind.PipeWrite`,
 `ResourceKind.SocketListener`, `ResourceKind.SocketStream`,
-`ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`, and
-`ResourceKind.EventCounter`. Pair-family capture
+`ResourceKind.SocketDatagram`, `ResourceKind.ReadinessSet`,
+`ResourceKind.EventCounter`, and `ResourceKind.MonotonicTimer`.
+Pair-family capture
 reuses the four pre-source ids and keys every companion type to the exact Pair
 id. The fifteen-name landing closes the strict-Pair rows and every Pair-binding
 clash before allocation. Canonical `Ord Nat`, `Ord Pair`, and `DecEq Pair`
