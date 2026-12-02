@@ -337,16 +337,37 @@ impl<'a> LayoutPrinter<'a> {
     }
 
     fn format(&self) -> String {
-        let docs = self
+        let mut items = self
             .source
             .typed_decls()
             .iter()
-            .map(|decl| self.print_decl(decl))
+            .map(|decl| (decl.span().start, false, self.print_decl(decl)))
             .collect::<Vec<_>>();
-        let mut out = render(
-            &join(docs, Doc::concat([Doc::hard_line(), Doc::hard_line()])),
-            CANONICAL_WIDTH,
-        );
+        // A comment whose home is the root (one after the last token of the
+        // unit, or in a unit with no declarations) belongs to no declaration,
+        // so no declaration prints it. It is a root-level item at its source
+        // position; consecutive root comments stay one per line.
+        let root = Span::new(0, self.source.source().len());
+        for attachment in self.source.comments_for_span(&root) {
+            let text = self.source.source()
+                [attachment.comment_span.start..attachment.comment_span.end]
+                .trim_end_matches([' ', '\t'])
+                .to_owned();
+            items.push((attachment.comment_span.start, true, Doc::text(text)));
+        }
+        items.sort_by_key(|(start, _, _)| *start);
+        let mut parts = Vec::new();
+        let mut previous_is_comment = None;
+        for (_, is_comment, doc) in items {
+            match previous_is_comment {
+                Some(true) if is_comment => parts.push(Doc::hard_line()),
+                Some(_) => parts.extend([Doc::hard_line(), Doc::hard_line()]),
+                None => {}
+            }
+            parts.push(doc);
+            previous_is_comment = Some(is_comment);
+        }
+        let mut out = render(&Doc::concat(parts), CANONICAL_WIDTH);
         while out.ends_with([' ', '\t', '\n']) {
             out.pop();
         }
