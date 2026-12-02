@@ -417,6 +417,7 @@ fn collect_checked_body_declaration_refs(
         | CheckedCoreBodyTerm::PrimitiveLiteral(_)
         | CheckedCoreBodyTerm::ConstructorReference(_)
         | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
         | CheckedCoreBodyTerm::ErasedOmegaSubterm
         | CheckedCoreBodyTerm::Unreachable => {}
     }
@@ -534,6 +535,7 @@ fn performed_bind_discards_only_reemission(term: &CheckedCoreBodyTerm) -> bool {
         CheckedCoreBodyTerm::Variable { .. }
         | CheckedCoreBodyTerm::ConstructorReference(_)
         | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
         | CheckedCoreBodyTerm::ErasedOmegaSubterm => true,
         _ => false,
     }
@@ -6337,6 +6339,11 @@ fn lower_body_term_inner(
         CheckedCoreBodyTerm::ConstructorReference(_) => {
             unreachable!("constructor references are handled by constructor_application_spine")
         }
+        // No well-typed term eliminates a type, so any first-order value
+        // keeps the callee's arity; Bool is an immediate on every lane.
+        CheckedCoreBodyTerm::CarriedTypeArgument { .. } => {
+            Ok(RuntimeExpr::Value(RuntimeValue::Bool(false)))
+        }
         CheckedCoreBodyTerm::ErasedConstructorArgument { .. } => Err(expression_lowering_error(
             root_symbol,
             "erased_constructor_argument_outside_constructor",
@@ -7874,6 +7881,7 @@ fn has_free_variable_at_or_above(term: &CheckedCoreBodyTerm, bound: usize) -> bo
             .any(|argument| has_free_variable_at_or_above(argument, bound)),
         CheckedCoreBodyTerm::ConstructorReference(_) => false,
         CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
         | CheckedCoreBodyTerm::ErasedOmegaSubterm
         | CheckedCoreBodyTerm::Unreachable => false,
         CheckedCoreBodyTerm::Lambda { body, .. } => has_free_variable_at_or_above(body, bound + 1),

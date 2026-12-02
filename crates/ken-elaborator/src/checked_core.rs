@@ -473,6 +473,11 @@ pub enum CheckedCoreBodyTerm {
     ErasedConstructorArgument {
         term: Vec<u8>,
     },
+    /// A type-level application argument. Its checked bytes stay hash-covered;
+    /// at runtime it is a placeholder that no well-typed term can eliminate.
+    CarriedTypeArgument {
+        term: Vec<u8>,
+    },
     ErasedOmegaSubterm,
     /// An absurd elimination whose checked proof child is erased.
     Unreachable,
@@ -1531,7 +1536,7 @@ pub fn checked_core_body_view_for_selection(
     for symbol in &selection.reachable_declarations {
         declarations.insert(
             symbol.clone(),
-            decode_declaration_body_view(semantic, selection, symbol)?,
+            decode_declaration_body_view(semantic, selection, symbol, BodyTypeArguments::Carry)?,
         );
     }
 
@@ -1559,6 +1564,28 @@ pub(crate) fn validated_declaration_body_view(
     selection: &CheckedCoreBodyViewSelection,
     symbol: &StableSymbol,
 ) -> Result<CheckedCoreDeclarationBodyView, CheckedCoreBodyViewError> {
+    validated_declaration_body_view_with_type_arguments(
+        validated,
+        selection,
+        symbol,
+        BodyTypeArguments::Carry,
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum BodyTypeArguments {
+    Carry,
+    /// Source denotation coverage must not mistake a native placeholder for
+    /// a structural traversal of its checked term.
+    Structural,
+}
+
+pub(crate) fn validated_declaration_body_view_with_type_arguments(
+    validated: ValidatedCheckedCorePackage<'_>,
+    selection: &CheckedCoreBodyViewSelection,
+    symbol: &StableSymbol,
+    type_arguments: BodyTypeArguments,
+) -> Result<CheckedCoreDeclarationBodyView, CheckedCoreBodyViewError> {
     let semantic = check_selection_against_package(validated.package(), selection)?;
     if !selection.reachable_declarations.contains(symbol) {
         return Err(
@@ -1568,7 +1595,7 @@ pub(crate) fn validated_declaration_body_view(
             },
         );
     }
-    decode_declaration_body_view(semantic, selection, symbol)
+    decode_declaration_body_view(semantic, selection, symbol, type_arguments)
 }
 
 /// Decide whether a checked runtime match actually consumes a computational
@@ -1635,6 +1662,7 @@ pub(crate) fn checked_runtime_match_census(
             | CheckedCoreBodyTerm::PrimitiveLiteral(_)
             | CheckedCoreBodyTerm::ConstructorReference(_)
             | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+            | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
             | CheckedCoreBodyTerm::ErasedOmegaSubterm
             | CheckedCoreBodyTerm::Unreachable => {}
             CheckedCoreBodyTerm::PrimitiveApplication(view) => {
@@ -1722,6 +1750,7 @@ fn runtime_body_references_outer_binder_range(
         | CheckedCoreBodyTerm::PrimitiveLiteral(_)
         | CheckedCoreBodyTerm::ConstructorReference(_)
         | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
         | CheckedCoreBodyTerm::ErasedOmegaSubterm
         | CheckedCoreBodyTerm::Unreachable => false,
         CheckedCoreBodyTerm::PrimitiveApplication(view) => view.arguments.iter().any(|child| {
@@ -1824,6 +1853,7 @@ fn decode_declaration_body_view(
     semantic: &CheckedCoreSemanticInputs,
     selection: &CheckedCoreBodyViewSelection,
     symbol: &StableSymbol,
+    type_arguments: BodyTypeArguments,
 ) -> Result<CheckedCoreDeclarationBodyView, CheckedCoreBodyViewError> {
     let bytes = semantic.declarations.get(symbol).ok_or_else(|| {
         CheckedCoreBodyViewError::MissingDeclarationBody {
@@ -1831,6 +1861,7 @@ fn decode_declaration_body_view(
         }
     })?;
     let mut cursor = CanonicalCursor::new(bytes);
+    cursor.body_type_arguments = type_arguments;
     let kind = cursor
         .read_tag()
         .map_err(|reason| malformed_body(symbol, reason))?;
@@ -3070,14 +3101,20 @@ impl CanonicalSink {
     }
 }
 
+#[derive(Clone, Copy)]
 struct CanonicalCursor<'a> {
     bytes: &'a [u8],
     pos: usize,
+    body_type_arguments: BodyTypeArguments,
 }
 
 impl<'a> CanonicalCursor<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, pos: 0 }
+        Self {
+            bytes,
+            pos: 0,
+            body_type_arguments: BodyTypeArguments::Carry,
+        }
     }
 
     fn remaining(&self) -> usize {
@@ -3406,6 +3443,11 @@ fn decode_supported_body_term_after_tag(
                     term: capture_canonical_term(cursor)
                         .map_err(|reason| malformed_body(owner, reason))?,
                 })
+            } else if let Some(term) =
+                carried_type_argument(cursor, semantic, type_context)
+                    .map_err(|reason| malformed_body(owner, reason))?
+            {
+                Box::new(CheckedCoreBodyTerm::CarriedTypeArgument { term })
             } else {
                 Box::new(decode_supported_body_term(
                     cursor,
@@ -4001,10 +4043,7 @@ fn decode_structural_sigma_projection(
     plan: Option<&ErasureDecodeContext<'_>>,
 ) -> Result<Option<CheckedCoreBodyTerm>, CheckedCoreBodyViewError> {
     let start = cursor.pos;
-    let mut probe = CanonicalCursor {
-        bytes: cursor.bytes,
-        pos: start,
-    };
+    let mut probe = *cursor;
     let base_tag = probe
         .read_tag()
         .map_err(|reason| malformed_body(owner, reason))?;
@@ -5156,6 +5195,73 @@ fn delivered_sort_kind(
         _ => return Ok(None),
     };
     Ok(if cursor.remaining() == 0 { kind } else { None })
+}
+
+/// Consume the next argument when it is a type: a sort, a type former, or a
+/// spine whose head's checked type ends in a sort after its arguments and any
+/// remaining binders. A bare variable remains an ordinary runtime reference;
+/// only a variable-headed application can use the binder-type path. Otherwise
+/// the cursor is left at the argument.
+fn carried_type_argument(
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
+) -> Result<Option<Vec<u8>>, String> {
+    if matches!(cursor.body_type_arguments, BodyTypeArguments::Structural) {
+        return Ok(None);
+    }
+    let start = cursor.pos;
+    let term = capture_canonical_term(cursor)?;
+    if checked_type_level_term(semantic, type_context, &term)? {
+        return Ok(Some(term));
+    }
+    cursor.pos = start;
+    Ok(None)
+}
+
+fn checked_type_level_term(
+    semantic: &CheckedCoreSemanticInputs,
+    type_context: &[Vec<u8>],
+    term: &[u8],
+) -> Result<bool, String> {
+    let mut cursor = CanonicalCursor::new(term);
+    let mut arity = 0usize;
+    let head_type = loop {
+        match cursor.read_tag()?.as_str() {
+            "type" | "omega" | "pi" | "sigma" | "eq" | "trunc" => return Ok(true),
+            "app" => arity += 1,
+            "const" | "ind_former" => {
+                let symbol = decode_stable_symbol(&mut cursor)?;
+                break delivered_declaration_type(semantic, &symbol)?;
+            }
+            "var" if arity != 0 => {
+                let index = usize::try_from(cursor.read_u64()?)
+                    .map_err(|_| "variable index does not fit usize".to_string())?;
+                break type_context.get(index).cloned();
+            }
+            _ => return Ok(false),
+        }
+    };
+    let Some(mut head_type) = head_type else {
+        return Ok(false);
+    };
+    let mut peeled = 0usize;
+    loop {
+        if delivered_sort_literal(semantic, &head_type)?.is_some() {
+            return Ok(peeled >= arity);
+        }
+        let mut binder = CanonicalCursor::new(&head_type);
+        if binder.read_tag()? != "pi" {
+            return Ok(false);
+        }
+        skip_term(&mut binder)?;
+        let codomain = capture_canonical_term(&mut binder)?;
+        if binder.remaining() != 0 {
+            return Ok(false);
+        }
+        head_type = codomain;
+        peeled += 1;
+    }
 }
 
 fn head_spine_sort_kind(

@@ -1,0 +1,20 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+import Data.Collections.Derived (nth)
+
+data Color = Red | Blue
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match nth Color (Suc Zero) (Cons Color Red (Cons Color Blue (Nil Color))) {
+    None ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+    Some c ↦
+      match c {
+        Red ↦ host_pure AFull ExitCode (ExitCode.Failure 3);
+        Blue ↦ host_pure AFull ExitCode (ExitCode.Failure 5)
+      }
+  }
