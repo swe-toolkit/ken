@@ -354,10 +354,8 @@ impl HostOpV1 {
             Self::NetListenReusable
             | Self::NetStreamOptionSet
             | Self::NetStreamOptionGet => HostOpAvailabilityV1::NativeTested,
-            // PX11-INJECTED-RESOLVER: interpreter only; a native build of a
-            // caller refuses by the same typed cause.
-            Self::ResolveName
-            | Self::ReadinessOpen
+            Self::ResolveName => HostOpAvailabilityV1::NativeTested,
+            Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
             | Self::ReadinessRearm
@@ -387,8 +385,7 @@ impl HostOpV1 {
             HostOpAvailabilityV1::NativeTested => true,
             HostOpAvailabilityV1::RepresentedUnavailable => matches!(
                 self,
-                Self::ResolveName
-                    | Self::ReadinessOpen
+                Self::ReadinessOpen
                     | Self::ReadinessRegister
                     | Self::ReadinessDeregister
                     | Self::ReadinessRearm
@@ -501,7 +498,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 54] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 55] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -556,6 +553,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 54] = [
     HostOpV1::NetListenReusable,
     HostOpV1::NetStreamOptionSet,
     HostOpV1::NetStreamOptionGet,
+    HostOpV1::ResolveName,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -626,6 +624,7 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_child_exit_tag: u64,
     pub reply_socket_address_tag: u64,
     pub reply_datagram_receipt_tag: u64,
+    pub reply_socket_addresses_tag: u64,
     pub reply_datagram_received_offset: u32,
     pub reply_datagram_span_start_offset: u32,
     pub reply_datagram_fit_offset: u32,
@@ -1072,6 +1071,7 @@ pub fn host_effect_wire_layout_v1(
         reply_child_exit_tag: generated_binding("tag", "reply.child_exit")?,
         reply_socket_address_tag: generated_binding("tag", "reply.socket_address")?,
         reply_datagram_receipt_tag: generated_binding("tag", "reply.datagram_receipt")?,
+        reply_socket_addresses_tag: generated_binding("tag", "reply.socket_addresses")?,
         reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
         reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
         reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
@@ -7284,7 +7284,6 @@ mod tests {
     fn executor_admits_exactly_native_tested_plus_interpreter_only_set() {
         use std::collections::BTreeSet;
         let expected_interpreter_only = [
-            HostOpV1::ResolveName,
             HostOpV1::ReadinessOpen,
             HostOpV1::ReadinessRegister,
             HostOpV1::ReadinessDeregister,
@@ -7338,6 +7337,7 @@ mod tests {
             HostOpV1::NetListenReusable,
             HostOpV1::NetStreamOptionSet,
             HostOpV1::NetStreamOptionGet,
+            HostOpV1::ResolveName,
         ] {
             assert!(NATIVE_TESTED_TARGETS_V1.contains(&op), "missing {op:?}");
             assert!(op.executor_admits(), "unavailable {op:?}");

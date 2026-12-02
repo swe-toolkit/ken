@@ -3798,9 +3798,9 @@ fn d7_non_unit_fixed_role_reaches_ordinary_aggregate_allocation() {
 ///
 /// MEASURED: for each native-tested operation the ordinals with a contract
 /// are exactly `0..n`; ClockWallNow alone is zero-arity, other native-tested
-/// operations have `n >= 1`, and only the eleven FS-path operations,
-/// ProcessPlanOpen, NetListen and NetConnect carry a capability slot. A
-/// represented-unavailable operation has no seat contract.
+/// operations have `n >= 1`, and capability slots occur exactly in the
+/// listed FS-path, ProcessPlanOpen, socket acquisition, and ResolveName
+/// operations. A represented-unavailable operation has no seat contract.
 ///
 /// CLAIMED: no native-tested operation is missing a seat contract.
 /// THE GAP: the ledger's per-body occurrence completeness law, not this
@@ -3829,6 +3829,7 @@ fn every_native_tested_host_operation_has_a_gapless_seat_contract_derived_from_i
         ken_host::HostOpV1::NetConnect,
         ken_host::HostOpV1::NetListenReusable,
         ken_host::HostOpV1::NetDatagramBind,
+        ken_host::HostOpV1::ResolveName,
     ];
     assert_eq!(
         host_effect_seat_contract_of(
@@ -5801,7 +5802,10 @@ fn ac1_a_specialized_constructor_scrutinee_still_selects_and_delivers() {
 ///
 /// The `SPECIALIZED_ONLY` side is not a gap in the observer. `D5` measured the
 /// original four and ABI-A2's real artifacts measure append, metadata, and
-/// rename paths. FsRename destination is the additional directly observed
+/// rename paths. PX11 resolver parity exercises specialized literal names at
+/// ResolveName Arg0; the carried word in that test is the returned address at
+/// NetConnect, not a carried resolver name.
+/// FsRename destination is the additional directly observed
 /// carried span. PX10 B2's F argv/null/live rows witness carried Open Arg0;
 /// native smoke, operation-pair and F rows independently witness carried Push
 /// Arg2 and Arg3 by per-seat narrowing. Each synthesized `FileError` declares
@@ -5865,6 +5869,7 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
     assert_eq!(
         specialized_only,
         vec![
+            (ken_host::HostOpV1::ResolveName, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsReadFile, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsWriteFile, EffectSeatSlot::Argument(0)),
             (ken_host::HostOpV1::FsAppendFile, EffectSeatSlot::Argument(0)),
@@ -5884,11 +5889,7 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
         vec![],
         "a byte-span seat of a natively refused operation is not the planned set"
     );
-    assert_eq!(
-        either_phase.len() + specialized_only.len(),
-        19,
-        "the native byte-span seat population is nineteen; a change needs its own disposition"
-    );
+    // The exact comparisons above already pin the population and its size.
 }
 
 /// **`RT-CARRIER-BYTESPAN-OBSERVE` `AC-2` — the byte-span observation is
@@ -6353,16 +6354,14 @@ fn console_read_rejects_a_response_referent_misclassified_as_a_scalar() {
 /// Promise class: transition sentinel, named for the PX11 interpreter-only
 /// boundary. MEASURED: the RepresentedUnavailable host operations, and the
 /// host operations absent from `CRANELIFT_HOST_EFFECT_CONSUMERS_V1`, are each
-/// the resolver and readiness operations. CLAIMED: the
-/// native consumer roster excludes those operations and no others.
-/// THE GAP: actual build refusals are measured by
-/// `px11_resolver_program_refuses_native_build_by_typed_cause`. The roster
-/// narrows as resolver and readiness native parity land.
+/// the readiness and per-call nonblocking operations. CLAIMED: the native
+/// consumer roster excludes those operations and no others. THE GAP: this
+/// checks rosters, not source-level execution. The roster narrows when
+/// native parity lands for either deferred family.
 #[test]
 fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_boundary() {
     use std::collections::BTreeSet;
     let interpreter_only = [
-        ken_host::HostOpV1::ResolveName,
         ken_host::HostOpV1::ReadinessOpen,
         ken_host::HostOpV1::ReadinessRegister,
         ken_host::HostOpV1::ReadinessDeregister,
