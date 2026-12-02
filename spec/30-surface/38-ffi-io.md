@@ -1054,21 +1054,67 @@ paths terminate the process; they leave no live edge state for a child.
 Ignoring SIGPIPE allows a closed stdout to reach the existing
 `IOError.BrokenPipe` result path, rather than terminating the program by
 SIGPIPE. Both `ken run` and the C-started artifact have their own tested
-closed-stdout path. Ken changes no signal mask on either path. With a clean
-launch, all masks are empty; dispositions and masks established by the launcher
-that Ken does not change pass through unchanged. In particular, an inherited
-ignored SIGHUP or SIGINT and a blocked SIGUSR1 are not cleared by Ken.
+closed-stdout path. The C-started artifact changes no signal mask and
+never holds a signal claim. The claim mechanism does not change the
+inherited dispositions for the five claimable signals (§1.16.7).
+The CLI parent's termination re-raise still resets the disposition
+as specified below.
 
-A child process spawned from either live edge starts with the dispositions and
-mask that edge inherited, except that every disposition Ken established is
-returned to `SIG_DFL`. In the current inventory this requires an explicit
-SIGPIPE reset on both paths: an ignored action survives `exec`. Caught
-SIGSEGV/SIGBUS actions on the `ken run` path return to `SIG_DFL` automatically
-on `exec`; the artifact has no caught actions. A glibc-internal caught signal
-33 also resets on `exec` and is not a Ken setting. The child inherits its
-signal mask unchanged: neither a blanket empty-mask reset nor a
-`SETSIGMASK` spawn action follows from this contract. PX10 must explicitly
-reset SIGPIPE rather than relying on a particular Rust runtime's spawn choice.
+**Worker masks.** Let `M0` be the inherited mask and `FIVE` the set of
+claimable signals. Before spawning any threads, the worker saves `M0`
+and blocks `FIVE` on its main thread. The lifeline thread inherits that
+mask. The `ken-elaboration` thread, which runs the program, restores
+`M0` before running it and adds blocks only while a claim is live.
+The worker's main and lifeline threads block `FIVE` for their whole
+lives. Transient threads created by the program thread and joined
+within one host operation inherit its mask, including any live claims.
+A runtime thread that can outlive a host operation must be created
+from a thread that blocks `FIVE`.
+
+**Parent forwarding.** The single-threaded CLI parent starts the
+worker before adding any signal blocks, so the worker inherits `M0`.
+The parent then blocks `F = FIVE` minus `M0` and waits without polling
+for either a signal in `F` on its signalfd or the worker's exit. It
+forwards each signal it reads to the unreaped worker as a
+process-directed signal. The worker's pid cannot be reused before it
+is reaped; `ESRCH` after worker exit is ignored. The parent leaves `F`
+blocked on normal exit. If it re-raises the worker's terminating
+signal, it sets that signal to `SIG_DFL`, unblocks it if it belongs to
+`F`, then raises it. The parent-death lifeline remains independent of
+forwarding; in particular, forwarding cannot replace it for SIGKILL.
+
+Signals blocked by the launcher are not forwarded and stay pending
+in the parent. The parent forwards a signal in `F` even if its
+inherited disposition is `SIG_IGN`: a blocked signal can still be
+read from the descriptor. Without a claim, an unblocked signal in
+`FIVE` reaches the worker's program thread by its inherited disposition;
+an inherited ignore is still an ignore.
+
+**Delivery boundaries.** A signal sent to both parent and worker,
+for example a terminal's process-group SIGINT, can reach the worker
+once directly and once by forwarding. Standard signals coalesce only
+while pending, so a claim may read one or two deliveries. A program
+should treat either as the same request, not count sends from takes.
+A thread-directed signal aimed at the worker's main or lifeline thread
+stays pending on that thread and is not readable by the program
+thread's claim. In-process embedding has no `ken run` mask or forwarding
+posture. For reliable process-directed delivery there, every other
+thread must block the five claimable signals.
+
+**Spawn inheritance.** A spawned child inherits the spawning thread's
+mask, except that signals a live claim added to that mask are removed
+(§1.16.7). This preserves all launcher blocks and leaves the mask it
+would have inherited without a claim. Without any claim-added bits,
+inherit the mask unchanged: there is no blanket empty-mask reset and
+no `SETSIGMASK` spawn action. If there are claim-added bits, use
+`SETSIGMASK` to install just the mask with those bits removed.
+Dispositions Ken established return to `SIG_DFL` in the child. This
+requires an explicit SIGPIPE reset on both paths: an ignored action
+survives `exec`. Caught SIGSEGV/SIGBUS actions on the `ken run` path
+return to `SIG_DFL` automatically on `exec`; the artifact has no such
+caught actions. The glibc-internal caught signal 33 likewise resets on
+`exec` and is not a Ken setting. PX10 explicitly resets SIGPIPE rather
+than relying on a particular Rust runtime's spawn choice.
 
 ### 1.11 Bracketed child spawn plans and wait (PX10-SPAWN-PLAN-WAIT)
 
@@ -1322,8 +1368,9 @@ checked `IOError` identities:
 
 The child begins with SIGPIPE at `SIG_DFL`: the spawn path explicitly
 resets Ken's ignored SIGPIPE, rather than relying on a particular Rust
-runtime. Its signal mask is inherited unchanged from the **spawning
-thread**, not cleared. Other inherited dispositions that Ken did not
+runtime. Its signal mask is inherited from the **spawning thread**, not
+cleared, except that signals a live claim added to that thread's mask
+are removed (§1.16.7). Other inherited dispositions that Ken did not
 establish remain inherited as in §1.10; caught actions reset on exec.
 No post-fork Ken callback or Ken code runs before exec. The public
 contract is the observed descriptor, signal, result and authority
@@ -2495,10 +2542,13 @@ both exact checked constructors, not their spellings.
 `sleep_until` takes a `Deadline`. Its nanosecond operand `d` must satisfy
 `0 ≤ d < 2^64`. With an admitted operand, sleep returns `Unit` only once
 that same clock reads at or past `d`. An already reached deadline returns
-without suspending. Sleep is uncancellable; cancellation is left to PX12.
-Outside the domain, both lanes refuse the effect with the same terminal
-class and no `ClockSleepUntil` trace event. There is no successful return
-for an out-of-domain deadline.
+without suspending. Sleep is uncancellable. A claimed signal stays
+pending during sleep and does not end it; an unclaimed signal follows
+its disposition. A program that must notice a signal while waiting uses
+`readiness_wait` on a set holding a registered signal claim, with the
+same deadline (§1.16.7). Outside the domain, both lanes refuse the effect
+with the same terminal class and no `ClockSleepUntil` trace event. There
+is no successful return for an out-of-domain deadline.
 
 `random_bytes` takes an `Int` count `n` and returns `Result IOError Bytes`.
 For `0 ≤ n ≤ MAX_ENTROPY_REQUEST_BYTES_V1` (1024 bytes), success returns
@@ -2636,7 +2686,7 @@ from Inc B.
 
 | Interest | Admitted kinds | Registered epoll bit | Report mask intersects |
 |---|---|---|---|
-| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram`, `PipeRead`, `EventCounter`, `MonotonicTimer` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
+| `ReadableInterest` | `SocketStream`, `SocketListener`, `SocketDatagram`, `PipeRead`, `EventCounter`, `MonotonicTimer`, `SignalClaim` | `EPOLLIN` | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
 | `WritableInterest` | `SocketStream`, `SocketDatagram`, `PipeWrite` | `EPOLLOUT` | `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP` |
 | `PeerClosedInterest` | `SocketStream`, `PipeRead` | `EPOLLRDHUP` | `EPOLLRDHUP`, `EPOLLERR`, `EPOLLHUP` |
 | `ChildExitedInterest` | `ChildProcess` (accepted from Inc B) | `EPOLLIN` on the held pidfd | `EPOLLIN`, `EPOLLERR`, `EPOLLHUP` |
@@ -2714,10 +2764,11 @@ Registration checks and acts in this order:
    `ChildExitedInterest`. Then check the mode: `LevelTriggered` fits
    any admitted kind; `EdgeTriggered` and `OneShot` fit only
    `SocketStream`, `SocketListener`, `SocketDatagram`, `EventCounter`
-   (§1.16.5) and `MonotonicTimer` (§1.16.6). For any other admitted kind,
-   including `PipeRead` and `PipeWrite`, these two modes return
-   `ResourceHostIO IOError.InvalidInput`. This mode check does not admit
-   a kind or interest refused by the earlier checks.
+   (§1.16.5), `MonotonicTimer` (§1.16.6) and `SignalClaim` (§1.16.7).
+   For any other admitted kind, including `PipeRead` and `PipeWrite`,
+   these two modes return `ResourceHostIO IOError.InvalidInput`. This
+   mode check does not admit a kind or interest refused by the earlier
+   checks.
 3. Refuse a duplicate tag or a duplicate member in this set with
    `ResourceHostIO IOError.AlreadyExists`. Member identity includes the
    generation: reusing a slot does not make its new member a duplicate
@@ -2788,12 +2839,12 @@ one event per registration and no more than the registration count.
 `ReadinessReady` carries a head and a tail, so a ready result cannot be
 empty. The events are in ascending tag order, each tag labeled with its
 registered interest if ready, or with `MemberReleased` if no longer live.
-There is no separate cancellation error: in this single-threaded slice,
-the two normal outcomes other than member readiness are deadline expiry
-(`ReadinessExpired`) and member release (`MemberReleased` inside a ready
-result). Errors still use `ResourceError`. Signal-driven cancellation of
-wait and `sleep_until` is the signalfd successor, not a new outcome form
-here.
+There is no separate cancellation error. The two normal outcomes other
+than member readiness are deadline expiry (`ReadinessExpired`) and
+member release (`MemberReleased` inside a ready result). Errors still
+use `ResourceError`. Signal-driven cancellation uses a registered
+signal claim (§1.16.7) reported as member readiness, not a new outcome
+form.
 
 After admitting the set, a wait checks and acts in this order:
 
@@ -2848,8 +2899,9 @@ planning and effect lowering refuses a native build that uses them with
 `N0001` (`native.fragment`, `LoweringCause::Fragment`):
 `effect <owner>::FSOp.<code> is a represented unavailable lane`, with
 decimal codes 2305–2309 for the operations in §1.16.1, in table order.
-The event-counter codes are 2310–2312 (§1.16.5), and the timer codes are
-2313–2316 (§1.16.6). For an edge or one-shot program using only the
+The event-counter codes are 2310–2312 (§1.16.5), the timer codes are
+2313–2316 (§1.16.6), and the signal-claim codes are 2317–2318
+(§1.16.7). For an edge or one-shot program using only the
 §1.16.1 readiness operations, the first readiness refusal can name any
 applicable code in 2305–2309, not necessarily 2309.
 In the C ABI catalog, `ReadinessRearm` (`0905`) is `unavailable` and uses
@@ -2908,9 +2960,10 @@ masks, socket or child events, operations, ABI, wire encoding or native
 refusal.
 
 `PX12-EVENTFD` adds registrable event counters as specified in §1.16.5,
-and `PX12-TIMERFD` adds registrable monotonic timers as specified in
-§1.16.6. `PX12-SIGNALFD` adds a registrable resource with
-`ReadableInterest` and supplies cancellation for waits and `sleep_until`.
+`PX12-TIMERFD` adds registrable monotonic timers as specified in
+§1.16.6, and `PX12-SIGNALFD` adds registrable signal claims as specified
+in §1.16.7. Signal readiness can end a wait; `sleep_until` remains
+uncancellable.
 `PX12-NATIVE-READINESS-PARITY` adds native lowering of the original four
 readiness operations after Inc B of readiness wait. The remaining
 successors do not change this contract in advance. This slice adds no
@@ -2965,7 +3018,8 @@ tag 21). Take replies `EventCount(u64)` or `WouldBlock`. Append
 `EventCount` at reply tag 22; neither retired tag 13 nor unused tag 14
 is reused. The wire admits `EventCount` only for `EventCounterTake`
 and `MonotonicTimerTake` (§1.16.6) and extends the existing `WouldBlock`
-request roster, among counter operations, only with Add and Take. The
+request roster, among counter operations, only with Add and Take.
+`SignalClaimTake` also joins the `WouldBlock` roster (§1.16.7). The
 interpreter uses the same reply restrictions. Existing encodings and
 the five nonblocking socket operations' reply shapes are unchanged.
 
@@ -3289,6 +3343,194 @@ kind and operations, without new native-tested or consumer rows.
 No existing kind's interests, report masks, events or wire encodings
 change. No §1.15 clock operation changes, and no second thread, signal
 handler, wall clock, kernel rule or trusted postulate is introduced.
+
+#### 1.16.7 Signal claims
+
+**Kind and public surface.** Append `ResourceKind.SignalClaim` after
+`MonotonicTimer` as the fourteenth resource kind. Its host counterpart
+`ResourceKindV1::SignalClaim` is last in the kind catalog, with wire and
+C ABI catalog tag 13 (`resource_kind.SignalClaim`). The
+`ResourceOwnerV1::SignalClaim` owner holds the descriptor and two bit
+sets: `claimed` for the signals in the claim and `added` for the signals
+newly blocked by it. Insert it through normal owner insertion
+with `RightSet::NONE` and no originating grant, not through socket-owner
+insertion.
+
+Strict source imports `Signal`, its five constructors and both
+procedures from `Capability.System.Readiness`. The prelude declares
+`Signal` immediately after `Nonblocking`, before the private `FSOp`
+constructors that use it. A claim changes only how the program's own
+process receives signals. The claim operations send nothing and touch no
+other process, so they visit `[FS]` like the counter and timer, without
+a grant. No authority, capability, row label or program-admission
+rule is added.
+
+```ken
+data Signal = Hangup | Interrupt | User1 | User2 | Terminate
+
+proc with_signal_claim (a : Auth) (e : Type) (r : Type) (signals : List Signal)
+  (body : Resource ResourceKind.SignalClaim -> HostIO a (ResourceBodyResult e r))
+  : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS]
+proc signal_claim_take (a : Auth) (claim : Resource ResourceKind.SignalClaim)
+  : HostIO a (Result ResourceError (Nonblocking Signal)) visits [FS]
+```
+
+Only these five signals are claimable. The host maps them to `SIGHUP`,
+`SIGINT`, `SIGUSR1`, `SIGUSR2` and `SIGTERM` through the OS constants,
+not platform-specific numeric literals. There is no numeric claim
+operand. Uncatchable `SIGKILL` and `SIGSTOP`, Ken-reserved `SIGPIPE`,
+`SIGSEGV`, `SIGBUS`, `SIGABRT` and `SIGCHLD`, and glibc's internal
+signals 32 and 33 are unrepresentable as claims, not runtime refusal
+cases. Other signals are outside this contract; an unsupported signal
+name is not a constructor of `Signal`.
+
+The bracket acquires through `PrivateSignalClaimOpen a signals`.
+`private_signal_claim_after_acquire` follows the timer bracket and
+settles through `PrivateBracketRelease a ResourceKind.SignalClaim`.
+Settlement uses `ResourceRelease`; there is no new release operation.
+
+**Operations and wire.** Append both operations after `MonotonicTimerTake`
+in the readiness family `0x09`, in this order:
+
+| Host operation | Code | Decimal | Resource inputs | Request operands | Request tag |
+|---|---|---|---|---|---|
+| `SignalClaimOpen` | `0x090D` | 2317 | none | `signals: u8` | 77 |
+| `SignalClaimTake` | `0x090E` | 2318 | `Target(claim)` | none | 78 |
+
+`SignalV1` indices 0–4 follow the five constructor declarations in
+order. The canonical request `SignalClaimOpen { signals: u8 }` carries
+one byte after its tag, with bit `i` denoting index `i`. The wire accepts
+any byte; the host checks the set. `SignalClaimTake` has only its tag.
+Open replies `ResourceAcquired` with kind `SignalClaim`. Take replies
+`SignalReceived(SignalV1)` or the existing `WouldBlock` (tag 21).
+`SignalReceived` appends reply tag 23 followed by the signal's index
+byte; an index outside 0–4 is malformed. The wire and interpreter admit
+`SignalReceived` only for `SignalClaimTake`. Only Take, not Open, joins
+the `WouldBlock` admission roster. Existing request and reply encodings
+stay unchanged.
+
+Append the checked private `FSOp` constructors after
+`PrivateMonotonicTimerTake`:
+
+| Private `FSOp` constructor and operands | `fs_resp` |
+|---|---|
+| `PrivateSignalClaimOpen a signals` | `Result ResourceError (Resource ResourceKind.SignalClaim)` |
+| `PrivateSignalClaimTake a claim` | `Result ResourceError (Nonblocking Signal)` |
+
+`px12_signal_op_ids` carries both checked constructor identities in
+operation order; `px12_kind_ids` appends the kind in its fourth slot.
+For Open, decode the list by its checked `Nil` and `Cons` identities
+and each element by its checked nullary identity in `px12_signal_ids`,
+not by spelling. Refuse malformed shapes. Fold duplicate constructors
+into the same bit. On Take, reify `SignalReceived` with the checked
+`Completed`, the `Signal` former and the corresponding checked
+`Signal` constructor. Reify `WouldBlock` at the same checked `Signal`
+type, using the existing `Nonblocking` identity.
+
+**Opening, taking and releasing.** Open checks and acts in this order:
+
+1. An empty set or any bit 5–7 gives `ResourceHostIO IOError.InvalidInput`
+   before a syscall. In particular, `[]` is refused, but `[User1, User1]`
+   denotes the same set as `[User1]`.
+2. An overlap with any live claim gives
+   `ResourceHostIO IOError.AlreadyExists` before a syscall. A disjoint
+   second claim is allowed. The process-wide registry keeps live claimed
+   sets disjoint, so each signal has at most one reader.
+3. Create `signalfd(-1, mask, SFD_NONBLOCK | SFD_CLOEXEC)`. A failure
+   retains its I/O identity without changing the thread's mask.
+4. Block the claimed signals on the program thread with `pthread_sigmask`.
+   Record as added only those signals not already blocked there. The
+   claim starts when this block succeeds: a signal delivered between
+   descriptor creation and blocking still follows its disposition.
+   Record the claimed and added sets and insert the owner.
+
+Take admits the claim (`Closed` if released), binds only
+`(Target, claim)`, then reads one 128-byte `signalfd_siginfo` record.
+With no unread signal, use §1.16.5's empty-take ruling: decide raw
+`EAGAIN` or `EWOULDBLOCK` in the leaf before I/O error mapping and
+return `Ok (Nonblocking.WouldBlock Signal)`. A full record for a
+claimed signal returns `Ok (Nonblocking.Completed Signal s)`, where
+`s` is the mapped signal. Any other successful read length or a signal
+outside the claim gives `ResourceError.InvalidBounds`; Linux does not
+produce either for this descriptor. Other errors retain their I/O
+identity. `WouldBlock` is not an error or retry class (§1.13.4).
+
+A take consumes one unread claimed signal. Another delivery of the
+same signal while it is unread coalesces; it is not queued again.
+Order among distinct unread signals is unspecified. The claim can
+read a blocked signal even when its inherited disposition is `SIG_IGN`.
+The result contains only the `Signal`, not a sender pid or other
+metadata: a forwarded signal's sender would be the CLI parent.
+
+Settlement and every other owner-drop path, including host teardown,
+perform the same sequence: drain to `EAGAIN` and discard the unread
+signals, close the descriptor, unblock exactly the added set, and
+remove the claim's registry bits. Previously blocked signals stay
+blocked. A claimed signal that arrives after the drain but before
+unblocking follows its disposition at unblock if the claim added its
+block. Claim, take, wait and release run on the program thread: the
+mask is per-thread and signalfd readiness is evaluated for the waiting
+thread. See §1.10 for the worker and parent posture and the child-mask
+exception, and §1.15 for uncancellable sleep.
+
+**Fit and reports.** Only `ReadableInterest` fits a signal claim, in
+all three modes. Admission comes first (`Closed` if released).
+`WritableInterest`, `PeerClosedInterest` and `ChildExitedInterest`
+return `ResourceHostIO IOError.InvalidInput` before Member binding or
+a syscall. Register the held descriptor with `EPOLLIN` and the existing
+report mask (`EPOLLIN`, `EPOLLERR`, `EPOLLHUP`). The descriptor does not
+raise `EPOLLOUT`.
+
+- `LevelTriggered` reports `MemberReady tag ReadableInterest` on
+  successive waits while a claimed signal is unread.
+- `EdgeTriggered` reports delivery of a claimed signal not already
+  unread. A repeat of the same still-unread signal coalesces and does
+  not report again; a different newly pending signal reports. After
+  takes drain the claim, another delivery reports.
+- `OneShot` reports once, then no ordinary readiness until
+  `readiness_rearm`. A re-arm with signals still unread makes the
+  next wait report readiness.
+
+Closing a registered claim removes its descriptor from epoll. Unless
+already deregistered, the wait sweep reports `MemberReleased tag` once
+and retires it, armed or not (§1.16.3). Its lifetime plan is in spec 71
+§2.3. Existing kinds' interests, mode fits and events do not change.
+
+**Error context.** In `Capability.System.Error`, append `ClaimSignals`
+and `TakeSignal` to `ReadinessOperation` after `TakeMonotonicTimer`,
+in that order. Both are `NonIdempotent`: one acquires and the other
+consumes. Append the nullary `SignalClaimResource` after
+`MonotonicTimerResource` in `ResourceRef`; it carries no token or
+descriptor. Wrap only a `ResourceHostIO` cause with `MkSystemError`,
+using `ReadinessOp` with the matching case, `SignalClaimResource`, the
+original `IOError` and `NoSafeContext`. No `IOError` case is added.
+
+**Lane and C ABI.** Both operations are nonambient and
+`RepresentedUnavailable`, admitted by `executor_admits` only on the
+interpreter lane. They require no grant. They have no Cranelift
+consumers or native emitters. The native `N0001` refusal in §1.16.4
+applies with codes 2317 and 2318. To distinguish that refusal, use a
+checked signal-only program with no other unavailable operation. It
+must refuse at either code; planner order does not guarantee which.
+A program that also uses `readiness_wait` can refuse at 2308 and does
+not distinguish the signal operations' availability. The interpreter's
+ability to receive a signal is independent of this native refusal.
+
+The C ABI catalog appends these `unavailable` rows after
+`MonotonicTimerTake`:
+
+| Operation | Code | Request record | Fields |
+|---|---|---|---|
+| `SignalClaimOpen` | `090D` | `SignalClaimOpenRequestV1` | `uint64_t signals;` |
+| `SignalClaimTake` | `090E` | `SignalClaimRequestV1` | `uint64_t claim;` |
+
+The C ABI gate returns `OperationUnavailable` and the native request
+decoder returns `Err(-3)`. `SignalReceived` is unsupported in C ABI
+reply reification, like `EventCount`. Extend the exhaustive unavailable
+arms and resource-kind role under §1.16.4's census; no native-tested
+or consumer rows are added. There is no native signal claim, and the
+C-started artifact's posture does not change. The claim uses no signal
+handler, kernel rule or postulate.
 
 ## 2. The FFI surface — the `foreign` declaration
 

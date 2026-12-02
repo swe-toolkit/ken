@@ -13,6 +13,8 @@ PX12-EVENTFD Architect AC-0: `evt_xxtdvmd7w3sq` on exact base
 `1b9e29428e82068bba9b8f8b4568590cec13b887`.
 PX12-TIMERFD Architect AC-0: `evt_7qge9qddm64f8` on exact base
 `fffe42d9f6a530573ec131d62b4ca9b67f10dfea`.
+PX12-SIGNALFD Architect AC-0: `evt_3rtqj6cb0hpae` on exact base
+`3ac4e7e754d17346235a9fd9a82b757d57b2897d`.
 Parent: `26d97b31f91bad317759fa7ab23c520469f8e47a`.
 
 This seed retains the Inc A socket cases and `PX12-PIPE-READINESS`
@@ -20,13 +22,14 @@ This seed retains the Inc A socket cases and `PX12-PIPE-READINESS`
 modes and one-shot re-arm; the separate `seed-readiness-wait-child.md`
 covers Inc B child members. `PX12-EVENTFD` adds `EventCounter`, and
 `PX12-TIMERFD` adds `MonotonicTimer`; both admit `ReadableInterest` in all
-three modes. The counter's Level, Edge, OneShot, release, refusal,
-overflow, and native-refusal cases follow. Timer expiry-count behavior and
-its distinct Edge/OneShot report delivery are in
-`seed-monotonic-timer.md`. `PipeRead` admits `ReadableInterest` and
+three modes. `PX12-SIGNALFD` adds `SignalClaim` with the same fit and modes;
+its signal-specific cases are in `seed-signal-claim.md`. The counter's Level,
+Edge, OneShot, release, refusal, overflow, and native-refusal cases follow.
+Timer expiry-count behavior and its distinct Edge/OneShot report delivery are
+in `seed-monotonic-timer.md`. `PipeRead` admits `ReadableInterest` and
 `PeerClosedInterest`; `PipeWrite` admits `WritableInterest`. Both pipe
-kinds remain `LevelTriggered`-only. Pipes, `EventCounter`, and
-`MonotonicTimer` use the host and interpreter lanes; native readiness
+kinds remain `LevelTriggered`-only. Pipes, `EventCounter`, `MonotonicTimer`
+and `SignalClaim` use the host and interpreter lanes; native readiness
 operations retain their typed refusal.
 
 These are authored conformance expectations, not seed or official
@@ -272,6 +275,29 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - why: the timer appends four identities while reusing the existing count
   and empty-read replies only for take operations.
 
+### `surface/ffi-io/signal-claim-wire-identities-and-replies`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4` and `§1.16.7`.
+- given: at the canonical request boundary, encode and decode
+  `SignalClaimOpen { signals }` and `SignalClaimTake`. Exercise each of the
+  five `SignalV1` reply values through `SignalReceived` and test reply
+  admission for both operations.
+- expect: Open and Take use codes `0x090D` and `0x090E` (2317 and 2318),
+  with request tags 77 and 78. Open has no resource input; Take binds
+  `Target(claim)`. Open's canonical request carries a `u8` set whose bit `i`
+  names the `SignalV1` constructor at index `i`; `[User1]` is bit 2. Take has
+  no request operand. Open accepts `ResourceAcquired` with kind
+  `ResourceKind.SignalClaim`. The `SignalReceived` reply uses tag 23 and indices
+  0 through 4 for `Hangup`, `Interrupt`, `User1`, `User2` and `Terminate`.
+- expect: `SignalReceived` and `WouldBlock` are admitted only for
+  `SignalClaimTake`; Open refuses both. Take refuses `ResourceAcquired`.
+  `SignalClaimOpen` refuses `SignalReceived`, and reply index 5 is malformed.
+  Do not pin a diagnostic for malformed reply shapes.
+- why: these appended request and reply identities stay distinct; an empty
+  read is meaningful only for Take, and a typed signal reply is never aliased
+  to another operation.
+
 ### `surface/ffi-io/monotonic-timer-c-abi-unavailability`
 
 - promise class: normative compatibility vector.
@@ -294,6 +320,28 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   builds and exchanges bytes.
 - why: each well-formed record reaches its own unavailable row, gate and
   decoder without introducing native lowering.
+
+### `surface/ffi-io/signal-claim-c-abi-unavailability`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.4` and `§1.16.7`.
+- given: at the C ABI operation boundary, prepare a well-formed record for
+  `SignalClaimOpen` (`0x090D`) using
+  `SignalClaimOpenRequestV1 { signals }`, and for `SignalClaimTake`
+  (`0x090E`) using `SignalClaimRequestV1 { claim }`. Use nonzero fields.
+  Query each catalog/probe entry, `require_native_operation_v1`, and the
+  native request decoder separately. Inspect the `ResourceKind.SignalClaim`
+  catalog row and submit `CanonicalReplyV1::SignalReceived(User1)` to the
+  C ABI reply reifier.
+- expect: both operations are `unavailable`. Open has one `uint64_t signals`
+  field; Take has one `uint64_t claim` field. The kind catalog tag is 13.
+  Each gate call returns `OperationUnavailable` and each decoder returns
+  `Err(-3)`. C ABI reply reification does not support `SignalReceived`. The
+  stream-only native control builds and exchanges bytes.
+- control: the stream-only control rules out blanket refusal; separate valid
+  records make the Open and Take refusal independently observable.
+- why: each appended operation reaches its own C ABI catalog row, gate and
+  decoder; the host request's `u8` mask is not the C record's `uint64_t` field.
 
 ### `surface/ffi-io/event-counter-c-abi-unavailability`
 
@@ -430,8 +478,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - control: `readiness-child-exit-preserves-wait-status` accepts the same
   child kind and interest with `LevelTriggered`.
 - why: `ChildProcess` remains LevelTriggered-only for
-  `ChildExitedInterest`; admitting `EventCounter` or `MonotonicTimer` modes
-  does not widen this separate kind.
+  `ChildExitedInterest`; admitting `EventCounter`, `MonotonicTimer` or
+  `SignalClaim` modes does not widen this separate kind.
 
 ### `surface/ffi-io/readiness-child-one-shot-mode-refused`
 
@@ -445,8 +493,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - control: `readiness-child-exit-preserves-wait-status` accepts the same
   child kind and interest with `LevelTriggered`.
 - why: `ChildProcess` remains LevelTriggered-only for
-  `ChildExitedInterest`; admitting `EventCounter` or `MonotonicTimer` modes
-  does not widen this separate kind.
+  `ChildExitedInterest`; admitting `EventCounter`, `MonotonicTimer` or
+  `SignalClaim` modes does not widen this separate kind.
 
 ## Deadline, release, and authority
 
@@ -570,8 +618,8 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - expect: each recognized non-`LevelTriggered` mode returns
   `ResourceHostIO IOError.InvalidInput` before `epoll_ctl`. The fitted
   `LevelTriggered` registrations remain accepted.
-- why: `EventCounter` and `MonotonicTimer` fit these modes because each
-  has a nonblocking take. `PipeRead` and `PipeWrite` remain
+- why: `EventCounter`, `MonotonicTimer` and `SignalClaim` fit these modes
+  because each has a nonblocking take. `PipeRead` and `PipeWrite` remain
   `LevelTriggered`-only; their transfer operations are not nonblocking.
 
 ### `surface/ffi-io/readiness-pipe-readable-selects-written-end`
@@ -1026,6 +1074,9 @@ Spec Leader clarification
 wait order and single initial zero-timeout poll follow clarification
 `evt_3dp1jsk39tkcg`, which supersedes the corresponding earlier AC-0
 details. The `EPOLLERR`-only mask remains an explicit unwitnessed gap; no
-case claims to cover it. These are authored expectations, not official
-conformance-runner results. No tests, builds, or seed execution were run for
-this child. No CI, publication, or landing result is claimed.
+case claims to cover it. SignalClaim wire and C ABI expectations follow
+Architect AC-0 `evt_3rtqj6cb0hpae` and reviewed Spec child
+`b15902e210af1a050c6dfeb558b8f0538d56b254` (`evt_4r87enpyvd1aj`) on base
+`3ac4e7e754d17346235a9fd9a82b757d57b2897d`. These are authored expectations,
+not official conformance-runner results. No tests, builds, or seed execution
+were run for this child. No CI, publication, or landing result is claimed.

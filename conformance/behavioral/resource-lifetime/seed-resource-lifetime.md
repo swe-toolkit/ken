@@ -2,10 +2,10 @@
 
 Format: `../../README.md`. RL-A–RL-G pin the direct file-only
 `ResourceLifetimeObligation` body in the behavioral export's `T` channel.
-RL-H and RL-I add PX12 readiness-member plans and ordered event bindings,
-including the `PipeRead` and `PipeWrite` extension for
-`PX12-PIPE-READINESS` and `EventCounter` for `PX12-EVENTFD`. RL-J adds the
-`ReadinessRearm` set-only binding.
+RL-H–RL-K extend PX12 readiness-member plans and ordered event bindings,
+including `PipeRead` and `PipeWrite` for `PX12-PIPE-READINESS`, `EventCounter`
+for `PX12-EVENTFD`, `MonotonicTimer` for `PX12-TIMERFD`, and `SignalClaim` for
+`PX12-SIGNALFD`. RL-J adds the `ReadinessRearm` set-only binding.
 These contracts correlate resource lifetimes for external Ward to monitor.
 They do not make resources affine in Ken, discharge the obligation, or
 promote a Ward result to `proved`.
@@ -241,15 +241,20 @@ event(ResourceRelease)
 ### resource-lifetime/readiness-member-plans
 
 - promise class: durable invariant.
-- spec: `71 §2.3` and `38 §1.16.2`, `§1.16.5`, `§1.16.6`.
+- spec: `71 §2.3` and `38 §1.16.2`, `§1.16.5–§1.16.7`.
 - given: a checked target whose denotation-derived `Σ` contains a
   readiness-set acquisition, registration, deregistration, wait, re-arm,
   and release, plus the acquisition, `ReadinessRegister`, and
   `ResourceRelease` for one member of each registrable kind:
   `SocketListener`, `SocketStream`, `SocketDatagram`, `ChildProcess`,
-  `PipeRead`, `PipeWrite`, `EventCounter`, and `MonotonicTimer`. The pipe
-  members also have their `ResourceStreamRead` or `ResourceStreamWrite` use
-  in `Σ`. `EventCounter` and `MonotonicTimer` have no originating grant.
+  `PipeRead`, `PipeWrite`, `EventCounter`, `MonotonicTimer`, and
+  `SignalClaim`. The pipe members also have their `ResourceStreamRead` or
+  `ResourceStreamWrite` use in `Σ`. The EventCounter member also has
+  `EventCounterAdd` and `EventCounterTake` in `Σ`; the MonotonicTimer member
+  has `MonotonicTimerArm`, `MonotonicTimerDisarm` and `MonotonicTimerTake`.
+  `EventCounter`, `MonotonicTimer` and `SignalClaim` have no originating
+  grant. For the SignalClaim member, `SignalClaimTake` is also in `Σ` before
+  its registration.
 - expect: the real checked-target export's `T` body contains these
   `require_same_at` sequences, one in each named member-kind plan:
   - `SocketListener`:
@@ -278,6 +283,13 @@ event(ResourceRelease)
       (MonotonicTimerTake, Target), (ReadinessRegister, Member),
       (ResourceRelease, Target)]
     ```
+  - `SignalClaim` binds at `Successful(SignalClaimOpen, Target)` and
+    requires same at:
+
+    ```text
+    [(SignalClaimTake, Target), (ReadinessRegister, Member),
+      (ResourceRelease, Target)]
+    ```
 - expect: the `ReadinessSet` plan lists `(ReadinessRegister, Target)`
   and `(ReadinessRearm, Target)` with no Member role. Its
   `require_same_at` entries are Target-only, matching the
@@ -285,10 +297,10 @@ event(ResourceRelease)
   `(ReadinessRearm, Target)` follows `(ReadinessWait, Target)` and
   precedes `(ResourceRelease, Target)`; the set identity remains bound
   at Target.
-- control: with all eight kinds and `ReadinessRearm` in `Σ`, omitting any
-  member plan, moving a Member point past release, adding Member to the set
-  plan, omitting the re-arm point, or moving it past release fails the
-  expected output.
+- control: with all nine kinds, `SignalClaimTake` and `ReadinessRearm` in `Σ`,
+  omitting any member plan or the SignalClaim take point, moving a Member
+  point past release, adding Member to the set plan, omitting the re-arm point,
+  or moving it past release fails the expected output.
 - why: each kind is asserted independently; no one plan's presence can
   witness another kind's lifetime.
 
@@ -297,24 +309,23 @@ event(ResourceRelease)
 ### resource-lifetime/readiness-registration-event-bindings
 
 - promise class: durable invariant.
-- spec: `38 §1.16.2`, `§1.16.5`, `§1.16.6` and `71 §2.3`.
+- spec: `38 §1.16.2`, `§1.16.5–§1.16.7` and `71 §2.3`.
 - given: one live, admitted set with trace identity `s`; live, admitted
   listener, stream, datagram and Inc B child members, each with a valid
   originating grant; and a child bracket with distinct taken stdout and
   stderr `PipeRead` ends and stdin `PipeWrite`, each with valid child
-  provenance. Also hold live `EventCounter` and `MonotonicTimer` resources,
-  neither with an originating grant. Register these nine members with distinct
-  valid tags, using
-  `LevelTriggered` and respectively `ReadableInterest`, `ReadableInterest`,
-  `ReadableInterest`, `ChildExitedInterest`, `ReadableInterest`,
-  `PeerClosedInterest`, `WritableInterest`, `ReadableInterest` and
-  `ReadableInterest`. Their
-  distinct `ResourceTraceIdentityV1` identities are named `listener`,
-  `stream`, `datagram`, `child`, `stdout`, `stderr`, `stdin`, `counter` and
-  `timer`.
+  provenance. Also hold live `EventCounter`, `MonotonicTimer` and
+  `SignalClaim` resources, none with an originating grant. Register these ten
+  members with distinct valid tags, using `LevelTriggered` and respectively
+  `ReadableInterest`, `ReadableInterest`, `ReadableInterest`,
+  `ChildExitedInterest`, `ReadableInterest`, `PeerClosedInterest`,
+  `WritableInterest`, `ReadableInterest`, `ReadableInterest` and
+  `ReadableInterest`. Their distinct `ResourceTraceIdentityV1` identities
+  are named `listener`, `stream`, `datagram`, `child`, `stdout`, `stderr`,
+  `stdin`, `counter`, `timer` and `signal`.
   Also hold a live, admitted `FsHandle` under a valid originating grant;
   attempt its step-2 registration with a fresh tag in the same set. Then
-  deregister each of the nine successful tags. Finally call
+  deregister each of the ten successful tags. Finally call
   `ReadinessWait` on the still-live empty set with deadline zero.
 - expect: each successful `ReadinessRegister`'s
   `EffectEvent.resource_bindings` is exactly:
@@ -329,6 +340,7 @@ PipeRead stderr -> [(Target, s), (Member, stderr)]
 PipeWrite stdin -> [(Target, s), (Member, stdin)]
 EventCounter -> [(Target, s), (Member, counter)]
 MonotonicTimer -> [(Target, s), (Member, timer)]
+SignalClaim -> [(Target, s), (Member, signal)]
 ```
 
 - expect: the live/admitted step-2 `FsHandle` registration refuses with
@@ -338,7 +350,7 @@ MonotonicTimer -> [(Target, s), (Member, timer)]
 - expect: each `ReadinessDeregister` of a known successful tag returns
   `Ok Unit`; each event's own `EffectEvent.resource_bindings` is exactly
   `[(Target, s)]`.
-- expect: after all nine tags are deregistered, the empty-set wait with
+- expect: after all ten tags are deregistered, the empty-set wait with
   deadline zero returns `ReadinessExpired`; its own
   `EffectEvent.resource_bindings` is exactly `[(Target, s)]`.
 - distinction: `MemberReady` is a readiness-result constructor, not a
@@ -365,6 +377,30 @@ MonotonicTimer -> [(Target, s), (Member, timer)]
   external Ward monitor verdict.
 - why: re-arm acts on the set and tag; it does not bind the member.
 
+## RL-K. SignalClaim event bindings
+
+### resource-lifetime/signal-claim-ordered-event-bindings
+
+- promise class: durable invariant.
+- spec: `71 §2.3` and `38 §1.16.7`.
+- given: keep a readiness set with trace identity `s` outside a
+  `with_signal_claim [User1]` bracket whose claim identity is `signal`. In the
+  in-process host harness, send SIGUSR1 with `tgkill` to the claim's program
+  thread and call `SignalClaimTake`. Then register the claim with
+  `ReadableInterest`, `LevelTriggered` and tag `7`. Let the claim bracket
+  release while the set remains live.
+- expect: the successful `SignalClaimOpen` event binds exactly
+  `[(Target, signal)]`. Take returns `Completed User1` and binds exactly
+  `[(Target, signal)]`; `ReadinessRegister` binds exactly
+  `[(Target, s), (Member, signal)]`; and `ResourceRelease` binds exactly
+  `[(Target, signal)]`. The exported `SignalClaim` plan binds at Open and
+  orders its other points as Take at Target, registration at Member, then
+  release at Target.
+- gap: this pins the emitted resource-binding trace and plan, not an external
+  Ward monitor verdict.
+- why: the three ordered uses must refer to one claim identity while
+  registration also binds the readiness set.
+
 ## PX12 provenance and evidence boundary
 
 RL-H and RL-I are grounded in `/spec/70-behavioral/71` §2.3,
@@ -379,7 +415,10 @@ binding additions follow PX12-EVENTFD Architect AC-0 `evt_xxtdvmd7w3sq`
 on exact base `1b9e29428e82068bba9b8f8b4568590cec13b887`. The
 `MonotonicTimer` plan and binding additions follow PX12-TIMERFD Architect
 AC-0 `evt_7qge9qddm64f8` on exact base
-`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`. No reference
+`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`. `SignalClaim` follows
+PX12-SIGNALFD Architect AC-0 R9 `evt_3rtqj6cb0hpae` and reviewed Spec child
+`b15902e210af1a050c6dfeb558b8f0538d56b254` (`evt_4r87enpyvd1aj`) on exact
+base `3ac4e7e754d17346235a9fd9a82b757d57b2897d`. No reference
 implementations were consulted; there was no copyleft contact. These are
 authored expectations, not official runner results. No CI, publication, or
 landing result is claimed. External Ward monitor execution remains delegated.
@@ -393,9 +432,10 @@ landing result is claimed. External Ward monitor execution remains delegated.
 | PX7-T AC3: positive validates; malformed body rejects | RL-A, RL-B, RL-G |
 | PX7-T AC4: correlation-only; Temporal route unchanged | RL-F |
 | PX7-T AC5: file-only operation set and I3 closure | RL-D, RL-G |
-| PX12: eight member-kind plans and Target-only register/re-arm set plan | RL-H |
-| PX12: nine registration, refusal, deregister and wait bindings | RL-I |
+| PX12: nine member-kind plans and Target-only register/re-arm set plan | RL-H |
+| PX12: ten registration, refusal, deregister and wait bindings | RL-I |
 | PX12: ReadinessRearm Target-only event binding | RL-J |
+| PX12: SignalClaim Take/Register/Release event bindings | RL-K |
 
 ## Cross-case and reachability sweep
 
@@ -404,18 +444,19 @@ landing result is claimed. External Ward monitor execution remains delegated.
   monitor-template value fixed. Only the structural correlation descriptor
   changes. Correct route: accept/reject. Operation-name-only route:
   accept/accept.
-- **PX12 plan coverage is non-vacuous.** RL-H places all eight member kinds
+- **PX12 plan coverage is non-vacuous.** RL-H places all nine member kinds
   in the fixture's `Σ` and checks each plan independently. It also checks
   `ReadinessRearm` at Target after wait and before release in the set plan.
   A missing plan cannot be hidden by another kind's registration.
-- **PX12 bindings are directly reached.** RL-I checks nine successful
+- **PX12 bindings are directly reached.** RL-I checks ten successful
   registrations, including separate PipeRead readable and peer-closed ends
   and a PipeWrite writable end, the live/admitted step-2 refusal,
-  deregistration of each known tag, and a wait on the empty set. RL-J also
-  reaches a successful `ReadinessRearm` and asserts its Target-only binding.
-  The refusal, each deregistration, wait and re-arm have separate Target-only
-  expectations. The refusal only pins the pre-fit boundary; it is not
-  evidence for successful Member binding.
+  deregistration of each known tag, and a wait on the empty set. RL-J reaches
+  a successful `ReadinessRearm` and asserts its Target-only binding. RL-K
+  reaches `SignalClaimTake`, registration and release on the same claim
+  identity. The refusal, each deregistration, wait and re-arm have separate
+  Target-only expectations. The refusal only pins the pre-fit boundary; it is
+  not evidence for successful Member binding.
 - **The runtime identity flip is isolated.** RL-C holds operations, order, and
   template fixed and varies only `r1` versus `r2`. It is explicitly staged to
   the external Ward monitor consumer rather than presented as PX7-F emitter
