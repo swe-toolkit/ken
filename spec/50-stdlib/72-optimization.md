@@ -664,7 +664,8 @@ use `Proved`, not `Refl`, because the true goals reduce to `Top`.
 > SPEC-OPTIMIZATION-BOUNDED-SEARCH-LEAST-HIT §2.6;
 > SPEC-OPTIMIZATION-BOUNDED-SEARCH-AGREE §2.7;
 > SPEC-OPTIMIZATION-BOUNDED-SEARCH-OFFSET-SPLIT §2.8;
-> SPEC-OPTIMIZATION-FIND-BELOW-NONE-SHRINK §2.9).** The
+> SPEC-OPTIMIZATION-FIND-BELOW-NONE-SHRINK §2.9;
+> SPEC-OPTIMIZATION-FIND-BELOW-WITNESS-REBOUND §2.10).** The
 > original three general laws, catalog module and seed are present on
 > main. Section 2.4's fourth law was checked in Architect D0; its
 > catalog export and package-owned test are on main. The roots-loaded
@@ -699,6 +700,11 @@ use `Proved`, not `Refl`, because the true goals reduce to `Top`.
 > postulate, preserving the exact scratch trusted `GlobalId` set
 > (114 → 114). This is not assembled AC-T, official conformance, CI,
 > publication, landing or measured landed trust.
+> Section 2.10 specifies the eleventh public law. Architect AC-0
+> `evt_6kdspad1vw2xm` checked the law and its clients on an isolated D0
+> from `3ac4e7e75`, with identical exact trusted `GlobalId` sets
+> (114 → 114) and no new `Axiom`. This is not assembled AC-T, official
+> conformance, CI, publication, landing or measured landed trust.
 
 ### 2.1 Carrier and result
 
@@ -1088,6 +1094,79 @@ The proof adds no helper and changes no import.
 
 The module exports `find_below` plus ten public laws, eleven public
 names in all. No §1–§2.8 operation or law type changes.
+
+### 2.10 A found witness remains the result at any bound above it
+
+`Algorithm.Optimization.BoundedSearch` must export this public Transparent
+law in its definition fence, directly after `find_below_none_shrink` and
+before `find_below_ext`:
+
+```ken
+pub theorem find_below_witness_rebound
+      (p : Nat → Bool) (bound : Nat) (other : Nat) (n : Nat)
+    : Equal Bool (lt_nat n other) True
+      → Equal (Option Nat) (find_below p bound) (Some Nat n)
+      → Equal (Option Nat) (find_below p other) (Some Nat n) =
+  λbelow.
+    λfound.
+      find_below_least_hit
+        p
+        other
+        n
+        below
+        (and_snd
+          (Equal Bool (lt_nat n bound) True)
+          (Equal Bool (p n) True)
+          (find_below_sound p bound n found))
+        (find_below_least p bound n found)
+```
+
+The first premise places the witness strictly below `other`. The second
+records that the search with the same predicate `p` found `n` below
+`bound`. There is no order premise between `bound` and `other`. Unlike
+§2.4, which carries a witness only to a larger or equal bound, this law
+also works at a smaller bound that is still above the witness. Section
+2.9 carries only an absence to a smaller or equal bound. Neither of
+those laws is replaced.
+
+`find_below_sound` at `bound` gives the conjunction of the witness bound
+and the hit `p n = True`. The existing `and_snd` projects the hit;
+`find_below_least` at `bound` refutes all `m < n`. At `other`,
+`find_below_least_hit` combines `n < other`, the hit and the refuted
+prefix to conclude `Some Nat n`. The proof does not use `n < bound`
+as a separate premise. No helper, import, `Axiom` or export outside
+`BoundedSearch` is added.
+
+The seed is
+[`seed-bounded-search-witness-rebound.md`](../../conformance/stdlib/optimization/seed-bounded-search-witness-rebound.md).
+In Architect D0, `witness_rebound_open` applies the law with all four
+parameters open. Substituting `Refl`, `Proved` or the observed result
+as the conclusion proof did not close that goal. With the bounds fixed
+at ten and four but `p` still open, the law application accepted and
+`Proved` did not close the goal. These are scratch observations, not
+refusal requirements for other ways to prove a valid goal.
+
+With `above_two`, independent `Proved` controls compute `Some Nat three`
+below ten and four, and `None Nat` below three. D0 checked the downward
+law application from ten to four and, separately, an upward application
+from four to ten. The same-form control retains only the true premise
+that the search below ten found three, and proves `Some Nat three`
+below four. The refused twin appends to a fresh copy of the accepted
+prefix and changes only that target bound to three. Its `λfound. Proved`
+was refused with `KernelRejected(TypeMismatch)` within the appended
+declaration, whose conclusion is false. It neither tries to prove a
+false order premise nor assumes one; adding that false premise makes
+the implication vacuous, not a refusal case.
+
+The Architect's scratch target `arch_d0_rebound` passed 1/1. With
+Conjunction, Transport, LawfulClasses, Nat Order and Nat Arithmetic
+preloaded, the trusted `GlobalId` sets were identical before and after
+the BoundedSearch load (114 → 114). BoundedSearch owned no trusted
+identity, and the accepted client added none. The scratch check does not
+establish assembled AC-T, official seed execution, CI or landing.
+
+The module exports `find_below` plus eleven public laws, twelve public
+names in all. No §1–§2.9 operation or law type changes.
 
 ## 3. Greatest-cost candidate
 
