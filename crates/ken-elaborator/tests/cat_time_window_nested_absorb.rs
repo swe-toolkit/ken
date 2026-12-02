@@ -75,23 +75,36 @@ fn seed() -> String {
     }
 }
 
-fn seed_case<'a>(seed: &'a str, name: &str) -> &'a str {
+fn seed_case<'a>(seed: &'a str, expected: &[&str]) -> &'a str {
+    let expected: BTreeSet<_> = expected.iter().copied().collect();
     let mut selected = None;
     for fence in extract_ken_md(seed).expect("seed fences extract").fences {
         if fence.role != KenMdFenceRole::Source {
             continue;
         }
         let source = &seed[fence.body_range];
-        if parse_decls(source).expect("seed source parses").iter().any(
-            |decl| matches!(decl, SourceDecl::TheoremDecl { name: actual, .. } if actual == name),
-        ) {
+        let decls = parse_decls(source).expect("seed source parses");
+        // The refused program repeats the accepted client. Distinguish them
+        // by the combination of case identities, not by fence order.
+        let mut identities = BTreeSet::new();
+        for decl in &decls {
+            if let SourceDecl::TheoremDecl { name, .. } = decl {
+                if [OPEN, TWIN].contains(&name.as_str()) {
+                    assert!(
+                        identities.insert(name.as_str()),
+                        "duplicate seed theorem {name}"
+                    );
+                }
+            }
+        }
+        if identities == expected {
             assert!(
                 selected.replace(source).is_none(),
-                "ambiguous seed case {name}"
+                "ambiguous seed case {expected:?}"
             );
         }
     }
-    selected.unwrap_or_else(|| panic!("seed case {name} is absent"))
+    selected.unwrap_or_else(|| panic!("seed case {expected:?} is absent"))
 }
 
 fn cites(env: &ElabEnv, id: GlobalId, dependency: GlobalId) -> bool {
@@ -117,7 +130,7 @@ fn cites(env: &ElabEnv, id: GlobalId, dependency: GlobalId) -> bool {
 #[test]
 fn nested_absorption_is_owned_checked_and_adds_no_trust() {
     let seed = seed();
-    let accepted = seed_case(&seed, OPEN);
+    let accepted = seed_case(&seed, &[OPEN]);
     let mut env = provider_env();
     let before = trusted(&env);
     let owned = load(&mut env, TRACE);
@@ -179,15 +192,20 @@ fn expect_refl_mismatch(env: &mut ElabEnv, source: &str, label: &str) {
 #[test]
 fn complete_seed_checks_before_non_nested_twin_refuses() {
     let seed = seed();
-    let accepted = seed_case(&seed, OPEN);
-    let refused = seed_case(&seed, TWIN);
-    let decls = parse_decls(refused).expect("non-nested twin parses");
+    let refused = seed_case(&seed, &[OPEN, TWIN]);
+    let decls = parse_decls(refused).expect("refused seed program parses");
+    let Some(SourceDecl::TheoremDecl {
+        name, params, span, ..
+    }) = decls.last()
+    else {
+        panic!("the refused program must end in the twin theorem");
+    };
     assert!(
-        matches!(decls.as_slice(), [SourceDecl::TheoremDecl { name, params, .. }]
-        if name == TWIN && params.is_empty()),
-        "the twin is one closed theorem"
+        name == TWIN && params.is_empty(),
+        "the appended twin is closed"
     );
-    expect_refl_mismatch(&mut fresh_prefix(accepted), refused, TWIN);
+    let (prefix, twin) = refused.split_at(span.start);
+    expect_refl_mismatch(&mut fresh_prefix(prefix), twin, TWIN);
 }
 
 /// Promise class: transition sentinel. Revisit these probes if an intended
@@ -199,7 +217,7 @@ fn complete_seed_checks_before_non_nested_twin_refuses() {
 #[test]
 fn open_seed_goal_does_not_close_by_computation() {
     let seed = seed();
-    let accepted = seed_case(&seed, OPEN);
+    let accepted = seed_case(&seed, &[OPEN]);
     let decls = parse_decls(accepted).expect("accepted seed parses");
     let (start, body_start) = decls
         .iter()
