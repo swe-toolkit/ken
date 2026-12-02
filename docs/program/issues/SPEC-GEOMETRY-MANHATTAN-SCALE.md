@@ -1,7 +1,7 @@
 ---
 id: SPEC-GEOMETRY-MANHATTAN-SCALE
 title: "Spec 67 proves that a shared translation leaves Manhattan distance unchanged (§26) and notes that a shared scaling does not, but no law says what scaling does: a client that multiplies both points by the same factor must re-derive that each saturated axis difference and their sum scale by that factor. Rule from a checked D0 at zero trust that scaling both points by k scales their Manhattan distance by k, and give a seed whose refused twin claims invariance under scaling"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1

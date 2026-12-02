@@ -1,7 +1,7 @@
 ---
 id: SPEC-LINEAR-ALGEBRA-DOT-CAUCHY-SCHWARZ
 title: "Spec 65 proves dot linear, symmetric and zero only at the zero vector, but states no bound relating a dot product to the two self products: a client that needs the square of x·y bounded by (x·x)(y·y) has no law. Rule from a checked D0 at zero trust that the natural Cauchy-Schwarz inequality holds for every pair of equal-length vectors, and give a seed whose refused twin claims equality"
-status: ready
+status: active
 owner: spec
 size: M
 tier: T1

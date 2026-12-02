@@ -1,7 +1,7 @@
 ---
 id: PX12-TIMERFD
 title: "Spec 38 §1.16.4 names PX12-TIMERFD as a readiness successor, but a Ken readiness set can only expire at its own wait deadline, so a single-threaded service cannot keep a periodic or per-connection timer as a member beside its sockets. Add a monotonic timer resource with arm, disarm and expiry-count read operations and ReadableInterest registration on the host and interpreter lanes, the native lane keeping its typed refusal"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1
