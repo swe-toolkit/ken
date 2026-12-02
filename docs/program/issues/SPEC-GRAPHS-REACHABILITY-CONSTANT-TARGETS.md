@@ -1,7 +1,7 @@
 ---
 id: SPEC-GRAPHS-REACHABILITY-CONSTANT-TARGETS
 title: "Spec 62 gives reachability laws for every target shape except the two constant ones, so a client that needs reachability of a never-satisfied target to be False, or of an always-satisfied target to be True, must extract a walk or build one itself. Rule from a checked D0 at zero trust that graph_reachable of the never target is False and of the always target is True for every graph and start, and state both with a seed whose refused twin swaps the constants"
-status: active
+status: merged
 owner: spec
 size: S
 tier: T1
