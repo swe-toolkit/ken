@@ -1,0 +1,628 @@
+program capabilities FS AFull, Process
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Child
+  (SignalTerminate, signal_child, spawn_plan, wait_child, withChild)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.Process.Supervisor
+  (RestartPolicy,
+    NeverRestart,
+    RestartOnFailure,
+    ChildSpec,
+    MkChildSpec,
+    SupervisorState,
+    SupervisorEvent,
+    ChildEnded,
+    StopRequested,
+    SupervisorAction,
+    SpawnChild,
+    TerminateChild,
+    ExitSupervisor,
+    SupervisorStep,
+    child_bound,
+    supervisor_start,
+    supervisor_step,
+    step_state,
+    step_actions)
+
+import Capability.System.Readiness
+  (with_readiness_set,
+    with_signal_claim,
+    signal_claim_take,
+    Signal,
+    Nonblocking,
+    readiness_register,
+    readiness_deregister,
+    readiness_wait,
+    ReadinessOutcome,
+    ReadinessReady,
+    ReadinessExpired,
+    MemberReady,
+    MemberReleased,
+    ReadableInterest,
+    WritableInterest,
+    PeerClosedInterest,
+    ChildExitedInterest,
+    LevelTriggered)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+import Data.Collections.Derived (list_append, nth)
+
+import Data.Collections.List (length)
+
+import Data.Numeric.FixedWidth (intToUInt16)
+
+import Data.Numeric.Nat.Arithmetic (add, mul)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Child : Type = Resource ResourceKind.ChildProcess
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const Claim : Type = Resource ResourceKind.SignalClaim
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+data LiveChild = MkLiveChild Nat UInt16 Child
+
+fn nat_int (n : Nat) : Int =
+  match n {
+    Zero ↦ (0 : Int);
+    Suc m ↦ add_int (nat_int m) (1 : Int)
+  }
+
+fn child_tag (index : Nat) : Option UInt16 = intToUInt16 (add_int (nat_int index) (1 : Int))
+
+fn same_tag (left : UInt16) (right : UInt16) : Bool =
+  eq_int (uint16_to_int left) (uint16_to_int right)
+
+fn find_live (tag : UInt16) (live : List LiveChild) : Option LiveChild =
+  match live {
+    Nil ↦ None LiveChild;
+    Cons entry rest ↦
+      match entry {
+        MkLiveChild _ entry_tag _ ↦
+          match same_tag tag entry_tag {
+            True ↦ Some LiveChild entry;
+            False ↦ find_live tag rest
+          }
+      }
+  }
+
+fn drop_live (tag : UInt16) (live : List LiveChild) : List LiveChild =
+  match live {
+    Nil ↦ Nil LiveChild;
+    Cons entry rest ↦
+      match entry {
+        MkLiveChild _ entry_tag _ ↦
+          match same_tag tag entry_tag {
+            True ↦ rest;
+            False ↦ Cons LiveChild entry (drop_live tag rest)
+          }
+      }
+  }
+
+fn plan_budget (plan : List ChildSpec) : Nat =
+  match plan {
+    Nil ↦ Zero;
+    Cons spec rest ↦ add (Suc (child_bound spec)) (plan_budget rest)
+  }
+
+fn exit_failed (status : ChildExit) : Bool =
+  match status {
+    ChildExit.Exited code ↦
+      match eq_int (uint8_to_int code) (0 : Int) {
+        True ↦ False;
+        False ↦ True
+      };
+    ChildExit.Signaled _ ↦ True
+  }
+
+const forever : Deadline =
+  Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (9223372036854775807 : Int))
+
+const Next : Type = List LiveChild → List SupervisorEvent → HostIO AFull Body
+
+proc settle_child
+      (set : Set) (entry : LiveChild) (next : SupervisorEvent → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Process] =
+  match entry {
+    MkLiveChild index tag child ↦
+      host_bind
+        AFull
+        (Result ResourceError ChildExit)
+        Body
+        (wait_child AFull child)
+        (λstatus.
+          host_bind
+            AFull
+            (Result ResourceError Unit)
+            Body
+            (readiness_deregister AFull set tag)
+            (λ_.
+              match status {
+                Ok exit ↦ next (ChildEnded index (exit_failed exit));
+                Err _ ↦ next (ChildEnded index True)
+              }))
+  }
+
+proc run_actions
+      (cap : Cap AFull)
+      (plan : List ChildSpec)
+      (set : Set)
+      (actions : List SupervisorAction)
+      (live : List LiveChild)
+      (pending : List SupervisorEvent)
+      (next : Next)
+    : HostIO AFull Body
+    visits [FS, Process] =
+  match actions {
+    Nil ↦ next live pending;
+    Cons action rest ↦
+      match action {
+        ExitSupervisor ↦ passed;
+        TerminateChild index ↦
+          match child_tag index {
+            None ↦ run_actions cap plan set rest live pending next;
+            Some tag ↦
+              match find_live tag live {
+                None ↦ run_actions cap plan set rest live pending next;
+                Some entry ↦
+                  match entry {
+                    MkLiveChild _ _ child ↦
+                      host_bind
+                        AFull
+                        (Result ResourceError Unit)
+                        Body
+                        (signal_child AFull child SignalTerminate)
+                        (λ_. run_actions cap plan set rest live pending next)
+                  }
+              }
+          };
+        SpawnChild index ↦
+          match nth ChildSpec index plan {
+            None ↦
+              run_actions
+                cap
+                plan
+                set
+                rest
+                live
+                (list_append
+                  SupervisorEvent
+                  pending
+                  (Cons SupervisorEvent (ChildEnded index True) (Nil SupervisorEvent)))
+                next;
+            Some spec ↦
+              match spec {
+                MkChildSpec path argv _ ↦
+                  match child_tag index {
+                    None ↦ failed;
+                    Some tag ↦
+                      host_bind
+                        AFull
+                        (Result ResourceError (ResourceBracketResult Unit Unit))
+                        Body
+                        (withChild
+                          AFull
+                          Unit
+                          Unit
+                          cap
+                          (spawn_plan path argv)
+                          (λchild.
+                            host_bind
+                              AFull
+                              (Result ResourceError Unit)
+                              Body
+                              (readiness_register
+                                AFull
+                                set
+                                ResourceKind.ChildProcess
+                                child
+                                ChildExitedInterest
+                                LevelTriggered
+                                tag)
+                              (λregistered.
+                                match registered {
+                                  Ok _ ↦
+                                    run_actions
+                                      cap
+                                      plan
+                                      set
+                                      rest
+                                      (Cons LiveChild (MkLiveChild index tag child) live)
+                                      pending
+                                      next;
+                                  Err _ ↦ failed
+                                })))
+                        (λspawned.
+                          match spawned {
+                            Ok (ResourceBracketOk _) ↦ passed;
+                            Ok (ResourceBracketBodyError _) ↦ failed;
+                            Ok (ResourceBracketReleaseError _) ↦ failed;
+                            Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed;
+                            Err _ ↦
+                              run_actions
+                                cap
+                                plan
+                                set
+                                rest
+                                live
+                                (list_append
+                                  SupervisorEvent
+                                  pending
+                                  (Cons
+                                    SupervisorEvent
+                                    (ChildEnded index True)
+                                    (Nil SupervisorEvent)))
+                                next
+                          })
+                  }
+              }
+          }
+      }
+  }
+
+proc observe
+      (set : Set)
+      (claim : Claim)
+      (live : List LiveChild)
+      (react : List LiveChild → Option SupervisorEvent → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Process] =
+  host_bind
+    AFull
+    (Result ResourceError ReadinessOutcome)
+    Body
+    (readiness_wait AFull set forever)
+    (λanswer.
+      match answer {
+        Ok (ReadinessReady event _) ↦
+          match event {
+            MemberReady tag interest ↦
+              match interest {
+                ReadableInterest ↦
+                  host_bind
+                    AFull
+                    (Result ResourceError (Nonblocking Signal))
+                    Body
+                    (signal_claim_take AFull claim)
+                    (λtaken.
+                      match taken {
+                        Ok (Nonblocking.Completed _) ↦
+                          react live (Some SupervisorEvent StopRequested);
+                        Ok (Nonblocking.WouldBlock) ↦ react live (None SupervisorEvent);
+                        Err _ ↦ react live (Some SupervisorEvent StopRequested)
+                      });
+                ChildExitedInterest ↦
+                  match find_live tag live {
+                    None ↦ react live (None SupervisorEvent);
+                    Some entry ↦
+                      settle_child
+                        set
+                        entry
+                        (λended. react (drop_live tag live) (Some SupervisorEvent ended))
+                  };
+                WritableInterest ↦ react live (None SupervisorEvent);
+                PeerClosedInterest ↦ react live (None SupervisorEvent)
+              };
+            MemberReleased _ ↦ react live (None SupervisorEvent)
+          };
+        Ok ReadinessExpired ↦ react live (Some SupervisorEvent StopRequested);
+        Err _ ↦ react live (Some SupervisorEvent StopRequested)
+      })
+
+proc supervise_loop
+      (cap : Cap AFull)
+      (plan : List ChildSpec)
+      (set : Set)
+      (claim : Claim)
+      (fuel : Nat)
+      (state : SupervisorState)
+      (live : List LiveChild)
+      (pending : List SupervisorEvent)
+    : HostIO AFull Body
+    visits [FS, Process] =
+  match fuel {
+    Zero ↦
+      run_actions
+        cap
+        plan
+        set
+        (step_actions (supervisor_step state StopRequested))
+        live
+        (Nil SupervisorEvent)
+        (λ_. λ_. passed);
+    Suc rest ↦
+      match pending {
+        Cons event later ↦
+          run_actions
+            cap
+            plan
+            set
+            (step_actions (supervisor_step state event))
+            live
+            later
+            (λnext_live.
+              λnext_pending.
+                supervise_loop
+                  cap
+                  plan
+                  set
+                  claim
+                  rest
+                  (step_state (supervisor_step state event))
+                  next_live
+                  next_pending);
+        Nil ↦
+          observe
+            set
+            claim
+            live
+            (λobserved_live.
+              λobserved.
+                match observed {
+                  None ↦
+                    supervise_loop
+                      cap
+                      plan
+                      set
+                      claim
+                      rest
+                      state
+                      observed_live
+                      (Nil SupervisorEvent);
+                  Some event ↦
+                    run_actions
+                      cap
+                      plan
+                      set
+                      (step_actions (supervisor_step state event))
+                      observed_live
+                      (Nil SupervisorEvent)
+                      (λnext_live.
+                        λnext_pending.
+                          supervise_loop
+                            cap
+                            plan
+                            set
+                            claim
+                            rest
+                            (step_state (supervisor_step state event))
+                            next_live
+                            next_pending)
+                })
+      }
+  }
+
+proc supervise_set
+      (cap : Cap AFull) (plan : List ChildSpec) (claim : Claim) (set : Set)
+    : HostIO AFull Body
+    visits [FS, Process, Console] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (readiness_register
+      AFull
+      set
+      ResourceKind.SignalClaim
+      claim
+      ReadableInterest
+      LevelTriggered
+      (0 : UInt16))
+    (λregistered.
+      match registered {
+        Err _ ↦ failed;
+        Ok _ ↦
+          run_actions
+            cap
+            plan
+            set
+            (step_actions (supervisor_start plan))
+            (Nil LiveChild)
+            (Nil SupervisorEvent)
+            (λlive.
+              λpending.
+                host_bind
+                  AFull
+                  Unit
+                  Body
+                  (host_console AFull Unit (print_line "supervising"))
+                  (λ_.
+                    supervise_loop
+                      cap
+                      plan
+                      set
+                      claim
+                      (Suc (Suc (add (plan_budget plan) (plan_budget plan))))
+                      (step_state (supervisor_start plan))
+                      live
+                      pending))
+      })
+
+fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : Bool =
+  match answer {
+    Ok (ResourceBracketOk _) ↦ True;
+    Ok (ResourceBracketBodyError _) ↦ False;
+    Ok (ResourceBracketReleaseError _) ↦ False;
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ False;
+    Err _ ↦ False
+  }
+
+proc supervise_claim
+      (cap : Cap AFull) (plan : List ChildSpec) (claim : Claim)
+    : HostIO AFull Body
+    visits [FS, Process, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    Body
+    (with_readiness_set AFull Unit Unit (supervise_set cap plan claim))
+    (λanswer.
+      match settled answer {
+        True ↦ passed;
+        False ↦ failed
+      })
+
+proc supervise
+      (cap : Cap AFull) (plan : List ChildSpec)
+    : HostIO AFull ExitCode
+    visits [FS, Process, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    ExitCode
+    (with_signal_claim
+      AFull
+      Unit
+      Unit
+      (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
+      (supervise_claim cap plan))
+    (λanswer.
+      match settled answer {
+        True ↦ host_pure AFull ExitCode ExitCode.Success;
+        False ↦ host_pure AFull ExitCode (ExitCode.Failure 70)
+      })
+
+fn digit_search (remaining : Nat) (candidate : Nat) (code : Int) : Option Nat =
+  match remaining {
+    Zero ↦ None Nat;
+    Suc others ↦
+      match eq_int code (add_int (48 : Int) (nat_int candidate)) {
+        True ↦ Some Nat candidate;
+        False ↦ digit_search others (Suc candidate) code
+      }
+  }
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+fn decimal_from (total : Nat) (digits : List UInt8) : Option Nat =
+  match digits {
+    Nil ↦ Some Nat total;
+    Cons digit rest ↦
+      match digit_search ten Zero (uint8_to_int digit) {
+        None ↦ None Nat;
+        Some value ↦ decimal_from (add (mul total ten) value) rest
+      }
+  }
+
+fn decimal (text : Bytes) : Option Nat =
+  match bytes_to_list text {
+    Nil ↦ None Nat;
+    Cons _ _ ↦ decimal_from Zero (bytes_to_list text)
+  }
+
+fn is_separator (word : Bytes) : Bool = bytes_deceq_eq word (bytes_encode "--")
+
+fn take_group (words : List Bytes) : List Bytes =
+  match words {
+    Nil ↦ Nil Bytes;
+    Cons word rest ↦
+      match is_separator word {
+        True ↦ Nil Bytes;
+        False ↦ Cons Bytes word (take_group rest)
+      }
+  }
+
+fn after_group (words : List Bytes) : Option (List Bytes) =
+  match words {
+    Nil ↦ None (List Bytes);
+    Cons word rest ↦
+      match is_separator word {
+        True ↦ Some (List Bytes) rest;
+        False ↦ after_group rest
+      }
+  }
+
+fn child_spec (command : List Bytes) (policy : RestartPolicy) : Option ChildSpec =
+  match command {
+    Nil ↦ None ChildSpec;
+    Cons path argv ↦
+      match argv {
+        Nil ↦ None ChildSpec;
+        Cons _ _ ↦ Some ChildSpec (MkChildSpec path argv policy)
+      }
+  }
+
+fn group_spec (group : List Bytes) : Option ChildSpec =
+  match group {
+    Nil ↦ None ChildSpec;
+    Cons keyword rest ↦
+      match bytes_deceq_eq keyword (bytes_encode "never") {
+        True ↦ child_spec rest NeverRestart;
+        False ↦
+          match bytes_deceq_eq keyword (bytes_encode "restart") {
+            False ↦ None ChildSpec;
+            True ↦
+              match rest {
+                Nil ↦ None ChildSpec;
+                Cons count command ↦
+                  match decimal count {
+                    None ↦ None ChildSpec;
+                    Some bound ↦ child_spec command (RestartOnFailure bound)
+                  }
+              }
+          }
+      }
+  }
+
+fn parse_plan (fuel : Nat) (words : List Bytes) : Option (List ChildSpec) =
+  match words {
+    Nil ↦ Some (List ChildSpec) (Nil ChildSpec);
+    Cons _ _ ↦
+      match fuel {
+        Zero ↦ None (List ChildSpec);
+        Suc more ↦
+          match group_spec (take_group words) {
+            None ↦ None (List ChildSpec);
+            Some spec ↦
+              match after_group words {
+                None ↦ Some (List ChildSpec) (Cons ChildSpec spec (Nil ChildSpec));
+                Some Nil ↦ None (List ChildSpec);
+                Some (Cons word rest) ↦
+                  match parse_plan more (Cons Bytes word rest) {
+                    None ↦ None (List ChildSpec);
+                    Some others ↦ Some (List ChildSpec) (Cons ChildSpec spec others)
+                  }
+              }
+          }
+      }
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Process, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match parse_plan (length Bytes arguments) arguments {
+            None ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            Some plan ↦
+              match leq_int (nat_int (length ChildSpec plan)) (65534 : Int) {
+                False ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+                True ↦ supervise cap plan
+              }
+          }
+      }
+  }
