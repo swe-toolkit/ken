@@ -1,7 +1,7 @@
 ---
 id: SPEC-TIME-WINDOW-NESTED-ABSORB
 title: "Spec 69 fuses two windows into the window of the max lower and min upper bound (§5) and lets them commute (§11), but has no law that a window nested inside a wider one is absorbed by it, so a client that narrows a trace and then re-applies a wider window must prove the max and min collapse itself. Rule from a checked D0 at zero trust that when [lo1, hi1) lies inside [lo2, hi2), windowing by the outer window after the inner one equals the inner window alone, and give a seed whose refused twin drops the nesting premise"
-status: ready
+status: active
 owner: spec
 size: S
 tier: T1
