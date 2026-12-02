@@ -4049,7 +4049,7 @@ specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
 `Expr`, `Monomial`, `Poly`, their exported constructors, fifteen operations,
-and forty-seven checked theorems; Horner, substitution, differentiation and
+and forty-eight checked theorems; Horner, substitution, differentiation and
 normalization expose no additional helper beyond those operations and laws. Definition
 locates the implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
