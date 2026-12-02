@@ -19,12 +19,18 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::OnceLock;
 
 /// The child's inherited channels: `<fault fd>:<parent pid>:<fault dev>:
-/// <fault ino>:<lifeline fd>:<lifeline dev>:<lifeline ino>`.
+/// <fault ino>:<lifeline fd>:<lifeline dev>:<lifeline ino>:<fence fd>:
+/// <fence dev>:<fence ino>:<ack fd>:<ack dev>:<ack ino>`.
 const WORKER_CHILD_VAR: &str = "KEN_CLI_WORKER_CHILD_FAULT_FD";
 
 pub(crate) enum Role {
-    /// The marker names two pipes this process holds.
-    Child { fault: RawFd, lifeline: RawFd },
+    /// The marker names four pipes this process holds.
+    Child {
+        fault: RawFd,
+        lifeline: RawFd,
+        fence: RawFd,
+        ack: RawFd,
+    },
     /// No marker, or one naming pipes this process does not hold and not
     /// written by its parent.
     Parent,
@@ -41,7 +47,22 @@ pub(crate) fn role() -> Role {
         return Role::Parent;
     };
     let fields: Vec<&str> = marker.split(':').collect();
-    let [fault, pid, fault_dev, fault_ino, lifeline, life_dev, life_ino] = fields[..] else {
+    let [fault, pid, fault_dev, fault_ino, lifeline, life_dev, life_ino, fence, fence_dev, fence_ino, ack, ack_dev, ack_ino] =
+        fields[..]
+    else {
+        return Role::Parent;
+    };
+    let fence_channels = (
+        fence.parse::<RawFd>(),
+        fence_dev.parse::<u64>(),
+        fence_ino.parse::<u64>(),
+        ack.parse::<RawFd>(),
+        ack_dev.parse::<u64>(),
+        ack_ino.parse::<u64>(),
+    );
+    let (Ok(fence), Ok(fence_dev), Ok(fence_ino), Ok(ack), Ok(ack_dev), Ok(ack_ino)) =
+        fence_channels
+    else {
         return Role::Parent;
     };
     let (
@@ -68,8 +89,15 @@ pub(crate) fn role() -> Role {
     // them. A dead parent changes getppid but closes the lifeline writer.
     if pipe_identity(fault) == Some((fault_dev, fault_ino))
         && pipe_identity(lifeline) == Some((life_dev, life_ino))
+        && pipe_identity(fence) == Some((fence_dev, fence_ino))
+        && pipe_identity(ack) == Some((ack_dev, ack_ino))
     {
-        return Role::Child { fault, lifeline };
+        return Role::Child {
+            fault,
+            lifeline,
+            fence,
+            ack,
+        };
     }
     // SAFETY: getppid(2) has no preconditions and cannot fail.
     if pid == unsafe { libc::getppid() } {
@@ -119,6 +147,15 @@ pub(crate) fn run_parent(relay_run_signals: bool) -> i32 {
             }
             (read, write)
         };
+        // The fence: the worker writes requests and reads acknowledgements.
+        let (fence_reader, fence_writer) = worker_pipe(true)?;
+        let (ack_reader, ack_writer) = worker_pipe(false)?;
+        let fence_fd = fence_writer.as_raw_fd();
+        let (fence_dev, fence_ino) = pipe_identity(fence_fd)
+            .ok_or_else(|| std::io::Error::other("the fence has no FIFO identity"))?;
+        let ack_fd = ack_reader.as_raw_fd();
+        let (ack_dev, ack_ino) = pipe_identity(ack_fd)
+            .ok_or_else(|| std::io::Error::other("the fence ack has no FIFO identity"))?;
         let fd = writer.as_raw_fd();
         let (dev, ino) = pipe_identity(fd)
             .ok_or_else(|| std::io::Error::other("the worker pipe has no FIFO identity"))?;
@@ -126,7 +163,7 @@ pub(crate) fn run_parent(relay_run_signals: bool) -> i32 {
         let (life_dev, life_ino) = pipe_identity(life_fd)
             .ok_or_else(|| std::io::Error::other("the lifeline has no FIFO identity"))?;
         let marker = format!(
-            "{fd}:{}:{dev}:{ino}:{life_fd}:{life_dev}:{life_ino}",
+            "{fd}:{}:{dev}:{ino}:{life_fd}:{life_dev}:{life_ino}:{fence_fd}:{fence_dev}:{fence_ino}:{ack_fd}:{ack_dev}:{ack_ino}",
             std::process::id()
         );
         let child = Command::new(executable)
@@ -135,9 +172,11 @@ pub(crate) fn run_parent(relay_run_signals: bool) -> i32 {
             .spawn()?;
         drop(writer);
         drop(lifeline_reader);
-        Ok((child, reader, lifeline_writer))
+        drop(fence_writer);
+        drop(ack_reader);
+        Ok((child, reader, lifeline_writer, (fence_reader, ack_writer)))
     })();
-    let (mut child, mut reader, _lifeline_writer) = match spawned {
+    let (mut child, mut reader, _lifeline_writer, fence) = match spawned {
         Ok(spawned) => spawned,
         Err(error) => {
             emit_cli_error(CliError::ElaborationWorkerSpawn(error));
@@ -148,7 +187,7 @@ pub(crate) fn run_parent(relay_run_signals: bool) -> i32 {
     let waited = (|| {
         if relay_run_signals {
             let relay = SignalRelay::new()?;
-            let status = relay.wait(&mut child)?;
+            let status = relay.wait(&mut child, &fence.0, &fence.1)?;
             Ok((status, Some(relay)))
         } else {
             child.wait().map(|status| (status, None))
@@ -186,6 +225,23 @@ pub(crate) fn run_parent(relay_run_signals: bool) -> i32 {
     128 + signal
 }
 
+/// Inherit only the selected end across the re-exec boundary.
+fn worker_pipe(parent_reads: bool) -> std::io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [0; 2];
+    // SAFETY: pipe2 fills the two slots on success, transferring ownership.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the successful pipe2 returned two newly owned descriptors.
+    let (reader, writer) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    let worker_end = if parent_reads { &writer } else { &reader };
+    // SAFETY: worker_end owns a valid descriptor.
+    if unsafe { libc::fcntl(worker_end.as_raw_fd(), libc::F_SETFD, 0) } == -1 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((reader, writer))
+}
+
 fn empty_mask() -> libc::sigset_t {
     // SAFETY: initialize a fresh set with sigemptyset before use.
     unsafe {
@@ -217,6 +273,46 @@ fn set_mask(how: libc::c_int, set: &libc::sigset_t) -> std::io::Result<libc::sig
     if rc == 0 { Ok(old) } else { Err(std::io::Error::from_raw_os_error(rc)) }
 }
 
+fn signal_bit(raw: libc::c_int) -> u8 {
+    CLAIMABLE_SIGNALS
+        .iter()
+        .position(|&signal| signal == raw)
+        .map_or(0, |i| 1 << i)
+}
+
+#[derive(Default)]
+struct ReleaseFence {
+    discard: u8,
+}
+
+impl ReleaseFence {
+    fn forward_one(
+        &self,
+        read: &mut impl FnMut() -> std::io::Result<Option<libc::c_int>>,
+        send: &mut impl FnMut(libc::c_int) -> std::io::Result<()>,
+    ) -> std::io::Result<bool> {
+        let Some(raw) = read()? else { return Ok(false) };
+        if self.discard & signal_bit(raw) == 0 {
+            send(raw)?;
+        }
+        Ok(true)
+    }
+
+    fn transition(
+        &mut self,
+        claimed: u8,
+        mut read: impl FnMut() -> std::io::Result<Option<libc::c_int>>,
+        mut send: impl FnMut(libc::c_int) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        // At begin, already-pending copies still reach the blocked worker.
+        // At complete, already-pending copies still belong to the discard set.
+        while self.forward_one(&mut read, &mut send)? {}
+        self.discard = claimed;
+        while self.forward_one(&mut read, &mut send)? {}
+        Ok(())
+    }
+}
+
 struct SignalRelay {
     forwarded: libc::sigset_t,
     fd: OwnedFd,
@@ -243,7 +339,12 @@ impl SignalRelay {
         Ok(Self { forwarded, fd: unsafe { OwnedFd::from_raw_fd(fd) } })
     }
 
-    fn wait(&self, child: &mut Child) -> std::io::Result<ExitStatus> {
+    fn wait(
+        &self,
+        child: &mut Child,
+        fence: &OwnedFd,
+        ack: &OwnedFd,
+    ) -> std::io::Result<ExitStatus> {
         let pid = child.id() as libc::pid_t;
         // SAFETY: child is unreaped and pidfd_open with flags 0 creates a new fd.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0u32) };
@@ -252,12 +353,28 @@ impl SignalRelay {
         }
         let exit = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
         let mut descriptors = [
-            libc::pollfd { fd: exit.as_raw_fd(), events: libc::POLLIN, revents: 0 },
-            libc::pollfd { fd: self.fd.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+            libc::pollfd {
+                fd: exit.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: self.fd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: fence.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
         ];
+        let mut release = ReleaseFence::default();
+        let mut read = || self.read_signal();
+        let mut send = |raw| Self::send_signal(pid, raw);
         loop {
-            // SAFETY: both descriptors are owned, and the array has two writable records.
-            let rc = unsafe { libc::poll(descriptors.as_mut_ptr(), 2, -1) };
+            // SAFETY: the descriptors are owned, and the array has three writable records.
+            let rc = unsafe { libc::poll(descriptors.as_mut_ptr(), 3, -1) };
             if rc < 0 {
                 let error = std::io::Error::last_os_error();
                 if error.kind() == std::io::ErrorKind::Interrupted { continue; }
@@ -266,32 +383,62 @@ impl SignalRelay {
             if descriptors[0].revents & libc::POLLIN != 0 {
                 return child.wait();
             }
-            if descriptors.iter().any(|fd| fd.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) != 0) {
-                return Err(std::io::Error::other("worker signal relay descriptor failed"));
+            if descriptors[..2]
+                .iter()
+                .any(|fd| fd.revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) != 0)
+            {
+                return Err(std::io::Error::other(
+                    "worker signal relay descriptor failed",
+                ));
             }
             if descriptors[1].revents & libc::POLLIN != 0 {
-                self.forward_one(pid)?;
+                release.forward_one(&mut read, &mut send)?;
+            }
+            if descriptors[2].revents & libc::POLLIN != 0 {
+                match read_pipe_byte(fence.as_raw_fd())? {
+                    Some(byte) => {
+                        release.transition(byte, &mut read, &mut send)?;
+                        match write_pipe_byte(ack.as_raw_fd(), 1) {
+                            Ok(()) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {
+                                descriptors[2].fd = -1;
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    None => descriptors[2].fd = -1,
+                }
+            } else if descriptors[2].revents & (libc::POLLERR | libc::POLLNVAL | libc::POLLHUP) != 0
+            {
+                descriptors[2].fd = -1;
             }
         }
     }
 
-    fn forward_one(&self, pid: libc::pid_t) -> std::io::Result<()> {
+    fn read_signal(&self) -> std::io::Result<Option<libc::c_int>> {
         let mut info = std::mem::MaybeUninit::<libc::signalfd_siginfo>::uninit();
         let size = std::mem::size_of::<libc::signalfd_siginfo>();
-        // SAFETY: the fd is owned and info holds exactly one record.
-        let n = unsafe { libc::read(self.fd.as_raw_fd(), info.as_mut_ptr().cast(), size) };
-        if n < 0 {
-            let error = std::io::Error::last_os_error();
-            return match error.kind() {
-                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => Ok(()),
-                _ => Err(error),
-            };
+        loop {
+            // SAFETY: the fd is owned and info holds exactly one record.
+            let n = unsafe { libc::read(self.fd.as_raw_fd(), info.as_mut_ptr().cast(), size) };
+            if n < 0 {
+                let error = std::io::Error::last_os_error();
+                match error.kind() {
+                    std::io::ErrorKind::WouldBlock => return Ok(None),
+                    std::io::ErrorKind::Interrupted => continue,
+                    _ => return Err(error),
+                }
+            }
+            if n as usize != size {
+                return Err(std::io::Error::other("short worker signal relay record"));
+            }
+            // SAFETY: read initialized a whole record.
+            return Ok(Some(unsafe { info.assume_init() }.ssi_signo as libc::c_int));
         }
-        if n as usize != size {
-            return Err(std::io::Error::other("short worker signal relay record"));
-        }
-        // SAFETY: read initialized a whole record; the worker is still unreaped.
-        let raw = unsafe { info.assume_init() }.ssi_signo as libc::c_int;
+    }
+
+    fn send_signal(pid: libc::pid_t, raw: libc::c_int) -> std::io::Result<()> {
+        // SAFETY: pid names the unreaped worker and raw came from signalfd.
         if unsafe { libc::kill(pid, raw) } < 0 {
             let error = std::io::Error::last_os_error();
             if error.raw_os_error() != Some(libc::ESRCH) { return Err(error); }
@@ -310,13 +457,86 @@ pub(crate) fn enter_program_thread() -> std::io::Result<()> {
 }
 
 static FAULT_FD: AtomicI32 = AtomicI32::new(-1);
+static FENCE_FD: AtomicI32 = AtomicI32::new(-1);
+static ACK_FD: AtomicI32 = AtomicI32::new(-1);
+
+/// Ask the parent to discard later copies of `claimed`, and wait until it
+/// has forwarded every copy already pending. A gone parent ends the wait.
+fn fence_begin(claimed: &[libc::c_int]) {
+    fence_round_trip(claimed.iter().fold(0, |bits, &raw| bits | signal_bit(raw)));
+}
+
+/// Before unblocking: the parent discards the copies it holds, then forwards again.
+fn fence_complete() {
+    fence_round_trip(0);
+}
+
+fn fence_round_trip(byte: u8) {
+    if write_pipe_byte(FENCE_FD.load(Ordering::Relaxed), byte).is_ok() {
+        // EOF means the lifeline is closing too. It, not the fence, owns
+        // the decision to stop the worker when its parent dies.
+        let _ = read_pipe_byte(ACK_FD.load(Ordering::Relaxed));
+    }
+}
+
+fn read_pipe_byte(fd: RawFd) -> std::io::Result<Option<u8>> {
+    let mut byte = 0u8;
+    loop {
+        // SAFETY: a one-byte read into a local buffer.
+        match unsafe { libc::read(fd, (&mut byte as *mut u8).cast(), 1) } {
+            1 => return Ok(Some(byte)),
+            0 => return Ok(None),
+            _ => {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
+fn write_pipe_byte(fd: RawFd, byte: u8) -> std::io::Result<()> {
+    loop {
+        // SAFETY: a one-byte write from a local buffer.
+        match unsafe { libc::write(fd, (&byte as *const u8).cast(), 1) } {
+            1 => return Ok(()),
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            _ => {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}
+
 static PREVIOUS_SEGV: OnceLock<libc::sigaction> = OnceLock::new();
 static PREVIOUS_BUS: OnceLock<libc::sigaction> = OnceLock::new();
 
-/// Child: keep both channels from user subprocesses; chain the fault
+/// Child: keep the inherited channels from user subprocesses; chain the fault
 /// recorder and start the lifeline watcher before the worker thread spawns.
-pub(crate) fn enter_child(fault: RawFd, lifeline: RawFd, relay_run_signals: bool) -> std::io::Result<()> {
+pub(crate) fn enter_child(
+    fault: RawFd,
+    lifeline: RawFd,
+    fence: RawFd,
+    ack: RawFd,
+    relay_run_signals: bool,
+) -> std::io::Result<()> {
+    for fd in [fence, ack] {
+        // SAFETY: descriptor flags on inherited pipes this process holds.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
     if relay_run_signals {
+        FENCE_FD.store(fence, Ordering::Relaxed);
+        ACK_FD.store(ack, Ordering::Relaxed);
+        ken_runtime::install_claim_release_fence_v1(ken_runtime::ClaimReleaseFenceV1 {
+            begin: fence_begin,
+            complete: fence_complete,
+        });
         // Both this thread and the lifeline inherit/keep the full blocking set.
         let old = set_mask(libc::SIG_BLOCK, &five_signals())?;
         let _ = LAUNCH_MASK.set(old);
@@ -395,5 +615,90 @@ extern "C" fn record_fault_then_chain(
                 libc::signal(signal, libc::SIG_DFL);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Durable invariant: during a release, claiming USR1 does not suppress
+    /// another signal, and a pending copy at complete still belongs to the
+    /// old discard set. The fake queue observes ordering, not kernel timing.
+    #[test]
+    fn release_fence_discards_only_claimed_signals() {
+        let mut release = ReleaseFence::default();
+        release
+            .transition(signal_bit(libc::SIGUSR1), || Ok(None), |_| Ok(()))
+            .unwrap();
+        let mut pending = [libc::SIGUSR1, libc::SIGUSR2].into_iter();
+        let mut forwarded = Vec::new();
+        while release
+            .forward_one(&mut || Ok(pending.next()), &mut |raw| {
+                forwarded.push(raw);
+                Ok(())
+            })
+            .unwrap()
+        {}
+        assert_eq!(
+            forwarded,
+            [libc::SIGUSR2],
+            "forwarding between fence requests"
+        );
+    }
+
+    #[test]
+    fn release_fence_drains_under_each_set_before_ack() {
+        let mut release = ReleaseFence::default();
+        let mut forwarded = Vec::new();
+        let mut epoch = [Some(libc::SIGUSR1), None, Some(libc::SIGUSR1), None].into_iter();
+        release
+            .transition(
+                signal_bit(libc::SIGUSR1),
+                || Ok(epoch.next().expect("each begin drain reads to empty")),
+                |raw| {
+                    forwarded.push(raw);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(epoch.len(), 0);
+        assert_eq!(
+            forwarded,
+            [libc::SIGUSR1],
+            "pending before begin forwards, after begin discards"
+        );
+        forwarded.clear();
+
+        let mut epoch = [Some(libc::SIGUSR1), Some(libc::SIGUSR2), None].into_iter();
+        release
+            .transition(
+                0,
+                || Ok(epoch.next().unwrap_or(None)),
+                |raw| {
+                    forwarded.push(raw);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(epoch.len(), 0);
+        assert_eq!(
+            forwarded,
+            [libc::SIGUSR2],
+            "complete drains already pending under the old set"
+        );
+        forwarded.clear();
+
+        assert!(release
+            .forward_one(&mut || Ok(Some(libc::SIGUSR1)), &mut |raw| {
+                forwarded.push(raw);
+                Ok(())
+            })
+            .unwrap());
+        assert_eq!(
+            forwarded,
+            [libc::SIGUSR1],
+            "the same signal forwards after complete"
+        );
     }
 }

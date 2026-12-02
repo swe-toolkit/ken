@@ -64,6 +64,8 @@ pub use ken_host::{
 /// §1.13.3).
 #[cfg(target_os = "linux")]
 pub use ken_host::load_resolver_table_v1;
+/// The `ken run` worker's claim-release fence (spec 38 §1.10).
+pub use ken_host::{ClaimReleaseFenceV1, install_claim_release_fence_v1};
 pub use native_execution_differential::*;
 pub use ken_runtime_support::native_int::*;
 #[doc(hidden)]
