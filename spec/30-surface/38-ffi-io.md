@@ -537,6 +537,9 @@ proc spanBytes (a : Auth) (buffer : BufferHandle) (span : BufferSpan)
 proc freeze (a : Auth) (buffer : BufferHandle) (span : BufferSpan)
   : HostIO a (Result ResourceError Bytes) visits [FS]
 
+proc thaw (a : Auth) (buffer : BufferHandle) (start : Int) (bytes : Bytes)
+  : HostIO a (Result ResourceError BufferSpan) visits [FS]
+
 proc writeAll (a : Auth) (file : Resource ResourceKind.FsHandle) (fileOffset : Int)
   (buffer : BufferHandle) (span : BufferSpan)
   : HostIO a (Result ResourceError Unit) visits [FS]
@@ -556,11 +559,11 @@ structural `Nat` attempt budget equal to its byte length. User code can neither
 forge the budget nor choose a different one.
 
 Every `BufferSpan` has an exact buffer-acquisition binding. A successful
-`readAt` binds the span it mints to the buffer acquisition used by that call. An
-acquisition is one resource lifetime: closing a buffer and later acquiring
-another starts a different acquisition, regardless of internal storage reuse.
-User code can neither forge nor project the binding. A remainder span derived
-by checked library code preserves the original binding.
+`readAt` or `thaw` binds the span it mints to the buffer acquisition used by
+that call. An acquisition is one resource lifetime: closing a buffer and
+later acquiring another starts a different acquisition, regardless of internal
+storage reuse. User code can neither forge nor project the binding. A remainder
+span derived by checked library code preserves the original binding.
 
 `spanBytes`/`freeze` and `writeAt` accept a span only with the exact buffer
 acquisition to which it is bound. A different acquisition returns
@@ -586,8 +589,8 @@ For a positive admitted request, each wrapper projects the exact
 `Resource ResourceKind.Buffer` from `bufferHandle` and invokes exactly one
 constructor-private host operation. `spanBytes`/`freeze`, `writeAll`, and
 bracket settlement use that same private projection; settlement releases the
-exact acquisition stored in the handle. The host resource token, private host
-operations, and wire ABI are unchanged. The host repeats its existing
+exact acquisition stored in the handle. These existing operations keep their
+host resource tokens and wire layouts. The host repeats its existing
 resource-kind, liveness, rights, and range validation as defense in depth; the
 checked handle does not replace those checks.
 
@@ -654,6 +657,33 @@ primitive. A caller-supplied capacity is never consulted.
 A mutating read invalidates the prior live window before the host operation.
 Positive success installs exactly the bytes actually read. EOF or error leaves
 the live window empty, so a short read cannot make stale bytes current.
+
+`thaw`, in `Capability.System.Buffer` next to `freeze`, copies immutable
+`Bytes` into an existing buffer and returns a span over that copy. Let
+`length` be the number of input bytes. Before any host call, checked code
+requires `start ≥ 0`, `length ≥ 1`, and `start + length ≤ capacity`, using
+the capacity stored in the handle. A failed check returns `InvalidBounds`;
+no range is clamped, and equality at the upper bound is admitted. An
+admitted use of a handle after its bracket has settled returns `Closed`.
+
+On success, the copy replaces the buffer's single live window with exactly
+`[start, start + length)`. Only after host success does checked code mint
+and return a span bound to that acquisition, starting at `start`, with
+byte length and structural `Nat` attempt budget both equal to `length`.
+The budget comes from the input bytes, not a caller-supplied length or an
+integer-to-natural conversion. A prior span outside the new live window
+returns `InvalidBounds` when used with that buffer. Refusal changes neither
+the bytes nor the live window and mints no span. This operation exposes no
+backing region.
+
+The resource/buffer host-op inventory appends `BufferThaw` (`0x040A`). The
+request carries the start and bytes with the buffer in the `Target` role.
+The host rechecks range admission before copying and returns `Unit` on
+success; the checked wrapper, not the host reply, supplies the span. No
+existing operation code or wire layout changes. `BufferThaw` runs on the
+checked interpreter and is `RepresentedUnavailable` on the native lane.
+A native build that reaches this operation refuses with `N0001` for that
+represented-unavailable lane; merely declaring `[FS]` does not invoke it.
 
 #### 1.7.2 The exact progress partition
 
@@ -1691,6 +1721,8 @@ proc send_socket (a : Auth) (stream : Resource ResourceKind.SocketStream)
 proc shutdown_socket (a : Auth) (stream : Resource ResourceKind.SocketStream)
     (how : SocketShutdown)
   : HostIO a (Result ResourceError Unit) visits [Net]
+proc close_socket (a : Auth) (stream : Resource ResourceKind.SocketStream)
+  : HostIO a (Result ResourceError Unit) visits [Net]
 proc socket_local_address (a : Auth) (target : SocketTarget)
   : HostIO a (Result ResourceError SocketAddress) visits [Net]
 ```
@@ -1738,8 +1770,9 @@ carrier; Net-class
 membership is checked on the decoded address at admission, not
 inferred from a string or from the effect row alone.
 
-All seven stream operations declare `visits [Net]`; the existing §36 §1.4
-escape check rejects a caller without `Net` in its row. Acquiring a
+The checked wrappers for the seven stream host operations, and `close_socket`,
+declare `visits [Net]`; the existing §36 §1.4 escape check rejects a caller
+without `Net` in its row. Acquiring a
 listener or connected stream also takes `Cap a`, and acceptance is
 confined to an already-held listener. A listener bound to IPv4 or IPv6
 port zero reports its OS-assigned port through `socket_local_address`;
@@ -1757,6 +1790,26 @@ backend uses blocking stream sockets, with no implicit `SO_REUSEADDR`
 or other option; the only options are §1.13.2's typed families, set
 by an explicit call or acquisition. A connection failure closes the
 newly created socket before returning the error.
+
+`close_socket` is exposed by `Capability.Net.Stream` next to
+`shutdown_socket`. It uses the existing `ResourceRelease` for a
+`SocketStream`, not a new Net host operation, and runs on the checked
+interpreter and native lanes. The first close succeeds and releases the
+descriptor inside the bracket body, so the peer can read `ReadEof` before
+the bracket settles, after any queued bytes. The close is non-idempotent:
+it invalidates every copy of that stream resource. A repeated close or a
+later admitted use of the closed stream returns `Closed`. An admitted use
+here is one that reaches host stream validation. As in §1.7.1, receive
+window checks come first: a negative start or length, or a start beyond
+capacity, returns `InvalidBounds` before resource resolution. An admitted
+window with zero effective length still returns `Ok ReadEof` (or
+`Ok (Completed ReadEof)` for `receive_socket_nonblocking`, §1.13.4), even
+after close, without a host call or Net event.
+
+The bracket still owns settlement and treats the already-closed stream as
+settled, so an otherwise successful body ends with `ResourceBracketOk`, not
+a release error. The public `release` operation remains restricted to
+`FsHandle`.
 
 `receive_socket` and `send_socket` have their own `Net` operation
 identities rather than reusing the Process-labelled
