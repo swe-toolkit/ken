@@ -11,6 +11,7 @@ use std::os::unix::net::UnixStream;
 struct CountingBackend {
     controls: usize,
     counter_transfers: usize,
+    timer_calls: usize,
     last_control: Option<ReadinessControlV1>,
     rearm_failure: Option<IoErrorIdentityV1>,
     timeouts: Vec<i32>,
@@ -56,6 +57,20 @@ impl HostEffectBackendV1 for CountingBackend {
     ) -> Result<Option<u64>, SemanticErrorV1> {
         self.counter_transfers += 1;
         event_counter::take(counter)
+    }
+    fn monotonic_timer_arm(
+        &mut self, fd: BorrowedFd<'_>, first: u64, period: Option<u64>,
+    ) -> Result<(), IoErrorIdentityV1> {
+        self.timer_calls += 1;
+        timer::arm(fd, first, period)
+    }
+    fn monotonic_timer_disarm(&mut self, fd: BorrowedFd<'_>) -> Result<(), IoErrorIdentityV1> {
+        self.timer_calls += 1;
+        timer::disarm(fd)
+    }
+    fn monotonic_timer_take(&mut self, fd: BorrowedFd<'_>) -> Result<Option<u64>, SemanticErrorV1> {
+        self.timer_calls += 1;
+        timer::take(fd)
     }
     fn readiness_control(
         &mut self,
@@ -1634,4 +1649,203 @@ fn event_counter_closed_refuses_add_take_and_register_before_guards() {
         assert!(reply.resource_bindings.is_empty());
     }
     assert_eq!((h.backend.counter_transfers, h.backend.controls), (0, 0));
+}
+
+const TIMER: ResourceKindV1 = ResourceKindV1::MonotonicTimer;
+const TIMER_TAG: u16 = 12;
+
+impl Harness {
+    fn timer(&mut self) -> (ResourceTokenV1, ResourceTraceIdentityV1) {
+        let reply = self.dispatch(HostOpV1::MonotonicTimerOpen, ResourceInputsV1::None,
+            CanonicalRequestV1::MonotonicTimerOpen);
+        let CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceAcquired {
+            resource_kind: TIMER, identity, ..
+        }) = reply.outcome else { panic!("timer open: {reply:?}"); };
+        assert_eq!(reply.capability_identity, None);
+        assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, identity)]);
+        (reply.resource_token.unwrap(), identity)
+    }
+
+    fn timer_op(&mut self, t: ResourceTokenV1, request: CanonicalRequestV1) -> HostDispatchReplyV1 {
+        let op = match request {
+            CanonicalRequestV1::MonotonicTimerArm { .. } => HostOpV1::MonotonicTimerArm,
+            CanonicalRequestV1::MonotonicTimerDisarm => HostOpV1::MonotonicTimerDisarm,
+            CanonicalRequestV1::MonotonicTimerTake => HostOpV1::MonotonicTimerTake,
+            _ => unreachable!("timer operation requires a held timer"),
+        };
+        self.dispatch(op, ResourceInputsV1::Target(t), request)
+    }
+
+    fn timer_arm(&mut self, t: ResourceTokenV1, first: u64, period: Option<u64>) {
+        assert_eq!(self.timer_op(t, CanonicalRequestV1::MonotonicTimerArm {
+            first: Some(first), period: period.map(Some),
+        }).outcome, ok(CanonicalReplyV1::Unit));
+    }
+}
+
+fn timer_deadline(ms: u64) -> u64 {
+    u64::try_from(monotonic_nanoseconds_v1()).unwrap() + ms * 1_000_000
+}
+
+fn registered_timer(h: &mut Harness, mode: ReadinessModeV1) -> (ResourceTokenV1, ResourceTokenV1) {
+    let set = h.open();
+    let (t, id) = h.timer();
+    let (_, set_id, _) = h.resources.typed_owner(set, ResourceKindV1::ReadinessSet).unwrap();
+    let reply = h.register_mode(set, t, TIMER, ReadinessInterestV1::Readable, mode, TIMER_TAG);
+    assert_eq!(reply.outcome, ok(CanonicalReplyV1::Unit), "register timer {mode:?}");
+    assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, set_id), (ResourceBindingRole::Member, id)]);
+    (set, t)
+}
+
+fn timer_ready() -> CanonicalOutcomeV1 {
+    ready(ReadinessEventV1::MemberReady(TIMER_TAG, ReadinessInterestV1::Readable), vec![])
+}
+
+/// Durable invariant. Measured: Level wait and take before/after absolute
+/// expiry, drain and disarm. Claimed: readiness follows unread expiries.
+/// Gap: bounded positive waits are harness limits, not a latency guarantee.
+#[test]
+fn monotonic_timer_level_reports_expiry_and_disarm() {
+    use CanonicalRequestV1::{MonotonicTimerDisarm, MonotonicTimerTake};
+    let mut h = Harness::default();
+    let (set, t) = registered_timer(&mut h, ReadinessModeV1::LevelTriggered);
+    assert_eq!(h.wait(set, Some(timer_deadline(50))), expired(), "fresh timer");
+    h.timer_arm(t, timer_deadline(3000), None);
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired(), "not before deadline");
+    h.timer_arm(t, timer_deadline(20), None);
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready(), "absolute arm");
+    assert_eq!(h.timer_op(t, MonotonicTimerTake).outcome, ok(CanonicalReplyV1::EventCount(1)));
+    assert_eq!(h.timer_op(t, MonotonicTimerTake).outcome, ok(CanonicalReplyV1::WouldBlock), "drained take");
+    assert_eq!(h.wait(set, Some(timer_deadline(50))), expired(), "drained timer");
+    h.timer_arm(t, timer_deadline(30), None);
+    assert_eq!(h.timer_op(t, MonotonicTimerDisarm).outcome, ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.wait(set, Some(timer_deadline(200))), expired(), "disarmed timer");
+    assert_eq!(h.timer_op(t, MonotonicTimerTake).outcome, ok(CanonicalReplyV1::WouldBlock));
+}
+
+#[test]
+fn monotonic_timer_fresh_take_would_block() {
+    let mut h = Harness::default();
+    let (t, id) = h.timer();
+    let reply = h.timer_op(t, CanonicalRequestV1::MonotonicTimerTake);
+    assert_eq!(reply.outcome, ok(CanonicalReplyV1::WouldBlock));
+    assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, id)]);
+}
+
+fn assert_timer_count(h: &mut Harness, t: ResourceTokenV1, min: u64) {
+    let reply = h.timer_op(t, CanonicalRequestV1::MonotonicTimerTake);
+    assert!(matches!(reply.outcome, CanonicalOutcomeV1::Success(CanonicalReplyV1::EventCount(n)) if n >= min),
+        "expected at least {min} expiries: {reply:?}");
+}
+
+/// Durable invariant. Measured: periodic lower bounds and past one-shot.
+/// Claimed: accumulation includes elapsed periods. Gap: no exact periodic
+/// count or scheduler precision is required.
+#[test]
+fn monotonic_timer_counts_periods_including_past_deadlines() {
+    let mut h = Harness::default();
+    let (set, t) = registered_timer(&mut h, ReadinessModeV1::LevelTriggered);
+    let n = timer_deadline(0);
+    h.timer_arm(t, n + 10_000_000, Some(10_000_000));
+    sleep_until_monotonic_v1(n + 50_000_000);
+    assert_timer_count(&mut h, t, 2);
+    let n = timer_deadline(0);
+    sleep_until_monotonic_v1(n + 30_000_000);
+    h.timer_arm(t, n, Some(10_000_000));
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+    assert_timer_count(&mut h, t, 3);
+    h.timer_arm(t, 0, None);
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+    assert_eq!(h.timer_op(t, CanonicalRequestV1::MonotonicTimerTake).outcome, ok(CanonicalReplyV1::EventCount(1)));
+}
+
+#[test]
+fn monotonic_timer_edge_does_not_repeat_before_take() {
+    let mut h = Harness::default();
+    let (set, t) = registered_timer(&mut h, ReadinessModeV1::EdgeTriggered);
+    h.timer_arm(t, timer_deadline(20), Some(20_000_000));
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired());
+    assert_timer_count(&mut h, t, 1);
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+}
+
+#[test]
+fn monotonic_timer_one_shot_rearm_reports_unread_expiry() {
+    let mut h = Harness::default();
+    let (set, t) = registered_timer(&mut h, ReadinessModeV1::OneShot);
+    h.timer_arm(t, timer_deadline(10), Some(10_000_000));
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+    assert_eq!(h.wait(set, Some(timer_deadline(100))), expired());
+    assert_eq!(h.rearm(set, TIMER_TAG).outcome, ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+    assert_timer_count(&mut h, t, 1);
+}
+
+#[test]
+fn monotonic_timer_rearm_and_disarm_discard_unread_counts() {
+    use CanonicalRequestV1::{MonotonicTimerDisarm, MonotonicTimerTake};
+    let mut h = Harness::default();
+    let (set, t) = registered_timer(&mut h, ReadinessModeV1::LevelTriggered);
+    h.timer_arm(t, 0, None);
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+    h.timer_arm(t, timer_deadline(3000), None);
+    assert_eq!(h.timer_op(t, MonotonicTimerTake).outcome, ok(CanonicalReplyV1::WouldBlock));
+    h.timer_arm(t, 0, None);
+    assert_eq!(h.wait(set, Some(timer_deadline(5000))), timer_ready());
+    for _ in 0..2 {
+        assert_eq!(h.timer_op(t, MonotonicTimerDisarm).outcome, ok(CanonicalReplyV1::Unit));
+        assert_eq!(h.timer_op(t, MonotonicTimerTake).outcome, ok(CanonicalReplyV1::WouldBlock));
+    }
+}
+
+#[test]
+fn monotonic_timer_release_retires_registration_and_closes_operations() {
+    use CanonicalRequestV1::{MonotonicTimerArm, MonotonicTimerDisarm, MonotonicTimerTake};
+    let mut h = Harness::default();
+    let mode = ReadinessModeV1::LevelTriggered;
+    let (set, t) = registered_timer(&mut h, mode);
+    h.release(t);
+    assert_eq!(h.wait(set, Some(timer_deadline(50))), ready(ReadinessEventV1::MemberReleased(TIMER_TAG), vec![]));
+    assert_eq!(h.wait(set, Some(timer_deadline(50))), expired());
+    for reply in [h.timer_op(t, MonotonicTimerArm { first: None, period: None }),
+        h.timer_op(t, MonotonicTimerDisarm), h.timer_op(t, MonotonicTimerTake),
+        h.register_mode(set, t, TIMER, ReadinessInterestV1::Readable, mode, TIMER_TAG)] {
+        assert_eq!(reply.outcome, CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::Closed)));
+        assert!(reply.resource_bindings.is_empty());
+    }
+    assert_eq!(h.backend.timer_calls, 0);
+    assert_eq!(h.backend.controls, 1);
+    let (replacement, _) = h.timer();
+    assert_eq!(h.register_mode(set, replacement, TIMER, ReadinessInterestV1::Readable, mode, TIMER_TAG).outcome,
+        ok(CanonicalReplyV1::Unit));
+}
+
+/// Durable invariant. Measured: invalid canonical operands and interests
+/// refuse before leaf/control entry. Claimed: admission precedes guards.
+/// Gap: checked source projects both signed overflow cases to the same None.
+#[test]
+fn monotonic_timer_invalid_operands_and_interests_do_not_call_backend() {
+    use CanonicalRequestV1::MonotonicTimerArm;
+    use ResourceBindingRole::Target;
+    let mut h = Harness::default();
+    let set = h.open();
+    let (t, id) = h.timer();
+    let (_, set_id, _) = h.resources.typed_owner(set, ResourceKindV1::ReadinessSet).unwrap();
+    for (first, period) in [(None, None), (Some(1), Some(None)), (Some(1), Some(Some(0)))] {
+        let reply = h.timer_op(t, MonotonicTimerArm { first, period });
+        assert_eq!(reply.outcome, io(IoErrorIdentityV1::InvalidInput), "{first:?}, {period:?}");
+        assert_eq!(reply.resource_bindings, [(Target, id)]);
+        assert_eq!(h.backend.timer_calls, 0);
+    }
+    for interest in [ReadinessInterestV1::Writable, ReadinessInterestV1::PeerClosed, ReadinessInterestV1::ChildExited] {
+        let reply = h.register_mode(set, t, TIMER, interest, ReadinessModeV1::LevelTriggered, TIMER_TAG);
+        assert_eq!(reply.outcome, io(IoErrorIdentityV1::InvalidInput), "{interest:?}");
+        assert_eq!(reply.resource_bindings, [(Target, set_id)]);
+        assert_eq!(h.backend.controls, 0);
+    }
+    h.timer_arm(t, timer_deadline(3000), None);
+    assert_eq!(h.backend.timer_calls, 1);
+    assert_eq!(h.register(set, t, TIMER, ReadinessInterestV1::Readable, TIMER_TAG), ok(CanonicalReplyV1::Unit));
+    assert_eq!(h.backend.controls, 1);
 }

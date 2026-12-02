@@ -121,11 +121,58 @@ pub(super) fn register_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
           (\acquired. private_event_counter_after_acquire a e r body acquired)
     "#,
     )?;
+    checked(
+        elab,
+        r#"
+      proc private_monotonic_timer_after_acquire (a : Auth) (e : Type) (r : Type)
+        (body : Resource ResourceKind.MonotonicTimer -> HostIO a (ResourceBodyResult e r))
+        (acquired : Result ResourceError (Resource ResourceKind.MonotonicTimer))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        match acquired {
+          Err error |-> Ret (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (Result ResourceError (ResourceBracketResult e r))
+            (Err ResourceError (ResourceBracketResult e r) error);
+          Ok timer |-> bind (Coproduct (FSOp a) AmbientOp)
+            (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+            (ResourceBodyResult e r) (Result ResourceError (ResourceBracketResult e r))
+            (body timer)
+            (\body_result. Vis (Coproduct (FSOp a) AmbientOp)
+              (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+              (Result ResourceError (ResourceBracketResult e r))
+              (InL (FSOp a) AmbientOp
+                (PrivateBracketRelease a ResourceKind.MonotonicTimer timer))
+              (\settled. Ret (Coproduct (FSOp a) AmbientOp)
+                (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+                (Result ResourceError (ResourceBracketResult e r))
+                (resource_settle_result_for ResourceError e r body_result settled)))
+        }
+    "#,
+    )?;
+    checked(
+        elab,
+        r#"
+      proc with_monotonic_timer (a : Auth) (e : Type) (r : Type)
+        (body : Resource ResourceKind.MonotonicTimer -> HostIO a (ResourceBodyResult e r))
+        : HostIO a (Result ResourceError (ResourceBracketResult e r)) visits [FS] =
+        Vis (Coproduct (FSOp a) AmbientOp)
+          (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp)
+          (Result ResourceError (ResourceBracketResult e r))
+          (InL (FSOp a) AmbientOp (PrivateMonotonicTimerOpen a))
+          (\acquired. private_monotonic_timer_after_acquire a e r body acquired)
+    "#,
+    )?;
     for (name, kind, member, params, private_op, payload) in [
         ("event_counter_add", "EventCounter", "counter", "(amount : UInt64)",
          "PrivateEventCounterAdd a counter amount", "(Nonblocking Unit)"),
         ("event_counter_take", "EventCounter", "counter", "",
          "PrivateEventCounterTake a counter", "(Nonblocking UInt64)"),
+        ("monotonic_timer_arm", "MonotonicTimer", "timer", "(first : Deadline) (period : Option Int)",
+         "PrivateMonotonicTimerArm a timer first period", "Unit"),
+        ("monotonic_timer_disarm", "MonotonicTimer", "timer", "",
+         "PrivateMonotonicTimerDisarm a timer", "Unit"),
+        ("monotonic_timer_take", "MonotonicTimer", "timer", "",
+         "PrivateMonotonicTimerTake a timer", "(Nonblocking UInt64)"),
     ] {
         checked(elab, &format!(r#"
           proc {name} (a : Auth) ({member} : Resource ResourceKind.{kind}) {params}

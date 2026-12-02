@@ -21,8 +21,8 @@ const SYSTEM_ERROR_IMPORT: &str =
     RetryUnsafeNonIdempotent, DoNotRetryPermanent, Operation, FilesystemOp, \
     ProcessOp, SignalChild, SocketOperation, SocketOp, ConnectSocket, \
     LocalSocketAddress, BindSocket, SetSocketOption, GetSocketOption, ResolveName, SocketResource, \
-    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, RearmReadiness, OpenEventCounter, AddEventCounter, TakeEventCounter, \
-    ResourceRef, FilesystemResource, ReadinessResource, EventCounterResource, SafeContext, NoSafeContext, RedactedSafeContext, \
+    ReadinessOperation, ReadinessOp, OpenReadinessSet, RegisterReadiness, DeregisterReadiness, WaitReadiness, RearmReadiness, OpenEventCounter, AddEventCounter, TakeEventCounter, OpenMonotonicTimer, ArmMonotonicTimer, DisarmMonotonicTimer, TakeMonotonicTimer, \
+    ResourceRef, FilesystemResource, ReadinessResource, EventCounterResource, MonotonicTimerResource, SafeContext, NoSafeContext, RedactedSafeContext, \
     SystemError, MkSystemError, file_error_to_system, error_transience, \
     operation_idempotence, retry_guidance)";
 
@@ -175,7 +175,12 @@ fn fresh_prelude_omits_system_error_and_package_adds_no_trust() {
         "OpenEventCounter",
         "AddEventCounter",
         "TakeEventCounter",
+        "OpenMonotonicTimer",
+        "ArmMonotonicTimer",
+        "DisarmMonotonicTimer",
+        "TakeMonotonicTimer",
         "EventCounterResource",
+        "MonotonicTimerResource",
         "FilesystemResource",
         "NoSafeContext",
         "RedactedSafeContext",
@@ -292,7 +297,8 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
     assert_eq!(
         system_constructor_names(&env, &owned, "ReadinessOperation"),
         ["OpenReadinessSet", "RegisterReadiness", "DeregisterReadiness", "WaitReadiness", "RearmReadiness",
-         "OpenEventCounter", "AddEventCounter", "TakeEventCounter"]
+         "OpenEventCounter", "AddEventCounter", "TakeEventCounter",
+         "OpenMonotonicTimer", "ArmMonotonicTimer", "DisarmMonotonicTimer", "TakeMonotonicTimer"]
     );
     assert_eq!(
         system_inductive(&env, &owned, "Operation").constructors[3].args,
@@ -300,7 +306,7 @@ fn system_error_shape_wraps_filesystem_slots_and_preserves_ioerror_identity() {
     );
     assert_eq!(
         system_constructor_names(&env, &owned, "ResourceRef"),
-        ["FilesystemResource", "ProcessResource", "SocketResource", "ReadinessResource", "EventCounterResource"]
+        ["FilesystemResource", "ProcessResource", "SocketResource", "ReadinessResource", "EventCounterResource", "MonotonicTimerResource"]
     );
     assert!(system_inductive(&env, &owned, "ResourceRef").constructors[3].args.is_empty());
     assert_eq!(
@@ -442,6 +448,11 @@ theorem px12_counter_open : Equal Idempotence (operation_idempotence (ReadinessO
 theorem px12_counter_add : Equal Idempotence (operation_idempotence (ReadinessOp AddEventCounter)) NonIdempotent = Proved
 theorem px12_counter_take : Equal Idempotence (operation_idempotence (ReadinessOp TakeEventCounter)) NonIdempotent = Proved
 const px12_counter_invalid : SystemError = MkSystemError (ReadinessOp AddEventCounter) EventCounterResource IOError.InvalidInput NoSafeContext
+theorem px12_timer_open : Equal Idempotence (operation_idempotence (ReadinessOp OpenMonotonicTimer)) NonIdempotent = Proved
+theorem px12_timer_arm : Equal Idempotence (operation_idempotence (ReadinessOp ArmMonotonicTimer)) NonIdempotent = Proved
+theorem px12_timer_disarm : Equal Idempotence (operation_idempotence (ReadinessOp DisarmMonotonicTimer)) Idempotent = Proved
+theorem px12_timer_take : Equal Idempotence (operation_idempotence (ReadinessOp TakeMonotonicTimer)) NonIdempotent = Proved
+const px12_timer_invalid : SystemError = MkSystemError (ReadinessOp ArmMonotonicTimer) MonotonicTimerResource IOError.InvalidInput NoSafeContext
 const px12_wait_interrupted : SystemError = MkSystemError (ReadinessOp WaitReadiness) ReadinessResource IOError.Interrupted NoSafeContext
 fn px12_retry_from_envelope (error : SystemError) : RetryGuidance =
   match error {

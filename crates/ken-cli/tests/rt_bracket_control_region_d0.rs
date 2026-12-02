@@ -288,7 +288,7 @@ fn preregistered_tuple_normalizes_only_by_acquisition_ordinal() {
                 | ResourceKindV1::PipeWrite
                 | ResourceKindV1::SocketListener
                 | ResourceKindV1::SocketStream
-                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter => {
+                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter | ResourceKindV1::MonotonicTimer => {
                     panic!("this control only constructs FS/Buffer/Mapping acquisitions")
                 }
             },
@@ -310,7 +310,7 @@ fn preregistered_tuple_normalizes_only_by_acquisition_ordinal() {
                 | ResourceKindV1::PipeWrite
                 | ResourceKindV1::SocketListener
                 | ResourceKindV1::SocketStream
-                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter => {
+                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter | ResourceKindV1::MonotonicTimer => {
                     panic!("this control only constructs FS/Buffer/Mapping acquisitions")
                 }
             },

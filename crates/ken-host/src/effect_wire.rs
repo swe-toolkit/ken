@@ -340,6 +340,14 @@ fn put_request(
             put_u64(out, *amount);
         }
         CanonicalRequestV1::EventCounterTake => put_u8(out, 72),
+        CanonicalRequestV1::MonotonicTimerOpen => put_u8(out, 73),
+        CanonicalRequestV1::MonotonicTimerArm { first, period } => {
+            put_u8(out, 74);
+            put_option(out, *first, put_u64);
+            put_option(out, *period, |out, inner| put_option(out, inner, put_u64));
+        }
+        CanonicalRequestV1::MonotonicTimerDisarm => put_u8(out, 75),
+        CanonicalRequestV1::MonotonicTimerTake => put_u8(out, 76),
         CanonicalRequestV1::ReadinessRearm { tag } => {
             put_u8(out, 69); put_u16(out, *tag);
         }
@@ -592,6 +600,7 @@ fn put_resource_kind(out: &mut Vec<u8>, kind: ResourceKindV1) {
         ResourceKindV1::SocketDatagram => put_u8(out, 9),
         ResourceKindV1::ReadinessSet => put_u8(out, 10),
         ResourceKindV1::EventCounter => put_u8(out, 11),
+        ResourceKindV1::MonotonicTimer => put_u8(out, 12),
     }
 }
 
@@ -1147,6 +1156,13 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         70 => CanonicalRequestV1::EventCounterOpen,
         71 => CanonicalRequestV1::EventCounterAdd { amount: cursor.u64()? },
         72 => CanonicalRequestV1::EventCounterTake,
+        73 => CanonicalRequestV1::MonotonicTimerOpen,
+        74 => CanonicalRequestV1::MonotonicTimerArm {
+            first: get_option(cursor, Cursor::u64)?,
+            period: get_option(cursor, |c| get_option(c, Cursor::u64))?,
+        },
+        75 => CanonicalRequestV1::MonotonicTimerDisarm,
+        76 => CanonicalRequestV1::MonotonicTimerTake,
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1407,6 +1423,7 @@ fn get_resource_kind(cursor: &mut Cursor<'_>) -> Result<ResourceKindV1, EffectTr
         9 => Ok(ResourceKindV1::SocketDatagram),
         10 => Ok(ResourceKindV1::ReadinessSet),
         11 => Ok(ResourceKindV1::EventCounter),
+        12 => Ok(ResourceKindV1::MonotonicTimer),
         _ => Err(EffectTraceWireError),
     }
 }
@@ -1688,6 +1705,7 @@ fn validate_nonblocking_shape(
     let request_op = match request {
         Request::EventCounterAdd { .. } => Some(HostOpV1::EventCounterAdd),
         Request::EventCounterTake => Some(HostOpV1::EventCounterTake),
+        Request::MonotonicTimerTake => Some(HostOpV1::MonotonicTimerTake),
         Request::NetAcceptNonblocking => Some(HostOpV1::NetAcceptNonblocking),
         Request::NetReceiveNonblocking { .. } => Some(HostOpV1::NetReceiveNonblocking),
         Request::NetSendNonblocking { .. } => Some(HostOpV1::NetSendNonblocking),
@@ -1703,6 +1721,7 @@ fn validate_nonblocking_shape(
         | HostOpV1::NetDatagramReceiveFromNonblocking
         | HostOpV1::EventCounterAdd
         | HostOpV1::EventCounterTake
+        | HostOpV1::MonotonicTimerTake
     );
     if (nonblocking || request_op.is_some()) && request_op != Some(op) {
         return Err(EffectTraceWireError);
@@ -1710,7 +1729,7 @@ fn validate_nonblocking_shape(
     let CanonicalOutcomeV1::Success(reply) = outcome else { return Ok(()); };
     let valid = match (op, reply) {
         (_, Reply::WouldBlock) => nonblocking,
-        (_, Reply::EventCount(_)) => op == HostOpV1::EventCounterTake,
+        (_, Reply::EventCount(_)) => matches!(op, HostOpV1::EventCounterTake | HostOpV1::MonotonicTimerTake),
         (HostOpV1::EventCounterAdd, Reply::Unit) => true,
         (HostOpV1::NetAcceptNonblocking, Reply::ResourceAcquired {
             resource_kind: ResourceKindV1::SocketStream, ..
@@ -2592,6 +2611,7 @@ mod tests {
             (ResourceKindV1::SocketDatagram, "resource_kind.SocketDatagram", 9),
             (ResourceKindV1::ReadinessSet, "resource_kind.ReadinessSet", 10),
             (ResourceKindV1::EventCounter, "resource_kind.EventCounter", 11),
+            (ResourceKindV1::MonotonicTimer, "resource_kind.MonotonicTimer", 12),
         ];
         for (kind, name, tag) in kinds {
             match kind {
@@ -2604,7 +2624,8 @@ mod tests {
                 | ResourceKindV1::PipeWrite
                 | ResourceKindV1::SocketListener
                 | ResourceKindV1::SocketStream
-                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter => {}
+                | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter
+                | ResourceKindV1::MonotonicTimer => {}
             }
             let catalog_tag = crate::HOST_EFFECT_ABI_V1_BINDINGS
                 .iter()
@@ -2639,7 +2660,8 @@ mod tests {
 
     /// Normative compatibility vector. MEASURED: appended bytes and
     /// operation/request/reply admission. CLAIMED: existing WouldBlock and
-    /// counter-only EventCount remain distinct. GAP: dispatch is tested
+    /// EventCount stay distinct; only the two Take operations admit EventCount.
+    /// GAP: dispatch is tested
     /// independently against eventfd.
     #[test]
     fn event_counter_wire_tags_and_nonblocking_reply_shapes_are_closed() {
@@ -2681,6 +2703,44 @@ mod tests {
         }
         assert!(validate_nonblocking_shape(Op::EventCounterAdd, &Request::EventCounterTake,
             &CanonicalOutcomeV1::Success(Reply::WouldBlock)).is_err());
+        assert!(validate_nonblocking_shape(Op::MonotonicTimerTake, &Request::MonotonicTimerTake,
+            &CanonicalOutcomeV1::Success(Reply::EventCount(amount))).is_ok());
+    }
+
+    /// Normative compatibility vector. Measured: timer request bytes and
+    /// operation-local reply acceptance. Claimed: no existing tag is reused
+    /// for a different reply shape. Gap: dispatch is checked separately.
+    #[test]
+    fn monotonic_timer_wire_preserves_operand_and_reply_boundaries() {
+        use {CanonicalReplyV1 as Reply, CanonicalRequestV1 as Request, HostOpV1 as Op};
+        let rows = [
+            (Op::MonotonicTimerOpen, Request::MonotonicTimerOpen, vec![73]),
+            (Op::MonotonicTimerArm, Request::MonotonicTimerArm { first: None, period: None }, vec![74, 0, 0]),
+            (Op::MonotonicTimerArm, Request::MonotonicTimerArm { first: None, period: Some(None) }, vec![74, 0, 1, 0]),
+            (Op::MonotonicTimerArm, Request::MonotonicTimerArm { first: Some(0), period: Some(Some(1)) },
+                vec![74, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]),
+            (Op::MonotonicTimerDisarm, Request::MonotonicTimerDisarm, vec![75]),
+            (Op::MonotonicTimerTake, Request::MonotonicTimerTake, vec![76]),
+        ];
+        for (op, request, expected) in rows {
+            let mut bytes = Vec::new();
+            put_request(&mut bytes, &request).unwrap();
+            assert_eq!(bytes, expected);
+            let mut cursor = Cursor { bytes: &bytes, position: 0 };
+            assert_eq!(get_request(&mut cursor), Ok(request.clone()));
+            assert_eq!(cursor.position, bytes.len());
+            for reply in [Reply::WouldBlock, Reply::EventCount(u64::MAX)] {
+                assert_eq!(validate_nonblocking_shape(op, &request, &CanonicalOutcomeV1::Success(reply)).is_ok(),
+                    op == Op::MonotonicTimerTake);
+            }
+            if op == Op::MonotonicTimerTake {
+                assert!(validate_nonblocking_shape(op, &request, &CanonicalOutcomeV1::Success(Reply::Unit)).is_err());
+                assert!(validate_nonblocking_shape(Op::EventCounterTake, &request,
+                    &CanonicalOutcomeV1::Success(Reply::EventCount(1))).is_err());
+            }
+        }
+        let mut cursor = Cursor { bytes: &[74, 0, 1, 2], position: 0 };
+        assert_eq!(get_request(&mut cursor), Err(EffectTraceWireError));
     }
 
     /// Normative compatibility vector. MEASURED: readiness requests and a

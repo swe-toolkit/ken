@@ -642,6 +642,7 @@ fn host_effect_seat_contract(
                 Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
                 | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
                 | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
+                | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => None,
             };
         }
@@ -901,6 +902,7 @@ fn host_effect_seat_contract(
             | Op::ResolveName | Op::ReadinessOpen | Op::ReadinessRegister
             | Op::ReadinessDeregister | Op::ReadinessWait | Op::ReadinessRearm
             | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
+            | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
                 | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking,
             _,
         ) => None,

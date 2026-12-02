@@ -9,6 +9,8 @@ use std::io::{self, Read};
 
 #[path = "effect_v1/event_counter.rs"]
 mod event_counter;
+#[path = "effect_v1/timer.rs"]
+mod timer;
 #[path = "effect_v1/readiness.rs"]
 mod readiness;
 pub use readiness::{ReadinessControlV1, ReadinessEventV1, ReadinessInterestV1, ReadinessModeV1, ReadinessOutcomeV1, ReadinessRegistrationV1};
@@ -130,6 +132,10 @@ pub enum HostOpV1 {
     EventCounterOpen = 0x0906,
     EventCounterAdd = 0x0907,
     EventCounterTake = 0x0908,
+    MonotonicTimerOpen = 0x0909,
+    MonotonicTimerArm = 0x090A,
+    MonotonicTimerDisarm = 0x090B,
+    MonotonicTimerTake = 0x090C,
 }
 
 impl HostOpV1 {
@@ -259,7 +265,11 @@ impl HostOpV1 {
             Self::ReadinessRearm => Some(Self::EventCounterOpen),
             Self::EventCounterOpen => Some(Self::EventCounterAdd),
             Self::EventCounterAdd => Some(Self::EventCounterTake),
-            Self::EventCounterTake => None,
+            Self::EventCounterTake => Some(Self::MonotonicTimerOpen),
+            Self::MonotonicTimerOpen => Some(Self::MonotonicTimerArm),
+            Self::MonotonicTimerArm => Some(Self::MonotonicTimerDisarm),
+            Self::MonotonicTimerDisarm => Some(Self::MonotonicTimerTake),
+            Self::MonotonicTimerTake => None,
         }
     }
 
@@ -348,6 +358,10 @@ impl HostOpV1 {
             | Self::EventCounterOpen
             | Self::EventCounterAdd
             | Self::EventCounterTake
+            | Self::MonotonicTimerOpen
+            | Self::MonotonicTimerArm
+            | Self::MonotonicTimerDisarm
+            | Self::MonotonicTimerTake
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -373,6 +387,10 @@ impl HostOpV1 {
                     | Self::EventCounterOpen
                     | Self::EventCounterAdd
                     | Self::EventCounterTake
+                    | Self::MonotonicTimerOpen
+                    | Self::MonotonicTimerArm
+                    | Self::MonotonicTimerDisarm
+                    | Self::MonotonicTimerTake
                     | Self::ReadinessWait
                     | Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
@@ -437,6 +455,10 @@ impl HostOpV1 {
             | Self::EventCounterOpen
             | Self::EventCounterAdd
             | Self::EventCounterTake
+            | Self::MonotonicTimerOpen
+            | Self::MonotonicTimerArm
+            | Self::MonotonicTimerDisarm
+            | Self::MonotonicTimerTake
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -974,6 +996,9 @@ pub fn host_effect_wire_layout_v1(
         HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen => Vec::new(),
         HostOpV1::EventCounterAdd => vec![checked_u32(field("counter")?)?, checked_u32(field("amount")?)?],
         HostOpV1::EventCounterTake => vec![checked_u32(field("counter")?)?],
+        HostOpV1::MonotonicTimerOpen => Vec::new(),
+        HostOpV1::MonotonicTimerArm => vec![checked_u32(field("timer")?)?, checked_u32(field("first")?)?, checked_u32(field("period")?)?],
+        HostOpV1::MonotonicTimerDisarm | HostOpV1::MonotonicTimerTake => vec![checked_u32(field("timer")?)?],
         HostOpV1::ReadinessRegister => ["set", "member", "member_kind", "interest", "mode", "tag"]
             .into_iter().map(|name| checked_u32(field(name)?)).collect::<Result<_, _>>()?,
         HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm => vec![checked_u32(field("set")?)?, checked_u32(field("tag")?)?],
@@ -1263,6 +1288,7 @@ pub enum ResourceKindV1 {
     SocketDatagram,
     ReadinessSet,
     EventCounter,
+    MonotonicTimer,
 }
 
 impl ResourceKindV1 {
@@ -1281,7 +1307,8 @@ impl ResourceKindV1 {
             Self::SocketStream => ("resource_kind.SocketStream", Some(Self::SocketDatagram)),
             Self::SocketDatagram => ("resource_kind.SocketDatagram", Some(Self::ReadinessSet)),
             Self::ReadinessSet => ("resource_kind.ReadinessSet", Some(Self::EventCounter)),
-            Self::EventCounter => ("resource_kind.EventCounter", None),
+            Self::EventCounter => ("resource_kind.EventCounter", Some(Self::MonotonicTimer)),
+            Self::MonotonicTimer => ("resource_kind.MonotonicTimer", None),
         }
     }
 }
@@ -1720,6 +1747,7 @@ pub enum ResourceOwnerV1 {
         registrations: std::collections::BTreeMap<u16, ReadinessRegistrationV1>,
     },
     EventCounter(std::os::fd::OwnedFd),
+    MonotonicTimer(std::os::fd::OwnedFd),
 }
 
 #[derive(Debug)]
@@ -2662,7 +2690,8 @@ impl ResourceTableV1 {
             | ResourceOwnerV1::PipeWrite(_)
             | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
-            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_) => None,
+            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_)
+            | ResourceOwnerV1::MonotonicTimer(_) => None,
             ResourceOwnerV1::Buffer(buffer) => Some(buffer.capacity() as u64),
             ResourceOwnerV1::Mapping(region) => Some(
                 mapping_accounted_capacity(region.length() as u64)
@@ -2701,7 +2730,8 @@ impl ResourceTableV1 {
             ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
             | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
             | ResourceOwnerV1::SocketStream { .. }
-            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_) => Ok(()),
+            | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_)
+            | ResourceOwnerV1::MonotonicTimer(_) => Ok(()),
             ResourceOwnerV1::Child(child) => backend.process_settle(child.process, false),
         };
         match closed {
@@ -2768,7 +2798,8 @@ impl ResourceTableV1 {
                     ResourceOwnerV1::SpawnPlan(_) | ResourceOwnerV1::PipeRead(_)
                     | ResourceOwnerV1::PipeWrite(_) | ResourceOwnerV1::SocketListener { .. }
                     | ResourceOwnerV1::SocketStream { .. }
-                    | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_) => Ok(()),
+                    | ResourceOwnerV1::SocketDatagram { .. } | ResourceOwnerV1::ReadinessSet { .. } | ResourceOwnerV1::EventCounter(_)
+                    | ResourceOwnerV1::MonotonicTimer(_) => Ok(()),
                     ResourceOwnerV1::Child(child) => backend.process_settle(child.process, terminal_error),
                 };
                 Some(match closed {
@@ -2808,7 +2839,8 @@ impl ResourceTableV1 {
                     | ResourceKindV1::SpawnPlan | ResourceKindV1::ChildProcess
                     | ResourceKindV1::PipeRead | ResourceKindV1::PipeWrite
                     | ResourceKindV1::SocketListener | ResourceKindV1::SocketStream
-                    | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter => ResourceKindV1::FsHandle,
+                    | ResourceKindV1::SocketDatagram | ResourceKindV1::ReadinessSet | ResourceKindV1::EventCounter
+                    | ResourceKindV1::MonotonicTimer => ResourceKindV1::FsHandle,
                 },
                 actual: *actual,
             });
@@ -2995,6 +3027,20 @@ pub trait HostEffectBackendV1 {
         &mut self, counter: std::os::fd::BorrowedFd<'_>,
     ) -> Result<Option<u64>, SemanticErrorV1> {
         event_counter::take(counter)
+    }
+    fn monotonic_timer_open(&mut self) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
+        timer::open()
+    }
+    fn monotonic_timer_arm(
+        &mut self, timer: std::os::fd::BorrowedFd<'_>, first: u64, period: Option<u64>,
+    ) -> Result<(), IoErrorIdentityV1> {
+        timer::arm(timer, first, period)
+    }
+    fn monotonic_timer_disarm(&mut self, timer: std::os::fd::BorrowedFd<'_>) -> Result<(), IoErrorIdentityV1> {
+        timer::disarm(timer)
+    }
+    fn monotonic_timer_take(&mut self, timer: std::os::fd::BorrowedFd<'_>) -> Result<Option<u64>, SemanticErrorV1> {
+        timer::take(timer)
     }
     fn readiness_open(&mut self) -> Result<std::os::fd::OwnedFd, IoErrorIdentityV1> {
         readiness::open()
@@ -3449,6 +3495,10 @@ impl HostOpV1 {
             | Self::EventCounterOpen
             | Self::EventCounterAdd
             | Self::EventCounterTake
+            | Self::MonotonicTimerOpen
+            | Self::MonotonicTimerArm
+            | Self::MonotonicTimerDisarm
+            | Self::MonotonicTimerTake
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
@@ -3484,6 +3534,9 @@ impl HostOpV1 {
             | Self::ReadinessRearm
             | Self::EventCounterAdd
             | Self::EventCounterTake
+            | Self::MonotonicTimerArm
+            | Self::MonotonicTimerDisarm
+            | Self::MonotonicTimerTake
             | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
             Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
             Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
@@ -3519,6 +3572,7 @@ impl HostOpV1 {
             | Self::ResolveName
             | Self::ReadinessOpen
             | Self::EventCounterOpen
+            | Self::MonotonicTimerOpen
             | Self::ResourceRelease
             | Self::BufferAllocate
             | Self::MappingAllocate => ResourceAdmissionRequirementV1::None,
@@ -3737,7 +3791,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::ProcessPlanPush | HostOpV1::ProcessSpawn | HostOpV1::ProcessTakePipe | HostOpV1::ProcessWait | HostOpV1::ProcessSignal | HostOpV1::NetAccept | HostOpV1::NetAcceptNonblocking | HostOpV1::NetShutdown | HostOpV1::NetLocalAddress | HostOpV1::NetDatagramLocalAddress | HostOpV1::NetStreamOptionSet | HostOpV1::NetStreamOptionGet, ResourceInputsV1::Target(_))
             | (HostOpV1::ReadinessRegister, ResourceInputsV1::ReadinessMember { .. })
             | (HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm | HostOpV1::ReadinessWait
-                | HostOpV1::EventCounterAdd | HostOpV1::EventCounterTake, ResourceInputsV1::Target(_))
+                | HostOpV1::EventCounterAdd | HostOpV1::EventCounterTake
+                | HostOpV1::MonotonicTimerArm | HostOpV1::MonotonicTimerDisarm | HostOpV1::MonotonicTimerTake, ResourceInputsV1::Target(_))
             | (
                 HostOpV1::BufferAllocate
                     | HostOpV1::MappingAllocate
@@ -3766,7 +3821,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                     | HostOpV1::NetDatagramBind
                     | HostOpV1::NetListenReusable
                     | HostOpV1::ResolveName
-                    | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen,
+                    | HostOpV1::ReadinessOpen | HostOpV1::EventCounterOpen | HostOpV1::MonotonicTimerOpen,
                 ResourceInputsV1::None
             )
     );
@@ -3872,6 +3927,10 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::EventCounterOpen, CanonicalRequestV1::EventCounterOpen)
             | (HostOpV1::EventCounterAdd, CanonicalRequestV1::EventCounterAdd { .. })
             | (HostOpV1::EventCounterTake, CanonicalRequestV1::EventCounterTake)
+            | (HostOpV1::MonotonicTimerOpen, CanonicalRequestV1::MonotonicTimerOpen)
+            | (HostOpV1::MonotonicTimerArm, CanonicalRequestV1::MonotonicTimerArm { .. })
+            | (HostOpV1::MonotonicTimerDisarm, CanonicalRequestV1::MonotonicTimerDisarm)
+            | (HostOpV1::MonotonicTimerTake, CanonicalRequestV1::MonotonicTimerTake)
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -4934,6 +4993,41 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 _ => unreachable!("validated event counter request"),
             })
         }
+        (HostOpV1::MonotonicTimerOpen, CanonicalRequestV1::MonotonicTimerOpen) => {
+            backend.monotonic_timer_open().map_err(SemanticErrorV1::Io).map(|fd| {
+                let (token, identity) = resources.insert_owner(
+                    ResourceOwnerV1::MonotonicTimer(fd), ResourceKindV1::MonotonicTimer,
+                    crate::RightSet::NONE, None,
+                );
+                minted_resource = Some(token);
+                resource_bindings.push((ResourceBindingRole::Target, identity));
+                CanonicalReplyV1::ResourceAcquired {
+                    schema_version: RESOURCE_OBSERVATION_SCHEMA_VERSION_V1,
+                    resource_kind: ResourceKindV1::MonotonicTimer,
+                    identity,
+                }
+            })
+        }
+        (HostOpV1::MonotonicTimerArm, request @ CanonicalRequestV1::MonotonicTimerArm { .. })
+        | (HostOpV1::MonotonicTimerDisarm, request @ CanonicalRequestV1::MonotonicTimerDisarm)
+        | (HostOpV1::MonotonicTimerTake, request @ CanonicalRequestV1::MonotonicTimerTake) => {
+            let ResourceInputsV1::Target(timer) = resource else { unreachable!("validated resource shape") };
+            resources.monotonic_timer_fd(timer, &mut resource_bindings).and_then(|fd| match request {
+                CanonicalRequestV1::MonotonicTimerArm { first, period } => {
+                    let (Some(first), None | Some(Some(1..))) = (*first, *period) else {
+                        return Err(SemanticErrorV1::Io(IoErrorIdentityV1::InvalidInput));
+                    };
+                    backend.monotonic_timer_arm(fd, first, period.flatten())
+                        .map(|()| CanonicalReplyV1::Unit).map_err(SemanticErrorV1::Io)
+                }
+                CanonicalRequestV1::MonotonicTimerDisarm => backend.monotonic_timer_disarm(fd)
+                    .map(|()| CanonicalReplyV1::Unit).map_err(SemanticErrorV1::Io),
+                CanonicalRequestV1::MonotonicTimerTake => backend.monotonic_timer_take(fd).map(|result| {
+                    result.map_or(CanonicalReplyV1::WouldBlock, CanonicalReplyV1::EventCount)
+                }),
+                _ => unreachable!("validated monotonic timer request"),
+            })
+        }
         _ => unreachable!("operation/request shape validated before resource admission"),
     };
     if let Some(lease) = resource_admission {
@@ -5262,6 +5356,10 @@ pub enum CanonicalRequestV1 {
     EventCounterOpen,
     EventCounterAdd { amount: u64 },
     EventCounterTake,
+    MonotonicTimerOpen,
+    MonotonicTimerArm { first: Option<u64>, period: Option<Option<u64>> },
+    MonotonicTimerDisarm,
+    MonotonicTimerTake,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6333,6 +6431,10 @@ mod tests {
             HostOpV1::EventCounterOpen,
             HostOpV1::EventCounterAdd,
             HostOpV1::EventCounterTake,
+            HostOpV1::MonotonicTimerOpen,
+            HostOpV1::MonotonicTimerArm,
+            HostOpV1::MonotonicTimerDisarm,
+            HostOpV1::MonotonicTimerTake,
         ];
         for operation in HostOpV1::ALL {
             let capability_admitted = expected.contains(&operation);
@@ -6411,6 +6513,9 @@ mod tests {
             HostOpV1::ReadinessRearm,
             HostOpV1::EventCounterAdd,
             HostOpV1::EventCounterTake,
+            HostOpV1::MonotonicTimerArm,
+            HostOpV1::MonotonicTimerDisarm,
+            HostOpV1::MonotonicTimerTake,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6764,6 +6869,10 @@ mod tests {
             HostOpV1::EventCounterOpen,
             HostOpV1::EventCounterAdd,
             HostOpV1::EventCounterTake,
+            HostOpV1::MonotonicTimerOpen,
+            HostOpV1::MonotonicTimerArm,
+            HostOpV1::MonotonicTimerDisarm,
+            HostOpV1::MonotonicTimerTake,
         ];
         let px10_process = [
             HostOpV1::ResourceStreamRead,
@@ -7131,6 +7240,10 @@ mod tests {
             HostOpV1::EventCounterOpen,
             HostOpV1::EventCounterAdd,
             HostOpV1::EventCounterTake,
+            HostOpV1::MonotonicTimerOpen,
+            HostOpV1::MonotonicTimerArm,
+            HostOpV1::MonotonicTimerDisarm,
+            HostOpV1::MonotonicTimerTake,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();
