@@ -3197,22 +3197,43 @@ fn check_finite_observation(
     assert_drain_matches(order, &drain(env, store, api, values, order, queue), model);
 }
 
+const INSERTION_HISTORIES: usize = 1 + 6 + 36 + 216;
+const SHORT_OPERANDS: usize = 1 + 6 + 36;
+const ORDERED_MERGES: usize = SHORT_OPERANDS * SHORT_OPERANDS;
+const PER_ORDER: usize = INSERTION_HISTORIES + ORDERED_MERGES;
+const ALL_TRACES: usize = 2 * PER_ORDER;
+
 /// Promise class: durable invariant.
 ///
-/// MEASURED: the pre-counted closed domain from seed `PQ5` executes exactly
-/// 4,216 public traces under both lawful orders, including every ordered short
-/// merge pair and every self-pair. CLAIMED: the finite domain observes both
+/// MEASURED: this test executes 2,108 public traces under `Order::Up`;
+/// the pair executes seed `PQ5`'s closed domain of 4,216, including every
+/// ordered short merge pair and every self-pair.
+/// CLAIMED: the finite domain observes both
 /// None equivalences, minimum selection, exact one-occurrence removal,
 /// persistence, multiplicity, and valid remainders. THE GAP: this is explicitly
 /// bounded evidence and does not itself prove the general laws now checked by
 /// the provider's private proof suite.
 #[test]
-fn bounded_4216_traces_match_independent_literal_multisets() {
-    const INSERTION_HISTORIES: usize = 1 + 6 + 36 + 216;
-    const SHORT_OPERANDS: usize = 1 + 6 + 36;
-    const ORDERED_MERGES: usize = SHORT_OPERANDS * SHORT_OPERANDS;
-    const PER_ORDER: usize = INSERTION_HISTORIES + ORDERED_MERGES;
-    const ALL_TRACES: usize = 2 * PER_ORDER;
+fn bounded_4216_traces_up_order_match_independent_literal_multisets() {
+    assert_eq!(check_bounded_order(Order::Up), PER_ORDER);
+}
+
+/// Promise class: durable invariant.
+///
+/// MEASURED: this test executes 2,108 public traces under `Order::Down`;
+/// the pair executes seed `PQ5`'s closed domain of 4,216, including every
+/// ordered short merge pair and every self-pair.
+/// CLAIMED: the finite domain observes both
+/// None equivalences, minimum selection, exact one-occurrence removal,
+/// persistence, multiplicity, and valid remainders. THE GAP: this is explicitly
+/// bounded evidence and does not itself prove the general laws now checked by
+/// the provider's private proof suite.
+#[test]
+fn bounded_4216_traces_down_order_match_independent_literal_multisets() {
+    assert_eq!(check_bounded_order(Order::Down), PER_ORDER);
+}
+
+fn check_bounded_order(order: Order) -> usize {
     assert_eq!(INSERTION_HISTORIES, 259);
     assert_eq!(SHORT_OPERANDS, 43);
     assert_eq!(ORDERED_MERGES, 1_849);
@@ -3223,55 +3244,53 @@ fn bounded_4216_traces_match_independent_literal_multisets() {
     let mut store = EvalStore::new();
     let values = install_test_values(&mut env, &mut store);
     let mut executed = 0;
-    for order in [Order::Up, Order::Down] {
-        let histories = finite_histories(&env, &mut store, &api, &values, order, 3);
-        assert_eq!(histories.len(), INSERTION_HISTORIES);
-        for (model, queue) in &histories {
-            check_finite_observation(&env, &mut store, &api, &values, order, model, queue.clone());
-            executed += 1;
-        }
+    let histories = finite_histories(&env, &mut store, &api, &values, order, 3);
+    assert_eq!(histories.len(), INSERTION_HISTORIES);
+    for (model, queue) in &histories {
+        check_finite_observation(&env, &mut store, &api, &values, order, model, queue.clone());
+        executed += 1;
+    }
 
-        let short = &histories[..SHORT_OPERANDS];
-        let mut merge_count = 0;
-        let mut self_count = 0;
-        for (left_ordinal, (left_model, left_queue)) in short.iter().enumerate() {
-            for (right_ordinal, (right_model, right_queue)) in short.iter().enumerate() {
-                let merged = merge_queues(
-                    &env,
-                    &mut store,
-                    &api,
-                    &values,
-                    order,
-                    left_queue.clone(),
-                    right_queue.clone(),
-                );
-                let mut merged_model = left_model.clone();
-                merged_model.extend_from_slice(right_model);
-                check_finite_observation(
-                    &env,
-                    &mut store,
-                    &api,
-                    &values,
-                    order,
-                    &merged_model,
-                    merged,
-                );
-                merge_count += 1;
-                executed += 1;
-                if left_ordinal == right_ordinal {
-                    self_count += 1;
-                }
+    let short = &histories[..SHORT_OPERANDS];
+    let mut merge_count = 0;
+    let mut self_count = 0;
+    for (left_ordinal, (left_model, left_queue)) in short.iter().enumerate() {
+        for (right_ordinal, (right_model, right_queue)) in short.iter().enumerate() {
+            let merged = merge_queues(
+                &env,
+                &mut store,
+                &api,
+                &values,
+                order,
+                left_queue.clone(),
+                right_queue.clone(),
+            );
+            let mut merged_model = left_model.clone();
+            merged_model.extend_from_slice(right_model);
+            check_finite_observation(
+                &env,
+                &mut store,
+                &api,
+                &values,
+                order,
+                &merged_model,
+                merged,
+            );
+            merge_count += 1;
+            executed += 1;
+            if left_ordinal == right_ordinal {
+                self_count += 1;
             }
         }
-        assert_eq!(merge_count, ORDERED_MERGES);
-        assert_eq!(self_count, SHORT_OPERANDS);
-        for (model, original) in short {
-            assert_drain_matches(
-                order,
-                &drain(&env, &mut store, &api, &values, order, original.clone()),
-                model,
-            );
-        }
     }
-    assert_eq!(executed, ALL_TRACES);
+    assert_eq!(merge_count, ORDERED_MERGES);
+    assert_eq!(self_count, SHORT_OPERANDS);
+    for (model, original) in short {
+        assert_drain_matches(
+            order,
+            &drain(&env, &mut store, &api, &values, order, original.clone()),
+            model,
+        );
+    }
+    executed
 }

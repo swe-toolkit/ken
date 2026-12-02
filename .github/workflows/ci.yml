@@ -282,7 +282,7 @@ jobs:
           phase_timestamp nextest-list end
           phase_timestamp project-filtered start
           # A missing/invalid gate value runs both tests; only an explicit
-          # false omits the two exact identities in ci_formatter_corpus.py.
+          # false omits the exact identities in ci_formatter_corpus.py.
           formatter_gate='${{ needs.classify-paths.outputs.formatter_corpus_relevant }}'
           if [ "$formatter_gate" = false ]; then
             python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --skip-formatter-corpus
