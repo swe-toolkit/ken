@@ -6,7 +6,7 @@
 use super::*;
 use std::mem::{MaybeUninit, size_of};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SignalV1 {
@@ -137,6 +137,23 @@ pub(crate) fn child_mask() -> io::Result<Option<libc::sigset_t>> {
     Ok(Some(current))
 }
 
+/// The `ken run` worker's fence with its forwarding parent (spec 38 §1.10).
+/// `begin` returns once the parent discards every copy of the claimed raw
+/// signals it reads; `complete` returns once it has discarded every copy read
+/// before the request and forwards again. Both return at once if it is gone.
+#[derive(Clone, Copy)]
+pub struct ClaimReleaseFenceV1 {
+    pub begin: fn(claimed: &[libc::c_int]),
+    pub complete: fn(),
+}
+
+static FENCE: OnceLock<ClaimReleaseFenceV1> = OnceLock::new();
+
+/// Install the process's one release fence before any claim exists.
+pub fn install_claim_release_fence_v1(fence: ClaimReleaseFenceV1) -> bool {
+    FENCE.set(fence).is_ok()
+}
+
 #[derive(Debug)]
 pub struct SignalClaimOwnerV1 {
     fd: Option<OwnedFd>,
@@ -245,6 +262,15 @@ pub(super) fn take(owner: &SignalClaimOwnerV1) -> Result<Option<SignalV1>, Seman
 impl Drop for SignalClaimOwnerV1 {
     fn drop(&mut self) {
         debug_assert_eq!(self.thread, tid());
+        let fence = FENCE.get();
+        if let Some(fence) = fence {
+            let claimed: Vec<libc::c_int> = SignalV1::ALL
+                .iter()
+                .filter(|s| self.claimed & s.bit() != 0)
+                .map(|s| s.to_raw())
+                .collect();
+            (fence.begin)(&claimed);
+        }
         loop {
             match read_signal(self.as_fd()) {
                 Ok(Some(_)) => continue,
@@ -253,6 +279,9 @@ impl Drop for SignalClaimOwnerV1 {
             }
         }
         drop(self.fd.take());
+        if let Some(fence) = fence {
+            (fence.complete)();
+        }
         if self.added != 0 {
             let rc = thread_mask(libc::SIG_UNBLOCK, Some(&mask(self.added)));
             debug_assert!(rc.is_ok(), "valid signal mask must unblock: {rc:?}");

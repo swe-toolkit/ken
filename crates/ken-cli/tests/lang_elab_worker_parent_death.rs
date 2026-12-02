@@ -284,7 +284,7 @@ fn identity(pipe: &File) -> (u64, u64) {
     (stat.st_dev as u64, stat.st_ino as u64)
 }
 
-/// MEASURED: a direct child holding both correctly identified pipes, but
+/// MEASURED: a direct child holding all four correctly identified pipes, but
 /// naming a reaped and hence foreign parent, dies by SIGKILL before any
 /// worker output or delayed effect. CLAIMED: parent death before role() is
 /// closed by pipe identity, not a live getppid test. THE GAP: this constructs
@@ -312,10 +312,16 @@ fn already_dead_parent_before_child_role_kills_worker() {
     let reaped_pid = unrelated.id();
     assert!(unrelated.wait().expect("reap unrelated parent").success());
     assert_ne!(reaped_pid, std::process::id(), "pid is not this harness");
+    let (fence_reader, fence_writer) = pipe_pair();
+    let (ack_reader, ack_writer) = pipe_pair();
+    let (fence_dev, fence_ino) = identity(&fence_writer);
+    let (ack_dev, ack_ino) = identity(&ack_reader);
     let marker = format!(
-        "{}:{reaped_pid}:{fault_dev}:{fault_ino}:{}:{life_dev}:{life_ino}",
+        "{}:{reaped_pid}:{fault_dev}:{fault_ino}:{}:{life_dev}:{life_ino}:{}:{fence_dev}:{fence_ino}:{}:{ack_dev}:{ack_ino}",
         fault_writer.as_raw_fd(),
-        lifeline_reader.as_raw_fd()
+        lifeline_reader.as_raw_fd(),
+        fence_writer.as_raw_fd(),
+        ack_reader.as_raw_fd()
     );
     let effect_file = File::create(&effect_path).expect("P0 effect output");
     let stderr_file = File::create(&stderr_path).expect("P0 stderr output");
@@ -331,6 +337,7 @@ fn already_dead_parent_before_child_role_kills_worker() {
     let effect = std::fs::read(&effect_path).expect("P0 effect file");
     let stderr = std::fs::read(&stderr_path).expect("P0 stderr file");
     drop((fault_reader, fault_writer, lifeline_reader));
+    drop((fence_reader, fence_writer, ack_reader, ack_writer));
     assert!(effect.is_empty(), "effect after parent death: {effect:?}");
     assert!(
         stderr.is_empty(),

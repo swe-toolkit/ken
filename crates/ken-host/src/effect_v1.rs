@@ -12,7 +12,9 @@ mod event_counter;
 #[path = "effect_v1/timer.rs"]
 mod timer;
 pub(crate) mod signal;
-pub use signal::{SignalClaimOwnerV1, SignalV1};
+pub use signal::{
+    ClaimReleaseFenceV1, SignalClaimOwnerV1, SignalV1, install_claim_release_fence_v1,
+};
 #[path = "effect_v1/readiness.rs"]
 mod readiness;
 pub use readiness::{ReadinessControlV1, ReadinessEventV1, ReadinessInterestV1, ReadinessModeV1, ReadinessOutcomeV1, ReadinessRegistrationV1};

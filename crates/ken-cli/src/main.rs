@@ -56,8 +56,15 @@ fn main() {
     #[cfg(unix)]
     if needs_source_parser_stack {
         match worker_process::role() {
-            worker_process::Role::Child { fault, lifeline } => {
-                if let Err(error) = worker_process::enter_child(fault, lifeline, relay_run_signals) {
+            worker_process::Role::Child {
+                fault,
+                lifeline,
+                fence,
+                ack,
+            } => {
+                if let Err(error) =
+                    worker_process::enter_child(fault, lifeline, fence, ack, relay_run_signals)
+                {
                     emit_cli_error(CliError::ElaborationWorkerSpawn(error));
                     std::process::exit(1);
                 }
