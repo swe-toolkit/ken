@@ -2327,3 +2327,87 @@ seed execution, CI or landing evidence.
 Section 28 raises the public theorem count from sixty-seven to sixty-eight
 and leaves the public function count at nine. No operation or law type
 from §§1-27 changes.
+
+## 29. The hull of overlapping intervals is no wider than their width sum
+
+`Algorithm.Numeric.RationalInterval` must export this public Transparent
+checked theorem in the §2 fence, immediately after `interval_split_width`
+and before `interval_split_hull_inside`:
+
+```ken
+pub theorem interval_width_hull
+      (i : Interval) (j : Interval) (x : Rational)
+    : IsTrue (interval_contains i x)
+      → IsTrue (interval_contains j x)
+      → IsTrue
+        (rational_leq
+          (interval_width (interval_hull i j))
+          (rational_add (interval_width i) (interval_width j)))
+```
+
+The same `x` must be a member of both intervals, with membership in `i`
+first and membership in `j` second. Under those premises, the hull width
+is at most the sum of the two widths. Endpoint membership suffices; no
+strict overlap or separate endpoint-order premise is required. This is
+an upper bound, not an equality or a claim about disjoint intervals.
+
+Match `i` and `j` as `MkInterval a b` and `MkInterval c d`. The left and
+right proofs for `bool_and` extract `a ≤ x`, `x ≤ b`, `c ≤ x` and `x ≤ d`
+from the two memberships. The width and hull definitions reduce the
+conclusion to a bound on `rational_sub (rational_max b d) (rational_min a c)`
+by `rational_add (rational_sub b a) (rational_sub d c)`. The private
+`hull_width_bounds` theorem takes the four comparisons in that order.
+
+`hull_low_cases` uses `greatest for rational_min` to obtain either
+`a ≤ min(a, c)` or `c ≤ min(a, c)`. `hull_high_cases` uses
+`least for rational_max` to obtain either `max(b, d) ≤ b` or
+`max(b, d) ≤ d`. Each function matches on an `ordered : Bool` argument
+with an equality tying it to the comparison; a dependent match refines
+that binder, not a computed comparison unfolded behind it. These helpers
+are functions, not theorems, because their `Or` results classify at
+`Type`, not `Omega`. Neither helper unfolds Rational's private
+`rational_pick`.
+
+In each of the four branches, `rational_sub_mono` bounds the hull width
+by the corresponding endpoint difference. For `b − a` or `d − c`, the
+existing private `rational_leq_add_left` bounds the single width by the
+sum, with commutation as needed. For `d − a`, the private
+`hull_cross_width` uses `interval_split_width a d x` (§22) to split the
+cross width at `x`. It bounds `x − a` by `b − a` and `d − x` by `d − c`
+with `rational_sub_mono`, then adds those bounds with `rational_add_mono`.
+For `b − c`, it swaps the two intervals and commutes the sum. Rational
+value equivalence gives an order step through the existing private
+`equiv_leq`; transitivity of `rational_leq` composes the bounds.
+
+Place the four helpers immediately before `fn interval_split_cases`, in
+this order: `hull_width_bounds`, `hull_cross_width`, `hull_low_cases`,
+`hull_high_cases`. All four stay private. No import, export outside
+RationalInterval, `Axiom`, kernel rule or surface change is added.
+
+Architect AC-0 (`evt_6h1mhpkweapnp`, source `evt_57r4a2c96k4jh`) checked
+this route on `6674ea6de`. With seven providers preloaded, loading the
+patched RationalInterval preserved the exact trusted `GlobalId` sets
+(114 → 114; `arch_d0_hullw`, 1/1, rc 0). The law and four helpers were
+owned Transparent declarations. Selective import of `hull_width_bounds`
+refused with `UnboundName`. These are scratch results, not assembled
+AC-T, official seed execution, CI or landing evidence.
+
+The [seed](
+  ../../conformance/stdlib/numerical/seed-interval-hull-width-overlap.md)
+applies the public law with `i`, `j` and `x` open. On the same open goal,
+D0's `λh1. λh2. Refl` and `λh1. λh2. Proved` probes both refused. Those
+observations distinguish the law application from the attempted proof
+forms; they are not an impossibility claim about other checked proofs.
+
+For `[0, 2]` and `[1, 3]`, the hull width is `3` and the width sum is
+`4`. The bound checks by `Proved` and separately by the law with shared
+member `1`. For disjoint `[0, 1]` and `[2, 3]`, independent controls give
+hull width `3` and width sum `2`, using `rational_equiv` by value. On a
+fresh prefix, the same-form `Proved` twin claims the false bound `3 ≤ 2`
+and is kernel-refused. A separate attempt to apply the law with `x = 1`
+refuses at the second membership premise; that is not the false-bound
+twin.
+
+Section 29 raises the public theorem count from sixty-eight to sixty-nine
+and leaves the public function count at nine. No operation or law type
+from §§1-28 changes.
