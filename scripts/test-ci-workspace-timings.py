@@ -45,7 +45,7 @@ class WorkspaceTimingControls(unittest.TestCase):
             ],
         )
         plan = {
-            "bins": [{"tests": []} for _ in range(7)],
+            "bins": [{"tests": []} for _ in range(timings.SHARD_COUNT)],
             "fallbacks": [
                 {
                     "test_id": "fixture::binary first",
@@ -71,7 +71,7 @@ class WorkspaceTimingControls(unittest.TestCase):
         )
         self.assertEqual(artifact["run_id"], 987)
         self.assertEqual(artifact["shard"], 3)
-        self.assertEqual(artifact["shard_count"], 7)
+        self.assertEqual(artifact["shard_count"], timings.SHARD_COUNT)
         self.assertEqual(artifact["unit"], "seconds")
         self.assertEqual(len(artifact["records"]), 1)
         self.assertEqual(artifact["fallbacks"], plan["fallbacks"])
@@ -246,7 +246,7 @@ class WorkspaceTimingControls(unittest.TestCase):
             (lambda value: value.pop("unit"), "invalid top-level fields"),
             (lambda value: value.update(unit="milliseconds"), "unit must be"),
             (lambda value: value.update(run_id=0), "run_id must be"),
-            (lambda value: value.update(shard=8), "invalid shard provenance"),
+            (lambda value: value.update(shard=timings.SHARD_COUNT + 1), "invalid shard provenance"),
             (lambda value: value.update(shard_count=6), "invalid shard provenance"),
             (lambda value: value["records"][0].update(result="SLOW"), "invalid terminal result"),
             (lambda value: value["records"][0].update(seconds=float("nan")), "invalid seconds"),
@@ -259,7 +259,7 @@ class WorkspaceTimingControls(unittest.TestCase):
                 candidate = copy.deepcopy(good)
                 mutate(candidate)
                 with self.assertRaisesRegex(timings.TimingArtifactError, message):
-                    timings.validate_artifact(candidate)
+                    timings.validate_artifact(candidate, expected_shard_count=timings.SHARD_COUNT)
         with self.assertRaisesRegex(timings.TimingArtifactError, "run_id does not match"):
             timings.validate_artifact(good, expected_run_id=124)
         with self.assertRaisesRegex(timings.TimingArtifactError, "shard does not match"):

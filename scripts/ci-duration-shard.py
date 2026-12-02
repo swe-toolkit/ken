@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Assign a filtered live nextest inventory to deterministic duration bins."""
 import csv
+import glob
 import json
 import math
 import os
@@ -14,7 +15,7 @@ import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 
 
-N = 7
+N = 13
 # Use the plain quadratic convex marginal cost, without fitting its power to
 # the A/B exploratory scores or the 90s target.
 WALL_BALANCE_POWER = 2.0
@@ -28,7 +29,7 @@ WALL_CALIBRATION_COLUMNS = [
 ]
 # CI uses each identity's maximum passing duration across full-CI sources.
 # A single-source observation is retained; unmeasured live identities use the
-# same-binary median or the global median when their binary has no observations.
+# same-binary median, then the crate median of binary medians, then global.
 NEXTTEST_TIMING_ROW = re.compile(
     r"^(?P<shard>\d+)\s+PASS\s+\[\s*(?P<seconds>[0-9.]+)s\s*\]"
     r"\s+\(\s*\d+/\d+\)\s+(?P<test_id>.+)$"
@@ -141,6 +142,7 @@ def read_duration_sources(paths, source_shards=None):
         raise SystemExit("duration evidence has no input files")
     samples = {}
     run_test_shards = {}
+    run_shard_counts = {}
     run_fallbacks = {}
     for path in paths:
         observed = {}
@@ -176,6 +178,9 @@ def read_duration_sources(paths, source_shards=None):
             except (OSError, json.JSONDecodeError, ci_workspace_timings.TimingArtifactError) as error:
                 raise SystemExit(f"{path}: invalid duration artifact: {error}") from error
             source_id = f"run:{artifact['run_id']}"
+            shard_count = artifact["shard_count"]
+            if run_shard_counts.setdefault(source_id, shard_count) != shard_count:
+                raise SystemExit(f"{path}: shard counts differ within {source_id}")
             prior_fallbacks = run_fallbacks.setdefault(artifact["run_id"], artifact["fallbacks"])
             if prior_fallbacks != artifact["fallbacks"]:
                 raise SystemExit(
@@ -221,7 +226,7 @@ def read_durations(paths):
 
 
 def resolve_duration_sources(live, samples):
-    """Use measured maxima, then binary or global medians for missing tests."""
+    """Resolve measured maxima, then binary, crate, and global fallbacks."""
     by_binary = {}
     measured_live = {}
     single_run = []
@@ -247,13 +252,24 @@ def resolve_duration_sources(live, samples):
         binary_id: statistics.median(values)
         for binary_id, values in by_binary.items()
     }
+    by_crate = {}
+    for binary_id, median in binary_medians.items():
+        by_crate.setdefault(binary_id.partition("::")[0], []).append(median)
+    crate_medians = {
+        crate: statistics.median(medians) for crate, medians in by_crate.items()
+    }
     resolved = dict(measured_live)
     fallbacks = []
     for rendered, binary_id, _ in live:
         if rendered in resolved:
             continue
-        method = "binary-median" if binary_id in binary_medians else "global-median"
-        seconds = binary_medians.get(binary_id, global_median)
+        crate = binary_id.partition("::")[0]
+        if binary_id in binary_medians:
+            method, seconds = "binary-median", binary_medians[binary_id]
+        elif crate in crate_medians:
+            method, seconds = "crate-median", crate_medians[crate]
+        else:
+            method, seconds = "global-median", global_median
         resolved[rendered] = seconds
         fallbacks.append({"test_id": rendered, "seconds": seconds, "method": method})
     return resolved, fallbacks, single_run
@@ -360,9 +376,8 @@ def _solve_linear_system(matrix, values):
 
 
 def _workspace_run_workloads(timing_paths):
-    if len(timing_paths) != N:
-        raise SystemExit("workspace wall calibration requires seven timing artifacts")
     workloads = {}
+    shard_counts = set()
     all_identities = set()
     fallback_records = None
     run_ids = set()
@@ -374,6 +389,7 @@ def _workspace_run_workloads(timing_paths):
         except (OSError, json.JSONDecodeError, ci_workspace_timings.TimingArtifactError) as error:
             raise SystemExit(f"{path}: invalid wall-calibration timing artifact: {error}") from error
         run_ids.add(artifact["run_id"])
+        shard_counts.add(artifact["shard_count"])
         if fallback_records is None:
             fallback_records = artifact["fallbacks"]
         elif artifact["fallbacks"] != fallback_records:
@@ -393,14 +409,19 @@ def _workspace_run_workloads(timing_paths):
             "test_sum_seconds": sum(seconds),
             "longest_test_seconds": max(seconds),
         }
-    if len(run_ids) != 1 or set(workloads) != set(range(1, N + 1)):
-        raise SystemExit("wall-calibration artifacts must be one complete seven-shard run")
+    if (
+        len(run_ids) != 1
+        or shard_counts != {len(workloads)}
+        or set(workloads) != set(range(1, len(workloads) + 1))
+    ):
+        raise SystemExit("wall-calibration artifacts must be one complete run at its recorded shard count")
     return next(iter(run_ids)), workloads
 
 
 def fit_workspace_wall_model(timing_paths, calibration_path):
     """Fit the run-local relation from terminal test work to Test-step time."""
     run_id, workloads = _workspace_run_workloads(timing_paths)
+    shard_ids = sorted(workloads)
     try:
         with open(calibration_path, encoding="utf-8", newline="") as source:
             reader = csv.DictReader(source, delimiter="\t")
@@ -423,7 +444,7 @@ def fit_workspace_wall_model(timing_paths, calibration_path):
         numeric = (build_seconds, selection_seconds, test_seconds, job_seconds)
         if (
             row_run_id != run_id
-            or not 1 <= shard <= N
+            or shard not in workloads
             or shard in observations
             or any(not math.isfinite(value) or value < 0 for value in numeric)
             or test_seconds <= 0
@@ -438,23 +459,23 @@ def fit_workspace_wall_model(timing_paths, calibration_path):
             "test_step_seconds": test_seconds,
             "job_wall_seconds": job_seconds,
         }
-    if set(observations) != set(range(1, N + 1)):
+    if set(observations) != set(shard_ids):
         raise SystemExit("workspace wall calibration must contain each shard exactly once")
 
     # Fit the Test step to total terminal work plus a longest-test tail feature.
     # Build, selection, and other setup remain a separate measured overhead.
     features = [
         [1.0, row["test_sum_seconds"], row["longest_test_seconds"]]
-        for row in (observations[shard] for shard in range(1, N + 1))
+        for row in (observations[shard] for shard in shard_ids)
     ]
-    measured = [observations[shard]["test_step_seconds"] for shard in range(1, N + 1)]
+    measured = [observations[shard]["test_step_seconds"] for shard in shard_ids]
     size = len(features[0])
     normal = [
         [sum(row[left] * row[right] for row in features) for right in range(size)]
         for left in range(size)
     ]
     target = [
-        sum(features[index][column] * measured[index] for index in range(N))
+        sum(row[column] * seconds for row, seconds in zip(features, measured))
         for column in range(size)
     ]
     intercept, sum_coefficient, longest_coefficient = _solve_linear_system(normal, target)
@@ -696,10 +717,9 @@ def main():
                 "--wall-calibration-artifacts must follow timing files and name a directory"
             )
         calibration_dir = arguments[option + 1]
-        wall_calibration_artifacts = [
-            os.path.join(calibration_dir, f"shard-{shard}.json")
-            for shard in range(1, N + 1)
-        ]
+        wall_calibration_artifacts = sorted(
+            glob.glob(os.path.join(calibration_dir, "shard-*.json"))
+        )
         del arguments[option : option + 2]
     if "--wall-calibration" in arguments:
         option = arguments.index("--wall-calibration")
@@ -794,9 +814,11 @@ def main():
         binary_fallbacks = sum(
             fallback["method"] == "binary-median" for fallback in fallbacks
         )
-        global_fallbacks = len(fallbacks) - binary_fallbacks
+        crate_fallbacks = sum(fallback["method"] == "crate-median" for fallback in fallbacks)
+        global_fallbacks = len(fallbacks) - binary_fallbacks - crate_fallbacks
         warnings.warn(
-            f"using per-binary median for {binary_fallbacks} and global median "
+            f"using per-binary median for {binary_fallbacks}, crate median for "
+            f"{crate_fallbacks}, and global median "
             f"for {global_fallbacks} of {len(fallbacks)} unmeasured workspace tests",
             RuntimeWarning,
             stacklevel=2,

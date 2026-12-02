@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name("ci-duration-shard.py").resolve()
@@ -20,6 +21,7 @@ _spec = importlib.util.spec_from_file_location("ci_duration_shard", SCRIPT)
 _planner = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_planner)
 SHARD_COUNT = _planner.N
+HISTORICAL_SHARD_COUNT = 7
 
 
 def timing_artifact(records, shard=1, run_id=1):
@@ -576,7 +578,7 @@ class DurationShardControls(unittest.TestCase):
         self.assertIn(newest_source, source_ids)
         self.assertEqual(len(source_ids), 3)
         raw_source_shards = {}
-        for shard in range(1, SHARD_COUNT + 1):
+        for shard in range(1, HISTORICAL_SHARD_COUNT + 1):
             artifact = json.loads(
                 (run_c / f"shard-{shard}.json").read_text(encoding="utf-8")
             )
@@ -609,7 +611,7 @@ class DurationShardControls(unittest.TestCase):
         }
         self.assertEqual(live_ids, baseline_c_ids)
         c_selected = set()
-        for shard in range(1, SHARD_COUNT + 1):
+        for shard in range(1, HISTORICAL_SHARD_COUNT + 1):
             artifact = _planner.ci_workspace_timings.validate_artifact(
                 json.loads((run_c / f"shard-{shard}.json").read_text(encoding="utf-8"))
             )
@@ -831,7 +833,7 @@ class DurationShardControls(unittest.TestCase):
             }
             selected = set()
             source_id = f"run:{metadata['id']}"
-            for shard in range(1, SHARD_COUNT + 1):
+            for shard in range(1, HISTORICAL_SHARD_COUNT + 1):
                 artifact = json.loads(
                     (run_dir / f"shard-{shard}.json").read_text(encoding="utf-8")
                 )
@@ -1039,7 +1041,7 @@ class DurationShardControls(unittest.TestCase):
             ("fixture::ordinary both", "fixture::ordinary", "both"),
             ("fixture::ordinary single", "fixture::ordinary", "single"),
             ("fixture::ordinary missing", "fixture::ordinary", "missing"),
-            ("fixture::unmeasured global", "fixture::unmeasured", "global"),
+            ("unmeasured::binary global", "unmeasured::binary", "global"),
         ]
         resolved, fallbacks, single_run = _planner.resolve_duration_sources(
             live, samples
@@ -1047,7 +1049,7 @@ class DurationShardControls(unittest.TestCase):
         self.assertEqual(resolved["fixture::ordinary both"], 4.0)
         self.assertEqual(resolved["fixture::ordinary single"], 6.0)
         self.assertEqual(resolved["fixture::ordinary missing"], 5.0)
-        self.assertEqual(resolved["fixture::unmeasured global"], 5.0)
+        self.assertEqual(resolved["unmeasured::binary global"], 5.0)
         self.assertNotIn("fixture::ordinary removed", resolved)
         self.assertEqual(
             fallbacks,
@@ -1058,7 +1060,7 @@ class DurationShardControls(unittest.TestCase):
                     "method": "binary-median",
                 },
                 {
-                    "test_id": "fixture::unmeasured global",
+                    "test_id": "unmeasured::binary global",
                     "seconds": 5.0,
                     "method": "global-median",
                 },
@@ -1093,7 +1095,7 @@ class DurationShardControls(unittest.TestCase):
                         },
                     },
                     "unmeasured": {
-                        "binary-id": "fixture::unmeasured",
+                        "binary-id": "unmeasured::binary",
                         "binary-name": "unmeasured",
                         "testcases": {
                             "global": {"filter-match": {"status": "matches"}}
@@ -1143,9 +1145,9 @@ class DurationShardControls(unittest.TestCase):
         live = [
             ("fixture::measured-a measured", "fixture::measured-a", "measured"),
             ("fixture::measured-b measured", "fixture::measured-b", "measured"),
-            ("fixture::stale-only replacement", "fixture::stale-only", "replacement"),
+            ("stale-crate::binary replacement", "stale-crate::binary", "replacement"),
         ]
-        stale_id = "fixture::stale-only retired"
+        stale_id = "stale-crate::binary retired"
         samples = {
             "fixture::measured-a measured": {"run:101": 2.0},
             "fixture::measured-b measured": {"run:102": 4.0},
@@ -1156,7 +1158,7 @@ class DurationShardControls(unittest.TestCase):
             live, samples
         )
 
-        replacement_id = "fixture::stale-only replacement"
+        replacement_id = "stale-crate::binary replacement"
         self.assertNotIn(stale_id, {test_id for test_id, _, _ in live})
         self.assertEqual(resolved[replacement_id], 3.0)
         self.assertEqual(
@@ -1428,7 +1430,7 @@ class DurationShardControls(unittest.TestCase):
         )
         global_fallback_count = len(expected_fallbacks) - binary_fallback_count
         self.assertIn(
-            f"using per-binary median for {binary_fallback_count} and global median "
+            f"using per-binary median for {binary_fallback_count}, crate median for 0, and global median "
             f"for {global_fallback_count} of {len(active_tests)} unmeasured workspace tests",
             balance_stderr,
         )
@@ -1699,7 +1701,7 @@ class DurationShardControls(unittest.TestCase):
                 "testcases": {"measured": {"filter-match": {"status": "matches"}}},
             }
             suites["global"] = {
-                "binary-id": "fixture::unmeasured",
+                "binary-id": "unmeasured::binary",
                 "binary-name": "unmeasured",
                 "testcases": {"global": {"filter-match": {"status": "matches"}}},
             }
@@ -1723,7 +1725,7 @@ class DurationShardControls(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(
-            "using per-binary median for 1 and global median for 1 of 2 unmeasured",
+            "using per-binary median for 1, crate median for 0, and global median for 1 of 2 unmeasured",
             result.stderr,
         )
         self.assertIn("dropping timing rows absent from current inventory", result.stderr)
@@ -1738,7 +1740,7 @@ class DurationShardControls(unittest.TestCase):
                     "method": "binary-median",
                 },
                 {
-                    "test_id": "fixture::unmeasured global",
+                    "test_id": "unmeasured::binary global",
                     "seconds": 30.0,
                     "method": "global-median",
                 },
@@ -1754,7 +1756,7 @@ class DurationShardControls(unittest.TestCase):
             {
                 ("fixture::ordinary", "slow"): 1,
                 ("fixture::other", "measured"): 2,
-                ("fixture::unmeasured", "global"): 3,
+                ("unmeasured::binary", "global"): 3,
                 ("fixture::ordinary", "middle"): 4,
                 ("fixture::ordinary", "unseen"): 5,
                 ("fixture::ordinary", "known"): 6,
@@ -1774,7 +1776,7 @@ class DurationShardControls(unittest.TestCase):
         )
         timing_paths = [
             evidence / f"shard-{shard}.json"
-            for shard in range(1, SHARD_COUNT + 1)
+            for shard in range(1, HISTORICAL_SHARD_COUNT + 1)
         ]
         calibration_path = evidence / "job-steps.tsv"
         actual_by_shard = {}
@@ -1802,7 +1804,7 @@ class DurationShardControls(unittest.TestCase):
         self.assertTrue(all(rows == fallbacks[0] for rows in fallbacks))
         self.assertEqual(
             sum(len(rows) for rows in fallbacks),
-            SHARD_COUNT * len(fallbacks[0]),
+            HISTORICAL_SHARD_COUNT * len(fallbacks[0]),
         )
 
         live = sorted(
@@ -1860,9 +1862,10 @@ class DurationShardControls(unittest.TestCase):
             any(
                 max(binary_work_by_shard[shard].values())
                 > float(calibration_rows[shard]["test_step_seconds"])
-                for shard in range(1, SHARD_COUNT + 1)
+                for shard in range(1, HISTORICAL_SHARD_COUNT + 1)
             )
         )
+    @patch.object(_planner, "N", HISTORICAL_SHARD_COUNT)
     def test_exploratory_cross_run_plan_beats_same_input_legacy_lpt(self):
         # This historical comparison is exploratory; only candidate job walls
         # from publisher Full CI can establish AC-2 or AC-2a.
@@ -1882,7 +1885,7 @@ class DurationShardControls(unittest.TestCase):
         def load_training(label):
             paths = [
                 evidence[label] / f"shard-{shard}.json"
-                for shard in range(1, SHARD_COUNT + 1)
+                for shard in range(1, HISTORICAL_SHARD_COUNT + 1)
             ]
             model = _planner.fit_workspace_wall_model(
                 paths, evidence[label] / "job-steps.tsv"
@@ -1893,13 +1896,13 @@ class DurationShardControls(unittest.TestCase):
         def load_run_records(label, live):
             records_by_shard = {}
             all_records = {}
-            for shard in range(1, SHARD_COUNT + 1):
+            for shard in range(1, HISTORICAL_SHARD_COUNT + 1):
                 artifact = _planner.ci_workspace_timings.load_artifact(
                     evidence[label] / f"shard-{shard}.json"
                 )
                 self.assertEqual(artifact["run_id"], run_ids[label])
                 self.assertEqual(artifact["shard"], shard)
-                self.assertEqual(artifact["shard_count"], SHARD_COUNT)
+                self.assertEqual(artifact["shard_count"], HISTORICAL_SHARD_COUNT)
                 identities = {row["test_id"] for row in artifact["records"]}
                 self.assertFalse(set(all_records) & identities)
                 records_by_shard[shard] = identities
@@ -1922,7 +1925,7 @@ class DurationShardControls(unittest.TestCase):
             )
             self.assertTrue(
                 all(
-                    row["method"] in {"binary-median", "global-median"}
+                    row["method"] in {"binary-median", "crate-median", "global-median"}
                     for row in fallbacks
                 )
             )
@@ -1938,7 +1941,7 @@ class DurationShardControls(unittest.TestCase):
             live_ids = {row[0] for row in live}
             self.assertEqual(len(assigned), len(live_ids))
             self.assertEqual(set(assigned), live_ids)
-            self.assertEqual(len(bins), SHARD_COUNT)
+            self.assertEqual(len(bins), HISTORICAL_SHARD_COUNT)
             return bins, fallbacks
 
         def score_test_step_spread(bins, model, actual):
@@ -1969,7 +1972,7 @@ class DurationShardControls(unittest.TestCase):
                 {f"{binary_id} {name}" for binary_id, name in tests}
                 for _, _, _, _, tests in baseline_a_to_b
             ],
-            [shard_records_b[shard] for shard in range(1, SHARD_COUNT + 1)],
+            [shard_records_b[shard] for shard in range(1, HISTORICAL_SHARD_COUNT + 1)],
         )
         baseline_spread_a_to_b, _ = score_test_step_spread(
             baseline_a_to_b, training_a[2], records_b
@@ -2017,7 +2020,7 @@ class DurationShardControls(unittest.TestCase):
         }
         timing_paths = [
             evidence / f"shard-{shard}.json"
-            for shard in range(1, SHARD_COUNT + 1)
+            for shard in range(1, HISTORICAL_SHARD_COUNT + 1)
         ]
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary) / "plan"
@@ -2059,6 +2062,36 @@ class DurationShardControls(unittest.TestCase):
             result = subprocess.run([sys.executable, str(SCRIPT), "inventory.json", "evidence.json"], cwd=root, text=True, stderr=subprocess.PIPE, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stderr.strip(), "nextest rust suite has no testcase map")
+
+    def test_unmeasured_binary_uses_median_of_its_crate_binary_medians(self):
+        live = [
+            (f"crate::{binary} {name}", f"crate::{binary}", name)
+            for binary, name in [("units", "a"), ("units", "b"), ("units", "c"),
+                                 ("integration", "a"), ("new", "a"), ("units", "unseen")]
+        ] + [("other a", "other", "a"), ("empty::new a", "empty::new", "a")]
+        measured = {"crate::units a": 1, "crate::units b": 2, "crate::units c": 3,
+                    "crate::integration a": 100, "other a": 10}
+        _, fallbacks = _planner.resolve_durations(live, measured)
+        self.assertEqual({row["test_id"]: (row["method"], row["seconds"]) for row in fallbacks}, {
+            "crate::new a": ("crate-median", 51),
+            "crate::units unseen": ("binary-median", 2),
+            "empty::new a": ("global-median", 3),
+        })
+
+    def test_live_plan_has_every_workspace_shard_requested_by_runner(self):
+        emitter = _planner.ci_workspace_timings
+        row = ("fixture test", "fixture", "test")
+        plan = {"bins": [{"tests": tests} for *_, tests in
+                         _planner._plan_bins([row], {row[0]: 1})], "fallbacks": []}
+        selected = {"test-count": 1, "rust-suites": {"lib": {
+            "binary-id": "fixture", "testcases": {
+                "test": {"filter-match": {"status": "matches"}},
+            },
+        }}}
+        artifact = emitter.emit_artifact(
+            "PASS [ 1.000s] (1/1) fixture test", selected, 123, 1, plan,
+        )
+        self.assertEqual(artifact["shard_count"], 13)
 
     def test_small_eligible_populations_keep_all_planned_bins(self):
         for size in range(1, SHARD_COUNT + 2):

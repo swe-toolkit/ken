@@ -51,6 +51,23 @@ class Z3LibScopeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"2 selected, {len(scope.EXCLUDED)} exact exclusions", result.stdout)
 
+    def test_realized_partition_union_names_missing_and_duplicate_identities(self):
+        names = sorted(scope.EXCLUDED)
+        first, second = names[0] + "_suffix_sibling", "another_lib_test"
+        selected = listing({first, second})
+        full = listing(set(names) | {first, second})
+        def record(name):
+            return scope.record_partition(full, selected,
+                                          f"PASS [ 1.000s] (1/1) ken-elaborator {name}")
+        a, b = record(first), record(second)
+        self.assertEqual(scope.check_partition_union([a, b]), 2)
+        missing = {**b, "realized": []}
+        with self.assertRaisesRegex(ValueError, "missing=.*another_lib_test"):
+            scope.check_partition_union([a, missing])
+        duplicate = {**b, "realized": b["realized"] + a["realized"]}
+        with self.assertRaisesRegex(ValueError, "duplicate realized Z3 identities: .*suffix_sibling"):
+            scope.check_partition_union([a, duplicate])
+
     def test_substring_skip_sibling_loss_reddens_realized_check(self):
         sibling = sorted(scope.EXCLUDED)[0] + "_suffix_sibling"
         full = listing(set(scope.EXCLUDED) | {sibling, "another_lib_test"})
