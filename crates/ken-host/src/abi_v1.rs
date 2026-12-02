@@ -301,6 +301,13 @@ struct MappingReadViewRequestV1 {
 
 #[repr(C)]
 #[allow(dead_code)] // Manifest-covered V1 lane; native execution is deferred.
+struct BufferThawRequestV1 {
+    resource: u64,
+    start: u64,
+    bytes: SliceV1,
+}
+
+#[repr(C)]
 struct MappingWriteViewRequestV1 {
     resource: u64,
     start: u64,
@@ -3255,6 +3262,7 @@ mod tests {
         size_align!("MappingAllocateRequestV1", MappingAllocateRequestV1);
         size_align!("MappingReadViewRequestV1", MappingReadViewRequestV1);
         size_align!("MappingWriteViewRequestV1", MappingWriteViewRequestV1);
+        size_align!("BufferThawRequestV1", BufferThawRequestV1);
         size_align!("MappingAcquireFileRequestV1", MappingAcquireFileRequestV1);
         size_align!("ResourceErrorReplyV1", ResourceErrorReplyV1);
         size_align!("HostReplyV1", HostReplyV1);
@@ -3267,6 +3275,9 @@ mod tests {
                 );
             };
         }
+        offset!("BufferThawRequestV1", BufferThawRequestV1, resource);
+        offset!("BufferThawRequestV1", BufferThawRequestV1, start);
+        offset!("BufferThawRequestV1", BufferThawRequestV1, bytes);
         offset!("SliceV1", SliceV1, data);
         offset!("SliceV1", SliceV1, len);
         offset!("HostInitResultV1", HostInitResultV1, context);

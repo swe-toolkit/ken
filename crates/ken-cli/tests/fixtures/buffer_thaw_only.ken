@@ -1,0 +1,42 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+proc body (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError BufferSpan)
+    (ResourceBodyResult Unit Unit)
+    (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+    (λanswer.
+      match answer {
+        Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+        Err _ ↦
+          host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+      })
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    ExitCode
+    (withBuffer AFull Unit Unit (16 : Int) body)
+    (λanswer.
+      match answer {
+        Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8))
+      })

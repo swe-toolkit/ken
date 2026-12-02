@@ -5490,6 +5490,7 @@ pub struct FSIds {
     pub private_fs_read_at_id: GlobalId,
     pub private_fs_write_at_id: GlobalId,
     pub private_buffer_freeze_id: GlobalId,
+    pub private_buffer_thaw_id: GlobalId,
     pub private_mapping_allocate_id: GlobalId,
     pub private_mapping_read_view_id: GlobalId,
     pub private_mapping_write_view_id: GlobalId,
@@ -5604,6 +5605,7 @@ impl FSIds {
             private_fs_read_at_id: prelude.private_fs_read_at_id,
             private_fs_write_at_id: prelude.private_fs_write_at_id,
             private_buffer_freeze_id: prelude.private_buffer_freeze_id,
+            private_buffer_thaw_id: prelude.private_buffer_thaw_id,
             private_mapping_allocate_id: prelude.private_mapping_allocate_id,
             private_mapping_read_view_id: prelude.private_mapping_read_view_id,
             private_mapping_write_view_id: prelude.private_mapping_write_view_id,
@@ -6899,6 +6901,19 @@ fn fs_dispatch<H: HostHandler>(
             },
             fs.op_write_file_id,
         )
+    } else if op_id == fs.private_buffer_thaw_id {
+        let start = match narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds) {
+            Ok(start) => start,
+            Err(error) => {
+                let error = resource_error_value_v1(error, fs, ids, store);
+                return Some(Ok(make_result(false, error, reply_slots, ids, store)));
+            }
+        };
+        (
+            ken_host::HostOpV1::BufferThaw,
+            ken_host::CanonicalRequestV1::BufferThaw { start, bytes: bytes_at(3)? },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.private_buffer_freeze_id {
         let start = match narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds) {
             Ok(start) => start,
@@ -7165,6 +7180,7 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::FsReadAt
             | ken_host::HostOpV1::FsWriteAt
             | ken_host::HostOpV1::BufferFreeze
+            | ken_host::HostOpV1::BufferThaw
             | ken_host::HostOpV1::MappingAllocate
             | ken_host::HostOpV1::MappingReadView
             | ken_host::HostOpV1::MappingWriteView
@@ -7220,6 +7236,7 @@ fn fs_dispatch<H: HostHandler>(
         ken_host::HostOpV1::FsHandleMetadata | ken_host::HostOpV1::FsReadDirectoryBatch
             | ken_host::HostOpV1::FsSetLength | ken_host::HostOpV1::FsSync
             | ken_host::HostOpV1::MappingAcquireFile
+            | ken_host::HostOpV1::BufferThaw
             | ken_host::HostOpV1::ProcessPlanPush | ken_host::HostOpV1::ProcessSpawn
             | ken_host::HostOpV1::ProcessTakePipe | ken_host::HostOpV1::ProcessWait
             | ken_host::HostOpV1::ProcessSignal
@@ -8837,6 +8854,7 @@ mod px5b_effect_observation_tests {
             private_fs_read_at_id: id(),
             private_fs_write_at_id: id(),
             private_buffer_freeze_id: id(),
+            private_buffer_thaw_id: id(),
             private_mapping_allocate_id: id(),
             private_mapping_read_view_id: id(),
             private_mapping_write_view_id: id(),

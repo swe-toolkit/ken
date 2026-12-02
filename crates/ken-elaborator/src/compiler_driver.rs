@@ -4428,6 +4428,7 @@ fn checked_host_operation_pairs(
         (prelude.px12_timer_op_ids[3], ken_host::HostOpV1::MonotonicTimerTake),
         (prelude.px12_signal_op_ids[0], ken_host::HostOpV1::SignalClaimOpen),
         (prelude.px12_signal_op_ids[1], ken_host::HostOpV1::SignalClaimTake),
+        (prelude.private_buffer_thaw_id, ken_host::HostOpV1::BufferThaw),
         (prelude.px12_nonblocking_op_ids[0], ken_host::HostOpV1::NetAcceptNonblocking),
         (prelude.px12_nonblocking_op_ids[1], ken_host::HostOpV1::NetReceiveNonblocking),
         (prelude.px12_nonblocking_op_ids[2], ken_host::HostOpV1::NetSendNonblocking),

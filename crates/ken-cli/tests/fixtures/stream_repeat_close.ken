@@ -1,0 +1,231 @@
+program capabilities FS AFull, Net Loopback Unix, RootExecution Allow
+
+import Capability.Net.Stream
+  (SocketAddress,
+    socket_ipv4,
+    with_socket_listener,
+    with_socket_accept,
+    with_socket_connection,
+    socket_local_address,
+    ListeningSocket,
+    receive_socket,
+    send_socket,
+    close_socket)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer)
+
+import Data.Vector.Vector (Vec, VNil, VCons)
+
+const address4 : SocketAddress =
+  socket_ipv4
+    (VCons
+      UInt8
+      (Suc (Suc (Suc Zero)))
+      (127 : UInt8)
+      (VCons
+        UInt8
+        (Suc (Suc Zero))
+        (0 : UInt8)
+        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (0 : UInt16)
+
+fn fail_with (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 Unit) =
+  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyErr UInt8 Unit code)
+
+const passed : HostIO AFull (ResourceBodyResult UInt8 Unit) =
+  host_pure AFull (ResourceBodyResult UInt8 Unit) (ResourceBodyOk UInt8 Unit MkUnit)
+
+fn settle
+      (outcome : Result ResourceError (ResourceBracketResult UInt8 Unit))
+    : HostIO AFull (ResourceBodyResult UInt8 Unit) =
+  match outcome {
+    Ok (ResourceBracketOk _) ↦ passed;
+    Ok (ResourceBracketBodyError code) ↦ fail_with code;
+    Ok (ResourceBracketReleaseError cause) ↦ fail_with (22 : UInt8);
+    Ok (ResourceBracketBodyAndReleaseError code _) ↦ fail_with code;
+    Err _ ↦ fail_with (30 : UInt8)
+  }
+
+proc receive_after_close
+      (accepted : Resource ResourceKind.SocketStream) (buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [Net] =
+  host_bind
+    AFull
+    (Result ResourceError ReadProgress)
+    (ResourceBodyResult UInt8 Unit)
+    (receive_socket AFull accepted buffer (MkBufferWindow (8 : Int) (8 : Int)))
+    (λreceived.
+      match received {
+        Err ResourceError.Closed ↦ passed;
+        Err _ ↦ fail_with (18 : UInt8);
+        Ok _ ↦ fail_with (19 : UInt8)
+      })
+
+proc after_second_close
+      (accepted : Resource ResourceKind.SocketStream)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError WriteProgress)
+    (ResourceBodyResult UInt8 Unit)
+    (send_socket AFull accepted buffer span)
+    (λsent.
+      match sent {
+        Err ResourceError.Closed ↦ receive_after_close accepted buffer;
+        Err _ ↦ fail_with (16 : UInt8);
+        Ok _ ↦ fail_with (15 : UInt8)
+      })
+
+proc after_eof
+      (accepted : Resource ResourceKind.SocketStream)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    (ResourceBodyResult UInt8 Unit)
+    (close_socket AFull accepted)
+    (λagain.
+      match again {
+        Err ResourceError.Closed ↦ after_second_close accepted buffer span;
+        Err _ ↦ fail_with (14 : UInt8);
+        Ok _ ↦ fail_with (13 : UInt8)
+      })
+
+proc check_closed_uses
+      (accepted : Resource ResourceKind.SocketStream) (buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError BufferSpan)
+    (ResourceBodyResult UInt8 Unit)
+    (thaw AFull buffer (0 : Int) (bytes_encode "span"))
+    (λminted.
+      match minted {
+        Err _ ↦ fail_with (20 : UInt8);
+        Ok span ↦ after_eof accepted buffer span
+      })
+
+proc accepted_body
+      (connected : Resource ResourceKind.SocketStream)
+      (buffer : BufferHandle)
+      (accepted : Resource ResourceKind.SocketStream)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    (ResourceBodyResult UInt8 Unit)
+    (close_socket AFull accepted)
+    (λclosed.
+      match closed {
+        Err _ ↦ fail_with (11 : UInt8);
+        Ok _ ↦
+          host_bind
+            AFull
+            (Result ResourceError ReadProgress)
+            (ResourceBodyResult UInt8 Unit)
+            (receive_socket AFull connected buffer (MkBufferWindow (8 : Int) (8 : Int)))
+            (λpeer.
+              match peer {
+                Ok ReadProgress.ReadEof ↦ check_closed_uses accepted buffer;
+                Ok _ ↦ fail_with (12 : UInt8);
+                Err _ ↦ fail_with (17 : UInt8)
+              })
+      })
+
+proc connected_body
+      (listener : Resource ResourceKind.SocketListener)
+      (buffer : BufferHandle)
+      (connected : Resource ResourceKind.SocketStream)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult UInt8 Unit))
+    (ResourceBodyResult UInt8 Unit)
+    (with_socket_accept AFull UInt8 Unit listener (accepted_body connected buffer))
+    (λoutcome. settle outcome)
+
+proc listener_body
+      (cap : Cap AFull)
+      (buffer : BufferHandle)
+      (listener : Resource ResourceKind.SocketListener)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError SocketAddress)
+    (ResourceBodyResult UInt8 Unit)
+    (socket_local_address AFull (ListeningSocket listener))
+    (λlocal.
+      match local {
+        Err _ ↦ fail_with (31 : UInt8);
+        Ok address ↦
+          host_bind
+            AFull
+            (Result ResourceError (ResourceBracketResult UInt8 Unit))
+            (ResourceBodyResult UInt8 Unit)
+            (with_socket_connection
+              AFull
+              UInt8
+              Unit
+              cap
+              address
+              (connected_body listener buffer))
+            (λoutcome. settle outcome)
+      })
+
+proc buffer_body
+      (cap : Cap AFull) (buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult UInt8 Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult UInt8 Unit))
+    (ResourceBodyResult UInt8 Unit)
+    (with_socket_listener AFull UInt8 Unit cap address4 (listener_body cap buffer))
+    (λoutcome. settle outcome)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult UInt8 Unit))
+        ExitCode
+        (withBuffer AFull UInt8 Unit (16 : Int) (buffer_body cap))
+        (λoutcome.
+          match outcome {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok (ResourceBracketBodyError code) ↦
+              host_pure AFull ExitCode (ExitCode.Failure code);
+            Ok (ResourceBracketReleaseError _) ↦
+              host_pure AFull ExitCode (ExitCode.Failure (22 : UInt8));
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (40 : UInt8));
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (41 : UInt8))
+          })
+  }

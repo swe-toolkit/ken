@@ -140,6 +140,7 @@ pub enum HostOpV1 {
     MonotonicTimerTake = 0x090C,
     SignalClaimOpen = 0x090D,
     SignalClaimTake = 0x090E,
+    BufferThaw = 0x040A,
 }
 
 impl HostOpV1 {
@@ -275,7 +276,8 @@ impl HostOpV1 {
             Self::MonotonicTimerDisarm => Some(Self::MonotonicTimerTake),
             Self::MonotonicTimerTake => Some(Self::SignalClaimOpen),
             Self::SignalClaimOpen => Some(Self::SignalClaimTake),
-            Self::SignalClaimTake => None,
+            Self::SignalClaimTake => Some(Self::BufferThaw),
+            Self::BufferThaw => None,
         }
     }
 
@@ -367,6 +369,7 @@ impl HostOpV1 {
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
             | Self::SignalClaimTake
+            | Self::BufferThaw
             | Self::SignalClaimOpen
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
@@ -397,6 +400,7 @@ impl HostOpV1 {
                     | Self::MonotonicTimerDisarm
                     | Self::MonotonicTimerTake
                     | Self::SignalClaimTake
+                    | Self::BufferThaw
                     | Self::SignalClaimOpen
                     | Self::ReadinessWait
                     | Self::NetAcceptNonblocking
@@ -467,6 +471,7 @@ impl HostOpV1 {
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
             | Self::SignalClaimTake
+            | Self::BufferThaw
             | Self::SignalClaimOpen
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
@@ -918,6 +923,15 @@ pub fn host_effect_wire_layout_v1(
             checked_u32(field("length")?)?,
             checked_u32(field("protection")?)?,
         ],
+        HostOpV1::BufferThaw => {
+            let bytes = slice("bytes")?;
+            vec![
+                checked_u32(field("resource")?)?,
+                checked_u32(field("start")?)?,
+                bytes[0],
+                bytes[1],
+            ]
+        }
         HostOpV1::MappingWriteView => {
             let bytes = slice("bytes")?;
             vec![
@@ -3520,6 +3534,7 @@ impl HostOpV1 {
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
             | Self::SignalClaimTake
+            | Self::BufferThaw
             | Self::SignalClaimOpen
             | Self::ReadinessWait
             | Self::NetAcceptNonblocking
@@ -3560,6 +3575,7 @@ impl HostOpV1 {
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
             | Self::SignalClaimTake
+            | Self::BufferThaw
             | Self::ReadinessWait => ResourceAdmissionRequirementV1::Target,
             Self::ReadinessRegister => ResourceAdmissionRequirementV1::ReadinessMember,
             Self::FsReadAt | Self::ResourceStreamRead | Self::NetReceive | Self::NetReceiveNonblocking
@@ -3801,7 +3817,8 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 | HostOpV1::FsReadDirectoryBatch
                 | HostOpV1::FsSetLength
                 | HostOpV1::FsSync
-                | HostOpV1::ResourceRelease,
+                | HostOpV1::ResourceRelease
+                | HostOpV1::BufferThaw,
             ResourceInputsV1::Target(_)
         ) | (
             HostOpV1::BufferFreeze,
@@ -3957,6 +3974,7 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
             | (HostOpV1::MonotonicTimerTake, CanonicalRequestV1::MonotonicTimerTake)
             | (HostOpV1::SignalClaimOpen, CanonicalRequestV1::SignalClaimOpen { .. })
             | (HostOpV1::SignalClaimTake, CanonicalRequestV1::SignalClaimTake)
+            | (HostOpV1::BufferThaw, CanonicalRequestV1::BufferThaw { .. })
             | (HostOpV1::ReadinessWait, CanonicalRequestV1::ReadinessWait { .. })
             | (
                 HostOpV1::FsHandleMetadata,
@@ -4267,6 +4285,37 @@ pub(crate) fn dispatch_host_op_v1_for_promotion_evidence<B: HostEffectBackendV1>
                 }
                 Err(error) => Err(SemanticErrorV1::Resource(error)),
             }
+        }
+        (HostOpV1::BufferThaw, CanonicalRequestV1::BufferThaw { start, bytes }) => {
+            let ResourceInputsV1::Target(target) = resource else {
+                unreachable!("resource shape validated")
+            };
+            resources
+                .resolve_buffer(target)
+                .and_then(|(buffer, identity)| {
+                    resource_bindings.push((ResourceBindingRole::Target, identity));
+                    let start = usize::try_from(*start).map_err(|_| ResourceErrorV1::InvalidBounds)?;
+                    let end = start
+                        .checked_add(bytes.len())
+                        .filter(|end| !bytes.is_empty() && *end <= buffer.capacity())
+                        .ok_or(ResourceErrorV1::InvalidBounds)?;
+                    Ok(start..end)
+                })
+                .and_then(|range| {
+                    // Resolution checked this slot's token and owner; there is
+                    // no intervening table mutation before the exclusive borrow.
+                    let slot = &mut resources.slots[target.slot as usize];
+                    let ResourceSlotStateV1::Live {
+                        owner: ResourceOwnerV1::Buffer(buffer), ..
+                    } = &mut slot.state else {
+                        return Err(ResourceErrorV1::MalformedResource);
+                    };
+                    let start = range.start;
+                    buffer.bytes[range].copy_from_slice(bytes);
+                    buffer.install_window(start, bytes.len());
+                    Ok(CanonicalReplyV1::Unit)
+                })
+                .map_err(SemanticErrorV1::Resource)
         }
         (HostOpV1::BufferFreeze, CanonicalRequestV1::BufferFreeze { start, length }) => {
             let ResourceInputsV1::BufferSpanTarget {
@@ -5411,6 +5460,7 @@ pub enum CanonicalRequestV1 {
     MonotonicTimerTake,
     SignalClaimOpen { signals: u8 },
     SignalClaimTake,
+    BufferThaw { start: u64, bytes: Vec<u8> },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6490,6 +6540,7 @@ mod tests {
             HostOpV1::MonotonicTimerTake,
             HostOpV1::SignalClaimOpen,
             HostOpV1::SignalClaimTake,
+            HostOpV1::BufferThaw,
         ];
         for operation in HostOpV1::ALL {
             let capability_admitted = expected.contains(&operation);
@@ -6572,6 +6623,7 @@ mod tests {
             HostOpV1::MonotonicTimerDisarm,
             HostOpV1::MonotonicTimerTake,
             HostOpV1::SignalClaimTake,
+            HostOpV1::BufferThaw,
         ];
         let classified = HostOpV1::ALL
             .into_iter()
@@ -6931,6 +6983,7 @@ mod tests {
             HostOpV1::MonotonicTimerTake,
             HostOpV1::SignalClaimOpen,
             HostOpV1::SignalClaimTake,
+            HostOpV1::BufferThaw,
         ];
         let px10_process = [
             HostOpV1::ResourceStreamRead,
@@ -10904,6 +10957,39 @@ mod tests {
         );
         assert!(buffer_limit.resource_bindings.is_empty());
         assert!(buffer_limit.resource_token.is_none());
+    }
+
+    /// Durable invariant: even a canonical caller that bypasses the surface
+    /// admission cannot clamp, partially write, or change the live window.
+    #[test]
+    fn buffer_thaw_dispatch_rejects_invalid_ranges_without_write_or_window_change() {
+        let mut resources = ResourceTableV1::default();
+        let (target, identity) = resources.insert_buffer(16).unwrap();
+        let mut backend = AllOpsBackend::default();
+        let mut thaw = |resources: &mut ResourceTableV1, start, bytes: &[u8]| {
+            dispatch_host_op_v1(
+                &mut backend,
+                &CapabilityTableV1::default(),
+                &crate::RevocationDomain::default(),
+                resources,
+                HostOpV1::BufferThaw,
+                None,
+                ResourceInputsV1::Target(target),
+                &CanonicalRequestV1::BufferThaw { start, bytes: bytes.to_vec() },
+            )
+            .unwrap()
+        };
+        let seed = thaw(&mut resources, 11, b"hello");
+        assert_eq!(seed.outcome, CanonicalOutcomeV1::Success(CanonicalReplyV1::Unit));
+        assert_eq!(seed.resource_bindings, [(ResourceBindingRole::Target, identity)]);
+        for (start, bytes) in [(12, &b"WRONG"[..]), (0, &b""[..]), (u64::MAX, &b"x"[..])] {
+            let reply = thaw(&mut resources, start, bytes);
+            assert_eq!(reply.outcome, CanonicalOutcomeV1::Error(SemanticErrorV1::Resource(ResourceErrorV1::InvalidBounds)));
+            assert_eq!(reply.resource_bindings, [(ResourceBindingRole::Target, identity)]);
+            let (region, _) = resources.resolve_buffer(target).unwrap();
+            assert_eq!((region.initialized_start, region.initialized_len), (11, 5));
+            assert_eq!(&region.bytes[..], b"\0\0\0\0\0\0\0\0\0\0\0hello");
+        }
     }
 
     #[cfg(target_os = "linux")]

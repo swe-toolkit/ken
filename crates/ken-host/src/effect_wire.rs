@@ -350,6 +350,11 @@ fn put_request(
         CanonicalRequestV1::MonotonicTimerTake => put_u8(out, 76),
         CanonicalRequestV1::SignalClaimOpen { signals } => { put_u8(out, 77); put_u8(out, *signals); }
         CanonicalRequestV1::SignalClaimTake => put_u8(out, 78),
+        CanonicalRequestV1::BufferThaw { start, bytes } => {
+            put_u8(out, 79);
+            put_u64(out, *start);
+            put_bytes(out, bytes)?;
+        }
         CanonicalRequestV1::ReadinessRearm { tag } => {
             put_u8(out, 69); put_u16(out, *tag);
         }
@@ -1169,6 +1174,7 @@ fn get_request(cursor: &mut Cursor<'_>) -> Result<CanonicalRequestV1, EffectTrac
         76 => CanonicalRequestV1::MonotonicTimerTake,
         77 => CanonicalRequestV1::SignalClaimOpen { signals: cursor.u8()? },
         78 => CanonicalRequestV1::SignalClaimTake,
+        79 => CanonicalRequestV1::BufferThaw { start: cursor.u64()?, bytes: cursor.bytes()? },
         _ => return Err(EffectTraceWireError),
     })
 }
@@ -1715,6 +1721,7 @@ fn validate_nonblocking_shape(
         Request::EventCounterTake => Some(HostOpV1::EventCounterTake),
         Request::MonotonicTimerTake => Some(HostOpV1::MonotonicTimerTake),
         Request::SignalClaimTake => Some(HostOpV1::SignalClaimTake),
+        Request::BufferThaw { .. } => Some(HostOpV1::BufferThaw),
         Request::NetAcceptNonblocking => Some(HostOpV1::NetAcceptNonblocking),
         Request::NetReceiveNonblocking { .. } => Some(HostOpV1::NetReceiveNonblocking),
         Request::NetSendNonblocking { .. } => Some(HostOpV1::NetSendNonblocking),
@@ -2111,6 +2118,25 @@ mod tests {
             assert_eq!(get_request(&mut cursor).unwrap(), request);
             assert_eq!(cursor.position, bytes.len());
         }
+    }
+
+    /// Normative compatibility vector: tag 79, little-endian start and a
+    /// length-delimited payload. Unit is the existing success reply.
+    #[test]
+    fn buffer_thaw_uses_append_only_request_tag_and_preserves_payload() {
+        let request = CanonicalRequestV1::BufferThaw {
+            start: 258,
+            bytes: vec![0, 0xff, b'K'],
+        };
+        let mut bytes = Vec::new();
+        put_request(&mut bytes, &request).unwrap();
+        let expected = [79, 2, 1, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, b'K'];
+        assert_eq!(bytes, expected);
+        let mut cursor = Cursor { bytes: &expected, position: 0 };
+        assert_eq!(get_request(&mut cursor).unwrap(), request);
+        assert_eq!(cursor.position, expected.len());
+        let mut truncated = Cursor { bytes: &expected[..expected.len() - 1], position: 0 };
+        assert!(get_request(&mut truncated).is_err());
     }
 
     /// Promise class: normative compatibility vector. MEASURED: each of the

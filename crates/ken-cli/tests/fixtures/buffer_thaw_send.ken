@@ -1,0 +1,116 @@
+program capabilities FS AFull, Net Loopback Unix, RootExecution Allow
+
+import Capability.Net.Stream
+  (SocketAddress, socket_unix_path, with_socket_connection, send_socket)
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw, transfer_count_int)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+const failed : HostIO AFull (ResourceBodyResult Unit Unit) =
+  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+
+const passed : HostIO AFull (ResourceBodyResult Unit Unit) =
+  host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)
+
+proc send_span
+      (buffer : BufferHandle) (span : BufferSpan) (stream : Resource ResourceKind.SocketStream)
+    : HostIO AFull (ResourceBodyResult Unit Unit)
+    visits [Net] =
+  host_bind
+    AFull
+    (Result ResourceError WriteProgress)
+    (ResourceBodyResult Unit Unit)
+    (send_socket AFull stream buffer span)
+    (λanswer.
+      match answer {
+        Err _ ↦ failed;
+        Ok (WriteProgress.Wrote count) ↦
+          match eq_int (transfer_count_int count) (1 : Int) {
+            False ↦ failed;
+            True ↦ passed
+          }
+      })
+
+proc buffer_body
+      (cap : Cap AFull) (address : SocketAddress) (payload : Bytes) (buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult Unit Unit)
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError BufferSpan)
+    (ResourceBodyResult Unit Unit)
+    (thaw AFull buffer (4 : Int) payload)
+    (λanswer.
+      match answer {
+        Err _ ↦ failed;
+        Ok span ↦
+          host_bind
+            AFull
+            (Result ResourceError (ResourceBracketResult Unit Unit))
+            (ResourceBodyResult Unit Unit)
+            (with_socket_connection AFull Unit Unit cap address (send_span buffer span))
+            (λoutcome.
+              match outcome {
+                Ok (ResourceBracketOk _) ↦ passed;
+                Ok _ ↦ failed;
+                Err _ ↦ failed
+              })
+      })
+
+proc run_send
+      (path : Bytes) (argument : Bytes) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net] =
+  match socket_unix_path path {
+    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8));
+    Ok address ↦
+      match bytes_slice argument (1 : Int) (1 : Int) {
+        None ↦ host_pure AFull ExitCode (ExitCode.Failure (3 : UInt8));
+        Some payload ↦
+          match caps {
+            ProgramCaps.MkProgramCaps cap ↦
+              host_bind
+                AFull
+                (Result ResourceError (ResourceBracketResult Unit Unit))
+                ExitCode
+                (withBuffer AFull Unit Unit (16 : Int) (buffer_body cap address payload))
+                (λanswer.
+                  match answer {
+                    Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+                    Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (4 : UInt8));
+                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (5 : UInt8))
+                  })
+          }
+      }
+  }
+
+fn reverse_args (arguments : List Bytes) (rest : List Bytes) : List Bytes =
+  match arguments {
+    Nil ↦ rest;
+    Cons first more ↦ reverse_args more (Cons Bytes first rest)
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net] =
+  match input {
+    MkProcessInput args _ _ ↦
+      match reverse_args args (Nil Bytes) {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
+        Cons argument rest ↦
+          match rest {
+            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
+            Cons path _ ↦ run_send path argument caps
+          }
+      }
+  }
