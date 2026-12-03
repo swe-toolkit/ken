@@ -93,6 +93,9 @@ are `deriv_expr_pow` for differentiation, `expr_pow_add` for exponent addition,
 for a `poly_eq` base, by induction on the exponent through `poly_eq_mul`.
 `substitute_expr_pow` states that substitution distributes over a power as a
 structural `Equal Expr`, by induction through `cong`.
+`deriv_iter` applies `deriv` a natural number of times. For a power of one
+variable, as many derivatives as the exponent give the factorial of that
+exponent up to `poly_eq`; one more derivative gives zero.
 
 ```ken
 import Core.Logic.Transport (cong, sym, trans)
@@ -100,7 +103,7 @@ import Core.Logic.Transport (cong, sym, trans)
 import Core.Classes.LawfulClasses
   (IsTrue, bool_and, bool_or, leq_nat, or_cases, or_left, or_right)
 
-import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_l, mul_add_distrib_r)
+import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_l, mul_add_distrib_r, factorial)
 
 import Data.Numeric.Nat.Order (sub, leq_nat_add_left_bound, leq_nat_add_right_bound)
 
@@ -1825,6 +1828,61 @@ pub theorem substitute_expr_pow
         (substitute_expr_pow s e k)
   }
 
+pub fn deriv_iter (v : Nat) (n : Nat) (e : Expr) : Expr =
+  match n {
+    Zero ↦ e;
+    Suc k ↦ deriv_iter v k (deriv v e)
+  }
+
+pub theorem deriv_iter_var_pow
+      (v : Nat) (n : Nat)
+    : IsTrue (poly_eq (deriv_iter v n (expr_pow (EVar v) n)) (EConst (factorial n))) =
+  match n {
+    Zero ↦ Proved;
+    Suc k ↦
+      poly_eq_trans
+        (deriv_iter v k (deriv v (expr_pow (EVar v) (Suc k))))
+        (EMul (EConst (Suc k)) (deriv_iter v k (expr_pow (EVar v) k)))
+        (EConst (factorial (Suc k)))
+        (deriv_iter_var_pow_step v k k)
+        (poly_eq_trans
+          (EMul (EConst (Suc k)) (deriv_iter v k (expr_pow (EVar v) k)))
+          (EMul (EConst (Suc k)) (EConst (factorial k)))
+          (EConst (factorial (Suc k)))
+          (poly_eq_mul
+            (EConst (Suc k))
+            (EConst (Suc k))
+            (deriv_iter v k (expr_pow (EVar v) k))
+            (EConst (factorial k))
+            (poly_eq_refl (EConst (Suc k)))
+            (deriv_iter_var_pow v k))
+          (poly_eq_complete
+            (EMul (EConst (Suc k)) (EConst (factorial k)))
+            (EConst (factorial (Suc k)))
+            (λenv. Refl)))
+  }
+
+pub theorem deriv_iter_var_pow_vanishes
+      (v : Nat) (n : Nat)
+    : IsTrue (poly_eq (deriv_iter v (Suc n) (expr_pow (EVar v) n)) (EConst Zero)) =
+  trans
+    Bool
+    (poly_eq (deriv_iter v (Suc n) (expr_pow (EVar v) n)) (EConst Zero))
+    (poly_eq (deriv v (deriv_iter v n (expr_pow (EVar v) n))) (EConst Zero))
+    True
+    (cong
+      Expr
+      Bool
+      (deriv_iter v (Suc n) (expr_pow (EVar v) n))
+      (deriv v (deriv_iter v n (expr_pow (EVar v) n)))
+      (λt. poly_eq t (EConst Zero))
+      (deriv_iter_outer v n (expr_pow (EVar v) n)))
+    (poly_eq_deriv
+      v
+      (deriv_iter v n (expr_pow (EVar v) n))
+      (EConst (factorial n))
+      (deriv_iter_var_pow v n))
+
 theorem expr_add_cong
       (a1 : Expr)
       (a2 : Expr)
@@ -3119,6 +3177,91 @@ theorem poly_same_refl (p : Poly) : IsTrue (poly_same p p) =
         (poly_same_refl q)
   }
 
+theorem deriv_iter_outer
+      (v : Nat) (n : Nat) (e : Expr)
+    : Equal Expr (deriv_iter v (Suc n) e) (deriv v (deriv_iter v n e)) =
+  match n {
+    Zero ↦ Refl;
+    Suc k ↦ deriv_iter_outer v k (deriv v e)
+  }
+
+theorem poly_eq_deriv_iter
+      (v : Nat) (n : Nat) (e1 : Expr) (e2 : Expr) (h : IsTrue (poly_eq e1 e2))
+    : IsTrue (poly_eq (deriv_iter v n e1) (deriv_iter v n e2)) =
+  match n {
+    Zero ↦ h;
+    Suc k ↦ poly_eq_deriv_iter v k (deriv v e1) (deriv v e2) (poly_eq_deriv v e1 e2 h)
+  }
+
+theorem deriv_iter_const_factor
+      (v : Nat) (n : Nat) (c : Nat) (e : Expr)
+    : IsTrue
+        (poly_eq (deriv_iter v n (EMul (EConst c) e)) (EMul (EConst c) (deriv_iter v n e))) =
+  match n {
+    Zero ↦ poly_eq_refl (EMul (EConst c) e);
+    Suc k ↦
+      poly_eq_trans
+        (deriv_iter v k (deriv v (EMul (EConst c) e)))
+        (deriv_iter v k (EMul (EConst c) (deriv v e)))
+        (EMul (EConst c) (deriv_iter v k (deriv v e)))
+        (poly_eq_deriv_iter
+          v
+          k
+          (deriv v (EMul (EConst c) e))
+          (EMul (EConst c) (deriv v e))
+          (deriv_const_factor v c e))
+        (deriv_iter_const_factor v k c (deriv v e))
+  }
+
+theorem deriv_var_pow_succ
+      (v : Nat) (k : Nat)
+    : IsTrue
+        (poly_eq
+          (deriv v (expr_pow (EVar v) (Suc k)))
+          (EMul (EConst (Suc k)) (expr_pow (EVar v) k))) =
+  poly_eq_trans
+    (deriv v (expr_pow (EVar v) (Suc k)))
+    (EMul (EMul (EConst (Suc k)) (expr_pow (EVar v) k)) (deriv v (EVar v)))
+    (EMul (EConst (Suc k)) (expr_pow (EVar v) k))
+    (deriv_expr_pow v (EVar v) k)
+    (poly_eq_complete
+      (EMul (EMul (EConst (Suc k)) (expr_pow (EVar v) k)) (deriv v (EVar v)))
+      (EMul (EConst (Suc k)) (expr_pow (EVar v) k))
+      (λenv.
+        trans
+          Nat
+          (mul
+            (mul (Suc k) (eval env (expr_pow (EVar v) k)))
+            (eval env (var_deriv (nat_same v v))))
+          (mul (mul (Suc k) (eval env (expr_pow (EVar v) k))) (Suc Zero))
+          (mul (Suc k) (eval env (expr_pow (EVar v) k)))
+          (cong
+            Bool
+            Nat
+            (nat_same v v)
+            True
+            (λb. mul (mul (Suc k) (eval env (expr_pow (EVar v) k))) (eval env (var_deriv b)))
+            (nat_same_complete v v Refl))
+          ((proof one_r for mul) (mul (Suc k) (eval env (expr_pow (EVar v) k))))))
+
+theorem deriv_iter_var_pow_step
+      (v : Nat) (k : Nat) (j : Nat)
+    : IsTrue
+        (poly_eq
+          (deriv_iter v j (deriv v (expr_pow (EVar v) (Suc k))))
+          (EMul (EConst (Suc k)) (deriv_iter v j (expr_pow (EVar v) k)))) =
+  poly_eq_trans
+    (deriv_iter v j (deriv v (expr_pow (EVar v) (Suc k))))
+    (deriv_iter v j (EMul (EConst (Suc k)) (expr_pow (EVar v) k)))
+    (EMul (EConst (Suc k)) (deriv_iter v j (expr_pow (EVar v) k)))
+    (poly_eq_deriv_iter
+      v
+      j
+      (deriv v (expr_pow (EVar v) (Suc k)))
+      (EMul (EConst (Suc k)) (expr_pow (EVar v) k))
+      (deriv_var_pow_succ v k))
+    (deriv_iter_const_factor v j (Suc k) (expr_pow (EVar v) k))
+
 fn var_deriv (b : Bool) : Expr =
   match b {
     True ↦ EConst (Suc Zero);
@@ -3766,6 +3909,18 @@ theorem example_decision
 
 ## 4. Laws & proofs
 
+`deriv_iter_var_pow` inducts on the exponent. In the successor case,
+`deriv_var_pow_succ` takes one derivative and removes the unit factor
+from differentiating the variable itself. `poly_eq_deriv_iter` carries
+that equality through the remaining derivatives, and
+`deriv_iter_const_factor` pulls the successor coefficient outside them.
+`poly_eq_mul` applies the induction hypothesis to the remaining power;
+`poly_eq_complete` equates the resulting product with the successor
+factorial by reduction. `deriv_iter_var_pow_vanishes` uses
+`deriv_iter_outer` to put the extra derivative on the outside, then
+uses `poly_eq_deriv` on the factorial law. A constant differentiates to
+zero, so there is no second induction on the power.
+
 `monomials_reify` round-trips every ordered monomial list structurally. Its
 private monomial-expression proof uses the predecessor coefficient spelling
 that leaves a unit variable product unchanged. `normalize_idempotent` lifts
@@ -4052,17 +4207,20 @@ its [distributed seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-
  ../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-equivalence.md),
 [normalization-transparency seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-normalize-transparent.md),
 [normalization-congruence seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-normalize-congruence.md),
+[iterated derivative seed][deriv-iter-seed],
 [congruence seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-congruence.md), and
 [pointwise-congruence seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-substitution-pointwise-congruence.md)
 specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
-`Expr`, `Monomial`, `Poly`, their exported constructors, fifteen operations,
-and forty-nine checked theorems. Horner, substitution, differentiation and
+`Expr`, `Monomial`, `Poly`, their exported constructors, sixteen operations,
+and fifty-one checked theorems. Horner, substitution, differentiation and
 normalization expose no additional helpers. Definition locates the
 implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
 representations and limits.
+
+[deriv-iter-seed]: ../../../../conformance/stdlib/symbolic-algebra/seed-iterated-derivative-power.md
 
 The source derives evaluation from the checked natural arithmetic, logic
 transport, Boolean conjunction, natural order and list-append definitions.

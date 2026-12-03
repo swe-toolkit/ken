@@ -316,6 +316,12 @@ pub theorem add_cancel_r
       Suc tail ↦ λh. add_cancel_r a b tail (suc_injective (add a tail) (add b tail) h)
     }
 
+pub fn factorial (n : Nat) : Nat =
+  match n {
+    Zero ↦ Suc Zero;
+    Suc k ↦ mul (Suc k) (factorial k)
+  }
+
 theorem suc_injective (a : Nat) (b : Nat) (h : Equal Nat (Suc a) (Suc b)) : Equal Nat a b =
   cong Nat Nat (Suc a) (Suc b) pred_nat h
 
@@ -328,9 +334,11 @@ fn pred_nat (n : Nat) : Nat =
 
 ## How the document is layered
 
-`add` and `mul` recurse on their second argument and remain the only
-value-producing definitions. Their checked laws carry exactly the structural
-recursion they need and are discoverable as members of `add::…` or `mul::…`.
+`add` and `mul` recurse on their second argument. The third value-producing
+definition, `factorial`, recurses on its argument and uses `mul` in the
+successor case. The checked laws of `add` and `mul` carry exactly the
+structural recursion they need and are discoverable as members of `add::…`
+or `mul::…`.
 The zero-sum inversion laws split on the second summand: a `Suc` summand
 refutes the zero equation; they are exported as `add::eq_zero_l` and
 `add::eq_zero_r`. Both distributivity laws are checked:
