@@ -691,6 +691,34 @@ fn parent_claimed_wrong_pipe_identity_is_coded() {
     );
 }
 
+/// MEASURED: a five-field marker claiming the actual parent yields exit 1,
+/// empty stdout, and exactly C0022 on the bounded check fixture.
+/// CLAIMED: an actual-parent claim with a rejected field count must not
+/// fall through to a fresh supervised check. THE GAP: this row covers one
+/// malformed count; the legacy seven-field claim has its own row.
+#[cfg(unix)]
+#[test]
+fn parent_claimed_malformed_marker_is_coded() {
+    let (_dir, path, _) = nested_nat_fixture(400);
+    let marker = format!("1:{}:0:0:2", std::process::id());
+    let output = ken_child_command()
+        .arg("check")
+        .arg(&path)
+        .env(FAULT_MARKER, marker)
+        .output()
+        .expect("check with parent-claimed malformed marker");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        output.stdout.is_empty(),
+        "protocol fault must not write stdout"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr).as_ref(),
+        "error[C0022]: ken: cannot spawn elaboration worker: the worker marker names no pipe from this process's parent\n",
+        "malformed parent claim must be one registered diagnostic"
+    );
+}
+
 /// MEASURED: N=400 still checks after an invalid inherited marker is
 /// discarded. CLAIMED: malformed env cannot cause a blanket C0022 refusal;
 /// normal shallow checks still run in the authenticated child. THE GAP:
