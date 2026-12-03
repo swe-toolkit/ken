@@ -872,7 +872,8 @@ SPEC-OPTIMIZATION-ARGMIN-OPTION §1.4;
 SPEC-OPTIMIZATION-ARGMIN-COST-ORDER-INVARIANCE §1.5;
 SPEC-OPTIMIZATION-ARGMIN-APPEND-SPLIT §1.6) and §3
 (SPEC-OPTIMIZATION-ARGMAX; SPEC-OPTIMIZATION-ARGMAX-OPTION §3.4;
-SPEC-OPTIMIZATION-ARGMAX-COST-ORDER-INVARIANCE §3.5), with
+SPEC-OPTIMIZATION-ARGMAX-COST-ORDER-INVARIANCE §3.5;
+SPEC-OPTIMIZATION-ARGMIN-ARGMAX-REVERSED-COST §3.10), with
 SPEC-OPTIMIZATION-ARGMIN-MAP in §§1.9 and 3.9.
 The landed `Algorithm.Optimization.Argmin` exports `argmin` for the
 earliest minimum and `argmax` for the earliest greatest `Nat`-cost
@@ -917,7 +918,11 @@ no CI or landed trust measurement. Sections 1.9 and 3.9 specify
 `argmin_map` and `argmax_map`: selecting over mapped `NonEmpty`
 candidates equals mapping the choice made under `cost ∘ f`, including
 for non-injective `f`. No Option-form theorem is exported by that
-extension. Section 4.9 (SPEC-OPTIMIZATION-ARGMIN-OPTION-MAP) specifies
+extension. Section 3.10 specifies `argmin_reversed_cost_argmax`: a cost
+that reverses the original strict comparisons pointwise makes `argmin`
+select the same candidate as `argmax` under the original cost, with the
+same earliest-tie rule.
+Section 4.9 (SPEC-OPTIMIZATION-ARGMIN-OPTION-MAP) specifies
 `argmin_option_map` and `argmax_option_map` for lists, preserving `None`
 and mapping the chosen value in `Some` under the composed cost.
 Section 4.10 (SPEC-OPTIMIZATION-LEAST-K-SHORTLIST) specifies

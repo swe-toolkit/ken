@@ -14,6 +14,7 @@
 > SPEC-OPTIMIZATION-ARGMAX-OPTION §3.4;
 > SPEC-OPTIMIZATION-ARGMAX-COST-ORDER-INVARIANCE §3.5;
 > SPEC-OPTIMIZATION-ARGMAX-APPEND-SPLIT §3.6;
+> SPEC-OPTIMIZATION-ARGMIN-ARGMAX-REVERSED-COST §3.10;
 > SPEC-OPTIMIZATION-LEAST-K §4;
 > SPEC-OPTIMIZATION-LEAST-K-COST-ORDER-INVARIANCE §4.4;
 > SPEC-OPTIMIZATION-LEAST-K-PREFIX §4.5;
@@ -1670,6 +1671,63 @@ uncomposed selection on the original candidates instead gives `2`
 before mapping, yielding `0`. Architect AC-0 accepted the composed
 claim and refused the uncomposed claim with `KernelRejected(TypeMismatch)`.
 
+### 3.10 Minimum selection under a reversed cost
+
+`Algorithm.Optimization.Argmin` must export this public Transparent
+checked theorem directly after `argmax_cost_order_invariant` and before
+`argmax_append_keeps_left`:
+
+```ken
+pub theorem argmin_reversed_cost_argmax
+      (a : Type)
+      (cost : a → Nat)
+      (reversed : a → Nat)
+      (reverses : (x : a) → (y : a) → Equal Bool (lt_nat (reversed x) (reversed y)) (lt_nat (cost y) (cost x)))
+      (xs : NonEmpty a)
+    : Equal a (argmin a reversed xs) (argmax a cost xs)
+```
+
+The premise quantifies over every pair of values of `a`. It says that
+`x` is strictly cheaper than `y` under `reversed` exactly when `x` is
+strictly costlier than `y` under `cost`. The conclusion equates the
+selected candidates, not their costs. If two candidates tie under `cost`,
+neither strict comparison holds in either direction under `reversed`, so
+they tie there as well. Both selectors keep the earliest tied candidate.
+The theorem does not require a transform on all of `Nat` or a `DecEq a`.
+
+Unfold the selectors to `select_from` on the same head and tail. The
+private helper `select_from_order_agree`, placed directly before
+`select_from_cost_order`, proves equality of choices when two pairs of
+cost and comparison functions agree pointwise on candidates. On an
+empty tail both return the head. In the Cons case, the induction
+hypothesis aligns the two tail choices via `J`; pointwise agreement
+then aligns the Boolean decision under `choose` via `cong`. The public
+law uses the pairs `(reversed, lt_nat)` and `(cost, costlier)`.
+`costlier (cost x) (cost y)` reduces to `lt_nat (cost y) (cost x)`, so
+`reverses` supplies agreement as written, without swapping its arguments.
+The existing `select_from_cost_order` is unchanged, `costlier` stays
+private, and no import, `Axiom` or export outside Argmin is added.
+
+The [seed](../../conformance/stdlib/optimization/seed-argmin-argmax-reversed-cost.md)
+uses the open law and a closed instance on labels `[0, 1, 2]` with costs
+`[1, 2, 2]` and reversed costs `[1, 0, 0]`. A separate proof establishes
+reversal for all labels, not just those in the list. Both selectors return
+label `1`, the earlier of the tied optima, in independent closed controls.
+The fresh-prefix twin uses the same cost on both sides, with labels
+`[0, 1]` at costs `[1, 2]`. Its `Proved` claim of equality is false:
+separate `Proved` controls give `0` for the minimum and `1` for the maximum.
+The twin does not try to pass a false reversal premise to the law.
+
+Architect AC-0 (`evt_4s7twack1z03n`) checked the law and helper in
+scratch on `57a74dc27`. The package check exited 0. The exact trusted
+`GlobalId` sets were equal (114 → 114), with no Argmin-owned trusted
+identity. The helper's selective import was refused. The open `Refl`
+probe refused on nonconvertibility; bare `Proved` and passing
+`λx. λy. reverses y x` were kernel-rejected with `TypeMismatch`. The
+closed twin was kernel-rejected with `TypeMismatch` in its own
+declaration. These are scratch observations, not assembled AC-T,
+official seed execution, CI or landing evidence.
+
 ## 4. Stable selection of the k least-cost candidates
 
 > **Section 4 status: DRAFT v0 (SPEC-OPTIMIZATION-LEAST-K).** Architect's
@@ -2399,4 +2457,6 @@ Sortedness cannot be dropped: for `[P, Q]` with costs `2, 1` and `k = 1`,
 `[Q, R]` would be cost-sorted but not the required prefix.
 
 Section 4.11 adds one public theorem (52 → 53, or 58 → 59 public
-declarations) and changes no existing operation or law type.
+declarations) and changes no existing operation or law type. Section 3.10
+adds one more public theorem (53 → 54, or 59 → 60 public declarations).
+The six operations and all existing operation and law types are unchanged.
