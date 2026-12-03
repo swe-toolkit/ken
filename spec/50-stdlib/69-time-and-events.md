@@ -2173,3 +2173,66 @@ assembled AC-T, official seed execution, CI or landing evidence.
 Section 28 adds one theorem (forty public theorems in total) and leaves
 the nine public functions and all §§1–27 operation and law types
 unchanged.
+
+## 29. Adjacent windows partition the event count
+
+`Data.Time.EventTrace` must export this public Transparent checked theorem
+in the §2 definition fence, immediately after `trace_window_split` and
+before `trace_window_append`:
+
+```ken
+pub theorem trace_window_split_length
+      (p : Type) (lo : Nat) (mid : Nat) (hi : Nat) (tr : List (Event p))
+    : Equal Bool (leq_nat lo mid) True
+      → Equal Bool (leq_nat mid hi) True
+      → Equal
+        Nat
+        (length (Event p) (trace_window p lo hi tr))
+        (add (length (Event p) (trace_window p lo mid tr)) (length (Event p) (trace_window p mid hi tr)))
+```
+
+For `lo ≤ mid` and `mid ≤ hi`, the number of events in `[lo, hi)` equals
+the sum of the counts in `[lo, mid)` and `[mid, hi)`. These two bounds
+are the only premises; in particular there is no `time_ordered` premise.
+An event at `mid` belongs to the right window if it lies below `hi`.
+The law counts every occurrence, including repeated events. It does not
+assert equality with the appended sublists: that is the ordered-trace
+law in §7.
+
+The proof inducts on the trace. The empty case closes by `Proved`. In
+the Cons case, bind the decision `lt_nat (event_time p h) mid` with its
+comparison equation. Below `mid`, the whole window and the left window
+make the same decision, and the right excludes the head. If the head is
+kept, move its successor past the left argument of `add` with
+`proof suc_l for add`. At or above `mid`, the left excludes the head and
+the whole and right make the same decision; a successor on the right
+reduces by definition. The proof uses the tail count in either case.
+
+The five private theorems `trace_window_split_length_cons`,
+`window_length_keep_left`, `window_length_keep_right`,
+`event_in_window_lower`, and `event_in_window_before` appear in that order
+before `lt_nat_reverse_leq_false`. They reuse `window_keep`, the split's
+bound lemmas and existing arithmetic and order laws. No import, `Axiom`,
+or export outside EventTrace is added.
+
+Architect AC-0 (`evt_5xyv7nq5abmyh`, `evt_1ga4esyfhb38a`) checked the
+law and helpers in scratch on `a02979b0c`. The package check exited 0 and
+the exact trusted `GlobalId` sets before and after loading EventTrace
+were equal (114 → 114). On the open law goal, `Refl` refused because the
+endpoints were not convertible, and `Proved` was kernel-refused. These
+are D0 observations, not assembled AC-T or official conformance results.
+
+The [seed](../../conformance/stdlib/time-and-events/seed-window-split-length.md)
+applies the law to open inputs and to an unordered trace with times `[4, 1]`
+and bounds `0 ≤ 2 ≤ 6`. The whole count and the sum both equal two,
+although the whole window keeps `[4, 1]` and the appended subwindows give
+`[1, 4]`. The closed Nat counts check by `Proved`; `Refl` checks the
+concrete list values. The false count twin uses one event at time 4 and
+bounds `lo = 0`, `mid = 5`, `hi = 3`. The whole count is zero but the
+parts sum to one. That equality refuses with `Proved` on a fresh accepted
+prefix; applying the law with a false `mid ≤ hi` premise would instead
+probe premise admission, not the count.
+
+Section 29 adds one theorem (forty-one public theorems in total) and
+leaves the nine public functions and all §§1–28 operation and law types
+unchanged.
