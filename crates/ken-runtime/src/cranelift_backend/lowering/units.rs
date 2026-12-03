@@ -11354,6 +11354,16 @@ fn define_unit_body<M: Module>(
     // of the copy measures the reconciliation itself.
     #[cfg(test)]
     d5_mutate_declared_calls(&mut function_local.declaration_calls);
+    if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
+        for (body, target) in compiler.static_transition_plan
+            .closure_argument_worker_edges(unit.function, specialization)?
+        {
+            if worker_targets.by_origin.get(&body).map(|worker| worker.callee) != Some(target) {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "a closure argument's declared worker disagrees with its planned edge".to_string()));
+            }
+        }
+    }
     // `D4`: this function's own worker refs, minted here and never copied.
     function_local.worker_calls = worker_targets.declare_in_func(module, &mut func);
     // `D6b` -- an ordinary unit body performs no retarget, so the two tables

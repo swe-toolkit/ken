@@ -4046,6 +4046,77 @@ fn d5_mutual_compile(
     (outcome, d5_emitted_declaration_calls())
 }
 
+// Durable native behavior: a literal lexical capture crosses the reduced
+// declaration ABI and survives an unchanged recursive forward.
+#[test]
+fn recursive_closure_argument_preserves_a_literal_capture() {
+    const D: &str = "decl:fixture::literal_capture";
+    let call = |recurse, callback| RuntimeExpr::Call {
+        callee: Box::new(RuntimeExpr::DeclarationRef { symbol: D.to_owned() }),
+        args: vec![RuntimeExpr::Value(RuntimeValue::Bool(recurse)), callback],
+    };
+    let declaration = RuntimeDeclaration {
+        symbol: D.to_owned(),
+        kind: RuntimeDeclarationKind::Transparent {
+            body: RuntimeExpr::Closure {
+                captures: vec![],
+                params: vec!["recurse".to_owned(), "callback".to_owned()],
+                body: Box::new(RuntimeExpr::Match {
+                    scrutinee: Box::new(RuntimeExpr::Var(1)),
+                    cases: vec![
+                        crate::RuntimeMatchCase {
+                            constructor: "ctor:prelude::Bool::True".to_owned(),
+                            binders: 0,
+                            body: call(false, RuntimeExpr::Var(0)),
+                        },
+                        crate::RuntimeMatchCase {
+                            constructor: "ctor:prelude::Bool::False".to_owned(),
+                            binders: 0,
+                            body: RuntimeExpr::Call {
+                                callee: Box::new(RuntimeExpr::Var(0)),
+                                args: vec![],
+                            },
+                        },
+                    ],
+                    default: RuntimeTrap {
+                        code: RuntimeTrapCode::PatternMatchFailure,
+                        message: "literal capture fuel is a Bool".to_owned(),
+                    },
+                }),
+            },
+        },
+        metadata: RuntimeSymbolMetadata::empty(),
+    };
+    for literal in [true, false] {
+        let entry = RuntimeExpr::Let {
+            value: Box::new(RuntimeExpr::LexicalClosure {
+                captures: vec![RuntimeExpr::Value(RuntimeValue::Bool(literal))],
+                params: vec![],
+                body: Box::new(RuntimeExpr::Var(0)),
+            }),
+            body: Box::new(call(true, RuntimeExpr::Var(0))),
+        };
+        let profile = crate::boundary_resource_profile::starter_smoke_profile();
+        let compiled = compile_expr_into_module(
+            new_jit_module().expect("JIT module"),
+            "recursive_literal_capture",
+            Linkage::Local,
+            &entry,
+            &NativeSeedEnvironment::empty(profile),
+            BTreeMap::from([(D, &declaration)]),
+            None,
+            false,
+            None,
+            None,
+            None,
+        ).expect("literal-capture recursive call compiles");
+        assert_eq!(
+            compiled.run_with_profile(None, profile).expect("native result").0,
+            RuntimeObservation::Returned(RuntimeGroundValue::Bool(literal)),
+        );
+    }
+}
+
 /// **The mutual positive.** Both checked cross-calls reconcile and emit.
 #[test]
 fn d5_c2_mutual_same_scc_calls_reconcile_and_emit() {
