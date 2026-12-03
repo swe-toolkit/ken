@@ -448,3 +448,36 @@ fn native_hostio_answer_member_matches_interpreter() {
     assert_eq!(native.log("stdout"), interpreted.log("stdout"));
     assert_eq!(native.log("stderr"), interpreted.log("stderr"));
 }
+
+/// Transition sentinel for the B1a computational-match scrutinee gap.
+/// MEASURED: the first coded error is at run_actions and no artifacts are
+/// emitted. CLAIMED: the full example gets beyond the previous serve_loop
+/// refusal. GAP: this does not identify the producer or establish native parity.
+#[test]
+fn line_service_native_build_refuses_performed_call_scrutinee() {
+    let root = tempfile::tempdir_in("/tmp").unwrap();
+    let artifacts = root.path().join("artifacts");
+    fs::create_dir(&artifacts).unwrap();
+    let profile = root.path().join("profile.json");
+    fs::write(&profile, PROFILE).unwrap();
+    let mut run = Run::spawn(
+        root,
+        &[Path::new("native-build"), &example(), &artifacts, &profile],
+    );
+    let status = run.wait(Duration::from_secs(1200));
+    let stderr = run.log("stderr");
+    assert_eq!(status.code(), Some(1), "{stderr}");
+    let first_error = stderr
+        .lines()
+        .find(|line| line.starts_with("error["))
+        .unwrap_or_else(|| panic!("expected a native error, got {stderr:?}"));
+    assert_eq!(
+        first_error,
+        concat!(
+            "error[E0079]: ken native-build: unsupported checked-core expression lowering for ",
+            "decl:native-program::run_actions [performed_call_scrutinee_not_direct]: ",
+            "a performed call is a computational match's scrutinee that B1a direct-style lowering did not consume"
+        )
+    );
+    assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
+}
