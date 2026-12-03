@@ -173,6 +173,11 @@ impl SelectedPendingRouteWitness {
     pub(in crate::cranelift_backend) fn responses(&self) -> &[SelectedPendingLeafResponse] {
         &self.responses
     }
+
+    pub(super) fn closure_argument_owner_records(&self) -> impl Iterator<Item = ContinuationEmissionOwner> + '_ {
+        std::iter::once(ContinuationEmissionOwner::Predeclared(self.route.defining_function))
+            .chain(self.responses.iter().filter_map(SelectedPendingLeafResponse::owner))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

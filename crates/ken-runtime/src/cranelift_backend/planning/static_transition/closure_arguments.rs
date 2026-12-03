@@ -2,7 +2,8 @@
 //! seed names the binder run; nested closure bodies start a different scope.
 
 use super::{
-    AbiUnitDefinition, PredeclaredFunctionId, StaticOriginId, StaticTransitionPlan,
+    AbiUnitDefinition, ContinuationEmissionOwner, PredeclaredFunctionId, StaticOriginId,
+    StaticTransitionPlan,
     planner_capacity_error, planner_error,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +50,7 @@ pub(super) struct ClosureArgumentPlan {
     pub(super) specializations: Vec<PlannedClosureArgumentSpecialization>,
     pub(super) static_declarations: BTreeSet<PredeclaredFunctionId>,
     pub(super) targets: BTreeMap<StaticOriginId, ClosureArgumentTarget>,
+    unresolved: Option<(StaticOriginId, u32)>,
 }
 use crate::RuntimeExpr;
 use crate::cranelift_backend::CraneliftBackendError;
@@ -259,7 +261,6 @@ pub(super) fn plan_closure_arguments(
         };
         let (parameters, self_calls) = classify_declaration(plan, declaration_origin, symbol)?;
         if !parameters.is_empty() {
-            result.static_declarations.insert(owner);
             static_targets.insert(
                 symbol.as_str(),
                 (declaration_origin, owner, parameters, self_calls),
@@ -285,7 +286,7 @@ pub(super) fn plan_closure_arguments(
         }
     }
     let mut interner = BTreeMap::new();
-    for occurrence in plan.source_occurrences.iter().flatten() {
+    'references: for occurrence in plan.source_occurrences.iter().flatten() {
         let RuntimeExpr::DeclarationRef { symbol } = occurrence.expr else {
             continue;
         };
@@ -298,14 +299,10 @@ pub(super) fn plan_closure_arguments(
         let target = if self_calls.contains(&reference) {
             ClosureArgumentTarget::SelfForward
         } else {
-            let refusal = |p| {
-                unsupported(
-                    LoweringCause::Fragment,
-                    "ClosureArgument",
-                    format!(
-                        "the argument at parameter {p} of {symbol} is not a static lexical closure"
-                    ),
-                )
+            // Remember R2 rather than returning it: R4 must observe the
+            // per-owner plans before it can take precedence over it.
+            let mut unresolved = |position| {
+                result.unresolved.get_or_insert((*declaration_origin, position));
             };
             let call = match parents[reference.0 as usize] {
                 Some((parent, 0))
@@ -316,17 +313,22 @@ pub(super) fn plan_closure_arguments(
                 {
                     parent
                 }
-                _ => return Err(refusal(parameters[0])),
+                _ => {
+                    unresolved(parameters[0]);
+                    continue;
+                }
             };
             let operands = plan.semantic.child_origins(call)?;
             let mut arguments = Vec::with_capacity(parameters.len());
             for &position in parameters {
                 let Some(&operand) = operands.get(1 + position as usize) else {
-                    return Err(refusal(position));
+                    unresolved(position);
+                    continue 'references;
                 };
                 let Some(closure_origin) = resolve_lexical_argument(plan, &parents, operand)?
                 else {
-                    return Err(refusal(position));
+                    unresolved(position);
+                    continue 'references;
                 };
                 arguments.push((position, StaticClosureKey { closure_origin }));
             }
@@ -367,6 +369,7 @@ pub(super) fn plan_closure_arguments(
                         })
                     })
                     .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+                result.static_declarations.insert(*owner);
                 result
                     .specializations
                     .push(PlannedClosureArgumentSpecialization {
@@ -382,6 +385,14 @@ pub(super) fn plan_closure_arguments(
         };
         result.targets.insert(reference, target);
     }
+    // No concrete key means there is no emitting self-edge. Keep the raw
+    // source graph intact for planning until the deferred refusal is issued.
+    result.targets.retain(|reference, target| {
+        !matches!(target, ClosureArgumentTarget::SelfForward)
+            || static_targets.values().any(|(_, owner, _, self_calls)| {
+                result.static_declarations.contains(owner) && self_calls.contains(reference)
+            })
+    });
     Ok(result)
 }
 
@@ -434,6 +445,70 @@ fn resolve_lexical_argument(
 }
 
 impl StaticTransitionPlan<'_> {
+    /// The installed per-owner records are the boundary, not a list of IR
+    /// shapes. The raw occurrence table itself remains source provenance.
+    pub(in crate::cranelift_backend) fn validate_closure_argument_owners(
+        &self,
+    ) -> Result<(), CraneliftBackendError> {
+        let excluded = &self.closure_arguments.static_declarations;
+        if excluded.is_empty() {
+            return Ok(());
+        }
+        let raw = |owner: ContinuationEmissionOwner| match owner {
+            ContinuationEmissionOwner::Predeclared(id) => Some(id),
+            _ => None,
+        };
+        let continuations = self.continuation_specializations.iter().flat_map(|record| {
+            [Some(record.key.producer_owner), Some(record.key.consumer_owner), raw(record.key.emission_owner)]
+        }).chain(self.continuation_specialization_calls.iter().flat_map(|record| {
+            [Some(record.token.producer_owner), raw(record.token.emission_owner)]
+        })).chain(self.continuation_contexts.iter().map(|record| Some(record.raw_owner)));
+        let fusion = self.static_continuation_fusions.installed_keys().iter()
+            .flat_map(|record| [Some(record.producer_owner), Some(record.consumer_owner)]);
+        let effects = self.host_effect_seats.iter()
+            .flat_map(|record| [Some(record.producer_owner), Some(record.consumer_owner)]);
+        let responses = self.static_response_continuations.iter().chain(self.bracket_rows.values())
+            .flat_map(|record| [raw(record.base_owner()), Some(record.effect_source_owner()), Some(record.operation_source_owner())]);
+        let aggregates = self.aggregate_ownership.iter().map(|record| record.owner)
+            .chain(self.recursive_residual_dispositions.iter().map(|record| raw(record.owner)))
+            .chain(self.recursive_carrier_boxed_stores.iter().map(|record| raw(record.owner)));
+        let pending = self.selected_pending_calls.values().flat_map(|record| match record {
+            super::selected_pending_calls::PendingCallAdmission::ValidatedResponseOwner(witness) =>
+                Some(witness.closure_argument_owner_records()),
+            super::selected_pending_calls::PendingCallAdmission::Refused(_)
+            | super::selected_pending_calls::PendingCallAdmission::NotApplicable => None,
+        }).flatten().map(raw);
+        if let Some(owner) = continuations.chain(fusion).chain(effects).chain(responses)
+            .chain(aggregates).chain(pending).flatten().find(|owner| excluded.contains(owner))
+        {
+            let origin = self.closure_arguments.specializations.iter()
+                .find(|record| record.original_owner == owner)
+                .ok_or_else(|| planner_error("excluded closure argument owner has no specialization"))?
+                .declaration_origin;
+            let symbol = self.closure_argument_diagnostic_symbol(origin)?;
+            return Err(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
+                "an occurrence in {symbol} has a plan owned per declaration, which a closure-argument specialization does not own"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_closure_argument_resolution(&self) -> Result<(), CraneliftBackendError> {
+        if let Some((origin, p)) = self.closure_arguments.unresolved {
+            let symbol = self.closure_argument_diagnostic_symbol(origin)?;
+            return Err(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
+                "the argument at parameter {p} of {symbol} is not a static lexical closure"
+            )));
+        }
+        Ok(())
+    }
+
+    fn closure_argument_diagnostic_symbol(&self, origin: StaticOriginId) -> Result<&str, CraneliftBackendError> {
+        self.declaration_occurrences.iter().find_map(|(symbol, candidate)| {
+            (*candidate == origin).then_some(symbol.as_str())
+        }).ok_or_else(|| planner_error("closure argument declaration has no diagnostic symbol"))
+    }
+
     pub(in crate::cranelift_backend) fn closure_argument_specialization(
         &self,
         id: ClosureArgumentSpecializationId,
