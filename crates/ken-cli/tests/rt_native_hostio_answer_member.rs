@@ -96,6 +96,15 @@ parity! {
     c8b_pure2: 4, b"";
 }
 
+// Durable parity for the computational Match scrutinee. MEASURED: input abc
+// selects the carried tree (exit 7, empty streams), not the callback body.
+// CLAIMED: native build certifies the callback at this scrutinee call site.
+// GAP: this does not exercise callback execution in the other branch.
+#[test]
+fn c10_match_scrutinee() {
+    row("c10_match_scrutinee", 7, b"", None);
+}
+
 // Transition sentinel, until a checked producer route carries a direct-style
 // callback through aggregate fields. MEASURED: the interpreter executes but
 // erasure refuses the uncertified formal before artifacts exist. CLAIMED:
