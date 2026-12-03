@@ -1,0 +1,38 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+proc run_actions
+      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  match actions {
+    Nil ↦ next MkUnit;
+    Cons _ rest ↦
+      host_bind
+        AFull
+        Unit
+        ExitCode
+        (host_console AFull Unit (print_line "action"))
+        (λ_. run_actions rest next)
+  }
+
+proc serve_loop (fuel : Nat) : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero ↦ host_pure AFull ExitCode ExitCode.Success;
+    Suc rest ↦ run_actions (Cons Unit MkUnit (Nil Unit)) (λ_. serve_loop rest)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦ serve_loop Zero;
+        Cons _ _ ↦ serve_loop (Suc Zero)
+      }
+  }
