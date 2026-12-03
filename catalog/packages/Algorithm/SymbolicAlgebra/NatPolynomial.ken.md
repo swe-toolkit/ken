@@ -76,7 +76,8 @@ follows it and gives the occurrence direction: a variable in the replacement
 for an occurring index occurs in the result. `deriv_fresh` follows and
 preserves absence under differentiation. `normalize_fresh` follows and
 preserves absence under normalization.
-`expr_pow_fresh` follows and preserves absence under powers.
+`expr_pow_fresh` preserves absence at every exponent. The following law,
+`expr_pow_occurs`, preserves occurrence at every positive exponent.
 `deriv_absent_factor` pulls a left factor in which the variable does not occur
 out of a derivative, up to `poly_eq`; `deriv_const_factor` is its literal case.
 `deriv_absent_factor_right` gives the corresponding law for a right factor.
@@ -1584,6 +1585,11 @@ pub theorem expr_pow_fresh
           (expr_pow_fresh v e k absent)
           absent
   }
+
+pub theorem expr_pow_occurs
+      (v : Nat) (e : Expr) (k : Nat)
+    : Equal Bool (occurs v e) True → Equal Bool (occurs v (expr_pow e (Suc k))) True =
+  λpresent. or_right (occurs v (expr_pow e k)) (occurs v e) present
 
 pub theorem deriv_substitute
       (v : Nat)
@@ -3921,9 +3927,12 @@ factor leaves no monomials, so normalization gives `EConst Zero`.
 `expr_pow e Zero` computes to `EConst (Suc Zero)`, which contains no
 variables, so `Proved` closes the goal. At `Suc k`, the power unfolds to
 `EMul (expr_pow e k) e`. The private `bool_or_false_both` combines absence
-from the smaller power by induction with absence from `e` by premise. The
-converse fails: `EVar Zero` contains variable `Zero`, but its zeroth power
-does not.
+from the smaller power by induction with absence from `e` by premise.
+
+`expr_pow_occurs` needs only the successor case. In `EMul (expr_pow e k) e`,
+`or_right` proves occurrence from the right factor `e`, regardless of the
+smaller power. The law excludes exponent zero: `EVar Zero` contains variable
+`Zero`, but its zeroth power is the constant one and contains no variables.
 
 For derivative after substitution, induction on the expression uses the two
 pointwise derivative premises on a variable. The product case reuses
@@ -4019,7 +4028,7 @@ for coefficient equality, not a new trusted equality primitive.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–27 and
+The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–30 and
 its [distributed seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial.md),
 [canonical-equality seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-canonical-equality.md),
 [substitution seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-substitution.md),
@@ -4049,9 +4058,9 @@ specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
 `Expr`, `Monomial`, `Poly`, their exported constructors, fifteen operations,
-and forty-eight checked theorems; Horner, substitution, differentiation and
-normalization expose no additional helper beyond those operations and laws. Definition
-locates the implementations and law statements; Using it gives client idioms;
+and forty-nine checked theorems. Horner, substitution, differentiation and
+normalization expose no additional helpers. Definition locates the
+implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
 representations and limits.
 
@@ -4082,13 +4091,20 @@ open law application, the zero-factor controls and checked refutation, and
 the refusal of the converse, without adding any trusted identities.
 The §28 package test checks the [power-freshness seed]: the open law, the
 zeroth-power and square controls, and the checked refutation and refusal of
-the converse. Loading the package leaves the trusted identities unchanged.
+the converse. The `cat_symbolic_algebra_expr_pow_occurs` package test checks
+that the owned law cites `or_right`, and that loading the package and its
+client leaves the exact set of trusted identities unchanged. The client
+applies the law at an open exponent and at two, checks occurrence at two and
+absence at zero by computation, and rejects the claim of occurrence at zero.
+The test uses its own client, not the separate [power-occurrence seed].
 
 [right-factor-seed]: ../../../../conformance/stdlib/symbolic-algebra/seed-derivative-absent-factor-right.md
 [normalization-freshness seed]:
  ../../../../conformance/stdlib/symbolic-algebra/seed-normalize-fresh.md
 [power-freshness seed]:
  ../../../../conformance/stdlib/symbolic-algebra/seed-expr-pow-fresh.md
+[power-occurrence seed]:
+ ../../../../conformance/stdlib/symbolic-algebra/seed-expr-pow-occurs.md
 [substitution-occurrence seed]:
  ../../../../conformance/stdlib/symbolic-algebra/seed-substitute-occurs.md
 
