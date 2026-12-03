@@ -2116,3 +2116,50 @@ assembled candidate or a measurement of landed trust.
 
 NatBox's public checked-law count grows from forty-six to forty-seven.
 No operation or law type from §§1–27 changes.
+
+## 29. Hull and intersection bound the sum of box areas
+
+> **Section 29 status: DRAFT v0 (SPEC-GEOMETRY-AREA-HULL-INTERSECT-BOUND).**
+> Architect AC-0 (`evt_7rs9vfnw82p2z`) checked the law in scratch on
+> `de82614f5` without a new `Axiom` and with identical exact trusted
+> `GlobalId` sets (114 → 114). NatBox owned none of those trusted
+> identities. This is scratch evidence, not assembled AC-T.
+
+`Algorithm.Geometry.NatBox` must export the following public Transparent
+checked theorem immediately after `area_split_y` and before `axis_within`:
+
+```ken
+pub theorem area_hull_intersect_bound
+      (b : Box) (c : Box)
+    : IsTrue (leq_nat (add (area b) (area c)) (add (area (hull b c)) (area (intersect b c))))
+```
+
+Clients apply `area_hull_intersect_bound b c` with no premise, including
+when either box is inverted or the boxes are disjoint. The areas use §4's
+inclusive spans, saturated at zero. A disjoint intersection has area zero;
+when an axis of an input is inverted, that input's area is zero. This law
+bounds a sum, not either of the individual intersection-area bounds derived
+from `area_inside` in §4.2, and it is not a split equality (§§24–25).
+
+On each axis the intersection span is at most either input span, and the
+sum of the input spans is at most the hull span plus the intersection span.
+Subtracting the intersection span from each input span gives two nonnegative
+excesses. The hull span is at least the intersection span plus both excesses.
+Multiplying these lower bounds for the two hull spans and adding the
+intersection area covers both input products: expansion leaves the two
+cross-products between different inputs' excesses. The proof uses only
+NatBox-local private helpers and existing laws. Its sole import addition is
+Nat Order's existing `leq_nat_add_right_bound`. It adds no `Axiom`, kernel
+rule, surface feature or public export outside NatBox.
+
+Two disjoint unit cells at `(0, 0)` and `(2, 2)` give `2 ≤ 9 + 0`. The
+two-by-two boxes with low corners `(0, 0)` and `(1, 1)` give `8 ≤ 9 + 1`.
+The inequality can be tight: using the first two-by-two box for both `b`
+and `c` gives `8 ≤ 4 + 4`. Dropping the intersection term on that same
+pair gives the false conclusion `8 ≤ 4`; this is not a failed premise.
+AC-0's open client cites the checked law. Bare `Refl` and bare `Proved`
+did not close the open goal in scratch; these are observations about the
+probe, not a restriction on valid proofs of the stated type.
+
+NatBox's public checked-law count grows from forty-seven to forty-eight.
+No operation or law type from §§1–28 changes.
