@@ -4751,8 +4751,8 @@ impl<'a> Lowering<'a> {
                         request_offset(4),
                     );
                 } else if operation == ken_host::HostOpV1::FsChangeMode {
-                    let mode = seats.specialized(SEAT_1)?;
-                    let (mode, valid_int) = self.narrow_native_int_u64(builder, mode)?;
+                    let (mode, valid_int) =
+                        self.narrow_positioned_int_seat(builder, &seats, 1, "change mode")?;
                     let in_range = builder.ins().icmp_imm(
                         cranelift_codegen::ir::condcodes::IntCC::UnsignedLessThanOrEqual,
                         mode,
