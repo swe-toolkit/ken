@@ -4,8 +4,8 @@ Finite events with natural-number times support half-open windows, a
 left-biased two-list merge, and a right-fold merge of multiple traces.
 Checked laws cover ordering, count and length, membership, window/merge
 distribution, window composition, commutation and nested absorption, and an
-adjacent-window split. Merge membership and length hold even for unordered
-inputs.
+adjacent-window split. The split-length law holds on unordered traces, as do
+merge membership and length.
 
 ## Contents
 
@@ -37,15 +37,16 @@ one event in a trace. The first five generic laws follow, then the two-trace
 length law and their private recursive merge helpers and proof lemmas. The
 window/merge distribution, three merge membership laws and merge associativity
 lead their private lemmas later in the source. Window composition leads
-commutation, then nested absorption, then the adjacent-window split. The
-ordered, complete, and sound merge-all laws follow the associativity helper
-family. The count and length
-laws follow them, then the window-distribution law, then the append law.
+commutation, then nested absorption, then the adjacent-window split and its
+length law. The ordered, complete, and sound merge-all laws follow the
+associativity helper family. The count and length laws follow them, then the
+window-distribution law, then the append law.
 The distinct-time commutation law follows the append law and leads its two
 private recursion helpers and its private timestamp lemma.
 The separated-merge law follows the right empty-merge unit and leads its
 private head-comparison helper. The inverted-window law follows window
-append; its private decision lemma sits beside the split's bound lemmas.
+append; its private decision lemma and the five private split-length helpers
+sit beside the split's bound lemmas.
 The all-in-window identity follows it and reuses the existing private
 `window_keep` and public list membership lemmas without a new helper.
 The no-member window law follows the identity with the same membership
@@ -427,6 +428,34 @@ pub theorem trace_window_split
                 mid_hi)
               (lt_nat (event_time p h) mid)
               Refl
+  }
+
+pub theorem trace_window_split_length
+      (p : Type) (lo : Nat) (mid : Nat) (hi : Nat) (tr : List (Event p))
+    : Equal Bool (leq_nat lo mid) True
+      → Equal Bool (leq_nat mid hi) True
+      → Equal Nat
+        (length (Event p) (trace_window p lo hi tr))
+        (add
+          (length (Event p) (trace_window p lo mid tr))
+          (length (Event p) (trace_window p mid hi tr))) =
+  match tr {
+    Nil ↦ λlo_mid. λmid_hi. Proved;
+    Cons h t ↦
+      λlo_mid.
+        λmid_hi.
+          trace_window_split_length_cons
+            p
+            lo
+            mid
+            hi
+            h
+            t
+            lo_mid
+            mid_hi
+            (trace_window_split_length p lo mid hi t lo_mid mid_hi)
+            (lt_nat (event_time p h) mid)
+            Refl
   }
 
 pub theorem trace_window_append
@@ -3839,6 +3868,269 @@ theorem event_in_window_raise
               (cong Bool Bool (leq_nat mid t) True (λd. bool_and d (lt_nat t hi)) mid_t))
   }
 
+theorem trace_window_split_length_cons
+      (p : Type)
+      (lo : Nat)
+      (mid : Nat)
+      (hi : Nat)
+      (h : Event p)
+      (t : List (Event p))
+      (lo_mid : Equal Bool (leq_nat lo mid) True)
+      (mid_hi : Equal Bool (leq_nat mid hi) True)
+      (ih : Equal
+        Nat
+        (length (Event p) (trace_window p lo hi t))
+        (add
+          (length (Event p) (trace_window p lo mid t))
+          (length (Event p) (trace_window p mid hi t))))
+      (below : Bool)
+    : Equal Bool (lt_nat (event_time p h) mid) below
+      → Equal Nat
+        (length (Event p) (trace_window p lo hi (Cons (Event p) h t)))
+        (add
+          (length (Event p) (trace_window p lo mid (Cons (Event p) h t)))
+          (length (Event p) (trace_window p mid hi (Cons (Event p) h t)))) =
+  match below {
+    True ↦
+      λbelow_mid.
+        trans
+          Nat
+          (length
+            (Event p)
+            (window_keep (Event p) h (trace_window p lo hi t) (event_in_window p lo hi h)))
+          (length
+            (Event p)
+            (window_keep (Event p) h (trace_window p lo hi t) (event_in_window p lo mid h)))
+          (add
+            (length (Event p) (trace_window p lo mid (Cons (Event p) h t)))
+            (length (Event p) (trace_window p mid hi (Cons (Event p) h t))))
+          (cong
+            Bool
+            Nat
+            (event_in_window p lo hi h)
+            (event_in_window p lo mid h)
+            (λd. length (Event p) (window_keep (Event p) h (trace_window p lo hi t) d))
+            (event_in_window_lower p lo mid hi h below_mid mid_hi))
+          (trans
+            Nat
+            (length
+              (Event p)
+              (window_keep (Event p) h (trace_window p lo hi t) (event_in_window p lo mid h)))
+            (add
+              (length
+                (Event p)
+                (window_keep
+                  (Event p)
+                  h
+                  (trace_window p lo mid t)
+                  (event_in_window p lo mid h)))
+              (length (Event p) (trace_window p mid hi t)))
+            (add
+              (length (Event p) (trace_window p lo mid (Cons (Event p) h t)))
+              (length (Event p) (trace_window p mid hi (Cons (Event p) h t))))
+            (window_length_keep_left
+              (Event p)
+              h
+              (trace_window p lo hi t)
+              (trace_window p lo mid t)
+              (trace_window p mid hi t)
+              ih
+              (event_in_window p lo mid h))
+            (cong
+              Bool
+              Nat
+              False
+              (event_in_window p mid hi h)
+              (λd.
+                add
+                  (length
+                    (Event p)
+                    (window_keep
+                      (Event p)
+                      h
+                      (trace_window p lo mid t)
+                      (event_in_window p lo mid h)))
+                  (length (Event p) (window_keep (Event p) h (trace_window p mid hi t) d)))
+              (sym
+                Bool
+                (event_in_window p mid hi h)
+                False
+                (event_in_window_before p mid hi h below_mid))));
+    False ↦
+      λnot_below.
+        trans
+          Nat
+          (length
+            (Event p)
+            (window_keep (Event p) h (trace_window p lo hi t) (event_in_window p lo hi h)))
+          (length
+            (Event p)
+            (window_keep (Event p) h (trace_window p lo hi t) (event_in_window p mid hi h)))
+          (add
+            (length (Event p) (trace_window p lo mid (Cons (Event p) h t)))
+            (length (Event p) (trace_window p mid hi (Cons (Event p) h t))))
+          (cong
+            Bool
+            Nat
+            (event_in_window p lo hi h)
+            (event_in_window p mid hi h)
+            (λd. length (Event p) (window_keep (Event p) h (trace_window p lo hi t) d))
+            (event_in_window_raise
+              p
+              lo
+              mid
+              hi
+              h
+              lo_mid
+              ((proof false_reverse_leq for lt_nat) (event_time p h) mid not_below)))
+          (trans
+            Nat
+            (length
+              (Event p)
+              (window_keep (Event p) h (trace_window p lo hi t) (event_in_window p mid hi h)))
+            (add
+              (length (Event p) (trace_window p lo mid t))
+              (length
+                (Event p)
+                (window_keep
+                  (Event p)
+                  h
+                  (trace_window p mid hi t)
+                  (event_in_window p mid hi h))))
+            (add
+              (length (Event p) (trace_window p lo mid (Cons (Event p) h t)))
+              (length (Event p) (trace_window p mid hi (Cons (Event p) h t))))
+            (window_length_keep_right
+              (Event p)
+              h
+              (trace_window p lo hi t)
+              (trace_window p lo mid t)
+              (trace_window p mid hi t)
+              ih
+              (event_in_window p mid hi h))
+            (cong
+              Bool
+              Nat
+              False
+              (event_in_window p lo mid h)
+              (λd.
+                add
+                  (length (Event p) (window_keep (Event p) h (trace_window p lo mid t) d))
+                  (length
+                    (Event p)
+                    (window_keep
+                      (Event p)
+                      h
+                      (trace_window p mid hi t)
+                      (event_in_window p mid hi h))))
+              (sym
+                Bool
+                (event_in_window p lo mid h)
+                False
+                (event_in_window_past
+                  p
+                  lo
+                  mid
+                  h
+                  ((proof false_reverse_leq for lt_nat) (event_time p h) mid not_below)))))
+  }
+
+theorem window_length_keep_left
+      (a : Type)
+      (h : a)
+      (whole : List a)
+      (left : List a)
+      (right : List a)
+      (split : Equal Nat (length a whole) (add (length a left) (length a right)))
+      (decision : Bool)
+    : Equal Nat
+        (length a (window_keep a h whole decision))
+        (add (length a (window_keep a h left decision)) (length a right)) =
+  match decision {
+    True ↦
+      trans
+        Nat
+        (Suc (length a whole))
+        (Suc (add (length a left) (length a right)))
+        (add (Suc (length a left)) (length a right))
+        (cong Nat Nat (length a whole) (add (length a left) (length a right)) (λn. Suc n) split)
+        (sym
+          Nat
+          (add (Suc (length a left)) (length a right))
+          (Suc (add (length a left) (length a right)))
+          ((proof suc_l for add) (length a left) (length a right)));
+    False ↦ split
+  }
+
+theorem window_length_keep_right
+      (a : Type)
+      (h : a)
+      (whole : List a)
+      (left : List a)
+      (right : List a)
+      (split : Equal Nat (length a whole) (add (length a left) (length a right)))
+      (decision : Bool)
+    : Equal Nat
+        (length a (window_keep a h whole decision))
+        (add (length a left) (length a (window_keep a h right decision))) =
+  match decision {
+    True ↦
+      cong Nat Nat (length a whole) (add (length a left) (length a right)) (λn. Suc n) split;
+    False ↦ split
+  }
+
+theorem event_in_window_lower
+      (p : Type) (lo : Nat) (mid : Nat) (hi : Nat) (e : Event p)
+    : Equal Bool (lt_nat (event_time p e) mid) True
+      → Equal Bool (leq_nat mid hi) True
+      → Equal Bool (event_in_window p lo hi e) (event_in_window p lo mid e) =
+  match e {
+    MkEvent t x ↦
+      λbelow.
+        λmid_hi.
+          trans
+            Bool
+            (bool_and (leq_nat lo t) (lt_nat t hi))
+            (bool_and (leq_nat lo t) True)
+            (bool_and (leq_nat lo t) (lt_nat t mid))
+            (cong
+              Bool
+              Bool
+              (lt_nat t hi)
+              True
+              (λd. bool_and (leq_nat lo t) d)
+              ((proof from_leq_suc for lt_nat)
+                t
+                hi
+                ((proof trans for leq_nat)
+                  (Suc t)
+                  mid
+                  hi
+                  ((proof to_leq_suc for lt_nat) t mid below)
+                  mid_hi)))
+            (sym
+              Bool
+              (bool_and (leq_nat lo t) (lt_nat t mid))
+              (bool_and (leq_nat lo t) True)
+              (cong Bool Bool (lt_nat t mid) True (λd. bool_and (leq_nat lo t) d) below))
+  }
+
+theorem event_in_window_before
+      (p : Type) (mid : Nat) (hi : Nat) (e : Event p)
+    : Equal Bool (lt_nat (event_time p e) mid) True
+      → Equal Bool (event_in_window p mid hi e) False =
+  match e {
+    MkEvent t x ↦
+      λbelow.
+        cong
+          Bool
+          Bool
+          (leq_nat mid t)
+          False
+          (λd. bool_and d (lt_nat t hi))
+          (lt_nat_reverse_leq_false t mid (leq_nat mid t) Refl below)
+  }
+
 theorem lt_nat_reverse_leq_false
       (a : Nat) (b : Nat) (decision : Bool)
     : Equal Bool (leq_nat b a) decision
@@ -4901,6 +5193,13 @@ midpoint, ordering forces the left subwindow empty and the whole window to
 match the right. The nine split helpers remain private, and the theorem
 requires both bound-order premises.
 
+The split-length proof needs the two bound premises but not trace ordering.
+It inducts on the input trace. Each head can contribute only to the left
+count when its time is below the midpoint, or only to the right count
+otherwise. Five private theorems implement the decision step, the two
+count transports and the two below-midpoint window facts. No import is
+added.
+
 Windowing distributes over appending arbitrary traces, including unordered
 traces and inverted window bounds. The checked `trace_window_append` proof
 instantiates the collections provider's public `filter::append` law with the
@@ -5053,12 +5352,13 @@ merging, not window multiplicity.
 
 1. **Public API.** `Event`, `MkEvent`, its two projections, the time
    comparison, ordering predicate, window predicate, `trace_window`,
-   `trace_merge`, `trace_merge_all`, `event_singleton`, and the forty
+   `trace_merge`, `trace_merge_all`, `event_singleton`, and forty-one
    checked laws form the package surface. The nine public functions are
    unchanged by `trace_merge_ordered_sort`, `trace_merge_all_ordered_sort`,
    `trace_window_sort`, `trace_sort_idempotent`, the promotion of
    `trace_ordered_sort_fixed`, `trace_merge_sorted_sort`,
-   `trace_merge_all_sorted_sort`, and `trace_window_nested_absorb`.
+   `trace_merge_all_sorted_sort`, `trace_window_nested_absorb`, and
+   `trace_window_split_length`.
 2. **Source map.** [Definition](#2-definition) contains every public
    declaration and private support; [Using it](#3-using-it) shows an
    observable tie; [Laws & proofs](#4-laws--proofs) traces the proof families.
@@ -5108,7 +5408,9 @@ merging, not window multiplicity.
    quantified cross-trace premise and private head-comparison helper; it
    needs no ordered-input premise. The adjacent-window split reuses the
    checked `list_append` provider and nine new private proof helpers under
-   ordered-trace and bound-order premises.
+   ordered-trace and bound-order premises. The split-length law reuses
+   `window_keep` and the split's bound lemmas, with five private helpers
+   and no import or trace-order premise.
    Window append reuses the public `filter::append` proof from Derived with
    the existing event predicate, without a new helper or import. The
    inverted-window proof reuses `event_in_window_past`, `window_keep` and
@@ -5133,9 +5435,9 @@ merging, not window multiplicity.
    `trace_sort_append_sorted_suffix`; no new import is needed.
    The premise-free batch law reuses `trace_merge_sorted_sort` without a
    new helper or import.
-4. **Trusted-base delta.** Zero: all forty exported laws have checked
-   proof bodies, and this package adds no `Axiom` or primitive. Imported logical,
-   numeric and collection providers retain their inherited trust.
+4. **Trusted-base delta.** Zero: all forty-one exported laws have checked
+   proof bodies, and this package adds no `Axiom` or primitive. Imported
+   logical, numeric and collection providers retain their inherited trust.
 5. **Validation.** The
    [trace seed](../../../../conformance/stdlib/time-and-events/seed-event-trace.md),
    [window-membership seed](../../../../conformance/stdlib/time-and-events/seed-window-membership.md),
@@ -5176,6 +5478,9 @@ merging, not window multiplicity.
    The `cat_time_window_nested_absorb` test checks the generic §28 law and
    its trust delta, accepts the complete [nested-absorption seed], and
    refuses the non-nested twin at its own `Refl`.
+   The `cat_time_window_split_length` test checks the §29 law, trust identity
+   equality, the unordered count and list controls, and the false count
+   when `mid > hi`. It also probes the open goal with `Refl` and `Proved`.
    The `cat_time_merge_separated_append` package test checks the generic
    separated-merge law, its private helper and complete accepted seed; a
    same-form separated `Refl` control accepts while an isolated interleaved
