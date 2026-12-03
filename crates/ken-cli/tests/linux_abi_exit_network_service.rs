@@ -407,7 +407,7 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel. MEASURED: exit 1, no artifacts, first diagnostic
+/// Transition sentinel. MEASURED: exit 1, no artifacts, first error diagnostic
 /// E0079 at host_answer_member_not_performed. CLAIMED: a recursive loop
 /// calling a recursive action runner that answers through its continuation
 /// parameter reaches the non-direct HostIO answer boundary. The fixture
@@ -430,12 +430,16 @@ fn native_refuses_at_the_hostio_answer_member_boundary() {
     );
     let status = run.wait(BUILD);
     let stderr = run.log("stderr");
-    let first = stderr.lines().next().unwrap_or("");
-    eprintln!("native refusal: {status:?}; {first}");
     assert_eq!(status.code(), Some(1), "{stderr}");
+    let first_error = stderr
+        .lines()
+        .find(|line| line.starts_with("error["))
+        .unwrap_or_else(|| panic!("missing native error diagnostic: {stderr}"));
+    eprintln!("native refusal: {status:?}; {first_error}");
     assert!(
-        first.starts_with("error[E0079]") && first.contains("host_answer_member_not_performed"),
-        "{stderr}"
+        first_error.starts_with("error[E0079]")
+            && first_error.contains("[host_answer_member_not_performed]"),
+        "unexpected first native error: {first_error}\n{stderr}"
     );
     assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
 }
