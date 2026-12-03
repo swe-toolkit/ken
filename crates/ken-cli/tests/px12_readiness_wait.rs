@@ -701,27 +701,24 @@ fn monotonic_timer_program_refuses_native_by_typed_cause() {
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
 }
 
-/// Transition sentinel, retired by native signal parity. MEASURED: the
-/// checked signal-only program runs interpreted and refuses native before
-/// emitting artifacts. CLAIMED: refusal is signal-specific, not planner
-/// order among unrelated lanes. GAP: the planner reports one signal operation;
-/// the ABI and inventory gates pin both.
+/// Durable invariants. Checked fixtures discriminate the exact result on
+/// both lanes: WouldBlock on a live quiet claim, Closed after the body's
+/// error arm releases it, and the typed empty/duplicate/overlap outcomes.
+/// These rows observe answers, not individual syscalls.
 #[test]
-fn signal_claim_program_refuses_native_by_typed_cause() {
+fn quiet_signal_claim_returns_would_block_on_both_lanes() {
     let root = tempfile::tempdir().unwrap();
-    assert_success(SIGNAL_ONLY, &run(SIGNAL_ONLY, root.path()));
-    let profile = root.path().join("profile.json");
-    std::fs::write(&profile, PROFILE).unwrap();
-    let out = tempfile::tempdir_in(root.path()).unwrap();
-    let output = native_build(SIGNAL_ONLY, out.path(), &profile);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let refusal = stderr.lines().find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("{stderr}"));
-    assert!(refusal.starts_with("error[N0001]"), "{refusal}");
-    let (_, reason) = refusal.split_once("unsupported runtime-IR lowering: Effect: effect ")
-        .unwrap_or_else(|| panic!("{refusal}"));
-    assert!((2317..=2318).any(|code| reason
-        .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))), "{refusal}");
-    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    assert_native_parity(SIGNAL_ONLY, root.path());
+}
+
+#[test]
+fn settled_signal_claim_returns_closed_on_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_signal_claim_closed.ken", root.path());
+}
+
+#[test]
+fn signal_claim_open_order_matches_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_signal_claim_open_order.ken", root.path());
 }

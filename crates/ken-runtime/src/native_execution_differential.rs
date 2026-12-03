@@ -4005,8 +4005,6 @@ mod tests {
                 ken_host::HostOpV1::MonotonicTimerArm,
                 ken_host::HostOpV1::MonotonicTimerDisarm,
                 ken_host::HostOpV1::MonotonicTimerTake,
-                ken_host::HostOpV1::SignalClaimOpen,
-                ken_host::HostOpV1::SignalClaimTake,
                 ken_host::HostOpV1::BufferThaw,
                 ken_host::HostOpV1::NetAcceptNonblocking,
                 ken_host::HostOpV1::NetReceiveNonblocking,

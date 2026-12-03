@@ -129,6 +129,13 @@ struct HostReplyV1 {
 #define FACT_OFFSET(T, F) printf("OFFSET_%s_%s=%zu\n", #T, #F, offsetof(struct T, F))
 
 int main(void) {
+    printf("REPLY_WOULD_BLOCK=%d\n", 14);
+    printf("REPLY_SIGNAL=%d\n", 15);
+    printf("SIGNAL_HANGUP=%d\n", 0);
+    printf("SIGNAL_INTERRUPT=%d\n", 1);
+    printf("SIGNAL_USER1=%d\n", 2);
+    printf("SIGNAL_USER2=%d\n", 3);
+    printf("SIGNAL_TERMINATE=%d\n", 4);
     FACT_SIZE(SliceV1); FACT_ALIGN(SliceV1); FACT_OFFSET(SliceV1, data); FACT_OFFSET(SliceV1, len);
     FACT_SIZE(CapabilityTokenV1); FACT_ALIGN(CapabilityTokenV1); FACT_OFFSET(CapabilityTokenV1, slot); FACT_OFFSET(CapabilityTokenV1, generation);
     FACT_SIZE(ResourceTokenV1); FACT_ALIGN(ResourceTokenV1); FACT_OFFSET(ResourceTokenV1, slot); FACT_OFFSET(ResourceTokenV1, generation);

@@ -896,21 +896,64 @@ fn timer_records_attest_layout_but_refuse_native_requests() {
     }
 }
 
-/// Transition sentinel: represented layouts are not native admission.
+/// Normative compatibility vector: pin signal request records and reply
+/// tag/detail values without depending on the timing of Linux delivery.
 #[test]
-fn signal_claim_records_attest_layout_but_refuse_native_requests() {
+fn signal_claim_native_request_and_reply_known_answers() {
     use HostOpV1 as Op;
-    fn refuse<T>(op: Op, code: u16, request: &T, offset: usize) {
-        assert_eq!(op as u16, code);
+    use crate::SignalV1;
+
+    for (op, code, offset) in [
+        (Op::SignalClaimOpen, 0x090D, std::mem::offset_of!(SignalClaimOpenRequestV1, signals)),
+        (Op::SignalClaimTake, 0x090E, std::mem::offset_of!(SignalClaimRequestV1, claim)),
+    ] {
+        assert_eq!(Op::try_from(code), Ok(op));
+        assert_eq!(require_native_operation_v1(op), Ok(()));
         let layout = crate::host_effect_wire_layout_v1(op).unwrap();
         assert_eq!(layout.request_offsets, [offset as u32]);
-        assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
-        assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
+        assert_eq!((layout.reply_would_block_tag, layout.reply_signal_tag), (14, 15));
     }
-    refuse(Op::SignalClaimOpen, 0x090D, &SignalClaimOpenRequestV1 { signals: 4 },
-        std::mem::offset_of!(SignalClaimOpenRequestV1, signals));
-    refuse(Op::SignalClaimTake, 0x090E, &SignalClaimRequestV1 { claim: 1 },
-        std::mem::offset_of!(SignalClaimRequestV1, claim));
+    assert_eq!(
+        unsafe { decode(Op::SignalClaimOpen, &SignalClaimOpenRequestV1 { signals: 20 }) },
+        Ok((None, ResourceInputsV1::None, CanonicalRequestV1::SignalClaimOpen { signals: 20 }))
+    );
+    assert_eq!(
+        unsafe { decode(Op::SignalClaimOpen, &SignalClaimOpenRequestV1 { signals: 256 }) },
+        Err(-1)
+    );
+    assert_eq!(
+        unsafe { decode(Op::SignalClaimTake, &SignalClaimRequestV1 { claim: 19 }) },
+        Ok((None, ResourceInputsV1::Target(token(19)), CanonicalRequestV1::SignalClaimTake))
+    );
+
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let uid = EffectiveUidSnapshotV1::scripted(1000);
+    let mut context = initialize_process_context_with_lookup(
+        RootPath::new(&cwd).unwrap(),
+        FsRootSpec::ExecutionStartCwd(Vec::new()),
+        AUTH_FULL,
+        1,
+        false,
+        crate::NetScopeV1::from_bits_v1(4).unwrap(),
+        None,
+        &[],
+        establish_process_posture_v1(Ok(uid), false),
+        Some(uid),
+        &crate::account_db_v1::LibcAccountHomeLookupV1,
+    ).unwrap_or_else(|_| panic!("init"));
+    let mut reply: HostReplyV1 = unsafe { std::mem::zeroed() };
+    for (signal, index) in [
+        (SignalV1::Hangup, 0),
+        (SignalV1::Interrupt, 1),
+        (SignalV1::User1, 2),
+        (SignalV1::User2, 3),
+        (SignalV1::Terminate, 4),
+    ] {
+        set_reply(&mut reply, CanonicalOutcomeV1::Success(CanonicalReplyV1::SignalReceived(signal)), &mut context);
+        assert_eq!((reply.tag, reply.detail, reply.bytes.len), (15, index, 0));
+    }
+    set_reply(&mut reply, CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock), &mut context);
+    assert_eq!((reply.tag, reply.detail, reply.bytes.len), (14, 0, 0));
 }
 
 /// Transition sentinel, retired by native BufferThaw parity. The C/Rust

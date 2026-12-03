@@ -1,0 +1,75 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Readiness (with_signal_claim, Signal)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError)
+
+const Claim : Type = Resource ResourceKind.SignalClaim
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+fn accepted (_claim : Claim) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+proc overlap (_claim : Claim) : HostIO AFull Body visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    Body
+    (with_signal_claim AFull UInt8 Unit (Cons Signal Signal.User1 (Nil Signal)) accepted)
+    (λanswer.
+      host_pure
+        AFull
+        Body
+        (match answer {
+          Err (ResourceError.ResourceHostIO IOError.AlreadyExists) ↦
+            ResourceBodyOk UInt8 Unit MkUnit;
+          Err _ ↦ ResourceBodyErr UInt8 Unit 76;
+          Ok _ ↦ ResourceBodyErr UInt8 Unit 77
+        }))
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    ExitCode
+    (with_signal_claim AFull UInt8 Unit (Nil Signal) accepted)
+    (λempty.
+      match empty {
+        Err (ResourceError.ResourceHostIO IOError.InvalidInput) ↦
+          host_bind
+            AFull
+            (Result ResourceError Bracket)
+            ExitCode
+            (with_signal_claim
+              AFull
+              UInt8
+              Unit
+              (Cons Signal Signal.User1 (Cons Signal Signal.User1 (Nil Signal)))
+              overlap)
+            (λanswer.
+              host_pure
+                AFull
+                ExitCode
+                (match answer {
+                  Ok (ResourceBracketOk _) ↦ ExitCode.Success;
+                  Ok (ResourceBracketBodyError code) ↦ ExitCode.Failure code;
+                  Ok _ ↦ ExitCode.Failure 78;
+                  Err _ ↦ ExitCode.Failure 79
+                }));
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 80);
+        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 81)
+      })

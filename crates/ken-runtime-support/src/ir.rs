@@ -311,6 +311,13 @@ runtime_host_spine_v1! {
     px12_mode_0,
     px12_mode_1,
     px12_mode_2,
+    px12_nonblocking_0,
+    px12_nonblocking_1,
+    px12_signal_0,
+    px12_signal_1,
+    px12_signal_2,
+    px12_signal_3,
+    px12_signal_4,
 }
 
 /// The decoded, validated checked-runtime role record.

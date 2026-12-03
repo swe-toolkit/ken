@@ -90,6 +90,8 @@ pub struct NativeProcessSymbols {
     pub px11_address_symbols: [RuntimeSymbol; 3],
     pub px11_datagram_symbols: [RuntimeSymbol; 4],
     pub px12_readiness_symbols: [RuntimeSymbol; 11],
+    pub px12_nonblocking_symbols: [RuntimeSymbol; 2],
+    pub px12_signal_symbols: [RuntimeSymbol; 5],
 }
 
 impl NativeProcessSymbols {
@@ -210,6 +212,10 @@ impl NativeProcessSymbols {
                 ("ReadinessMode", "OneShot"),
             ]
                 .map(|(owner, name)| format!("ctor:prelude::{owner}::{name}")),
+            px12_nonblocking_symbols: ["Completed", "WouldBlock"]
+                .map(|name| format!("ctor:prelude::Nonblocking::{name}")),
+            px12_signal_symbols: ["Hangup", "Interrupt", "User1", "User2", "Terminate"]
+                .map(|name| format!("ctor:prelude::Signal::{name}")),
         }
     }
 }
