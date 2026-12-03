@@ -12,9 +12,10 @@ PX12-TIMERFD Architect AC-0: `evt_7qge9qddm64f8` on exact base
 PX12-SIGNALFD Architect AC-0: `evt_3rtqj6cb0hpae` on exact base
 `3ac4e7e754d17346235a9fd9a82b757d57b2897d`.
 Reviewed Spec child: `b15902e210af1a050c6dfeb558b8f0538d56b254`,
-Spec Leader approval `evt_4r87enpyvd1aj`. These describe conformance
-cases, not results from an official runner. The native readiness
-operations remain unavailable.
+Spec Leader approval `evt_4r87enpyvd1aj`. These describe authored
+conformance expectations, not official runner results. The four original
+readiness-set operations are `NativeTested`; `ReadinessRearm` remains
+represented-unavailable on the native lane.
 
 ## Cases
 
@@ -92,13 +93,3 @@ operations remain unavailable.
 - control: the same `IOError.Interrupted` with
   `SocketOp LocalSocketAddress` is `RetryAdvised`. Non-host resource errors
   stay resource errors rather than being translated into new I/O causes.
-
-### surface/ffi-io/readiness-child-native-refusal
-
-- promise class: transition sentinel, retired by native readiness parity.
-- spec: `38 §1.16` native lane.
-- given: build the child readiness client natively and compare with an
-  existing stream-only native client.
-- expect: readiness is refused with `N0001` at a represented unavailable
-  readiness `FSOp` (2305–2308), with no executable. The stream-only client
-  still builds and runs. The child readiness client runs in the interpreter.
