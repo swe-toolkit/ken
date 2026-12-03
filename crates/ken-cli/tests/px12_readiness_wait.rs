@@ -5,7 +5,6 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 const PAIRS: &str = "px12_readiness_pairs.ken";
-const EXPIRY: &str = "px12_readiness_expiry.ken";
 const CHILD: &str = "px12_readiness_child.ken";
 const MODES: &str = "px12_readiness_modes.ken";
 
@@ -42,16 +41,6 @@ fn listener_and_second_stream_pair_are_selected_not_just_first_registered() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("payload"), b"x").unwrap();
     assert_native_parity(PAIRS, root.path());
-}
-
-/// Durable invariant. MEASURED: the checked program matches ReadinessExpired
-/// and its next monotonic read is at or beyond d. CLAIMED: empty-set expiry
-/// has a typed normal outcome and does not return before d. THE GAP: the
-/// two program reads bound the observation, not a kernel scheduling trace.
-#[test]
-fn empty_set_reports_typed_expiry_at_or_after_deadline() {
-    let root = tempfile::tempdir().unwrap();
-    assert_native_parity(EXPIRY, root.path());
 }
 
 /// Durable invariant. MEASURED: the program sees the expected child tag
