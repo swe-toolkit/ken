@@ -270,10 +270,18 @@ enum EffectSeatConstructorRole {
     ShutdownBoth,
     StreamOptionNoDelay,
     StreamOptionKeepAlive,
+    ResourceKind(ken_host::ResourceKindV1),
+    InterestReadable,
+    InterestWritable,
+    InterestPeerClosed,
+    InterestChildExited,
+    ModeLevelTriggered,
+    ModeEdgeTriggered,
+    ModeOneShot,
 }
 
 impl EffectSeatConstructorRole {
-    fn suffix(self) -> &'static str {
+    fn suffix(self) -> std::borrow::Cow<'static, str> {
         match self {
             Self::StreamStdin => "::Stream::Stdin",
             Self::StreamStdout => "::Stream::Stdout",
@@ -296,7 +304,15 @@ impl EffectSeatConstructorRole {
             Self::ShutdownBoth => "::SocketShutdown::ShutdownBoth",
             Self::StreamOptionNoDelay => "::StreamOption::NoDelay",
             Self::StreamOptionKeepAlive => "::StreamOption::KeepAlive",
-        }
+            Self::ResourceKind(kind) => return format!("::ResourceKind::{kind:?}").into(),
+            Self::InterestReadable => "::ReadinessInterest::ReadableInterest",
+            Self::InterestWritable => "::ReadinessInterest::WritableInterest",
+            Self::InterestPeerClosed => "::ReadinessInterest::PeerClosedInterest",
+            Self::InterestChildExited => "::ReadinessInterest::ChildExitedInterest",
+            Self::ModeLevelTriggered => "::ReadinessMode::LevelTriggered",
+            Self::ModeEdgeTriggered => "::ReadinessMode::EdgeTriggered",
+            Self::ModeOneShot => "::ReadinessMode::OneShot",
+        }.into()
     }
 }
 
@@ -498,7 +514,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 55] = [
+    [ken_host::HostOpV1; 59] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -522,6 +538,10 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::NetStreamOptionSet,
     ken_host::HostOpV1::NetStreamOptionGet,
     ken_host::HostOpV1::ResolveName,
+    ken_host::HostOpV1::ReadinessOpen,
+    ken_host::HostOpV1::ReadinessRegister,
+    ken_host::HostOpV1::ReadinessDeregister,
+    ken_host::HostOpV1::ReadinessWait,
     ken_host::HostOpV1::ConsoleRead,
     ken_host::HostOpV1::ConsoleWrite,
     ken_host::HostOpV1::ConsoleFlush,
@@ -696,6 +716,12 @@ fn host_effect_seat_contract(
     );
     let carried_bool = (Semantic::ObserveBool, Need::BoolScalar, Avail::EITHER_PHASE);
     match (operation, ordinal) {
+        (Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessWait, 0)
+        | (Op::ReadinessRegister, 2) => Some(phase_bearing_resource),
+        (Op::ReadinessRegister, 1 | 3 | 4) => Some(tag),
+        // ARCH-D0: the deadline is read field by field in either phase.
+        (Op::ReadinessWait, 1) => Some((tag.0, tag.1, Avail::EITHER_PHASE)),
+        (Op::ReadinessRegister, 5) | (Op::ReadinessDeregister, 1) => Some(carried_exact_int),
         (Op::ResolveName, 0) => Some(bytes),
         (Op::ResolveName, 1) => Some(exact_int),
         (Op::NetListen | Op::NetConnect | Op::NetLocalAddress | Op::NetListenReusable, 0)
@@ -1044,7 +1070,7 @@ fn carried_socket_dispatch_uses_checked_identities_without_source_spellings() {
     ];
     assert_eq!(paths.len(), roles.len());
     for (tag, ((source_role, fixed, arity), path)) in roles.into_iter().zip(paths).enumerate() {
-        assert_eq!(plan.semantic.source_constructor_identity_with_suffix(source_role.suffix()).unwrap(), None);
+        assert_eq!(plan.semantic.source_constructor_identity_with_suffix(&source_role.suffix()).unwrap(), None);
         let expected = plan.semantic.synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(fixed)).unwrap();
         match path {
             EffectSeatConstructorPath::RootFields { identity, field_count, wire_tag, .. } => {
@@ -1161,11 +1187,19 @@ impl<'src> StaticTransitionPlan<'src> {
         let identity = |role: Role| -> Result<Option<ConstructorIdentity>, CraneliftBackendError> {
             let source = self
                 .semantic
-                .source_constructor_identity_with_suffix(role.suffix())?;
+                .source_constructor_identity_with_suffix(&role.suffix())?;
             let fixed = match role {
                 Role::SocketIPv4 => Some(SynthesizedFixedConstructorRole::SocketAddressIPv4),
                 Role::SocketIPv6 => Some(SynthesizedFixedConstructorRole::SocketAddressIPv6),
                 Role::SocketUnix => Some(SynthesizedFixedConstructorRole::SocketAddressUnix),
+                Role::ResourceKind(kind) => Some(super::semantic_ir::resource_kind_role(kind)),
+                Role::InterestReadable => Some(SynthesizedFixedConstructorRole::ReadinessInterestReadable),
+                Role::InterestWritable => Some(SynthesizedFixedConstructorRole::ReadinessInterestWritable),
+                Role::InterestPeerClosed => Some(SynthesizedFixedConstructorRole::ReadinessInterestPeerClosed),
+                Role::InterestChildExited => Some(SynthesizedFixedConstructorRole::ReadinessInterestChildExited),
+                Role::ModeLevelTriggered => Some(SynthesizedFixedConstructorRole::ReadinessModeLevelTriggered),
+                Role::ModeEdgeTriggered => Some(SynthesizedFixedConstructorRole::ReadinessModeEdgeTriggered),
+                Role::ModeOneShot => Some(SynthesizedFixedConstructorRole::ReadinessModeOneShot),
                 _ => None,
             };
             let Some(fixed) = fixed else { return Ok(source) };
@@ -1174,7 +1208,7 @@ impl<'src> StaticTransitionPlan<'src> {
                 .synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(fixed))?;
             if source.is_some_and(|source| source != synthesized) {
                 return Err(planner_error(
-                    "a socket constructor's source and synthesized identities differ",
+                    "a host operand constructor's source and synthesized identities differ",
                 ));
             }
             Ok(Some(synthesized))
@@ -1209,6 +1243,22 @@ impl<'src> StaticTransitionPlan<'src> {
             return Ok(Some(paths));
         }
         let paths = match (operation, slot) {
+            (Op::ReadinessRegister, EffectSeatSlot::Argument(1)) => roots(
+                &super::semantic_ir::RESOURCE_KIND_POPULATION.map(|(kind, tag)| {
+                    (Role::ResourceKind(kind), tag as i64)
+                }),
+            )?,
+            (Op::ReadinessRegister, EffectSeatSlot::Argument(3)) => roots(&[
+                (Role::InterestReadable, 0),
+                (Role::InterestWritable, 1),
+                (Role::InterestPeerClosed, 2),
+                (Role::InterestChildExited, 3),
+            ])?,
+            (Op::ReadinessRegister, EffectSeatSlot::Argument(4)) => roots(&[
+                (Role::ModeLevelTriggered, 0),
+                (Role::ModeEdgeTriggered, 1),
+                (Role::ModeOneShot, 2),
+            ])?,
             (Op::NetShutdown, EffectSeatSlot::Argument(1)) => roots(&[
                 (Role::ShutdownRead, 0),
                 (Role::ShutdownWrite, 1),

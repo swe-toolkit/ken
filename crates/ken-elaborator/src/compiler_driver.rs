@@ -3334,6 +3334,7 @@ fn emit_native_program_preparation(
                 px10_exit_symbols: host_spine.px10_exit_symbols.clone().map(|symbol| symbol.to_string()),
                 px11_address_symbols: host_spine.px11_address_symbols.clone().map(|symbol| symbol.to_string()),
                 px11_datagram_symbols: host_spine.px11_datagram_symbols.clone().map(|symbol| symbol.to_string()),
+                px12_readiness_symbols: host_spine.px12_readiness_symbols.clone().map(|symbol| symbol.to_string()),
                 resource_kind_symbols: host_spine.resource_kind_symbols.clone().map(|symbol| symbol.to_string()),
                 io_errors: host_spine
                     .io_errors
@@ -4555,6 +4556,19 @@ fn checked_host_spine_v1(
             resolve_id(prelude.px11_datagram_ids[2])?,
             resolve_id(prelude.px11_datagram_ids[3])?,
         ],
+        px12_readiness_symbols: [
+            resolve_id(prelude.px12_outcome_ids[0])?,
+            resolve_id(prelude.px12_outcome_ids[1])?,
+            resolve_id(prelude.px12_event_ids[0])?,
+            resolve_id(prelude.px12_event_ids[1])?,
+            resolve_id(prelude.px12_interest_ids[0])?,
+            resolve_id(prelude.px12_interest_ids[1])?,
+            resolve_id(prelude.px12_interest_ids[2])?,
+            resolve_id(prelude.px12_interest_ids[3])?,
+            resolve_id(prelude.px12_mode_ids[0])?,
+            resolve_id(prelude.px12_mode_ids[1])?,
+            resolve_id(prelude.px12_mode_ids[2])?,
+        ],
         process_take_pipe_write_constructor: resolve_id(prelude.px10_op_ids[3])?,
         // Order is the contract — the roster documents it at the capture site.
         io_errors: [
@@ -4821,6 +4835,17 @@ fn canonical_checked_host_spine_v1_bytes(spine: &crate::erasure::CheckedHostSpin
         &spine.px11_datagram_symbols[1],
         &spine.px11_datagram_symbols[2],
         &spine.px11_datagram_symbols[3],
+        &spine.px12_readiness_symbols[0],
+        &spine.px12_readiness_symbols[1],
+        &spine.px12_readiness_symbols[2],
+        &spine.px12_readiness_symbols[3],
+        &spine.px12_readiness_symbols[4],
+        &spine.px12_readiness_symbols[5],
+        &spine.px12_readiness_symbols[6],
+        &spine.px12_readiness_symbols[7],
+        &spine.px12_readiness_symbols[8],
+        &spine.px12_readiness_symbols[9],
+        &spine.px12_readiness_symbols[10],
     ] {
         let field = symbol.to_string();
         out.extend_from_slice(&(field.len() as u64).to_le_bytes());

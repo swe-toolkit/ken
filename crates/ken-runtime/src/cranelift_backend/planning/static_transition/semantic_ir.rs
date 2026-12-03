@@ -171,6 +171,17 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     DatagramTruncated,
     DatagramEmpty,
     DatagramReceived,
+    ReadinessReady,
+    ReadinessExpired,
+    ReadinessMemberReady,
+    ReadinessMemberReleased,
+    ReadinessInterestReadable,
+    ReadinessInterestWritable,
+    ReadinessInterestPeerClosed,
+    ReadinessInterestChildExited,
+    ReadinessModeLevelTriggered,
+    ReadinessModeEdgeTriggered,
+    ReadinessModeOneShot,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -204,7 +215,7 @@ pub(in crate::cranelift_backend) const fn resource_kind_role(
 }
 
 impl SynthesizedFixedConstructorRole {
-    pub(super) const ALL: [Self; 72] = [
+    pub(super) const ALL: &'static [Self] = &[
         Self::FileError,
         Self::FileOperationRead,
         Self::FileOperationWrite,
@@ -277,6 +288,17 @@ impl SynthesizedFixedConstructorRole {
         Self::DatagramTruncated,
         Self::DatagramEmpty,
         Self::DatagramReceived,
+        Self::ReadinessReady,
+        Self::ReadinessExpired,
+        Self::ReadinessMemberReady,
+        Self::ReadinessMemberReleased,
+        Self::ReadinessInterestReadable,
+        Self::ReadinessInterestWritable,
+        Self::ReadinessInterestPeerClosed,
+        Self::ReadinessInterestChildExited,
+        Self::ReadinessModeLevelTriggered,
+        Self::ReadinessModeEdgeTriggered,
+        Self::ReadinessModeOneShot,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -355,6 +377,17 @@ impl SynthesizedFixedConstructorRole {
             Self::DatagramTruncated => &symbols.px11_datagram_symbols[1],
             Self::DatagramEmpty => &symbols.px11_datagram_symbols[2],
             Self::DatagramReceived => &symbols.px11_datagram_symbols[3],
+            Self::ReadinessReady => &symbols.px12_readiness_symbols[0],
+            Self::ReadinessExpired => &symbols.px12_readiness_symbols[1],
+            Self::ReadinessMemberReady => &symbols.px12_readiness_symbols[2],
+            Self::ReadinessMemberReleased => &symbols.px12_readiness_symbols[3],
+            Self::ReadinessInterestReadable => &symbols.px12_readiness_symbols[4],
+            Self::ReadinessInterestWritable => &symbols.px12_readiness_symbols[5],
+            Self::ReadinessInterestPeerClosed => &symbols.px12_readiness_symbols[6],
+            Self::ReadinessInterestChildExited => &symbols.px12_readiness_symbols[7],
+            Self::ReadinessModeLevelTriggered => &symbols.px12_readiness_symbols[8],
+            Self::ReadinessModeEdgeTriggered => &symbols.px12_readiness_symbols[9],
+            Self::ReadinessModeOneShot => &symbols.px12_readiness_symbols[10],
         }
     }
 }
@@ -917,7 +950,7 @@ pub(super) fn build_synthesized_constructor_inventory(
     /// population in promotion order. Inserting them before the IOError run would
     /// move established semantic identities merely because a native response gained
     /// constructors; the map does not require declaration-order allocation.
-    const POST_IO_ERROR_ROLES: [SynthesizedFixedConstructorRole; 11] = [
+    const POST_IO_ERROR_ROLES: &[SynthesizedFixedConstructorRole] = &[
         SynthesizedFixedConstructorRole::MkInstant,
         SynthesizedFixedConstructorRole::ReadChunk,
         SynthesizedFixedConstructorRole::ReadResultEof,
@@ -929,10 +962,21 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::DatagramTruncated,
         SynthesizedFixedConstructorRole::DatagramEmpty,
         SynthesizedFixedConstructorRole::DatagramReceived,
+        SynthesizedFixedConstructorRole::ReadinessReady,
+        SynthesizedFixedConstructorRole::ReadinessExpired,
+        SynthesizedFixedConstructorRole::ReadinessMemberReady,
+        SynthesizedFixedConstructorRole::ReadinessMemberReleased,
+        SynthesizedFixedConstructorRole::ReadinessInterestReadable,
+        SynthesizedFixedConstructorRole::ReadinessInterestWritable,
+        SynthesizedFixedConstructorRole::ReadinessInterestPeerClosed,
+        SynthesizedFixedConstructorRole::ReadinessInterestChildExited,
+        SynthesizedFixedConstructorRole::ReadinessModeLevelTriggered,
+        SynthesizedFixedConstructorRole::ReadinessModeEdgeTriggered,
+        SynthesizedFixedConstructorRole::ReadinessModeOneShot,
     ];
 
     let mut identities = BTreeMap::new();
-    for role in SynthesizedFixedConstructorRole::ALL {
+    for &role in SynthesizedFixedConstructorRole::ALL {
         if POST_IO_ERROR_ROLES.contains(&role) {
             continue;
         }
@@ -956,7 +1000,7 @@ pub(super) fn build_synthesized_constructor_inventory(
         }
         io_roles.push(role);
     }
-    for role in POST_IO_ERROR_ROLES {
+    for &role in POST_IO_ERROR_ROLES {
         let span = arena.intern(role.spelling(symbols).as_bytes())?;
         identities.insert(SynthesizedConstructorRole::Fixed(role), span);
     }
@@ -1934,7 +1978,7 @@ impl SemanticPlane {
     pub(super) fn validate_synthesized_constructor_inventory(
         &self,
     ) -> Result<(), CraneliftBackendError> {
-        for role in SynthesizedFixedConstructorRole::ALL {
+        for &role in SynthesizedFixedConstructorRole::ALL {
             self.synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(role))?;
         }
         for role in &self.synthesized_io_error_roles {

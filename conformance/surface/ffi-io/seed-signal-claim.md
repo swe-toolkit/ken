@@ -247,12 +247,12 @@ deterministic. Run it in the interpreter and
   `::FSOp.<code> is a represented unavailable lane` for a code in
   `2317..=2318`, and no artifact is produced. The stream-only control builds
   and runs.
-- control: the signal-only fixture isolates SignalClaimOpen/Take from earlier
-  readiness refusals; the stream-only control rules out blanket native
+- control: the signal-only fixture uses none of the four `NativeTested`
+  readiness operations; the stream-only control rules out blanket native
   refusal. Do not require which signal operation the planner visits first.
-- why: both operations are represented but unavailable on the native lane.
-  Program clients that also use readiness waits are not native-refusal
-  witnesses because planning may refuse an earlier readiness operation.
+- why: the signal-only client reaches SignalClaimOpen and SignalClaimTake
+  as its represented-unavailable operations; no readiness operation can
+  cause its refusal.
 
 ## Lifetime-plan coverage
 

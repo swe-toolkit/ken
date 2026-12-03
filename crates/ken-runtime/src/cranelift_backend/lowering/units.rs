@@ -3523,6 +3523,12 @@ pub(super) fn static_response_shape_matches(
             matches!(response, LoweringOperand::Specialized(Lowered::Bool { .. }))
         }
         ken_host::HostOpV1::ClockWallNow => false,
+        // ARCH-D0: the count-prefixed list replies materialize a carried HostResult.
+        ken_host::HostOpV1::ReadinessWait => matches!(response, LoweringOperand::Carried(_)),
+        // ARCH-D0: MonotonicNow is infallible and answers its instant constructor.
+        ken_host::HostOpV1::ClockMonotonicNow => {
+            matches!(response, LoweringOperand::Specialized(Lowered::Constructor { .. }))
+        }
         _ => matches!(
             response,
             LoweringOperand::Specialized(Lowered::HostResult { .. })

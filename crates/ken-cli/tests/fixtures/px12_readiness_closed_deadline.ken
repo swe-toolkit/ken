@@ -1,0 +1,30 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+import Capability.System.Readiness (with_readiness_set, readiness_wait, ReadinessOutcome)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk)
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+fn escape (set : Set) : HostIO AFull (ResourceBodyResult Unit Set) =
+  host_pure AFull (ResourceBodyResult Unit Set) (ResourceBodyOk Unit Set set)
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Set)) ExitCode
+    (with_readiness_set AFull Unit Set escape)
+    (λsettled. match settled {
+      Ok (ResourceBracketOk set) ↦
+        host_bind AFull (Result ResourceError ReadinessOutcome) ExitCode
+          (readiness_wait AFull set
+            (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant ((0 : Int) - (1 : Int)))))
+          (λoutcome. host_pure AFull ExitCode
+            (match outcome {
+              Err ResourceError.Closed ↦ ExitCode.Success;
+              Err _ ↦ ExitCode.Failure 72;
+              Ok _ ↦ ExitCode.Failure 73
+            }));
+      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74);
+      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75)
+    })

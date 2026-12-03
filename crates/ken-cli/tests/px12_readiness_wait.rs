@@ -1,13 +1,14 @@
-//! Interpreter observations and native refusal for spec 38 §1.16.
+//! Interpreter and native parity, with remaining refusals for spec 38 §1.16.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 const PAIRS: &str = "px12_readiness_pairs.ken";
-const EXPIRY: &str = "px12_readiness_expiry.ken";
 const CHILD: &str = "px12_readiness_child.ken";
+const RELEASED_MEMBER: &str = "px12_readiness_released_member.ken";
 const MODES: &str = "px12_readiness_modes.ken";
+const MODES_FIRST_EVENTS: &str = "px12_readiness_modes_first_events.ken";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -32,26 +33,16 @@ fn run(name: &str, cwd: &Path) -> Output {
         .unwrap()
 }
 
-/// Durable invariant. MEASURED: the listener sees a queued connection, the
-/// idle pairs expire at a clock-derived deadline already reached on entry,
-/// and only tag 2 is reported readable after bytes are sent to pair 2.
-/// CLAIMED: dispatch reports kernel readiness, not registration order.
-/// THE GAP: no deterministic EPOLLERR-only listener/peer-closed witness.
+/// Durable invariant. MEASURED: the listener sees a queued connection, then
+/// reports Expired after deregistration and before accept. The idle pairs
+/// expire at a deadline already reached on entry, and only tag 2 is ready
+/// after sending to pair 2. CLAIMED: dispatch reports registered readiness,
+/// not registration order. GAP: no EPOLLERR-only or peer-closed witness.
 #[test]
 fn listener_and_second_stream_pair_are_selected_not_just_first_registered() {
     let root = tempfile::tempdir().unwrap();
     std::fs::write(root.path().join("payload"), b"x").unwrap();
-    assert_success(PAIRS, &run(PAIRS, root.path()));
-}
-
-/// Durable invariant. MEASURED: the checked program matches ReadinessExpired
-/// and its next monotonic read is at or beyond d. CLAIMED: empty-set expiry
-/// has a typed normal outcome and does not return before d. THE GAP: the
-/// two program reads bound the observation, not a kernel scheduling trace.
-#[test]
-fn empty_set_reports_typed_expiry_at_or_after_deadline() {
-    let root = tempfile::tempdir().unwrap();
-    assert_success(EXPIRY, &run(EXPIRY, root.path()));
+    assert_native_parity(PAIRS, root.path());
 }
 
 /// Durable invariant. MEASURED: the program sees the expected child tag
@@ -60,7 +51,17 @@ fn empty_set_reports_typed_expiry_at_or_after_deadline() {
 #[test]
 fn child_readiness_preserves_wait_status_and_level_reporting() {
     let root = tempfile::tempdir().unwrap();
-    assert_success(CHILD, &run(CHILD, root.path()));
+    assert_native_parity(CHILD, root.path());
+}
+
+/// Durable invariant. MEASURED: an explicitly closed child pipe is refused
+/// with exactly Closed by both lanes when registered in a fresh
+/// live set. CLAIMED: registration refuses a released member. GAP: this
+/// observes the typed outcome, not where admission rejects the token.
+#[test]
+fn registering_a_released_member_refuses_closed() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity(RELEASED_MEMBER, root.path());
 }
 
 const PIPE_CHILD: &str = r#"
@@ -497,68 +498,99 @@ fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
         .unwrap()
 }
 
-/// Transition sentinel (retires with native readiness parity). MEASURED:
-/// each checked readiness program hits the native unavailable-lane cause,
-/// emits no artifact, and a stream-only twin builds and exchanges bytes.
-/// CLAIMED: refusal is typed and readiness-specific, not a blanket FS/Net
-/// native rejection. THE GAP: native planning reports just one unavailable
-/// operation per build; the ABI gate separately covers all five codes.
-fn assert_refuses_native_by_typed_cause(name: &str) {
+fn assert_native_parity(name: &str, cwd: &Path) {
+    assert_native_parity_with_args(name, cwd, &[], || {});
+}
+
+fn assert_native_parity_with_args(
+    name: &str,
+    cwd: &Path,
+    args: &[&std::ffi::OsStr],
+    reset_between_lanes: impl FnOnce(),
+) {
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+    interpreter.current_dir(cwd).arg("run").arg(fixture(name));
+    if !args.is_empty() {
+        interpreter.arg("--").args(args);
+    }
+    assert_success(name, &interpreter.output().unwrap());
+    reset_between_lanes();
+    let profile = cwd.join("profile.json");
+    std::fs::write(&profile, PROFILE).unwrap();
+    let out = tempfile::tempdir_in(cwd).unwrap();
+    let native = native_build(name, out.path(), &profile);
+    assert_eq!(native.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&native.stderr));
+    let executable = PathBuf::from(String::from_utf8(native.stdout).unwrap().trim());
+    assert!(executable.starts_with(out.path()) && executable.is_file());
+    assert_success(
+        name,
+        &Command::new(executable).current_dir(cwd).args(args).output().unwrap(),
+    );
+}
+
+/// Durable invariant. MEASURED: on both lanes a writable stream reports
+/// once and then expires for EdgeTriggered and again for OneShot.
+/// CLAIMED: registration preserves each mode, rather than reporting as
+/// LevelTriggered. GAP: this row does not exercise rearm or a later edge.
+#[test]
+fn edge_and_one_shot_report_once_on_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("mode.sock");
+    assert!(socket.is_absolute());
+    assert_native_parity_with_args(MODES_FIRST_EVENTS, root.path(), &[socket.as_os_str()], || {
+        // Closing the listener does not unlink its path. Give both lanes
+        // the same absolute argument and a fresh bind at that path.
+        std::fs::remove_file(&socket).unwrap();
+    });
+}
+
+/// Durable parity witnesses for carried deadlines and response ownership.
+/// MEASURED: the four checked fixtures return success with empty streams on
+/// both lanes. CLAIMED: constant and runtime deadlines and infallible clock
+/// answers work inside the bracket paths exercised here. GAP: v2 is a
+/// single-family control; these rows do not prove a multi-family relay is taken.
+#[test]
+fn bracket_deadlines_and_clock_response_owners_match_both_lanes() {
+    for name in [
+        "px12_readiness_wall_v1_noclock.ken",
+        "px12_readiness_wall_v4_dyn_deadline.ken",
+        "px12_readiness_wall_b4_buffer_clock_then_fs.ken",
+        "px12_readiness_wall_v2_fsonly_relay.ken",
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        assert_native_parity(name, root.path());
+    }
+}
+
+/// Durable error-precedence invariant. MEASURED: the escaped, settled set
+/// returns Closed even with an out-of-domain deadline, on both lanes.
+/// CLAIMED: set admission takes precedence over the deadline check.
+/// GAP: the exit status checks the error, not the absence of an epoll wait.
+#[test]
+fn settled_set_refuses_before_checking_the_deadline_domain() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_readiness_closed_deadline.ken", root.path());
+}
+
+/// Transition sentinel until native rearm parity: the mode values themselves
+/// are admitted; the fixture refuses at ReadinessRearm and emits no artifact.
+#[test]
+fn readiness_modes_program_refuses_native_by_typed_cause() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
     let out = tempfile::tempdir_in(root.path()).unwrap();
-    let output = native_build(name, out.path(), &profile);
+    let output = native_build(MODES, out.path(), &profile);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
-    let refusal = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("{name}: {stderr}"));
-    assert!(refusal.starts_with("error[N0001]"), "{name}: {refusal}");
-    let reason = refusal
-        .split_once("unsupported runtime-IR lowering: Effect: effect ")
-        .unwrap_or_else(|| panic!("{name}: {refusal}"))
-        .1;
-    let last_code = if name == MODES { 2309 } else { 2308 };
-    assert!(
-        (2305..=last_code).any(|code| reason
-            .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))),
-        "{name}: {refusal}"
-    );
+    assert_eq!(output.status.code(), Some(1), "{MODES}: {output:?}");
+    let refusal = stderr.lines().find(|line| line.starts_with("error[N0001]"))
+        .unwrap_or_else(|| panic!("{MODES}: {stderr}"));
+    assert!(refusal.ends_with("::FSOp.2309 is a represented unavailable lane"), "{MODES}: {refusal}");
     assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
 }
 
-/// Transition sentinel (retires with native readiness parity); see
-/// `assert_refuses_native_by_typed_cause`.
-#[test]
-fn readiness_expiry_program_refuses_native_by_typed_cause() {
-    assert_refuses_native_by_typed_cause(EXPIRY);
-}
-
-/// Transition sentinel (retires with native readiness parity); see
-/// `assert_refuses_native_by_typed_cause`.
-#[test]
-fn readiness_pairs_program_refuses_native_by_typed_cause() {
-    assert_refuses_native_by_typed_cause(PAIRS);
-}
-
-/// Transition sentinel (retires with native readiness parity); see
-/// `assert_refuses_native_by_typed_cause`.
-#[test]
-fn readiness_child_program_refuses_native_by_typed_cause() {
-    assert_refuses_native_by_typed_cause(CHILD);
-}
-
-/// Transition sentinel (retires with native readiness parity); see
-/// `assert_refuses_native_by_typed_cause`.
-#[test]
-fn readiness_modes_program_refuses_native_by_typed_cause() {
-    assert_refuses_native_by_typed_cause(MODES);
-}
-
-/// Transition sentinel (retires with native readiness parity).
-/// A stream-only twin builds and exchanges bytes.
+/// A stream-only control for the remaining rearm, counter, timer and signal
+/// represented-unavailable witnesses.
 #[test]
 fn stream_only_native_control_builds_and_exchanges_bytes() {
     let root = tempfile::tempdir().unwrap();
@@ -615,7 +647,7 @@ fn event_counter_program_refuses_native_by_typed_cause() {
     let profile = root.path().join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
     assert_success(COUNTER_ONLY, &run(COUNTER_ONLY, root.path()));
-    for (name, codes) in [(COUNTER, 2305..=2312), (COUNTER_ONLY, 2310..=2312)] {
+    for (name, codes) in [(COUNTER, 2309..=2312), (COUNTER_ONLY, 2310..=2312)] {
         let out = tempfile::tempdir_in(root.path()).unwrap();
         let output = native_build(name, out.path(), &profile);
         assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");

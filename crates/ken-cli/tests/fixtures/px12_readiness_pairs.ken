@@ -246,21 +246,32 @@ proc first_connection
           Unit
           (readiness_deregister AFull set (7 : UInt16))
           (λ_.
-            bracket
-              (with_socket_accept
+            checked
+              ReadinessOutcome
+              (readiness_wait
                 AFull
-                UInt8
-                Unit
-                listener
-                (λfirst.
-                  bracket
-                    (with_socket_connection
-                      AFull
-                      UInt8
-                      Unit
-                      cap
-                      local
-                      (second_connection listener first buffer span)))))))
+                set
+                (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (0 : Int))))
+              (λpost_deregister.
+                match post_deregister {
+                  ReadinessReady _ _ ↦ fail (37 : UInt8);
+                  ReadinessExpired ↦
+                    bracket
+                      (with_socket_accept
+                        AFull
+                        UInt8
+                        Unit
+                        listener
+                        (λfirst.
+                          bracket
+                            (with_socket_connection
+                              AFull
+                              UInt8
+                              Unit
+                              cap
+                              local
+                              (second_connection listener first buffer span))))
+                }))))
 
 proc listener_body
       (cap : Cap AFull) (buffer : BufferHandle) (span : BufferSpan) (listener : Listener)

@@ -192,6 +192,7 @@ fn selected_host_fixture() -> SelectedHostFixture {
         resource_kind_symbols: std::array::from_fn(|_| unused.clone()),
         px11_address_symbols: std::array::from_fn(|_| unused.clone()),
         px11_datagram_symbols: std::array::from_fn(|_| unused.clone()),
+        px12_readiness_symbols: std::array::from_fn(|_| unused.clone()),
         process_take_pipe_write_constructor: unused.clone(),
         bracket_finalizer_constructor: None,
         operations,

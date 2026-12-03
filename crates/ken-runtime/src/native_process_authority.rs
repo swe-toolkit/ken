@@ -685,6 +685,19 @@ fn native_process_symbols_from_record(
             spine.px11_datagram_empty.clone(),
             spine.px11_datagram_received.clone(),
         ],
+        px12_readiness_symbols: [
+            spine.px12_outcome_0.clone(),
+            spine.px12_outcome_1.clone(),
+            spine.px12_event_0.clone(),
+            spine.px12_event_1.clone(),
+            spine.px12_interest_0.clone(),
+            spine.px12_interest_1.clone(),
+            spine.px12_interest_2.clone(),
+            spine.px12_interest_3.clone(),
+            spine.px12_mode_0.clone(),
+            spine.px12_mode_1.clone(),
+            spine.px12_mode_2.clone(),
+        ],
     }
 }
 
