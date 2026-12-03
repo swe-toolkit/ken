@@ -804,6 +804,32 @@ pub theorem graph_union_reachable_edgeless
         (graph_reachable q fq g s target) =
   graph_union_reachable_absorb q fq g (graph_edgeless q) s target (λu. λv. λnone. absurd none)
 
+pub theorem graph_union_reachable_reverse_swap
+      (q : Type) (fq : Finite q) (d : DecEq q) (g : Graph q) (s : q) (t : q)
+    : Equal Bool
+        (graph_reachable q fq (graph_union q g (graph_reverse q g)) s (d.eq t))
+        (graph_reachable q fq (graph_union q g (graph_reverse q g)) t (d.eq s)) =
+  trans
+    Bool
+    (graph_reachable q fq (graph_union q g (graph_reverse q g)) s (d.eq t))
+    (graph_reachable q fq (graph_union q (graph_reverse q g) g) t (d.eq s))
+    (graph_reachable q fq (graph_union q g (graph_reverse q g)) t (d.eq s))
+    (trans
+      Bool
+      (graph_reachable q fq (graph_union q g (graph_reverse q g)) s (d.eq t))
+      (graph_reachable q fq (graph_reverse q (graph_union q g (graph_reverse q g))) t (d.eq s))
+      (graph_reachable q fq (graph_union q (graph_reverse q g) g) t (d.eq s))
+      (graph_reachable_reverse_swap q fq d (graph_union q g (graph_reverse q g)) s t)
+      (graph_reachable_edge_equiv
+        q
+        fq
+        (graph_reverse q (graph_union q g (graph_reverse q g)))
+        (graph_union q (graph_reverse q g) g)
+        t
+        (d.eq s)
+        (λa. λb. Refl)))
+    (graph_union_reachable_comm q fq (graph_reverse q g) g t (d.eq s))
+
 pub fn contains (q : Type) (d : DecEq q) (x : q) (xs : List q) : Bool =
   match xs {
     Nil ↦ False;
@@ -1361,6 +1387,14 @@ need an edgeless edge to be `True`, so `absurd` discharges it. On the left,
 reads the graph only through `edge`. That orientation holds by conversion
 and needs no exported law. On the right, `bool_or (edge q g u v) False`
 cannot reduce for an open graph.
+
+`graph_union_reachable_reverse_swap` gives the undirected view: once a graph
+is joined with its reverse, swapping the two vertices preserves the
+reachability decision. The proof first swaps endpoints into the reversed
+union. Its edges agree by `Refl` with the union that puts the reverse first:
+both test the reverse edge before the original edge. Putting the original
+first changes the order of the Boolean operands, so the last step uses
+`graph_union_reachable_comm`, not conversion.
 
 For successor lists, `contains` over `list_append` is the `bool_or` of
 membership in the two inputs. Private `contains_append` inducts on the first
@@ -3713,7 +3747,9 @@ The [§26 seed][target-or-seed] splits an open disjunctive search and
 refutes the corresponding conjunction on a one-edge graph. The
 [§27 seed][target-constants-seed] checks generic clients of both
 constant-target laws, the never-target open refusal, and swapped-constant
-claims against closed loop-graph controls.
+claims against closed loop-graph controls. The [§28 seed][union-swap-seed]
+checks both directions in the union with the reverse, then refuses the same
+swap on a one-way chain.
 
 The public API exports six data families (`Graph`, `Walk`, `Cycle`,
 `ReachWitness`, `TopoOrder`, `OrderOrCycle`) and eight
@@ -3725,18 +3761,20 @@ constructors (`MkGraph`, `WalkHere`, `WalkStep`, `MkCycle`, `MkReach`,
 `all_edges_forward`,
 `ordered_vertices`, `topo_order_edge_antitone`, `topo_order_reverse`,
 `topo_order_union`, `dependency_order_or_cycle`, `graph_from_successors`, and
-`successors_append`. Its one public constant is `graph_edgeless`. Forty-four
+`successors_append`. Its one public constant is `graph_edgeless`. Forty-five
 kernel-checked theorems expose the laws, including the appended-list edge
 equation, `topo_order_reverse_vertices`, `topo_order_union_vertices`,
 `graph_reachable_edgeless`, `graph_reachable_edge_equiv`,
 `graph_union_reachable_edgeless`, `graph_reachable_target_or`,
-`graph_reachable_target_never`, and `graph_reachable_target_always`. Every
-other helper is private to this package.
+`graph_reachable_target_never`, `graph_reachable_target_always`, and
+`graph_union_reachable_reverse_swap`. Every other helper is private to this
+package.
 
 | Reader task | Section |
 |---|---|
 | Find a graph path or decision | [Definition](#2-definition), [Using it](#3-using-it) |
 | Reverse a graph, walk, or order | [Definition](#2-definition), [Laws & proofs](#4-laws--proofs) |
+| Swap endpoints in the undirected view | [Laws & proofs](#4-laws--proofs) |
 | Review order or cycle evidence | [Definition](#2-definition), [Laws & proofs](#4-laws--proofs) |
 | Inspect search, proof and trust | [Laws & proofs](#4-laws--proofs), [Trust & derivation](#7-trust--derivation) |
 
@@ -3797,7 +3835,10 @@ compute-only proofs and the conjunctive twin, and checks trusted identity
 equality and `require_some`'s import boundary. The constant-target package
 test checks both generic laws and the seed's accepted clients, refuses r1 at
 its `Refl` token and r2/r3 inside their theorems, compares exact trusted
-identities, and checks `require_some`'s import boundary. These package tests
+identities, and checks `require_some`'s import boundary. The symmetric-union
+package test checks the generic law by selective import, compares exact
+trusted identities, checks both endpoint decisions before and after joining
+the chain with its reverse, and refuses the directed swap. These package tests
 stand in for neither official conformance-runner execution nor CI, and do not
 establish execution of the §2 seed.
 
@@ -3805,3 +3846,4 @@ establish execution of the §2 seed.
 [edge-equiv-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-edge-equiv.md
 [target-or-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-target-or.md
 [target-constants-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-constant-targets.md
+[union-swap-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-union-reverse-swap.md

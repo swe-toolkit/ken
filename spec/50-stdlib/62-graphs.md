@@ -2267,3 +2267,68 @@ the never target, as the two controls show independently of the laws.
 The roster through §27 is twenty-three public functions, forty-four
 public theorems and one public constant. No §§1–26 operation or law type
 changes.
+
+## 28. Reachability is symmetric in the union with the reverse
+
+> **Section 28 status: DRAFT v0 (SPEC-GRAPHS-SYMMETRIC-REACHABLE-SWAP).**
+> Architect AC-0 (`evt_7kybj3rss3z30`) checked the law and client probes
+> in D0 on `daf83e973`. With the ten providers preloaded, loading the
+> patched Dependency preserved the exact `trusted_base()` identity set
+> (114 → 114) and added no `Axiom`. This is scratch evidence, not assembled
+> AC-T, official seed execution, CI, publication or landing evidence.
+
+`Algorithm.Graphs.Dependency` must export the flat Transparent theorem
+below in its §2 fence, directly after `graph_union_reachable_edgeless`
+(§25) and before `contains`.
+
+```ken
+pub theorem graph_union_reachable_reverse_swap
+      (q : Type) (fq : Finite q) (d : DecEq q) (g : Graph q) (s : q) (t : q)
+    : Equal Bool
+        (graph_reachable q fq (graph_union q g (graph_reverse q g)) s (d.eq t))
+        (graph_reachable q fq (graph_union q g (graph_reverse q g)) t (d.eq s))
+```
+
+In the union of `g` with its reverse, the Boolean reachability decision
+from `s` to `t` equals the decision from `t` to `s`. Both queries use the
+same union. The law adds no premise beyond the displayed inputs: it needs
+neither a walk nor a proof that `g` has symmetric edges or that either
+query returns `True`. It claims neither structural equality of graphs nor
+symmetry of reachability on `g` itself.
+
+Write `u` for `graph_union q g (graph_reverse q g)`. The proof composes
+three equalities with `trans`:
+
+1. `graph_reachable_reverse_swap` (§18), applied to `u`, swaps the start
+   and target and moves the query to `graph_reverse q u`.
+2. `graph_reachable_edge_equiv` (§24) moves the swapped query to
+   `graph_union q (graph_reverse q g) g`. Both graphs' edges at `a`, `b`
+   reduce to `bool_or (edge q g b a) (edge q g a b)`, so the pointwise
+   equality is `λa. λb. Refl`.
+3. `graph_union_reachable_comm` (§16), with `graph_reverse q g` first and
+   `g` second, moves the swapped query back to `u`. The second step's
+   `Refl` does not work directly against `u`: its `bool_or` operands
+   occur in the opposite order and are not convertible in general.
+
+The theorem adds no helper or import and is the only new public export.
+
+The [§28 seed](
+  ../../conformance/stdlib/graphs/seed-reachability-union-reverse-swap.md)
+uses `undirected_swap_open` to apply the public law with all six arguments
+open. In D0, a separate proof of the same open goal using only `Refl`
+refuses because the endpoints are not convertible. This checks that the
+open equality does not close by reflexivity; it does not refute the law.
+
+The directed `Vertex3` chain `V0 → V1 → V2` separates the two claims.
+With the graph held at the chain, the forward decision is `True` and the
+backward decision is `False`. In the union with its reverse, both are
+`True`. The closed union equality accepts both by application of the
+law and, independently, by `Proved`. On a fresh copy of the accepted
+prefix, `directed_swap_claim` uses the same `Proved` form and the same
+endpoints but omits the union. It equates `True` and `False`, and is
+refused with `KernelRejected(TypeMismatch)` within the appended
+declaration; no finer span or diagnostic wording is required.
+
+The roster through §28 is twenty-three public functions, forty-five
+public theorems and one public constant. No §§1–27 operation or law
+type changes.
