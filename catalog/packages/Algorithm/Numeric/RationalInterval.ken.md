@@ -29,14 +29,13 @@ without requiring either interval to contain a member.
 `Interval` holds two rational values and exports `MkInterval` so clients can
 construct boxes directly. The arithmetic and point laws, together with
 membership transport across rational-value equivalence, lead the checked
-source; their operations follow. The width operation and ten checked laws,
+source; their operations follow. The width operation and eleven checked laws,
 including `interval_width_add_point`, `interval_width_mul_point`,
 `interval_width_mul`, `interval_width_inside`, `interval_width_bounds_sub`,
-`interval_width_zero_equiv`, `interval_width_inverted` and
-`interval_split_width`, use Rational's truncated subtraction, not a
-subtraction of intervals. The checked
-inverted-emptiness and two ordered-endpoint membership laws make the endpoint
-boundary explicit.
+`interval_width_zero_equiv`, `interval_width_inverted`, `interval_split_width`
+and `interval_width_hull`, use Rational's truncated subtraction, not a
+subtraction of intervals. The checked inverted-emptiness and two
+ordered-endpoint membership laws make the endpoint boundary explicit.
 Enclosure uses both membership premises and the checked Rational monotonicity
 laws. Hull and intersection select stored
 endpoint values using Rational's min/max operations; their four further laws
@@ -626,6 +625,33 @@ pub theorem interval_split_width
             ((proof sym for rational_equiv) (rational_add whole_width lo) hi whole_cancel)
       in
         rational_add_cancel_r halves whole_width lo same_after_add
+
+pub theorem interval_width_hull
+      (i : Interval) (j : Interval) (x : Rational)
+    : IsTrue (interval_contains i x)
+      → IsTrue (interval_contains j x)
+      → IsTrue
+        (rational_leq
+          (interval_width (interval_hull i j))
+          (rational_add (interval_width i) (interval_width j))) =
+  match i {
+    MkInterval a b ↦
+      match j {
+        MkInterval c d ↦
+          λfirst.
+            λsecond.
+              hull_width_bounds
+                a
+                b
+                c
+                d
+                x
+                ((proof left for bool_and) (rational_leq a x) (rational_leq x b) first)
+                ((proof right for bool_and) (rational_leq a x) (rational_leq x b) first)
+                ((proof left for bool_and) (rational_leq c x) (rational_leq x d) second)
+                ((proof right for bool_and) (rational_leq c x) (rational_leq x d) second)
+      }
+  }
 
 pub theorem interval_split_hull_inside
       (lo : Rational) (hi : Rational) (m : Rational)
@@ -2350,6 +2376,164 @@ theorem rational_distrib_r
       ((proof comm for rational_mul) x y)
       ((proof comm for rational_mul) x z))
 
+theorem hull_width_bounds
+      (a : Rational) (b : Rational) (c : Rational) (d : Rational) (x : Rational)
+    : IsTrue (rational_leq a x)
+      → IsTrue (rational_leq x b)
+      → IsTrue (rational_leq c x)
+      → IsTrue (rational_leq x d)
+      → IsTrue
+        (rational_leq
+          (rational_sub (rational_max b d) (rational_min a c))
+          (rational_add (rational_sub b a) (rational_sub d c))) =
+  λax.
+    λxb.
+      λcx.
+        λxd.
+          let
+            first_width = rational_sub b a;
+            second_width = rational_sub d c;
+            widths = rational_add first_width second_width;
+            low = rational_min a c;
+            high = rational_max b d;
+            hull_width = rational_sub high low
+          in
+            match hull_low_cases a c (rational_leq a c) Refl {
+              Inl low_a ↦
+                match hull_high_cases b d (rational_leq b d) Refl {
+                  Inl high_b ↦
+                    (proof trans for rational_leq)
+                      hull_width
+                      first_width
+                      widths
+                      (rational_sub_mono high b low a high_b low_a)
+                      ((proof trans for rational_leq)
+                        first_width
+                        (rational_add second_width first_width)
+                        widths
+                        (rational_leq_add_left second_width first_width)
+                        (equiv_leq
+                          (rational_add second_width first_width)
+                          widths
+                          ((proof comm for rational_add) second_width first_width)));
+                  Inr high_d ↦
+                    (proof trans for rational_leq)
+                      hull_width
+                      (rational_sub d a)
+                      widths
+                      (rational_sub_mono high d low a high_d low_a)
+                      (hull_cross_width a b c d x ax xb cx xd)
+                };
+              Inr low_c ↦
+                match hull_high_cases b d (rational_leq b d) Refl {
+                  Inl high_b ↦
+                    (proof trans for rational_leq)
+                      hull_width
+                      (rational_sub b c)
+                      widths
+                      (rational_sub_mono high b low c high_b low_c)
+                      ((proof trans for rational_leq)
+                        (rational_sub b c)
+                        (rational_add second_width first_width)
+                        widths
+                        (hull_cross_width c d a b x cx xd ax xb)
+                        (equiv_leq
+                          (rational_add second_width first_width)
+                          widths
+                          ((proof comm for rational_add) second_width first_width)));
+                  Inr high_d ↦
+                    (proof trans for rational_leq)
+                      hull_width
+                      second_width
+                      widths
+                      (rational_sub_mono high d low c high_d low_c)
+                      (rational_leq_add_left first_width second_width)
+                }
+            }
+
+theorem hull_cross_width
+      (a : Rational) (b : Rational) (c : Rational) (d : Rational) (x : Rational)
+    : IsTrue (rational_leq a x)
+      → IsTrue (rational_leq x b)
+      → IsTrue (rational_leq c x)
+      → IsTrue (rational_leq x d)
+      → IsTrue
+        (rational_leq (rational_sub d a) (rational_add (rational_sub b a) (rational_sub d c))) =
+  λax.
+    λxb.
+      λcx.
+        λxd.
+          (proof trans for rational_leq)
+            (rational_sub d a)
+            (rational_add (rational_sub x a) (rational_sub d x))
+            (rational_add (rational_sub b a) (rational_sub d c))
+            (equiv_leq
+              (rational_sub d a)
+              (rational_add (rational_sub x a) (rational_sub d x))
+              ((proof sym for rational_equiv)
+                (rational_add (rational_sub x a) (rational_sub d x))
+                (rational_sub d a)
+                (interval_split_width a d x ax xd)))
+            (rational_add_mono
+              (rational_sub x a)
+              (rational_sub b a)
+              (rational_sub d x)
+              (rational_sub d c)
+              (rational_sub_mono x b a a xb ((proof refl for rational_leq) a))
+              (rational_sub_mono d d x c ((proof refl for rational_leq) d) cx))
+
+fn hull_low_cases
+      (a : Rational) (c : Rational) (ordered : Bool)
+    : Equal Bool (rational_leq a c) ordered
+      → Or
+        (IsTrue (rational_leq a (rational_min a c)))
+        (IsTrue (rational_leq c (rational_min a c))) =
+  match ordered {
+    True ↦
+      λbelow.
+        Inl
+          (IsTrue (rational_leq a (rational_min a c)))
+          (IsTrue (rational_leq c (rational_min a c)))
+          ((proof greatest for rational_min) a c a ((proof refl for rational_leq) a) below);
+    False ↦
+      λabove.
+        Inr
+          (IsTrue (rational_leq a (rational_min a c)))
+          (IsTrue (rational_leq c (rational_min a c)))
+          ((proof greatest for rational_min)
+            a
+            c
+            c
+            ((proof total for rational_leq) a c above)
+            ((proof refl for rational_leq) c))
+  }
+
+fn hull_high_cases
+      (b : Rational) (d : Rational) (ordered : Bool)
+    : Equal Bool (rational_leq b d) ordered
+      → Or
+        (IsTrue (rational_leq (rational_max b d) b))
+        (IsTrue (rational_leq (rational_max b d) d)) =
+  match ordered {
+    True ↦
+      λbelow.
+        Inr
+          (IsTrue (rational_leq (rational_max b d) b))
+          (IsTrue (rational_leq (rational_max b d) d))
+          ((proof least for rational_max) b d d below ((proof refl for rational_leq) d));
+    False ↦
+      λabove.
+        Inl
+          (IsTrue (rational_leq (rational_max b d) b))
+          (IsTrue (rational_leq (rational_max b d) d))
+          ((proof least for rational_max)
+            b
+            d
+            b
+            ((proof refl for rational_leq) b)
+            ((proof total for rational_leq) b d above))
+  }
+
 fn interval_split_cases
       (lo : Rational) (hi : Rational) (m : Rational) (x : Rational) (b : Bool)
     : Equal Bool (rational_leq x m) b
@@ -2641,6 +2825,21 @@ membership of `x` in `[1, 2]` even when `x` is unknown. Zero cannot be
 used: `[1, 2]` scales to `[0, 0]`, which contains `5·0` although `[1, 2]`
 does not contain `5`.
 
+### Bounding the width of a hull (§29)
+
+If the same point `x` belongs to `i` and `j`, `interval_width_hull i j x`
+bounds the width of their hull by the sum of their widths. For `[0, 2]` and
+`[1, 3]`, the point `1` belongs to both, and the hull has width three against a
+sum of four. Without a shared member the claim can fail: `[0, 1]` and `[2, 3]`
+have a hull of width three but a sum of two.
+
+The proof opens both intervals and projects the four endpoint comparisons
+from the two membership proofs. When both hull endpoints come from one
+interval, its width already fits within the sum. When the endpoints come
+from different intervals, the proof splits that span at `x`. Each piece is
+bounded by the width of its own interval by subtraction monotonicity; adding
+the two bounds gives the result.
+
 ## 5. Design notes
 
 Bounds use `rational_leq`, not structural equality of `Rational`: different
@@ -2682,13 +2881,14 @@ interval subtraction are not.
 1. **Public API.** `Interval`, `MkInterval`, `interval_contains`,
    `interval_add`, `interval_mul`, `interval_point`, `interval_width`,
    `interval_hull`, `interval_intersect`, `interval_inside` and
-   `interval_split_covers` form the public contract with sixty-eight checked
+   `interval_split_covers` form the public contract with sixty-nine checked
    public theorems, including `interval_width_add_point`, `interval_width_mul`,
    `interval_width_mul_point`, `interval_width_inside`,
    `interval_width_bounds_sub`, `interval_width_zero_equiv`,
-   `interval_width_inverted`, `interval_split_width`, `interval_split_hull_inside`
-   and `interval_inside_split_hull`. Section 23 adds two theorems and leaves the
-   nine public functions and all operation and law types from §§1–22 unchanged.
+   `interval_width_inverted`, `interval_split_width`, `interval_width_hull`,
+   `interval_split_hull_inside` and `interval_inside_split_hull`. Section 23
+   adds two theorems and leaves the nine public functions and all operation
+   and law types from §§1–22 unchanged.
    Section 24 adds `interval_add_point_exact` and leaves the nine public
    functions and all operation and law types from §§1–23 unchanged.
    Section 25 adds `interval_mul_point_exact` and leaves the nine public
@@ -2699,6 +2899,8 @@ interval subtraction are not.
    functions and all operation and law types from §§1–26 unchanged.
    Section 28 adds `interval_width_inverted` and leaves the nine public
    functions and all operation and law types from §§1–27 unchanged.
+   Section 29 adds `interval_width_hull` and leaves the nine public functions
+   and all operation and law types from §§1–28 unchanged.
 2. **Source map.** [Definition](#2-definition) has every exported law and
    operation, [Using it](#3-using-it) checks construction and membership,
    and [Laws & proofs](#4-laws--proofs) explains the proof families,
@@ -2761,6 +2963,13 @@ interval subtraction are not.
    new helper or import.
    [Reassembling a split](#reassembling-a-split-23) uses `interval_hull_least`
    and the public Rational min/max bound laws without new helpers.
+   [Bounding the width of a hull](#bounding-the-width-of-a-hull-29) uses
+   `hull_width_bounds` to combine the endpoint cases and `hull_cross_width`
+   to split a span across the two intervals. The cases use the public
+   min/max bounds without unfolding the private Rational selector.
+   `hull_low_cases` and `hull_high_cases` match on a Boolean binder and
+   carry the comparison as an equality. They are functions because their
+   `Or` result classifies at `Type`, not `Omega`. All four helpers are private.
    The point-shift proof uses `rational_add_leq_shift` on both bounds.
    Its forward implication uses addition monotonicity; its converse,
    `rational_add_leq_cancel_r`, uses subtraction monotonicity and transports
@@ -2776,7 +2985,7 @@ interval subtraction are not.
    imports public Nat `add` to name that factor's predecessor and imports
    the Nat cancellation law itself. `bool_eq_from_iff` joins the two
    implications; `cong` lifts the equal comparisons through `bool_and`.
-4. **Trusted-base delta.** Zero: all sixty-eight theorems and the split cover
+4. **Trusted-base delta.** Zero: all sixty-nine theorems and the split cover
    function have checked bodies, and the package declares no `Axiom` or new
    primitive. Imported rational, natural-number and logical providers retain
    their inherited trust.
@@ -2862,6 +3071,11 @@ interval subtraction are not.
    test pair the open law with two independent closed widths and refuse the
    zero-width claim for `[1, 3]` both directly and by the law with a false
    premise.
+   The [§29 seed][hull-width-overlap-seed] pairs the open law with an overlap
+   example and disjoint refusals. The hull-width package test checks the open
+   and closed law applications, separately computes each hull width and
+   width sum, then isolates both noncomputing open claims and both disjoint
+   claims. It also checks helper privacy and unchanged trusted identities.
    These package tests do not establish official conformance-runner execution,
    CI, publication or landing.
 
@@ -2870,3 +3084,4 @@ interval subtraction are not.
 [add-point-width-seed]: ../../../../conformance/stdlib/numerical/seed-interval-add-point-width.md
 [mul-point-width-seed]: ../../../../conformance/stdlib/numerical/seed-interval-mul-point-width.md
 [inverted-width-zero-seed]: ../../../../conformance/stdlib/numerical/seed-interval-inverted-width-zero.md
+[hull-width-overlap-seed]: ../../../../conformance/stdlib/numerical/seed-interval-hull-width-overlap.md
