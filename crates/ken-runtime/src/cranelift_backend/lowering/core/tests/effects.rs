@@ -6354,10 +6354,10 @@ fn console_read_rejects_a_response_referent_misclassified_as_a_scalar() {
 /// Promise class: transition sentinel, named for the PX11 interpreter-only
 /// boundary. MEASURED: the RepresentedUnavailable host operations, and the
 /// host operations absent from `CRANELIFT_HOST_EFFECT_CONSUMERS_V1`, are each
-/// the readiness and per-call nonblocking operations. CLAIMED: the native
-/// consumer roster excludes those operations and no others. THE GAP: this
-/// checks rosters, not source-level execution. The roster narrows when
-/// native parity lands for either deferred family.
+/// the readiness, nonblocking, event counter, timer, signal claim and thaw
+/// operations. CLAIMED: the native consumer roster excludes those operations
+/// and no others. THE GAP: this checks rosters, not source-level execution.
+/// The roster narrows when native parity lands for a deferred family.
 #[test]
 fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_boundary() {
     use std::collections::BTreeSet;
@@ -6376,6 +6376,7 @@ fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_bound
         ken_host::HostOpV1::MonotonicTimerTake,
         ken_host::HostOpV1::SignalClaimOpen,
         ken_host::HostOpV1::SignalClaimTake,
+        ken_host::HostOpV1::BufferThaw,
         ken_host::HostOpV1::NetAcceptNonblocking,
         ken_host::HostOpV1::NetReceiveNonblocking,
         ken_host::HostOpV1::NetSendNonblocking,

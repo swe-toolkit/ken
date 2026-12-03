@@ -51,6 +51,22 @@ pub(crate) fn register_postbytes_net(elab: &mut ElabEnv) -> Result<(), ElabError
     Ok(())
 }
 
+/// Export the checked producer after bytes_length and bytes_to_list exist.
+pub(crate) fn register_postbytes_buffer(elab: &mut ElabEnv) -> Result<(), ElabError> {
+    elab.elaborate_decl(
+        "proc thaw (a : Auth) (buffer : BufferHandle) (start : Int) (bytes : Bytes) \
+           : HostIO a (Result ResourceError BufferSpan) visits [FS] = \
+         private_thaw_admitted a buffer start (bytes_length bytes) \
+           (private_thaw_budget (bytes_to_list bytes)) bytes",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude thaw failed: {e}")))?;
+    elab.module_state.hide_prelude_names(
+        &mut elab.globals,
+        &["private_thaw_admitted", "private_thaw_budget"],
+    )?;
+    Ok(())
+}
+
 /// Declares [`CanonicalRuntimeRoles`] and its registration-time capture from a
 /// single list, so the field set and the captured set cannot drift apart.
 ///
@@ -330,6 +346,7 @@ pub fn empty_prelude_env() -> PreludeEnv {
         private_fs_read_at_id: z,
         private_fs_write_at_id: z,
         private_buffer_freeze_id: z,
+        private_buffer_thaw_id: z,
         private_mapping_allocate_id: z,
         private_mapping_read_view_id: z,
         private_mapping_write_view_id: z,
@@ -527,6 +544,7 @@ pub struct PreludeEnv {
     pub private_fs_read_at_id: GlobalId,
     pub private_fs_write_at_id: GlobalId,
     pub private_buffer_freeze_id: GlobalId,
+    pub private_buffer_thaw_id: GlobalId,
     pub private_mapping_allocate_id: GlobalId,
     pub private_mapping_read_view_id: GlobalId,
     pub private_mapping_write_view_id: GlobalId,
@@ -944,6 +962,7 @@ struct PreludeOperationIds {
     private_fs_read_at_id: GlobalId,
     private_fs_write_at_id: GlobalId,
     private_buffer_freeze_id: GlobalId,
+    private_buffer_thaw_id: GlobalId,
     private_mapping_allocate_id: GlobalId,
     private_mapping_read_view_id: GlobalId,
     private_mapping_write_view_id: GlobalId,
@@ -971,6 +990,7 @@ struct PreludeResourceIds {
     private_fs_read_at_id: GlobalId,
     private_fs_write_at_id: GlobalId,
     private_buffer_freeze_id: GlobalId,
+    private_buffer_thaw_id: GlobalId,
     private_mapping_allocate_id: GlobalId,
     private_mapping_read_view_id: GlobalId,
     private_mapping_write_view_id: GlobalId,
@@ -2680,7 +2700,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![resource_socket_stream_t.clone(), resource_buffer_t.clone(), int_t.clone(), int_t.clone()]),
                 named(vec![resource_socket_stream_t, resource_buffer_t.clone(), int_t.clone(), int_t.clone(), resource_buffer_t.clone()]),
                 named(vec![resource_socket_datagram_t.clone(), resource_buffer_t.clone(), int_t.clone(), int_t.clone(), resource_buffer_t.clone(), socket_address_t]),
-                named(vec![resource_socket_datagram_t, resource_buffer_t, int_t.clone(), int_t.clone()]),
+                named(vec![resource_socket_datagram_t, resource_buffer_t.clone(), int_t.clone(), int_t.clone()]),
                 named(vec![readiness_set_t, uint16_t]),
                 named(vec![]),
                 named(vec![event_counter_t.clone(), uint64_t]),
@@ -2692,6 +2712,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
                 named(vec![monotonic_timer_t]),
                 named(vec![signals_t]),
                 named(vec![signal_claim_t]),
+                named(vec![resource_buffer_t, int_t.clone(), bytes_t.clone()]),
             ]
         },
     })
@@ -2774,6 +2795,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         "PrivateMonotonicTimerTake",
         "PrivateSignalClaimOpen",
         "PrivateSignalClaimTake",
+        "PrivateBufferThaw",
     ]
     .into_iter()
     .zip(fs_ctor_ids)
@@ -2792,6 +2814,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
     let private_fs_read_at_id = elab.globals["PrivateFsReadAt"];
     let private_fs_write_at_id = elab.globals["PrivateFsWriteAt"];
     let private_buffer_freeze_id = elab.globals["PrivateBufferFreeze"];
+    let private_buffer_thaw_id = elab.globals["PrivateBufferThaw"];
     let private_mapping_allocate_id = elab.globals["PrivateMappingAllocate"];
     let private_mapping_read_view_id = elab.globals["PrivateMappingReadView"];
     let private_mapping_write_view_id = elab.globals["PrivateMappingWriteView"];
@@ -2834,6 +2857,7 @@ fn register_prelude_fs_operation_carrier(elab: &mut ElabEnv, seed: &PreludeResou
         private_fs_read_at_id,
         private_fs_write_at_id,
         private_buffer_freeze_id,
+        private_buffer_thaw_id,
         private_mapping_allocate_id,
         private_mapping_read_view_id,
         private_mapping_write_view_id,
@@ -2871,6 +2895,7 @@ fn register_prelude_resource_shapes(elab: &mut ElabEnv, type0: &Term) -> Result<
         private_fs_read_at_id: op.private_fs_read_at_id,
         private_fs_write_at_id: op.private_fs_write_at_id,
         private_buffer_freeze_id: op.private_buffer_freeze_id,
+        private_buffer_thaw_id: op.private_buffer_thaw_id,
         private_mapping_allocate_id: op.private_mapping_allocate_id,
         private_mapping_read_view_id: op.private_mapping_read_view_id,
         private_mapping_write_view_id: op.private_mapping_write_view_id,
@@ -3000,7 +3025,8 @@ fn register_prelude_fs_operations(elab: &mut ElabEnv) -> Result<(), ElabError> {
            PrivateMonotonicTimerDisarm timer |-> Result ResourceError Unit; \
            PrivateMonotonicTimerTake timer |-> Result ResourceError (Nonblocking UInt64); \
            PrivateSignalClaimOpen signals |-> Result ResourceError (Resource ResourceKind.SignalClaim); \
-           PrivateSignalClaimTake claim |-> Result ResourceError (Nonblocking Signal) \
+           PrivateSignalClaimTake claim |-> Result ResourceError (Nonblocking Signal); \
+           PrivateBufferThaw buffer start bytes |-> Result ResourceError Unit \
          }"
     )
     .map_err(|e| ElabError::Internal(format!("prelude fs_resp failed: {}", e)))?;
@@ -3550,6 +3576,9 @@ fn register_prelude_program(elab: &mut ElabEnv, auth_t: &Term, cap_id: GlobalId)
         "PrivateMonotonicTimerTake",
         "PrivateSignalClaimOpen",
         "PrivateSignalClaimTake",
+        "PrivateBufferThaw",
+        "private_thaw_result",
+        "private_thaw_refused",
         "private_net_error",
         "private_net_after_acquire",
         "private_readiness_after_acquire",
@@ -3996,6 +4025,7 @@ fn assemble_prelude_env(runtime_roles: Box<CanonicalRuntimeRoles>, core: Prelude
         private_fs_read_at_id: fs_ids.private_fs_read_at_id,
         private_fs_write_at_id: fs_ids.private_fs_write_at_id,
         private_buffer_freeze_id: fs_ids.private_buffer_freeze_id,
+        private_buffer_thaw_id: fs_ids.private_buffer_thaw_id,
         private_mapping_allocate_id: fs_ids.private_mapping_allocate_id,
         private_mapping_read_view_id: fs_ids.private_mapping_read_view_id,
         private_mapping_write_view_id: fs_ids.private_mapping_write_view_id,
@@ -4344,6 +4374,53 @@ fn register_post_bracket_io(elab: &mut ElabEnv) -> Result<(), ElabError> {
            : HostIO a (Result ResourceError Bytes) visits [FS] = spanBytes a buffer span",
     )
     .map_err(|e| ElabError::Internal(format!("prelude freeze failed: {e}")))?;
+    // The public thaw registers after the safe Bytes views.
+    elab.elaborate_decl(
+        "fn private_thaw_budget (octets : List UInt8) : Nat = \
+         match octets { Nil |-> Zero; Cons byte rest |-> Suc (private_thaw_budget rest) }",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude private_thaw_budget failed: {e}")))?;
+    elab.elaborate_decl(
+        "fn private_thaw_result (buffer : BufferHandle) (start : Int) (budget : Nat) \
+           (response : Result ResourceError Unit) : Result ResourceError BufferSpan = \
+         match response { \
+           Err error |-> Err ResourceError BufferSpan error; \
+           Ok done |-> Ok ResourceError BufferSpan \
+             (PrivateBufferSpan (buffer_handle_resource buffer) start budget) \
+         }",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude private_thaw_result failed: {e}")))?;
+    elab.elaborate_decl(
+        "fn private_thaw_refused (a : Auth) : HostIO a (Result ResourceError BufferSpan) = \
+         Ret (Coproduct (FSOp a) AmbientOp) \
+           (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+           (Result ResourceError BufferSpan) (Err ResourceError BufferSpan InvalidBounds)",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude private_thaw_refused failed: {e}")))?;
+    elab.elaborate_decl(
+        "proc private_thaw_admitted (a : Auth) (buffer : BufferHandle) (start : Int) \
+           (length : Int) (budget : Nat) (bytes : Bytes) \
+           : HostIO a (Result ResourceError BufferSpan) visits [FS] = \
+         match leq_int (0 : Int) start { \
+           False |-> private_thaw_refused a; \
+           True |-> match leq_int (1 : Int) length { \
+             False |-> private_thaw_refused a; \
+             True |-> match leq_int (add_int start length) (buffer_handle_capacity buffer) { \
+               False |-> private_thaw_refused a; \
+               True |-> Vis (Coproduct (FSOp a) AmbientOp) \
+                 (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+                 (Result ResourceError BufferSpan) \
+                 (InL (FSOp a) AmbientOp (PrivateBufferThaw a \
+                   (buffer_handle_resource buffer) start bytes)) \
+                 (\\r. Ret (Coproduct (FSOp a) AmbientOp) \
+                   (resp_coproduct (FSOp a) AmbientOp (fs_resp a) ambient_resp) \
+                   (Result ResourceError BufferSpan) \
+                   (private_thaw_result buffer start budget r)) \
+             } \
+           } \
+         }",
+    )
+    .map_err(|e| ElabError::Internal(format!("prelude private_thaw_admitted failed: {e}")))?;
     // One private transition serves both the real loop and its public
     // observer-only proposition. It is removed from the source name map below.
     elab.elaborate_decl(

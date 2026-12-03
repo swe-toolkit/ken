@@ -159,7 +159,7 @@ fn expected_host_trees(op: ken_host::HostOpV1) -> (HostTree, HostTree) {
         | NetStreamOptionGet | ResolveName | ReadinessOpen | ReadinessRegister | ReadinessDeregister | ReadinessWait | ReadinessRearm
         | EventCounterOpen | EventCounterAdd | EventCounterTake
         | MonotonicTimerOpen | MonotonicTimerArm | MonotonicTimerDisarm | MonotonicTimerTake
-        | SignalClaimOpen | SignalClaimTake
+        | SignalClaimOpen | SignalClaimTake | BufferThaw
         | NetAcceptNonblocking | NetReceiveNonblocking | NetSendNonblocking | NetDatagramSendToNonblocking | NetDatagramReceiveFromNonblocking => (HostTree::Fs, HostTree::Console),
     }
 }

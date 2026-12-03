@@ -49,6 +49,7 @@ struct BufferAllocateRequestV1 { uint64_t capacity; };
 struct BufferFreezeRequestV1 { uint64_t resource; uint64_t start; uint64_t length; uint64_t span_origin; };
 struct MappingAllocateRequestV1 { uint64_t length; uint8_t protection; };
 struct MappingReadViewRequestV1 { uint64_t resource; uint64_t start; uint64_t length; uint64_t span_origin; };
+struct BufferThawRequestV1 { uint64_t resource; uint64_t start; struct SliceV1 bytes; };
 struct MappingWriteViewRequestV1 { uint64_t resource; uint64_t start; struct SliceV1 bytes; uint64_t span_origin; };
 struct MappingAcquireFileRequestV1 { uint64_t resource; uint64_t length; uint8_t protection; };
 struct ResourceStreamReadRequestV1 { uint64_t stream; uint64_t buffer; uint64_t buffer_start; uint64_t length; };
@@ -157,6 +158,7 @@ int main(void) {
     FACT_SIZE(BufferFreezeRequestV1); FACT_ALIGN(BufferFreezeRequestV1); FACT_OFFSET(BufferFreezeRequestV1, resource); FACT_OFFSET(BufferFreezeRequestV1, start); FACT_OFFSET(BufferFreezeRequestV1, length); FACT_OFFSET(BufferFreezeRequestV1, span_origin);
     FACT_SIZE(MappingAllocateRequestV1); FACT_ALIGN(MappingAllocateRequestV1); FACT_OFFSET(MappingAllocateRequestV1, length); FACT_OFFSET(MappingAllocateRequestV1, protection);
     FACT_SIZE(MappingReadViewRequestV1); FACT_ALIGN(MappingReadViewRequestV1); FACT_OFFSET(MappingReadViewRequestV1, resource); FACT_OFFSET(MappingReadViewRequestV1, start); FACT_OFFSET(MappingReadViewRequestV1, length); FACT_OFFSET(MappingReadViewRequestV1, span_origin);
+    FACT_SIZE(BufferThawRequestV1); FACT_ALIGN(BufferThawRequestV1); FACT_OFFSET(BufferThawRequestV1, resource); FACT_OFFSET(BufferThawRequestV1, start); FACT_OFFSET(BufferThawRequestV1, bytes);
     FACT_SIZE(MappingWriteViewRequestV1); FACT_ALIGN(MappingWriteViewRequestV1); FACT_OFFSET(MappingWriteViewRequestV1, resource); FACT_OFFSET(MappingWriteViewRequestV1, start); FACT_OFFSET(MappingWriteViewRequestV1, bytes); FACT_OFFSET(MappingWriteViewRequestV1, span_origin);
     FACT_SIZE(MappingAcquireFileRequestV1); FACT_ALIGN(MappingAcquireFileRequestV1); FACT_OFFSET(MappingAcquireFileRequestV1, resource); FACT_OFFSET(MappingAcquireFileRequestV1, length); FACT_OFFSET(MappingAcquireFileRequestV1, protection);
     FACT_SIZE(ResourceStreamReadRequestV1); FACT_ALIGN(ResourceStreamReadRequestV1); FACT_OFFSET(ResourceStreamReadRequestV1, stream); FACT_OFFSET(ResourceStreamReadRequestV1, buffer); FACT_OFFSET(ResourceStreamReadRequestV1, buffer_start); FACT_OFFSET(ResourceStreamReadRequestV1, length);

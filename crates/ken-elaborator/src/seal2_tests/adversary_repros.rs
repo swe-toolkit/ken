@@ -17,15 +17,18 @@ use std::collections::BTreeSet;
 
 use ken_elaborator::ElabEnv;
 
-use seal2_support::{closed_producers, conservative_deep_producers, head_only_producers};
+use seal2_support::{
+    boundary_minters, closed_producers, conservative_deep_producers, head_only_producers,
+};
 
 // ---------------------------------------------------------------------------
 // PROPERTY tests — must keep holding.
 // ---------------------------------------------------------------------------
 
 /// The claim SPAN-SEAL actually cares about, checked three ways: no public
-/// global sources a `BufferSpan`, wrapped or not. The closed oracle is the
-/// strongest of the three and must also derive `{}`.
+/// global sources a `BufferSpan` outside the checked transfer-boundary
+/// minters, wrapped or not. The closed oracle is the strongest of the three
+/// and must derive exactly the boundary-minter inventory.
 #[test]
 fn carrier_closure_holds_deeply_on_the_landed_surface() {
     let env = seal2_support::landed_surface();
@@ -36,13 +39,13 @@ fn carrier_closure_holds_deeply_on_the_landed_surface() {
     );
     assert_eq!(
         conservative_deep_producers(&env, "BufferSpan"),
-        BTreeSet::new(),
-        "STRONGER: no wrapped/non-head BufferSpan producer either"
+        boundary_minters(&env, "BufferSpan"),
+        "STRONGER: no wrapped/non-head BufferSpan producer beyond the checked transfer-boundary minters"
     );
     assert_eq!(
         closed_producers(&env, "BufferSpan"),
-        BTreeSet::new(),
-        "STRONGEST: the closed oracle (every namespace + position) also derives {{}}"
+        boundary_minters(&env, "BufferSpan"),
+        "STRONGEST: the closed oracle finds no BufferSpan producer beyond the checked transfer-boundary minters"
     );
 }
 

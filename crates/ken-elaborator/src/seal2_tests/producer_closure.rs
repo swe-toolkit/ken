@@ -18,7 +18,7 @@ use ken_elaborator::ElabEnv;
 use ken_kernel::Term;
 
 use seal2_support::{
-    assert_confined, carrier_closure, catalog_package_files, catalog_packages_dir,
+    assert_confined, boundary_minters, carrier_closure, catalog_package_files, catalog_packages_dir,
     catalog_root_facts, closed_producers, conservative_deep_producers, enumerate_producer_types,
     head_only_producers, reaching_roots, result_type_produces, synthetic_facts, ALLOWED_SECTIONS,
 };
@@ -43,8 +43,9 @@ fn one_derivation_covers_both_sealed_carriers() {
     for carrier in ["BufferSpan", "TransferCount"] {
         assert_eq!(
             closed_producers(&env, carrier),
-            BTreeSet::new(),
-            "landed surface must expose no public `{carrier}` producer"
+            boundary_minters(&env, carrier),
+            "landed surface must expose no public `{carrier}` producer beyond its \
+             checked transfer-boundary minters"
         );
     }
 }
@@ -410,7 +411,7 @@ fn catalog_source_root_confinement_certificate() {
 
     // MEASURED: one table supplies both the admitted root names and the loaders
     // whose environments carry root-specific declaration witnesses before
-    // `closed_producers` returns empty for each carrier.
+    // `closed_producers` matches the boundary-minter inventory for each carrier.
     // CLAIMED: every non-exempt root is checked in its known dependency
     // environment rather than accepted by name alone.
     // THE GAP: each witness must be owned by the named root, and each loader
@@ -436,7 +437,7 @@ fn catalog_source_root_confinement_certificate() {
     }
 
     // AC-7 / clause 1: each enumerated root's known dependency environment
-    // exposes no public producer for either carrier.
+    // exposes no public producer beyond the boundary minters for either carrier.
     for environment in ENUMERATED_CARRIER_ENVIRONMENTS {
         let env = (environment.load)();
         for witness in environment.loaded_witnesses {
@@ -449,9 +450,10 @@ fn catalog_source_root_confinement_certificate() {
         for carrier in ["BufferSpan", "TransferCount"] {
             assert_eq!(
                 closed_producers(&env, carrier),
-                BTreeSet::new(),
-                "a public `{carrier}` producer exists in the environment for {:?} — \
-                 live finding, route it before changing anything",
+                boundary_minters(&env, carrier),
+                "a public `{carrier}` producer beyond the checked transfer-boundary \
+                 minters exists in the environment for {:?} — live finding, route it \
+                 before changing anything",
                 environment.roots
             );
         }

@@ -12,7 +12,7 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{GlobalId, Term};
 
 const MODES: [&str; 3] = ["strict-roots", "legacy-roots", "legacy-file"];
-const PACKAGED: [(&str, &str); 111] = [
+const PACKAGED: [(&str, &str); 112] = [
     ("Capability.Console.Text", "IO"),
     ("Capability.Console.Text", "write"),
     ("Capability.Console.Text", "read"),
@@ -45,6 +45,7 @@ const PACKAGED: [(&str, &str); 111] = [
     ("Capability.Filesystem.Authority", "rename_file"),
     ("Capability.Filesystem.Authority", "file_metadata"),
     ("Capability.System.Buffer", "freeze"),
+    ("Capability.System.Buffer", "thaw"),
     ("Capability.System.Buffer", "BufferWindow"),
     ("Capability.System.Buffer", "MkBufferWindow"),
     ("Capability.System.Buffer", "buffer_span_length"),
@@ -300,6 +301,7 @@ fn console_stream_family_and_eq_char_keep_exact_checked_ids_without_trust() {
         "receive_socket",
         "send_socket",
         "shutdown_socket",
+        "close_socket",
         "socket_local_address",
         "with_socket_accept_nonblocking",
         "receive_socket_nonblocking",
