@@ -224,10 +224,8 @@ fn source_shape(plan: &StaticTransitionPlan<'_>, vis: StaticOriginId) -> Result<
     Ok(matches!(&args[1], RuntimeExpr::LexicalClosure { params, .. } if params.len() == 1))
 }
 
-/// Relay admission (a), shared by pair construction and classification: one
-/// candidate row whose effect has at least one planned host-effect seat.
-/// Seats are recorded per (effect origin, slot), so counting records would
-/// incorrectly reject an operation with multiple argument slots.
+/// Relay admission (a): exactly one candidate row with a complete native
+/// seat plan. A failed admission does not mint a pair.
 fn source_seat_row<'r>(
     plan: &StaticTransitionPlan<'_>,
     candidates: &'r [StaticResponseContinuation],
@@ -236,10 +234,7 @@ fn source_seat_row<'r>(
     let rows = candidates.iter().filter(|row| row.vis_origin() == source)
         .collect::<Vec<_>>();
     let [row] = rows.as_slice() else { return None; };
-    plan.host_effect_seat_records().iter()
-        .any(|seat| seat.effect_origin == row.effect_origin()
-            && seat.operation == row.operation())
-        .then_some(*row)
+    plan.has_complete_host_effect_seat_plan(row).then_some(*row)
 }
 
 // One source has one consumer. Exclude the union of the owners under which

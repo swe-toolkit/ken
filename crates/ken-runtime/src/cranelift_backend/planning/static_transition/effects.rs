@@ -1168,6 +1168,21 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_host_e
 }
 
 impl<'src> StaticTransitionPlan<'src> {
+    /// A native consumer needs one planned record per operand slot. The
+    /// empty plan is complete for a consumer with no operands.
+    pub(super) fn has_complete_host_effect_seat_plan(&self, row: &super::StaticResponseContinuation) -> bool {
+        let Ok(RuntimeExpr::Effect { operation, capability, args, .. }) =
+            self.source_occurrence(row.effect_origin())
+        else {
+            return false;
+        };
+        *operation == row.operation()
+            && CRANELIFT_HOST_EFFECT_CONSUMERS_V1.contains(operation)
+            && self.host_effect_seat_records().iter().filter(|seat| {
+                seat.effect_origin == row.effect_origin() && seat.operation == *operation
+            }).count() == usize::from(capability.is_some()) + args.len()
+    }
+
     /// The finite artifact-static dispatcher for an exact constructor-tag seat.
     ///
     /// `None` means the operation/slot is not a constructor-tag consumer. An
