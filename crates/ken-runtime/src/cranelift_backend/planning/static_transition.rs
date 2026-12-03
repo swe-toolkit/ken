@@ -20,6 +20,8 @@ pub(in crate::cranelift_backend) use brackets::{
     BracketSettlementMode,
 };
 mod closure;
+mod closure_arguments;
+pub(in crate::cranelift_backend) use closure_arguments::PlannedClosureArgumentSpecialization;
 mod construction;
 mod continuations;
 mod per_emitter_availability;
@@ -636,6 +638,7 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// what lets the consumer refuse the empty call at a callable target
     /// instead of emitting a wrong-arity one.
     declaration_call_targets: BTreeMap<StaticOriginId, DeclarationCallTargetClass>,
+    closure_arguments: closure_arguments::ClosureArgumentPlan,
     /// Exact trap values interned during the same occurrence visit that records
     /// their source semantics. Identity zero is reserved for "no trap".
     trap_catalog: Vec<RuntimeTrap>,

@@ -1758,6 +1758,11 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     #[cfg(not(test))]
     let template_population = plan.emittable_units()?;
     for unit in template_population {
+        // A specialized declaration is a call target by function identity,
+        // not a lexical worker template keyed by the shared body origin.
+        if matches!(unit.definition(), AbiUnitDefinition::ClosureArgumentSpecialization { .. }) {
+            continue;
+        }
         let (offsets, frame_bytes) = unit.slot_offsets()?;
         if frame_bytes != unit.header().frame_bytes {
             return Err(backend_module(
@@ -1789,6 +1794,9 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     }
     let mut by_origin: BTreeMap<StaticOriginId, ResolvedUnitTarget> = BTreeMap::new();
     for unit in plan.executable_units()? {
+        if matches!(unit.definition(), AbiUnitDefinition::ClosureArgumentSpecialization { .. }) {
+            continue;
+        }
         let function = bundle.function(unit.function()).ok_or_else(|| {
             backend_module(
                 LoweringCause::PlannerInvariant,
@@ -1853,8 +1861,8 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
 /// It is live production code on the lane it guards, not a test hook.
 #[derive(Debug, Default)]
 pub(in crate::cranelift_backend) struct CheckedCallLedger {
-    planned: BTreeSet<u64>,
-    emitted: BTreeMap<u64, CheckedCallRecord>,
+    planned: BTreeSet<(PredeclaredFunctionId, u64)>,
+    emitted: BTreeMap<(PredeclaredFunctionId, u64), CheckedCallRecord>,
 }
 
 /// One emitted checked call, bound to the exact occurrence and target the
@@ -1873,33 +1881,49 @@ pub(in crate::cranelift_backend) struct CheckedCallRecord {
 }
 
 impl CheckedCallLedger {
-    /// ⚠ `planned` is taken **directly** from `plan.recursive_calls` — that IS
-    /// the exact domain of same-SCC checked calls, so no classifier and no
-    /// whitelist stands between the plan and this set.
-    pub(in crate::cranelift_backend) fn open(
-        plan: Option<&crate::OrientedSubcontinuationPlanV1>,
-    ) -> Self {
-        Self {
-            planned: plan
-                .map(|plan| {
-                    plan.recursive_calls
-                        .iter()
-                        .map(|call| call.call_template_id)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            emitted: BTreeMap::new(),
+    /// Expand the original checked template population over the planned
+    /// function bodies. A body copied into two units retains the same marker
+    /// ids but owes an independent checked call in each of those units.
+    fn open(
+        oriented: Option<&crate::OrientedSubcontinuationPlanV1>,
+        plan: &StaticTransitionPlan<'_>,
+    ) -> Result<Self, CraneliftBackendError> {
+        let mut ledger = Self::default();
+        let templates = oriented.into_iter().flat_map(|plan| &plan.recursive_calls)
+            .map(|call| call.call_template_id).collect::<BTreeSet<_>>();
+        if templates.is_empty() {
+            return Ok(ledger);
         }
+        let mut represented = BTreeSet::new();
+        for unit in plan.executable_units()? {
+            for origin in plan.emission_source_origins(unit.function(), unit.body_occurrence())? {
+                if let RuntimeExpr::CheckedRecursiveInvocation { call_template_id, .. } = plan.source_occurrence(origin)? {
+                    if !templates.contains(call_template_id)
+                        || !ledger.planned.insert((unit.function(), *call_template_id))
+                    {
+                        return Err(backend_module(LoweringCause::PlannerInvariant,
+                            "unplanned or duplicate checked recursive template in one unit".to_string()));
+                    }
+                    represented.insert(*call_template_id);
+                }
+            }
+        }
+        if represented != templates {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "the checked recursive templates represented by unit bodies do not equal the planned ones".to_string()));
+        }
+        Ok(ledger)
     }
 
     /// Record one emitted checked call. ⛔ Called only **after** the `Inst`
     /// exists, so a template reaches this set only once its call is real.
     pub(in crate::cranelift_backend) fn record_emitted(
         &mut self,
+        owner: PredeclaredFunctionId,
         call_template_id: u64,
         record: CheckedCallRecord,
     ) -> Result<(), CraneliftBackendError> {
-        if self.emitted.insert(call_template_id, record).is_some() {
+        if self.emitted.insert((owner, call_template_id), record).is_some() {
             return Err(backend_module(
                 LoweringCause::PlannerInvariant,
                 "one checked recursive call template emitted more than one declaration-unit call"
@@ -1915,7 +1939,7 @@ impl CheckedCallLedger {
     /// than mirrored here, so the two cannot drift.
     pub(in crate::cranelift_backend) fn close(
         self,
-        consumed: &BTreeSet<u64>,
+        consumed: &BTreeSet<(PredeclaredFunctionId, u64)>,
     ) -> Result<(), CraneliftBackendError> {
         let emitted = self.emitted.keys().copied().collect::<BTreeSet<_>>();
         for (name, set) in [("consumed", consumed), ("emitted", &emitted)] {
@@ -1934,12 +1958,12 @@ impl CheckedCallLedger {
         // ⛔ The callee is the one decoded from the emitted instruction; a
         // tuple that disagrees here is a call that went somewhere the planner
         // did not resolve.
-        for (call_template_id, record) in &self.emitted {
+        for ((owner, call_template_id), record) in &self.emitted {
             if record.callee != record.resolved {
                 return Err(backend_module(
                     LoweringCause::PlannerInvariant,
                     format!(
-                        "checked recursive call template {call_template_id} emitted a call to \
+                        "checked recursive call template {call_template_id} in {owner:?} emitted a call to \
                      {:?} but the target resolved for occurrence {:?} is {:?} ({:?})",
                         record.callee, record.reference, record.resolved, record.target
                     ),
@@ -10900,7 +10924,8 @@ pub(super) fn define_unit_bodies<M: Module>(
     // only place a checked same-SCC call can reach a declaration-owned unit.
     compiler.checked_call_ledger = Some(CheckedCallLedger::open(
         compiler.oriented_subcontinuation_plan.as_ref(),
-    ));
+        &compiler.static_transition_plan,
+    )?);
     let mut root_result = None;
     // `D5a` checkpoint 1: the SAME population `declare_unit_bundle` walked.
     // Both passes read `executable_units` so declared and defined cannot
@@ -11102,9 +11127,9 @@ pub(in crate::cranelift_backend) fn source_body_binding_order(
     definition: AbiUnitDefinition,
 ) -> Result<bool, CraneliftBackendError> {
     Ok(match definition {
-        AbiUnitDefinition::CallableDeclaration { .. } | AbiUnitDefinition::ClosureBody { .. } => {
-            true
-        }
+        AbiUnitDefinition::CallableDeclaration { .. }
+        | AbiUnitDefinition::ClosureBody { .. }
+        | AbiUnitDefinition::ClosureArgumentSpecialization { .. } => true,
         AbiUnitDefinition::SchedulingEntry { .. }
         | AbiUnitDefinition::ContinuationSpecialization { .. } => false,
         AbiUnitDefinition::StaticContinuationFusion { .. } => {
@@ -11566,6 +11591,33 @@ fn define_unit_body<M: Module>(
         // `validate_slot_run` proves the Parameter run is a contiguous prefix
         // of the Capture run, so concatenating the two IS the descriptor order
         // — which is what the non-source arms below must keep byte-identically.
+        if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
+            let spec = compiler.static_transition_plan.closure_argument_specialization(specialization)?.clone();
+            let mut own_capture_count = captures.len();
+            for argument in &spec.arguments {
+                own_capture_count = own_capture_count.checked_sub(argument.captures as usize)
+                    .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
+                        "closure argument slots omit required lexical captures".to_string()))?;
+            }
+            let lexical = captures.split_off(own_capture_count);
+            let mut slots = lexical.into_iter();
+            for argument in &spec.arguments {
+                let operands = slots.by_ref().take(argument.captures as usize)
+                    .map(|binding| binding.value_at("a static argument capture slot").cloned())
+                    .collect::<Result<Vec<_>, _>>()?;
+                let binding = compiler.construct_static_worker_binding(
+                    argument.closure_origin, argument.body_origin, argument.arity,
+                    argument.captures as usize, operands, StaticWorkerCallRoute::RawWorker,
+                    ContinuationDischarge::DirectSpecializationCall,
+                )?;
+                let position = argument.position as usize;
+                if position > parameters.len() {
+                    return Err(backend_module(LoweringCause::PlannerInvariant,
+                        "closure argument parameter is outside the source run".to_string()));
+                }
+                parameters.insert(position, LoweringEnvironmentBinding::StaticWorker(binding));
+            }
+        }
         let converts = source_body_binding_order(unit.definition)?;
         if converts {
             parameters.reverse();

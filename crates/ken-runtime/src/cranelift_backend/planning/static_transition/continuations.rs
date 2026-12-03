@@ -3124,6 +3124,11 @@ pub(super) fn continuation_owner_entry_sources(
                             "scheduling entry declares a continuation capture",
                         ));
                     }
+                    AbiUnitDefinition::ClosureArgumentSpecialization { .. } => {
+                        return Err(planner_error(
+                            "a static closure argument cannot enter a continuation environment as a word",
+                        ));
+                    }
                     AbiUnitDefinition::ContinuationSpecialization { .. } => {
                         return Err(planner_error(
                             "a dormant continuation specialization cannot source another planner environment",

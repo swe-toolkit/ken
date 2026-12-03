@@ -117,7 +117,7 @@ pub(super) enum SourceContinuation<'a> {
     CallArgument {
         callee: SourceCallee,
         remaining: Vec<OwnedSourceOccurrence>,
-        lowered: Vec<LoweringOperand>,
+        lowered: Vec<LoweringEnvironmentBinding>,
         env: Vec<LoweringEnvironmentBinding>,
         next: Box<SourceContinuation<'a>>,
     },
@@ -2731,11 +2731,14 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                             next,
                         } => {
                             control.continuation = *next;
+                            let callee = RoutedAnswer { value, route: incoming_route, role: incoming_role };
+                            let mut lowered = Vec::new();
+                            self.take_source_static_forwarded_arguments(&callee, &mut args, &mut lowered, &env)?;
                             if args.is_empty() {
                                 match self.source_call_state(
                                     builder,
-                                    RoutedAnswer { value, route: incoming_route, role: incoming_role },
-                                    Vec::new(),
+                                    callee,
+                                    lowered,
                                     env,
                                     control,
                                 )? {
@@ -2745,9 +2748,9 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                             } else {
                                 let first = args.remove(0);
                                 control.continuation = SourceContinuation::CallArgument {
-                                    callee: SourceCallee::Value(RoutedAnswer { value, route: incoming_route, role: incoming_role }),
+                                    callee: SourceCallee::Value(callee),
                                     remaining: args,
-                                    lowered: Vec::new(),
+                                    lowered,
                                     env: env.clone(),
                                     next: Box::new(control.continuation),
                                 };
@@ -2765,7 +2768,10 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                             env,
                             next,
                         } => {
-                            lowered.push(value);
+                            lowered.push(LoweringEnvironmentBinding::Value(value));
+                            if let SourceCallee::Value(callee) = &callee {
+                                self.take_source_static_forwarded_arguments(callee, &mut remaining, &mut lowered, &env)?;
+                            }
                             control.continuation = *next;
                             if remaining.is_empty() {
                                 match callee {
@@ -2801,7 +2807,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                                             .call_static_worker_with_inputs(
                                                 builder,
                                                 &worker,
-                                                lowered,
+                                                lowered.into_iter().map(|arg| arg.value_at("a source worker-call argument").cloned()).collect::<Result<Vec<_>, _>>()?,
                                                 static_origin,
                                                 None,
                                             )?
@@ -4916,14 +4922,41 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         Ok(binding)
     }
 
+    /// Recognize a planned Var argument before the machine enters its ordinary
+    /// value transition. Every other argument still runs on the source spine.
+    fn take_source_static_forwarded_arguments(
+        &self,
+        callee: &RoutedAnswer,
+        remaining: &mut Vec<OwnedSourceOccurrence>,
+        lowered: &mut Vec<LoweringEnvironmentBinding>,
+        env: &[LoweringEnvironmentBinding],
+    ) -> Result<(), CraneliftBackendError> {
+        let LoweringOperand::Specialized(Lowered::DeclarationClosure { reference, .. }) = &callee.value else { return Ok(()) };
+        let Some(spec) = self.call_closure_argument_specialization(*reference)? else { return Ok(()) };
+        while let Some(arg) = remaining.first() {
+            let RuntimeExpr::Var(index) = &arg.expr else { break };
+            if !spec.arguments.iter().any(|arg| arg.position as usize == lowered.len()) { break; }
+            let binding = env.get(*index as usize).cloned().ok_or_else(|| unsupported(
+                LoweringCause::PlannerInvariant, "ClosureArgument", "static formal has no source-machine binding",
+            ))?;
+            lowered.push(binding);
+            remaining.remove(0);
+        }
+        Ok(())
+    }
+
     fn source_call_state<'b>(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         callee: RoutedAnswer,
-        args: Vec<LoweringOperand>,
+        args: Vec<LoweringEnvironmentBinding>,
         env: Vec<LoweringEnvironmentBinding>,
         control: SourceControl<'b>,
     ) -> Result<SourceCallOutcome<'b>, CraneliftBackendError> {
+        let ordinary_arguments = |args: &[LoweringEnvironmentBinding]| {
+            args.iter().map(|arg| arg.value_at("a source-call argument").cloned())
+                .collect::<Result<Vec<_>, _>>()
+        };
         // Generated-entry admission validates current consumer-call arrival C
         // here. The governed projection is retained only as compiler control so
         // the later transport consumer can exhaustively select Direct versus
@@ -5010,6 +5043,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     );
                 }
                 CheckedIhGeneratedEntryAdmission::Governed(projection) => {
+                    let governed_args = ordinary_arguments(&args)?;
                     #[cfg(feature = "px8-ds-test-support")]
                     let mutation = checked_ih_generated_entry_arrival_mutation();
                     #[cfg(feature = "px8-ds-test-support")]
@@ -5038,7 +5072,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                             let binding = self
                                 .validate_checked_ih_generated_entry_governed_arrival(
                                     &callee.value,
-                                    &args,
+                                    &governed_args,
                                     &env,
                                     &access,
                                     pending,
@@ -5065,7 +5099,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     {
                         self.validate_checked_ih_generated_entry_governed_arrival(
                             &callee.value,
-                            &args,
+                            &governed_args,
                             &env,
                             &access,
                             pending,
@@ -5087,6 +5121,17 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
             }
         }
 
+        if let LoweringOperand::Specialized(Lowered::DeclarationClosure {
+            reference, symbol, params, captures, ..
+        }) = &callee.value {
+            if self.call_closure_argument_specialization(*reference)?.is_some() {
+                let called = self.call_declaration_closure_unit(
+                    builder, *reference, symbol, params, captures.clone(), args,
+                )?;
+                return Ok(SourceCallOutcome::Complete(called));
+            }
+        }
+        let args = ordinary_arguments(&args)?;
         // ⭐ A call needs a **callable template** — `params`, `captures`, a body
         // occurrence. A carried boundary word carries none of those and cannot
         // acquire them (`§2g`: the carrier holds the SSA word and nothing else),
@@ -5145,7 +5190,8 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 // the shared call-target lowering.
                 let args = self.carry_source_call_inputs(builder, body, args)?;
                 let called = self.call_declaration_closure_unit(
-                    builder, reference, &symbol, &params, captures, args,
+                    builder, reference, &symbol, &params, captures,
+                    args.into_iter().map(LoweringEnvironmentBinding::Value).collect(),
                 )?;
                 Ok(SourceCallOutcome::Complete(called))
             }
