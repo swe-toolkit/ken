@@ -34,7 +34,7 @@ candidate equality.
 
 The minimum selector and its eleven laws lead, followed by its Option
 selector and eight laws. `cost_le`, `least_k` and their public laws follow
-before the maximum selector and its eleven laws, then its Option selector
+before the maximum selector and its twelve laws, then its Option selector
 and eight laws. Each minimum or maximum selector's last law relates
 selection to mapping candidates.
 Private selection and least-k helpers close the definition. Natural-order
@@ -746,6 +746,28 @@ pub theorem argmax_cost_order_invariant
     (nonempty_head a xs)
     (nonempty_tail a xs)
 
+pub theorem argmin_reversed_cost_argmax
+      (a : Type)
+      (cost : a → Nat)
+      (reversed : a → Nat)
+      (reverses : (x : a)
+        → (y : a)
+        → Equal
+        Bool
+        (lt_nat (reversed x) (reversed y))
+        (lt_nat (cost y) (cost x)))
+      (xs : NonEmpty a)
+    : Equal a (argmin a reversed xs) (argmax a cost xs) =
+  select_from_order_agree
+    a
+    reversed
+    lt_nat
+    cost
+    costlier
+    reverses
+    (nonempty_head a xs)
+    (nonempty_tail a xs)
+
 pub theorem argmax_append_keeps_left
       (a : Type) (cost : a → Nat) (xs : NonEmpty a) (ys : NonEmpty a)
     : Equal Bool (lt_nat (cost (argmax a cost xs)) (cost (argmax a cost ys))) False
@@ -1439,6 +1461,46 @@ theorem costlier_false_trans
       → Equal Bool (costlier j k) False
       → Equal Bool (costlier i k) False =
   λfirst. λsecond. lt_nat_false_trans k j i second first
+
+theorem select_from_order_agree
+      (a : Type)
+      (left_cost : a → Nat)
+      (left_better : Nat → Nat → Bool)
+      (right_cost : a → Nat)
+      (right_better : Nat → Nat → Bool)
+      (agree : (x : a)
+        → (y : a)
+        → Equal
+        Bool
+        (left_better (left_cost x) (left_cost y))
+        (right_better (right_cost x) (right_cost y)))
+      (x : a)
+      (rest : List a)
+    : Equal a
+        (select_from a left_cost left_better x rest)
+        (select_from a right_cost right_better x rest) =
+  match rest {
+    Nil ↦ Refl;
+    Cons y ys ↦
+      J
+        (λr _.
+          Equal
+            a
+            (choose
+              a
+              (left_better (left_cost (select_from a left_cost left_better y ys)) (left_cost x))
+              (select_from a left_cost left_better y ys)
+              x)
+            (choose a (right_better (right_cost r) (right_cost x)) r x))
+        (cong
+          Bool
+          a
+          (left_better (left_cost (select_from a left_cost left_better y ys)) (left_cost x))
+          (right_better (right_cost (select_from a left_cost left_better y ys)) (right_cost x))
+          (λb. choose a b (select_from a left_cost left_better y ys) x)
+          (agree (select_from a left_cost left_better y ys) x))
+        (select_from_order_agree a left_cost left_better right_cost right_better agree y ys)
+  }
 
 theorem select_from_cost_order
       (a : Type)
@@ -2235,7 +2297,18 @@ the private `costlier` comparison. The shared `select_from_cost_order`
 induction and `choose_cost_order` transport each choice across the cost
 transform for either selector. Equal original costs remain tied, including a
 maximum tied away from the head; flattening distinct costs is excluded by the
-premise. `argmax_append_keeps_left` and `argmax_append_takes_right` reuse the
+premise.
+
+`argmin_reversed_cost_argmax` compares two costs that reverse strict order
+pointwise on candidates. The proof applies `select_from_order_agree` to the
+same head and tail with two cost/comparison pairs. The helper inducts on the
+tail, transports along the equality of the two tail winners, and uses the
+premise to agree on whether to replace the head. Since `costlier` swaps
+`lt_nat`'s arguments, the reversal premise fits without rewriting. Both
+selectors keep the earlier candidate when the strict comparison is false,
+so reversing the order does not reverse tie-breaking.
+
+`argmax_append_keeps_left` and `argmax_append_takes_right` reuse the
 shared `select_append_choice` with `costlier`, whose transitivity facts
 `costlier_true_trans` and `costlier_false_trans` swap the arguments of the
 `lt_nat` ones; the public premise compares the left maximum's cost against the
@@ -2441,3 +2514,11 @@ laws, closed branch choices and fresh-prefix false-premise refusals; it does
 not execute the separate conformance seed. These are candidate-local checks,
 not official conformance-runner execution, CI, publication, landing or landed
 trust.
+
+The
+[§3.10 reversed-cost seed](../../../../conformance/stdlib/optimization/seed-argmin-argmax-reversed-cost.md)
+covers the open law, a non-head earliest tie, and a two-candidate refusal
+when the costs do not reverse order. The
+`cat_optimization_argmin_argmax_reversed_cost` package test uses its own
+client, checks trust by identity, and checks the refusal alongside the two
+different selections on that same pair.
