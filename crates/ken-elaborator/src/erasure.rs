@@ -415,6 +415,7 @@ fn checked_host_formals(
 }
 
 fn host_answer_formal(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
     owner: &StableSymbol,
     formals: &[Option<Vec<u8>>],
     depth: usize,
@@ -427,7 +428,9 @@ fn host_answer_formal(
     };
     let Some(Some(ty)) = formals.get(position) else { return Ok(None) };
     let type_error = |reason: String| expression_lowering_error(owner, "host_answer_member_type", reason);
-    let Some(result) = checked_core::checked_pi_codomain(ty, arity).map_err(type_error)? else {
+    let Some(result) = checked_core::checked_pi_codomain_through_aliases(semantic, ty, arity, host_io)
+        .map_err(type_error)?
+    else {
         return Ok(None);
     };
     let head = checked_core::checked_type_head_symbol(&result).map_err(type_error)?;
@@ -447,6 +450,7 @@ fn refuse_uncertified_host_argument(
 }
 
 fn direct_called_formals(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
     member: &StableSymbol,
     declaration: &checked_core::CheckedCoreDeclarationBodyView,
     host_io: &StableSymbol,
@@ -456,7 +460,9 @@ fn direct_called_formals(
     try_walk_checked_body(body, formals.len(), &mut |term, depth| {
         if let Some((index, args)) = variable_application(term) {
             let arity = args.len();
-            if let Some(position) = host_answer_formal(member, &formals, depth, index, arity, host_io)? {
+            if let Some(position) =
+                host_answer_formal(semantic, member, &formals, depth, index, arity, host_io)?
+            {
                 if required.insert(position, arity).is_some_and(|prior| prior != arity) {
                     return Err(refuse_uncertified_host_argument(member, member, position));
                 }
@@ -468,6 +474,7 @@ fn direct_called_formals(
 }
 
 fn member_host_arguments(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
     member: &StableSymbol,
     stack: &[StableSymbol],
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
@@ -475,7 +482,7 @@ fn member_host_arguments(
 ) -> Result<BTreeMap<usize, usize>, ErasureError> {
     if stack.last() != Some(member) {
         if let (Some(host_io), Some(declaration)) = (host_io, declarations.get(member)) {
-            return direct_called_formals(member, declaration, host_io);
+            return direct_called_formals(semantic, member, declaration, host_io);
         }
     }
     Ok(BTreeMap::new())
@@ -601,7 +608,13 @@ fn lower_emitted_member_call(
     if erased_parameters.len() != arguments.len() {
         return Ok(None);
     }
-    let required = member_host_arguments(symbol, stack, declarations, native_plans.host_answer_family.as_ref())?;
+    let required = member_host_arguments(
+        semantic,
+        symbol,
+        stack,
+        declarations,
+        native_plans.host_answer_family.as_ref(),
+    )?;
     let mut args = Vec::with_capacity(arguments.len());
     for (index, (argument, erased)) in arguments.iter().zip(&erased_parameters).enumerate() {
         if *erased {
@@ -3688,7 +3701,7 @@ fn lower_body_term_with_plans(
     }
     if let Some((view, arguments)) = recursive_application_spine(term) {
         if let Some((&position, _)) = member_host_arguments(
-            &view.symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
+            semantic, &view.symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
         )?.first_key_value() {
             return Err(refuse_uncertified_host_argument(root, &view.symbol, position));
         }
@@ -3729,7 +3742,7 @@ fn lower_body_term_with_plans(
     }
     if let Some((symbol, level_args, arguments)) = direct_application_spine(term) {
         if let Some((&position, _)) = member_host_arguments(
-            symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
+            semantic, symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
         )?.first_key_value() {
             return Err(refuse_uncertified_host_argument(root, symbol, position));
         }
@@ -4749,7 +4762,8 @@ fn lower_checked_host_computation(
                 && !stack.contains(symbol)
                 && !admitted_recursive_member(semantic, symbol)
             {
-                let required = member_host_arguments(symbol, stack, declarations, Some(&spine.host_io))?;
+                let required =
+                    member_host_arguments(semantic, symbol, stack, declarations, Some(&spine.host_io))?;
                 let authority = native_plans.as_deref().and_then(|plans| plans.performed_members.clone());
                 let mut values = Vec::new();
                 for (argument_index, (argument, erased)) in
@@ -5223,7 +5237,7 @@ fn lower_checked_host_computation(
             let Some(depth) = context_depth.checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base)) else {
                 return Err(expression_lowering_error(root, "host_answer_member_type", "missing lexical context for HostIO member"));
             };
-            if host_answer_formal(&owner, &formals, depth, index, arguments.len(), &spine.host_io)?
+            if host_answer_formal(semantic, &owner, &formals, depth, index, arguments.len(), &spine.host_io)?
                 .is_some()
             {
                 let mut callee = lower_body_term_inner(

@@ -86,6 +86,8 @@ parity! {
     c1_k1: 3, b"";
     c2_k2: 4, b"";
     c2p_k2perf: 4, b"k";
+    c2p_alias: 4, b"k";
+    c2p_alias2: 4, b"k";
     c3_kperf: 3, b"ggk";
     c3b_twosites: 4, b"gaggb";
     c4_loop: 5, b"ll";
