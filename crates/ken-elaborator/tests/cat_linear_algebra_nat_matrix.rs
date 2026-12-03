@@ -322,7 +322,7 @@ fn matrix_env() -> ElabEnv {
 /// PROMISE CLASS: transition sentinel for the exact published API: the next
 /// approved public declaration requires a reviewed inventory update. The
 /// trust, ownership and generic-law checks are durable invariants.
-/// MEASURED: the exact set of eighty-five public identities is selectively
+/// MEASURED: the exact set of eighty-six public identities is selectively
 /// importable, all have transparent bodies, and generic clients instantiate
 /// seventeen earlier propositions; the eight §16 laws have their own clients;
 /// the §14 law has a separate exact generic client in its named test;
@@ -428,6 +428,7 @@ fn public_operations_and_generic_laws_preserve_provider_trust_set() {
         "dot_zero_right",
         "vector_zero_of_dot_self_zero",
         "dot_cauchy_schwarz",
+        "trace_cauchy_schwarz",
         "vector_scale_zero_vector",
         "matrix_vector_zero",
         "matrix_add_zero_left",
@@ -476,7 +477,7 @@ fn public_operations_and_generic_laws_preserve_provider_trust_set() {
     }
     assert_eq!(
         visible, expected,
-        "the exact public set has eighty-five checked names and no private helper"
+        "the exact public set has eighty-six checked names and no private helper"
     );
     env.elaborate_file(
         r#"
