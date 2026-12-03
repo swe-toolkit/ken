@@ -56,8 +56,10 @@ and `trace_merge_all_ordered_sort`, then `trace_window_sort`,
 `trace_sort_idempotent` and the ordered fixed point `trace_ordered_sort_fixed`
 it applies. `trace_merge_sorted_sort` follows the fixed point, then
 `trace_merge_all_sorted_sort`, before the private insert cons-case proof and
-`trace_sort_append_sorted_suffix`. The nine window-sort helpers close the
-definition fence.
+`trace_sort_append_sorted_suffix`. `event_shift` and `trace_shift` follow
+`event_singleton` in the public operation block. The nine window-sort
+helpers are followed by `trace_window_shift` and its two private helpers,
+which close the definition fence.
 Windowing includes the lower bound
 but excludes the upper; a merge tie favors the left input without examining
 payloads. Membership uses Ω-valued `list_elem`, so neither a payload equality
@@ -74,7 +76,7 @@ import Core.Logic.Or (Or, Inl, Inr)
 
 import Data.Numeric.Nat.Arithmetic (add)
 
-import Data.Numeric.Nat.Order (lt_nat, max, min)
+import Data.Numeric.Nat.Order (lt_nat, max, min, leq_nat_add_right_equiv)
 
 import Data.Collections.Derived (is_sorted)
 
@@ -145,6 +147,14 @@ pub fn trace_merge_all (p : Type) (traces : List (List (Event p))) : List (Event
 
 pub fn event_singleton (p : Type) (e : Event p) : List (Event p) =
   Cons (Event p) e (Nil (Event p))
+
+pub fn event_shift (p : Type) (k : Nat) (e : Event p) : Event p =
+  match e {
+    MkEvent t x ↦ MkEvent p (add t k) x
+  }
+
+pub fn trace_shift (p : Type) (k : Nat) (tr : List (Event p)) : List (Event p) =
+  map (Event p) (Event p) (event_shift p k) tr
 
 pub theorem trace_window_ordered
       (p : Type) (lo : Nat) (hi : Nat) (tr : List (Event p))
@@ -5038,6 +5048,90 @@ theorem insert_starts_after
           Refl
           (sym Bool (le x y) True first)
   }
+
+pub theorem trace_window_shift
+      (p : Type) (k : Nat) (lo : Nat) (hi : Nat) (tr : List (Event p))
+    : Equal
+        (List (Event p))
+        (trace_window p (add lo k) (add hi k) (trace_shift p k tr))
+        (trace_shift p k (trace_window p lo hi tr)) =
+  match tr {
+    Nil ↦ Proved;
+    Cons e rest ↦
+      window_shift_keep
+        p
+        k
+        e
+        (trace_window p (add lo k) (add hi k) (trace_shift p k rest))
+        (trace_window p lo hi rest)
+        (trace_window_shift p k lo hi rest)
+        (event_in_window p (add lo k) (add hi k) (event_shift p k e))
+        (event_in_window p lo hi e)
+        (event_in_window_shift p k lo hi e)
+  }
+
+theorem event_in_window_shift
+      (p : Type) (k : Nat) (lo : Nat) (hi : Nat) (e : Event p)
+    : Equal Bool
+        (event_in_window p (add lo k) (add hi k) (event_shift p k e))
+        (event_in_window p lo hi e) =
+  match e {
+    MkEvent t x ↦
+      trans
+        Bool
+        (bool_and (leq_nat (add lo k) (add t k)) (lt_nat (add t k) (add hi k)))
+        (bool_and (leq_nat lo t) (lt_nat (add t k) (add hi k)))
+        (bool_and (leq_nat lo t) (lt_nat t hi))
+        (cong
+          Bool
+          Bool
+          (leq_nat (add lo k) (add t k))
+          (leq_nat lo t)
+          (λlower. bool_and lower (lt_nat (add t k) (add hi k)))
+          (leq_nat_add_right_equiv lo t k))
+        (cong
+          Bool
+          Bool
+          (lt_nat (add t k) (add hi k))
+          (lt_nat t hi)
+          (λupper. bool_and (leq_nat lo t) upper)
+          ((proof add_cancel_r for lt_nat) t hi k))
+  }
+
+theorem window_shift_keep
+      (p : Type)
+      (k : Nat)
+      (e : Event p)
+      (shifted : List (Event p))
+      (kept : List (Event p))
+      (ih : Equal (List (Event p)) shifted (trace_shift p k kept))
+      (shifted_decision : Bool)
+      (decision : Bool)
+    : Equal Bool shifted_decision decision
+      → Equal
+        (List (Event p))
+        (window_keep (Event p) (event_shift p k e) shifted shifted_decision)
+        (trace_shift p k (window_keep (Event p) e kept decision)) =
+  match shifted_decision {
+    True ↦
+      match decision {
+        True ↦
+          λsame.
+            cong
+              (List (Event p))
+              (List (Event p))
+              shifted
+              (trace_shift p k kept)
+              (λtail. Cons (Event p) (event_shift p k e) tail)
+              ih;
+        False ↦ λsame. absurd same
+      };
+    False ↦
+      match decision {
+        True ↦ λsame. absurd same;
+        False ↦ λsame. ih
+      }
+  }
 ```
 
 ## 3. Using it
@@ -5069,6 +5163,13 @@ at `mid` belongs only to the right window; the
 shows both subwindows as nonempty lists.
 
 ## 4. Laws & proofs
+
+`trace_window_shift` inducts on the trace. In the cons case, shifting the
+head and both bounds preserves the inclusive lower and exclusive upper
+tests by the two Nat Order cancellation laws. The resulting decision
+equality rules out the mixed branches of `window_shift_keep`. If both
+windows keep the head, the tail equality lifts under `Cons` with the
+shifted head; if both skip it, the tail equality suffices.
 
 Filtering preserves order by transitivity of the timestamp comparison even
 when intervening entries disappear. The generic sorted-filter proof and its
@@ -5352,13 +5453,10 @@ merging, not window multiplicity.
 
 1. **Public API.** `Event`, `MkEvent`, its two projections, the time
    comparison, ordering predicate, window predicate, `trace_window`,
-   `trace_merge`, `trace_merge_all`, `event_singleton`, and forty-one
-   checked laws form the package surface. The nine public functions are
-   unchanged by `trace_merge_ordered_sort`, `trace_merge_all_ordered_sort`,
-   `trace_window_sort`, `trace_sort_idempotent`, the promotion of
-   `trace_ordered_sort_fixed`, `trace_merge_sorted_sort`,
-   `trace_merge_all_sorted_sort`, `trace_window_nested_absorb`, and
-   `trace_window_split_length`.
+   `trace_merge`, `trace_merge_all`, `event_singleton`, `event_shift`,
+   `trace_shift`, and forty-two checked laws form the package surface.
+   The eleven public functions include the two shift operations; the
+   other nine retain their types.
 2. **Source map.** [Definition](#2-definition) contains every public
    declaration and private support; [Using it](#3-using-it) shows an
    observable tie; [Laws & proofs](#4-laws--proofs) traces the proof families.
@@ -5435,7 +5533,9 @@ merging, not window multiplicity.
    `trace_sort_append_sorted_suffix`; no new import is needed.
    The premise-free batch law reuses `trace_merge_sorted_sort` without a
    new helper or import.
-4. **Trusted-base delta.** Zero: all forty-one exported laws have checked
+   The shift law uses Nat Order's `leq_nat_add_right_equiv` and
+   `lt_nat::add_cancel_r`; importing `lt_nat` supplies the attached proof.
+4. **Trusted-base delta.** Zero: all forty-two exported laws have checked
    proof bodies, and this package adds no `Axiom` or primitive. Imported
    logical, numeric and collection providers retain their inherited trust.
 5. **Validation.** The
