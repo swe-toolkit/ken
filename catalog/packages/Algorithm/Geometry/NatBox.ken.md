@@ -5,7 +5,8 @@ geometry operations. Six box-and-distance laws, ten structural
 commutativity, associativity, absorption, idempotence and distribution laws,
 five metric laws, two corner-membership laws, seven corner-wise containment
 laws, eight inclusion-order laws, three area laws, column-split and row-split
-area laws, and three point-box laws carry kernel-checked generic proofs.
+area laws, a hull-intersection area bound, and three point-box laws carry
+kernel-checked generic proofs.
 
 ## Contents
 
@@ -36,8 +37,8 @@ laws follow the five metric laws, and `contains_point_box` and
 `contains_point_box_equal` follow them. The corner-wise `inside` operation
 and its seven laws come next, then the eight
 inclusion-order laws, followed by `area`, its three laws, `area_point_box`,
-`area_positive_contains_lo_corner`, `area_split_x` and `area_split_y`.
-Per-axis proof helpers and distance helpers stay private.
+`area_positive_contains_lo_corner`, `area_split_x`, `area_split_y` and
+`area_hull_intersect_bound`. Per-axis proof helpers and distance helpers stay private.
 
 Intersection takes coordinatewise maximum lower and minimum upper bounds;
 hull takes the opposite bounds. Distance adds two saturated absolute
@@ -59,6 +60,7 @@ import Data.Numeric.Nat.Order
     max,
     sub,
     leq_nat_add_left_bound,
+    leq_nat_add_right_bound,
     leq_nat_weaken_right,
     leq_nat_mul_right_mono,
     mul_sub_distrib_l)
@@ -2449,6 +2451,43 @@ pub theorem area_split_y
           (λw. mul (axis_span lx hx) w)
           (sub_chain_add ly (Suc m) (Suc hy) hl hh))
 
+pub theorem area_hull_intersect_bound
+      (b : Box) (c : Box)
+    : IsTrue (leq_nat (add (area b) (area c)) (add (area (hull b c)) (area (intersect b c)))) =
+  match b {
+    MkBox blo bhi ↦
+      match c {
+        MkBox clo chi ↦
+          match blo {
+            MkPoint blx bly ↦
+              match bhi {
+                MkPoint bhx bhy ↦
+                  match clo {
+                    MkPoint clx cly ↦
+                      match chi {
+                        MkPoint chx chy ↦
+                          span_product_bound
+                            (axis_span (max blx clx) (min bhx chx))
+                            (axis_span blx bhx)
+                            (axis_span clx chx)
+                            (axis_span (min blx clx) (max bhx chx))
+                            (axis_span (max bly cly) (min bhy chy))
+                            (axis_span bly bhy)
+                            (axis_span cly chy)
+                            (axis_span (min bly cly) (max bhy chy))
+                            (axis_meet_span_left blx bhx clx chx)
+                            (axis_meet_span_right blx bhx clx chx)
+                            (axis_span_join_meet blx bhx clx chx)
+                            (axis_meet_span_left bly bhy cly chy)
+                            (axis_meet_span_right bly bhy cly chy)
+                            (axis_span_join_meet bly bhy cly chy)
+                      }
+                  }
+              }
+          }
+      }
+  }
+
 fn axis_within (l1 : Nat) (h1 : Nat) (l2 : Nat) (h2 : Nat) : Bool =
   bool_and (leq_nat l2 l1) (leq_nat h1 h2)
 
@@ -2761,6 +2800,512 @@ theorem mul_positive_right
     Suc b2 ↦ λp. Proved
   }
 
+theorem axis_meet_span_left
+      (l1 : Nat) (h1 : Nat) (l2 : Nat) (h2 : Nat)
+    : IsTrue (leq_nat (axis_span (max l1 l2) (min h1 h2)) (axis_span l1 h1)) =
+  axis_span_mono
+    (max l1 l2)
+    (min h1 h2)
+    l1
+    h1
+    ((proof left_leq for max) l1 l2)
+    ((proof leq_left for min) h1 h2)
+
+theorem axis_meet_span_right
+      (l1 : Nat) (h1 : Nat) (l2 : Nat) (h2 : Nat)
+    : IsTrue (leq_nat (axis_span (max l1 l2) (min h1 h2)) (axis_span l2 h2)) =
+  axis_span_mono
+    (max l1 l2)
+    (min h1 h2)
+    l2
+    h2
+    ((proof right_leq for max) l1 l2)
+    ((proof leq_right for min) h1 h2)
+
+theorem axis_span_join_meet
+      (l1 : Nat) (h1 : Nat) (l2 : Nat) (h2 : Nat)
+    : IsTrue
+        (leq_nat
+          (add (axis_span l1 h1) (axis_span l2 h2))
+          (add (axis_span (min l1 l2) (max h1 h2)) (axis_span (max l1 l2) (min h1 h2)))) =
+  sub_join_meet l1 l2 (Suc h1) (Suc h2)
+
+theorem sub_join_meet
+      (l1 : Nat)
+    : (l2 : Nat)
+      → (a1 : Nat)
+      → (a2 : Nat)
+      → IsTrue
+        (leq_nat
+          (add (sub a1 l1) (sub a2 l2))
+          (add (sub (max a1 a2) (min l1 l2)) (sub (min a1 a2) (max l1 l2)))) =
+  match l1 {
+    Zero ↦ λl2. λa1. λa2. sub_join_low a1 a2 l2;
+    Suc k1 ↦
+      λl2.
+        match l2 {
+          Zero ↦
+            λa1.
+              λa2.
+                leq_nat_eq_left
+                  (add (sub a1 (Suc k1)) a2)
+                  (add a2 (sub a1 (Suc k1)))
+                  (add (max a1 a2) (sub (min a1 a2) (Suc k1)))
+                  ((proof comm for add) (sub a1 (Suc k1)) a2)
+                  (leq_nat_eq_right
+                    (add a2 (sub a1 (Suc k1)))
+                    (add (max a2 a1) (sub (min a2 a1) (Suc k1)))
+                    (add (max a1 a2) (sub (min a1 a2) (Suc k1)))
+                    (sub_join_low a2 a1 (Suc k1))
+                    (trans
+                      Nat
+                      (add (max a2 a1) (sub (min a2 a1) (Suc k1)))
+                      (add (max a1 a2) (sub (min a2 a1) (Suc k1)))
+                      (add (max a1 a2) (sub (min a1 a2) (Suc k1)))
+                      (cong
+                        Nat
+                        Nat
+                        (max a2 a1)
+                        (max a1 a2)
+                        (add_right (sub (min a2 a1) (Suc k1)))
+                        ((proof comm for max) a2 a1))
+                      (cong
+                        Nat
+                        Nat
+                        (min a2 a1)
+                        (min a1 a2)
+                        (add_sub_after (max a1 a2) (Suc k1))
+                        ((proof comm for min) a2 a1))));
+          Suc k2 ↦
+            λa1.
+              match a1 {
+                Zero ↦
+                  λa2.
+                    leq_nat_eq_left
+                      (add Zero (sub a2 (Suc k2)))
+                      (sub a2 (Suc k2))
+                      (sub a2 (Suc (min k1 k2)))
+                      ((proof zero_l for add) (sub a2 (Suc k2)))
+                      ((proof right_antitone for sub)
+                        a2
+                        (Suc (min k1 k2))
+                        (Suc k2)
+                        ((proof leq_right for min) k1 k2));
+                Suc x ↦
+                  λa2.
+                    match a2 {
+                      Zero ↦
+                        (proof right_antitone for sub)
+                          x
+                          (min k1 k2)
+                          k1
+                          ((proof leq_left for min) k1 k2);
+                      Suc y ↦ sub_join_meet k1 k2 x y
+                    }
+              }
+        }
+  }
+
+theorem sub_join_low
+      (a1 : Nat)
+    : (a2 : Nat)
+      → (l : Nat)
+      → IsTrue (leq_nat (add a1 (sub a2 l)) (add (max a1 a2) (sub (min a1 a2) l))) =
+  match a1 {
+    Zero ↦
+      λa2.
+        λl.
+          match l {
+            Zero ↦
+              leq_nat_eq_left
+                (add Zero a2)
+                a2
+                a2
+                ((proof zero_l for add) a2)
+                ((proof refl for leq_nat) a2);
+            Suc l2 ↦
+              leq_nat_eq_left
+                (add Zero (sub a2 (Suc l2)))
+                (sub a2 (Suc l2))
+                a2
+                ((proof zero_l for add) (sub a2 (Suc l2)))
+                ((proof leq_left for sub) a2 (Suc l2))
+          };
+    Suc x ↦
+      λa2.
+        match a2 {
+          Zero ↦ λl. (proof refl for leq_nat) (add (Suc x) (sub Zero l));
+          Suc y ↦
+            λl.
+              match l {
+                Zero ↦
+                  leq_nat_suc_add_lift
+                    x
+                    (Suc y)
+                    (max x y)
+                    (Suc (min x y))
+                    (sub_join_low x y Zero);
+                Suc l2 ↦
+                  leq_nat_suc_add_lift
+                    x
+                    (sub y l2)
+                    (max x y)
+                    (sub (min x y) l2)
+                    (sub_join_low x y l2)
+              }
+        }
+  }
+
+fn add_sub_after (c : Nat) (l : Nat) (m : Nat) : Nat = add c (sub m l)
+
+theorem leq_nat_eq_left
+      (x : Nat) (y : Nat) (z : Nat)
+    : Equal Nat x y → IsTrue (leq_nat y z) → IsTrue (leq_nat x z) =
+  λe. λh. J (λw _. IsTrue (leq_nat w z)) h (sym Nat x y e)
+
+theorem leq_nat_suc_add_lift
+      (x : Nat) (u : Nat) (y : Nat) (v : Nat)
+    : IsTrue (leq_nat (add x u) (add y v)) → IsTrue (leq_nat (add (Suc x) u) (add (Suc y) v)) =
+  λh.
+    leq_nat_eq_left
+      (add (Suc x) u)
+      (Suc (add x u))
+      (add (Suc y) v)
+      ((proof suc_l for add) x u)
+      (leq_nat_eq_right
+        (Suc (add x u))
+        (Suc (add y v))
+        (add (Suc y) v)
+        h
+        (sym Nat (add (Suc y) v) (Suc (add y v)) ((proof suc_l for add) y v)))
+
+theorem leq_nat_add_cancel_r
+      (x : Nat) (y : Nat) (i : Nat)
+    : IsTrue (leq_nat (add x i) (add y i)) → IsTrue (leq_nat x y) =
+  match i {
+    Zero ↦ λh. h;
+    Suc i2 ↦ λh. leq_nat_add_cancel_r x y i2 h
+  }
+
+theorem span_product_bound
+      (i : Nat) (b : Nat) (c : Nat) (h : Nat) (j : Nat) (e : Nat) (f : Nat) (k : Nat)
+    : IsTrue (leq_nat i b)
+      → IsTrue (leq_nat i c)
+      → IsTrue (leq_nat (add b c) (add h i))
+      → IsTrue (leq_nat j e)
+      → IsTrue (leq_nat j f)
+      → IsTrue (leq_nat (add e f) (add k j))
+      → IsTrue (leq_nat (add (mul b e) (mul c f)) (add (mul h k) (mul i j))) =
+  λib.
+    λic.
+      λhull_x.
+        λje.
+          λjf.
+            λhull_y.
+              J
+                (λx _. IsTrue (leq_nat (add (mul b e) (mul c x)) (add (mul h k) (mul i j))))
+                (J
+                  (λx _.
+                    IsTrue
+                      (leq_nat
+                        (add (mul b x) (mul c (add (sub f j) j)))
+                        (add (mul h k) (mul i j))))
+                  (J
+                    (λx _.
+                      IsTrue
+                        (leq_nat
+                          (add (mul b (add (sub e j) j)) (mul x (add (sub f j) j)))
+                          (add (mul h k) (mul i j))))
+                    (J
+                      (λx _.
+                        IsTrue
+                          (leq_nat
+                            (add
+                              (mul x (add (sub e j) j))
+                              (mul (add (sub c i) i) (add (sub f j) j)))
+                            (add (mul h k) (mul i j))))
+                      (excess_product_bound
+                        i
+                        (sub b i)
+                        (sub c i)
+                        h
+                        j
+                        (sub e j)
+                        (sub f j)
+                        k
+                        (excess_hull_bound
+                          i
+                          (sub b i)
+                          (sub c i)
+                          h
+                          b
+                          c
+                          ((proof add_cancel for sub) i b ib)
+                          ((proof add_cancel for sub) i c ic)
+                          hull_x)
+                        (excess_hull_bound
+                          j
+                          (sub e j)
+                          (sub f j)
+                          k
+                          e
+                          f
+                          ((proof add_cancel for sub) j e je)
+                          ((proof add_cancel for sub) j f jf)
+                          hull_y))
+                      ((proof add_cancel for sub) i b ib))
+                    ((proof add_cancel for sub) i c ic))
+                  ((proof add_cancel for sub) j e je))
+                ((proof add_cancel for sub) j f jf)
+
+theorem excess_hull_bound
+      (i : Nat) (p : Nat) (q : Nat) (h : Nat) (b : Nat) (c : Nat)
+    : Equal Nat (add p i) b
+      → Equal Nat (add q i) c
+      → IsTrue (leq_nat (add b c) (add h i))
+      → IsTrue (leq_nat (add (add p i) q) h) =
+  λeb.
+    λec.
+      λhull.
+        leq_nat_add_cancel_r
+          (add (add p i) q)
+          h
+          i
+          (leq_nat_eq_left
+            (add (add (add p i) q) i)
+            (add (add p i) (add q i))
+            (add h i)
+            (sym
+              Nat
+              (add (add p i) (add q i))
+              (add (add (add p i) q) i)
+              ((proof assoc for add) (add p i) q i))
+            (J
+              (λx _. IsTrue (leq_nat (add (add p i) x) (add h i)))
+              (J (λx _. IsTrue (leq_nat (add x c) (add h i))) hull (sym Nat (add p i) b eb))
+              (sym Nat (add q i) c ec)))
+
+fn add_two_after (u : Nat) (v : Nat) (m : Nat) : Nat = add (add m u) v
+
+theorem excess_product_bound
+      (i : Nat) (p : Nat) (q : Nat) (h : Nat) (j : Nat) (r : Nat) (s : Nat) (k : Nat)
+    : IsTrue (leq_nat (add (add p i) q) h)
+      → IsTrue (leq_nat (add (add r j) s) k)
+      → IsTrue
+        (leq_nat
+          (add (mul (add p i) (add r j)) (mul (add q i) (add s j)))
+          (add (mul h k) (mul i j))) =
+  λhx.
+    λhy.
+      (proof trans for leq_nat)
+        (add (mul (add p i) (add r j)) (mul (add q i) (add s j)))
+        (add (mul (add (add p i) q) (add (add r j) s)) (mul i j))
+        (add (mul h k) (mul i j))
+        (leq_nat_eq_right
+          (add (mul (add p i) (add r j)) (mul (add q i) (add s j)))
+          (add
+            (mul (add p i) (add r j))
+            (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j)))
+          (add (mul (add (add p i) q) (add (add r j) s)) (mul i j))
+          (leq_nat_add_mono_right
+            (mul (add p i) (add r j))
+            (mul (add q i) (add s j))
+            (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j))
+            (corner_excess_bound i p q j r s))
+          (sym
+            Nat
+            (add (mul (add (add p i) q) (add (add r j) s)) (mul i j))
+            (add
+              (mul (add p i) (add r j))
+              (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j)))
+            (hull_product_expand i p q j r s)))
+        (leq_nat_add_mono_left
+          (mul (add (add p i) q) (add (add r j) s))
+          (mul h k)
+          (mul i j)
+          (mul_both_mono (add (add p i) q) h (add (add r j) s) k hx hy))
+
+theorem hull_product_expand
+      (i : Nat) (p : Nat) (q : Nat) (j : Nat) (r : Nat) (s : Nat)
+    : Equal Nat
+        (add (mul (add (add p i) q) (add (add r j) s)) (mul i j))
+        (add
+          (mul (add p i) (add r j))
+          (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j))) =
+  trans
+    Nat
+    (add (mul (add (add p i) q) (add (add r j) s)) (mul i j))
+    (add (add (mul (add p i) (add (add r j) s)) (mul q (add (add r j) s))) (mul i j))
+    (add
+      (mul (add p i) (add r j))
+      (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j)))
+    (cong
+      Nat
+      Nat
+      (mul (add (add p i) q) (add (add r j) s))
+      (add (mul (add p i) (add (add r j) s)) (mul q (add (add r j) s)))
+      (add_right (mul i j))
+      (mul_add_distrib_l (add p i) q (add (add r j) s)))
+    (trans
+      Nat
+      (add (add (mul (add p i) (add (add r j) s)) (mul q (add (add r j) s))) (mul i j))
+      (add
+        (add (add (mul (add p i) (add r j)) (mul (add p i) s)) (mul q (add (add r j) s)))
+        (mul i j))
+      (add
+        (mul (add p i) (add r j))
+        (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j)))
+      (cong
+        Nat
+        Nat
+        (mul (add p i) (add (add r j) s))
+        (add (mul (add p i) (add r j)) (mul (add p i) s))
+        (add_two_after (mul q (add (add r j) s)) (mul i j))
+        (mul_add_distrib_r (add p i) (add r j) s))
+      (trans
+        Nat
+        (add
+          (add (add (mul (add p i) (add r j)) (mul (add p i) s)) (mul q (add (add r j) s)))
+          (mul i j))
+        (add
+          (add (mul (add p i) (add r j)) (add (mul (add p i) s) (mul q (add (add r j) s))))
+          (mul i j))
+        (add
+          (mul (add p i) (add r j))
+          (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j)))
+        (cong
+          Nat
+          Nat
+          (add (add (mul (add p i) (add r j)) (mul (add p i) s)) (mul q (add (add r j) s)))
+          (add (mul (add p i) (add r j)) (add (mul (add p i) s) (mul q (add (add r j) s))))
+          (add_right (mul i j))
+          (sym
+            Nat
+            (add (mul (add p i) (add r j)) (add (mul (add p i) s) (mul q (add (add r j) s))))
+            (add (add (mul (add p i) (add r j)) (mul (add p i) s)) (mul q (add (add r j) s)))
+            ((proof assoc for add)
+              (mul (add p i) (add r j))
+              (mul (add p i) s)
+              (mul q (add (add r j) s)))))
+        (sym
+          Nat
+          (add
+            (mul (add p i) (add r j))
+            (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j)))
+          (add
+            (add (mul (add p i) (add r j)) (add (mul (add p i) s) (mul q (add (add r j) s))))
+            (mul i j))
+          ((proof assoc for add)
+            (mul (add p i) (add r j))
+            (add (mul (add p i) s) (mul q (add (add r j) s)))
+            (mul i j)))))
+
+theorem corner_excess_bound
+      (i : Nat) (p : Nat) (q : Nat) (j : Nat) (r : Nat) (s : Nat)
+    : IsTrue
+        (leq_nat
+          (mul (add q i) (add s j))
+          (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j))) =
+  leq_nat_eq_left
+    (mul (add q i) (add s j))
+    (add (add (mul i s) (add (mul q s) (mul q j))) (mul i j))
+    (add (add (mul (add p i) s) (mul q (add (add r j) s))) (mul i j))
+    (corner_product_expand i q j s)
+    (leq_nat_add_mono_left
+      (add (mul i s) (add (mul q s) (mul q j)))
+      (add (mul (add p i) s) (mul q (add (add r j) s)))
+      (mul i j)
+      (leq_nat_add_mono
+        (mul i s)
+        (mul (add p i) s)
+        (add (mul q s) (mul q j))
+        (mul q (add (add r j) s))
+        (mul_right_mono_any i (add p i) s (leq_nat_add_right_bound p i))
+        (leq_nat_eq_left
+          (add (mul q s) (mul q j))
+          (add (mul q j) (mul q s))
+          (mul q (add (add r j) s))
+          ((proof comm for add) (mul q s) (mul q j))
+          (leq_nat_eq_right
+            (add (mul q j) (mul q s))
+            (add (mul q (add r j)) (mul q s))
+            (mul q (add (add r j) s))
+            (leq_nat_add_mono_left
+              (mul q j)
+              (mul q (add r j))
+              (mul q s)
+              (mul_left_mono_any j (add r j) q (leq_nat_add_right_bound r j)))
+            (sym
+              Nat
+              (mul q (add (add r j) s))
+              (add (mul q (add r j)) (mul q s))
+              (mul_add_distrib_r q (add r j) s))))))
+
+theorem corner_product_expand
+      (i : Nat) (q : Nat) (j : Nat) (s : Nat)
+    : Equal Nat
+        (mul (add q i) (add s j))
+        (add (add (mul i s) (add (mul q s) (mul q j))) (mul i j)) =
+  trans
+    Nat
+    (mul (add q i) (add s j))
+    (add (add (mul q s) (mul i s)) (add (mul q j) (mul i j)))
+    (add (add (mul i s) (add (mul q s) (mul q j))) (mul i j))
+    (trans
+      Nat
+      (mul (add q i) (add s j))
+      (add (mul (add q i) s) (mul (add q i) j))
+      (add (add (mul q s) (mul i s)) (add (mul q j) (mul i j)))
+      (mul_add_distrib_r (add q i) s j)
+      (trans
+        Nat
+        (add (mul (add q i) s) (mul (add q i) j))
+        (add (add (mul q s) (mul i s)) (mul (add q i) j))
+        (add (add (mul q s) (mul i s)) (add (mul q j) (mul i j)))
+        (cong
+          Nat
+          Nat
+          (mul (add q i) s)
+          (add (mul q s) (mul i s))
+          (add_right (mul (add q i) j))
+          (mul_add_distrib_l q i s))
+        (cong
+          Nat
+          Nat
+          (mul (add q i) j)
+          (add (mul q j) (mul i j))
+          (add (add (mul q s) (mul i s)))
+          (mul_add_distrib_l q i j))))
+    (trans
+      Nat
+      (add (add (mul q s) (mul i s)) (add (mul q j) (mul i j)))
+      (add (add (add (mul q s) (mul i s)) (mul q j)) (mul i j))
+      (add (add (mul i s) (add (mul q s) (mul q j))) (mul i j))
+      ((proof assoc for add) (add (mul q s) (mul i s)) (mul q j) (mul i j))
+      (cong
+        Nat
+        Nat
+        (add (add (mul q s) (mul i s)) (mul q j))
+        (add (mul i s) (add (mul q s) (mul q j)))
+        (add_right (mul i j))
+        (trans
+          Nat
+          (add (add (mul q s) (mul i s)) (mul q j))
+          (add (add (mul i s) (mul q s)) (mul q j))
+          (add (mul i s) (add (mul q s) (mul q j)))
+          (cong
+            Nat
+            Nat
+            (add (mul q s) (mul i s))
+            (add (mul i s) (mul q s))
+            (add_right (mul q j))
+            ((proof comm for add) (mul q s) (mul i s)))
+          (sym
+            Nat
+            (add (mul i s) (add (mul q s) (mul q j)))
+            (add (add (mul i s) (mul q s)) (mul q j))
+            ((proof assoc for add) (mul i s) (mul q s) (mul q j))))))
+
 fn axis_span (lo : Nat) (hi : Nat) : Nat = sub (Suc hi) lo
 ```
 
@@ -2946,6 +3491,15 @@ span under the two row bounds, and `mul_add_distrib_r` distributes the
 shared x span as a left factor. The private intersection-area bounds
 apply `area_inside` to `intersect_inside_left` and `intersect_inside_right`.
 
+`area_hull_intersect_bound` bounds the sum of the input areas, rather than
+just bounding the intersection by either input. On each axis, the meet
+span is at most either input span, and the two input spans sum to at most
+the hull span plus the meet span. Subtracting the meet span from each
+input span leaves two nonnegative excesses. The product proof expands the
+hull bound in terms of those excesses and combines it with the meet area.
+The span comparisons use saturated subtraction, so no premise excludes
+inverted or disjoint boxes.
+
 `intersect_hull_distrib` uses `max::distrib` for each lower coordinate and
 `min::distrib` for each upper coordinate. `hull_intersect_distrib` reverses
 those selectors. Both reuse private `point_equal` and `box_equal` to lift
@@ -2993,8 +3547,8 @@ this interface.
 
 ## 7. Trust & derivation
 
-1. **Contract.** [Exact geometry, §§1–17, §20, §§24–26 and §28](../../../../spec/50-stdlib/67-geometry.md)
-   specifies the seven operations and forty-seven public checked law types,
+1. **Contract.** [Exact geometry, §§1–17, §20, §§24–26 and §§28–29](../../../../spec/50-stdlib/67-geometry.md)
+   specifies the seven operations and forty-eight public checked law types,
    including the two structural distribution, two corner-membership,
    inside-antisymmetry, three point-box and Manhattan translation and
    scaling laws.
@@ -3016,11 +3570,12 @@ this interface.
    `intersect_eq_of_inside`, `hull_eq_of_inside`, `intersect_monotone`,
    `hull_monotone`, `area`, `area_inside`,
    `area_inverted_x`, `area_inverted_y`, `area_point_box`,
-   `area_positive_contains_lo_corner`, `area_split_x` and `area_split_y`.
-   `axis_point_equal`, `axis_within`, `axis_span`, `box_with_lo`,
-   `box_with_hi`, `box_equal`, generic multiplication bounds, per-axis
-   lemmas, proof transport helpers and the subtraction chain helper stay
-   private. Generic subtraction bounds are checked exports of
+   `area_positive_contains_lo_corner`, `area_split_x`, `area_split_y` and
+   `area_hull_intersect_bound`. `axis_point_equal`, `axis_within`, `axis_span`,
+   `box_with_lo`, `box_with_hi`, `box_equal`, generic multiplication bounds,
+   per-axis lemmas, proof transport helpers, the subtraction chain helper,
+   and the hull-intersection span and excess product lemmas stay private.
+   Generic subtraction bounds are checked exports of
    `Data.Numeric.Nat.Order`.
 3. **Source map.** Definition contains the constructors and operations,
    followed by the checked laws and private scaffolding. Using it points to
@@ -3127,8 +3682,13 @@ this interface.
      ../../../../crates/ken-elaborator/tests/cat_geometry_box_area_split_y.rs)
    checks the law application, both computation-only refusals and the
    dropped-premise refusal without running the official conformance runner.
-   All twenty authored seeds supplement rather than replace the checked
-   generic law bodies.
+   The [hull-intersection area seed][area-bound-seed] pairs an open law
+   application with disjoint and overlapping slack cases and a false bound
+   that drops the intersection area. Its [package test][area-bound-test]
+   checks corresponding clients without running the conformance seed.
+   These seeds supplement rather than replace the checked generic law bodies.
 
+[area-bound-seed]: ../../../../conformance/stdlib/geometry/seed-area-hull-intersect-bound.md
+[area-bound-test]: ../../../../crates/ken-elaborator/tests/cat_geometry_box_area_hull_intersect_bound.rs
 [id]: ../../../../conformance/stdlib/geometry/seed-box-intersect-hull-idempotence.md
 [scale-seed]: ../../../../conformance/stdlib/geometry/seed-manhattan-scale.md
