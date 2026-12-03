@@ -6783,7 +6783,7 @@ impl<'a> Lowering<'a> {
                                     1 + position,
                                     argument,
                                 )?;
-                        self.lower_expr(builder, argument, producer_env)
+                        self.lower_declaration_argument(builder, reference, position, argument, producer_env)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 // `RT-DECL-CLOSURE-PORT` `D4`, consumer 2 of 3. The declared
@@ -14040,7 +14040,7 @@ impl<'a> Lowering<'a> {
     /// values, not lexical children, so it has no carried capture to find and
     /// projecting it as one would conflate the two provenances the ABI keeps
     /// apart.
-    fn lower_binder(
+    pub(super) fn lower_binder(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         occurrence: SourceOccurrence<'_>,
@@ -18661,7 +18661,7 @@ impl<'a> Lowering<'a> {
                                     1 + position,
                                     argument,
                                 )?;
-                                self.lower_expr(builder, argument, env)
+                                self.lower_declaration_argument(builder, reference, position, argument, env)
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         self.with_grafted_spine_call_source(static_origin, |this| {

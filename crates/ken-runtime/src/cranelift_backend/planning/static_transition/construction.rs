@@ -296,6 +296,7 @@ impl<'src> Planner<'src> {
                 declaration_occurrences: BTreeMap::new(),
                 declaration_entries: BTreeMap::new(),
                 declaration_call_targets: BTreeMap::new(),
+                closure_arguments: super::closure_arguments::ClosureArgumentPlan::default(),
                 trap_catalog: Vec::new(),
                 source_occurrences: Vec::new(),
                 join_results: Vec::new(),
@@ -1410,6 +1411,11 @@ impl<'src> Planner<'src> {
             &declaration_origins,
             root_entry,
             root_ingress,
+        )?;
+        self.plan.closure_arguments = super::closure_arguments::plan_closure_arguments(&self.plan)?;
+        super::abi::install_closure_argument_abi(
+            &mut self.plan.abi,
+            &self.plan.closure_arguments.specializations,
         )?;
         let (
             continuation_specializations,
@@ -2777,6 +2783,7 @@ mod tests {
                 AbiUnitDefinition::SchedulingEntry { .. } => "SchedulingEntry",
                 AbiUnitDefinition::CallableDeclaration { .. } => "CallableDeclaration",
                 AbiUnitDefinition::ClosureBody { .. } => "ClosureBody",
+                AbiUnitDefinition::ClosureArgumentSpecialization { .. } => "ClosureArgumentSpecialization",
                 AbiUnitDefinition::ContinuationSpecialization { .. } => {
                     "ContinuationSpecialization"
                 }

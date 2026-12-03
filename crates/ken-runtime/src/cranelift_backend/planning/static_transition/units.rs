@@ -302,6 +302,7 @@ impl StaticTransitionPlan<'_> {
                             } => Some(defining_origin),
                             AbiUnitDefinition::SchedulingEntry { .. }
                             | AbiUnitDefinition::CallableDeclaration { .. }
+                            | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                             | AbiUnitDefinition::ContinuationSpecialization { .. }
                             | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
                         })
@@ -331,9 +332,9 @@ impl StaticTransitionPlan<'_> {
                 defining_origin, ..
             } = worker.definition()
             else {
-                return Err(planner_error(
-                    "a non-source emission is not a retained closure body",
-                ));
+                // Specialized declarations are independent emissions but not
+                // retained realizations of a checked-IH recursor.
+                continue;
             };
             let matching = self
                 .edges
@@ -374,6 +375,29 @@ impl StaticTransitionPlan<'_> {
                 });
             }
         }
+        calls.retain(|call| !self.closure_arguments.static_declarations.contains(&call.caller));
+        for edge in &mut calls {
+            if edge.kind != EmittableCallKind::Declaration {
+                continue;
+            }
+            let Some(target) = self.closure_arguments.targets.get(&edge.call_site_origin) else { continue };
+            let id = match target {
+                super::closure_arguments::ClosureArgumentTarget::Interned(id) => *id,
+                super::closure_arguments::ClosureArgumentTarget::SelfForward => {
+                    let Some(unit) = units.iter().find(|unit| unit.function() == edge.caller) else {
+                        return Err(planner_error("closure argument self-call has no emitted caller"));
+                    };
+                    let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() else {
+                        return Err(planner_error("closure argument self-forward left its specialization"));
+                    };
+                    specialization
+                }
+            };
+            let descriptor = self.abi.closure_argument_descriptors.get(id.0 as usize)
+                .ok_or_else(|| planner_error("closure argument call has no target ABI"))?;
+            edge.callee = descriptor.function;
+            edge.callee_origin = StaticOriginId(descriptor.planned_node.0);
+        }
         Ok(calls)
     }
 
@@ -399,7 +423,8 @@ impl StaticTransitionPlan<'_> {
             // come from `context.worker_body_origin()` and `D2f`'s from
             // `claim.producer_body()` — so the membership test names the body
             // axis, exactly as `unit.body_occurrence()` does.
-            .filter(|unit| !dispositions.contains_key(&unit.body_occurrence()))
+            .filter(|unit| !self.closure_arguments.static_declarations.contains(&unit.function())
+                && !dispositions.contains_key(&unit.body_occurrence()))
             .collect())
     }
 
@@ -467,6 +492,7 @@ impl StaticTransitionPlan<'_> {
         self.abi
             .descriptors
             .iter()
+            .chain(&self.abi.closure_argument_descriptors)
             .map(|descriptor| {
                 let start = descriptor.slots.start as usize;
                 let end = start
@@ -979,6 +1005,7 @@ mod tests {
                 AbiUnitDefinition::ClosureBody { .. } => Some(descriptor),
                 AbiUnitDefinition::SchedulingEntry { .. }
                 | AbiUnitDefinition::CallableDeclaration { .. }
+                | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
                 | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
             })

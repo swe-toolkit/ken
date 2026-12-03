@@ -1481,6 +1481,43 @@ impl<'a> Lowering<'a> {
         /// differently (ordinary child occurrences, producer-env child occurrences,
         /// source-machine operands). What they must NOT differ on is what happens
         /// afterwards.
+        pub(super) fn call_closure_argument_specialization(
+            &self,
+            reference: StaticOriginId,
+        ) -> Result<Option<&crate::cranelift_backend::planning::PlannedClosureArgumentSpecialization>, CraneliftBackendError> {
+            let Some(PendingVisFrameOwner::Unit(function)) = self.function_local.declaration_calls.get(&reference)
+                .and_then(|target| target.frame_owner) else { return Ok(None) };
+            for unit in self.static_transition_plan.emittable_units()? {
+                if unit.function() != function { continue; }
+                if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() {
+                    return self.static_transition_plan.closure_argument_specialization(specialization).map(Some);
+                }
+                break;
+            }
+            Ok(None)
+        }
+
+        pub(super) fn lower_declaration_argument(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            reference: StaticOriginId,
+            position: usize,
+            argument: SourceOccurrence<'_>,
+            env: &[LoweringEnvironmentBinding],
+        ) -> Result<LoweringEnvironmentBinding, CraneliftBackendError> {
+            let static_argument = self.call_closure_argument_specialization(reference)?
+                .is_some_and(|record| record.arguments.iter().any(|arg| arg.position as usize == position));
+            if static_argument {
+                if let RuntimeExpr::Var(index) = argument.expr {
+                    return env.get(*index as usize).cloned().ok_or_else(|| unsupported(
+                        LoweringCause::PlannerInvariant, "ClosureArgument", "static formal has no in-scope lowering binding",
+                    ));
+                }
+                return self.lower_binder(builder, argument, env);
+            }
+            self.lower_expr(builder, argument, env).map(LoweringEnvironmentBinding::Value)
+        }
+
         pub(super) fn call_declaration_closure_unit(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
@@ -1488,7 +1525,7 @@ impl<'a> Lowering<'a> {
             symbol: &RuntimeSymbol,
             params: &[String],
             captures: Vec<LoweringOperand>,
-            args: Vec<LoweringOperand>,
+            args: Vec<LoweringEnvironmentBinding>,
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             // ⛔⛔ **The pending checked-recursion marker is CONSUMED here.**
             //
@@ -1521,12 +1558,48 @@ impl<'a> Lowering<'a> {
                     ),
                 ));
             }
+            let specialization = self.call_closure_argument_specialization(reference)?.cloned();
+            let mut inputs = Vec::new();
+            let mut lexical = Vec::new();
+            for (position, argument) in args.into_iter().enumerate() {
+                let planned = specialization.as_ref().and_then(|spec|
+                    spec.arguments.iter().find(|argument| argument.position as usize == position));
+                let Some(planned) = planned else {
+                    inputs.push(argument.value_at("a declaration-call argument")?.clone());
+                    continue;
+                };
+                let captures = match argument {
+                    LoweringEnvironmentBinding::StaticWorker(worker)
+                        if worker.closure_origin == planned.closure_origin
+                            && worker.body_origin == planned.body_origin => worker.captures,
+                    LoweringEnvironmentBinding::Value(LoweringOperand::Specialized(Lowered::Closure {
+                        body, captures, boundary_environment: None, ..
+                    })) if body == planned.body_origin => captures,
+                    _ => return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                        "the lowered closure binding does not match the planner-resolved closure origin")),
+                };
+                if captures.len() != planned.captures as usize {
+                    return Err(unsupported(LoweringCause::PlannerInvariant, "ClosureArgument",
+                        "the lowered closure capture count does not match the planned ABI"));
+                }
+                for (index, value) in captures.into_iter().enumerate() {
+                    let carried = match value {
+                        LoweringOperand::Specialized(value) => {
+                            let origin = self.static_transition_plan.child_static_origin(planned.closure_origin, 1 + index)?;
+                            LoweringOperand::Carried(self.transfer_into_carrier(builder, origin, &value)?)
+                        }
+                        value => value,
+                    };
+                    lexical.push(carried);
+                }
+            }
             self.validate_declaration_unit_call(
                 reference,
                 symbol,
                 checked,
                 params.len(),
-                captures.len(),
+                inputs.len(),
+                captures.len() + lexical.len(),
             )?;
             // ⭐ The consumed template id is carried from the validation that
             // accepted it to the emission that realizes it — one value, one path.
@@ -1540,11 +1613,11 @@ impl<'a> Lowering<'a> {
                 Some(InvocationTemplateRef::ComputationalIHCall(_)) => None,
                 None => None,
             };
-            let mut inputs = args;
             // `D7` — the captures are already phase-bearing: a carried capture
             // passes as its existing word and a specialized one is unchanged. The
             // former `map(Specialized)` here asserted a phase the edge now owns.
             inputs.extend(captures);
+            inputs.extend(lexical);
             self.call_declared_declaration_unit(builder, reference, &inputs, checked_template)
         }
 }
@@ -1606,6 +1679,7 @@ impl<'a> Lowering<'a> {
             symbol: &RuntimeSymbol,
             checked: Option<CheckedRecursiveInvocationInstance>,
             params: usize,
+            abi_parameters: usize,
             captures: usize,
         ) -> Result<(), CraneliftBackendError> {
             // ── The identity join, half one: the planner's resolved target class.
@@ -1649,7 +1723,8 @@ impl<'a> Lowering<'a> {
                 // two coincide -- but agreement on the current population is not
                 // authority, and a split-axis unit elsewhere in the same plan could
                 // false-match a call that names an entry.
-                if unit.entry_origin() != declared.origin {
+                if unit.entry_origin() != declared.origin
+                    || declared.frame_owner != Some(PendingVisFrameOwner::Unit(unit.function())) {
                     continue;
                 }
                 if found.is_some() {
@@ -1667,6 +1742,7 @@ impl<'a> Lowering<'a> {
             if !matches!(
                 unit.definition(),
                 AbiUnitDefinition::CallableDeclaration { .. }
+                    | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
             ) {
                 return Err(backend(BackendFailure::PlannerInvariant(format!(
                     "declaration call to {symbol} resolves a target that is not a declaration-owned \
@@ -1700,7 +1776,7 @@ impl<'a> Lowering<'a> {
             // meaningful if the descriptor's leading run is exactly that many
             // `Parameter` slots followed by exactly that many `Capture` slots, each
             // densely ordinalled within its own kind-run.
-            let mut expected = (0..params)
+            let mut expected = (0..abi_parameters)
                 .map(|ordinal| (AbiSlotKind::Parameter, ordinal as u32))
                 .chain((0..captures).map(|ordinal| (AbiSlotKind::Capture, ordinal as u32)));
             for slot in unit.slots() {
@@ -2163,6 +2239,10 @@ impl<'a> Lowering<'a> {
                     // must notice a real call that no entry accounts for.
                     return Ok(operand);
                 }
+                let owner = self.defining_unit.ok_or_else(|| backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "an emitted checked call has no defining unit".to_string(),
+                ))?;
                 let ledger = self.checked_call_ledger.as_mut().ok_or_else(|| {
                     backend_module(LoweringCause::PlannerInvariant,
                         "a checked declaration-unit call was emitted outside the unit bundle pass"
@@ -2198,11 +2278,11 @@ impl<'a> Lowering<'a> {
                     callee: emitted_callee,
                     resolved: target_function,
                 };
-                ledger.record_emitted(call_template_id, record)?;
+                ledger.record_emitted(owner, call_template_id, record)?;
                 #[cfg(test)]
                 match mutation {
                     D5CloseoutMutation::DuplicateLedgerEntry => {
-                        ledger.record_emitted(call_template_id, record)?;
+                        ledger.record_emitted(owner, call_template_id, record)?;
                     }
                     D5CloseoutMutation::ExtraLedgerEntry => {
                         // ⚠ Keyed off the real template so each call site adds a
@@ -2210,7 +2290,7 @@ impl<'a> Lowering<'a> {
                         // the duplicate check at the second call site instead, and
                         // this row would measure duplication rather than the
                         // planned-set membership it names.
-                        ledger.record_emitted(call_template_id ^ u64::MAX, record)?;
+                        ledger.record_emitted(owner, call_template_id ^ u64::MAX, record)?;
                     }
                     D5CloseoutMutation::Exact
                     | D5CloseoutMutation::SuppressLedgerEntry
