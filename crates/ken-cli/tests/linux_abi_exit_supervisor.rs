@@ -361,11 +361,12 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
 }
 
 /// Transition sentinel for RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT.
-/// MEASURED: the first coded error is E0079 at a performed-call scrutinee,
-/// with no artifacts. CLAIMED: the supervisor reaches this erasure gap.
-/// GAP: native planning is not reached; this does not pin claim/readiness.
+/// MEASURED: native build first refuses run_actions at formal 7, with no
+/// artifacts. CLAIMED: the callback guard rejects the pure path through the
+/// unconsumed bracket scrutinee. GAP: the diagnostic names the callee, not the
+/// scrutinee producer; this does not pin claim/readiness or native planning.
 #[test]
-fn supervisor_native_build_refuses_performed_call_scrutinee() {
+fn supervisor_native_build_refuses_uncertified_run_actions() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -383,10 +384,13 @@ fn supervisor_native_build_refuses_performed_call_scrutinee() {
         .lines()
         .find(|line| line.starts_with("error["))
         .unwrap_or_else(|| panic!("expected a native error, got {stderr:?}"));
-    assert!(
-        first_error.starts_with("error[E0079]")
-            && first_error.contains("[performed_call_scrutinee_not_direct]"),
-        "{first_error}"
+    assert_eq!(
+        first_error,
+        concat!(
+            "error[E0079]: ken native-build: unsupported checked-core expression lowering for ",
+            "decl:native-program::main [host_answer_member_not_performed]: ",
+            "decl:native-program::run_actions requires a host-lowered closure at formal parameter 7"
+        )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
 }
