@@ -4579,7 +4579,7 @@ fn lower_checked_host_computation(
                     &scrutinee_path,
                     plans,
                     nested_oriented_parent,
-                    Some(spine),
+                    None,
                 )?
             } else {
                 None

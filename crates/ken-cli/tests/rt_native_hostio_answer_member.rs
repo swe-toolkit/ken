@@ -7,6 +7,10 @@ use std::process::Command;
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
 fn row(name: &str, exit: i32, stdout: &[u8], refusal: Option<&str>) {
+    row_with_inputs(name, &[("abc", exit, stdout)], refusal);
+}
+
+fn row_with_inputs(name: &str, inputs: &[(&str, i32, &[u8])], refusal: Option<&str>) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/native_hostio_answer_member")
         .join(format!("{name}.ken"));
@@ -19,19 +23,25 @@ fn row(name: &str, exit: i32, stdout: &[u8], refusal: Option<&str>) {
         cmd.current_dir(root.path());
         cmd
     };
-    let interpreted = ken()
-        .arg("run")
-        .arg(&source)
-        .args(["--", "abc"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        interpreted.status.code(),
-        Some(exit),
-        "{name}: {interpreted:?}"
-    );
-    assert_eq!(interpreted.stdout, stdout, "{name}: interpreter stdout");
-    assert!(interpreted.stderr.is_empty(), "{name}: {interpreted:?}");
+    let interpreted: Vec<_> = inputs
+        .iter()
+        .map(|&(arg, exit, stdout)| {
+            let output = ken()
+                .arg("run")
+                .arg(&source)
+                .args(["--", arg])
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.code(),
+                Some(exit),
+                "{name} {arg:?}: {output:?}"
+            );
+            assert_eq!(output.stdout, stdout, "{name} {arg:?}: interpreter stdout");
+            assert!(output.stderr.is_empty(), "{name} {arg:?}: {output:?}");
+            output
+        })
+        .collect();
     let built = ken()
         .arg("native-build")
         .arg(&source)
@@ -57,18 +67,26 @@ fn row(name: &str, exit: i32, stdout: &[u8], refusal: Option<&str>) {
         executable.starts_with(artifacts.path()) && executable.is_file(),
         "{name}: {executable:?}"
     );
-    let native = Command::new(executable)
-        .current_dir(root.path())
-        .arg("abc")
-        .output()
-        .unwrap();
-    assert_eq!(
-        native.status.code(),
-        interpreted.status.code(),
-        "{name}: {native:?}"
-    );
-    assert_eq!(native.stdout, interpreted.stdout, "{name}: native stdout");
-    assert_eq!(native.stderr, interpreted.stderr, "{name}: native stderr");
+    for ((arg, _, _), interpreted) in inputs.iter().zip(interpreted) {
+        let native = Command::new(&executable)
+            .current_dir(root.path())
+            .arg(arg)
+            .output()
+            .unwrap();
+        assert_eq!(
+            native.status.code(),
+            interpreted.status.code(),
+            "{name} {arg:?}: {native:?}"
+        );
+        assert_eq!(
+            native.stdout, interpreted.stdout,
+            "{name} {arg:?}: native stdout"
+        );
+        assert_eq!(
+            native.stderr, interpreted.stderr,
+            "{name} {arg:?}: native stderr"
+        );
+    }
 }
 
 // Durable parity. MEASURED: native and interpreter status and streams
@@ -96,13 +114,20 @@ parity! {
     c8b_pure2: 4, b"";
 }
 
-// Durable parity for the computational Match scrutinee. MEASURED: input abc
-// selects the carried tree (exit 7, empty streams), not the callback body.
-// CLAIMED: native build certifies the callback at this scrutinee call site.
-// GAP: this does not exercise callback execution in the other branch.
+// Refusal sentinel. MEASURED: native build refuses at go's fourth formal,
+// with no artifacts; the interpreter runs both the carried-tree and callback
+// branches. CLAIMED: no direct-style certificate reaches this data-lane call.
+// GAP: a tree-returning callback for this mixed member is not yet supported.
 #[test]
 fn c10_match_scrutinee() {
-    row("c10_match_scrutinee", 7, b"", None);
+    row_with_inputs(
+        "c10_match_scrutinee",
+        &[("abc", 7, b""), ("", 1, b"k")],
+        Some(concat!(
+            "decl:native-program::main [host_answer_member_not_performed]: ",
+            "decl:native-program::go requires a host-lowered closure at formal parameter 4"
+        )),
+    );
 }
 
 // Transition sentinel, until a checked producer route carries a direct-style
