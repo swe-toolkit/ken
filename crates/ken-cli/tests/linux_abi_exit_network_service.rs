@@ -408,8 +408,11 @@ fn invalid_arguments_do_not_start_the_listener() {
 }
 
 /// Transition sentinel. MEASURED: exit 1, no artifacts, first diagnostic
-/// E0079 at host_answer_member_not_performed. CLAIMED: this example reaches
-/// the non-direct HostIO answer boundary. GAP: this is not native parity.
+/// E0079 at host_answer_member_not_performed. CLAIMED: a recursive loop
+/// calling a recursive action runner that answers through its continuation
+/// parameter reaches the non-direct HostIO answer boundary. The fixture
+/// preserves that call shape without the service's policy or socket setup.
+/// GAP: this does not build the full example or establish native parity.
 /// RT-NATIVE-HOSTIO-ANSWER-MEMBER-DIRECT-STYLE must update the sentinel to
 /// the next measured refusal or replace it with parity when the gap closes.
 #[test]
@@ -419,9 +422,11 @@ fn native_refuses_at_the_hostio_answer_member_boundary() {
     fs::create_dir(&artifacts).unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
+    let source =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/line_service_hostio_answer.ken");
     let mut run = Run::spawn(
         root,
-        &[Path::new("native-build"), &example(), &artifacts, &profile],
+        &[Path::new("native-build"), &source, &artifacts, &profile],
     );
     let status = run.wait(BUILD);
     let stderr = run.log("stderr");
