@@ -31,15 +31,13 @@ pub(crate) enum Role {
         fence: RawFd,
         ack: RawFd,
     },
-    /// No marker, or one naming pipes this process does not hold and not
-    /// written by its parent.
+    /// No authenticated channels and no parseable claim naming the actual parent.
     Parent,
-    /// This process's parent wrote a marker naming pipes it does not hold.
+    /// The marker claims the actual parent, but its channels cannot be authenticated.
     ProtocolFault,
 }
 
-/// Remove the marker before any child process starts. Holding both named
-/// pipes authenticates this child even when its parent died before `role()`.
+/// Remove the marker before starting any child process.
 pub(crate) fn role() -> Role {
     let marker = std::env::var_os(WORKER_CHILD_VAR);
     std::env::remove_var(WORKER_CHILD_VAR);
@@ -47,64 +45,42 @@ pub(crate) fn role() -> Role {
         return Role::Parent;
     };
     let fields: Vec<&str> = marker.split(':').collect();
-    let [fault, pid, fault_dev, fault_ino, lifeline, life_dev, life_ino, fence, fence_dev, fence_ino, ack, ack_dev, ack_ino] =
-        fields[..]
-    else {
-        return Role::Parent;
-    };
-    let fence_channels = (
-        fence.parse::<RawFd>(),
-        fence_dev.parse::<u64>(),
-        fence_ino.parse::<u64>(),
-        ack.parse::<RawFd>(),
-        ack_dev.parse::<u64>(),
-        ack_ino.parse::<u64>(),
-    );
-    let (Ok(fence), Ok(fence_dev), Ok(fence_ino), Ok(ack), Ok(ack_dev), Ok(ack_ino)) =
-        fence_channels
-    else {
-        return Role::Parent;
-    };
-    let (
-        Ok(fault),
-        Ok(pid),
-        Ok(fault_dev),
-        Ok(fault_ino),
-        Ok(lifeline),
-        Ok(life_dev),
-        Ok(life_ino),
-    ) = (
-        fault.parse::<RawFd>(),
-        pid.parse::<libc::pid_t>(),
-        fault_dev.parse::<u64>(),
-        fault_ino.parse::<u64>(),
-        lifeline.parse::<RawFd>(),
-        life_dev.parse::<u64>(),
-        life_ino.parse::<u64>(),
-    )
-    else {
-        return Role::Parent;
-    };
-    // Holding both named pipes is the child evidence; no descendant inherits
-    // them. A dead parent changes getppid but closes the lifeline writer.
-    if pipe_identity(fault) == Some((fault_dev, fault_ino))
-        && pipe_identity(lifeline) == Some((life_dev, life_ino))
-        && pipe_identity(fence) == Some((fence_dev, fence_ino))
-        && pipe_identity(ack) == Some((ack_dev, ack_ino))
-    {
-        return Role::Child {
-            fault,
-            lifeline,
-            fence,
-            ack,
-        };
+    if let Some(child) = held_channels(&fields) {
+        return child;
     }
+    // Field 2 is the parent PID in both layouts. A claim naming the actual
+    // parent without authenticated channels is a protocol fault, not a re-exec.
+    let claimed = fields
+        .get(1)
+        .and_then(|pid| pid.parse::<libc::pid_t>().ok());
     // SAFETY: getppid(2) has no preconditions and cannot fail.
-    if pid == unsafe { libc::getppid() } {
+    if claimed == Some(unsafe { libc::getppid() }) {
         Role::ProtocolFault
     } else {
         Role::Parent
     }
+}
+
+/// Authenticate by all four held pipes even if the parent died before `role()`.
+/// A dead parent changes `getppid` but closes the lifeline writer.
+fn held_channels(fields: &[&str]) -> Option<Role> {
+    let &[fault, pid, fault_dev, fault_ino, lifeline, life_dev, life_ino, fence, fence_dev, fence_ino, ack, ack_dev, ack_ino] =
+        fields
+    else {
+        return None;
+    };
+    pid.parse::<libc::pid_t>().ok()?;
+    let channel = |fd: &str, dev: &str, ino: &str| -> Option<RawFd> {
+        let fd = fd.parse::<RawFd>().ok()?;
+        let identity = (dev.parse::<u64>().ok()?, ino.parse::<u64>().ok()?);
+        (pipe_identity(fd) == Some(identity)).then_some(fd)
+    };
+    Some(Role::Child {
+        fault: channel(fault, fault_dev, fault_ino)?,
+        lifeline: channel(lifeline, life_dev, life_ino)?,
+        fence: channel(fence, fence_dev, fence_ino)?,
+        ack: channel(ack, ack_dev, ack_ino)?,
+    })
 }
 
 /// `(st_dev, st_ino)` of `fd` when it is an open FIFO.
