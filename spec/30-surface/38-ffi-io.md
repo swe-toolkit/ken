@@ -2571,14 +2571,21 @@ or a broader cryptographic guarantee.
 > supersedes the wait order, report masks and registration bounds.
 > Inc A landed at `56b358555`. Inc B is specified below; this contract
 > is not evidence of its implementation or execution.
+> `PX12-NATIVE-READINESS-PARITY` makes `ReadinessOpen`,
+> `ReadinessRegister`, `ReadinessDeregister` and `ReadinessWait`
+> `NativeTested` on the checked interpreter and native lanes.
+> `ReadinessRearm` and the event-counter, timer, signal-claim and
+> nonblocking socket operations remain interpreter-only. This operation
+> roster does not establish the candidate's parity acceptance results.
 
 Inc A covers `SocketStream`, `SocketListener` and `SocketDatagram` on
 the host and checked interpreter. The types already include the child
 interest in Inc A, but registration of a held `ChildProcess` then
 returns `ResourceHostIO IOError.Unsupported` after resource admission.
 Child registration, the known-exit sweep and the system-error context
-below are Inc B, on landed Inc A. The native lane refuses the four new
-operations in both increments.
+below are Inc B, on landed Inc A. The native lane refused the four new
+operations in both increments; `PX12-NATIVE-READINESS-PARITY` makes them
+native (§1.16.4).
 
 #### 1.16.1 Public types and operations
 
@@ -2891,27 +2898,42 @@ admission of either its own grant or another live member's grant.
 
 #### 1.16.4 Lane refusal, integration and successors
 
-The readiness host operations, including `ReadinessRearm`, are
-nonambient and `RepresentedUnavailable`.
-The shared executor admits them through `executor_admits`. They are not
-in `CRANELIFT_HOST_EFFECT_CONSUMERS_V1` and have no native emitters.
-The existing `represented_unavailable_lane` check in returned-`Vis`
-planning and effect lowering refuses a native build that uses them with
-`N0001` (`native.fragment`, `LoweringCause::Fragment`):
-`effect <owner>::FSOp.<code> is a represented unavailable lane`, with
-decimal codes 2305–2309 for the operations in §1.16.1, in table order.
-The event-counter codes are 2310–2312 (§1.16.5), the timer codes are
-2313–2316 (§1.16.6), and the signal-claim codes are 2317–2318
-(§1.16.7). For an edge or one-shot program using only the
-§1.16.1 readiness operations, the first readiness refusal can name any
-applicable code in 2305–2309, not necessarily 2309.
-In the C ABI catalog, `ReadinessRearm` (`0905`) is `unavailable` and uses
-the same record shape as `ReadinessDeregister`.
-The existing `require_native_operation_v1` gate refuses with
-`OperationUnavailable`; the native request decoder refuses these
-operations (`Err(-3)`). The stream-only native control remains admitted.
-No new native lowering is authorized beyond exhaustive unavailable
-arms (`=> None`) and the resource-kind role arm.
+`ReadinessRearm` and the event-counter, timer and signal-claim operations
+are nonambient and remain `RepresentedUnavailable`. The shared executor
+admits them through `executor_admits` on the interpreter lane. They are
+not in `CRANELIFT_HOST_EFFECT_CONSUMERS_V1` and have no native emitters.
+The `represented_unavailable_lane` check in returned-`Vis` planning and
+effect lowering refuses a native build that uses them with `N0001`
+(`native.fragment`, `LoweringCause::Fragment`):
+`effect <owner>::FSOp.<code> is a represented unavailable lane`.
+The decimal code is 2309 for rearm, 2310–2312 for event counters
+(§1.16.5), 2313–2316 for timers (§1.16.6), and 2317–2318 for signal
+claims (§1.16.7). In the C ABI catalog, `ReadinessRearm` (`0x0905`) is
+`unavailable` and uses the same record shape as `ReadinessDeregister`.
+The `require_native_operation_v1` gate refuses unavailable operations
+with `OperationUnavailable`; the native request decoder refuses them
+with `Err(-3)`. The stream-only native control remains admitted.
+
+**Native parity.** `ReadinessOpen`, `ReadinessRegister`,
+`ReadinessDeregister` and `ReadinessWait` (codes `0x0901`–`0x0904` in
+that order) are `NativeTested`. An otherwise native-eligible program
+using these operations must build and report the same readiness
+outcomes and errors as the checked interpreter. The previous
+represented-unavailable refusal no longer applies to these four
+operations. The native C ABI carries a count-prefixed list of four-byte
+events in ascending tag order, with count zero for `ReadinessExpired`.
+The native wait request carries whether its deadline is in domain; the
+shared executor admits the set before returning `InvalidInput` for an
+out-of-domain deadline, as required by §1.16.3 step 1.
+
+`LevelTriggered`, `EdgeTriggered` and `OneShot` all pass through native
+registration to the same host fit checks. Edge-triggered and one-shot
+registrations can report their first readiness natively; their
+nonblocking drain operations (§1.13.4) and `ReadinessRearm` remain
+`RepresentedUnavailable`. The `MODES` fixture uses rearm and no
+nonblocking drain, so its native build still refuses with `N0001` at
+`FSOp.2309`, not at a registration mode. No new kernel rule, trusted
+postulate or host facility is authorized.
 
 Inc A introduces the host operations and Ken surface together, not in
 a host-first split. The AC-0 consumer census applies to hand lists and
@@ -2927,8 +2949,10 @@ origin-offset consumers. Use the normal owner insertion for the set,
 not the socket-owner insertion. Reconcile exact unavailable-operation,
 resource-kind and role rosters, including the Spec and conformance kind
 counts, rather than leaving silent omissions. The native-tested and
-native consumer rosters do not gain any rows here; derive inventories
-where applicable and add no literal operation or kind count pins.
+native consumer rosters gain no rows in Inc A. The later
+`PX12-NATIVE-READINESS-PARITY` slice adds the four original readiness
+operations to both rosters. Derive inventories where applicable and
+add no literal operation or kind count pins.
 `PX12-NONBLOCKING` Inc B applies the same census to the appended
 operation and the extended mode inventory, including checked mode IDs,
 operation pairs and Strict exports.
@@ -2966,9 +2990,9 @@ refusal.
 in §1.16.7. Signal readiness can end a wait; `sleep_until` remains
 uncancellable.
 `PX12-NATIVE-READINESS-PARITY` adds native lowering of the original four
-readiness operations after Inc B of readiness wait. The remaining
-successors do not change this contract in advance. This slice adds no
-kernel rule or trusted postulate.
+readiness operations as specified above. The remaining successors do
+not change this contract in advance. This slice adds no kernel rule or
+trusted postulate.
 
 #### 1.16.5 Event counters
 
