@@ -1775,6 +1775,7 @@ mod tests {
     fn closure_argument_owner_fixture(
         with_continuation: bool,
         with_unresolved_call: bool,
+        lexical_seed: bool,
     ) -> (RuntimeExpr, RuntimeDeclaration) {
         const D: &str = "decl:fixture::d2";
         let (_, mut declaration) = d2_declaration_and_anonymous_closure();
@@ -1786,23 +1787,25 @@ mod tests {
             args: vec![flag, arg],
         };
         let bool_expr = |b| RuntimeExpr::Value(RuntimeValue::Bool(b));
-        // Use the ordinary declaration seed, as in c8. A lexical seed
+        let params = vec!["flag".to_owned(), "k".to_owned()];
+        let body = Box::new(RuntimeExpr::If {
+            scrutinee: Box::new(RuntimeExpr::Var(1)),
+            then_expr: Box::new(RuntimeExpr::Call {
+                callee: Box::new(RuntimeExpr::Var(0)), args: vec![],
+            }),
+            else_expr: Box::new(RuntimeExpr::If {
+                scrutinee: Box::new(bool_expr(false)),
+                then_expr: Box::new(call_d(bool_expr(true), RuntimeExpr::Var(0))),
+                else_expr: if with_continuation { pure_match } else { Box::new(bool_expr(false)) },
+            }),
+        });
+        // The ordinary seed is what erasure produces. The lexical fixture
         // independently plans a boundary environment at the declaration.
         declaration.kind = RuntimeDeclarationKind::Transparent {
-            body: RuntimeExpr::Closure {
-                captures: vec![],
-                params: vec!["flag".to_owned(), "k".to_owned()],
-                body: Box::new(RuntimeExpr::If {
-                    scrutinee: Box::new(RuntimeExpr::Var(1)),
-                    then_expr: Box::new(RuntimeExpr::Call {
-                        callee: Box::new(RuntimeExpr::Var(0)), args: vec![],
-                    }),
-                    else_expr: Box::new(RuntimeExpr::If {
-                        scrutinee: Box::new(bool_expr(false)),
-                        then_expr: Box::new(call_d(bool_expr(true), RuntimeExpr::Var(0))),
-                        else_expr: if with_continuation { pure_match } else { Box::new(bool_expr(false)) },
-                    }),
-                }),
+            body: if lexical_seed {
+                RuntimeExpr::LexicalClosure { captures: vec![], params, body }
+            } else {
+                RuntimeExpr::Closure { captures: vec![], params, body }
             },
         };
         let closure = |b| RuntimeExpr::LexicalClosure {
@@ -1838,24 +1841,33 @@ mod tests {
 
     // Transition sentinel: HOSTIO's per-emitter ownership supersedes R4
     // when it admits this continuation composition.
+    fn assert_r4_for_owner_fixture(unresolved_call: bool, lexical_seed: bool) {
+        let (root, declaration) = closure_argument_owner_fixture(true, unresolved_call, lexical_seed);
+        let error = match plan_closure_argument_owner_fixture(&root, &declaration) {
+            Ok(plan) => panic!("un-emitted declaration still owns a continuation: {:?}", plan.continuation_call_identities().unwrap().iter().map(|call| call.emission_owner()).collect::<BTreeSet<_>>()),
+            Err(error) => error,
+        };
+        let expected = crate::cranelift_backend::surface::unsupported(
+            LoweringCause::Fragment, "ClosureArgument",
+            "an occurrence in decl:fixture::d2 has a plan owned per declaration, which a closure-argument specialization does not own",
+        );
+        assert_eq!(format!("{error:?}"), format!("{expected:?}"));
+    }
+
     #[test]
     fn o1_continuation_owner_refuses_with_r4_before_r2() {
-        for with_unresolved_call in [false, true] {
-            let (root, declaration) = closure_argument_owner_fixture(true, with_unresolved_call);
-            let Err(error) = plan_closure_argument_owner_fixture(&root, &declaration) else {
-                panic!("a continuation record still names the un-emitted declaration");
-            };
-            let expected = crate::cranelift_backend::surface::unsupported(
-                LoweringCause::Fragment, "ClosureArgument",
-                "an occurrence in decl:fixture::d2 has a plan owned per declaration, which a closure-argument specialization does not own",
-            );
-            assert_eq!(format!("{error:?}"), format!("{expected:?}"));
-        }
+        assert_r4_for_owner_fixture(false, false);
+        assert_r4_for_owner_fixture(true, false);
+    }
+
+    #[test]
+    fn o1_lexical_seed_refuses_with_r4() {
+        assert_r4_for_owner_fixture(false, true);
     }
 
     #[test]
     fn o1_twin_without_continuation_has_two_specializations() {
-        let (root, declaration) = closure_argument_owner_fixture(false, false);
+        let (root, declaration) = closure_argument_owner_fixture(false, false, false);
         let plan = plan_closure_argument_owner_fixture(&root, &declaration).expect("literal twin plans");
         let sites = plan.executable_units().unwrap().into_iter().filter_map(|unit| {
             if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() {
