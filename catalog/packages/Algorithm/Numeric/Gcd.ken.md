@@ -17,6 +17,11 @@ The three data carriers come first in loader dependency order. `divides_gcd`
 is then the first function in the uninterrupted checked function/proof run,
 followed by its increasingly fundamental implementation support.
 
+The package exports `Divides` with its constructor `MkDivides`, `gcd`, the
+contract functions `divides_gcd`, `gcd_divides_left`, and `gcd_divides_right`,
+and the attached proof `gcd::comm`. The proof uses the imported
+`leq_nat_add_right_bound`, antisymmetry of `leq_nat`, and `mul::zero_l`.
+
 ```ken
 import Core.Classes.LawfulClasses (leq_nat)
 
@@ -25,11 +30,17 @@ import Core.Logic.Transport (cong, subst, sym, trans)
 import Data.Numeric.Nat.Arithmetic (add, mul, mul_add_distrib_r)
 
 import Data.Numeric.Nat.Order
-  (leq_nat_successor_bound, leq_nat_weaken_right, sub, mul_sub_distrib_r)
+  (leq_nat_successor_bound,
+    leq_nat_weaken_right,
+    leq_nat_add_right_bound,
+    sub,
+    mul_sub_distrib_r)
 
-data Divides (d : Nat) (n : Nat) : Type where {
+pub data Divides (d : Nat) (n : Nat) : Type where {
   MkDivides : (quotient : Nat) → Equal Nat n (mul d quotient) → Divides d n
 }
+
+export MkDivides
 
 data BoolView (value : Bool) : Type where {
   BoolIsTrue : Equal Bool value True → BoolView value;
@@ -44,16 +55,23 @@ data GcdSpec (a : Nat) (b : Nat) (g : Nat) : Type where {
     → GcdSpec a b g
 }
 
-fn divides_gcd
+pub fn divides_gcd
       (d : Nat) (a : Nat) (b : Nat) (da : Divides d a) (db : Divides d b)
     : Divides d (gcd a b) =
   gcd_spec_greatest a b (gcd a b) (gcd_spec a b) d da db
 
-fn gcd_divides_left (a : Nat) (b : Nat) : Divides (gcd a b) a =
+pub fn gcd_divides_left (a : Nat) (b : Nat) : Divides (gcd a b) a =
   gcd_spec_left a b (gcd a b) (gcd_spec a b)
 
-fn gcd_divides_right (a : Nat) (b : Nat) : Divides (gcd a b) b =
+pub fn gcd_divides_right (a : Nat) (b : Nat) : Divides (gcd a b) b =
   gcd_spec_right a b (gcd a b) (gcd_spec a b)
+
+pub proof comm for gcd (a : Nat) (b : Nat) : Equal Nat (gcd a b) (gcd b a) =
+  divides_antisym
+    (gcd a b)
+    (gcd b a)
+    (divides_gcd (gcd a b) b a (gcd_divides_right a b) (gcd_divides_left a b))
+    (divides_gcd (gcd b a) a b (gcd_divides_right b a) (gcd_divides_left b a))
 
 fn gcd_spec (a : Nat) (b : Nat) : GcdSpec a b (gcd a b) =
   gcd_fuel_spec
@@ -211,7 +229,7 @@ fn gcd_spec_left (a : Nat) (b : Nat) (g : Nat) (spec : GcdSpec a b g) : Divides 
     MkGcdSpec left right greatest ↦ left
   }
 
-fn gcd (a : Nat) (b : Nat) : Nat = gcd_fuel (Suc (add a b)) a b
+pub fn gcd (a : Nat) (b : Nat) : Nat = gcd_fuel (Suc (add a b)) a b
 
 fn gcd_fuel (fuel : Nat) (a : Nat) (b : Nat) : Nat =
   match fuel {
@@ -337,6 +355,58 @@ theorem leq_not_flip
         }
   }
 
+theorem divides_antisym (x : Nat) : (y : Nat) → Divides x y → Divides y x → Equal Nat x y =
+  match x {
+    Zero ↦
+      λy.
+        match y {
+          Zero ↦ λxy. λyx. Proved;
+          Suc y2 ↦ λxy. λyx. absurd (zero_divides_successor y2 xy)
+        };
+    Suc x2 ↦
+      λy.
+        match y {
+          Zero ↦ λxy. λyx. absurd (zero_divides_successor x2 yx);
+          Suc y2 ↦
+            λxy.
+              λyx.
+                (proof antisym for leq_nat)
+                  (Suc x2)
+                  (Suc y2)
+                  (divides_successor_bound (Suc x2) y2 xy)
+                  (divides_successor_bound (Suc y2) x2 yx)
+        }
+  }
+
+theorem divides_successor_bound
+      (d : Nat) (n : Nat) (h : Divides d (Suc n))
+    : Equal Bool (leq_nat d (Suc n)) True =
+  match h {
+    MkDivides q e ↦ multiple_successor_bound d n q e
+  }
+
+theorem multiple_successor_bound
+      (d : Nat) (n : Nat)
+    : (q : Nat) → Equal Nat (Suc n) (mul d q) → Equal Bool (leq_nat d (Suc n)) True =
+  λq.
+    match q {
+      Zero ↦ λe. absurd e;
+      Suc q2 ↦
+        λe.
+          trans
+            Bool
+            (leq_nat d (Suc n))
+            (leq_nat d (mul d (Suc q2)))
+            True
+            (cong Nat Bool (Suc n) (mul d (Suc q2)) (λz. leq_nat d z) e)
+            (leq_nat_add_right_bound (mul d q2) d)
+    }
+
+theorem zero_divides_successor (n : Nat) (h : Divides Zero (Suc n)) : Bottom =
+  match h {
+    MkDivides q e ↦ absurd (trans Nat (Suc n) (mul Zero q) Zero e ((proof zero_l for mul) q))
+  }
+
 fn divides_sub
       (d : Nat) (x : Nat) (y : Nat) (dx : Divides d x) (dy : Divides d y)
     : Divides d (sub x y) =
@@ -452,6 +522,11 @@ witness that the divisor also divides the computed gcd.  These declarations
 are `fn` rather than `theorem` because `Divides` deliberately retains its
 quotient as proof-relevant data in `Type`.
 
+`gcd::comm` applies the contract with the input witnesses exchanged to show
+that each gcd divides the other. Divisibility antisymmetry turns those two
+witnesses into equality, so the law does not depend on how the fuel search
+computes the gcd.
+
 ## Trust and derivation
 
 `gcd_fuel` is structural on its explicit fuel. The public fuel is one more
@@ -459,10 +534,11 @@ than the sum of the inputs; every positive subtraction step strictly lowers
 that sum. `Divides` is witness-bearing data, and the required laws are checked
 proof terms. `add`, its algebraic laws, `mul`, and `mul_add_distrib_r` retain
 their Arithmetic identities; `leq_nat` comes directly from LawfulClasses;
-`sub`, its cancellation and zero-left laws, right weakening, and the successor
-bound and multiplication over truncated subtraction retain their Order
-identities. The subtraction-distribution proof is imported rather than
-repeated privately. Equality transport uses `cong`, `subst`,
+`sub`, its cancellation and zero-left laws, right weakening, the successor
+bound, `leq_nat_add_right_bound`, and multiplication over truncated
+subtraction retain their Order identities. The subtraction-distribution
+proof is imported rather than repeated privately. Equality transport uses
+`cong`, `subst`,
 `sym`, and `trans` from their canonical provider. This package introduces no
 axiom,
 postulate, primitive, foreign declaration, or local replacement for those

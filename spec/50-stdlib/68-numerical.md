@@ -2411,3 +2411,81 @@ twin.
 Section 29 raises the public theorem count from sixty-eight to sixty-nine
 and leaves the public function count at nine. No operation or law type
 from §§1-28 changes.
+
+## 30. The gcd is public and commutes
+
+> **Section 30 status: DRAFT v0 (SPEC-NUMERICAL-GCD-PUBLIC-COMMUTES).**
+> Architect AC-0 (`evt_5yrxaw368m5j`) checked the public contract and
+> commutation law in scratch on `d5a807141`, without a new `Axiom`.
+> With LawfulClasses, Transport, OrdResult, Arithmetic and Order preloaded,
+> the exact trusted `GlobalId` set stayed unchanged (114 → 114), including
+> after the accepted client prefix. Gcd owned no trusted identity. This is
+> scratch evidence, not assembled AC-T or official conformance execution.
+
+`Algorithm.Numeric.Gcd` exports this data family, its constructor, and
+these four functions. Making them public does not change their bodies.
+
+```ken
+pub data Divides (d : Nat) (n : Nat) : Type where {
+  MkDivides : (quotient : Nat) → Equal Nat n (mul d quotient) → Divides d n
+}
+
+export MkDivides
+
+pub fn gcd (a : Nat) (b : Nat) : Nat
+
+pub fn divides_gcd
+      (d : Nat) (a : Nat) (b : Nat) (da : Divides d a) (db : Divides d b)
+    : Divides d (gcd a b)
+
+pub fn gcd_divides_left (a : Nat) (b : Nat) : Divides (gcd a b) a
+
+pub fn gcd_divides_right (a : Nat) (b : Nat) : Divides (gcd a b) b
+```
+
+`Divides d n` carries a natural quotient and a checked equality that
+`n` is `d` times that quotient. It is data in `Type`, so the three
+witness-producing contract members are functions, not theorems.
+Clients can construct their own witnesses with `MkDivides`. The two
+projections say `gcd a b` divides both inputs; `divides_gcd` says every
+common divisor divides that result. This greatest-divisor property is
+stated in the divisibility relation, not as a numerical comparison.
+
+The contract functions keep their existing positions. Immediately after
+`gcd_divides_right` and before `gcd_spec`, add this public Transparent
+checked proof, called as `(proof comm for gcd) a b`:
+
+```ken
+pub proof comm for gcd (a : Nat) (b : Nat) : Equal Nat (gcd a b) (gcd b a)
+```
+
+There is no premise, including when either input is zero. Apply
+`divides_gcd` to the left and right witnesses in swapped order to show
+that each gcd divides the other. Divisibility antisymmetry then gives
+value equality. When both values are zero, they agree. In a mixed case,
+zero cannot divide a successor because every multiple of zero is zero. If both
+values are successors, a quotient witnessing either divisibility is
+nonzero. Each divisor is then at most its multiple, and `leq_nat::antisym`
+concludes. This argument uses the public contract, not the fuel search.
+
+`divides_antisym`, `divides_successor_bound`, `multiple_successor_bound`
+and `zero_divides_successor` stay private, after `leq_not_flip` and before
+`divides_sub`. The sole import addition is Nat Order's existing
+`leq_nat_add_right_bound`. The specification record and fuel search
+remain private. No `Axiom`, kernel rule, surface feature or public export
+outside Gcd is added.
+
+The [seed](../../conformance/stdlib/numerical/seed-gcd-commutes.md) applies
+the law with both inputs open and uses `MkDivides` to supply the two
+witnesses that `2` divides `4` and `6`. Bare `Refl` and bare `Proved` did
+not close the open commutation goal in D0; those are measured proof-form
+observations, not restrictions on valid proofs. The same-form twin
+applies the law but asks for `Equal Nat (gcd a b) a`; the right endpoint
+of the law is `gcd b a`, not `a`. The closed controls give `gcd 4 6 = 2`,
+`gcd 6 4 = 2` and `gcd 4 8 = 4`. Thus equality with the left input fails
+at `(6, 4)` even though it holds at `(4, 8)`.
+
+Gcd has one public data family with one exported constructor, four public
+functions and one public attached law. RationalInterval remains at
+sixty-nine public theorems and nine public functions. No operation or law
+type from §§1–29 changes.
