@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and seventy-three algebraic laws have checked proofs.
+all arithmetic is exact, and seventy-four algebraic laws have checked proofs.
 
 ## Contents
 
@@ -36,8 +36,10 @@ Three further laws establish that the zero matrix absorbs products on
 both sides and that its transpose is zero. A zero self-dot conversely
 identifies the vector as zero, using Nat Arithmetic's zero-sum inversion
 laws and a private squared-head step. Without any premise, the squared dot
-product is bounded by the product of the two self-dots. `matrix_scale` maps
-vector scaling over rows. Nine laws describe how it interacts with matrix
+product is bounded by the product of the two self-dots. The trace analogue
+bounds the squared cross trace by the product of the two self traces for
+matrices of the same shape. `matrix_scale` maps vector scaling over rows.
+Nine laws describe how it interacts with matrix
 addition, factor arithmetic, the zero matrix, transpose and multiplication.
 A tenth cancels successor scaling. `trace` sums the diagonal of a square
 matrix by recursion on its dimension, adding the corner entry to the trace of
@@ -2692,6 +2694,42 @@ pub theorem matrix_vector_zero_of_gram_vector_zero
                 gram_zero))
             (dot_zero_right n v)))
 
+pub theorem trace_cauchy_schwarz
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m) (b : Vec (Vec Nat n) m)
+    : Equal Bool
+        (leq_nat
+          (mul
+            (trace m (matrix_product m n m a (transpose m n b)))
+            (trace m (matrix_product m n m a (transpose m n b))))
+          (mul
+            (trace m (matrix_product m n m a (transpose m n a)))
+            (trace m (matrix_product m n m b (transpose m n b)))))
+        True =
+  let
+    cross = trace m (matrix_product m n m a (transpose m n b));
+    left = trace m (matrix_product m n m a (transpose m n a));
+    right = trace m (matrix_product m n m b (transpose m n b));
+    flat_a = flatten_rows m n a;
+    flat_b = flatten_rows m n b;
+    flat_cross = dot (mul n m) flat_a flat_b;
+    flat_left = dot (mul n m) flat_a flat_a;
+    flat_right = dot (mul n m) flat_b flat_b
+  in
+    leq_transport
+      (mul flat_cross flat_cross)
+      (mul cross cross)
+      (mul flat_left flat_right)
+      (mul left right)
+      (cong Nat Nat flat_cross cross (λz. mul z z) (flatten_dot_trace m n a b))
+      (trans
+        Nat
+        (mul flat_left flat_right)
+        (mul left flat_right)
+        (mul left right)
+        (cong Nat Nat flat_left left (λz. mul z flat_right) (flatten_dot_trace m n a a))
+        (cong Nat Nat flat_right right (λz. mul left z) (flatten_dot_trace m n b b)))
+      (dot_cauchy_schwarz (mul n m) flat_a flat_b)
+
 theorem matrix_add_assoc_cons
       (k : Nat)
       (n : Nat)
@@ -3312,6 +3350,167 @@ theorem row_dot_sum_transpose
                   (row_dot_sum_prepend n k r s rest_t srest_t))
         }
   }
+
+fn prepend_all (p : Nat) (q : Nat) (rest : Vec Nat p) (prefix : Vec Nat q) : Vec Nat (add p q) =
+  match prefix {
+    VNil ↦ rest;
+    VCons k x tail ↦ VCons Nat (add p k) x (prepend_all p k rest tail)
+  }
+
+fn flatten_rows (m : Nat) (n : Nat) : Vec (Vec Nat n) m → Vec Nat (mul n m) =
+  match m {
+    Zero ↦ λrows. VNil Nat;
+    Suc k ↦
+      λrows.
+        match rows {
+          VCons _ row rest ↦ prepend_all (mul n k) n (flatten_rows k n rest) row
+        }
+  }
+
+theorem dot_prepend_all
+      (p : Nat) (q : Nat) (rest : Vec Nat p) (rest2 : Vec Nat p) (prefix : Vec Nat q)
+    : (prefix2 : Vec Nat q)
+      → Equal Nat
+        (dot (add p q) (prepend_all p q rest prefix) (prepend_all p q rest2 prefix2))
+        (add (dot p rest rest2) (dot q prefix prefix2)) =
+  match prefix {
+    VNil ↦
+      λprefix2.
+        sym
+          Nat
+          (dot p rest rest2)
+          (dot p rest (prepend_all p Zero rest2 prefix2))
+          (cong
+            (Vec Nat Zero)
+            Nat
+            (VNil Nat)
+            prefix2
+            (λback. dot p rest (prepend_all p Zero rest2 back))
+            (vec_zero_vnil Nat prefix2));
+    VCons k x tail ↦
+      λprefix2.
+        match prefix2 {
+          VCons _ y tail2 ↦
+            let
+              head = mul x y;
+              rest_dot = dot p rest rest2;
+              tail_dot = dot k tail tail2
+            in
+              trans
+                Nat
+                (add
+                  head
+                  (dot (add p k) (prepend_all p k rest tail) (prepend_all p k rest2 tail2)))
+                (add head (add rest_dot tail_dot))
+                (add rest_dot (add head tail_dot))
+                (cong
+                  Nat
+                  Nat
+                  (dot (add p k) (prepend_all p k rest tail) (prepend_all p k rest2 tail2))
+                  (add rest_dot tail_dot)
+                  (λz. add head z)
+                  (dot_prepend_all p k rest rest2 tail tail2))
+                (trans
+                  Nat
+                  (add head (add rest_dot tail_dot))
+                  (add (add head rest_dot) tail_dot)
+                  (add rest_dot (add head tail_dot))
+                  ((proof assoc for add) head rest_dot tail_dot)
+                  (trans
+                    Nat
+                    (add (add head rest_dot) tail_dot)
+                    (add (add rest_dot head) tail_dot)
+                    (add rest_dot (add head tail_dot))
+                    (cong
+                      Nat
+                      Nat
+                      (add head rest_dot)
+                      (add rest_dot head)
+                      (λz. add z tail_dot)
+                      ((proof comm for add) head rest_dot))
+                    (sym
+                      Nat
+                      (add rest_dot (add head tail_dot))
+                      (add (add rest_dot head) tail_dot)
+                      ((proof assoc for add) rest_dot head tail_dot))))
+        }
+  }
+
+theorem flatten_row_dot_sum
+      (m : Nat) (n : Nat)
+    : (a : Vec (Vec Nat n) m)
+      → (b : Vec (Vec Nat n) m)
+      → Equal Nat
+        (dot (mul n m) (flatten_rows m n a) (flatten_rows m n b))
+        (row_dot_sum m n a b) =
+  match m {
+    Zero ↦ λa. λb. Proved;
+    Suc k ↦
+      λa.
+        λb.
+          match a {
+            VCons _ arow arest ↦
+              match b {
+                VCons _ brow brest ↦
+                  let row_dot =
+                    dot n arow brow
+                  in
+                    trans
+                      Nat
+                      (dot
+                        (mul n (Suc k))
+                        (prepend_all (mul n k) n (flatten_rows k n arest) arow)
+                        (prepend_all (mul n k) n (flatten_rows k n brest) brow))
+                      (add
+                        (dot (mul n k) (flatten_rows k n arest) (flatten_rows k n brest))
+                        row_dot)
+                      (add (row_dot_sum k n arest brest) row_dot)
+                      (dot_prepend_all
+                        (mul n k)
+                        n
+                        (flatten_rows k n arest)
+                        (flatten_rows k n brest)
+                        arow
+                        brow)
+                      (cong
+                        Nat
+                        Nat
+                        (dot (mul n k) (flatten_rows k n arest) (flatten_rows k n brest))
+                        (row_dot_sum k n arest brest)
+                        (λs. add s row_dot)
+                        (flatten_row_dot_sum k n arest brest))
+              }
+          }
+  }
+
+theorem flatten_dot_trace
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m) (b : Vec (Vec Nat n) m)
+    : Equal Nat
+        (dot (mul n m) (flatten_rows m n a) (flatten_rows m n b))
+        (trace m (matrix_product m n m a (transpose m n b))) =
+  trans
+    Nat
+    (dot (mul n m) (flatten_rows m n a) (flatten_rows m n b))
+    (row_dot_sum m n a b)
+    (trace m (matrix_product m n m a (transpose m n b)))
+    (flatten_row_dot_sum m n a b)
+    (sym
+      Nat
+      (trace m (matrix_product m n m a (transpose m n b)))
+      (row_dot_sum m n a b)
+      (trans
+        Nat
+        (trace m (matrix_product m n m a (transpose m n b)))
+        (row_dot_sum m n a (transpose n m (transpose m n b)))
+        (row_dot_sum m n a b)
+        (trace_row_dot_sum m n a (transpose n m (transpose m n b)))
+        (cong
+          (Vec (Vec Nat n) m)
+          Nat
+          (transpose n m (transpose m n b))
+          b
+          (row_dot_sum m n a)
+          (transpose_invol m n b))))
 
 theorem swap_middle
       (a : Nat) (b : Nat) (c : Nat)
@@ -5804,6 +6003,15 @@ scalar inequality `two_mul_leq_squares` along the tails. The proof rewrites
 the scaled dots with `dot_scale` and `dot_scale_right`, then combines the
 three bounds with Nat Order's `leq_nat_add_mono`.
 
+`trace_cauchy_schwarz` flattens each matrix to a vector of length `mul n m`.
+The private flattening lemmas express its dot product as a sum of row dots.
+`trace_row_dot_sum` and `transpose_invol` identify that sum with the
+cross trace, and the same correspondence gives the two self traces.
+`leq_transport` carries the vector bound back across these equalities.
+Even when the bound is tight on each row, it can be strict for the matrix:
+`[[1], [0]]` and `[[0], [1]]` give a squared cross trace of zero and a
+self-trace product of one.
+
 `vector_scale_zero_vector` inducts on the written length;
 the multiplication head reduces to zero. `matrix_vector_zero` transports
 the zero input through `matrix_vector_homogeneous` and zero scaling at both
@@ -5915,8 +6123,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–29 owns
-eighty-five public names across twelve operations and seventy-three laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–30 owns
+eighty-six public names across twelve operations and seventy-four laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -5956,7 +6164,7 @@ uses `dot_scale` for its row step and adds no private helper. `trace` follows
 `matrix_scale`, and its public law family follows `matrix_vector_scale`.
 `trace_zero` follows `trace_identity` and adds no helper;
 `trace_product_comm` follows `trace_zero`, and its nine row-pairing helpers
-stay private. The final four public laws are
+stay private. The four Gram laws are
 `matrix_zero_of_trace_gram_zero`, `matrix_zero_of_gram_zero`,
 `transpose_gram` and `matrix_vector_zero_of_gram_vector_zero`. The first
 uses `trace_row_dot_sum` and `transpose_invol` to rewrite the Gram trace as
@@ -5970,8 +6178,9 @@ premise with `matrix_vector_product`, uses `transpose_adjoint` and
 `dot_zero_right` to make the self-dot of `a v` zero, and concludes
 `a v = 0` with `vector_zero_of_dot_self_zero`. It uses `transpose a × a`,
 not `a × transpose a`, and adds no helper. None of the four laws requires a
-square input or introduces a Gram operation. The
-trace helpers for the corner entry, the minor and their transport steps
+square input or introduces a Gram operation. `trace_cauchy_schwarz` follows
+`matrix_vector_zero_of_gram_vector_zero` to end the public block. Its five
+flattening and trace correspondence helpers stay private. The trace helpers for the corner entry, the minor and their transport steps
 also stay private.
 `vector_add_cancel_left` and `vector_add_cancel_right` follow
 `vector_add_zero_right` in that order; `matrix_add_cancel_left` and
@@ -5985,7 +6194,7 @@ private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All seventy-three laws have
+and `mul_cancel_left` helpers remain private. All seventy-four laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
@@ -6057,7 +6266,11 @@ The matrix package test checks these clients and their isolated refusals.
 The [Cauchy–Schwarz seed][cauchy-schwarz-seed] applies the law to open vectors
 and contrasts a strict bound for orthogonal vectors with equality for parallel
 vectors. The package test checks those clients and refuses the same-form
-orthogonal equality.
+orthogonal equality. The [trace bound seed][trace-cauchy-schwarz-seed]
+covers open and rectangular cases, including two tight row bounds with a
+strict matrix bound. Its package test checks corresponding clients and
+refusals without loading the seed file, and measures unchanged trusted
+identities after loading NatMatrix and the accepted client.
 These tests use root-loaded exports and are not official conformance-runner
 runs or claims of CI, publication or landing.
 
@@ -6068,3 +6281,4 @@ runs or claims of CI, publication or landing.
 [left-cancel-seed]: ../../../../conformance/stdlib/linear-algebra/seed-add-cancel-left.md
 [scale-zero-matrix-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md
 [cauchy-schwarz-seed]: ../../../../conformance/stdlib/linear-algebra/seed-dot-cauchy-schwarz.md
+[trace-cauchy-schwarz-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-cauchy-schwarz.md
