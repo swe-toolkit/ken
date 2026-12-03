@@ -4627,7 +4627,9 @@ impl<'a> Lowering<'a> {
                 )?;
                 builder.ins().stack_store(claim, request, request_offset(0));
             }
-            ken_host::HostOpV1::ReadinessRegister | ken_host::HostOpV1::ReadinessDeregister => {
+            ken_host::HostOpV1::ReadinessRegister
+            | ken_host::HostOpV1::ReadinessDeregister
+            | ken_host::HostOpV1::ReadinessRearm => {
                 use cranelift_codegen::ir::condcodes::IntCC;
                 let set = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
                     "readiness registration", "set")?;
@@ -5777,6 +5779,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ReadinessRegister
                 | ken_host::HostOpV1::ReadinessDeregister
                 | ken_host::HostOpV1::ReadinessWait
+                | ken_host::HostOpV1::ReadinessRearm
                 | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                 | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
@@ -6075,6 +6078,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ReadinessRegister
                 | ken_host::HostOpV1::ReadinessDeregister
                 | ken_host::HostOpV1::ReadinessWait
+                | ken_host::HostOpV1::ReadinessRearm
                 | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::SignalClaimTake
                     | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive

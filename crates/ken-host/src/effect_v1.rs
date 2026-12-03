@@ -363,10 +363,10 @@ impl HostOpV1 {
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
             | Self::ReadinessWait
+            | Self::ReadinessRearm
             | Self::SignalClaimOpen
             | Self::SignalClaimTake => HostOpAvailabilityV1::NativeTested,
-            Self::ReadinessRearm
-            | Self::EventCounterOpen
+            Self::EventCounterOpen
             | Self::EventCounterAdd
             | Self::EventCounterTake
             | Self::MonotonicTimerOpen
@@ -390,8 +390,7 @@ impl HostOpV1 {
             HostOpAvailabilityV1::NativeTested => true,
             HostOpAvailabilityV1::RepresentedUnavailable => matches!(
                 self,
-                Self::ReadinessRearm
-                    | Self::EventCounterOpen
+                Self::EventCounterOpen
                     | Self::EventCounterAdd
                     | Self::EventCounterTake
                     | Self::MonotonicTimerOpen
@@ -499,7 +498,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 61] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 62] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -559,6 +558,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 61] = [
     HostOpV1::ReadinessRegister,
     HostOpV1::ReadinessDeregister,
     HostOpV1::ReadinessWait,
+    HostOpV1::ReadinessRearm,
     HostOpV1::SignalClaimOpen,
     HostOpV1::SignalClaimTake,
 ];
@@ -7337,7 +7337,7 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// the readiness, nonblocking, event counter, timer, signal claim and thaw
+    /// the nonblocking, event counter, timer, signal claim and thaw
     /// operations. CLAIMED: no other native-unavailable operation gains
     /// executor admission. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
@@ -7351,7 +7351,6 @@ mod tests {
             HostOpV1::NetSendNonblocking,
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
-            HostOpV1::ReadinessRearm,
             HostOpV1::EventCounterOpen,
             HostOpV1::EventCounterAdd,
             HostOpV1::EventCounterTake,
