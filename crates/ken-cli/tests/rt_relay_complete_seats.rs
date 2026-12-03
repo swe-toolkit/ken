@@ -46,14 +46,27 @@ fn assert_observation(lane: &str, output: &Output, code: i32, stdout: &[u8]) {
 }
 
 fn assert_parity(source: PathBuf, code: i32, stdout: &[u8]) {
+    assert_parity_in_roots(source, code, stdout, |_| {}, |_| {});
+}
+
+fn assert_parity_in_roots(
+    source: PathBuf,
+    code: i32,
+    stdout: &[u8],
+    prepare: impl Fn(&Path),
+    observe: impl Fn(&Path),
+) {
     let interp_root = tempfile::tempdir().unwrap();
     let native_root = tempfile::tempdir().unwrap();
+    prepare(interp_root.path());
+    prepare(native_root.path());
     assert_observation(
         "interpreter",
         &reference(&source, interp_root.path()),
         code,
         stdout,
     );
+    observe(interp_root.path());
     let out = tempfile::tempdir_in(native_root.path()).unwrap();
     let built = build(&source, native_root.path(), out.path());
     assert_eq!(built.status.code(), Some(0), "native build: {built:?}");
@@ -64,6 +77,7 @@ fn assert_parity(source: PathBuf, code: i32, stdout: &[u8]) {
         .output()
         .unwrap();
     assert_observation("native execution", &native, code, stdout);
+    observe(native_root.path());
 }
 
 // Durable behavioral invariants (Spec 42 §6.4, 38 §1.15–1.16).
@@ -114,37 +128,69 @@ fn bracket_fs_then_console_prints_once() {
     assert_parity(relay_fixture("fs_then_console.ken"), 0, b"relay-console");
 }
 
-// Transition sentinel: retire when the carried EntropyRandomBytes operand
-// becomes representable. MEASURED: reference success and a native refusal
-// naming the operation, with no artifact. CLAIMED: this checked program
-// still refuses during native build. GAP: not a census of entropy callers
-// or a claim about a relay or the reason for every N0003 diagnostic.
+// Durable behavioral invariant (Spec 38 §1.15). MEASURED: both lanes
+// return exactly eight bytes inside the FS-then-Entropy body. CLAIMED:
+// native admission preserves this carried exact-Int count. GAP: no byte
+// equality or claim about other operand seats; the fixture checks length.
 #[test]
-fn bracket_fs_then_entropy_refuses_native_build_by_typed_cause() {
-    let source = relay_fixture("fs_then_entropy.ken");
-    let interp_root = tempfile::tempdir().unwrap();
-    assert_eq!(
-        reference(&source, interp_root.path()).status.code(),
-        Some(0)
-    );
+fn bracket_fs_then_entropy_returns_requested_count() {
+    assert_parity(relay_fixture("fs_then_entropy.ken"), 0, b"");
+}
 
-    let native_root = tempfile::tempdir().unwrap();
-    let out = tempfile::tempdir_in(native_root.path()).unwrap();
-    let refused = build(&source, native_root.path(), out.path());
-    assert!(
-        refused.status.code().is_some_and(|code| code != 0),
-        "{refused:?}"
+// Durable behavioral invariants (Spec 38 §1.15). MEASURED: empty success
+// for zero, exact InvalidInput for negative, wide and over-limit counts;
+// each outcome matches its specialized outside-body twin. CLAIMED: the
+// carried count preserves those results. GAP: the exits alone do not
+// distinguish synthesized rejection from the host's request bound.
+#[test]
+fn bracket_entropy_zero_returns_empty_bytes() {
+    assert_parity(relay_fixture("fs_then_entropy_zero.ken"), 0, b"");
+}
+
+#[test]
+fn bracket_entropy_negative_returns_invalid_input() {
+    assert_parity(relay_fixture("fs_then_entropy_negative.ken"), 0, b"");
+}
+
+#[test]
+fn bracket_entropy_wide_returns_invalid_input() {
+    assert_parity(relay_fixture("fs_then_entropy_wide.ken"), 0, b"");
+}
+
+#[test]
+fn bracket_entropy_above_host_limit_returns_invalid_input() {
+    assert_parity(relay_fixture("fs_then_entropy_over_limit.ken"), 0, b"");
+}
+
+fn assert_mode_parity(name: &str, code: i32, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+
+    assert_parity_in_roots(
+        relay_fixture(name),
+        code,
+        b"",
+        |root| {
+            let path = root.join("mode-target");
+            std::fs::write(&path, b"private fixture").unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        },
+        |root| {
+            let actual = std::fs::metadata(root.join("mode-target")).unwrap();
+            assert_eq!(actual.permissions().mode() & 0o7777, mode);
+        },
     );
-    assert!(
-        out.path().read_dir().unwrap().next().is_none(),
-        "{refused:?}"
-    );
-    let stderr = String::from_utf8(refused.stderr).unwrap();
-    let first = stderr.lines().find(|line| line.starts_with("error["));
-    assert!(
-        first.is_some_and(|line| {
-            line.starts_with("error[N0003]") && line.contains("EntropyRandomBytes")
-        }),
-        "expected N0003 naming EntropyRandomBytes in the first diagnostic: {stderr}"
-    );
+}
+
+// Durable behavioral invariants. MEASURED: a carried 384 produces Ok
+// and mode 0600; 4096 selects Err and leaves mode 0644 in both lanes.
+// CLAIMED: the existing ChangeMode bound holds on the carried path too.
+// GAP: the fixture checks Err and unchanged mode, not a finer FileError.
+#[test]
+fn bracket_fs_then_change_mode_sets_requested_permissions() {
+    assert_mode_parity("fs_then_change_mode.ken", 0, 0o600);
+}
+
+#[test]
+fn bracket_fs_then_change_mode_rejects_out_of_range_permissions() {
+    assert_mode_parity("fs_then_change_mode_invalid.ken", 51, 0o644);
 }
