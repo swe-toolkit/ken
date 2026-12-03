@@ -6180,8 +6180,8 @@ premise with `matrix_vector_product`, uses `transpose_adjoint` and
 not `a × transpose a`, and adds no helper. None of the four laws requires a
 square input or introduces a Gram operation. `trace_cauchy_schwarz` follows
 `matrix_vector_zero_of_gram_vector_zero` to end the public block. Its five
-flattening and trace correspondence helpers stay private. The trace helpers for the corner entry, the minor and their transport steps
-also stay private.
+flattening and trace correspondence helpers stay private. The trace helpers
+for the corner entry, the minor and their transport steps also stay private.
 `vector_add_cancel_left` and `vector_add_cancel_right` follow
 `vector_add_zero_right` in that order; `matrix_add_cancel_left` and
 `matrix_add_cancel_right` follow `matrix_add_zero_right` in that order. The
