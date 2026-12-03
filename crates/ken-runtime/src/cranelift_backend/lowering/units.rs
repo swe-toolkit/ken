@@ -1898,12 +1898,14 @@ impl CheckedCallLedger {
         for unit in plan.executable_units()? {
             for origin in plan.emission_source_origins(unit.function(), unit.body_occurrence())? {
                 if let RuntimeExpr::CheckedRecursiveInvocation { call_template_id, .. } = plan.source_occurrence(origin)? {
-                    if !templates.contains(call_template_id)
-                        || !ledger.planned.insert((unit.function(), *call_template_id))
-                    {
+                    if !templates.contains(call_template_id) {
                         return Err(backend_module(LoweringCause::PlannerInvariant,
-                            "unplanned or duplicate checked recursive template in one unit".to_string()));
+                            "unplanned checked recursive template in one unit".to_string()));
                     }
+                    // This is the set of obligations, not an affine use count.
+                    // A repeated source marker does not mint a second obligation;
+                    // the lowering consumer rejects its second use in this unit.
+                    ledger.planned.insert((unit.function(), *call_template_id));
                     represented.insert(*call_template_id);
                 }
             }
