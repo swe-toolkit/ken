@@ -2160,3 +2160,52 @@ evidence.
 The fifteen public operations and all §§1–28 operation and law types
 are unchanged. Section 29 raises the public theorem count from
 forty-seven to forty-eight.
+
+## 30. Positive powers preserve occurrence of a variable
+
+`Algorithm.SymbolicAlgebra.NatPolynomial` must export this public
+Transparent checked theorem in the §2 fence, immediately after
+`expr_pow_fresh` and before `deriv_substitute`:
+
+```ken
+pub theorem expr_pow_occurs
+      (v : Nat) (e : Expr) (k : Nat)
+    : Equal Bool (occurs v e) True → Equal Bool (occurs v (expr_pow e (Suc k))) True
+```
+
+If `v` occurs in `e`, it occurs in every positive power of `e`. The
+exponent in the conclusion is `Suc k`, not an arbitrary exponent with a
+separate order premise. This is a statement about the expression tree,
+not about dependence of its evaluated or normalized value on `v`.
+Section 28's absence law still applies to every exponent, including zero.
+
+At `Suc k`, `expr_pow` returns `EMul (expr_pow e k) e`. Its occurrence
+test unfolds to `bool_or (occurs v (expr_pow e k)) (occurs v e)`, so the
+premise proves the right operand true. The already imported
+`Core.Classes.LawfulClasses.or_right` proves the disjunction true without
+needing to decide the left operand. No induction, new helper, import,
+export outside NatPolynomial or `Axiom` is needed.
+
+At `Zero`, `expr_pow e Zero` is `EConst (Suc Zero)`, so it contains no
+variable even if `e` does. The
+[seed](../../conformance/stdlib/symbolic-algebra/seed-expr-pow-occurs.md)
+applies the law with `v`, `e` and `k` open, and at exponent two with
+`v = Zero` and `e = EVar Zero`. Separate closed `Proved` controls show
+occurrence in the base and at exponent two, and absence at exponent zero.
+The fresh-prefix twin uses the same `Proved` form to claim occurrence at
+zero and is rejected with `KernelRejected(TypeMismatch)` in its own
+declaration. That claim is directly false; it does not try to supply a
+false premise to the law.
+
+Architect AC-0 (`evt_46khknxvbv29d`) checked the law in scratch on
+`5d4b5c2f8`. The package check returned exit 0; replacing `or_right` by
+`or_left` was kernel-rejected. The scratch test passed 1/1 with equal
+exact trusted `GlobalId` sets (114 → 114) and no NatPolynomial-owned
+trusted identity. On the open goal, `Refl` refused on nonconvertibility,
+and both `Proved` and a direct return of the premise were kernel-rejected.
+These are scratch results, not assembled AC-T, official seed execution,
+CI or landing evidence.
+
+The fifteen public operations and all §§1–29 operation and law types
+are unchanged. Section 30 raises the public theorem count from
+forty-eight to forty-nine.

@@ -528,7 +528,10 @@ fails because a zero coefficient drops its variables. Section 28
 syntactic absence of a variable is preserved by every natural power.
 Section 29 (SPEC-SYMBOLIC-ALGEBRA-SUBSTITUTE-OCCURS) specifies
 `substitute_occurs`: a variable in the replacement for an occurring
-index occurs in the substituted expression.
+index occurs in the substituted expression. Section 30
+(SPEC-SYMBOLIC-ALGEBRA-EXPR-POW-OCCURS) specifies `expr_pow_occurs`:
+a variable occurring in the base occurs in every positive power;
+the zeroth power is the constant one.
 The second-derivative zero result is a client composition, not another
 public law. A sorted-list normal form and signed/field arithmetic remain
 deferred.
