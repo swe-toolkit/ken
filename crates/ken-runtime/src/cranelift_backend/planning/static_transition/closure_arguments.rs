@@ -6,6 +6,7 @@ use super::{
     StaticTransitionPlan,
     planner_capacity_error, planner_error,
 };
+use super::abi::AbiCaptureProvenance;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -456,7 +457,7 @@ impl StaticTransitionPlan<'_> {
         }
         let raw = |owner: ContinuationEmissionOwner| match owner {
             ContinuationEmissionOwner::Predeclared(id) => Some(id),
-            _ => None,
+            ContinuationEmissionOwner::Specialization(_) | ContinuationEmissionOwner::Fusion(_) => None,
         };
         let continuations = self.continuation_specializations.iter().flat_map(|record| {
             [Some(record.key.producer_owner), Some(record.key.consumer_owner), raw(record.key.emission_owner)]
@@ -468,10 +469,25 @@ impl StaticTransitionPlan<'_> {
         let effects = self.host_effect_seats.iter()
             .flat_map(|record| [Some(record.producer_owner), Some(record.consumer_owner)]);
         let responses = self.static_response_continuations.iter().chain(self.bracket_rows.values())
-            .flat_map(|record| [raw(record.base_owner()), Some(record.effect_source_owner()), Some(record.operation_source_owner())]);
-        let aggregates = self.aggregate_ownership.iter().map(|record| record.owner)
+            .flat_map(|record| [raw(record.base_owner()), Some(record.effect_source_owner()), Some(record.operation_source_owner())])
+            .chain(self.handler_resumptions.iter().map(|record| raw(record.emission_owner)))
+            .chain(self.relay_drive_pairs.keys().map(|(_, owner)| raw(*owner)))
+            .chain(self.relay_routes.keys().map(|(_, owner, _)| raw(*owner)));
+        let aggregates = self.aggregate_ownership.iter().flat_map(|record| {
+            let emitter = match record.producer {
+                super::aggregates::AggregateOccurrenceProducer::Source(_) => None,
+                super::aggregates::AggregateOccurrenceProducer::SynthesizedUse { owner, .. } => raw(owner),
+            };
+            [record.owner, emitter]
+        })
             .chain(self.recursive_residual_dispositions.iter().map(|record| raw(record.owner)))
-            .chain(self.recursive_carrier_boxed_stores.iter().map(|record| raw(record.owner)));
+            .chain(self.recursive_carrier_boxed_stores.iter().map(|record| raw(record.owner)))
+            .chain(self.producer_alternative_sets.iter().map(|record| raw(record.emission_owner)))
+            .chain(self.checked_ih_environment_transports.iter().flat_map(|record| {
+                [raw(record.source_owner()), raw(record.destination_owner())]
+            }))
+            .chain(self.per_emitter_materializations.iter().map(|record| raw(record.owner)))
+            .chain(self.unclassified_materializations.iter().map(|record| raw(record.owner)));
         let pending = self.selected_pending_calls.values().flat_map(|record| match record {
             super::selected_pending_calls::PendingCallAdmission::ValidatedResponseOwner(witness) =>
                 Some(witness.closure_argument_owner_records()),
@@ -507,6 +523,38 @@ impl StaticTransitionPlan<'_> {
         self.declaration_occurrences.iter().find_map(|(symbol, candidate)| {
             (*candidate == origin).then_some(symbol.as_str())
         }).ok_or_else(|| planner_error("closure argument declaration has no diagnostic symbol"))
+    }
+
+    /// Outgoing raw-worker edges of this particular declaration emission.
+    /// Match the defining lexical occurrence as well as the body; the generic
+    /// callable and any generated continuation are not worker destinations.
+    pub(in crate::cranelift_backend) fn closure_argument_worker_edges(
+        &self,
+        caller: PredeclaredFunctionId,
+        id: ClosureArgumentSpecializationId,
+    ) -> Result<Vec<(StaticOriginId, PredeclaredFunctionId)>, CraneliftBackendError> {
+        let units = self.executable_units()?;
+        if !units.iter().any(|unit| {
+            unit.function() == caller && unit.definition() ==
+                (AbiUnitDefinition::ClosureArgumentSpecialization { specialization: id })
+        }) {
+            return Err(planner_error("closure argument worker edge has no specialized caller"));
+        }
+        self.closure_argument_specialization(id)?.arguments.iter().map(|argument| {
+            let mut workers = units.iter().filter(|unit| {
+                unit.body_occurrence() == argument.body_origin
+                    && matches!(unit.definition(), AbiUnitDefinition::ClosureBody {
+                        defining_origin, provenance: AbiCaptureProvenance::Lexical,
+                    } if defining_origin == argument.closure_origin)
+            });
+            let target = workers.next().ok_or_else(|| {
+                planner_error("static closure argument has no executable lexical worker")
+            })?;
+            if workers.next().is_some() {
+                return Err(planner_error("static closure argument has multiple lexical workers"));
+            }
+            Ok((argument.body_origin, target.function()))
+        }).collect()
     }
 
     pub(in crate::cranelift_backend) fn closure_argument_specialization(

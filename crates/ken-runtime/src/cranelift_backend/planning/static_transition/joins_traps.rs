@@ -953,6 +953,11 @@ impl<'src> StaticTransitionPlan<'src> {
     ) -> Result<Option<(PredeclaredFunctionId, StaticOriginId)>, CraneliftBackendError> {
         let mut found = None;
         for unit in self.emittable_units()? {
+            // A specialized declaration's generic descriptor is retained to
+            // describe the source ABI; it does not emit the source a third time.
+            if self.closure_arguments.static_declarations.contains(&unit.function()) {
+                continue;
+            }
             let identity = (unit.function(), unit.body_occurrence());
             if !self.emission_source_origins(identity.0, identity.1)?.contains(&origin) {
                 continue;

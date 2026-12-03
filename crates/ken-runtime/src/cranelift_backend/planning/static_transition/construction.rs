@@ -1786,8 +1786,10 @@ mod tests {
             args: vec![flag, arg],
         };
         let bool_expr = |b| RuntimeExpr::Value(RuntimeValue::Bool(b));
+        // Use the ordinary declaration seed, as in c8. A lexical seed
+        // independently plans a boundary environment at the declaration.
         declaration.kind = RuntimeDeclarationKind::Transparent {
-            body: RuntimeExpr::LexicalClosure {
+            body: RuntimeExpr::Closure {
                 captures: vec![],
                 params: vec!["flag".to_owned(), "k".to_owned()],
                 body: Box::new(RuntimeExpr::If {
