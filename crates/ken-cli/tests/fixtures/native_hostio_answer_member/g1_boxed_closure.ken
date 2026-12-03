@@ -1,0 +1,30 @@
+program capabilities FS AFull
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+proc go (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero |-> k n;
+    Suc smaller |-> go smaller n k
+  }
+data BoxedCallback = MkBoxedCallback (Int → HostIO AFull ExitCode)
+proc loop (rounds : Nat) (n : Int) : HostIO AFull ExitCode visits [Console] =
+  match rounds {
+    Zero |-> host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw n));
+    Suc rest |->
+      let boxed = match eq_int n (3 : Int) {
+        True |-> MkBoxedCallback (\m. host_bind AFull (Result IOError Unit) ExitCode
+          (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "l")))
+          (\_r. loop rest (add_int m (1 : Int))));
+        False |-> MkBoxedCallback (\m. loop rest (add_int m (1 : Int)))
+      } in match boxed {
+        MkBoxedCallback k |-> go (Suc Zero) n k
+      }
+  }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> loop (Suc (Suc Zero)) (bytes_length argv0)
+    }
+  }

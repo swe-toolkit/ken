@@ -360,14 +360,12 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel. MEASURED: native-build exits 1, emits no artifacts,
-/// and its first error line starts with error[E0079]. CLAIMED: native lowering
-/// reaches the direct-style HostIO answer gap: a proc returns a HostIO
-/// computation as data for its caller to perform. GAP: the prefix alone
-/// does not identify the lane or declaration, or establish claim/readiness
-/// refusal. Revisit this sentinel when native lowering supports that answer.
+/// Transition sentinel for RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT.
+/// MEASURED: the first coded error is E0079 at a performed-call scrutinee,
+/// with no artifacts. CLAIMED: the supervisor reaches this erasure gap.
+/// GAP: native planning is not reached; this does not pin claim/readiness.
 #[test]
-fn supervisor_native_build_first_error_is_e0079() {
+fn supervisor_native_build_refuses_performed_call_scrutinee() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -383,8 +381,12 @@ fn supervisor_native_build_first_error_is_e0079() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let first_error = stderr
         .lines()
-        .find(|line| line.starts_with("error"))
+        .find(|line| line.starts_with("error["))
         .unwrap_or_else(|| panic!("expected a native error, got {stderr:?}"));
-    assert!(first_error.starts_with("error[E0079]"), "{first_error}");
+    assert!(
+        first_error.starts_with("error[E0079]")
+            && first_error.contains("[performed_call_scrutinee_not_direct]"),
+        "{first_error}"
+    );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
 }

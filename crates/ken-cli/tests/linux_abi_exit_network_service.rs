@@ -30,7 +30,11 @@ struct Run {
 
 impl Run {
     fn spawn(root: TempDir, args: &[&Path]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        Self::spawn_program(root, Path::new(env!("CARGO_BIN_EXE_ken")), args)
+    }
+
+    fn spawn_program(root: TempDir, executable: &Path, args: &[&Path]) -> Self {
+        let mut command = Command::new(executable);
         command
             .args(args)
             .current_dir(root.path())
@@ -407,16 +411,12 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel. MEASURED: exit 1, no artifacts, first error diagnostic
-/// E0079 at host_answer_member_not_performed. CLAIMED: a recursive loop
-/// calling a recursive action runner that answers through its continuation
-/// parameter reaches the non-direct HostIO answer boundary. The fixture
-/// preserves that call shape without the service's policy or socket setup.
-/// GAP: this does not build the full example or establish native parity.
-/// RT-NATIVE-HOSTIO-ANSWER-MEMBER-DIRECT-STYLE must update the sentinel to
-/// the next measured refusal or replace it with parity when the gap closes.
+/// Durable parity. MEASURED: both lanes execute the recursive action runner
+/// through its callback, print `action` and exit successfully. CLAIMED: this
+/// call shape preserves its answer and effect when built natively.
+/// GAP: the fixture omits the full example's policy and socket setup.
 #[test]
-fn native_refuses_at_the_hostio_answer_member_boundary() {
+fn native_hostio_answer_member_matches_interpreter() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();
@@ -430,16 +430,21 @@ fn native_refuses_at_the_hostio_answer_member_boundary() {
     );
     let status = run.wait(BUILD);
     let stderr = run.log("stderr");
-    assert_eq!(status.code(), Some(1), "{stderr}");
-    let first_error = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("missing native error diagnostic: {stderr}"));
-    eprintln!("native refusal: {status:?}; {first_error}");
-    assert!(
-        first_error.starts_with("error[E0079]")
-            && first_error.contains("[host_answer_member_not_performed]"),
-        "unexpected first native error: {first_error}\n{stderr}"
+    assert_eq!(status.code(), Some(0), "{stderr}");
+    let path = PathBuf::from(run.log("stdout").trim());
+    assert!(path.starts_with(&artifacts) && path.is_file(), "{path:?}");
+    let mut interpreted = Run::spawn(
+        tempfile::tempdir_in("/tmp").unwrap(),
+        &[Path::new("run"), &source, Path::new("--"), Path::new("abc")],
     );
-    assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
+    let mut native = Run::spawn_program(
+        tempfile::tempdir_in("/tmp").unwrap(),
+        &path,
+        &[Path::new("abc")],
+    );
+    assert_eq!(interpreted.wait(START).code(), Some(0), "{}", interpreted.log("stderr"));
+    assert_eq!(native.wait(START).code(), Some(0), "{}", native.log("stderr"));
+    assert_eq!(interpreted.log("stdout"), "action\n");
+    assert_eq!(native.log("stdout"), interpreted.log("stdout"));
+    assert_eq!(native.log("stderr"), interpreted.log("stderr"));
 }

@@ -1,0 +1,112 @@
+//! Direct-style HostIO answers from static callbacks in admitted members.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
+
+fn row(name: &str, exit: i32, stdout: &[u8], refusal: Option<&str>) {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/native_hostio_answer_member")
+        .join(format!("{name}.ken"));
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile.json");
+    fs::write(&profile, PROFILE).unwrap();
+    let artifacts = tempfile::tempdir_in(root.path()).unwrap();
+    let ken = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ken"));
+        cmd.current_dir(root.path());
+        cmd
+    };
+    let interpreted = ken()
+        .arg("run")
+        .arg(&source)
+        .args(["--", "abc"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        interpreted.status.code(),
+        Some(exit),
+        "{name}: {interpreted:?}"
+    );
+    assert_eq!(interpreted.stdout, stdout, "{name}: interpreter stdout");
+    assert!(interpreted.stderr.is_empty(), "{name}: {interpreted:?}");
+    let built = ken()
+        .arg("native-build")
+        .arg(&source)
+        .arg(artifacts.path())
+        .arg(profile)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(built.stderr).unwrap();
+    if let Some(refusal) = refusal {
+        assert_eq!(built.status.code(), Some(1), "{name}: {stderr}");
+        let first = stderr.lines().find(|line| line.starts_with("error["));
+        assert!(
+            first.is_some_and(|line| line.starts_with("error[E0079]") && line.contains(refusal)),
+            "{name}: {stderr}"
+        );
+        assert!(built.stdout.is_empty());
+        assert_eq!(fs::read_dir(artifacts.path()).unwrap().count(), 0);
+        return;
+    }
+    assert!(built.status.success(), "{name}: {stderr}");
+    let executable = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
+    assert!(
+        executable.starts_with(artifacts.path()) && executable.is_file(),
+        "{name}: {executable:?}"
+    );
+    let native = Command::new(executable)
+        .current_dir(root.path())
+        .arg("abc")
+        .output()
+        .unwrap();
+    assert_eq!(
+        native.status.code(),
+        interpreted.status.code(),
+        "{name}: {native:?}"
+    );
+    assert_eq!(native.stdout, interpreted.stdout, "{name}: native stdout");
+    assert_eq!(native.stderr, interpreted.stderr, "{name}: native stderr");
+}
+
+// Durable parity. MEASURED: native and interpreter status and streams
+// agree on the same checked source and input, with discriminating effects
+// and exit values. CLAIMED: the admitted callback paths preserve answers
+// and order. GAP: these are finite witnesses, not all HostIO call shapes.
+macro_rules! parity {
+    ($($name:ident: $code:literal, $stdout:literal;)*) => {$ (
+        #[test]
+        fn $name() { row(stringify!($name), $code, $stdout, None); }
+    )*};
+}
+
+parity! {
+    c1_k1: 3, b"";
+    c2_k2: 4, b"";
+    c2p_k2perf: 4, b"k";
+    c3_kperf: 3, b"ggk";
+    c3b_twosites: 4, b"gaggb";
+    c4_loop: 5, b"ll";
+    c7_kvis: 3, b"z";
+    c8_pure: 4, b"";
+    c8b_pure2: 4, b"";
+}
+
+// Transition sentinel, until a checked producer route carries a direct-style
+// callback through aggregate fields. MEASURED: the interpreter executes but
+// erasure refuses the uncertified formal before artifacts exist. CLAIMED:
+// the direct-style path does not treat a matched field as certified. GAP:
+// this exercises the non-Lambda route, not every failed Lambda probe.
+#[test]
+fn g1_boxed_closure() {
+    row(
+        "g1_boxed_closure",
+        5,
+        b"l",
+        Some(
+            "[host_answer_member_not_performed]: decl:native-program::go requires a host-lowered closure at formal parameter 3",
+        ),
+    );
+}

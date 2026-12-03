@@ -1,0 +1,21 @@
+program capabilities FS AFull
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+proc go (fuel : Nat) (n : Int) (k : Int → HostIO AFull ExitCode) : HostIO AFull ExitCode visits [Console] =
+  match fuel {
+    Zero |-> k n;
+    Suc smaller |-> host_bind AFull (Result IOError Unit) ExitCode
+        (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "g")))
+        (\_r. go smaller n k)
+  }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> go (Suc (Suc Zero)) (bytes_length argv0)
+        (\m. host_bind AFull (Result IOError Unit) ExitCode
+          (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_encode "k")))
+          (\r. match r { Err _e |-> host_pure AFull ExitCode (ExitCode.Failure 40); Ok _u |-> host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw m)) }))
+    }
+  }

@@ -5347,6 +5347,23 @@ pub(crate) fn checked_type_head_symbol(
     record_head_symbol_from_type(checked_type)
 }
 
+/// Domains of the leading Pi binders in the checked declaration signature.
+/// Each domain remains in the scope of the preceding binders.
+pub(crate) fn checked_pi_domains(
+    checked_type: &[u8],
+    count: usize,
+) -> Result<Vec<Vec<u8>>, String> {
+    let mut cursor = CanonicalCursor::new(checked_type);
+    let mut domains = Vec::with_capacity(count);
+    for _ in 0..count {
+        if cursor.read_tag()? != "pi" {
+            break;
+        }
+        domains.push(capture_canonical_term(&mut cursor)?);
+    }
+    Ok(domains)
+}
+
 /// The codomain of a canonical checked type after its first `binders` Pi
 /// binders, or None when it has fewer.
 pub(crate) fn checked_pi_codomain(
