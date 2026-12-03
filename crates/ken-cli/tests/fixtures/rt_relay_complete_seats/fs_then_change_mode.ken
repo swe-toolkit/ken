@@ -1,0 +1,52 @@
+program capabilities FS AFull, RootExecution Allow
+import Capability.Filesystem.Authority (readFile)
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+import Capability.Filesystem.Authority (change_mode)
+import Capability.System.Buffer (BufferHandle)
+import Capability.System.Resource
+  (withBuffer,
+    ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+proc body (cap : Cap AFull) (buffer : BufferHandle) : HostIO AFull Body visits [FS] =
+  host_bind AFull (Result FileError Bytes) Body
+    (host_fs AFull (Result FileError Bytes) (readFile AFull cap (bytes_encode "missing.bin")))
+    (\first. match first {
+      Err _ |-> host_bind AFull (Result FileError Unit) Body
+        (host_fs AFull (Result FileError Unit) (change_mode AFull cap (bytes_encode "mode-target") 384))
+        (\second. host_pure AFull Body (match second {
+          Ok _ |-> ResourceBodyOk Unit Unit MkUnit;
+          Err _ |-> ResourceBodyErr Unit Unit MkUnit
+        }));
+      Ok _ |-> host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+    })
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer AFull Unit Unit (7 : Int) (body cap))
+        (\outcome.
+          host_pure
+            AFull
+            ExitCode
+            (match outcome {
+              Ok (ResourceBracketOk _) |-> ExitCode.Success;
+              Ok (ResourceBracketBodyError _) |-> ExitCode.Failure 51;
+              Ok (ResourceBracketReleaseError _) |-> ExitCode.Failure 52;
+              Ok (ResourceBracketBodyAndReleaseError _ _) |-> ExitCode.Failure 53;
+              Err _ |-> ExitCode.Failure 54
+            }))
+  }

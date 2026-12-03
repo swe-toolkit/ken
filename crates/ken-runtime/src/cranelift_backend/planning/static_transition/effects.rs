@@ -739,7 +739,11 @@ fn host_effect_seat_contract(
         | (Op::ConsoleWrite, 0)
         | (Op::ConsoleFlush, 0)
         | (Op::ConsoleIsTerminal, 0) => Some(tag),
-        (Op::ConsoleRead, 1) | (Op::EntropyRandomBytes, 0) => Some(exact_int),
+        (Op::ConsoleRead, 1) => Some(exact_int),
+        // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body after an FS
+        // response reaches the count carried. narrow_positioned_int_seat
+        // already reads it in either phase.
+        (Op::EntropyRandomBytes, 0) => Some(carried_exact_int),
         // A single constructor seat, projected through both checked wrappers
         // before the positioned Int reader narrows the deadline.
         (Op::ClockSleepUntil, 0) => Some(tag),
@@ -774,7 +778,9 @@ fn host_effect_seat_contract(
         (Op::FsRemoveDirectory, 0) => Some(tag),
         (Op::FsRemoveDirectory, 1) => Some(bytes),
         (Op::FsWriteFile, 1) | (Op::FsOpen, 1) => Some(tag),
-        (Op::FsChangeMode, 1) => Some(exact_int),
+        // RT-EXACTINT-CARRIED-ENTROPY-COUNT: a bracket body reaches the mode
+        // carried. The positioned reader preserves the existing range check.
+        (Op::FsChangeMode, 1) => Some(carried_exact_int),
         (Op::FsReadDirectoryBatch, 0)
         | (Op::FsHandleMetadata, 0)
         | (Op::FsSetLength, 0)
