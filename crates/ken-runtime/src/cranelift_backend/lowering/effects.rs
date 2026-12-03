@@ -346,6 +346,8 @@ fn runtime_producible_constructors(
         px11_address_symbols,
         px11_datagram_symbols,
         px12_readiness_symbols,
+        px12_nonblocking_symbols,
+        px12_signal_symbols,
         resource_kind_symbols,
     } = symbols;
     // The program constructs the ITree/Coproduct spine and the sleep request
@@ -422,6 +424,8 @@ fn runtime_producible_constructors(
     producible.extend(px11_datagram_symbols.iter().cloned());
     // The last three entries are request-only mode constructors.
     producible.extend(px12_readiness_symbols[..8].iter().cloned());
+    producible.extend(px12_nonblocking_symbols.iter().cloned());
+    producible.extend(px12_signal_symbols.iter().cloned());
     producible.extend(resource_kind_symbols.iter().cloned());
     producible
 }
@@ -3240,6 +3244,132 @@ impl<'a> Lowering<'a> {
         }))
     }
 
+    /// Fold a checked List Signal. Each carrier field is read only after
+    /// its constructor and exact arity are established, just as in the finite
+    /// constructor dispatcher. Empty and duplicate lists are left to the
+    /// shared request semantics (zero bits and idempotent OR respectively).
+    fn fold_signal_claim_list(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        operand: &LoweringOperand,
+    ) -> Result<cranelift_codegen::ir::Value, CraneliftBackendError> {
+        use SynthesizedFixedConstructorRole as R;
+        use cranelift_codegen::ir::condcodes::IntCC;
+
+        let nil = self.synthesized_fixed_identity(R::ListNil)?;
+        let cons = self.synthesized_fixed_identity(R::ListCons)?;
+        let signals = [R::SignalHangup, R::SignalInterrupt, R::SignalUser1,
+            R::SignalUser2, R::SignalTerminate]
+            .map(|role| self.synthesized_fixed_identity(role))
+            .into_iter().collect::<Result<Vec<_>, _>>()?;
+        let malformed = || unsupported(LoweringCause::PlannerInvariant,
+            "SignalClaimOpen", "expected a checked List Signal constructor");
+        match operand {
+            LoweringOperand::Specialized(list) => {
+                let mut list = list;
+                let mut bits = 0;
+                loop {
+                    let Lowered::Constructor { synthesized_identity: Some(tag), args, .. } = list else {
+                        return Err(malformed());
+                    };
+                    match args.as_slice() {
+                        [] if *tag == nil => return Ok(builder.ins().iconst(types::I64, bits)),
+                        [head, tail] if *tag == cons => {
+                            let Lowered::Constructor { synthesized_identity: Some(signal), args, .. } =
+                                head.specialized_at("SignalClaimOpen list head")? else {
+                                    return Err(malformed());
+                                };
+                            let index = signals.iter().position(|id| id == signal)
+                                .filter(|_| args.is_empty()).ok_or_else(malformed)?;
+                            bits |= 1 << index;
+                            list = tail.specialized_at("SignalClaimOpen list tail")?;
+                        }
+                        _ => return Err(malformed()),
+                    }
+                }
+            }
+            LoweringOperand::Carried(root) => {
+                let next = builder.create_block();
+                let empty = builder.create_block();
+                let nonempty = builder.create_block();
+                builder.append_block_param(next, types::I64);
+                builder.append_block_param(next, types::I64);
+                let zero = builder.ins().iconst(types::I64, 0);
+                builder.ins().jump(next, &[root.word.into(), zero.into()]);
+                builder.switch_to_block(next);
+                let word = CarriedBoundaryWord { word: builder.block_params(next)[0] };
+                let bits = builder.block_params(next)[1];
+                self.refuse_private_recursive_residual(builder, word)?;
+                let tag = self.emit_carrier_tag(builder, word)?;
+                let arity = self.emit_carrier_field_count(builder, word)?;
+                let nil = Self::carrier_identity_immediate(builder, nil.tag_abi_word()?);
+                let is_nil = builder.ins().icmp(IntCC::Equal, tag, nil);
+                builder.ins().brif(is_nil, empty, &[], nonempty, &[]);
+
+                builder.switch_to_block(nonempty);
+                Self::require_i64(builder, tag, cons.tag_abi_word()? as i64);
+                Self::require_i64(builder, arity, 2);
+                let head = self.emit_carrier_field(builder, word, 0)?;
+                let paths = signals.into_iter().enumerate().map(|(index, identity)|
+                    EffectSeatConstructorPath::Root {
+                        identity, field_count: 0, wire_tag: 1 << index,
+                    }).collect::<Vec<_>>();
+                let [bit] = self.emit_carried_constructor_dispatch(builder, head, &paths, None)?[..]
+                else { unreachable!("nullary signal roles emit one bit") };
+                let bits = builder.ins().bor(bits, bit);
+                let tail = self.emit_carrier_field(builder, word, 1)?;
+                builder.ins().jump(next, &[tail.word.into(), bits.into()]);
+                builder.switch_to_block(empty);
+                Self::require_i64(builder, arity, 0);
+                Ok(builder.block_params(next)[1])
+            }
+            LoweringOperand::Residual(_) => Err(CraneliftBackendError::ResidualRepresentationRequired {
+                site: "a signal claim list seat",
+            }),
+        }
+    }
+
+    fn lower_signal_claim_take_reply(
+        &self,
+        builder: &mut FunctionBuilder<'_>,
+        detail: cranelift_codegen::ir::Value,
+        success: cranelift_codegen::ir::Value,
+        would_block: cranelift_codegen::ir::Value,
+        origin: StaticOriginId,
+        root: &SynthesizedAggregatePath,
+        seats: &ClaimedEffectSeats<'_>,
+    ) -> Result<Lowered, CraneliftBackendError> {
+        use SynthesizedFixedConstructorRole as R;
+        use cranelift_codegen::ir::condcodes::IntCC;
+
+        let not_blocked = builder.ins().bnot(would_block);
+        let completed = builder.ins().band(success, not_blocked);
+        let valid = builder.ins().icmp_imm(IntCC::UnsignedLessThanOrEqual, detail, 4);
+        Self::require_when(builder, completed, valid);
+        let signal_root = root.alternative(0).field(0);
+        let signals = [R::SignalHangup, R::SignalInterrupt, R::SignalUser1,
+            R::SignalUser2, R::SignalTerminate]
+            .into_iter().enumerate().map(|(index, role)| {
+                self.synthesized_dynamic_alternative(origin, &signal_root, index as u32,
+                    index as i64, role, self.process_symbols.px12_signal_symbols[index].clone(),
+                    Vec::new(), seats)
+            }).collect::<Result<Vec<_>, _>>()?;
+        let signal = Lowered::DynamicConstructor(DynamicConstructorV1 {
+            discriminator: detail,
+            alternatives: signals,
+        });
+        Ok(Lowered::DynamicConstructor(DynamicConstructorV1 {
+            discriminator: builder.ins().uextend(types::I64, would_block),
+            alternatives: vec![
+                self.synthesized_dynamic_alternative(origin, root, 0, 0, R::NonblockingCompleted,
+                    self.process_symbols.px12_nonblocking_symbols[0].clone(),
+                    vec![SynthesizedArgument::Dynamic(signal)], seats)?,
+                self.synthesized_dynamic_alternative(origin, root, 1, 1, R::NonblockingWouldBlock,
+                    self.process_symbols.px12_nonblocking_symbols[1].clone(), Vec::new(), seats)?,
+            ],
+        }))
+    }
+
     fn lower_readiness_outcome_reply(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -4487,6 +4617,16 @@ impl<'a> Lowering<'a> {
                 builder.ins().stack_store(deadline, request, request_offset(0));
             }
             ken_host::HostOpV1::ReadinessOpen => {}
+            ken_host::HostOpV1::SignalClaimOpen => {
+                let signals = self.fold_signal_claim_list(builder, seats.operand(SEAT_0)?.1)?;
+                builder.ins().stack_store(signals, request, request_offset(0));
+            }
+            ken_host::HostOpV1::SignalClaimTake => {
+                let claim = self.lower_resource_token_seat(
+                    builder, seats.operand(SEAT_0)?.1, "signal claim take", "claim",
+                )?;
+                builder.ins().stack_store(claim, request, request_offset(0));
+            }
             ken_host::HostOpV1::ReadinessRegister | ken_host::HostOpV1::ReadinessDeregister => {
                 use cranelift_codegen::ir::condcodes::IntCC;
                 let set = self.lower_resource_token_seat(builder, seats.operand(SEAT_0)?.1,
@@ -5582,7 +5722,8 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::NetDatagramReceiveFrom => wire.reply_datagram_receipt_tag,
                 ken_host::HostOpV1::ResolveName => wire.reply_socket_addresses_tag,
                 ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
-                ken_host::HostOpV1::ReadinessOpen => wire.reply_resource_tag,
+                ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen => wire.reply_resource_tag,
+                ken_host::HostOpV1::SignalClaimTake => wire.reply_signal_tag,
                 ken_host::HostOpV1::NetStreamOptionGet => wire.reply_bool_tag,
                 _ => wire.reply_unit_tag,
             } as i64;
@@ -5600,6 +5741,11 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::ResourceRelease => {
                     vec![success_tag, wire.reply_resource_error_tag as i64]
                 }
+                ken_host::HostOpV1::SignalClaimTake => vec![
+                    success_tag,
+                    wire.reply_would_block_tag as i64,
+                    wire.reply_resource_error_tag as i64,
+                ],
                 ken_host::HostOpV1::BufferAllocate => {
                     vec![success_tag, wire.reply_resource_error_tag as i64]
                 }
@@ -5631,6 +5777,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ReadinessRegister
                 | ken_host::HostOpV1::ReadinessDeregister
                 | ken_host::HostOpV1::ReadinessWait
+                | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                 | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                 | ken_host::HostOpV1::MappingAllocate
@@ -5928,6 +6075,8 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ReadinessRegister
                 | ken_host::HostOpV1::ReadinessDeregister
                 | ken_host::HostOpV1::ReadinessWait
+                | ken_host::HostOpV1::SignalClaimOpen
+                | ken_host::HostOpV1::SignalClaimTake
                     | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                     | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                     | ken_host::HostOpV1::ProcessPlanOpen
@@ -6171,6 +6320,13 @@ impl<'a> Lowering<'a> {
                     tag,
                     wire.reply_error_tag as i64,
                 )
+            } else if operation == ken_host::HostOpV1::SignalClaimTake {
+                // Nonblocking.WouldBlock is a successful Result, not an error.
+                builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::NotEqual,
+                    tag,
+                    wire.reply_resource_error_tag as i64,
+                )
             } else {
                 builder.ins().icmp_imm(
                     cranelift_codegen::ir::condcodes::IntCC::Equal,
@@ -6409,8 +6565,18 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::MappingAllocate
                     | ken_host::HostOpV1::MappingAcquireFile
                     | ken_host::HostOpV1::ReadinessOpen
+                    | ken_host::HostOpV1::SignalClaimOpen
             ) {
                 Lowered::ResourceToken { value: detail }
+            } else if operation == ken_host::HostOpV1::SignalClaimTake {
+                let would_block = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::Equal,
+                    tag,
+                    wire.reply_would_block_tag as i64,
+                );
+                self.lower_signal_claim_take_reply(
+                    builder, detail, success, would_block, static_origin, &ok_root, &seats,
+                )?
             } else if operation == ken_host::HostOpV1::NetStreamOptionGet {
                 // REPLY_BOOL's detail is the option value; anything above 1
                 // under success is a malformed reply, not a third value.

@@ -514,13 +514,11 @@ struct MonotonicTimerRequestV1 {
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct SignalClaimOpenRequestV1 {
     signals: u64,
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct SignalClaimRequestV1 {
     claim: u64,
 }
@@ -601,6 +599,8 @@ const REPLY_SOCKET_ADDRESS: u64 = 10;
 const REPLY_DATAGRAM_RECEIPT: u64 = 11;
 const REPLY_SOCKET_ADDRESSES: u64 = 12;
 const REPLY_READINESS: u64 = 13;
+const REPLY_WOULD_BLOCK: u64 = 14;
+const REPLY_SIGNAL: u64 = 15;
 
 struct ProcessContext {
     _posture: ProcessPostureV1,
@@ -1774,10 +1774,15 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             reply.tag = REPLY_READINESS;
             reply.bytes = SliceV1 { data: bytes.as_ptr(), len: bytes.len() };
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock | CanonicalReplyV1::EventCount(_) | CanonicalReplyV1::SignalReceived(_)) => {
-            // The native operation gate refuses readiness, nonblocking,
-            // event-counter and signal operations before dispatch; their
-            // replies have no native tag.
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock) => {
+            reply.tag = REPLY_WOULD_BLOCK;
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::SignalReceived(signal)) => {
+            reply.tag = REPLY_SIGNAL;
+            reply.detail = u64::from(signal.index());
+        }
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::EventCount(_)) => {
+            // Event-counter operations still have no native reply tag.
             reply.tag = REPLY_ERROR;
             reply.detail = io_error_tag(crate::IoErrorIdentityV1::Unsupported);
         }
@@ -2689,6 +2694,25 @@ unsafe fn decode_native_request_v1(
                 Some(CapabilityTokenV1::from_erased_identity(wire.capability)),
                 crate::ResourceInputsV1::None,
                 CanonicalRequestV1::NetListenReusable { address },
+            )
+        }
+        HostOpV1::SignalClaimOpen if request_size == std::mem::size_of::<SignalClaimOpenRequestV1>() => {
+            if !request.cast::<SignalClaimOpenRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<SignalClaimOpenRequestV1>() };
+            let signals = u8::try_from(wire.signals).map_err(|_| -1)?;
+            (None, crate::ResourceInputsV1::None, CanonicalRequestV1::SignalClaimOpen { signals })
+        }
+        HostOpV1::SignalClaimTake if request_size == std::mem::size_of::<SignalClaimRequestV1>() => {
+            if !request.cast::<SignalClaimRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<SignalClaimRequestV1>() };
+            (
+                None,
+                crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(wire.claim)),
+                CanonicalRequestV1::SignalClaimTake,
             )
         }
         HostOpV1::ReadinessOpen if request_size == std::mem::size_of::<UnitRequestV1>() => {

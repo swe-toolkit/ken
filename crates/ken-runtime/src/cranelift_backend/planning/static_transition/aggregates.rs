@@ -4132,6 +4132,18 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
             },
         ]));
 
+    const SIGNAL: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::nullary(R::SignalHangup),
+        N::nullary(R::SignalInterrupt),
+        N::nullary(R::SignalUser1),
+        N::nullary(R::SignalUser2),
+        N::nullary(R::SignalTerminate),
+    ]));
+    const NONBLOCKING_SIGNAL: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::Fixed { role: R::NonblockingCompleted, children: &[SIGNAL] },
+        N::nullary(R::NonblockingWouldBlock),
+    ]));
+
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
         // exists. Not a gap: the early return is above the synthesis entirely.
@@ -4185,7 +4197,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::NetDatagramSendTo => (RESOURCE_SURFACE, UNIT),
         Op::NetDatagramReceiveFrom => (RESOURCE_SURFACE, DATAGRAM_RECEIPT),
         Op::ResolveName => (RESOURCE_SURFACE, ADDRESS_LIST),
-        Op::ReadinessOpen => (RESOURCE_SURFACE, N::Absent),
+        Op::ReadinessOpen | Op::SignalClaimOpen => (RESOURCE_SURFACE, N::Absent),
+        Op::SignalClaimTake => (RESOURCE_SURFACE, NONBLOCKING_SIGNAL),
         Op::ReadinessRegister | Op::ReadinessDeregister => (RESOURCE_SURFACE, UNIT),
         Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
         // Not admitted consumers; `lower_process_host_effect` refuses them
@@ -4194,7 +4207,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ReadinessRearm
         | Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
         | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
-        | Op::SignalClaimOpen | Op::SignalClaimTake | Op::BufferThaw
+        | Op::BufferThaw
         | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
         | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };

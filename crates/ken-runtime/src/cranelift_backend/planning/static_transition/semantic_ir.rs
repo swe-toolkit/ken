@@ -182,6 +182,13 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     ReadinessModeLevelTriggered,
     ReadinessModeEdgeTriggered,
     ReadinessModeOneShot,
+    NonblockingCompleted,
+    NonblockingWouldBlock,
+    SignalHangup,
+    SignalInterrupt,
+    SignalUser1,
+    SignalUser2,
+    SignalTerminate,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -299,6 +306,13 @@ impl SynthesizedFixedConstructorRole {
         Self::ReadinessModeLevelTriggered,
         Self::ReadinessModeEdgeTriggered,
         Self::ReadinessModeOneShot,
+        Self::NonblockingCompleted,
+        Self::NonblockingWouldBlock,
+        Self::SignalHangup,
+        Self::SignalInterrupt,
+        Self::SignalUser1,
+        Self::SignalUser2,
+        Self::SignalTerminate,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -388,6 +402,13 @@ impl SynthesizedFixedConstructorRole {
             Self::ReadinessModeLevelTriggered => &symbols.px12_readiness_symbols[8],
             Self::ReadinessModeEdgeTriggered => &symbols.px12_readiness_symbols[9],
             Self::ReadinessModeOneShot => &symbols.px12_readiness_symbols[10],
+            Self::NonblockingCompleted => &symbols.px12_nonblocking_symbols[0],
+            Self::NonblockingWouldBlock => &symbols.px12_nonblocking_symbols[1],
+            Self::SignalHangup => &symbols.px12_signal_symbols[0],
+            Self::SignalInterrupt => &symbols.px12_signal_symbols[1],
+            Self::SignalUser1 => &symbols.px12_signal_symbols[2],
+            Self::SignalUser2 => &symbols.px12_signal_symbols[3],
+            Self::SignalTerminate => &symbols.px12_signal_symbols[4],
         }
     }
 }
@@ -973,6 +994,13 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::ReadinessModeLevelTriggered,
         SynthesizedFixedConstructorRole::ReadinessModeEdgeTriggered,
         SynthesizedFixedConstructorRole::ReadinessModeOneShot,
+        SynthesizedFixedConstructorRole::NonblockingCompleted,
+        SynthesizedFixedConstructorRole::NonblockingWouldBlock,
+        SynthesizedFixedConstructorRole::SignalHangup,
+        SynthesizedFixedConstructorRole::SignalInterrupt,
+        SynthesizedFixedConstructorRole::SignalUser1,
+        SynthesizedFixedConstructorRole::SignalUser2,
+        SynthesizedFixedConstructorRole::SignalTerminate,
     ];
 
     let mut identities = BTreeMap::new();

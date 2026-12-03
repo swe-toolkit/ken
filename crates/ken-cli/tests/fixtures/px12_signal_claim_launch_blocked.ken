@@ -53,6 +53,20 @@ proc take_empty (claim : Claim) : HostIO AFull Body visits [FS] =
         Err _ ↦ failed
       })
 
+proc take_user2 (claim : Claim) : HostIO AFull Body visits [FS, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (Nonblocking Signal))
+    Body
+    (signal_claim_take AFull claim)
+    (λanswer.
+      match answer {
+        Ok (Nonblocking.Completed Signal.User2) ↦
+          host_bind AFull Unit Body (host_console AFull Unit (print_line "taken")) (λ_. passed);
+        Ok _ ↦ failed;
+        Err _ ↦ failed
+      })
+
 fn deadline (now : MonotonicInstant) : Deadline =
   match now {
     MonotonicInstant.MkMonotonicInstant n ↦
@@ -70,13 +84,7 @@ proc wait_for_claim
     (readiness_wait AFull set until)
     (λanswer.
       match answer {
-        Ok (ReadinessReady _ _) ↦
-          host_bind
-            AFull
-            Unit
-            Body
-            (host_console AFull Unit (print_line "unexpected-ready"))
-            (λ_. failed);
+        Ok (ReadinessReady _ _) ↦ take_user2 claim;
         Ok ReadinessExpired ↦ take_empty claim;
         Err _ ↦ failed
       })

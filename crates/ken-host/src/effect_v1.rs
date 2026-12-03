@@ -362,7 +362,9 @@ impl HostOpV1 {
             Self::ReadinessOpen
             | Self::ReadinessRegister
             | Self::ReadinessDeregister
-            | Self::ReadinessWait => HostOpAvailabilityV1::NativeTested,
+            | Self::ReadinessWait
+            | Self::SignalClaimOpen
+            | Self::SignalClaimTake => HostOpAvailabilityV1::NativeTested,
             Self::ReadinessRearm
             | Self::EventCounterOpen
             | Self::EventCounterAdd
@@ -371,9 +373,7 @@ impl HostOpV1 {
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
-            | Self::SignalClaimTake
             | Self::BufferThaw
-            | Self::SignalClaimOpen
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
             | Self::NetSendNonblocking
@@ -398,9 +398,7 @@ impl HostOpV1 {
                     | Self::MonotonicTimerArm
                     | Self::MonotonicTimerDisarm
                     | Self::MonotonicTimerTake
-                    | Self::SignalClaimTake
                     | Self::BufferThaw
-                    | Self::SignalClaimOpen
                     | Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
                     | Self::NetSendNonblocking
@@ -501,7 +499,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 59] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 61] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -561,6 +559,8 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 59] = [
     HostOpV1::ReadinessRegister,
     HostOpV1::ReadinessDeregister,
     HostOpV1::ReadinessWait,
+    HostOpV1::SignalClaimOpen,
+    HostOpV1::SignalClaimTake,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -633,6 +633,8 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_datagram_receipt_tag: u64,
     pub reply_socket_addresses_tag: u64,
     pub reply_readiness_tag: u64,
+    pub reply_would_block_tag: u64,
+    pub reply_signal_tag: u64,
     pub reply_datagram_received_offset: u32,
     pub reply_datagram_span_start_offset: u32,
     pub reply_datagram_fit_offset: u32,
@@ -1090,6 +1092,8 @@ pub fn host_effect_wire_layout_v1(
         reply_datagram_receipt_tag: generated_binding("tag", "reply.datagram_receipt")?,
         reply_socket_addresses_tag: generated_binding("tag", "reply.socket_addresses")?,
         reply_readiness_tag: generated_binding("tag", "reply.readiness")?,
+        reply_would_block_tag: generated_binding("tag", "reply.would_block")?,
+        reply_signal_tag: generated_binding("tag", "reply.signal")?,
         reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
         reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
         reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
@@ -7355,8 +7359,6 @@ mod tests {
             HostOpV1::MonotonicTimerArm,
             HostOpV1::MonotonicTimerDisarm,
             HostOpV1::MonotonicTimerTake,
-            HostOpV1::SignalClaimOpen,
-            HostOpV1::SignalClaimTake,
             HostOpV1::BufferThaw,
         ]
         .into_iter()

@@ -698,6 +698,17 @@ fn native_process_symbols_from_record(
             spine.px12_mode_1.clone(),
             spine.px12_mode_2.clone(),
         ],
+        px12_nonblocking_symbols: [
+            spine.px12_nonblocking_0.clone(),
+            spine.px12_nonblocking_1.clone(),
+        ],
+        px12_signal_symbols: [
+            spine.px12_signal_0.clone(),
+            spine.px12_signal_1.clone(),
+            spine.px12_signal_2.clone(),
+            spine.px12_signal_3.clone(),
+            spine.px12_signal_4.clone(),
+        ],
     }
 }
 
