@@ -384,14 +384,17 @@ The later width-under-inclusion contract (§68 §16) adds a separate
 Nat.Order prerequisite: `mul_sub_distrib_l` and the three attached
 `sub` proofs `leq_left`, `left_mono` and `right_antitone`.
 This forward pointer does not change the §4 Rational CAT obligations.
+Section 68 §30 later gives Gcd a public divisibility contract and
+commutation law; no Rational declaration consumes them.
 
 ## 5. Deliberate exclusions and next consumers
 
 This contract specifies **non-negative exact rational values** only.
 Signed values, signed subtraction, reciprocals and division, reduced
-or canonical spellings, gcd normalization and Gcd exports, `Float`,
-approximate statistics, and natural-construction homomorphism laws
-remain separate work. Truncated subtraction on the non-negative
+or canonical spellings, gcd normalization, `Float`, approximate
+statistics, and natural-construction homomorphism laws remain separate
+work. The public Gcd contract in §68 §30 does not add normalization to
+Rational. Truncated subtraction on the non-negative
 `Rational` carrier is specified separately in §68 §15; it adds no
 signed values to this contract. Rational addition and multiplication
 monotonicity are specified in §68 §1.4 and exported by
