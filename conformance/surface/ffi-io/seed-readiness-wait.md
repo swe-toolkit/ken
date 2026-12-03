@@ -29,8 +29,11 @@ Timer expiry-count behavior and its distinct Edge/OneShot report delivery are
 in `seed-monotonic-timer.md`. `PipeRead` admits `ReadableInterest` and
 `PeerClosedInterest`; `PipeWrite` admits `WritableInterest`. Both pipe
 kinds remain `LevelTriggered`-only. Pipes, `EventCounter`, `MonotonicTimer`
-and `SignalClaim` use the host and interpreter lanes; native readiness
-operations retain their typed refusal.
+and `SignalClaim` use the host and interpreter lanes. The four original
+readiness-set operations are `NativeTested`; `ReadinessRearm`,
+`EventCounter`, `MonotonicTimer` and `SignalClaim` operations retain their
+typed native refusal. The EdgeTriggered/OneShot first-event case is in
+`seed-readiness-native-first-event.md`.
 
 These are authored conformance expectations, not seed or official
 conformance-runner results. AC-0 is a reading ruling, not implementation
@@ -931,13 +934,14 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   suite, build and run the existing stream-only control from
   `seed-stream-socket.md`.
 - expect: the readiness program refuses with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason containing
-  `is a represented unavailable lane`, naming a readiness `FSOp` code
-  from 2305 through 2309. Which operation is refused first is not pinned.
-  The stream-only control builds and runs.
-- why: the five readiness-set operations remain represented but
-  unavailable on the native lane; the control rules out blanket refusal
-  of sockets.
+  `LoweringCause::Fragment`) and a reason ending in
+  `::FSOp.2309 is a represented unavailable lane`. The stream-only
+  control builds and runs.
+- why: `ReadinessRearm` is the remaining represented-unavailable
+  readiness-set operation in this client. Neither the four original
+  readiness operations nor their EdgeTriggered and OneShot registration
+  modes cause the refusal; the stream-only control rules out blanket
+  refusal of sockets.
 
 ### `surface/ffi-io/event-counter-mixed-native-refusal-is-typed`
 
@@ -951,9 +955,10 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - expect: the build exits 1 with `N0001` (`native.fragment`,
   `LoweringCause::Fragment`) and a reason ending in
   `::FSOp.<code> is a represented unavailable lane`, where `<code>` is in
-  `2305..=2312`. The stream-only control builds and exchanges bytes.
-- why: the planner may encounter a readiness operation before an
-  `EventCounter` operation, so this mixed refusal is not the counter witness.
+  `2310..=2312`. The stream-only control builds and exchanges bytes.
+- why: the four original readiness operations are `NativeTested`, and this
+  mixed client uses no `ReadinessRearm`. Only its `EventCounter` operations
+  can supply the represented-unavailable refusal.
 
 ### `surface/ffi-io/event-counter-native-build-refuses-by-typed-cause`
 

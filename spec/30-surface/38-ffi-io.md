@@ -2916,24 +2916,25 @@ with `Err(-3)`. The stream-only native control remains admitted.
 
 **Native parity.** `ReadinessOpen`, `ReadinessRegister`,
 `ReadinessDeregister` and `ReadinessWait` (codes `0x0901`–`0x0904` in
-that order) are `NativeTested`. An otherwise native-eligible program
-using these operations must build and report the same readiness
-outcomes and errors as the checked interpreter. The previous
-represented-unavailable refusal no longer applies to these four
-operations. The native C ABI carries a count-prefixed list of four-byte
+that order) are `NativeTested`. The previous represented-unavailable
+refusal no longer applies to these four operations. An otherwise
+native-eligible program using them must build and report the same
+readiness outcomes and errors as the checked interpreter, within the
+mode scope below. The native C ABI carries a count-prefixed list of four-byte
 events in ascending tag order, with count zero for `ReadinessExpired`.
 The native wait request carries whether its deadline is in domain; the
 shared executor admits the set before returning `InvalidInput` for an
 out-of-domain deadline, as required by §1.16.3 step 1.
 
 `LevelTriggered`, `EdgeTriggered` and `OneShot` all pass through native
-registration to the same host fit checks. Edge-triggered and one-shot
-registrations can report their first readiness natively; their
-nonblocking drain operations (§1.13.4) and `ReadinessRearm` remain
-`RepresentedUnavailable`. The `MODES` fixture uses rearm and no
-nonblocking drain, so its native build still refuses with `N0001` at
-`FSOp.2309`, not at a registration mode. No new kernel rule, trusted
-postulate or host facility is authorized.
+registration to the same host fit checks. For `EdgeTriggered` and
+`OneShot`, this parity contract covers registration and the first
+readiness report for an otherwise native-eligible program. It does not
+extend to a cycle that uses `ReadinessRearm` or nonblocking socket drain
+(§1.13.4); both remain `RepresentedUnavailable`. The `MODES` fixture uses
+rearm and no nonblocking drain, so its native build still refuses with
+`N0001` at `FSOp.2309`, not at a registration mode. No new kernel rule,
+trusted postulate or host facility is authorized.
 
 Inc A introduces the host operations and Ken surface together, not in
 a host-first split. The AC-0 consumer census applies to hand lists and
@@ -3537,9 +3538,11 @@ consumers or native emitters. The native `N0001` refusal in §1.16.4
 applies with codes 2317 and 2318. To distinguish that refusal, use a
 checked signal-only program with no other unavailable operation. It
 must refuse at either code; planner order does not guarantee which.
-A program that also uses `readiness_wait` can refuse at 2308 and does
-not distinguish the signal operations' availability. The interpreter's
-ability to receive a signal is independent of this native refusal.
+Adding `readiness_wait` does not introduce an unavailable-lane refusal:
+`ReadinessWait` (`FSOp.2308`) is `NativeTested` under §1.16.4. A mixed
+program with another represented-unavailable operation can refuse at
+that operation instead of at the signal claim. The interpreter's ability
+to receive a signal is independent of this native refusal.
 
 The C ABI catalog appends these `unavailable` rows after
 `MonotonicTimerTake`:
