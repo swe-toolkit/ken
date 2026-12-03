@@ -2938,6 +2938,9 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     }
     let mut fusion_claims = FusionRegionClaimLedger::preflight(&static_transition_plan)?;
     static_transition_plan.install_fusion_owned_bodies(&mut fusion_claims)?;
+    // Fusion and selected-pending-call records use checked metadata only
+    // available at this last planning boundary, still before IR emission.
+    static_transition_plan.validate_closure_argument_owners()?;
     #[cfg(test)]
     scale_b_begin_emission_attempt(&static_transition_plan, true);
     let mut sig = module.make_signature();
@@ -6783,7 +6786,7 @@ impl<'a> Lowering<'a> {
                                     1 + position,
                                     argument,
                                 )?;
-                        self.lower_expr(builder, argument, producer_env)
+                        self.lower_declaration_argument(builder, reference, position, argument, producer_env)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 // `RT-DECL-CLOSURE-PORT` `D4`, consumer 2 of 3. The declared
@@ -14040,7 +14043,7 @@ impl<'a> Lowering<'a> {
     /// values, not lexical children, so it has no carried capture to find and
     /// projecting it as one would conflate the two provenances the ABI keeps
     /// apart.
-    fn lower_binder(
+    pub(super) fn lower_binder(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         occurrence: SourceOccurrence<'_>,
@@ -18661,7 +18664,7 @@ impl<'a> Lowering<'a> {
                                     1 + position,
                                     argument,
                                 )?;
-                                self.lower_expr(builder, argument, env)
+                                self.lower_declaration_argument(builder, reference, position, argument, env)
                             })
                             .collect::<Result<Vec<_>, _>>()?;
                         self.with_grafted_spine_call_source(static_origin, |this| {

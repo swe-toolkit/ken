@@ -6542,6 +6542,7 @@ mod tests {
                 }
                 AbiUnitDefinition::ClosureBody { .. }
                 | AbiUnitDefinition::CallableDeclaration { .. }
+                | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
                 // `D2f`: a fusion region is not a scheduling entry, so it is
                 // outside the population this census measures.
@@ -6609,6 +6610,7 @@ mod tests {
                     Some(unit.header().captures)
                 }
                 AbiUnitDefinition::SchedulingEntry { .. }
+                | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
                 // `D2f`: grouped with the `None` arm because a fusion region
                 // declares no captures -- a property of the class, so no later
@@ -6641,6 +6643,7 @@ mod tests {
                     Some(unit.header().captures)
                 }
                 AbiUnitDefinition::SchedulingEntry { .. }
+                | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
                 // `D2f`: grouped with the `None` arm because a fusion region
                 // declares no captures -- a property of the class, so no later

@@ -3484,7 +3484,7 @@ struct Lowering<'a> {
     checked_frame_events: Option<FrameEvents>,
     checked_call_token_events: Option<FrameEvents<ContinuationCallIdentity>>,
     active_subcontinuation_frame: Option<u64>,
-    consumed_recursive_call_templates: BTreeSet<u64>,
+    consumed_recursive_call_templates: BTreeSet<(PredeclaredFunctionId, u64)>,
     pending_recursive_call: Option<CheckedRecursiveInvocationInstance>,
     pending_computational_ih_call: Option<PendingCheckedIhCall>,
     active_recursive_invocations: Vec<CheckedRecursiveInvocationInstance>,
@@ -12482,7 +12482,7 @@ enum SourcePrefixTemplate {
     CallArgument {
         callee: SourceCallee,
         remaining: Vec<OwnedSourceOccurrence>,
-        lowered: Vec<LoweringOperand>,
+        lowered: Vec<LoweringEnvironmentBinding>,
         env: Vec<LoweringEnvironmentBinding>,
         next: Box<SourcePrefixTemplate>,
     },
@@ -13052,9 +13052,13 @@ impl<'a> Lowering<'a> {
                 "recursive invocation marker callee or arity is stale",
             ));
         }
+        let owner = self.defining_unit.ok_or_else(|| unsupported(
+            LoweringCause::PlannerInvariant, "OrientedSubcontinuationPlanV1",
+            "checked recursive invocation has no defining unit",
+        ))?;
         if !self
             .consumed_recursive_call_templates
-            .insert(call_template_id)
+            .insert((owner, call_template_id))
         {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "OrientedSubcontinuationPlanV1",

@@ -953,6 +953,11 @@ impl<'src> StaticTransitionPlan<'src> {
     ) -> Result<Option<(PredeclaredFunctionId, StaticOriginId)>, CraneliftBackendError> {
         let mut found = None;
         for unit in self.emittable_units()? {
+            // A specialized declaration's generic descriptor is retained to
+            // describe the source ABI; it does not emit the source a third time.
+            if self.closure_arguments.static_declarations.contains(&unit.function()) {
+                continue;
+            }
             let identity = (unit.function(), unit.body_occurrence());
             if !self.emission_source_origins(identity.0, identity.1)?.contains(&origin) {
                 continue;
@@ -991,14 +996,25 @@ impl<'src> StaticTransitionPlan<'src> {
             ));
         }
 
+        // A specialization owns a distinct emission of the same source
+        // population. Read the source partition by the source owner, never
+        // substitute that owner for the emission's function identity.
+        let source_owner = match unit.definition() {
+            AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
+                self.closure_argument_specialization(specialization)?.original_owner
+            }
+            _ => function,
+        };
         let base = self
             .semantic
             .functions
             .iter()
-            .any(|candidate| candidate.id == function);
+            .any(|candidate| candidate.id == source_owner);
         let workers = units
             .iter()
             .filter(|candidate| {
+                matches!(candidate.definition(), AbiUnitDefinition::ClosureBody { .. })
+                    &&
                 !self
                     .semantic
                     .functions
@@ -1011,7 +1027,7 @@ impl<'src> StaticTransitionPlan<'src> {
         let mut owned = if base {
             let mut owned = BTreeSet::new();
             for occurrence in self.source_occurrences.iter().flatten() {
-                if self.semantic.function_owner(occurrence.static_origin)? == Some(function) {
+                if self.semantic.function_owner(occurrence.static_origin)? == Some(source_owner) {
                     owned.insert(occurrence.static_origin);
                 }
             }
@@ -1030,7 +1046,7 @@ impl<'src> StaticTransitionPlan<'src> {
                         "a non-source emission is not a retained closure body",
                     ));
                 };
-                if self.semantic.function_owner(defining_origin)? != Some(function) {
+                if self.semantic.function_owner(defining_origin)? != Some(source_owner) {
                     continue;
                 }
                 for nested in self.source_origins_in_owner_subtree(worker.body_occurrence())? {

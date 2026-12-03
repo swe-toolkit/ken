@@ -341,6 +341,12 @@ pub(in crate::cranelift_backend) enum AbiUnitDefinition {
         declaration_origin: StaticOriginId,
         provenance: AbiCaptureProvenance,
     },
+    /// A callable declaration body instantiated for a nonempty vector of
+    /// static lexical argument sites. Neither the identity nor those arguments
+    /// are runtime slots; only the arguments' capture runs cross the boundary.
+    ClosureArgumentSpecialization {
+        specialization: super::closure_arguments::ClosureArgumentSpecializationId,
+    },
     /// A planner-interned continuation specialization.
     ///
     /// The identity is compiler-only and resolves to the immutable Slice 1
@@ -405,6 +411,7 @@ impl AbiUnitDefinition {
             // declares no captures, so it belongs on this side by a property of
             // the class rather than by omission.
             Self::SchedulingEntry { .. }
+            | Self::ClosureArgumentSpecialization { .. }
             | Self::ContinuationSpecialization { .. }
             | Self::StaticContinuationFusion { .. } => None,
         }
@@ -679,6 +686,7 @@ pub(super) struct AbiPlane {
     pub(super) slots: Vec<AbiSlot>,
     /// Slice 2's compiler-only descriptor population. No emitter accessor
     /// projects this vector, so construction and validation remain dormant.
+    pub(super) closure_argument_descriptors: Vec<AbiDescriptor>,
     pub(super) continuation_descriptors: Vec<AbiContinuationDescriptor>,
     pub(super) continuation_slots: Vec<AbiSlot>,
     pub(super) continuation_inputs: Vec<AbiContinuationInputAuthority>,
@@ -727,7 +735,8 @@ impl AbiPlane {
             // shape, so the `AC-2`/`AC-4` invariance controls must see the same
             // provenance they would have seen before the port reclassified it.
             AbiUnitDefinition::CallableDeclaration { provenance, .. } => (true, Some(provenance)),
-            AbiUnitDefinition::ContinuationSpecialization { .. } => (false, None),
+            AbiUnitDefinition::ContinuationSpecialization { .. }
+            | AbiUnitDefinition::ClosureArgumentSpecialization { .. } => (false, None),
             // `D2f`: not closure-shaped and carrying no capture provenance, by
             // the same property that puts it on the `None` side of
             // `closure_shaped_captures`. This is the class's answer, not a
@@ -975,6 +984,55 @@ fn realized_recursor_workers(
         }
     }
     Ok(workers)
+}
+
+/// Clone the source body's entry contract, removing static formal positions
+/// from its parameter prefix and appending each lexical capture run. Retain
+/// source capture carriers verbatim (a declaration can have seed captures).
+pub(super) fn install_closure_argument_abi(
+    abi: &mut AbiPlane,
+    specializations: &[super::closure_arguments::PlannedClosureArgumentSpecialization],
+) -> Result<(), CraneliftBackendError> {
+    for record in specializations {
+        let base = abi.descriptors.get(record.original_owner.0 as usize).ok_or_else(|| {
+            planner_error("closure argument source has no callable declaration ABI")
+        })?;
+        if !matches!(base.definition, AbiUnitDefinition::CallableDeclaration { declaration_origin, .. }
+            if declaration_origin == record.declaration_origin)
+        {
+            return Err(planner_error("closure argument source ABI names the wrong declaration"));
+        }
+        let parameters = base.header.parameters.checked_sub(u32::try_from(record.arguments.len())
+            .map_err(|_| planner_capacity_error("closure argument count exhausted"))?)
+            .ok_or_else(|| planner_error("closure argument count exceeds declaration arity"))?;
+        let own_captures = base.header.captures;
+        let captures = record.arguments.iter().try_fold(own_captures, |total, argument| {
+            total.checked_add(argument.captures)
+                .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))
+        })?;
+        let start = abi.slots.len();
+        let mut slots = Vec::new();
+        slots.extend((0..parameters).map(|ordinal| slot(AbiSlotKind::Parameter, AbiCarrier::ValueWord, ordinal)));
+        slots.extend(slot_slice(&abi.slots, base.slots)?.iter().copied().filter(|slot| slot.kind == AbiSlotKind::Capture));
+        slots.extend((own_captures..captures).map(|ordinal| slot(AbiSlotKind::Capture, AbiCarrier::ValueWord, ordinal)));
+        slots.extend(CONVENTION_SLOTS.map(|(kind, carrier)| slot(kind, carrier, 0)));
+        let function = PredeclaredFunctionId(u32::try_from(abi.descriptors.len() + abi.closure_argument_descriptors.len())
+            .map_err(|_| planner_capacity_error("closure argument unit identity exhausted"))?);
+        let descriptor = AbiDescriptor {
+            function,
+            planned_node: base.planned_node,
+            body_occurrence: base.body_occurrence,
+            definition: AbiUnitDefinition::ClosureArgumentSpecialization { specialization: record.id },
+            header: frame_header(&slots, parameters, captures)?,
+            slots: DenseRange {
+                start: u32::try_from(start).map_err(|_| planner_capacity_error("closure argument ABI slot index exhausted"))?,
+                len: u32::try_from(slots.len()).map_err(|_| planner_capacity_error("closure argument ABI slot range exhausted"))?,
+            },
+        };
+        abi.slots.extend(slots);
+        abi.closure_argument_descriptors.push(descriptor);
+    }
+    Ok(())
 }
 
 fn append_descriptor(
@@ -2044,7 +2102,8 @@ fn declared_arity(
                 ),
             });
         }
-        AbiUnitDefinition::ContinuationSpecialization { .. } => {
+        AbiUnitDefinition::ClosureArgumentSpecialization { .. }
+        | AbiUnitDefinition::ContinuationSpecialization { .. } => {
             return Err(planner_error(
                 "continuation specialization arity requires its exact planner projection",
             ));
@@ -2145,7 +2204,8 @@ fn push_slots(
         // declaration unit's captures are carried exactly as a closure body's.
         AbiUnitDefinition::ClosureBody { provenance, .. }
         | AbiUnitDefinition::CallableDeclaration { provenance, .. } => Some(provenance.carrier()),
-        AbiUnitDefinition::ContinuationSpecialization { .. } => {
+        AbiUnitDefinition::ClosureArgumentSpecialization { .. }
+        | AbiUnitDefinition::ContinuationSpecialization { .. } => {
             return Err(planner_error(
                 "continuation specialization slots require their exact planner projection",
             ));
@@ -2939,6 +2999,7 @@ impl AbiPlane {
                 // joins the arms already refused here.
                 AbiUnitDefinition::ClosureBody { .. }
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
+                | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                 | AbiUnitDefinition::StaticContinuationFusion { .. } => {
                     return Err(planner_error(
                         "declaration call target is neither a scheduling entry nor a callable \
@@ -3157,7 +3218,8 @@ fn validate_slot_run(
         // declaration unit's captures are carried exactly as a closure body's.
         AbiUnitDefinition::ClosureBody { provenance, .. }
         | AbiUnitDefinition::CallableDeclaration { provenance, .. } => Some(provenance.carrier()),
-        AbiUnitDefinition::ContinuationSpecialization { .. } => {
+        AbiUnitDefinition::ClosureArgumentSpecialization { .. }
+        | AbiUnitDefinition::ContinuationSpecialization { .. } => {
             return Err(planner_error(
                 "continuation specialization slots require their exact planner projection",
             ));
