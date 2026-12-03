@@ -7329,8 +7329,9 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// the resolver and readiness operations. CLAIMED: no
-    /// other native-unavailable operation gains executor admission. THE GAP:
+    /// the readiness, nonblocking, event counter, timer, signal claim and thaw
+    /// operations. CLAIMED: no other native-unavailable operation gains
+    /// executor admission. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
     /// The exception shrinks when native parity lands for each family.
     #[test]
@@ -7356,6 +7357,7 @@ mod tests {
             HostOpV1::MonotonicTimerTake,
             HostOpV1::SignalClaimOpen,
             HostOpV1::SignalClaimTake,
+            HostOpV1::BufferThaw,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();

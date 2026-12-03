@@ -74,6 +74,35 @@ use ken_elaborator::{
 };
 use ken_kernel::{infer, whnf, Context, Decl, GlobalEnv, GlobalId, Term};
 
+/// The checked transfer-boundary minters of each sealed carrier: prelude
+/// procedures whose result reaches the carrier directly, built only by a
+/// hidden prelude decoder of a checked host response. Allowed inventory:
+/// any other producer is a live finding. Minters that wrap the carrier in a
+/// data type (readAt's ReadProgress) are not seen by `occurs` and are not
+/// listed.
+pub const BOUNDARY_MINTERS: [(&str, &[&str]); 2] =
+    [("BufferSpan", &["thaw"]), ("TransferCount", &[])];
+
+/// The exact expected producer set for `carrier`, with every inventory
+/// entry checked by identity: the global under that name must be the one
+/// the prelude registered before any package source, not a later shadow.
+pub fn boundary_minters(env: &ElabEnv, carrier: &str) -> BTreeSet<String> {
+    let prelude = ElabEnv::empty().expect("SEAL-2 prelude");
+    let names = BOUNDARY_MINTERS
+        .iter()
+        .find(|(name, _)| *name == carrier)
+        .unwrap_or_else(|| panic!("`{carrier}` is not a sealed carrier"))
+        .1;
+    for name in names {
+        assert_eq!(
+            env.globals.get(*name),
+            prelude.globals.get(*name),
+            "boundary minter `{name}` must be the prelude's own declaration"
+        );
+    }
+    names.iter().map(|name| name.to_string()).collect()
+}
+
 // ---------------------------------------------------------------------------
 // Namespace enumeration (AC-2) — DERIVED from ElabEnv's own field structure.
 // ---------------------------------------------------------------------------
