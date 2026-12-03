@@ -65,6 +65,39 @@ theorem pair_argmin : Equal Nat (argmin Nat label_cost pair) Zero = Proved
 theorem pair_argmax : Equal Nat (argmax Nat label_cost pair) one = Proved
 "#;
 
+// Check the actual AC-0 input, not another list that happens to contain a tie.
+const TIE_POPULATION: &str = r#"
+import Data.Collections.NonEmpty (nonempty_to_list)
+
+theorem labelled_population
+    : Equal (List Nat) (nonempty_to_list Nat labelled)
+        (Cons Nat Zero (Cons Nat (Suc Zero) (Cons Nat (Suc (Suc Zero)) (Nil Nat)))) =
+  Refl
+"#;
+
+const TIE_BEHAVIOR: &str = r#"
+theorem cost_head : Equal Nat (label_cost Zero) (Suc Zero) = Proved
+
+theorem cost_first_tied : Equal Nat (label_cost (Suc Zero)) (Suc (Suc Zero)) = Proved
+
+theorem cost_second_tied : Equal Nat (label_cost (Suc (Suc Zero))) (Suc (Suc Zero)) = Proved
+
+theorem reversed_head : Equal Nat (reversed_cost Zero) (Suc Zero) = Proved
+
+theorem reversed_first_tied : Equal Nat (reversed_cost (Suc Zero)) Zero = Proved
+
+theorem reversed_second_tied : Equal Nat (reversed_cost (Suc (Suc Zero))) Zero = Proved
+
+const swapped_tie : NonEmpty Nat =
+  nonempty_cons Nat Zero (Cons Nat (Suc (Suc Zero)) (Cons Nat (Suc Zero) (Nil Nat)))
+
+theorem argmax_swapped_tie_earliest
+    : Equal Nat (argmax Nat label_cost swapped_tie) (Suc (Suc Zero)) = Proved
+
+theorem argmin_swapped_tie_earliest
+    : Equal Nat (argmin Nat reversed_cost swapped_tie) (Suc (Suc Zero)) = Proved
+"#;
+
 const TWIN: &str = r#"
 theorem unreversed_twin
     : Equal Nat (argmin Nat label_cost pair) (argmax Nat label_cost pair) =
@@ -197,13 +230,15 @@ fn assert_open_application(mut term: &Term, law: GlobalId) {
 }
 
 /// Durable invariant. MEASURED: the selectively imported law checks in an
-/// open client with all five arguments and in a concrete non-head tie;
-/// the premise proof and both pairs of value controls check independently.
-/// CLAIMED: both selectors keep the earlier tied label in this instance.
-/// THE GAP: the closed computations alone do not establish the generic law.
+/// open client with all five arguments and in a concrete non-head tie.
+/// The checked list view contains both distinct candidates in order, the cost
+/// checks establish the tie under both costs, and swapping the tied candidates
+/// changes both results. CLAIMED: both selectors keep the earlier tied label
+/// in these instances. THE GAP: the closed computations alone do not
+/// establish the generic law.
 #[test]
 fn open_and_tie_clients_apply_the_law_with_independent_controls() {
-    let (env, client) = check_accepted();
+    let (mut env, client) = check_accepted();
     let law = env.globals[LAW];
     assert_open_application(checked_body(&env, &client, "reversed_open"), law);
     assert!(
@@ -222,7 +257,17 @@ fn open_and_tie_clients_apply_the_law_with_independent_controls() {
             "{control} must check independently of the law"
         );
     }
-    eprintln!("AC-0 client: {} declarations; open and tie citations; independent premise and four value controls", client.len());
+    let before = trusted(&env);
+    env.elaborate_file(TIE_POPULATION)
+        .expect("labelled must contain Zero, one, and two in order for the non-head tie");
+    env.elaborate_file(TIE_BEHAVIOR).expect(
+        "both non-head candidates tie under both costs and swapping them changes the winner",
+    );
+    assert_eq!(trusted(&env), before, "the tie witnesses add no trust");
+    eprintln!(
+        "AC-0 client: {} declarations; both selectors choose one on [0, 1, 2] and two on [0, 2, 1]",
+        client.len()
+    );
 }
 
 fn assert_refusal(source: &str, subject: &str, proof: &str) {
