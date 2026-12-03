@@ -1,0 +1,52 @@
+program capabilities FS AFull, RootExecution Allow
+import Capability.Filesystem.Authority (readFile)
+import Capability.Process.Exit (host_bind, host_fs, host_entropy, host_pure)
+import Capability.System.Entropy (random_bytes)
+import Capability.System.Buffer (BufferHandle)
+import Capability.System.Resource
+  (withBuffer,
+    ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+proc body (cap : Cap AFull) (buffer : BufferHandle) : HostIO AFull Body visits [FS, Entropy] =
+  host_bind AFull (Result FileError Bytes) Body
+    (host_fs AFull (Result FileError Bytes) (readFile AFull cap (bytes_encode "missing.bin")))
+    (\read. match read {
+      Err _ |-> host_bind AFull (Result IOError Bytes) Body
+        (host_entropy AFull (Result IOError Bytes) (random_bytes 8))
+        (\second. host_pure AFull Body (match second {
+          Ok bytes |-> (if eq_int (bytes_length bytes) 8 then ResourceBodyOk Unit Unit MkUnit else ResourceBodyErr Unit Unit MkUnit);
+          Err _ |-> ResourceBodyErr Unit Unit MkUnit
+        }));
+      Ok _ |-> host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+    })
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Entropy] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer AFull Unit Unit (7 : Int) (body cap))
+        (\outcome.
+          host_pure
+            AFull
+            ExitCode
+            (match outcome {
+              Ok (ResourceBracketOk _) |-> ExitCode.Success;
+              Ok (ResourceBracketBodyError _) |-> ExitCode.Failure 51;
+              Ok (ResourceBracketReleaseError _) |-> ExitCode.Failure 52;
+              Ok (ResourceBracketBodyAndReleaseError _ _) |-> ExitCode.Failure 53;
+              Err _ |-> ExitCode.Failure 54
+            }))
+  }

@@ -908,7 +908,7 @@ impl StaticTransitionPlan<'_> {
                             "returned Vis {origin:?} has no derivable successor response row",
                         ))
                     })?;
-                    let RuntimeExpr::Effect { family, operation, capability, args, .. } =
+                    let RuntimeExpr::Effect { family, operation, .. } =
                         self.source_occurrence(row.effect_origin())?
                     else {
                         return Err(planner_error(format!(
@@ -926,16 +926,7 @@ impl StaticTransitionPlan<'_> {
                     if !CRANELIFT_HOST_EFFECT_CONSUMERS_V1.contains(operation) {
                         return Err(ReturnedVisRefusal::Unavailable(represented_unavailable_lane(family, *operation)));
                     }
-                    // A consumer's seat plan holds one record per operand
-                    // slot (build_host_effect_seat_plan), so an operation with
-                    // no capability operand and no argument has an empty,
-                    // complete plan. An incomplete plan stays an invariant.
-                    let slots = usize::from(capability.is_some()) + args.len();
-                    let planned = self.host_effect_seat_records().iter().filter(|seat| {
-                        seat.effect_origin == row.effect_origin()
-                            && seat.operation == row.operation()
-                    }).count();
-                    if planned != slots {
+                    if !self.has_complete_host_effect_seat_plan(row) {
                         return Err(planner_error(format!(
                             "returned Vis {origin:?} has no planned host effect seat",
                         )).into());

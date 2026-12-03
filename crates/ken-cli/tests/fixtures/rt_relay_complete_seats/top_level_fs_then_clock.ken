@@ -1,0 +1,20 @@
+program capabilities FS AFull, RootExecution Allow
+import Capability.Filesystem.Authority (readFile)
+import Capability.Process.Exit (host_bind, host_fs, host_clock, host_pure)
+import Capability.Time.Monotonic (monotonic_now)
+
+proc after_read (cap : Cap AFull) : HostIO AFull ExitCode visits [FS, Clock] =
+  host_bind AFull (Result FileError Bytes) ExitCode
+    (host_fs AFull (Result FileError Bytes) (readFile AFull cap (bytes_encode "missing.bin")))
+    (\read. match read {
+      Err _ |-> host_bind AFull MonotonicInstant ExitCode
+        (host_clock AFull MonotonicInstant monotonic_now)
+        (\now. host_pure AFull ExitCode ExitCode.Success);
+      Ok _ |-> host_pure AFull ExitCode (ExitCode.Failure 7)
+    })
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Clock] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |-> after_read cap
+  }
