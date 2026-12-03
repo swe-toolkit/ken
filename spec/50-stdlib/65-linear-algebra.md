@@ -2397,3 +2397,70 @@ eight selective imports of individual private helpers refused with
 
 The §§1–29 roster is twelve operations, seventy-three laws and eighty-five
 public names. No operation or law type from §§1–28 changes.
+
+## 30. Cauchy–Schwarz for the trace inner product
+
+> **Section 30 status: DRAFT v0 (SPEC-LINEAR-ALGEBRA-TRACE-CAUCHY-SCHWARZ).**
+> Architect AC-0 (`evt_y6fpkasfpy8g`) checked the law in scratch on
+> `6f9c80ab1`. This is not assembled AC-T or official conformance evidence.
+
+`Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
+checked theorem immediately after `matrix_vector_zero_of_gram_vector_zero`,
+at the end of the public declaration block:
+
+```ken
+pub theorem trace_cauchy_schwarz
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m) (b : Vec (Vec Nat n) m)
+    : Equal Bool
+        (leq_nat
+          (mul
+            (trace m (matrix_product m n m a (transpose m n b)))
+            (trace m (matrix_product m n m a (transpose m n b))))
+          (mul
+            (trace m (matrix_product m n m a (transpose m n a)))
+            (trace m (matrix_product m n m b (transpose m n b)))))
+        True
+```
+
+For two natural matrices of the same shape, this bounds the square of
+`trace(A Bᵀ)` by `trace(A Aᵀ) · trace(B Bᵀ)`. It needs no premise: neither
+positive dimensions nor nonzero self traces are required. It is an
+inequality, not a claim that the two products agree.
+
+The proof flattens both matrices in the same row order into vectors of
+length `mul n m`. A dot of the flattened vectors is the sum of the dots of
+corresponding rows. The trace of the product with the transposed second
+matrix is that same sum by `trace_row_dot_sum` and `transpose_invol`.
+Apply §29's `dot_cauchy_schwarz` at length `mul n m`; the cross-dot and
+both self-dot equalities then let `leq_transport` rewrite the squared dot
+and the product of self-dots to the two trace expressions. This reuses the
+vector bound rather than combining per-row Cauchy–Schwarz inequalities.
+
+The five NatMatrix helpers `prepend_all`, `flatten_rows`,
+`dot_prepend_all`, `flatten_row_dot_sum` and `flatten_dot_trace` remain
+private, after `row_dot_sum_transpose` and before `swap_middle`. The empty
+prefix case uses the already imported `vec_zero_vnil`; the dot-of-prefix
+step uses associativity and commutativity of natural addition. No import,
+`Axiom`, kernel rule, surface feature or export outside NatMatrix is added.
+
+The [seed](../../conformance/stdlib/linear-algebra/seed-trace-cauchy-schwarz.md)
+uses `trace_cauchy_schwarz m n a b` with all four arguments open. In D0,
+bare `Refl` and bare `Proved` did not close that goal; those observations
+do not restrict which valid proof terms may establish the bound.
+
+For `[[1, 0]]` and `[[0, 1]]` the two products are `0` and `1`. The
+parallel pair `[[1, 2]]` and `[[2, 4]]` gives `100` on both sides and
+accepts the closed equality by `Proved`. The same-form orthogonal twin
+refuses because `0 ≠ 1`, not because of a proof-form limit. The two-row
+pair `[[1], [0]]` and `[[0], [1]]` also gives `0` against `1`, although
+each corresponding row pair gives equality at zero. Per-row equality
+therefore does not imply equality for the matrices.
+
+With LawfulClasses, Transport, Nat Arithmetic, Vector and Nat Order
+preloaded, D0 measured identical exact trusted `GlobalId` sets across
+loading NatMatrix (114 → 114) and after checking the accepted prefix.
+NatMatrix owned no trusted identity. All five private selective imports
+refused in scratch. The assembled candidate still owes AC-T.
+
+The §§1–30 roster is twelve operations, seventy-four laws and eighty-six
+public names. No operation or law type from §§1–29 changes.
