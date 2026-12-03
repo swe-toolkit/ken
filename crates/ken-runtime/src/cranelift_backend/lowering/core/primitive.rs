@@ -19,6 +19,7 @@ pub(super) enum NativePrimitive {
     EqInt,
     LeqInt,
     Uint8ToInt,
+    Uint16ToInt,
     IntToUint8Raw,
     IntToUint64Raw,
     NotBool,
@@ -55,13 +56,14 @@ pub(super) enum OperandRoute {
 }
 
 impl NativePrimitive {
-    pub(super) const ALL: [Self; 22] = [
+    pub(super) const ALL: [Self; 23] = [
         Self::AddInt,
         Self::SubInt,
         Self::MulInt,
         Self::EqInt,
         Self::LeqInt,
         Self::Uint8ToInt,
+        Self::Uint16ToInt,
         Self::IntToUint8Raw,
         Self::IntToUint64Raw,
         Self::NotBool,
@@ -89,6 +91,7 @@ impl NativePrimitive {
             Self::EqInt => "eq_int",
             Self::LeqInt => "leq_int",
             Self::Uint8ToInt => "uint8_to_int",
+            Self::Uint16ToInt => "uint16_to_int",
             Self::IntToUint8Raw => "int_to_uint8_raw",
             Self::IntToUint64Raw => "int_to_uint64_raw",
             Self::NotBool => "not_bool",
@@ -121,6 +124,7 @@ impl NativePrimitive {
             Self::EqInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::LeqInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::Uint8ToInt => OperandRoute::Scalar(ScalarOperand::Int),
+            Self::Uint16ToInt => OperandRoute::Scalar(ScalarOperand::Int),
             Self::IntToUint8Raw => OperandRoute::Scalar(ScalarOperand::Int),
             Self::IntToUint64Raw => OperandRoute::SpecializedOnly,
             Self::NotBool => OperandRoute::Scalar(ScalarOperand::Bool),
@@ -154,6 +158,7 @@ mod operand_table_tests {
             "eq_int",
             "leq_int",
             "uint8_to_int",
+            "uint16_to_int",
             "int_to_uint8_raw",
             "int_to_uint64_raw",
             "not_bool",
@@ -186,6 +191,7 @@ mod operand_table_tests {
             (NativePrimitive::EqInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::LeqInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::Uint8ToInt, OperandRoute::Scalar(ScalarOperand::Int)),
+            (NativePrimitive::Uint16ToInt, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::IntToUint8Raw, OperandRoute::Scalar(ScalarOperand::Int)),
             (NativePrimitive::IntToUint64Raw, OperandRoute::SpecializedOnly),
             (NativePrimitive::NotBool, OperandRoute::Scalar(ScalarOperand::Bool)),
@@ -473,7 +479,10 @@ impl<'a> Lowering<'a> {
                 cranelift_codegen::ir::condcodes::IntCC::SignedLessThanOrEqual,
                 |lhs, rhs| lhs <= rhs,
             ),
-            NativePrimitive::Uint8ToInt | NativePrimitive::IntToUint8Raw | NativePrimitive::IntToUint64Raw => {
+            NativePrimitive::Uint8ToInt
+            | NativePrimitive::Uint16ToInt
+            | NativePrimitive::IntToUint8Raw
+            | NativePrimitive::IntToUint64Raw => {
                 let [value]: [Lowered; 1] = lowered_args.try_into().map_err(|args: Vec<_>| {
                     unsupported(LoweringCause::PlannerInvariant,
                         "PrimitiveCall",

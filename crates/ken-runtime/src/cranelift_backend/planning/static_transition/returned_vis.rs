@@ -908,29 +908,34 @@ impl StaticTransitionPlan<'_> {
                             "returned Vis {origin:?} has no derivable successor response row",
                         ))
                     })?;
-                    if !self.host_effect_seat_records().iter().any(|seat| {
+                    let RuntimeExpr::Effect { family, operation, capability, args, .. } =
+                        self.source_occurrence(row.effect_origin())?
+                    else {
+                        return Err(planner_error(format!(
+                            "returned Vis {origin:?} successor row names no host effect",
+                        )).into());
+                    };
+                    if *operation != row.operation() {
+                        return Err(planner_error(format!(
+                            "returned Vis {origin:?} successor row disagrees with its effect",
+                        )).into());
+                    }
+                    // A represented operation with no native emitter has no
+                    // seat by construction: refuse it by the typed lowering
+                    // cause, keyed on its checked identity.
+                    if !CRANELIFT_HOST_EFFECT_CONSUMERS_V1.contains(operation) {
+                        return Err(ReturnedVisRefusal::Unavailable(represented_unavailable_lane(family, *operation)));
+                    }
+                    // A consumer's seat plan holds one record per operand
+                    // slot (build_host_effect_seat_plan), so an operation with
+                    // no capability operand and no argument has an empty,
+                    // complete plan. An incomplete plan stays an invariant.
+                    let slots = usize::from(capability.is_some()) + args.len();
+                    let planned = self.host_effect_seat_records().iter().filter(|seat| {
                         seat.effect_origin == row.effect_origin()
                             && seat.operation == row.operation()
-                    }) {
-                        // A represented operation with no native emitter has
-                        // no seat by construction: refuse it by the typed
-                        // lowering cause, keyed on its checked identity. A
-                        // missing seat for a consumer stays an invariant.
-                        if !CRANELIFT_HOST_EFFECT_CONSUMERS_V1.contains(&row.operation()) {
-                            let RuntimeExpr::Effect { family, operation, .. } =
-                                self.source_occurrence(row.effect_origin())?
-                            else {
-                                return Err(planner_error(format!(
-                                    "returned Vis {origin:?} successor row names no host effect",
-                                )).into());
-                            };
-                            if *operation != row.operation() {
-                                return Err(planner_error(format!(
-                                    "returned Vis {origin:?} successor row disagrees with its effect",
-                                )).into());
-                            }
-                            return Err(ReturnedVisRefusal::Unavailable(represented_unavailable_lane(family, *operation)));
-                        }
+                    }).count();
+                    if planned != slots {
                         return Err(planner_error(format!(
                             "returned Vis {origin:?} has no planned host effect seat",
                         )).into());
