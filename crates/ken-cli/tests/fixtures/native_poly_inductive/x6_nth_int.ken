@@ -1,0 +1,14 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+import Data.Collections.Derived (nth)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match nth Int (Suc Zero) (Cons Int (3 : Int) (Cons Int (4 : Int) (Nil Int))) {
+    None ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+    Some _ ↦ host_pure AFull ExitCode (ExitCode.Failure 6)
+  }

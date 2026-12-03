@@ -1,0 +1,20 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+data Color = Red | Blue
+
+fn count (colors : List Color) : Nat =
+  match colors {
+    Nil ↦ Zero;
+    Cons _ rest ↦ Suc (count rest)
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match count (Cons Color Red (Nil Color)) {
+    Zero ↦ host_pure AFull ExitCode (ExitCode.Failure 3);
+    Suc _ ↦ host_pure AFull ExitCode ExitCode.Success
+  }
