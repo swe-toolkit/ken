@@ -32,7 +32,7 @@ impl Drop for Run {
 
 impl Run {
     fn start(name: &str, cwd: &Path, blocked: bool) -> (Self, thread::JoinHandle<String>) {
-        Self::start_lane(name, cwd, blocked, Lane::Interpreter)
+        Self::start_lane(name, cwd, blocked, Lane::Interpreter, &[])
     }
 
     fn start_lane(
@@ -40,11 +40,15 @@ impl Run {
         cwd: &Path,
         blocked: bool,
         lane: Lane,
+        args: &[&str],
     ) -> (Self, thread::JoinHandle<String>) {
         let mut cmd = match lane {
             Lane::Interpreter => {
                 let mut cmd = Command::new(env!("CARGO_BIN_EXE_ken"));
                 cmd.arg("run").arg(fixture(name));
+                if !args.is_empty() {
+                    cmd.arg("--");
+                }
                 cmd
             }
             Lane::Native => {
@@ -65,7 +69,8 @@ impl Run {
                 Command::new(executable)
             }
         };
-        cmd.current_dir(cwd)
+        cmd.args(args)
+            .current_dir(cwd)
             .env_remove("RUST_MIN_STACK")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -154,7 +159,8 @@ fn signal_claim_parent_send_reports_readiness_and_drains_one_signal() {
 
 fn assert_readiness_and_take(lane: Lane) {
     let root = tempfile::tempdir().unwrap();
-    let (mut cli, reader) = Run::start_lane(SIGNAL, root.path(), false, lane);
+    // One argument selects the singleton USR1 list at runtime.
+    let (mut cli, reader) = Run::start_lane(SIGNAL, root.path(), false, lane, &["usr1"]);
     let start = Instant::now();
     cli.signal(libc::SIGUSR1);
     let status = cli.await_exit(Duration::from_secs(40));
@@ -207,8 +213,13 @@ fn signal_claim_children_keep_only_launcher_mask_and_release_restores_default() 
 
 fn assert_child_masks(lane: Lane) {
     let root = tempfile::tempdir().unwrap();
-    let (mut cli, reader) =
-        Run::start_lane("px12_signal_claim_child_mask.ken", root.path(), true, lane);
+    let (mut cli, reader) = Run::start_lane(
+        "px12_signal_claim_child_mask.ken",
+        root.path(),
+        true,
+        lane,
+        &[],
+    );
     let during = sampled_mask(&root.path().join("during.txt"));
     let after = sampled_mask(&root.path().join("after.txt"));
     let expected = 1u64 << (libc::SIGUSR2 - 1);
@@ -245,6 +256,7 @@ fn native_signal_claim_takes_signal_blocked_at_launch() {
         root.path(),
         true,
         Lane::Native,
+        &[],
     );
     artifact.signal(libc::SIGUSR2);
     let status = artifact.await_exit(Duration::from_secs(15));
