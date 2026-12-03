@@ -887,6 +887,14 @@ pub proof zero_not_empty for lt_nat
           False
           (sym Bool (lt_nat Zero n) True positive)
           (cong Nat Bool n Zero (lt_nat Zero) empty))
+
+pub proof add_cancel_r for lt_nat
+      (a : Nat) (b : Nat) (c : Nat)
+    : Equal Bool (lt_nat (add a c) (add b c)) (lt_nat a b) =
+  match c {
+    Zero ↦ Refl;
+    Suc c2 ↦ proof add_cancel_r for lt_nat a b c2
+  }
 ```
 
 Self-comparison reduces structurally to the same comparison on predecessor
@@ -903,7 +911,7 @@ available to other packages. Addition recurses on its second argument. Its
 first bound carries an induction hypothesis through a successor
 using the canonical order's transitivity; the second bound reduces directly to
 its induction hypothesis. `leq_nat_add_mono` combines a bound on each summand
-using the private right-addition equivalence, commuting the fixed left summand
+using the public `leq_nat_add_right_equiv`, commuting the fixed left summand
 for the second step.
 
 ```ken
@@ -993,6 +1001,14 @@ pub theorem leq_nat_add_mono
           ((proof comm for add) b d))
         (leq_nat_add_right_equiv c d b))
       right)
+
+pub theorem leq_nat_add_right_equiv
+      (a : Nat) (b : Nat) (c : Nat)
+    : Equal Bool (leq_nat (add a c) (add b c)) (leq_nat a b) =
+  match c {
+    Zero ↦ Refl;
+    Suc rest ↦ leq_nat_add_right_equiv a b rest
+  }
 ```
 
 ## 3. Using it
@@ -1171,14 +1187,6 @@ theorem leq_nat_cong_two
     (leq_nat a2 b2)
     (cong Nat Bool a a2 (λx. leq_nat x b) left)
     (cong Nat Bool b b2 (leq_nat a2) right)
-
-theorem leq_nat_add_right_equiv
-      (a : Nat) (b : Nat) (c : Nat)
-    : Equal Bool (leq_nat (add a c) (add b c)) (leq_nat a b) =
-  match c {
-    Zero ↦ Refl;
-    Suc rest ↦ leq_nat_add_right_equiv a b rest
-  }
 ```
 
 The public successor bound proves `n ≤ Suc n`; right weakening extends any
@@ -1292,9 +1300,10 @@ argument and its bridge exposes the canonical successor relation.
 1. **Public API.** This facade re-exports `Ord`, `IsTrue`, `bool_or`, and
    `leq_nat` with their provider identities. It exports its defined-at `min`,
    `max`, `sub`, `compare`, and `lt_nat` operations; their three zero computation
-   facts; fourteen attached `lt_nat` proofs; the successor and right-weakening
-   laws; two non-strict addition bounds, `leq_nat_suc_add_right` and two-sided
-   `leq_nat_add_mono`; the two positive-right-multiplication order transports;
+   facts; fifteen attached `lt_nat` proofs; the successor and right-weakening
+   laws; two non-strict addition bounds, `leq_nat_suc_add_right`, two-sided
+   `leq_nat_add_mono`, and `leq_nat_add_right_equiv`; the two
+   positive-right-multiplication order transports;
    the six `min`/`max` bounds
    and their eight selectors (`comm`, `assoc`, `absorb`, and `distrib` for each);
    the three `compare` agreements; the eight inductive `sub` proofs,

@@ -2236,3 +2236,92 @@ probe premise admission, not the count.
 Section 29 adds one theorem (forty-one public theorems in total) and
 leaves the nine public functions and all §§1–28 operation and law types
 unchanged.
+
+## 30. Shifting a trace shifts its windows
+
+`Data.Time.EventTrace` must export these public Transparent functions in
+its §2 definition fence, after `event_singleton` and before
+`trace_window_ordered`:
+
+```ken
+pub fn event_shift (p : Type) (k : Nat) (e : Event p) : Event p
+
+pub fn trace_shift (p : Type) (k : Nat) (tr : List (Event p)) : List (Event p)
+```
+
+For `MkEvent p t x`, `event_shift p k` replaces the time `t` by `add t k`
+and keeps `x`. `trace_shift` is `map` over `event_shift p k`, preserving
+payloads, list order and multiplicity, including ties. It does not sort.
+
+EventTrace must also export this public Transparent checked theorem after
+`insert_starts_after`, followed by the two private helpers below at the end
+of the same definition fence:
+
+```ken
+pub theorem trace_window_shift
+      (p : Type) (k : Nat) (lo : Nat) (hi : Nat) (tr : List (Event p))
+    : Equal
+        (List (Event p))
+        (trace_window p (add lo k) (add hi k) (trace_shift p k tr))
+        (trace_shift p k (trace_window p lo hi tr))
+```
+
+Taking the half-open window at the shifted bounds gives the same list as
+shifting the original window. The law has no premise: it applies to
+unordered traces, inverted or equal bounds, and `k = Zero` as well as
+positive shifts. Both bounds move; the lower bound stays inclusive and
+the upper bound stays exclusive. This is list equality, not just equality
+of counts or membership.
+
+`Data.Numeric.Nat.Order` must export these checked laws:
+
+```ken
+pub proof add_cancel_r for lt_nat
+      (a : Nat) (b : Nat) (c : Nat)
+    : Equal Bool (lt_nat (add a c) (add b c)) (lt_nat a b)
+
+pub theorem leq_nat_add_right_equiv
+      (a : Nat) (b : Nat) (c : Nat)
+    : Equal Bool (leq_nat (add a c) (add b c)) (leq_nat a b)
+```
+
+Both cancel a shared right summand from a Boolean comparison without
+premises. The new `lt_nat::add_cancel_r` follows `lt_nat::zero_not_empty`
+as the fifteenth attached `lt_nat` proof. The existing private
+`leq_nat_add_right_equiv` moves after `leq_nat_add_mono` at the end of
+Order's §2 fence and becomes public without changing its type or body.
+EventTrace adds `leq_nat_add_right_equiv` to its selective Order import;
+it already imports `lt_nat`, so the attached proof is available as
+`(proof add_cancel_r for lt_nat) a b c`.
+
+The window proof inducts on the trace. `Nil` closes by `Proved`. For
+`Cons`, the private `event_in_window_shift` matches on the event and uses
+the two Order laws to equate the lower and upper tests before and after
+shifting. Then `window_shift_keep` matches on the two Boolean decision
+binders. Their equality rules out mixed cases; when both keep the head,
+use the tail equality under `Cons` with the shifted head, and when both
+skip it, use the tail equality directly. This reuses private `window_keep`.
+No new list lemma, axiom, kernel or surface rule, or export outside
+EventTrace and Nat Order is required.
+
+Architect AC-0 (`evt_rt6y55c6cfpb`) checked this development in scratch on
+`d5a807141`. With providers preloaded for each package, loading Order or
+EventTrace left the exact trusted `GlobalId` set unchanged (114 → 114 in
+each case), with no package-owned trusted IDs. This is scratch evidence,
+not assembled AC-T, official conformance, CI or landing evidence.
+
+The AC-2 open client applies `trace_window_shift` with all five inputs
+open. The same-form twin keeps the law application but uses `[lo, hi)` on
+the shifted trace; in D0 it refused with `KernelRejected(TypeMismatch)`
+in the appended declaration. On a single event at time 1 with shift 2,
+`[0, 2)` on the shifted trace is empty, whereas `[2, 4)` keeps the event
+at time 3 with its original payload, as does shifting the original
+window. The empty-list control checks by `Proved`; the nonempty list
+controls check by `Refl`. At shift 0 the two windows agree, so the twin
+is not false on every input. D0 also observed that bare open `Refl` and
+`Proved` refused on the true law goal; those observations do not require
+future implementations to reject other ways of proving that goal.
+
+Section 30 adds two public EventTrace functions (eleven in total) and one
+public theorem (forty-two in total). All §§1–29 operation and law types
+remain unchanged.
