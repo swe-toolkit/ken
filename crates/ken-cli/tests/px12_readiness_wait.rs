@@ -6,7 +6,9 @@ use std::process::{Command, Output};
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 const PAIRS: &str = "px12_readiness_pairs.ken";
 const CHILD: &str = "px12_readiness_child.ken";
+const RELEASED_MEMBER: &str = "px12_readiness_released_member.ken";
 const MODES: &str = "px12_readiness_modes.ken";
+const MODES_FIRST_EVENTS: &str = "px12_readiness_modes_first_events.ken";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -31,11 +33,11 @@ fn run(name: &str, cwd: &Path) -> Output {
         .unwrap()
 }
 
-/// Durable invariant. MEASURED: the listener sees a queued connection, the
-/// idle pairs expire at a clock-derived deadline already reached on entry,
-/// and only tag 2 is reported readable after bytes are sent to pair 2.
-/// CLAIMED: dispatch reports kernel readiness, not registration order.
-/// THE GAP: no deterministic EPOLLERR-only listener/peer-closed witness.
+/// Durable invariant. MEASURED: the listener sees a queued connection, then
+/// reports Expired after deregistration and before accept. The idle pairs
+/// expire at a deadline already reached on entry, and only tag 2 is ready
+/// after sending to pair 2. CLAIMED: dispatch reports registered readiness,
+/// not registration order. GAP: no EPOLLERR-only or peer-closed witness.
 #[test]
 fn listener_and_second_stream_pair_are_selected_not_just_first_registered() {
     let root = tempfile::tempdir().unwrap();
@@ -50,6 +52,16 @@ fn listener_and_second_stream_pair_are_selected_not_just_first_registered() {
 fn child_readiness_preserves_wait_status_and_level_reporting() {
     let root = tempfile::tempdir().unwrap();
     assert_native_parity(CHILD, root.path());
+}
+
+/// Durable invariant. MEASURED: an explicitly closed child pipe is refused
+/// with exactly Closed by both lanes when registered in a fresh
+/// live set. CLAIMED: registration refuses a released member. GAP: this
+/// observes the typed outcome, not where admission rejects the token.
+#[test]
+fn registering_a_released_member_refuses_closed() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity(RELEASED_MEMBER, root.path());
 }
 
 const PIPE_CHILD: &str = r#"
@@ -487,7 +499,16 @@ fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
 }
 
 fn assert_native_parity(name: &str, cwd: &Path) {
-    assert_success(name, &run(name, cwd));
+    assert_native_parity_with_args(name, cwd, &[]);
+}
+
+fn assert_native_parity_with_args(name: &str, cwd: &Path, args: &[&std::ffi::OsStr]) {
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
+    interpreter.current_dir(cwd).arg("run").arg(fixture(name));
+    if !args.is_empty() {
+        interpreter.arg("--").args(args);
+    }
+    assert_success(name, &interpreter.output().unwrap());
     let profile = cwd.join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
     let out = tempfile::tempdir_in(cwd).unwrap();
@@ -495,7 +516,19 @@ fn assert_native_parity(name: &str, cwd: &Path) {
     assert_eq!(native.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&native.stderr));
     let executable = PathBuf::from(String::from_utf8(native.stdout).unwrap().trim());
     assert!(executable.starts_with(out.path()) && executable.is_file());
-    assert_success(name, &Command::new(executable).current_dir(cwd).output().unwrap());
+    assert_success(name, &Command::new(executable).current_dir(cwd).args(args).output().unwrap());
+}
+
+/// Durable invariant. MEASURED: on both lanes a writable stream reports
+/// once and then expires for EdgeTriggered and again for OneShot.
+/// CLAIMED: registration preserves each mode, rather than reporting as
+/// LevelTriggered. GAP: this row does not exercise rearm or a later edge.
+#[test]
+fn edge_and_one_shot_report_once_on_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("mode.sock");
+    assert!(socket.is_absolute());
+    assert_native_parity_with_args(MODES_FIRST_EVENTS, root.path(), &[socket.as_os_str()]);
 }
 
 /// Durable parity witnesses for carried deadlines and response ownership.
