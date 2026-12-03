@@ -1,7 +1,7 @@
 program capabilities FS AFull, Process, RootExecution Allow
 
 import Capability.Process.Child
-  (ChildPipe, close_pipe_write, spawn_plan, take_stdin, wait_child, withChild, with_stdin)
+  (ChildPipe, close_pipe_write, spawn_plan, take_stdin, withChild, with_stdin)
 
 import Capability.System.Readiness
   (WritableInterest, LevelTriggered, readiness_register, with_readiness_set)

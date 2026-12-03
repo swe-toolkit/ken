@@ -499,16 +499,22 @@ fn native_build(name: &str, out: &Path, profile: &Path) -> Output {
 }
 
 fn assert_native_parity(name: &str, cwd: &Path) {
-    assert_native_parity_with_args(name, cwd, &[]);
+    assert_native_parity_with_args(name, cwd, &[], || {});
 }
 
-fn assert_native_parity_with_args(name: &str, cwd: &Path, args: &[&std::ffi::OsStr]) {
+fn assert_native_parity_with_args(
+    name: &str,
+    cwd: &Path,
+    args: &[&std::ffi::OsStr],
+    reset_between_lanes: impl FnOnce(),
+) {
     let mut interpreter = Command::new(env!("CARGO_BIN_EXE_ken"));
     interpreter.current_dir(cwd).arg("run").arg(fixture(name));
     if !args.is_empty() {
         interpreter.arg("--").args(args);
     }
     assert_success(name, &interpreter.output().unwrap());
+    reset_between_lanes();
     let profile = cwd.join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
     let out = tempfile::tempdir_in(cwd).unwrap();
@@ -516,7 +522,10 @@ fn assert_native_parity_with_args(name: &str, cwd: &Path, args: &[&std::ffi::OsS
     assert_eq!(native.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&native.stderr));
     let executable = PathBuf::from(String::from_utf8(native.stdout).unwrap().trim());
     assert!(executable.starts_with(out.path()) && executable.is_file());
-    assert_success(name, &Command::new(executable).current_dir(cwd).args(args).output().unwrap());
+    assert_success(
+        name,
+        &Command::new(executable).current_dir(cwd).args(args).output().unwrap(),
+    );
 }
 
 /// Durable invariant. MEASURED: on both lanes a writable stream reports
@@ -528,7 +537,11 @@ fn edge_and_one_shot_report_once_on_both_lanes() {
     let root = tempfile::tempdir().unwrap();
     let socket = root.path().join("mode.sock");
     assert!(socket.is_absolute());
-    assert_native_parity_with_args(MODES_FIRST_EVENTS, root.path(), &[socket.as_os_str()]);
+    assert_native_parity_with_args(MODES_FIRST_EVENTS, root.path(), &[socket.as_os_str()], || {
+        // Closing the listener does not unlink its path. Give both lanes
+        // the same absolute argument and a fresh bind at that path.
+        std::fs::remove_file(&socket).unwrap();
+    });
 }
 
 /// Durable parity witnesses for carried deadlines and response ownership.
