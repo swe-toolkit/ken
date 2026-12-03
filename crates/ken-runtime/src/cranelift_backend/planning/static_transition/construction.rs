@@ -1682,6 +1682,8 @@ impl<'src> Planner<'src> {
         // the same catalog as source and other compiler-generated traps.
         #[cfg(test)]
         apply_static_worker_member_mutation(&mut self.plan);
+        self.plan.validate_closure_argument_owners()?;
+        self.plan.validate_closure_argument_resolution()?;
         self.plan.validate()?;
         #[cfg(feature = "px8-ds-test-support")]
         run_checked_ih_intervening_binder_population_control(&self.plan)?;
@@ -1768,6 +1770,102 @@ mod tests {
         b2ac_topology_fixtures, b2o_transparent_declaration, d2_declaration_and_anonymous_closure,
     };
 
+
+
+    fn closure_argument_owner_fixture(
+        with_continuation: bool,
+        with_unresolved_call: bool,
+    ) -> (RuntimeExpr, RuntimeDeclaration) {
+        const D: &str = "decl:fixture::d2";
+        let (_, mut declaration) = d2_declaration_and_anonymous_closure();
+        let RuntimeExpr::LexicalClosure { body: pure_match, .. } =
+            super::super::continuations::tests::contspec_capture_free_worker_fixture()
+        else { unreachable!() };
+        let call_d = |flag, arg| RuntimeExpr::Call {
+            callee: Box::new(RuntimeExpr::DeclarationRef { symbol: D.to_owned() }),
+            args: vec![flag, arg],
+        };
+        let bool_expr = |b| RuntimeExpr::Value(RuntimeValue::Bool(b));
+        declaration.kind = RuntimeDeclarationKind::Transparent {
+            body: RuntimeExpr::LexicalClosure {
+                captures: vec![],
+                params: vec!["flag".to_owned(), "k".to_owned()],
+                body: Box::new(RuntimeExpr::If {
+                    scrutinee: Box::new(RuntimeExpr::Var(1)),
+                    then_expr: Box::new(RuntimeExpr::Call {
+                        callee: Box::new(RuntimeExpr::Var(0)), args: vec![],
+                    }),
+                    else_expr: Box::new(RuntimeExpr::If {
+                        scrutinee: Box::new(bool_expr(false)),
+                        then_expr: Box::new(call_d(bool_expr(true), RuntimeExpr::Var(0))),
+                        else_expr: if with_continuation { pure_match } else { Box::new(bool_expr(false)) },
+                    }),
+                }),
+            },
+        };
+        let closure = |b| RuntimeExpr::LexicalClosure {
+            captures: vec![], params: vec![], body: Box::new(bool_expr(b)),
+        };
+        let root = RuntimeExpr::Let {
+            value: Box::new(call_d(bool_expr(false), closure(true))),
+            body: Box::new(call_d(bool_expr(false), closure(false))),
+        };
+        let root = if with_unresolved_call {
+            RuntimeExpr::Let {
+                value: Box::new(call_d(bool_expr(false), bool_expr(false))),
+                body: Box::new(root),
+            }
+        } else {
+            root
+        };
+        (root, declaration)
+    }
+
+    fn plan_closure_argument_owner_fixture<'a>(
+        root: &'a RuntimeExpr,
+        declaration: &'a RuntimeDeclaration,
+    ) -> Result<StaticTransitionPlan<'a>, CraneliftBackendError> {
+        plan_static_transition_graph_with_symbols(
+            root,
+            &BTreeMap::from([(declaration.symbol.as_str(), declaration)]),
+            &crate::NativeProcessSymbols::legacy_prelude(),
+            abi::AbiRootIngress::Value,
+            true,
+        )
+    }
+
+    // Transition sentinel: HOSTIO's per-emitter ownership supersedes R4
+    // when it admits this continuation composition.
+    #[test]
+    fn o1_continuation_owner_refuses_with_r4_before_r2() {
+        for with_unresolved_call in [false, true] {
+            let (root, declaration) = closure_argument_owner_fixture(true, with_unresolved_call);
+            let Err(error) = plan_closure_argument_owner_fixture(&root, &declaration) else {
+                panic!("a continuation record still names the un-emitted declaration");
+            };
+            let expected = crate::cranelift_backend::surface::unsupported(
+                LoweringCause::Fragment, "ClosureArgument",
+                "an occurrence in decl:fixture::d2 has a plan owned per declaration, which a closure-argument specialization does not own",
+            );
+            assert_eq!(format!("{error:?}"), format!("{expected:?}"));
+        }
+    }
+
+    #[test]
+    fn o1_twin_without_continuation_has_two_specializations() {
+        let (root, declaration) = closure_argument_owner_fixture(false, false);
+        let plan = plan_closure_argument_owner_fixture(&root, &declaration).expect("literal twin plans");
+        let sites = plan.executable_units().unwrap().into_iter().filter_map(|unit| {
+            if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() {
+                Some((unit.function(), plan.closure_argument_specialization(specialization).unwrap().arguments[0].closure_origin))
+            } else {
+                None
+            }
+        }).collect::<BTreeSet<_>>();
+        let [first, second]: [_; 2] = sites.into_iter().collect::<Vec<_>>().try_into().unwrap();
+        assert_ne!(first.0, second.0);
+        assert_ne!(first.1, second.1);
+    }
 
     /// A canonical digest of the Boundary-A transfer graph: node transitions in
     /// order, then every edge as `(from, to, kind)` in order.

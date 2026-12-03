@@ -2938,6 +2938,9 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     }
     let mut fusion_claims = FusionRegionClaimLedger::preflight(&static_transition_plan)?;
     static_transition_plan.install_fusion_owned_bodies(&mut fusion_claims)?;
+    // Fusion and selected-pending-call records use checked metadata only
+    // available at this last planning boundary, still before IR emission.
+    static_transition_plan.validate_closure_argument_owners()?;
     #[cfg(test)]
     scale_b_begin_emission_attempt(&static_transition_plan, true);
     let mut sig = module.make_signature();
