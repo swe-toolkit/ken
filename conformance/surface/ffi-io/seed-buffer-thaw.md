@@ -5,9 +5,12 @@ Spec: `spec/30-surface/38-ffi-io.md` §1.7.1 and §1.13.
 Architect AC-0: `evt_pd3knvsxk96g`.
 
 These are authored conformance expectations, not seed execution or official
-conformance-runner results. The new operations are not present on the assigned
-base; the cases become reachable with the implementation. No test, CI,
-publication or landing result is claimed here.
+conformance-runner results. On the original assigned seed base
+`f4c2771cdb7d7258c1491e4458738fc2ab6a98a6`, native `BufferThaw` was
+represented-unavailable. This child's current base/merge-base is the THAW
+squash `3b5e497149d6ba8956a7b0af12983f8fd4601101`, which contains the native
+implementation; the transition case describes behavior on that base. No test,
+CI, publication or landing result is claimed here.
 
 ## Buffer thaw
 
