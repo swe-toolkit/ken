@@ -8295,6 +8295,7 @@ mod namespace_effect_tests {
     /// six-name public API, including every direct export and re-export. THE
     /// GAP: integration tests separately prove those identities are usable and
     /// the selected private names refuse at the client boundary.
+    #[cfg(all(test, feature = "catalog-unit-tests"))]
     #[test]
     fn priority_queue_actual_export_table_is_exactly_the_six_name_api() {
         let mut env = ElabEnv::new().expect("base environment");
@@ -11304,7 +11305,7 @@ mod strict_catalog_home_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "catalog-unit-tests"))]
 mod cat_numeric_interval_public_export_tests {
     use std::collections::BTreeSet;
     use std::path::PathBuf;

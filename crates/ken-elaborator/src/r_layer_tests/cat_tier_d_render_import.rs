@@ -11,10 +11,15 @@ use ken_elaborator::{parser, Decl, ElabEnv, ElabError, ImportKind};
 use ken_kernel::{Decl as KernelDecl, GlobalId, Term};
 
 const DIAGNOSTICS_CORE: &str = "Capability.Diagnostics.Core";
+
 const FORMATTING_DOC: &str = "Capability.Formatting.Doc";
+
 const DIAGNOSTICS_RENDER: &str = "Capability.Diagnostics.Render";
-const DIAGNOSTICS_RENDER_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Diagnostics/Render.ken.md");
+
+static DIAGNOSTICS_RENDER_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Diagnostics/Render.ken.md"))
+        .expect("catalog test fixture must be present")
+});
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -108,7 +113,7 @@ fn render_references(loaded: &LoadedRender) -> BTreeSet<GlobalId> {
 }
 
 fn selective_imports() -> BTreeMap<String, BTreeSet<String>> {
-    let extracted = ken_elaborator::literate::extract_ken_md(DIAGNOSTICS_RENDER_SOURCE)
+    let extracted = ken_elaborator::literate::extract_ken_md(&*DIAGNOSTICS_RENDER_SOURCE)
         .expect("Render literate source must extract");
     let declarations = parser::parse_decls(&extracted.source).expect("Render source must parse");
     declarations
@@ -162,7 +167,7 @@ fn diagnostics_render_loader_visible_inventory_is_exact_and_usable() {
     let expected = names(&["diagnostic_to_doc"]);
     assert_eq!(
         catalog_publication::published_module_surfaces(
-            DIAGNOSTICS_RENDER_SOURCE,
+            &*DIAGNOSTICS_RENDER_SOURCE,
             DIAGNOSTICS_RENDER,
             "diagnostics_render",
         ),

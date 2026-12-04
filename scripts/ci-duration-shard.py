@@ -13,6 +13,7 @@ import warnings
 
 import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
+from ci_shard_lanes import CATALOG_PRIVATE_IDS, SHARD_LANES, binary_lane, test_lane
 
 
 N = 13
@@ -99,16 +100,27 @@ def inventory_delta(live_ids, baseline_ids):
     }
 
 
-def filtered_projection(inventory, output, skip_formatter=False):
+def filtered_projection(inventory, output, skip_formatter=False, lane=None):
     with open(inventory, encoding="utf-8") as source:
         value = json.load(source)
     live = set(tests(value))
-    if skip_formatter and not FORMATTER_CORPUS_TESTS <= live:
+    if lane is not None and not CATALOG_PRIVATE_IDS <= live:
+        raise SystemExit("crate-private catalog rows missing from live inventory")
+    required_skips = {
+        (binary, test) for binary, test in FORMATTER_CORPUS_TESTS
+        if lane is None or test_lane(binary.rpartition("::")[2], (binary, test)) == lane
+    }
+    if skip_formatter and not required_skips <= live:
         raise SystemExit("formatter corpus exclusion missing from live inventory")
     for suite in value["rust-suites"].values():
+        binary = suite["binary-name"]
+        if lane == "language" and binary_lane(binary) == "catalog":
+            raise SystemExit("catalog binary discovered in language projection")
         for name, metadata in suite["testcases"].items():
-            if (suite["binary-name"] in EXCLUDED_BINARIES
-                    or (skip_formatter and (suite["binary-id"], name) in FORMATTER_CORPUS_TESTS)):
+            identity = suite["binary-id"], name
+            if (binary in EXCLUDED_BINARIES
+                    or (lane is not None and lane != test_lane(binary, identity))
+                    or (skip_formatter and identity in required_skips)):
                 metadata["filter-match"]["status"] = "mismatch"
     with open(output, "w") as file:
         json.dump(value, file)
@@ -514,7 +526,7 @@ def project_test_wall_seconds(test_sum_seconds, longest_test_seconds, model):
     return max(0.0, predicted)
 
 
-def _plan_bins(live, durations, wall_model=None, objective="default"):
+def _plan_bins(live, durations, wall_model=None, objective="default", lane=None):
     """Assign every live test once, using only the supplied training weights."""
     if objective == "default":
         objective = "sum-lpt" if wall_model is None else "convex-test-wall"
@@ -523,15 +535,16 @@ def _plan_bins(live, durations, wall_model=None, objective="default"):
     if objective != "sum-lpt" and wall_model is None:
         raise SystemExit("test-wall objectives require a fitted model")
 
+    slots = SHARD_LANES[lane] if lane is not None else range(N)
     bins = [(0.0, index, 0.0, 0.0, []) for index in range(N)]
     ordered = sorted(live, key=lambda row: (-durations[row[0]], row[0]))
     for rendered, binary_id, name in ordered:
         duration = durations[rendered]
         if objective == "sum-lpt":
-            index = min(range(N), key=lambda i: (bins[i][2], i))
+            index = min(slots, key=lambda i: (bins[i][2], i))
         elif objective == "legacy-test-wall-lpt":
             index = min(
-                range(N),
+                slots,
                 key=lambda i: (
                     project_test_wall_seconds(bins[i][2], bins[i][3], wall_model),
                     i,
@@ -547,7 +560,7 @@ def _plan_bins(live, durations, wall_model=None, objective="default"):
                 marginal = projected ** WALL_BALANCE_POWER - current ** WALL_BALANCE_POWER
                 return marginal, index
 
-            index = min(range(N), key=marginal_cost)
+            index = min(slots, key=marginal_cost)
         _, _, total, longest, selected = bins[index]
         total += duration
         longest = max(longest, duration)
@@ -677,10 +690,17 @@ def run_filter_batch(command, sibling_ids):
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "run-filtersets":
         raise SystemExit(run_filtersets(int(sys.argv[2]), sys.argv[3]))
-    if len(sys.argv) in (4, 5) and sys.argv[1] == "project-filtered":
-        if len(sys.argv) == 5 and sys.argv[4] != "--skip-formatter-corpus":
+    if len(sys.argv) >= 4 and sys.argv[1] == "project-filtered":
+        options = sys.argv[4:]
+        skip = "--skip-formatter-corpus" in options
+        if skip:
+            options.remove("--skip-formatter-corpus")
+        lane = None
+        if len(options) == 2 and options[0] == "--lane" and options[1] in SHARD_LANES:
+            lane = options[1]
+        elif options:
             raise SystemExit("unknown project-filtered option")
-        filtered_projection(sys.argv[2], sys.argv[3], len(sys.argv) == 5)
+        filtered_projection(sys.argv[2], sys.argv[3], skip, lane)
         return
     if len(sys.argv) == 4 and sys.argv[1] == "project-empty":
         empty_projection(sys.argv[2], sys.argv[3])
@@ -698,6 +718,13 @@ def main():
     population_baseline = None
     population_reference = None
     objective = "default"
+    lane = None
+    if "--lane" in arguments:
+        option = arguments.index("--lane")
+        if option < 2 or option + 1 >= len(arguments) or arguments[option + 1] not in SHARD_LANES:
+            raise SystemExit("--lane must follow timing files and name language or catalog")
+        lane = arguments[option + 1]
+        del arguments[option : option + 2]
     if "--objective" in arguments:
         option = arguments.index("--objective")
         if option < 2 or option + 1 >= len(arguments):
@@ -835,7 +862,7 @@ def main():
             RuntimeWarning,
             stacklevel=2,
         )
-    bins = _plan_bins(live, planned_durations, wall_model, objective)
+    bins = _plan_bins(live, planned_durations, wall_model, objective, lane)
 
     if output:
         os.makedirs(output, exist_ok=True)

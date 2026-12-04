@@ -20,6 +20,9 @@ Ken with its **derivation path from the built-ins stated** and a **declared
 delta** where a lawful instance's carrier is a primitive
 (`51-lawful-classes.md §6`).
 
+The CI language layer is listed in
+[`scripts/ci-language-layer.txt`](../../scripts/ci-language-layer.txt).
+
 ## Layout — Section > Domain > optional Subdomain > Package
 
 This tree mirrors the catalog's controlled seven-Section taxonomy

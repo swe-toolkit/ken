@@ -1,37 +1,17 @@
 //! Black-box identity observation at each actual CLI route.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 use ken_elaborator::resolution_report::resolution_report;
 use ken_elaborator::ElabEnv;
 
+#[path = "support/resolution_report.rs"]
+mod report_support;
+use report_support::{base, has, invoke, refs};
+
 const ACCEPTED: &str = include_str!("fixtures/resolution_report/accepted.ken");
 const SHADOW: &str = include_str!("fixtures/resolution_report/shadow.ken");
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":64},"invocation":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64},"persistent":{"nodes":64,"words":256,"data_bytes":512,"native_int_limbs":64}}"#;
-
-fn base(label: &str) -> PathBuf {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(label);
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
-}
-
-fn invoke(route: &str, root: &Path, dir: &Path, report: Option<&Path>) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_ken"));
-    cmd.arg(route);
-    if let Some(path) = report {
-        let mut option = OsString::from("--resolution-report=");
-        option.push(path.as_os_str());
-        cmd.arg(option);
-    }
-    cmd.arg(root);
-    if route == "native-build" {
-        cmd.arg(dir.join("artifact")).arg(dir.join("profile.json"));
-    }
-    cmd.output().expect("invoke real ken CLI")
-}
 
 fn document(dir: &Path, route: &str, source: &str) -> (serde_json::Value, String) {
     let root = dir.join("root.ken");
@@ -55,21 +35,6 @@ fn document(dir: &Path, route: &str, source: &str) -> (serde_json::Value, String
         "no numeric checked IDs in the wire document"
     );
     (json, text)
-}
-
-fn refs<'a>(doc: &'a serde_json::Value, declaration: &str) -> &'a [serde_json::Value] {
-    doc["declarations"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["declaration"] == declaration)
-        .unwrap_or_else(|| panic!("missing {declaration}"))["references"]
-        .as_array()
-        .unwrap()
-}
-
-fn has(refs: &[serde_json::Value], class: &str, field: &str, name: &str) -> bool {
-    refs.iter().any(|r| r["class"] == class && r[field] == name)
 }
 
 fn itree_seq(callee: &str) -> String {
@@ -320,7 +285,7 @@ fn source_constructor_is_attributed_to_its_checked_family() {
 #[cfg(unix)]
 #[test]
 fn non_utf8_report_path_is_preserved_by_all_three_route_parsers() {
-    use std::os::unix::ffi::OsStringExt;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
 
     let root = base("resolution-report-non-utf8-path");
     for route in ["check", "run", "native-build"] {
@@ -463,46 +428,4 @@ fn proved_and_prove_controls_keep_their_preexisting_report_bytes() {
         "{\"schema\":\"ken.resolution/v1\",\"route\":\"check\",\"module\":null,\"declarations\":[{\"declaration\":\"proved\",\"references\":[{\"class\":\"pre-source\",\"name\":\"Equal\"},{\"class\":\"pre-source\",\"name\":\"Nat\"},{\"class\":\"pre-source\",\"name\":\"Proved\"},{\"class\":\"pre-source\",\"name\":\"Zero\"}]},{\"declaration\":\"deferred\",\"references\":[{\"class\":\"pre-source\",\"name\":\"Equal\"},{\"class\":\"pre-source\",\"name\":\"Nat\"},{\"class\":\"pre-source\",\"name\":\"Suc\"},{\"class\":\"pre-source\",\"name\":\"Zero\"}]}]}\n"
     );
     assert_eq!(refs(&doc, "proved").len(), 4);
-}
-
-/// Promise class: durable invariant. Real catalog Axiom roots report through
-/// ken check without treating checked package-owned holes as unattributed.
-#[test]
-fn three_catalog_axiom_roots_check_and_emit_complete_reports() {
-    let dir = base("resolution-report-catalog-axioms");
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("catalog/packages");
-    for (module, file, axiom) in [
-        (
-            "Core.Classes.LawfulClasses",
-            "Core/Classes/LawfulClasses.ken.md",
-            "ord_int_refl",
-        ),
-        (
-            "Data.Binary.BytesPrimitiveContracts",
-            "Data/Binary/BytesPrimitiveContracts.ken.md",
-            "bytes_concat_list_view",
-        ),
-        (
-            "Data.Text.StringBijection",
-            "Data/Text/StringBijection.ken.md",
-            "string_to_list_char_retraction",
-        ),
-    ] {
-        let report = dir.join(format!("{module}.json"));
-        let output = invoke("check", &root.join(file), &dir, Some(&report));
-        assert!(
-            output.status.success(),
-            "{module}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let doc: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
-        assert_eq!(doc["module"], module);
-        assert!(
-            has(refs(&doc, axiom), "source-declared", "declaration", axiom),
-            "{module}: {axiom}"
-        );
-    }
 }

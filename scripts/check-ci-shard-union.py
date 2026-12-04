@@ -10,6 +10,7 @@ import sys
 
 import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
+from ci_shard_lanes import CATALOG_PRIVATE_IDS, SHARD_LANES, binary_lane, test_lane
 
 
 SHARD_COUNT = 13
@@ -225,14 +226,38 @@ def check_rt_parity_shards() -> int:
     return len(union)
 
 
+def lane_authorities(listings):
+    """Use a full checkout as authority; compare the projection to its language subset."""
+    full = listings[SHARD_LANES["catalog"][0]]
+    stripped_ids = {identity for identity, name in full[3].items() if binary_lane(name) == "catalog"}
+    if not stripped_ids:
+        raise ShardCheckError("full inventory has no catalog integration identities")
+    if not CATALOG_PRIVATE_IDS <= full[1]:
+        raise ShardCheckError("crate-private catalog rows missing from full live inventory")
+    # The private lib rows are discovered in both trees, but run only on the
+    # full-tree lane. Only the catalog integration targets disappear from L.
+    projected = (*[rows - stripped_ids for rows in full[:3]],
+                 {identity: name for identity, name in full[3].items() if identity not in stripped_ids})
+    for lane, slots in SHARD_LANES.items():
+        expected = full if lane == "catalog" else projected
+        if any(listings[slot] != expected for slot in slots):
+            raise ShardCheckError(f"{lane} unfiltered inventory differs from full-tree authority")
+    return full
+
+
 def main() -> int:
+    split = sys.argv[1:] == ["--catalog-split"]
+    if sys.argv[1:] and not split:
+        raise SystemExit("usage: check-ci-shard-union.py [--catalog-split]")
     try:
         artifacts = artifact_paths(ROOT)
         unfiltered = [read_listing(paths[0]) for paths in artifacts]
         inventories = [read_listing(paths[1]) for paths in artifacts]
         selections = [read_listing(paths[2]) for paths in artifacts]
-        authority_discovered, authority_live, authority_excluded, authority_classes = unfiltered[0]
-        if any(
+        authority_discovered, authority_live, authority_excluded, authority_classes = (
+            lane_authorities(unfiltered) if split else unfiltered[0]
+        )
+        if not split and any(
             (rows[0], rows[1], rows[2], rows[3]) != (
                 authority_discovered, authority_live, authority_excluded, authority_classes
             )
@@ -248,14 +273,23 @@ def main() -> int:
                 raise ShardCheckError("formatter corpus exclusion absent from authority inventory")
             skips = FORMATTER_CORPUS_TESTS
         population = authority_live - authority_excluded - skips
-        for discovered, selected, _, _ in inventories:
-            if discovered != authority_discovered:
+        lanes = {slot: lane for lane, slots in SHARD_LANES.items() for slot in slots}
+        lane_populations = {
+            lane: {row for row in population if test_lane(authority_classes[row], row) == lane}
+            for lane in SHARD_LANES
+        } if split else {None: population}
+        for index, (discovered, selected, _, classes) in enumerate(inventories):
+            if discovered != unfiltered[index][0] or (split and classes != unfiltered[index][3]):
                 raise ShardCheckError("filtered and unfiltered discovered inventories differ")
-            if selected != population:
+            lane = lanes[index] if split else None
+            if selected != lane_populations[lane]:
                 raise ShardCheckError("filtered inventory differs from unfiltered live complement")
-        for discovered, _, _, _ in selections:
-            if discovered != authority_discovered:
+        for index, (discovered, selected, _, classes) in enumerate(selections):
+            if discovered != unfiltered[index][0] or (split and classes != unfiltered[index][3]):
                 raise ShardCheckError("selected listing differs from unfiltered authority")
+            lane = lanes[index] if split else None
+            if split and not selected <= lane_populations[lane]:
+                raise ShardCheckError("realized shard selection crosses its lane boundary")
         union: set[tuple[str, str]] = set()
         for _, selected, _, _ in selections:
             if union & selected:
@@ -264,7 +298,7 @@ def main() -> int:
         if union != population:
             raise ShardCheckError("realized shard union differs from filtered inventory")
         timing_artifacts = []
-        fallback_population = None
+        fallback_populations = {}
         configured_run_id = os.environ.get("GITHUB_RUN_ID")
         expected_run_id = None
         if configured_run_id is not None:
@@ -290,13 +324,13 @@ def main() -> int:
                 )
             except ci_workspace_timings.TimingArtifactError as error:
                 raise ShardCheckError(f"{paths[3]}: {error}") from error
-            if fallback_population is None:
-                fallback_population = timing_artifact["fallbacks"]
-            elif timing_artifact["fallbacks"] != fallback_population:
+            lane = lanes[shard - 1] if split else None
+            fallback_population = fallback_populations.setdefault(lane, timing_artifact["fallbacks"])
+            if fallback_population != timing_artifact["fallbacks"]:
                 raise ShardCheckError("workspace timing artifacts disagree on fallback identities")
             for fallback in timing_artifact["fallbacks"]:
                 binary_id, _, testcase = fallback["test_id"].partition(" ")
-                if (binary_id, testcase) not in population:
+                if (binary_id, testcase) not in lane_populations[lane]:
                     raise ShardCheckError(
                         "workspace fallback identity is absent from the live inventory: "
                         + fallback["test_id"]

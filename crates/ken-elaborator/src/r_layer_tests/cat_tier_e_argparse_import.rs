@@ -10,42 +10,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use ken_elaborator::{literate, parser, Decl as SurfaceDecl, ElabEnv, ElabError, ImportKind};
 use ken_kernel::{Decl, GlobalId, Term};
 
+include!("../../tests/support/catalog_private/cat_tier_e_argparse_import.rs");
+
 const ARGPARSE: &str = "Application.CommandLine.ArgParse";
-const ARGPARSE_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Application/CommandLine/ArgParse.ken.md");
+
 const SCHEMA: &str = "Application.Input.Schema";
-const SCHEMA_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Application/Input/Schema.ken.md");
 
-fn names(items: &[&str]) -> BTreeSet<String> {
-    items.iter().map(|item| (*item).to_owned()).collect()
-}
-
-fn schema_imports() -> BTreeSet<String> {
-    names(&[
-        "SchemaField",
-        "MkSchemaField",
-        "SchemaOptional",
-        "SchemaFlag",
-        "SchemaBytes",
-        "SchemaRequired",
-        "Schema",
-        "MkSchema",
-        "SchemaFieldCheck",
-        "schema_field_presence",
-        "schema_fields",
-        "SchemaFieldRejected",
-        "MkSchemaIssue",
-        "SchemaFieldAccepted",
-        "SchemaIssue",
-        "schema_issue_origin",
-        "schema_issue_code",
-        "schema_expected_issue_list",
-        "schema_observed_issue_list",
-        "schema_validate_fields",
-        "schema_help",
-    ])
-}
+static SCHEMA_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Application/Input/Schema.ken.md"))
+        .expect("catalog test fixture must be present")
+});
 
 fn public_surface() -> BTreeSet<String> {
     names(&[
@@ -283,111 +257,6 @@ fn collect_decl_globals(declaration: &Decl, out: &mut BTreeSet<GlobalId>) {
 
 /// Promise class: normative compatibility vector.
 ///
-/// MEASURED: the real parser returns exactly the eight D0-ledger module/name
-/// sets. CLAIMED: ArgParse declares every provider dependency and no unused
-/// edge. THE GAP: AST equality establishes the interface; the checked identity
-/// test separately establishes the provider closure used by compiled terms.
-#[test]
-fn argparse_selective_import_ledger_is_exact() {
-    let extracted = literate::extract_ken_md(ARGPARSE_SOURCE).expect("ArgParse extraction");
-    let declarations = parser::parse_decls(&extracted.source).expect("ArgParse source must parse");
-    let actual = declarations
-        .iter()
-        .filter_map(|declaration| match declaration.unwrap_pub() {
-            SurfaceDecl::ImportDecl {
-                module,
-                kind: ImportKind::Selective(items),
-                ..
-            } => Some((
-                module.clone(),
-                items
-                    .iter()
-                    .map(|item| item.name.clone())
-                    .collect::<BTreeSet<_>>(),
-            )),
-            SurfaceDecl::ImportDecl { .. } => {
-                panic!("ArgParse dependency imports must all be selective")
-            }
-            _ => None,
-        })
-        .collect::<BTreeMap<_, _>>();
-    let expected = BTreeMap::from([
-        ("Application.Input.Schema".to_owned(), schema_imports()),
-        (
-            "Capability.Diagnostics.Core".to_owned(),
-            names(&[
-                "Diagnostic",
-                "MkDiagnostic",
-                "ArgumentOrigin",
-                "MkByteRange",
-                "MkDiagnosticCode",
-            ]),
-        ),
-        (
-            "Capability.Formatting.Doc".to_owned(),
-            names(&["Doc", "Text"]),
-        ),
-        (
-            "Capability.Parsing.Cursor".to_owned(),
-            names(&[
-                "ArgCursor",
-                "ArgLocation",
-                "arg_cursor_ops",
-                "arg_cursor_start",
-                "arg_length",
-                "cursor_remaining",
-            ]),
-        ),
-        (
-            "Capability.Parsing.Decoder".to_owned(),
-            names(&[
-                "Decoder",
-                "decoder_pure",
-                "decoder_bind",
-                "decoder_satisfy",
-                "DecoderFailed",
-                "Decoded",
-            ]),
-        ),
-        (
-            "Core.Classes.LawfulClasses".to_owned(),
-            names(&["charToInt"]),
-        ),
-        (
-            "Core.Logic.Transport".to_owned(),
-            names(&["cong", "sym", "trans"]),
-        ),
-        (
-            "Data.Collections.Derived".to_owned(),
-            names(&["list_append", "map"]),
-        ),
-        (
-            "Data.Collections.NonEmpty".to_owned(),
-            names(&[
-                "NonEmpty",
-                "nonempty_append",
-                "nonempty_cons",
-                "nonempty_map",
-                "nonempty_to_list",
-                "Semigroup_instance_NonEmpty",
-            ]),
-        ),
-        (
-            "Data.Sums.Validation".to_owned(),
-            names(&[
-                "Invalid",
-                "Valid",
-                "Validation",
-                "validation_ap",
-                "validation_map",
-            ]),
-        ),
-    ]);
-    assert_eq!(actual, expected);
-}
-
-/// Promise class: normative compatibility vector.
-///
 /// MEASURED: loader queries resolve the coherent CLI-driver API and its help laws
 /// to canonical ArgParse identities. CLAIMED: callers can construct command
 /// specifications, inspect parsed results, parse arguments, and render both
@@ -398,7 +267,7 @@ fn argparse_selective_import_ledger_is_exact() {
 fn argparse_loader_visible_inventory_is_exact() {
     let expected = public_surface();
     assert_eq!(
-        catalog_publication::published_module_surfaces(ARGPARSE_SOURCE, ARGPARSE, "argparse"),
+        catalog_publication::published_module_surfaces(&*ARGPARSE_SOURCE, ARGPARSE, "argparse"),
         expected
     );
     let (mut env, _, _) = load_argparse();
@@ -670,7 +539,7 @@ fn argparse_checked_provider_and_schema_closure_is_exact() {
         .map(str::to_owned)
         .collect::<BTreeSet<_>>();
     let schema_public =
-        catalog_publication::published_module_surfaces(SCHEMA_SOURCE, SCHEMA, "argparse_schema");
+        catalog_publication::published_module_surfaces(&*SCHEMA_SOURCE, SCHEMA, "argparse_schema");
     assert!(schema_names.is_subset(&schema_public));
     let selections = schema_imports().into_iter().collect::<Vec<_>>().join(", ");
     env.elaborate_file(&format!("import {SCHEMA} ({selections})"))

@@ -156,6 +156,7 @@ jobs:
     name: test shard ${{ matrix.shard }}/13
     runs-on: ubuntu-latest
     env:
+      CI_SHARD_LANE: ${{ matrix.shard <= 7 && 'language' || 'catalog' }}
       CI_RUSTC_TIMING_WORKSPACE: ${{ github.workspace }}
       RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-timing.py
     strategy:
@@ -171,6 +172,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Record checkout end
         run: echo "CI_PHASE_TIMING shard=${{ matrix.shard }} phase=checkout event=end unix_s=$(date -u +%s.%N)"
+      - name: Project the language checkout
+        if: matrix.shard <= 7
+        run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -277,9 +281,9 @@ jobs:
           # false omits the exact identities in ci_formatter_corpus.py.
           formatter_gate='${{ needs.classify-paths.outputs.formatter_corpus_relevant }}'
           if [ "$formatter_gate" = false ]; then
-            python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --skip-formatter-corpus
+            python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE" --skip-formatter-corpus
           else
-            python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json
+            python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE"
           fi
           phase_timestamp project-filtered end
           phase_timestamp planner start
@@ -314,7 +318,7 @@ jobs:
             docs/program/evidence/ci-workspace-run-46853851813/shard-11.json \
             docs/program/evidence/ci-workspace-run-46853851813/shard-12.json \
             docs/program/evidence/ci-workspace-run-46853851813/shard-13.json \
-            --objective sum-lpt \
+            --objective sum-lpt --lane "$CI_SHARD_LANE" \
             --population-baseline \
             docs/program/evidence/ci-workspace-run-36419387050/inventory.json \
             --population-reference \
@@ -400,6 +404,36 @@ jobs:
           name: realized-shard-${{ matrix.shard }}
           path: realized-shard-${{ matrix.shard }}/*
           if-no-files-found: error
+      - name: Test catalog unit rows with crate-private access
+        if: matrix.shard >= 11
+        shell: bash
+        env:
+          CI_FORMATTER_CORPUS_RELEVANT: ${{ needs.classify-paths.outputs.formatter_corpus_relevant }}
+        run: |
+          # Split the long formatter parts across existing full-tree jobs.
+          part=$(( ${{ matrix.shard }} - 10 ))
+          filter=$(python3 scripts/ci-catalog-unit-scope.py filter)
+          time cargo nextest list --locked -p ken-elaborator --lib \
+            --message-format json > catalog-unit-off.json
+          time cargo nextest list --locked -p ken-elaborator --features catalog-unit-tests --lib \
+            --message-format json > catalog-unit-on.json
+          cargo nextest list --locked -p ken-elaborator --features catalog-unit-tests --lib \
+            --message-format json -E "$filter" > catalog-unit-selected.json
+          python3 scripts/ci-catalog-unit-scope.py check \
+            catalog-unit-off.json catalog-unit-on.json catalog-unit-selected.json
+          time cargo nextest run --locked -p ken-elaborator --features catalog-unit-tests --lib \
+            --partition "count:$part/3" --status-level none \
+            --final-status-level pass --color never -E "$filter" 2>&1 | tee catalog-unit-nextest.log
+          python3 scripts/ci-catalog-unit-scope.py record-partition \
+            catalog-unit-off.json catalog-unit-on.json catalog-unit-selected.json \
+            catalog-unit-nextest.log catalog-unit-partition.json
+      - name: Upload realized catalog unit partition
+        if: matrix.shard >= 11
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-lib-part-${{ matrix.shard }}
+          path: catalog-unit-partition.json
+          if-no-files-found: error
       - name: Doctests
         if: matrix.shard == 1
         run: cargo test --workspace --doc --locked
@@ -434,6 +468,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Project the language checkout
+        run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -504,6 +540,8 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
+      - name: Project the language checkout
+        run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -603,6 +641,8 @@ jobs:
     container: ghcr.io/swe-toolkit/ken/ci-z3@sha256:4043afa445489c19fa9b6628258134225953354e2bf1766d996558cdf73e38da
     steps:
       - uses: actions/checkout@v4
+      - name: Project the language checkout
+        run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -894,6 +934,10 @@ jobs:
         with:
           pattern: rt-parity-shard-*
           path: realized-rt-parity
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: catalog-lib-part-*
+          path: realized-catalog-lib
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -904,7 +948,13 @@ jobs:
           test -d realized-rt-parity
           python3 scripts/test-ci-duration-shard.py
           python3 scripts/test-check-ci-shard-union.py
-          python3 scripts/check-ci-shard-union.py
+          python3 scripts/ci-strip-catalog.py self-test
+          python3 scripts/ci-catalog-unit-scope.py self-test
+          python3 scripts/check-ci-shard-union.py --catalog-split
+          python3 scripts/ci-catalog-unit-scope.py check-union \
+            realized-catalog-lib/catalog-lib-part-11/catalog-unit-partition.json \
+            realized-catalog-lib/catalog-lib-part-12/catalog-unit-partition.json \
+            realized-catalog-lib/catalog-lib-part-13/catalog-unit-partition.json
       - uses: actions/download-artifact@v4
         if: needs.classify-paths.outputs.z3_relevant != 'false'
         with:
