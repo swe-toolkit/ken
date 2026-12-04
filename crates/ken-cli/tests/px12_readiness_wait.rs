@@ -586,8 +586,8 @@ fn edge_and_one_shot_modes_with_rearm_match_both_lanes() {
     });
 }
 
-/// A stream-only control for the remaining counter, timer and signal
-/// represented-unavailable witnesses.
+/// Positive control: ordinary stream exchange builds and runs natively
+/// without using readiness, counters, timers, or signal claims.
 #[test]
 fn stream_only_native_control_builds_and_exchanges_bytes() {
     let root = tempfile::tempdir().unwrap();
