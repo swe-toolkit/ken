@@ -48,6 +48,53 @@ const WITNESSED_UNSELECTED_SEATS: &[UnselectedRootSeat] = &[
     UnselectedRootSeat::KnownBoolIf,
 ];
 
+/// Evidence from every generated body, independent of a call's nominal owner.
+#[derive(Default)]
+pub(super) struct ArtifactBranchCloseout {
+    pub(super) entered: BTreeSet<StaticOriginId>,
+    reached_case_roots: BTreeSet<StaticOriginId>,
+    witnessed_roots: BTreeSet<(StaticOriginId, UnselectedRootSeat)>,
+    pub(super) locally_unselected_calls: BTreeSet<ContinuationCallIdentity>,
+}
+
+impl ArtifactBranchCloseout {
+    pub(super) fn dead_producers(
+        &self,
+        plan: &StaticTransitionPlan<'_>,
+        producers: &BTreeSet<StaticOriginId>,
+    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        let mut dead = BTreeSet::new();
+        for &(root, _) in &self.witnessed_roots {
+            if self.reached_case_roots.contains(&root) || self.entered.contains(&root) {
+                continue;
+            }
+            let subtree = plan.source_origins_in_owner_subtree(root)?;
+            let mut excluded: BTreeSet<_> = subtree.difference(&dead).copied()
+                .filter(|origin| producers.contains(origin)).collect();
+            if excluded.is_empty() {
+                continue;
+            }
+            // An entered X vetoes exactly the candidate producers for which X
+            // lies on PATH(root, producer). An entered descendant of a producer
+            // is not such a witness. Skip subtrees already covered by an entry.
+            let mut covered = BTreeSet::new();
+            for &entry in subtree.intersection(&self.entered) {
+                if covered.contains(&entry) {
+                    continue;
+                }
+                let reached = plan.source_origins_in_owner_subtree(entry)?;
+                excluded.retain(|producer| !reached.contains(producer));
+                if excluded.is_empty() {
+                    break;
+                }
+                covered.extend(reached);
+            }
+            dead.extend(excluded);
+        }
+        Ok(dead)
+    }
+}
+
 #[cfg(feature = "px8-ds-test-support")]
 thread_local! {
     static FORCE_OWNER_VIS_JOIN_CONSUMED: std::cell::Cell<bool> =
@@ -2067,6 +2114,7 @@ impl<'a> Lowering<'a> {
             root: StaticOriginId,
             seat: UnselectedRootSeat,
         ) -> Result<(), CraneliftBackendError> {
+            self.function_local.static_closeout_pending = true;
             self.function_local.statically_unselected_roots.entry(root).or_insert(seat);
             #[cfg(test)]
             if D8_JOIN_CONSUMPTION_MUTATION.with(std::cell::Cell::get)
@@ -2175,6 +2223,7 @@ impl<'a> Lowering<'a> {
                     }
                 }
             }
+            self.function_local.static_closeout_pending = true;
             let reached = self
                 .function_local
                 .emission_reachable_match_cases
@@ -2194,7 +2243,7 @@ impl<'a> Lowering<'a> {
         /// when its producer construct is itself reachable; a call written
         /// inside a case this closeout excludes is never emitted and has no
         /// return edge.
-        fn close_statically_unselected_match_cases(&mut self) -> Result<(), CraneliftBackendError> {
+        pub(super) fn close_statically_unselected_match_cases(&mut self) -> Result<(), CraneliftBackendError> {
             let mut matches = BTreeMap::new();
             for (&match_origin, reached_cases) in &self.function_local.emission_reachable_match_cases {
                 let case_bodies = self
@@ -2299,6 +2348,9 @@ impl<'a> Lowering<'a> {
                 let mut omitted_for_mutation = false;
                 for (index, root) in case_bodies.into_iter().enumerate() {
                     if final_reachable.contains(&index) {
+                        if let Some(ledger) = &mut self.continuation_candidates {
+                            ledger.branch_closeout.reached_case_roots.insert(root);
+                        }
                         continue;
                     }
                     #[cfg(test)]
@@ -2312,6 +2364,14 @@ impl<'a> Lowering<'a> {
                     self.disposition_statically_unselected_source_subtree(root, UnselectedRootSeat::MatchCloseout)?;
                 }
             }
+            if let Some(ledger) = &mut self.continuation_candidates {
+                ledger.branch_closeout.witnessed_roots.extend(
+                    self.function_local.statically_unselected_roots.iter()
+                        .filter(|(_, seat)| WITNESSED_UNSELECTED_SEATS.contains(seat))
+                        .map(|(&root, &seat)| (root, seat)),
+                );
+            }
+            self.function_local.static_closeout_pending = false;
             Ok(())
         }
 }
@@ -2538,12 +2598,13 @@ impl<'a> Lowering<'a> {
                 );
             }
             outcome?;
-            self.settle_statically_unselected_calls(function)
+            self.record_locally_unselected_calls(function)
         }
 
-        /// Settle ordinary calls whose producer Construct this unit owns but
-        /// never reached because its source subtree was statically excluded.
-        fn settle_statically_unselected_calls(
+        /// Keep the unit's detached-result filter and post-closeout tripwire.
+        /// Suppressing a local edge is provisional until artifact closeout
+        /// confirms the producer was not reached by another emitted body.
+        fn record_locally_unselected_calls(
             &mut self,
             function: PredeclaredFunctionId,
         ) -> Result<(), CraneliftBackendError> {
@@ -2581,11 +2642,12 @@ impl<'a> Lowering<'a> {
                          rather than settled".to_string(),
                     ));
                 }
-                self.settle_continuation_candidate(
-                    &identity,
-                    super::units::CandidateDisposition::StaticallyUnselected,
-                )?;
                 self.function_local.statically_unselected_calls.insert(identity);
+            }
+            if let Some(ledger) = &mut self.continuation_candidates {
+                ledger.branch_closeout.locally_unselected_calls.extend(
+                    self.function_local.statically_unselected_calls.iter().cloned(),
+                );
             }
             self.function_local.unselected_calls_settled = true;
             Ok(())
