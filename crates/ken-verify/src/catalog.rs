@@ -398,7 +398,6 @@ mod tests {
                 HostOpV1::MonotonicTimerArm,
                 HostOpV1::MonotonicTimerDisarm,
                 HostOpV1::MonotonicTimerTake,
-                HostOpV1::BufferThaw,
                 HostOpV1::NetAcceptNonblocking,
                 HostOpV1::NetReceiveNonblocking,
                 HostOpV1::NetSendNonblocking,

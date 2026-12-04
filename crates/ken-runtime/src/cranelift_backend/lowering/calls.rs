@@ -846,6 +846,42 @@ impl<'a> Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
+        /// The ordinary Parameter run of the unit an exact selection binds:
+        /// the bound context's Parameter header minus the worker captures its
+        /// wrapped residual supplies. None when no context binds it or when a
+        /// labelled selection has no single context.
+        pub(super) fn recursive_unit_ordinary_arity(
+            &self,
+            selection: Option<RecursiveUnitBodySelection>,
+            coordinates: CarriedInvocationCoordinates,
+        ) -> Result<Option<usize>, CraneliftBackendError> {
+            let body = match selection {
+                Some(RecursiveUnitBodySelection::Exact(body))
+                | Some(RecursiveUnitBodySelection::ResidualExact { body, .. }) => body,
+                _ => return Ok(None),
+            };
+            let Some(context) = self.static_transition_plan.carried_invocation_context(
+                coordinates.continuation_origin,
+                coordinates.recursive_position,
+                body,
+            )? else {
+                return Ok(None);
+            };
+            let view = self.static_transition_plan.continuation_contexts()?
+                .into_iter()
+                .find(|candidate| candidate.id() == context)
+                .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant,
+                    "ContinuationSpecialization",
+                    "the bound generated context has no projected view",
+                ))?;
+            let worker = self.static_transition_plan
+                .recursive_residual_for_bound_context(context)?
+                .filter(|entry| entry.wrapped())
+                .map(|entry| entry.worker_captures as usize)
+                .unwrap_or(0);
+            Ok(Some((view.header().parameters as usize).saturating_sub(worker)))
+        }
+
         /// Select only from the gate's closed interned specialization set.
         /// Arguments are prepared inside the selected arm, so an unselected
         /// body never claims a call or transfers its operands.

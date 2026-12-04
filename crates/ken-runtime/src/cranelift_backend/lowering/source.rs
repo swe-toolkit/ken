@@ -5566,7 +5566,17 @@ recursive_position={:?} body={:?} installed=ok top={:?}",
                         recursive_unit_body,
                         rt_continuation_kinds(&suspended.continuation),
                     ));
-                    if let Some(body) = recursive_unit_body {
+                    let ordinary = self.recursive_unit_ordinary_arity(
+                        recursive_unit_body, carried_coordinates,
+                    )?;
+                    let suspended_value = ordinary.is_some_and(|arity| args.len() < arity);
+                    if suspended_value && !args.is_empty() {
+                        return Err(unsupported(LoweringCause::PlannerInvariant,
+                            "RecursiveResidual",
+                            "a recursive-position source call partially applies its unit's ordinary Parameter run",
+                        ));
+                    }
+                    if let Some(body) = recursive_unit_body.filter(|_| !suspended_value) {
                         let coordinates = carried_coordinates;
                         let value = self.call_selected_recursive_position_unit(
                             builder, body, Some(coordinates), residual_base,
@@ -5593,6 +5603,8 @@ recursive_position={:?} returned[{}] still_installed_top={:?}",
                             control: suspended,
                         }));
                     }
+                    // A bare IH whose unit still needs ordinary parameters
+                    // yields its suspended residual, just like the no-unit path.
                     Self::reject_carried_residual_arguments(args.len())?;
                     return Ok(SourceCallOutcome::Continue(SourceMachineState::Value {
                         value: RoutedAnswer::direct(runtime_value),

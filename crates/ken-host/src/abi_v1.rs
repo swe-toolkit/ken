@@ -300,7 +300,6 @@ struct MappingReadViewRequestV1 {
 }
 
 #[repr(C)]
-#[allow(dead_code)] // Manifest-covered V1 lane; native execution is deferred.
 struct BufferThawRequestV1 {
     resource: u64,
     start: u64,
@@ -2502,6 +2501,20 @@ unsafe fn decode_native_request_v1(
                     start: wire.start,
                     length: wire.length,
                 },
+            )
+        }
+        HostOpV1::BufferThaw if request_size == std::mem::size_of::<BufferThawRequestV1>() => {
+            if !request.cast::<BufferThawRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*(request.cast::<BufferThawRequestV1>()) };
+            let Some(bytes) = (unsafe { borrowed_slice(&wire.bytes) }) else {
+                return Err(-1);
+            };
+            (
+                None,
+                crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(wire.resource)),
+                CanonicalRequestV1::BufferThaw { start: wire.start, bytes: bytes.to_vec() },
             )
         }
         HostOpV1::MappingWriteView

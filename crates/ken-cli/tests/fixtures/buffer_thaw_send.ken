@@ -34,7 +34,7 @@ proc send_span
       match answer {
         Err _ ↦ failed;
         Ok (WriteProgress.Wrote count) ↦
-          match eq_int (transfer_count_int count) (1 : Int) {
+          match eq_int (transfer_count_int count) (3 : Int) {
             False ↦ failed;
             True ↦ passed
           }
@@ -73,23 +73,19 @@ proc run_send
   match socket_unix_path path {
     Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8));
     Ok address ↦
-      match bytes_slice argument (1 : Int) (1 : Int) {
-        None ↦ host_pure AFull ExitCode (ExitCode.Failure (3 : UInt8));
-        Some payload ↦
-          match caps {
-            ProgramCaps.MkProgramCaps cap ↦
-              host_bind
-                AFull
-                (Result ResourceError (ResourceBracketResult Unit Unit))
-                ExitCode
-                (withBuffer AFull Unit Unit (16 : Int) (buffer_body cap address payload))
-                (λanswer.
-                  match answer {
-                    Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
-                    Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (4 : UInt8));
-                    Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (5 : UInt8))
-                  })
-          }
+      match caps {
+        ProgramCaps.MkProgramCaps cap ↦
+          host_bind
+            AFull
+            (Result ResourceError (ResourceBracketResult Unit Unit))
+            ExitCode
+            (withBuffer AFull Unit Unit (16 : Int) (buffer_body cap address argument))
+            (λanswer.
+              match answer {
+                Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+                Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (4 : UInt8));
+                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (5 : UInt8))
+              })
       }
   }
 

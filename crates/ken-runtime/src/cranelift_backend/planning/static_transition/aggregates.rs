@@ -4199,14 +4199,14 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::ResolveName => (RESOURCE_SURFACE, ADDRESS_LIST),
         Op::ReadinessOpen | Op::SignalClaimOpen => (RESOURCE_SURFACE, N::Absent),
         Op::SignalClaimTake => (RESOURCE_SURFACE, NONBLOCKING_SIGNAL),
-        Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm => (RESOURCE_SURFACE, UNIT),
+        Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm
+        | Op::BufferThaw => (RESOURCE_SURFACE, UNIT),
         Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
         // Not admitted consumers; `lower_process_host_effect` refuses them
         // before any synthesized producer runs. Listed rather than `_`, so a
         // newly admitted consumer with no tree is a compile error here.
         Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
         | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
-        | Op::BufferThaw
         | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
         | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };
