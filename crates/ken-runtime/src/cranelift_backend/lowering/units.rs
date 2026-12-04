@@ -5853,7 +5853,8 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             }
             function_local.defining_abi_operands = descriptor_inputs;
             function_local.static_response_owner = Some(emission.owner.id());
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
 
             let mut context_suffix = Vec::with_capacity(
                 emission.row.captures().len() + emission.row.continuation_inputs().len(),
@@ -7049,7 +7050,8 @@ pub(super) fn stage_continuation_bodies<M: Module>(
                 frame,
                 unit.frame_bytes,
             )?;
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
 
             // Descriptor-only loads. Each operand is read from the slot the
             // descriptor assigns it, and from nowhere else.
@@ -7124,6 +7126,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
                 &carried_inputs,
                 retargeted_worker_body,
             )?;
+            compiler.close_statically_unselected_match_cases()?;
 
             // The Result slot is WRITTEN here and never read.
             let word = match lowered {
@@ -7651,7 +7654,8 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                         .insert(seat, (record, answer.k_ret_identity));
                 }
             }
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
             compiler.open_aggregate_events(id)?;
             // `D8o` — same binding, same unchanged domain: the emission owner is
             // the enclosing specialization and `defining_unit` stays the RAW
@@ -7826,6 +7830,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             let lowered = compiler.lower_expr(&mut builder, body, &env);
             compiler.bracket_clause_body = previous_clause_body;
             let lowered = lowered?;
+            compiler.close_statically_unselected_match_cases()?;
             // The detached-result seat, live in this context. Every operand its
             // capture projection names is reachable from `env` above.
             let lowered = compiler.eliminate_detached_producer_continuation(
@@ -8425,7 +8430,8 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 frame,
                 fusion.header.frame_bytes,
             )?;
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
             compiler.open_aggregate_events(id)?;
 
             // The two runs, walked once and kept SEPARATE. The context pass
@@ -8541,6 +8547,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 ambient.release(compiler);
                 lowered?
             };
+            compiler.close_statically_unselected_match_cases()?;
 
             let lowered = compiler.eliminate_detached_producer_continuation(
                 &mut builder,
@@ -8989,7 +8996,8 @@ pub(super) fn define_root_adapter<M: Module>(
             function_local.host_dispatch_context = Some(builder.ins().iconst(pointer_type, 0));
         }
 
-        compiler.function_local = function_local;
+        let retired = std::mem::replace(&mut compiler.function_local, function_local);
+        retired.require_static_closeout()?;
         let result = compiler.call_declared_unit(
             &mut builder,
             root_origin,
@@ -9373,6 +9381,7 @@ pub(super) struct ContinuationCandidateLedger {
     /// writer of each variant.
     settled: BTreeMap<ContinuationCallIdentity, CandidateDisposition>,
     transport_candidates: BTreeSet<ContinuationCallIdentity>,
+    pub(super) branch_closeout: super::joins::ArtifactBranchCloseout,
 }
 
 impl ContinuationCandidateLedger {
@@ -9409,6 +9418,7 @@ impl ContinuationCandidateLedger {
             candidates,
             settled: BTreeMap::new(),
             transport_candidates,
+            branch_closeout: Default::default(),
         })
     }
 
@@ -9447,6 +9457,35 @@ impl ContinuationCandidateLedger {
 
     pub(super) fn is_settled(&self, identity: &ContinuationCallIdentity) -> bool {
         self.settled.contains_key(identity)
+    }
+
+    fn settle_statically_unselected(
+        &mut self,
+        plan: &StaticTransitionPlan<'_>,
+        lowered: &BTreeSet<StaticOriginId>,
+    ) -> Result<(), CraneliftBackendError> {
+        let unsettled = self.candidates.iter().filter(|identity| {
+            !self.is_settled(identity) && !lowered.contains(&identity.producer_construct_origin())
+        });
+        let producers = unsettled.clone().map(|i| i.producer_construct_origin()).collect();
+        let dead = self.branch_closeout.dead_producers(plan, &producers)?;
+        let excluded: Vec<_> = unsettled
+            .filter(|identity| dead.contains(&identity.producer_construct_origin()))
+            .cloned()
+            .collect();
+        for identity in excluded {
+            self.settle(&identity, CandidateDisposition::StaticallyUnselected)?;
+        }
+        for identity in &self.branch_closeout.locally_unselected_calls {
+            if self.settled.get(identity) != Some(&CandidateDisposition::StaticallyUnselected) {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "an owner-local statically unselected call was not settled by the \
+                     artifact-wide predicate".to_string(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// **`RT-CONTINUATION-EDGE-DISPOSITION` `D2` — totality first, then the
@@ -10646,12 +10685,17 @@ pub(super) fn close_continuation_claim_ledger(
     // The candidate ledger is taken on the same boundary as the claim ledger,
     // and `D2` closes it FIRST: totality, then the derived subset, then the
     // claim ledger's exact laws over that subset.
-    let candidates = compiler.continuation_candidates.take().ok_or_else(|| {
+    let mut candidates = compiler.continuation_candidates.take().ok_or_else(|| {
         backend_module(
             LoweringCause::PlannerInvariant,
             "the continuation candidate ledger went missing".to_string(),
         )
     })?;
+    compiler.function_local.require_static_closeout()?;
+    candidates.settle_statically_unselected(
+        &compiler.static_transition_plan,
+        &compiler.lowered_construct_origins,
+    )?;
     #[cfg(test)]
     D1_LAST_DISPOSITIONS.with(|cell| {
         *cell.borrow_mut() = candidates.dispositions().values().copied().fold(
@@ -11185,8 +11229,9 @@ fn define_transfer_helper_bodies<M: Module>(
             emitted
         };
         ambient.release(compiler);
-        compiler.function_local = caller_local;
+        let helper_local = std::mem::replace(&mut compiler.function_local, caller_local);
         emitted?;
+        helper_local.require_static_closeout()?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
         #[cfg(feature = "px8-ds-test-support")]
@@ -11451,7 +11496,8 @@ fn define_unit_body<M: Module>(
                 unit.frame_bytes,
             )?;
         }
-        compiler.function_local = function_local;
+        let retired = std::mem::replace(&mut compiler.function_local, function_local);
+        retired.require_static_closeout()?;
         #[cfg(test)]
         if is_root
             && PROCESS_SLOT_MUTATION.with(std::cell::Cell::get)
