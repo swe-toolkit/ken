@@ -258,16 +258,17 @@ fn deferred_drive_settles(
 /// the refusal below reports the reason rather than inventing a route.
 pub(super) fn build_drive_pairs(
     plan: &StaticTransitionPlan<'_>,
+    candidate_rows: &CandidateRows,
 ) -> Result<BTreeMap<(StaticOriginId, ContinuationEmissionOwner), RelayDrivePair>, CraneliftBackendError> {
     let mut pairs = BTreeMap::new();
     let protocols = plan.static_response_continuations.iter()
-        .filter_map(|owner| plan.returned_vis_protocol(owner.vis_origin()).ok()
+        .filter_map(|owner| plan.returned_vis_protocol_with(owner.vis_origin(), candidate_rows).ok()
             .filter(|protocol| protocol.excluded_by_relay)
             .map(|protocol| (owner, protocol)))
         .collect::<Vec<_>>();
     if protocols.is_empty() { return Ok(pairs); }
     let Ok(parents) = response_parents(plan) else { return Ok(pairs); };
-    let Ok(candidates) = plan.return_protocol_candidate_rows() else { return Ok(pairs); };
+    let Ok(candidates) = plan.candidate_rows(candidate_rows) else { return Ok(pairs); };
     let Ok(contexts) = plan.continuation_contexts() else { return Ok(pairs); };
     for (owner, protocol) in protocols {
         for context in &protocol.contexts {
@@ -281,7 +282,7 @@ pub(super) fn build_drive_pairs(
                     if !source.tail_edges || !source_shape(plan, source.vis).unwrap_or(false) {
                         continue;
                     }
-                    let Some(row) = source_seat_row(plan, &candidates, source.vis) else {
+                    let Some(row) = source_seat_row(plan, candidates, source.vis) else {
                         continue;
                     };
                     let owner_key = owner.base_owner();

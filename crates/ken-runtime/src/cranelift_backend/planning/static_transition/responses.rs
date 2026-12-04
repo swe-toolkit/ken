@@ -7,6 +7,7 @@
 //! context, captures, continuation inputs, and opaque call identity.
 
 use crate::cranelift_backend::surface::LoweringCause;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::abi::{AbiFrameHeader, AbiSlot, AbiSlotKind};
@@ -35,6 +36,10 @@ use super::{
 use crate::cranelift_backend::grafted_spine_control_graph::GraftedSpineFunctionScope;
 use crate::cranelift_backend::backend_module;
 use crate::{CheckedComputationalIHInvocationKind, HostOpV1, RuntimeExpr, RuntimeSymbol, RuntimeValue};
+
+/// One lazy derivation for one immutable plan pass, including failures.
+pub(super) type CandidateRows =
+    OnceCell<Result<Vec<StaticResponseContinuation>, CraneliftBackendError>>;
 
 /// A response site that may carry a `StaticResponseDeferred` placeholder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1526,13 +1531,14 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn build_relay_routes(
         &self,
     ) -> Result<BTreeMap<(StaticOriginId, ContinuationEmissionOwner, ContinuationCallIdentity), RelayRoute>, CraneliftBackendError> {
+        let candidate_rows = CandidateRows::new();
         if self.relay_drive_pairs.is_empty() {
             if !self.pre_schema_relay_promotions.is_empty() {
                 return Err(planner_error("pre-schema relay promotion has no installed pair"));
             }
             return Ok(BTreeMap::new());
         }
-        let candidates = self.return_protocol_candidate_rows()?;
+        let candidates = self.candidate_rows(&candidate_rows)?;
         // This is the emitter's population, not every planned response row.
         // The protocol cloned into the lowerer is this same plan object; the
         // successor's own base_owner is NOT the function that emits it.
@@ -1744,7 +1750,14 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn build_relay_drive_pairs(
         &self,
     ) -> Result<BTreeMap<(StaticOriginId, ContinuationEmissionOwner), RelayDrivePair>, CraneliftBackendError> {
-        relay_settlement::build_drive_pairs(self)
+        self.build_relay_drive_pairs_with(&CandidateRows::new())
+    }
+
+    fn build_relay_drive_pairs_with(
+        &self,
+        candidate_rows: &CandidateRows,
+    ) -> Result<BTreeMap<(StaticOriginId, ContinuationEmissionOwner), RelayDrivePair>, CraneliftBackendError> {
+        relay_settlement::build_drive_pairs(self, candidate_rows)
     }
 
     /// The sole authority for relay admission condition (d), not a lowering
@@ -4031,13 +4044,15 @@ impl StaticTransitionPlan<'_> {
             )?;
             candidate.static_response_deferred = deferred;
             candidate.static_response_plan_installed = true;
-            let pairs = candidate.build_relay_drive_pairs()?;
+            // This clone's response population can differ on the next iteration.
+            let candidate_rows = CandidateRows::new();
+            let pairs = candidate.build_relay_drive_pairs_with(&candidate_rows)?;
             let mut next = promoted.clone();
             for (&(source, owner), pair) in &pairs {
                 let minting = candidate.static_response_continuations.iter()
                     .find(|row| row.id() == pair.minting_row)
                     .ok_or_else(|| planner_error("relay pair has no hypothetical minting owner"))?;
-                let protocol = candidate.returned_vis_protocol(minting.vis_origin())
+                let protocol = candidate.returned_vis_protocol_with(minting.vis_origin(), &candidate_rows)
                     .map_err(super::returned_vis::ReturnedVisRefusal::into_error)?;
                 let already_performed = !relay_members_at_source(
                     std::iter::once(minting).chain(
@@ -5452,7 +5467,17 @@ impl StaticTransitionPlan<'_> {
     /// resolved into existing K contexts without installing a new owner. A
     /// returned-Vis analysis may cite a derived row from this population, but
     /// this projection does not change the owner or emission populations.
-    pub(super) fn return_protocol_candidate_rows(
+    pub(super) fn candidate_rows<'a>(
+        &self,
+        cell: &'a CandidateRows,
+    ) -> Result<&'a [StaticResponseContinuation], CraneliftBackendError> {
+        match cell.get_or_init(|| self.return_protocol_candidate_rows()) {
+            Ok(rows) => Ok(rows),
+            Err(error) => Err(error.clone()),
+        }
+    }
+
+    fn return_protocol_candidate_rows(
         &self,
     ) -> Result<Vec<StaticResponseContinuation>, CraneliftBackendError> {
         let (demands, _marked, _deferred) = self
