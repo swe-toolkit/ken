@@ -2684,6 +2684,26 @@ pub fn prepare_native_program_from_loaded_unit_v1(
     prepare_native_program_from_elaborated(package_name, elaborated, report)
 }
 
+/// Select the transparent, acyclic sort-valued declarations whose stuck
+/// applications may stay folded during native executable-body normalization.
+fn native_body_type_level_folds(env: &GlobalEnv) -> BTreeSet<GlobalId> {
+    env.decls()
+        .filter_map(|decl| {
+            let Decl::Transparent { id, ty, .. } = decl else {
+                return None;
+            };
+            if env.is_recursive_transparent(*id) {
+                return None;
+            }
+            let mut result = ty;
+            while let Term::Pi(_, codomain) = result {
+                result = codomain;
+            }
+            matches!(result, Term::Type(_) | Term::Omega(_)).then_some(*id)
+        })
+        .collect()
+}
+
 fn prepare_native_program_from_elaborated(
     package_name: &str,
     elaborated: ElaboratedNativeProgramV1,
@@ -2883,6 +2903,8 @@ fn prepare_native_program_from_elaborated(
                 id: env.prelude_env.ok_id,
             })
         })?;
+    // Read membership from the checked environment, not the barrier view.
+    let type_level = native_body_type_level_folds(&env.env);
     // Recursive barriers give this normalization its own immutable environment.
     let mut normalized_omega_memo = crate::omega_erasure::ClassifyMemo::new();
     for symbol in &executable_declarations {
@@ -2912,7 +2934,7 @@ fn prepare_native_program_from_elaborated(
             ));
         };
         let normalized_body =
-            ken_kernel::normalize(&normalization_env, &ken_kernel::Context::new(), body);
+            ken_kernel::normalize_folding(&normalization_env, &Context::new(), body, &type_level);
         // Extract only from the actual normalized body, before rewriting its
         // checked declaration or erasing it. A group is keyed by the Ok
         // resource binder. The current linear bind has one static finalizer
@@ -6973,6 +6995,96 @@ mod tests {
         ClassInstanceMetadata, ObligationMetadata, ObligationStatus,
     };
     use crate::erasure::erase_checked_core_package_for_target;
+
+    /// Durable invariant. MEASURED: set membership for checked declarations
+    /// varying codomain, transparency and recursion independently. CLAIMED:
+    /// the native body fold set contains only acyclic transparent sort-valued
+    /// definitions. THE GAP: this tests the producer; use of the set at the
+    /// native body call is covered by the native-build cost control.
+    #[test]
+    fn native_body_type_level_folds_exclude_recursive_and_value_declarations() {
+        use ken_kernel::{declare_def, declare_postulate, declare_recursive_group, Level};
+
+        let mut elab = ElabEnv::new().expect("checked prelude");
+        let nat_id = elab.prelude_env.nat_id;
+        let nat = Term::indformer(nat_id, vec![]);
+        let env = &mut elab.env;
+        let type_0 = Term::Type(Level::zero());
+        let omega_0 = Term::Omega(Level::zero());
+        let prelude_folds = native_body_type_level_folds(env);
+        let type_family = declare_def(
+            env,
+            vec![],
+            Term::pi(nat.clone(), Term::pi(nat.clone(), type_0.clone())),
+            Term::lam(nat.clone(), Term::lam(nat.clone(), nat.clone())),
+        )
+        .expect("acyclic Type-valued definition under two binders");
+        let proposition = declare_postulate(env, "P".into(), vec![], omega_0.clone())
+            .expect("opaque Omega-valued control");
+        let omega_family = declare_def(
+            env,
+            vec![],
+            Term::pi(nat.clone(), omega_0),
+            Term::lam(nat.clone(), Term::const_(proposition, vec![])),
+        )
+        .expect("acyclic Omega-valued definition");
+        let value = declare_def(
+            env,
+            vec![],
+            Term::pi(nat.clone(), nat.clone()),
+            Term::lam(nat.clone(), Term::var(0)),
+        )
+        .expect("acyclic value function");
+        let sort_alias = declare_def(env, vec![], Term::Type(Level::zero().suc()), type_0.clone())
+            .expect("acyclic sort alias");
+        let alias_typed = declare_def(env, vec![], Term::const_(sort_alias, vec![]), nat.clone())
+            .expect("definition whose codomain unfolds to Type but is not syntactically Type");
+        let recursive = declare_recursive_group(
+            env,
+            vec![(vec![], Term::pi(nat.clone(), type_0.clone()))],
+            |ids| {
+                // Family Zero = Nat; Family (Suc n) = Family n.
+                let motive = Term::Ascript(
+                    Box::new(Term::lam(nat.clone(), type_0.clone())),
+                    Box::new(Term::pi(nat.clone(), Term::Type(Level::zero().suc()))),
+                );
+                let step = Term::lam(
+                    nat.clone(),
+                    Term::lam(
+                        type_0.clone(),
+                        Term::app(Term::const_(ids[0], vec![]), Term::var(1)),
+                    ),
+                );
+                vec![Term::lam(
+                    nat.clone(),
+                    Term::Elim {
+                        fam: nat_id,
+                        level_args: vec![],
+                        params: vec![],
+                        motive: Box::new(motive),
+                        methods: vec![nat.clone(), step],
+                        indices: vec![],
+                        scrut: Box::new(Term::var(0)),
+                    },
+                )]
+            },
+        )
+        .expect("SCT admits the structurally decreasing Type-valued family")[0];
+        assert!(env.is_recursive_transparent(recursive));
+
+        let folds = native_body_type_level_folds(env);
+        assert!(!folds.contains(&recursive), "recursive Type-valued family");
+        assert!(!folds.contains(&value), "non-sort-valued function");
+        assert!(!folds.contains(&proposition), "opaque proposition");
+        assert!(
+            !folds.contains(&alias_typed),
+            "codomain is syntactically a constant"
+        );
+        let expected = prelude_folds
+            .into_iter()
+            .chain([type_family, omega_family, sort_alias]);
+        assert_eq!(folds, expected.collect());
+    }
 
     /// Durable invariant. MEASURED: the checked body of `first` carries `f a`
     /// into catalog `nth` with its canonical bytes intact and leaves `xs` as
