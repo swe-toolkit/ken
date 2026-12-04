@@ -936,10 +936,15 @@ Section 4.11 (SPEC-OPTIMIZATION-LEAST-K-SORTED-INPUT) specifies
 `least_k_sorted_input`: on input already sorted by cost, `least_k`
 returns the first `k` candidates, using Derived's public
 `sort::sorted_fixed` law.
-Continuous or implicit search,
-heuristics, approximation, arbitrary-order or
-multi-objective costs, greatest-cost top-k and complexity claims remain
-deferred. The LEAST-K candidate delivers `least_k` and eight checked laws.
+Section 5 (SPEC-OPTIMIZATION-GREATEST-K) specifies `cost_ge`, `greatest_k`,
+and eight checked laws. Stable sort under the reversed comparator followed
+by `take k` keeps earlier candidates at equal cost. At `k = 1` it agrees
+with the single-result maximum selector, with `Nil` on empty input.
+Architect's checked §5 development is scratch evidence, not assembled
+AC-T or official conformance. Continuous or implicit search, heuristics,
+approximation, arbitrary-order or multi-objective costs, and complexity
+claims remain deferred. The LEAST-K candidate delivers `least_k` and
+eight checked laws.
 
 The **finite bounded-search contract** is pinned in
 **`72-optimization.md`** §2 (SPEC-OPTIMIZATION-BOUNDED-SEARCH;
