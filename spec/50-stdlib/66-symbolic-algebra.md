@@ -2209,3 +2209,87 @@ CI or landing evidence.
 The fifteen public operations and all §§1–29 operation and law types
 are unchanged. Section 30 raises the public theorem count from
 forty-eight to forty-nine.
+
+## 31. Repeated differentiation of a variable power
+
+`Algorithm.SymbolicAlgebra.NatPolynomial` must export this public
+Transparent function and these two public Transparent checked theorems,
+in this order, after `substitute_expr_pow` and before the private
+`expr_add_cong` in the §2 definition fence:
+
+```ken
+pub fn deriv_iter (v : Nat) (n : Nat) (e : Expr) : Expr
+
+pub theorem deriv_iter_var_pow
+      (v : Nat) (n : Nat)
+    : IsTrue (poly_eq (deriv_iter v n (expr_pow (EVar v) n)) (EConst (factorial n)))
+
+pub theorem deriv_iter_var_pow_vanishes
+      (v : Nat) (n : Nat)
+    : IsTrue (poly_eq (deriv_iter v (Suc n) (expr_pow (EVar v) n)) (EConst Zero))
+```
+
+`deriv_iter v Zero e` returns `e`. At `Suc k` it applies `deriv v` to
+`e` first and then calls `deriv_iter v k` on that expression. The two
+laws are premise-free: differentiating the power of `EVar v` exactly
+`n` times in `v` yields the constant `n!` up to `poly_eq`, and one more
+derivative yields zero up to `poly_eq`. Neither law requires structural
+`Equal Expr` to a constant or a positive exponent. At exponent zero,
+the power already represents one and its first derivative represents zero.
+
+`Data.Numeric.Nat.Arithmetic` must export the public Transparent function:
+
+```ken
+pub fn factorial (n : Nat) : Nat
+```
+
+It follows `add_cancel_r` and precedes private `suc_injective`.
+`factorial Zero` reduces to `Suc Zero`; `factorial (Suc k)` reduces to
+`mul (Suc k) (factorial k)`. These are defining equations, not new
+exported laws. NatPolynomial adds `factorial` to its selective Arithmetic
+import. Clients stating the open factorial law import that same function
+from Arithmetic; a separate client-side definition is not convertible
+at open `n`.
+
+For the factorial law, induct on `n`. At `Zero`, the comparison reduces
+to `True`. At `Suc k`, use §16's `deriv_expr_pow` and the derivative of
+`EVar v` in `v` to obtain `(k+1) · v^k` up to `poly_eq`. The proof uses
+`nat_same_complete` and `mul::one_r` to remove the unit factor. Carry
+this equality through the remaining `k` derivatives using §5's
+`poly_eq_deriv`, then pull the constant factor through the iterate using
+§12's `deriv_const_factor`. With `poly_eq_mul`, the induction hypothesis
+replaces the remaining iterate by `EConst (factorial k)`. Finally,
+`poly_eq_complete` identifies the constant product with
+`EConst (factorial (Suc k))` by reduction. This needs no general formula
+for derivatives of orders below the exponent.
+
+The vanishing law uses the private outer-step equation to take one
+derivative of the `n`-th derivative. Applying `poly_eq_deriv` to the
+factorial law makes this equivalent to differentiating the constant
+`EConst (factorial n)`, which reduces to `EConst Zero`. The five helpers,
+in order before `var_deriv`, are `deriv_iter_outer`, `poly_eq_deriv_iter`,
+`deriv_iter_const_factor`, `deriv_var_pow_succ`, and
+`deriv_iter_var_pow_step`. All stay private. No `Axiom`, kernel or surface
+change, or export outside NatPolynomial and Nat.Arithmetic is required.
+
+The AC-2 client applies each law with `v` and `n` open. On a fresh
+accepted prefix, the same-form twin uses the factorial law to claim
+`EConst n` instead of `EConst (factorial n)`. In Architect AC-0
+(`evt_1r4v2c9ezybg3`), this refused with `KernelRejected(TypeMismatch)`.
+Closed `Proved` controls check that the third derivative of the cube is
+equivalent to six and the fourth is equivalent to zero. The claims of
+three and six, respectively, refuse. At exponent two, `2! = 2`, so the
+twin's claim is sometimes true. Bare `Refl` and `Proved` refused on the
+true open goals in D0; these proof-form observations do not add refusal
+promises to the laws.
+
+The Architect's scratch check on `b3b298915` used the public Arithmetic
+`factorial` and a checked ten-declaration prefix. With the five providers
+preloaded, loading NatPolynomial left the exact trusted `GlobalId` set
+unchanged (114 → 114). This is D0 evidence, not assembled AC-T, official
+conformance execution, CI or landing evidence.
+
+Section 31 raises NatPolynomial's public operation count from fifteen
+to sixteen and its public theorem count from forty-nine to fifty-one.
+It adds one Nat.Arithmetic public name and leaves all §§1–30 operation
+and law types unchanged.

@@ -337,6 +337,10 @@ imports this theorem rather than introducing a third Nat copy.
 This promotion adds one Nat.Arithmetic public name; it does not
 turn the private `mul::suc_l` helper into an export.
 
+[§66 §31](66-symbolic-algebra.md#31-repeated-differentiation-of-a-variable-power)
+adds `factorial` to the public Nat.Arithmetic surface for clients of the
+iterated derivative laws.
+
 The same Arithmetic package gains a new **checked** cancellation
 law for multiplication by a positive factor. Its actual proof in
 the AC-0b scratch uses Nat case analysis, `Suc` injectivity, and
