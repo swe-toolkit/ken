@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and seventy-four algebraic laws have checked proofs.
+all arithmetic is exact, and seventy-five algebraic laws have checked proofs.
 
 ## Contents
 
@@ -2730,6 +2730,34 @@ pub theorem trace_cauchy_schwarz
         (cong Nat Nat flat_right right (λz. mul left z) (flatten_dot_trace m n b b)))
       (dot_cauchy_schwarz (mul n m) flat_a flat_b)
 
+pub theorem matrix_vector_frobenius_bound
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m) (x : Vec Nat n)
+    : Equal Bool
+        (leq_nat
+          (dot m (matrix_vector m n a x) (matrix_vector m n a x))
+          (mul (trace m (matrix_product m n m a (transpose m n a))) (dot n x x)))
+        True =
+  let
+    image = matrix_vector m n a x;
+    gram = trace m (matrix_product m n m a (transpose m n a));
+    rows = row_dot_sum m n a a;
+    length = dot n x x
+  in
+    leq_transport
+      (dot m image image)
+      (dot m image image)
+      (mul rows length)
+      (mul gram length)
+      Refl
+      (cong
+        Nat
+        Nat
+        rows
+        gram
+        (λz. mul z length)
+        (sym Nat gram rows (trace_gram_row_dot_sum m n a)))
+      (matrix_vector_row_bound m n a x)
+
 theorem matrix_add_assoc_cons
       (k : Nat)
       (n : Nat)
@@ -3067,6 +3095,79 @@ theorem trace_row_dot_sum
                         (λs. add s corner)
                         (trace_row_dot_sum k n rest crest))
               }
+          }
+  }
+
+theorem trace_gram_row_dot_sum
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m)
+    : Equal Nat (trace m (matrix_product m n m a (transpose m n a))) (row_dot_sum m n a a) =
+  trans
+    Nat
+    (trace m (matrix_product m n m a (transpose m n a)))
+    (row_dot_sum m n a (transpose n m (transpose m n a)))
+    (row_dot_sum m n a a)
+    (trace_row_dot_sum m n a (transpose n m (transpose m n a)))
+    (cong
+      (Vec (Vec Nat n) m)
+      Nat
+      (transpose n m (transpose m n a))
+      a
+      (row_dot_sum m n a)
+      (transpose_invol m n a))
+
+theorem matrix_vector_row_bound
+      (m : Nat) (n : Nat)
+    : (a : Vec (Vec Nat n) m)
+      → (x : Vec Nat n)
+      → Equal Bool
+        (leq_nat
+          (dot m (matrix_vector m n a x) (matrix_vector m n a x))
+          (mul (row_dot_sum m n a a) (dot n x x)))
+        True =
+  match m {
+    Zero ↦
+      λa.
+        λx.
+          J
+            (λa2 _.
+              Equal
+                Bool
+                (leq_nat
+                  (dot Zero (matrix_vector Zero n a2 x) (matrix_vector Zero n a2 x))
+                  (mul (row_dot_sum Zero n a2 a2) (dot n x x)))
+                True)
+            Proved
+            (vec_zero_vnil (Vec Nat n) a);
+    Suc k ↦
+      λa.
+        λx.
+          match a {
+            VCons _ row rest ↦
+              let
+                entry = dot n row x;
+                length = dot n x x;
+                rest_image = dot k (matrix_vector k n rest x) (matrix_vector k n rest x);
+                rest_rows = row_dot_sum k n rest rest;
+                row_self = dot n row row
+              in
+                leq_transport
+                  (add rest_image (mul entry entry))
+                  (add (mul entry entry) rest_image)
+                  (add (mul rest_rows length) (mul row_self length))
+                  (mul (add rest_rows row_self) length)
+                  ((proof comm for add) rest_image (mul entry entry))
+                  (sym
+                    Nat
+                    (mul (add rest_rows row_self) length)
+                    (add (mul rest_rows length) (mul row_self length))
+                    (mul_add_distrib_l rest_rows row_self length))
+                  (leq_nat_add_mono
+                    rest_image
+                    (mul rest_rows length)
+                    (mul entry entry)
+                    (mul row_self length)
+                    (matrix_vector_row_bound k n rest x)
+                    (dot_cauchy_schwarz n row x))
           }
   }
 
@@ -6012,6 +6113,13 @@ Even when the bound is tight on each row, it can be strict for the matrix:
 `[[1], [0]]` and `[[0], [1]]` give a squared cross trace of zero and a
 self-trace product of one.
 
+`matrix_vector_frobenius_bound` bounds the squared length of the image by
+applying `dot_cauchy_schwarz` to each row and the input vector. The private
+`matrix_vector_row_bound` adds each row's bound to the tail bound, then
+factors out the input's squared length. `trace_gram_row_dot_sum` identifies
+the remaining sum of row self-dots with the Gram trace. The proof needs
+neither a square matrix nor nonzero dimensions.
+
 `vector_scale_zero_vector` inducts on the written length;
 the multiplication head reduces to zero. `matrix_vector_zero` transports
 the zero input through `matrix_vector_homogeneous` and zero scaling at both
@@ -6123,8 +6231,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–30 owns
-eighty-six public names across twelve operations and seventy-four laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–31 owns
+eighty-seven public names across twelve operations and seventy-five laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -6178,9 +6286,11 @@ premise with `matrix_vector_product`, uses `transpose_adjoint` and
 `dot_zero_right` to make the self-dot of `a v` zero, and concludes
 `a v = 0` with `vector_zero_of_dot_self_zero`. It uses `transpose a × a`,
 not `a × transpose a`, and adds no helper. None of the four laws requires a
-square input or introduces a Gram operation. `trace_cauchy_schwarz` follows
-`matrix_vector_zero_of_gram_vector_zero` to end the public block. Its five
-flattening and trace correspondence helpers stay private. The trace helpers
+square input or introduces a Gram operation. After
+`matrix_vector_zero_of_gram_vector_zero` come `trace_cauchy_schwarz` and
+`matrix_vector_frobenius_bound`, which ends the public block. The five
+flattening and trace correspondence helpers stay private, as do the two
+helpers for the Frobenius bound. The trace helpers
 for the corner entry, the minor and their transport steps also stay private.
 `vector_add_cancel_left` and `vector_add_cancel_right` follow
 `vector_add_zero_right` in that order; `matrix_add_cancel_left` and
@@ -6194,7 +6304,7 @@ private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All seventy-four laws have
+and `mul_cancel_left` helpers remain private. All seventy-five laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
@@ -6270,7 +6380,10 @@ orthogonal equality. The [trace bound seed][trace-cauchy-schwarz-seed]
 covers open and rectangular cases, including two tight row bounds with a
 strict matrix bound. Its package test checks corresponding clients and
 refusals without loading the seed file, and measures unchanged trusted
-identities after loading NatMatrix and the accepted client.
+identities after loading NatMatrix and the accepted client. The
+[Frobenius bound seed][frobenius-seed] pairs an open application with strict
+and tight closed bounds. Its package test checks both cases, isolates the
+false equality and reversed bound, and checks exact trusted identities.
 These tests use root-loaded exports and are not official conformance-runner
 runs or claims of CI, publication or landing.
 
@@ -6282,3 +6395,4 @@ runs or claims of CI, publication or landing.
 [scale-zero-matrix-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-scale-zero-matrix.md
 [cauchy-schwarz-seed]: ../../../../conformance/stdlib/linear-algebra/seed-dot-cauchy-schwarz.md
 [trace-cauchy-schwarz-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-cauchy-schwarz.md
+[frobenius-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-vector-frobenius-bound.md

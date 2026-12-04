@@ -25,7 +25,12 @@
 > SPEC-LINEAR-ALGEBRA-ADD-ZERO-SUMMANDS §23;
 > SPEC-LINEAR-ALGEBRA-TRACE-ZERO §24;
 > SPEC-LINEAR-ALGEBRA-GRAM-KERNEL §25;
-> SPEC-LINEAR-ALGEBRA-SCALE-ZERO-MATRIX §26).** Sections 1–6 and their
+> SPEC-LINEAR-ALGEBRA-SCALE-ZERO-MATRIX §26;
+> SPEC-LINEAR-ALGEBRA-GRAM-ZERO §27;
+> SPEC-LINEAR-ALGEBRA-ADD-CANCEL-LEFT §28;
+> SPEC-LINEAR-ALGEBRA-DOT-CAUCHY-SCHWARZ §29;
+> SPEC-LINEAR-ALGEBRA-TRACE-CAUCHY-SCHWARZ §30;
+> SPEC-LINEAR-ALGEBRA-MATRIX-VECTOR-FROBENIUS-BOUND §31).** Sections 1–6 and their
 > twenty public checked laws are present in the catalog. Package-owned
 > tests check the authored §4–6 seeds against root-loaded exports; they
 > are not official conformance-runner runs or landed trust measurements.
@@ -2405,8 +2410,8 @@ public names. No operation or law type from §§1–28 changes.
 > `6f9c80ab1`. This is not assembled AC-T or official conformance evidence.
 
 `Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
-checked theorem immediately after `matrix_vector_zero_of_gram_vector_zero`,
-at the end of the public declaration block:
+checked theorem immediately after `matrix_vector_zero_of_gram_vector_zero`.
+It ended the public declaration block through §30; §31 extends that block.
 
 ```ken
 pub theorem trace_cauchy_schwarz
@@ -2464,3 +2469,72 @@ refused in scratch. The assembled candidate still owes AC-T.
 
 The §§1–30 roster is twelve operations, seventy-four laws and eighty-six
 public names. No operation or law type from §§1–29 changes.
+
+## 31. The Frobenius bound for a matrix applied to a vector
+
+> **Section 31 status: DRAFT v0.** Architect AC-0 (`evt_5pqk1ck898mht`)
+> checked the law in scratch on `3b5e49714`; the relevant inputs are
+> unchanged on `0140f8dab`. This is not assembled AC-T or official
+> conformance evidence.
+
+`Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
+checked theorem immediately after `trace_cauchy_schwarz` and before
+`matrix_add_assoc_cons`, at the new end of the public declaration block:
+
+```ken
+pub theorem matrix_vector_frobenius_bound
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m) (x : Vec Nat n)
+    : Equal Bool
+        (leq_nat
+          (dot m (matrix_vector m n a x) (matrix_vector m n a x))
+          (mul (trace m (matrix_product m n m a (transpose m n a))) (dot n x x)))
+        True
+```
+
+The squared length of `a x` is at most `trace(a aᵀ) · dot(x, x)`.
+The Gram trace is the sum of the rows' self-dots. The result is an
+inequality, not a claim that the squared length equals that product.
+There is no premise: zero dimensions, zero matrices and zero vectors
+are included. Clients apply `matrix_vector_frobenius_bound m n a x`.
+
+Unlike §30's flattening proof, §31 applies `dot_cauchy_schwarz` to
+each row and the same vector `x`. The private `matrix_vector_row_bound`
+inducts on the row count `m`. The empty case uses `vec_zero_vnil`;
+the successor case destructures the matrix binder and adds the head-row
+bound to the inductive bound with `leq_nat_add_mono`. Commutativity of
+addition puts the image entries in the required order, and distributivity
+factors out the common `dot n x x`. The private `trace_gram_row_dot_sum`
+identifies the row self-dot sum with the Gram trace by
+`trace_row_dot_sum` and `transpose_invol`. The public proof transports
+the resulting upper bound with `leq_transport`.
+
+Both helpers stay private, in the order `trace_gram_row_dot_sum` then
+`matrix_vector_row_bound`, immediately after `trace_row_dot_sum` and
+before `drop_column_columns_cons`. No new import, `Axiom`, kernel rule,
+surface feature or export outside NatMatrix is needed.
+
+The open client cites the public law with all four binders open. A
+fresh-prefix twin keeps that application but claims `Equal Nat` between
+the two sides; the law supplies a Boolean bound, not a Nat equality.
+That twin refused with `KernelRejected(TypeMismatch)` in D0. The bare
+open `Refl` and `Proved` refusals are scratch observations only, not
+requirements on which proof forms a conforming implementation may accept.
+
+For `a = [[1, 2], [3, 4]]` and `x = [1, 1]`, the image is `[3, 7]`.
+Its self-dot is `58`, the Gram trace is `30`, and the right side is
+`30 · 2 = 60`. The closed bound is true, but both the equality and the
+reversed bound are false. With `a = [[1, 1], [2, 2]]` and the same `x`,
+both sides are `20`; the closed `Equal Nat` accepts by `Proved`. This
+same-form control shows that the first closed equality fails because
+`58 ≠ 60`, not because the proof form cannot establish a closed equality.
+
+Architect's `arch_frob_d0` scratch test passed 1/1. With Vector, Nat
+Arithmetic, Transport, LawfulClasses and Nat Order preloaded, the exact
+trusted `GlobalId` set stayed unchanged (114 → 114) across the NatMatrix
+load and after the accepted client prefix. NatMatrix owned no trusted
+identity; the law is owned and Transparent, and selective imports of
+both private helpers refused in scratch. This is not execution of the
+assembled candidate or the conformance seed.
+
+The §§1–31 roster is twelve operations, seventy-five laws and eighty-seven
+public names. No operation or law type from §§1–30 changes.
