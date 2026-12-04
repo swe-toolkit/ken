@@ -46,6 +46,7 @@ fn native_build(name: &str, work: &Path) -> (Output, PathBuf) {
 const ARGV0: &str = "A0";
 static EXCHANGE: OnceLock<PathBuf> = OnceLock::new();
 static RECEIPT: OnceLock<PathBuf> = OnceLock::new();
+static NESTED_RECEIPT: OnceLock<PathBuf> = OnceLock::new();
 static ROOT_BIND: OnceLock<PathBuf> = OnceLock::new();
 static WRONG_GRANT: OnceLock<PathBuf> = OnceLock::new();
 static STALE_SENDER: OnceLock<PathBuf> = OnceLock::new();
@@ -207,11 +208,11 @@ fn px11_datagram_exchange_rows_share_one_native_build() {
 const RECEIPT_REPLY: &[u8] = b"ack";
 
 fn receive_external_datagram(
+    name: &str,
     native: Option<&Path>,
     payload: &[u8],
     named: bool,
 ) -> (Output, Option<Vec<u8>>) {
-    const FIXTURE: &str = "px11_datagram_receipt.ken";
     let root = temp_root();
     let receiver = root.path().join("receiver.sock");
     let sender = if named {
@@ -235,7 +236,7 @@ fn receive_external_datagram(
         let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
         command
             .arg("run")
-            .arg(fixture(FIXTURE))
+            .arg(fixture(name))
             .arg("--")
             .arg(ARGV0);
         command
@@ -301,10 +302,15 @@ fn receive_external_datagram(
     (output, received)
 }
 
-fn assert_receipt_class(payload: &[u8], named: bool, expected: i32) {
-    let artifact = native_artifact("px11_datagram_receipt.ken", &RECEIPT);
-    let (interpreter, interpreted_reply) = receive_external_datagram(None, payload, named);
-    let (native, native_reply) = receive_external_datagram(Some(artifact), payload, named);
+fn assert_receipt_class(
+    fixture: &str,
+    artifact: &Path,
+    payload: &[u8],
+    named: bool,
+    expected: i32,
+) {
+    let (interpreter, interpreted_reply) = receive_external_datagram(fixture, None, payload, named);
+    let (native, native_reply) = receive_external_datagram(fixture, Some(artifact), payload, named);
     assert_eq!(
         interpreter.status.code(),
         Some(expected),
@@ -326,8 +332,10 @@ fn assert_receipt_class(payload: &[u8], named: bool, expected: i32) {
 /// does not probe other address families.
 #[test]
 fn px11_datagram_empty_receipt_preserves_sender_identity() {
-    assert_receipt_class(b"", true, 11);
-    assert_receipt_class(b"", false, 12);
+    let fixture = "px11_datagram_receipt.ken";
+    let artifact = native_artifact(fixture, &RECEIPT);
+    assert_receipt_class(fixture, artifact, b"", true, 11);
+    assert_receipt_class(fixture, artifact, b"", false, 12);
 }
 
 /// Spec 38 §1.13.1; promise class: durable invariant. MEASURED: the same
@@ -338,8 +346,22 @@ fn px11_datagram_empty_receipt_preserves_sender_identity() {
 /// and classifies the receipt rather than inspecting the payload bytes.
 #[test]
 fn px11_datagram_nonempty_receipt_distinguishes_unnamed_sender() {
-    assert_receipt_class(b"x", true, 13);
-    assert_receipt_class(b"x", false, 14);
+    let fixture = "px11_datagram_receipt.ken";
+    let artifact = native_artifact(fixture, &RECEIPT);
+    assert_receipt_class(fixture, artifact, b"x", true, 13);
+    assert_receipt_class(fixture, artifact, b"x", false, 14);
+}
+
+/// Durable invariant. MEASURED: a WholeDatagram from a named sender takes
+/// the nested Some arm in both lanes; an unnamed sender takes the fallback.
+/// CLAIMED: a host response can bind a nested constructor sub-pattern and
+/// still inspect the later field. GAP: this tests only a nonempty datagram.
+#[test]
+fn px11_nested_datagram_receipt_matches_fit_and_later_sender() {
+    let fixture = "px11_datagram_receipt_nested.ken";
+    let artifact = native_artifact(fixture, &NESTED_RECEIPT);
+    assert_receipt_class(fixture, artifact, b"x", true, 13);
+    assert_receipt_class(fixture, artifact, b"x", false, 80);
 }
 
 /// Run the rooted bind fixture: FS AFull "./jail", Net Unix.

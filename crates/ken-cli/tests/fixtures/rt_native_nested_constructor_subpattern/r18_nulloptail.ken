@@ -1,0 +1,40 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+data Fit = Whole | Part
+
+data P = MkP Int Int Fit (Option Int)
+
+fn pick (n : Int) : P =
+  match eq_int n (3 : Int) {
+    True ↦ MkP n (7 : Int) Whole (Some Int (add_int n (2 : Int)));
+    False ↦
+      match eq_int n (2 : Int) {
+        True ↦ MkP n (7 : Int) Whole (None Int);
+        False ↦ MkP n (7 : Int) Part (None Int)
+      }
+  }
+
+fn firsts (p : P) : Int =
+  match p {
+    MkP a _ Whole (Some b) ↦ add_int a b;
+    MkP _ _ Whole None ↦ (5 : Int);
+    MkP _ _ _ _ ↦ (7 : Int)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+        Cons argv0 _rest ↦
+          host_pure
+            AFull
+            ExitCode
+            (ExitCode.Failure (int_to_uint8_raw (firsts (pick (bytes_length argv0)))))
+      }
+  }
