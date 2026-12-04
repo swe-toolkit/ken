@@ -5853,7 +5853,8 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             }
             function_local.defining_abi_operands = descriptor_inputs;
             function_local.static_response_owner = Some(emission.owner.id());
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
 
             let mut context_suffix = Vec::with_capacity(
                 emission.row.captures().len() + emission.row.continuation_inputs().len(),
@@ -7049,7 +7050,8 @@ pub(super) fn stage_continuation_bodies<M: Module>(
                 frame,
                 unit.frame_bytes,
             )?;
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
 
             // Descriptor-only loads. Each operand is read from the slot the
             // descriptor assigns it, and from nowhere else.
@@ -7652,7 +7654,8 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                         .insert(seat, (record, answer.k_ret_identity));
                 }
             }
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
             compiler.open_aggregate_events(id)?;
             // `D8o` — same binding, same unchanged domain: the emission owner is
             // the enclosing specialization and `defining_unit` stays the RAW
@@ -7827,6 +7830,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             let lowered = compiler.lower_expr(&mut builder, body, &env);
             compiler.bracket_clause_body = previous_clause_body;
             let lowered = lowered?;
+            compiler.close_statically_unselected_match_cases()?;
             // The detached-result seat, live in this context. Every operand its
             // capture projection names is reachable from `env` above.
             let lowered = compiler.eliminate_detached_producer_continuation(
@@ -8426,7 +8430,8 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 frame,
                 fusion.header.frame_bytes,
             )?;
-            compiler.function_local = function_local;
+            let retired = std::mem::replace(&mut compiler.function_local, function_local);
+            retired.require_static_closeout()?;
             compiler.open_aggregate_events(id)?;
 
             // The two runs, walked once and kept SEPARATE. The context pass
@@ -8542,6 +8547,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 ambient.release(compiler);
                 lowered?
             };
+            compiler.close_statically_unselected_match_cases()?;
 
             let lowered = compiler.eliminate_detached_producer_continuation(
                 &mut builder,
@@ -8990,7 +8996,8 @@ pub(super) fn define_root_adapter<M: Module>(
             function_local.host_dispatch_context = Some(builder.ins().iconst(pointer_type, 0));
         }
 
-        compiler.function_local = function_local;
+        let retired = std::mem::replace(&mut compiler.function_local, function_local);
+        retired.require_static_closeout()?;
         let result = compiler.call_declared_unit(
             &mut builder,
             root_origin,
@@ -10684,6 +10691,7 @@ pub(super) fn close_continuation_claim_ledger(
             "the continuation candidate ledger went missing".to_string(),
         )
     })?;
+    compiler.function_local.require_static_closeout()?;
     candidates.settle_statically_unselected(
         &compiler.static_transition_plan,
         &compiler.lowered_construct_origins,
@@ -11221,8 +11229,9 @@ fn define_transfer_helper_bodies<M: Module>(
             emitted
         };
         ambient.release(compiler);
-        compiler.function_local = caller_local;
+        let helper_local = std::mem::replace(&mut compiler.function_local, caller_local);
         emitted?;
+        helper_local.require_static_closeout()?;
         verify_cranelift_function(&func, module.isa())?;
         compiler.commit_aggregate_events()?;
         #[cfg(feature = "px8-ds-test-support")]
@@ -11487,7 +11496,8 @@ fn define_unit_body<M: Module>(
                 unit.frame_bytes,
             )?;
         }
-        compiler.function_local = function_local;
+        let retired = std::mem::replace(&mut compiler.function_local, function_local);
+        retired.require_static_closeout()?;
         #[cfg(test)]
         if is_root
             && PROCESS_SLOT_MUTATION.with(std::cell::Cell::get)

@@ -136,6 +136,7 @@ fn run_checked_bounded_nat_fixture(
             k_unit_answer_wraps: BTreeMap::new(),
             pending_call_result_obligations: Vec::new(),
             statically_unselected_roots: BTreeMap::new(),
+            static_closeout_pending: false,
             lowered_construct_origins: BTreeSet::new(),
             statically_unselected_calls: BTreeSet::new(),
             unselected_calls_settled: false,

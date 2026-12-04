@@ -1222,6 +1222,7 @@ impl ArtifactHelpers<'_> {
             k_unit_answer_wraps: BTreeMap::new(),
             pending_call_result_obligations: Vec::new(),
             statically_unselected_roots: BTreeMap::new(),
+            static_closeout_pending: false,
             unselected_calls_settled: false,
             lowered_construct_origins: BTreeSet::new(),
             statically_unselected_calls: BTreeSet::new(),
@@ -1562,6 +1563,8 @@ struct FunctionLocalRefs {
     pending_call_result_obligations: Vec<PendingCallResultObligation>,
     /// Source subtree roots explicitly excluded in this function.
     statically_unselected_roots: BTreeMap<StaticOriginId, joins::UnselectedRootSeat>,
+    /// A static selection or dead root was recorded and not yet closed.
+    static_closeout_pending: bool,
     unselected_calls_settled: bool,
     /// Construct occurrences reached in this function, not across the artifact.
     lowered_construct_origins: BTreeSet<StaticOriginId>,
@@ -1661,9 +1664,19 @@ struct FunctionLocalRefs {
     emission_reachable_match_cases: BTreeMap<StaticOriginId, BTreeSet<usize>>,
 }
 
-#[cfg(test)]
 impl FunctionLocalRefs {
+    pub(super) fn require_static_closeout(&self) -> Result<(), CraneliftBackendError> {
+        if self.static_closeout_pending {
+            return Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                "a generated function retired static branch selections without a closeout".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The one way a rig binds an arena with no services behind it.
+    #[cfg(test)]
     pub(super) fn bind_ownerless_boundary_arena_for_tests(
         &mut self,
         arena: cranelift_codegen::ir::Value,

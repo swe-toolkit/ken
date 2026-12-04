@@ -2114,6 +2114,7 @@ impl<'a> Lowering<'a> {
             root: StaticOriginId,
             seat: UnselectedRootSeat,
         ) -> Result<(), CraneliftBackendError> {
+            self.function_local.static_closeout_pending = true;
             self.function_local.statically_unselected_roots.entry(root).or_insert(seat);
             #[cfg(test)]
             if D8_JOIN_CONSUMPTION_MUTATION.with(std::cell::Cell::get)
@@ -2222,6 +2223,7 @@ impl<'a> Lowering<'a> {
                     }
                 }
             }
+            self.function_local.static_closeout_pending = true;
             let reached = self
                 .function_local
                 .emission_reachable_match_cases
@@ -2369,6 +2371,7 @@ impl<'a> Lowering<'a> {
                         .map(|(&root, &seat)| (root, seat)),
                 );
             }
+            self.function_local.static_closeout_pending = false;
             Ok(())
         }
 }
