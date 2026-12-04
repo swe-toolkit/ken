@@ -513,7 +513,8 @@ fn assert_native_parity_with_args(
     if !args.is_empty() {
         interpreter.arg("--").args(args);
     }
-    assert_success(name, &interpreter.output().unwrap());
+    let reference = interpreter.output().unwrap();
+    assert_success(name, &reference);
     reset_between_lanes();
     let profile = cwd.join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
@@ -522,10 +523,10 @@ fn assert_native_parity_with_args(
     assert_eq!(native.status.code(), Some(0), "{name}: {}", String::from_utf8_lossy(&native.stderr));
     let executable = PathBuf::from(String::from_utf8(native.stdout).unwrap().trim());
     assert!(executable.starts_with(out.path()) && executable.is_file());
-    assert_success(
-        name,
-        &Command::new(executable).current_dir(cwd).args(args).output().unwrap(),
-    );
+    let actual = Command::new(executable).current_dir(cwd).args(args).output().unwrap();
+    assert_eq!(actual.status.code(), reference.status.code(), "{name}: {actual:?}");
+    assert_eq!(actual.stdout, reference.stdout, "{name}: {actual:?}");
+    assert_eq!(actual.stderr, reference.stderr, "{name}: {actual:?}");
 }
 
 /// Durable invariant. MEASURED: on both lanes a writable stream reports
@@ -572,25 +573,21 @@ fn settled_set_refuses_before_checking_the_deadline_domain() {
     assert_native_parity("px12_readiness_closed_deadline.ken", root.path());
 }
 
-/// Transition sentinel until native rearm parity: the mode values themselves
-/// are admitted; the fixture refuses at ReadinessRearm and emits no artifact.
+/// Durable invariant (Spec 38 §1.16.4). MEASURED: both lanes pass the
+/// mode checks and observe the one-shot registration again after rearm.
+/// CLAIMED: the native request rearms the named member. GAP: this row
+/// does not exercise nonblocking drain or an edge rearm after new data.
 #[test]
-fn readiness_modes_program_refuses_native_by_typed_cause() {
+fn edge_and_one_shot_modes_with_rearm_match_both_lanes() {
     let root = tempfile::tempdir().unwrap();
-    let profile = root.path().join("profile.json");
-    std::fs::write(&profile, PROFILE).unwrap();
-    let out = tempfile::tempdir_in(root.path()).unwrap();
-    let output = native_build(MODES, out.path(), &profile);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{MODES}: {output:?}");
-    let refusal = stderr.lines().find(|line| line.starts_with("error[N0001]"))
-        .unwrap_or_else(|| panic!("{MODES}: {stderr}"));
-    assert!(refusal.ends_with("::FSOp.2309 is a represented unavailable lane"), "{MODES}: {refusal}");
-    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    let socket = root.path().join("mode.sock");
+    assert_native_parity_with_args(MODES, root.path(), &[socket.as_os_str()], || {
+        std::fs::remove_file(&socket).unwrap();
+    });
 }
 
-/// A stream-only control for the remaining rearm, counter, timer and signal
-/// represented-unavailable witnesses.
+/// Positive control: ordinary stream exchange builds and runs natively
+/// without using readiness, counters, timers, or signal claims.
 #[test]
 fn stream_only_native_control_builds_and_exchanges_bytes() {
     let root = tempfile::tempdir().unwrap();
@@ -634,7 +631,7 @@ fn checked_event_counter_level_and_overflow_outcomes() {
 }
 
 /// Transition sentinel until native counter parity. MEASURED: the mixed
-/// program refuses at a readiness-family code. The counter-only program runs
+/// program refuses at a counter code. The counter-only program runs
 /// under the interpreter and refuses natively at a counter code. Neither
 /// refusal emits an artifact. CLAIMED: the counter lane is unavailable in
 /// native execution. THE GAP: the planner reports one unavailable operation
@@ -647,7 +644,7 @@ fn event_counter_program_refuses_native_by_typed_cause() {
     let profile = root.path().join("profile.json");
     std::fs::write(&profile, PROFILE).unwrap();
     assert_success(COUNTER_ONLY, &run(COUNTER_ONLY, root.path()));
-    for (name, codes) in [(COUNTER, 2309..=2312), (COUNTER_ONLY, 2310..=2312)] {
+    for name in [COUNTER, COUNTER_ONLY] {
         let out = tempfile::tempdir_in(root.path()).unwrap();
         let output = native_build(name, out.path(), &profile);
         assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
@@ -657,7 +654,7 @@ fn event_counter_program_refuses_native_by_typed_cause() {
         assert!(refusal.starts_with("error[N0001]"), "{name}: {refusal}");
         let reason = refusal.split_once("unsupported runtime-IR lowering: Effect: effect ")
             .unwrap_or_else(|| panic!("{name}: {refusal}")).1;
-        assert!(codes.into_iter().any(|code| reason.ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))), "{name}: {refusal}");
+        assert!((2310..=2312).any(|code| reason.ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))), "{name}: {refusal}");
         assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
     }
 }

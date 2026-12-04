@@ -846,15 +846,31 @@ fn px11_native_init_dispatch_confines_unix_listen_to_declared_root() {
     );
 }
 
-/// Transition sentinel for future native rearm and event-counter support.
+/// Normative compatibility vector (Spec 38 §1.16.4). The shared record
+/// preserves the target and exact tag while selecting distinct requests.
 #[test]
-fn rearm_and_counter_records_refuse_native_requests() {
+fn rearm_and_deregister_decode_the_same_record_by_operation() {
+    let wire = ReadinessDeregisterRequestV1 { set: 1, tag: 7 };
+    for (op, expected) in [
+        (HostOpV1::ReadinessRearm, CanonicalRequestV1::ReadinessRearm { tag: 7 }),
+        (HostOpV1::ReadinessDeregister, CanonicalRequestV1::ReadinessDeregister { tag: 7 }),
+    ] {
+        assert_eq!(require_native_operation_v1(op), Ok(()));
+        let (capability, resource, request) = unsafe { decode(op, &wire) }.unwrap();
+        assert!(capability.is_none());
+        assert!(matches!(resource, ResourceInputsV1::Target(token) if token.erased_identity() == wire.set));
+        assert_eq!(request, expected);
+    }
+}
+
+/// Transition sentinel until native event-counter support.
+#[test]
+fn counter_records_refuse_native_requests() {
     use HostOpV1 as Op;
     fn refuse<T>(op: Op, request: &T) {
         assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
         assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
     }
-    refuse(Op::ReadinessRearm, &ReadinessDeregisterRequestV1 { set: 1, tag: 7 });
     for (op, code, expected_offsets) in [
         (Op::EventCounterOpen, 0x0906, vec![]),
         (Op::EventCounterAdd, 0x0907, vec![

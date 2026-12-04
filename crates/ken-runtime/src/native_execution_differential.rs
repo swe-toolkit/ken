@@ -3997,7 +3997,6 @@ mod tests {
         assert_eq!(
             unavailable,
             [
-                ken_host::HostOpV1::ReadinessRearm,
                 ken_host::HostOpV1::EventCounterOpen,
                 ken_host::HostOpV1::EventCounterAdd,
                 ken_host::HostOpV1::EventCounterTake,

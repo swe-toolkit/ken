@@ -2744,16 +2744,22 @@ unsafe fn decode_native_request_v1(
                 CanonicalRequestV1::ReadinessRegister { kind, interest, mode, tag },
             )
         }
-        HostOpV1::ReadinessDeregister if request_size == std::mem::size_of::<ReadinessDeregisterRequestV1>() => {
+        HostOpV1::ReadinessDeregister | HostOpV1::ReadinessRearm
+            if request_size == std::mem::size_of::<ReadinessDeregisterRequestV1>() => {
             if !request.cast::<ReadinessDeregisterRequestV1>().is_aligned() {
                 return Err(-1);
             }
             let wire = unsafe { &*request.cast::<ReadinessDeregisterRequestV1>() };
             let tag = u16::try_from(wire.tag).map_err(|_| -1)?;
+            let request = if op == HostOpV1::ReadinessRearm {
+                CanonicalRequestV1::ReadinessRearm { tag }
+            } else {
+                CanonicalRequestV1::ReadinessDeregister { tag }
+            };
             (
                 None,
                 crate::ResourceInputsV1::Target(crate::ResourceTokenV1::from_erased_identity(wire.set)),
-                CanonicalRequestV1::ReadinessDeregister { tag },
+                request,
             )
         }
         HostOpV1::ReadinessWait if request_size == std::mem::size_of::<ReadinessWaitRequestV1>() => {
