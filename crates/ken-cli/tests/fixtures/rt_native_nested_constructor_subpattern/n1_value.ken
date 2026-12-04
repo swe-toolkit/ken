@@ -1,0 +1,35 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+data Fit = Whole | Part
+
+data Rec = MkRec Int Int Fit (Option Int)
+
+fn pick (n : Int) : Rec =
+  match eq_int n (3 : Int) {
+    True ↦ MkRec n (1 : Int) Whole (Some Int n);
+    False ↦ MkRec n (2 : Int) Part (None Int)
+  }
+
+fn score (r : Rec) : Int =
+  match r {
+    MkRec a _ Whole (Some b) ↦ add_int a b;
+    MkRec _ _ _ _ ↦ (4 : Int)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _environment _cwd ↦
+      match arguments {
+        Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 9);
+        Cons argv0 _rest ↦
+          host_pure
+            AFull
+            ExitCode
+            (ExitCode.Failure (int_to_uint8_raw (score (pick (bytes_length argv0)))))
+      }
+  }

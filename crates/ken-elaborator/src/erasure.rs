@@ -4222,20 +4222,6 @@ fn lower_body_term_with_plans(
                     &constructor.constructor_lowerability,
                     "constructor_lowerability_blocked",
                 )?;
-                let erased_count = constructor.recursive_positions.len();
-                let source_binders = constructor.argument_count + erased_count;
-                let method = peel_match_branch_method(
-                    &branch.method,
-                    source_binders,
-                    root,
-                    &constructor.symbol,
-                )?;
-                let (method, convoy_binders) = peel_convoy_proof_method(
-                    method,
-                    view.convoy_erased_proof_binder,
-                    root,
-                    &constructor.symbol,
-                )?;
                 let slot_markers = branch_slot_templates[branch_index].clone();
                 let slot_templates = slot_markers
                     .iter()
@@ -4245,12 +4231,21 @@ fn lower_body_term_with_plans(
                     .into_iter()
                     .map(|(_, path)| path)
                     .collect::<Vec<_>>();
-                let mut remap = branch_remap.cloned().unwrap_or_default().enter_match(
-                    constructor.argument_count,
-                    erased_count,
+                let (method, source_binders, mut remap) = enter_match_branch(
+                    &branch.method,
+                    constructor,
                     computational,
                     slot_templates.clone(),
-                );
+                    view.convoy_erased_proof_binder,
+                    branch_remap,
+                    root,
+                )?;
+                let (method, convoy_binders) = peel_convoy_proof_method(
+                    method,
+                    view.convoy_erased_proof_binder,
+                    root,
+                    &constructor.symbol,
+                )?;
                 if convoy_binders != 0 {
                     remap = remap.enter_binding(true);
                 }
@@ -4639,14 +4634,6 @@ fn lower_checked_host_computation(
                 &constructor.constructor_lowerability,
                 "constructor_lowerability_blocked",
             )?;
-            let erased_count = constructor.recursive_positions.len();
-            let source_binders = constructor.argument_count + erased_count;
-            let method = peel_match_branch_method(
-                &branch.method,
-                source_binders,
-                root,
-                &constructor.symbol,
-            )?;
             let slot_markers = branch_slot_templates[branch_index].clone();
             let slot_templates = slot_markers
                 .iter()
@@ -4656,12 +4643,15 @@ fn lower_checked_host_computation(
                 .into_iter()
                 .map(|(_, path)| path)
                 .collect::<Vec<_>>();
-            let remap = branch_remap.cloned().unwrap_or_default().enter_match(
-                constructor.argument_count,
-                erased_count,
+            let (method, source_binders, remap) = enter_match_branch(
+                &branch.method,
+                constructor,
                 computational,
                 slot_templates.clone(),
-            );
+                view.convoy_erased_proof_binder,
+                branch_remap,
+                root,
+            )?;
             let body = lower_checked_host_computation(
                 method,
                 declarations,
@@ -6108,9 +6098,23 @@ fn lower_body_term(
 #[derive(Clone, Default)]
 struct BranchBinderRemap {
     groups: Vec<BranchBinderGroup>,
+    aliases: Vec<BranchBinderAlias>,
     erased_binders: Vec<usize>,
     // The context depth below the current inlined HostIO member's formals.
     host_formal_base: usize,
+    // Runtime slots, in method telescope order, of the constructor fields a
+    // nested constructor sub-pattern left unbound; the methods of the match
+    // lowered next bind them after their own fields. Every enter_* clears it.
+    deferred_tail: Vec<usize>,
+}
+
+// Source binders a match method binds for fields an enclosing runtime case
+// already bound; they own no runtime slot.
+#[derive(Clone)]
+struct BranchBinderAlias {
+    source_start: usize,
+    // Method telescope order: the outermost source binder first.
+    runtime_slots: Vec<usize>,
 }
 
 #[derive(Clone)]
@@ -6118,6 +6122,9 @@ struct BranchBinderGroup {
     source_start: usize,
     runtime_start: usize,
     argument_count: usize,
+    // The runtime case binds every constructor field, even when the method
+    // binds only the first argument_count of them in source.
+    runtime_argument_count: usize,
     recursive_count: usize,
     recursive_runtime: bool,
     recursive_slot_templates: Vec<u64>,
@@ -6126,9 +6133,16 @@ struct BranchBinderGroup {
 impl BranchBinderRemap {
     fn enter_binding(&self, erased: bool) -> Self {
         let mut remap = self.clone();
+        remap.deferred_tail.clear();
         for group in &mut remap.groups {
             group.source_start += 1;
             group.runtime_start += usize::from(!erased);
+        }
+        for alias in &mut remap.aliases {
+            alias.source_start += 1;
+            for slot in &mut alias.runtime_slots {
+                *slot += usize::from(!erased);
+            }
         }
         for position in &mut remap.erased_binders {
             *position += 1;
@@ -6146,15 +6160,40 @@ impl BranchBinderRemap {
         recursive_runtime: bool,
         recursive_slot_templates: Vec<u64>,
     ) -> Self {
+        self.enter_match_fields(
+            argument_count,
+            argument_count,
+            recursive_count,
+            recursive_runtime,
+            recursive_slot_templates,
+        )
+    }
+
+    fn enter_match_fields(
+        &self,
+        argument_count: usize,
+        runtime_argument_count: usize,
+        recursive_count: usize,
+        recursive_runtime: bool,
+        recursive_slot_templates: Vec<u64>,
+    ) -> Self {
         let mut remap = self.clone();
+        remap.deferred_tail.clear();
+        let runtime_binders = runtime_argument_count
+            + if recursive_runtime {
+                recursive_count
+            } else {
+                0
+            };
         for group in &mut remap.groups {
             group.source_start += argument_count + recursive_count;
-            group.runtime_start += argument_count
-                + if recursive_runtime {
-                    recursive_count
-                } else {
-                    0
-                };
+            group.runtime_start += runtime_binders;
+        }
+        for alias in &mut remap.aliases {
+            alias.source_start += argument_count + recursive_count;
+            for slot in &mut alias.runtime_slots {
+                *slot += runtime_binders;
+            }
         }
         for position in &mut remap.erased_binders {
             *position += argument_count + recursive_count;
@@ -6163,6 +6202,7 @@ impl BranchBinderRemap {
             source_start: 0,
             runtime_start: 0,
             argument_count,
+            runtime_argument_count,
             recursive_count,
             recursive_runtime,
             recursive_slot_templates,
@@ -6170,9 +6210,35 @@ impl BranchBinderRemap {
         remap
     }
 
+    fn enter_alias(&self, runtime_slots: Vec<usize>) -> Self {
+        let mut remap = self.clone();
+        remap.deferred_tail.clear();
+        let count = runtime_slots.len();
+        for group in &mut remap.groups {
+            group.source_start += count;
+        }
+        for alias in &mut remap.aliases {
+            alias.source_start += count;
+        }
+        for position in &mut remap.erased_binders {
+            *position += count;
+        }
+        remap.aliases.push(BranchBinderAlias {
+            source_start: 0,
+            runtime_slots,
+        });
+        remap
+    }
+
     fn runtime_index(&self, de_bruijn_index: usize) -> Option<usize> {
         if self.erased_binders.contains(&de_bruijn_index) {
             return None;
+        }
+        for alias in &self.aliases {
+            let count = alias.runtime_slots.len();
+            if (alias.source_start..alias.source_start + count).contains(&de_bruijn_index) {
+                return Some(alias.runtime_slots[count - 1 - (de_bruijn_index - alias.source_start)]);
+            }
         }
         for group in &self.groups {
             let recursive_end = group.source_start + group.recursive_count;
@@ -6208,12 +6274,26 @@ impl BranchBinderRemap {
                 }
             })
             .sum::<usize>();
+        let deferred_below = self
+            .groups
+            .iter()
+            .filter(|group| {
+                de_bruijn_index >= group.source_start + group.recursive_count + group.argument_count
+            })
+            .map(|group| group.runtime_argument_count - group.argument_count)
+            .sum::<usize>();
+        let aliased_below = self
+            .aliases
+            .iter()
+            .filter(|alias| de_bruijn_index >= alias.source_start + alias.runtime_slots.len())
+            .map(|alias| alias.runtime_slots.len())
+            .sum::<usize>();
         let erased_proofs = self
             .erased_binders
             .iter()
             .filter(|position| **position < de_bruijn_index)
             .count();
-        Some(de_bruijn_index - erased_below - erased_proofs)
+        Some(de_bruijn_index + deferred_below - erased_below - aliased_below - erased_proofs)
     }
 
     fn computational_ih_slot(&self, de_bruijn_index: usize) -> Option<u64> {
@@ -7941,13 +8021,14 @@ fn lower_match_view(
             &constructor.constructor_lowerability,
             "constructor_lowerability_blocked",
         )?;
-        let erased_count = constructor.recursive_positions.len();
-        let source_binder_count = constructor.argument_count + erased_count;
-        let body = peel_match_branch_method(
+        let (body, source_binder_count, mut remap) = enter_match_branch(
             &branch.method,
-            source_binder_count,
+            constructor,
+            computational,
+            Vec::new(),
+            view.convoy_erased_proof_binder,
+            branch_remap,
             root_symbol,
-            &constructor.symbol,
         )?;
         let (body, convoy_binders) = peel_convoy_proof_method(
             body,
@@ -7955,12 +8036,6 @@ fn lower_match_view(
             root_symbol,
             &constructor.symbol,
         )?;
-        let mut remap = branch_remap.cloned().unwrap_or_default().enter_match(
-            constructor.argument_count,
-            erased_count,
-            computational,
-            Vec::new(),
-        );
         if convoy_binders != 0 {
             remap = remap.enter_binding(true);
         }
@@ -8073,6 +8148,99 @@ fn peel_match_branch_method<'a>(
         method = body.as_ref();
     }
     Ok(method)
+}
+
+/// Peel one match branch's checked method and enter its binders. The method
+/// binds its constructor's fields, its recursive hypotheses, then any tail
+/// fields an enclosing nested constructor sub-pattern deferred to this match.
+///
+/// The elaborator compiles a constructor sub-pattern nested at field p-1 of an
+/// n-field constructor, with p < n, as p binders and then a match on binder 0
+/// whose motive abstracts the later fields: each of that match's methods binds
+/// them after its own binders. The runtime case still binds all n fields, so
+/// the fields left unbound are deferred to the nested match by runtime slot,
+/// and its methods' binders for them alias those slots. Any other method with
+/// too few binders keeps the arity refusal. Returns the body, the number of
+/// source binders peeled, and the remap for the body.
+fn enter_match_branch<'a>(
+    method: &'a CheckedCoreBodyTerm,
+    constructor: &checked_core::CheckedCoreConstructorView,
+    computational: bool,
+    recursive_slot_templates: Vec<u64>,
+    convoy: bool,
+    branch_remap: Option<&BranchBinderRemap>,
+    root_symbol: &StableSymbol,
+) -> Result<(&'a CheckedCoreBodyTerm, usize, BranchBinderRemap), ErasureError> {
+    let base = branch_remap.cloned().unwrap_or_default();
+    let inherited = base.deferred_tail.clone();
+    let argument_count = constructor.argument_count;
+    let recursive_count = constructor.recursive_positions.len();
+    let binders = argument_count + recursive_count + inherited.len();
+    let mut body = method;
+    let mut peeled = 0;
+    while peeled < binders {
+        let CheckedCoreBodyTerm::Lambda { body: next, .. } = body else {
+            break;
+        };
+        body = next.as_ref();
+        peeled += 1;
+    }
+    let arity_mismatch = || {
+        expression_lowering_error(
+            root_symbol,
+            "match_branch_arity_mismatch",
+            format!(
+                "branch for constructor {} is missing binder {peeled} of {binders}",
+                constructor.symbol
+            ),
+        )
+    };
+    let nested_split = matches!(
+        body,
+        CheckedCoreBodyTerm::Match(nested)
+            if matches!(*nested.scrutinee, CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 })
+                && !nested.convoy_erased_proof_binder
+    );
+    if peeled < binders && (peeled == 0 || !nested_split || recursive_count != 0 || convoy) {
+        return Err(arity_mismatch());
+    }
+    if !inherited.is_empty() && (computational || convoy) {
+        return Err(expression_lowering_error(
+            root_symbol,
+            "match_deferred_tail_unsupported",
+            format!(
+                "branch for constructor {} binds deferred tail fields under a computational or convoy match",
+                constructor.symbol
+            ),
+        ));
+    }
+    let source_fields = peeled.min(argument_count);
+    let remap = base.enter_match_fields(
+        if peeled < binders { source_fields } else { argument_count },
+        argument_count,
+        recursive_count,
+        computational,
+        recursive_slot_templates,
+    );
+    let runtime_binders = argument_count + if computational { recursive_count } else { 0 };
+    let inherited = inherited
+        .into_iter()
+        .map(|slot| slot + runtime_binders)
+        .collect::<Vec<_>>();
+    let own_binders = argument_count + recursive_count;
+    let aliased = peeled.saturating_sub(own_binders).min(inherited.len());
+    let mut remap = if inherited.is_empty() {
+        remap
+    } else {
+        remap.enter_alias(inherited[..aliased].to_vec())
+    };
+    if peeled < binders {
+        // recursive_count is 0 here, so field j of this case is runtime slot j.
+        remap.deferred_tail = (source_fields..argument_count)
+            .chain(inherited[aliased..].iter().copied())
+            .collect();
+    }
+    Ok((body, peeled, remap))
 }
 
 fn match_uses_computational_recursive_hypothesis(
@@ -10337,6 +10505,116 @@ mod px7l_tests {
             },
             vec![erased(), erased(), leaf],
         )
+    }
+
+    fn arch_nest_lambda(body: CheckedCoreBodyTerm) -> CheckedCoreBodyTerm {
+        CheckedCoreBodyTerm::Lambda {
+            parameter_type: Vec::new(),
+            erased_parameter: false,
+            body: Box::new(body),
+        }
+    }
+
+    fn arch_nest_match_on(index: usize, family: &StableSymbol) -> CheckedCoreBodyTerm {
+        CheckedCoreBodyTerm::Match(checked_core::CheckedCoreMatchView {
+            family_symbol: family.clone(),
+            level_args: Vec::new(),
+            parameters: Vec::new(),
+            motive: Vec::new(),
+            indices: Vec::new(),
+            scrutinee: Box::new(CheckedCoreBodyTerm::Variable {
+                de_bruijn_index: index,
+            }),
+            branches: Vec::new(),
+            computational_recursive_hypotheses: false,
+            convoy_erased_proof_binder: false,
+        })
+    }
+
+    #[test]
+    fn arch_nest_deferred_tail_aliases_the_outer_runtime_fields() {
+        let rec_family = StableSymbol::declaration("nest", &[], "Rec");
+        let fit_family = StableSymbol::declaration("nest", &[], "Fit");
+        let rec = constructor_view(&rec_family, "MkRec", 0, 4);
+        let whole = constructor_view(&fit_family, "Whole", 0, 0);
+        let root = rec_family.clone();
+        // MkRec a _ Whole (Some b): three binders, then a match on the third.
+        let outer_method = arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(
+            arch_nest_match_on(0, &fit_family),
+        )));
+        let (body, peeled, outer) =
+            enter_match_branch(&outer_method, &rec, false, Vec::new(), false, None, &root)
+                .unwrap();
+        assert!(matches!(body, CheckedCoreBodyTerm::Match(_)));
+        assert_eq!(peeled, 3);
+        assert_eq!(outer.deferred_tail, vec![3], "the fourth field is deferred");
+        // Whole binds no field of its own, then the deferred fourth field.
+        let whole_method = arch_nest_lambda(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 });
+        let (_, peeled, inner) = enter_match_branch(
+            &whole_method,
+            &whole,
+            false,
+            Vec::new(),
+            false,
+            Some(&outer),
+            &root,
+        )
+        .unwrap();
+        assert_eq!(peeled, 1);
+        assert!(inner.deferred_tail.is_empty());
+        assert_eq!(inner.runtime_index(0), Some(3), "tail aliases field 3");
+        assert_eq!(inner.runtime_index(1), Some(2), "fit is field 2");
+        assert_eq!(inner.runtime_index(3), Some(0), "a is field 0");
+        assert_eq!(inner.runtime_index(4), Some(4), "context sits above all four fields");
+        let some = inner.enter_match(1, 0, false, Vec::new());
+        assert_eq!(some.runtime_index(0), Some(0), "b");
+        assert_eq!(some.runtime_index(1), Some(4), "the aliased tail shifts with Some");
+        assert_eq!(some.runtime_index(2), Some(3), "fit");
+        assert_eq!(some.runtime_index(4), Some(1), "a");
+        assert_eq!(some.runtime_index(5), Some(5), "context");
+    }
+
+    #[test]
+    fn arch_nest_short_methods_without_a_nested_split_keep_the_arity_refusal() {
+        let rec_family = StableSymbol::declaration("nest", &[], "Rec");
+        let fit_family = StableSymbol::declaration("nest", &[], "Fit");
+        let rec = constructor_view(&rec_family, "MkRec", 0, 4);
+        let root = rec_family.clone();
+        let three = |body| arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(body)));
+        let malformed = [
+            three(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+            three(arch_nest_match_on(1, &fit_family)),
+            arch_nest_match_on(0, &fit_family),
+        ];
+        for method in &malformed {
+            let error =
+                enter_match_branch(method, &rec, false, Vec::new(), false, None, &root).err().expect("the short method refuses");
+            assert_eq!(lane(error), "match_branch_arity_mismatch");
+        }
+        let mut recursive = rec.clone();
+        recursive.recursive_positions = vec![3];
+        let error = enter_match_branch(
+            &three(arch_nest_match_on(0, &fit_family)),
+            &recursive,
+            false,
+            Vec::new(),
+            false,
+            None,
+            &root,
+        )
+        .err().expect("the short method refuses");
+        assert_eq!(lane(error), "match_branch_arity_mismatch");
+        let convoy_error = enter_match_branch(
+            &three(arch_nest_match_on(0, &fit_family)),
+            &rec,
+            false,
+            Vec::new(),
+            true,
+            None,
+            &root,
+        )
+        .err().expect("the short method refuses");
+        assert_eq!(lane(convoy_error), "match_branch_arity_mismatch");
     }
 
     fn lane(error: ErasureError) -> &'static str {
