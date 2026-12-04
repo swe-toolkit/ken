@@ -1161,6 +1161,28 @@ pub fn dependency_order_or_cycle
           (ordered_list_forward q fq d g no_cycles))
   }
 
+pub fn order_found (q : Type) (d : DecEq q) (g : Graph q) (answer : OrderOrCycle q d g) : Bool =
+  match answer {
+    HasOrder order ↦ True;
+    HasCycle cycle ↦ False
+  }
+
+pub theorem dependency_finds_order
+      (q : Type) (fq : Finite q) (d : DecEq q) (g : Graph q) (order : TopoOrder q d g)
+    : Equal Bool (order_found q d g (dependency_order_or_cycle q fq d g)) True =
+  match dependency_order_or_cycle q fq d g {
+    HasOrder found ↦ Proved;
+    HasCycle cycle ↦ absurd (cycle_refutes_order q d g order cycle)
+  }
+
+pub theorem dependency_finds_cycle
+      (q : Type) (fq : Finite q) (d : DecEq q) (g : Graph q) (cycle : Cycle q g)
+    : Equal Bool (order_found q d g (dependency_order_or_cycle q fq d g)) False =
+  match dependency_order_or_cycle q fq d g {
+    HasOrder order ↦ absurd (cycle_refutes_order q d g order cycle);
+    HasCycle found ↦ Proved
+  }
+
 pub theorem contains_sound
       (q : Type) (d : DecEq q) (x : q) (xs : List q)
     : Equal Bool (contains q d x xs) True → list_elem q x xs =
@@ -1269,6 +1291,10 @@ const reaches_false : Bool = graph_reachable Bool bool_finite forward True (λv.
 ```
 
 ## 4. Laws & proofs
+
+The order and cycle laws match on `dependency_order_or_cycle` and refute the
+impossible arm with `cycle_refutes_order`, so they hold whatever the search
+order.
 
 `topo_order_reverse` rebuilds an order on the reversed graph using the
 reversed vertex list. `DC.reverse::perm` carries distinctness and coverage
@@ -3754,15 +3780,16 @@ swap on a one-way chain.
 The public API exports six data families (`Graph`, `Walk`, `Cycle`,
 `ReachWitness`, `TopoOrder`, `OrderOrCycle`) and eight
 constructors (`MkGraph`, `WalkHere`, `WalkStep`, `MkCycle`, `MkReach`,
-`MkTopoOrder`, `HasOrder`, `HasCycle`). Its twenty-three functions are `edge`,
+`MkTopoOrder`, `HasOrder`, `HasCycle`). Its twenty-four functions are `edge`,
 `walk_append`, `graph_reachable`, `graph_find_walk`, `target_or`,
 `target_never`, `target_always`, `graph_reverse`, `walk_reverse`, `graph_union`,
 `graph_union_edge_cases`, `contains`, `before`, `no_duplicates`, `all_vertices`,
 `all_edges_forward`,
 `ordered_vertices`, `topo_order_edge_antitone`, `topo_order_reverse`,
-`topo_order_union`, `dependency_order_or_cycle`, `graph_from_successors`, and
-`successors_append`. Its one public constant is `graph_edgeless`. Forty-five
-kernel-checked theorems expose the laws, including the appended-list edge
+`topo_order_union`, `dependency_order_or_cycle`, `order_found`,
+`graph_from_successors`, and `successors_append`. Its one public constant is
+`graph_edgeless`. Forty-seven kernel-checked theorems expose the laws, including
+`dependency_finds_order`, `dependency_finds_cycle`, the appended-list edge
 equation, `topo_order_reverse_vertices`, `topo_order_union_vertices`,
 `graph_reachable_edgeless`, `graph_reachable_edge_equiv`,
 `graph_union_reachable_edgeless`, `graph_reachable_target_or`,
@@ -3838,9 +3865,12 @@ its `Refl` token and r2/r3 inside their theorems, compares exact trusted
 identities, and checks `require_some`'s import boundary. The symmetric-union
 package test checks the generic law by selective import, compares exact
 trusted identities, checks both endpoint decisions before and after joining
-the chain with its reverse, and refuses the directed swap. These package tests
-stand in for neither official conformance-runner execution nor CI, and do not
-establish execution of the §2 seed.
+the chain with its reverse, and refuses the directed swap. The order-decision
+package test checks the three exports and exact trusted identities, applies
+both open laws, and distinguishes the order and cycle answers with closed
+controls and refused twins. These package tests stand in for neither official
+conformance-runner execution nor CI, and do not establish execution of the §2
+seed.
 
 [edgeless-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-edgeless.md
 [edge-equiv-seed]: ../../../../conformance/stdlib/graphs/seed-reachability-edge-equiv.md

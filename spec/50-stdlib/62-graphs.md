@@ -2332,3 +2332,60 @@ declaration; no finer span or diagnostic wording is required.
 The roster through §28 is twenty-three public functions, forty-five
 public theorems and one public constant. No §§1–27 operation or law
 type changes.
+
+## 29. Exactness of the order-or-cycle decision
+
+> **Section 29 status: DRAFT v0 (SPEC-GRAPHS-ORDER-DECISION-EXACT).**
+> Architect AC-0 (`evt_2cqz6hk77xwrw`) checked the three declarations in
+> scratch on `d5a807141`. The exact `trusted_base()` identity set stayed
+> unchanged (114 → 114) over eleven preloaded providers and after the
+> accepted client prefix; Dependency owned no trusted identity. This is
+> scratch evidence, not assembled AC-T or official conformance execution.
+
+`Algorithm.Graphs.Dependency` must export these three Transparent
+checked declarations, in this order in its §2 fence, immediately after
+`dependency_order_or_cycle` and before `contains_sound`:
+
+```ken
+pub fn order_found (q : Type) (d : DecEq q) (g : Graph q) (answer : OrderOrCycle q d g) : Bool
+
+pub theorem dependency_finds_order
+      (q : Type) (fq : Finite q) (d : DecEq q) (g : Graph q) (order : TopoOrder q d g)
+    : Equal Bool (order_found q d g (dependency_order_or_cycle q fq d g)) True
+
+pub theorem dependency_finds_cycle
+      (q : Type) (fq : Finite q) (d : DecEq q) (g : Graph q) (cycle : Cycle q g)
+    : Equal Bool (order_found q d g (dependency_order_or_cycle q fq d g)) False
+```
+
+`order_found` returns `True` on `HasOrder` and `False` on `HasCycle`,
+without inspecting the witness. Given a topological order for `g`, the
+first theorem guarantees the decision returns the order arm. Given a
+cycle for `g`, the second guarantees the cycle arm. Each law needs
+only its displayed witness; it makes no claim that the returned
+witness equals the supplied one or that the search selects a particular
+order or cycle.
+
+Each proof matches the decision call exactly as written in the goal.
+On the expected arm, the classifier reduces to the required Boolean
+and `Proved` closes the equality. On the other arm, the supplied witness
+and the returned witness contradict `cycle_refutes_order`; `absurd`
+discharges the goal. This uses mutual exclusion, not any particular
+search strategy or the private `graph_cycle_decision`. No helper,
+import, `Axiom`, kernel rule, surface feature or export outside
+Dependency is added.
+
+The [seed](../../conformance/stdlib/graphs/seed-dependency-order-exact.md)
+uses each law in an open client. Bare `Refl` and `Proved` did not close
+`order_answers_order` in D0; those are observations about the probes,
+not restrictions on valid proofs. On the worked-example graph with the
+single edge `True → False`, the closed classifier result is `True`.
+Adding the reverse edge gives a two-vertex cycle and result `False`,
+so a constant classifier cannot satisfy both controls. On a fresh
+accepted prefix the same-form twin keeps the first graph and claims
+`False`. Its `Proved` refuses with `KernelRejected(TypeMismatch)` in
+its own declaration because `True` is not `False`; no finer span or
+message is required.
+
+The roster through §29 is twenty-four public functions, forty-seven public
+theorems and one public constant. No §§1–28 operation or law type changes.
