@@ -20,6 +20,7 @@ use crate::env::{Context, Decl, GlobalEnv, PrimReduction};
 use crate::inductive::{iota_reduct, peel_app};
 use crate::subst::{subst0, subst_levels, weaken};
 use crate::term::{GlobalId, Level, Term};
+use std::collections::BTreeSet;
 
 /// Decidable level equality (`12 §1`, §6.1) — the semilattice normal form.
 pub fn level_eq(a: &Level, b: &Level) -> bool {
@@ -499,30 +500,94 @@ fn whnf_progress_mode(
 /// [`convert`] (whnf + type-directed η), but `normalize` realises the
 /// "reduce to normal form" half of `13 §6.2` for inspection.
 pub fn normalize(env: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
+    normalize_with(env, ctx, t, None)
+}
+
+/// Inspection normal form that keeps selected type-level constant applications
+/// folded when their unfolding does not expose a canonical type or constructor.
+/// The caller selects the constant identities; the kernel still reduces them
+/// normally for checking and conversion.
+pub fn normalize_folding(
+    env: &GlobalEnv,
+    ctx: &Context,
+    t: &Term,
+    folds: &BTreeSet<GlobalId>,
+) -> Term {
+    normalize_with(env, ctx, t, Some(folds))
+}
+
+fn application_head(mut t: &Term) -> &Term {
+    while let Term::App(f, _) = t {
+        t = f;
+    }
+    t
+}
+
+fn normalize_with(
+    env: &GlobalEnv,
+    ctx: &Context,
+    t: &Term,
+    folds: Option<&BTreeSet<GlobalId>>,
+) -> Term {
     let h = whnf(env, ctx, t);
+    if let Some(folds) = folds {
+        let head = application_head(t);
+        if matches!(head, Term::Const { id, .. } if folds.contains(id))
+            && !matches!(
+                &h,
+                Term::Pi(..)
+                    | Term::Sigma(..)
+                    | Term::Type(_)
+                    | Term::Omega(_)
+                    | Term::Eq(..)
+                    | Term::Trunc(_)
+                    | Term::Quot(..)
+            )
+            && !matches!(
+                application_head(&h),
+                Term::IndFormer { .. } | Term::Constructor { .. }
+            )
+        {
+            let mut args = Vec::new();
+            let mut prefix = t;
+            while let Term::App(f, a) = prefix {
+                args.push(a.as_ref());
+                prefix = f;
+            }
+            return args.into_iter().rev().fold(head.clone(), |f, a| {
+                Term::app(f, normalize_with(env, ctx, a, Some(folds)))
+            });
+        }
+    }
     match &h {
         Term::Pi(a, b) => {
-            let a_n = normalize(env, ctx, a);
+            let a_n = normalize_with(env, ctx, a, folds);
             let mut ctx2 = ctx.clone();
             ctx2.push((**a).clone());
-            Term::pi(a_n, normalize(env, &ctx2, b))
+            Term::pi(a_n, normalize_with(env, &ctx2, b, folds))
         }
         Term::Lam(a, body) => {
-            let a_n = normalize(env, ctx, a);
+            let a_n = normalize_with(env, ctx, a, folds);
             let mut ctx2 = ctx.clone();
             ctx2.push((**a).clone());
-            Term::lam(a_n, normalize(env, &ctx2, body))
+            Term::lam(a_n, normalize_with(env, &ctx2, body, folds))
         }
         Term::Sigma(a, b) => {
-            let a_n = normalize(env, ctx, a);
+            let a_n = normalize_with(env, ctx, a, folds);
             let mut ctx2 = ctx.clone();
             ctx2.push((**a).clone());
-            Term::sigma(a_n, normalize(env, &ctx2, b))
+            Term::sigma(a_n, normalize_with(env, &ctx2, b, folds))
         }
-        Term::Pair(a, b) => Term::pair(normalize(env, ctx, a), normalize(env, ctx, b)),
-        Term::App(f, a) => Term::app(normalize(env, ctx, f), normalize(env, ctx, a)),
-        Term::Proj1(p) => Term::proj1(normalize(env, ctx, p)),
-        Term::Proj2(p) => Term::proj2(normalize(env, ctx, p)),
+        Term::Pair(a, b) => Term::pair(
+            normalize_with(env, ctx, a, folds),
+            normalize_with(env, ctx, b, folds),
+        ),
+        Term::App(f, a) => Term::app(
+            normalize_with(env, ctx, f, folds),
+            normalize_with(env, ctx, a, folds),
+        ),
+        Term::Proj1(p) => Term::proj1(normalize_with(env, ctx, p, folds)),
+        Term::Proj2(p) => Term::proj2(normalize_with(env, ctx, p, folds)),
         Term::Elim {
             fam,
             level_args,
@@ -534,56 +599,65 @@ pub fn normalize(env: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
         } => Term::Elim {
             fam: *fam,
             level_args: level_args.clone(),
-            params: params.iter().map(|p| normalize(env, ctx, p)).collect(),
-            motive: Box::new(normalize(env, ctx, motive)),
-            methods: methods.iter().map(|m| normalize(env, ctx, m)).collect(),
-            indices: indices.iter().map(|i| normalize(env, ctx, i)).collect(),
-            scrut: Box::new(normalize(env, ctx, scrut)),
+            params: params
+                .iter()
+                .map(|p| normalize_with(env, ctx, p, folds))
+                .collect(),
+            motive: Box::new(normalize_with(env, ctx, motive, folds)),
+            methods: methods
+                .iter()
+                .map(|m| normalize_with(env, ctx, m, folds))
+                .collect(),
+            indices: indices
+                .iter()
+                .map(|i| normalize_with(env, ctx, i, folds))
+                .collect(),
+            scrut: Box::new(normalize_with(env, ctx, scrut, folds)),
         },
         Term::Eq(a, t, u) => Term::Eq(
-            Box::new(normalize(env, ctx, a)),
-            Box::new(normalize(env, ctx, t)),
-            Box::new(normalize(env, ctx, u)),
+            Box::new(normalize_with(env, ctx, a, folds)),
+            Box::new(normalize_with(env, ctx, t, folds)),
+            Box::new(normalize_with(env, ctx, u, folds)),
         ),
         Term::Cast(a, b, e, t) => Term::Cast(
-            Box::new(normalize(env, ctx, a)),
-            Box::new(normalize(env, ctx, b)),
-            Box::new(normalize(env, ctx, e)),
-            Box::new(normalize(env, ctx, t)),
+            Box::new(normalize_with(env, ctx, a, folds)),
+            Box::new(normalize_with(env, ctx, b, folds)),
+            Box::new(normalize_with(env, ctx, e, folds)),
+            Box::new(normalize_with(env, ctx, t, folds)),
         ),
         Term::J(m, d, e) => Term::J(
-            Box::new(normalize(env, ctx, m)),
-            Box::new(normalize(env, ctx, d)),
-            Box::new(normalize_j_evidence(env, ctx, e)),
+            Box::new(normalize_with(env, ctx, m, folds)),
+            Box::new(normalize_with(env, ctx, d, folds)),
+            Box::new(normalize_j_evidence(env, ctx, e, folds)),
         ),
         Term::Quot(a, r, e) => Term::Quot(
-            Box::new(normalize(env, ctx, a)),
-            Box::new(normalize(env, ctx, r)),
-            Box::new(normalize(env, ctx, e)),
+            Box::new(normalize_with(env, ctx, a, folds)),
+            Box::new(normalize_with(env, ctx, r, folds)),
+            Box::new(normalize_with(env, ctx, e, folds)),
         ),
-        Term::QuotClass(t) => Term::QuotClass(Box::new(normalize(env, ctx, t))),
-        Term::Trunc(a) => Term::Trunc(Box::new(normalize(env, ctx, a))),
-        Term::TruncProj(t) => Term::TruncProj(Box::new(normalize(env, ctx, t))),
-        Term::Refl(t) => Term::Refl(Box::new(normalize(env, ctx, t))),
+        Term::QuotClass(t) => Term::QuotClass(Box::new(normalize_with(env, ctx, t, folds))),
+        Term::Trunc(a) => Term::Trunc(Box::new(normalize_with(env, ctx, a, folds))),
+        Term::TruncProj(t) => Term::TruncProj(Box::new(normalize_with(env, ctx, t, folds))),
+        Term::Refl(t) => Term::Refl(Box::new(normalize_with(env, ctx, t, folds))),
         Term::QuotElim {
             motive,
             method,
             respect,
             scrut,
         } => Term::QuotElim {
-            motive: Box::new(normalize(env, ctx, motive)),
-            method: Box::new(normalize(env, ctx, method)),
-            respect: Box::new(normalize(env, ctx, respect)),
-            scrut: Box::new(normalize(env, ctx, scrut)),
+            motive: Box::new(normalize_with(env, ctx, motive, folds)),
+            method: Box::new(normalize_with(env, ctx, method, folds)),
+            respect: Box::new(normalize_with(env, ctx, respect, folds)),
+            scrut: Box::new(normalize_with(env, ctx, scrut, folds)),
         },
         Term::Let { ty: _, val, body } => {
             // let reduces to body[val/x] before normalizing (it is a redex).
-            normalize(env, ctx, &subst0(body, val))
+            normalize_with(env, ctx, &subst0(body, val), folds)
         }
-        Term::Ascript(t, _) => normalize(env, ctx, t),
+        Term::Ascript(t, _) => normalize_with(env, ctx, t, folds),
         Term::Absurd(motive, proof) => Term::Absurd(
-            Box::new(normalize(env, ctx, motive)),
-            Box::new(normalize(env, ctx, proof)),
+            Box::new(normalize_with(env, ctx, motive, folds)),
+            Box::new(normalize_with(env, ctx, proof, folds)),
         ),
         // Leaves and closed-ish nodes: no sub-terms to normalize (levels aside).
         Term::Type(_)
@@ -601,20 +675,25 @@ pub fn normalize(env: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
 /// head could expose a Pi or Sigma, and stripping it would leave a normal form
 /// the checker cannot re-infer. Only the components are normalized, so the
 /// recording stays convertible to the checked one and is re-checked on use.
-fn normalize_j_evidence(env: &GlobalEnv, ctx: &Context, e: &Term) -> Term {
+fn normalize_j_evidence(
+    env: &GlobalEnv,
+    ctx: &Context,
+    e: &Term,
+    folds: Option<&BTreeSet<GlobalId>>,
+) -> Term {
     if let Term::Ascript(inner, recorded) = e {
         if let Term::Eq(a, x, y) = crate::check::eq_formation_head(env, recorded) {
             return Term::Ascript(
-                Box::new(normalize(env, ctx, inner)),
+                Box::new(normalize_with(env, ctx, inner, folds)),
                 Box::new(Term::Eq(
-                    Box::new(normalize(env, ctx, &a)),
-                    Box::new(normalize(env, ctx, &x)),
-                    Box::new(normalize(env, ctx, &y)),
+                    Box::new(normalize_with(env, ctx, &a, folds)),
+                    Box::new(normalize_with(env, ctx, &x, folds)),
+                    Box::new(normalize_with(env, ctx, &y, folds)),
                 )),
             );
         }
     }
-    normalize(env, ctx, e)
+    normalize_with(env, ctx, e, folds)
 }
 
 /// Is `ty` a proposition — `Γ ⊢ ty : Ω_ℓ` for some `ℓ` (`16 §1.1`)? This is the
@@ -1670,6 +1749,169 @@ fn debug_assert_deferred_fixed_point(
 mod tests {
     use super::*;
     use crate::term::{Level, LevelVar};
+
+    struct FoldingFixture {
+        env: GlobalEnv,
+        bool_ty: Term,
+        false_: Term,
+        true_: Term,
+        family: GlobalId,
+        pi: Term,
+        list: Term,
+    }
+
+    impl FoldingFixture {
+        fn new() -> Self {
+            let mut env = GlobalEnv::new();
+            let (bool_id, false_id, true_id) = declare_bool(&mut env);
+            let (list_id, _, _) = declare_list(&mut env);
+            let bool_ty = bool_ty(bool_id);
+            let type_0 = Term::Type(Level::zero());
+            let pi = Term::pi(bool_ty.clone(), bool_ty.clone());
+            let list = list_at(list_id, Level::zero(), bool_ty.clone());
+            let family = declare_def(
+                &mut env,
+                vec![],
+                Term::pi(bool_ty.clone(), Term::pi(bool_ty.clone(), type_0.clone())),
+                Term::lam(
+                    bool_ty.clone(),
+                    Term::lam(
+                        bool_ty.clone(),
+                        Term::Elim {
+                            fam: bool_id,
+                            level_args: vec![],
+                            params: vec![],
+                            motive: Box::new(Term::Ascript(
+                                Box::new(Term::lam(bool_ty.clone(), type_0)),
+                                Box::new(Term::pi(
+                                    bool_ty.clone(),
+                                    Term::Type(Level::zero().suc()),
+                                )),
+                            )),
+                            methods: vec![pi.clone(), list.clone()],
+                            indices: vec![],
+                            scrut: Box::new(Term::var(1)),
+                        },
+                    ),
+                ),
+            )
+            .expect("checked two-argument Type family");
+            Self {
+                env,
+                bool_ty,
+                false_: Term::constructor(false_id, vec![]),
+                true_: Term::constructor(true_id, vec![]),
+                family,
+                pi,
+                list,
+            }
+        }
+
+        fn head(&self) -> Term {
+            Term::const_(self.family, vec![])
+        }
+
+        fn applied(&self, first: Term, second: Term) -> Term {
+            Term::app(Term::app(self.head(), first), second)
+        }
+
+        fn stuck(&self) -> (Context, Term) {
+            let mut ctx = Context::new();
+            ctx.push(self.bool_ty.clone());
+            let identity = Term::Ascript(
+                Box::new(Term::lam(self.bool_ty.clone(), Term::var(0))),
+                Box::new(Term::pi(self.bool_ty.clone(), self.bool_ty.clone())),
+            );
+            let redex = |arg| Term::app(identity.clone(), arg);
+            (
+                ctx,
+                self.applied(redex(Term::var(0)), redex(self.true_.clone())),
+            )
+        }
+
+        fn folds(&self) -> BTreeSet<GlobalId> {
+            BTreeSet::from([self.family])
+        }
+    }
+
+    // Durable invariants for the inspection entry point. Structural pins
+    // observe the representation; the inferred-type conversion pin measures
+    // semantic agreement independently of the emitted shape.
+    #[test]
+    fn folding_normalization_empty_set_matches_full_normalization() {
+        let fx = FoldingFixture::new();
+        let ctx = Context::new();
+        let source = Term::lam(
+            fx.bool_ty.clone(),
+            fx.applied(Term::var(0), fx.true_.clone()),
+        );
+        let full = normalize(&fx.env, &ctx, &source);
+        assert_ne!(full, source, "full normalization must reach the family");
+        assert_eq!(
+            normalize_folding(&fx.env, &ctx, &source, &BTreeSet::new()),
+            full
+        );
+    }
+
+    #[test]
+    fn folding_normalization_retains_unapplied_type_family() {
+        let fx = FoldingFixture::new();
+        let ctx = Context::new();
+        assert!(matches!(
+            normalize(&fx.env, &ctx, &fx.head()),
+            Term::Lam(..)
+        ));
+        assert_eq!(
+            normalize_folding(&fx.env, &ctx, &fx.head(), &fx.folds()),
+            fx.head()
+        );
+    }
+
+    #[test]
+    fn folding_normalization_exposes_canonical_pi_and_inductive_spine() {
+        let fx = FoldingFixture::new();
+        let ctx = Context::new();
+        for (tag, canonical) in [(fx.false_.clone(), &fx.pi), (fx.true_.clone(), &fx.list)] {
+            let source = fx.applied(tag, fx.false_.clone());
+            assert_eq!(&normalize(&fx.env, &ctx, &source), canonical);
+            assert_eq!(
+                &normalize_folding(&fx.env, &ctx, &source, &fx.folds()),
+                canonical
+            );
+        }
+    }
+
+    #[test]
+    fn folding_normalization_retains_neutral_family_and_normalizes_ordered_arguments() {
+        let fx = FoldingFixture::new();
+        let (ctx, source) = fx.stuck();
+        assert!(matches!(
+            normalize(&fx.env, &ctx, &source),
+            Term::Elim { .. }
+        ));
+        assert_eq!(
+            normalize_folding(&fx.env, &ctx, &source, &fx.folds()),
+            fx.applied(Term::var(0), fx.true_.clone()),
+        );
+    }
+
+    #[test]
+    fn folding_normalization_is_convertible_at_the_inferred_type() {
+        let fx = FoldingFixture::new();
+        let closed = Context::new();
+        let (open, stuck) = fx.stuck();
+        for (ctx, source) in [
+            (&closed, fx.head()),
+            (&closed, fx.applied(fx.false_.clone(), fx.true_.clone())),
+            (&closed, fx.applied(fx.true_.clone(), fx.false_.clone())),
+            (&open, stuck),
+        ] {
+            let ty = crate::check::infer(&fx.env, ctx, &source).expect("checked source type");
+            let full = normalize(&fx.env, ctx, &source);
+            let folded = normalize_folding(&fx.env, ctx, &source, &fx.folds());
+            assert!(convert(&fx.env, ctx, &ty, &folded, &full), "{source:?}");
+        }
+    }
 
     // Stable bound for the checked and six synthetic no-soft-transition rows.
     const SPINE_LINEAR_ENTRY_FACTOR: u64 = 16;
