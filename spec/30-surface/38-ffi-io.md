@@ -680,10 +680,14 @@ The resource/buffer host-op inventory appends `BufferThaw` (`0x040A`). The
 request carries the start and bytes with the buffer in the `Target` role.
 The host rechecks range admission before copying and returns `Unit` on
 success; the checked wrapper, not the host reply, supplies the span. No
-existing operation code or wire layout changes. `BufferThaw` runs on the
-checked interpreter and is `RepresentedUnavailable` on the native lane.
-A native build that reaches this operation refuses with `N0001` for that
-represented-unavailable lane; merely declaring `[FS]` does not invoke it.
+existing operation code or wire layout changes. `BufferThaw` is `NativeTested`:
+it executes on the checked interpreter and on the native lane. The native
+request carries the buffer resource in the `Target` role, the start, and the
+bytes as a borrowed slice that the host copies before returning. A natively
+built program copies the same range, refuses the same inadmissible ranges
+before any host call, and reports the same `Closed` and `InvalidBounds`
+outcomes as the checked interpreter. The previous represented-unavailable
+refusal no longer applies.
 
 #### 1.7.2 The exact progress partition
 
