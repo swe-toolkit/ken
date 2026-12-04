@@ -124,6 +124,43 @@ fn px11_all_three_families_exchange_exact_bytes_and_observe_eof() {
     }
 }
 
+fn assert_folded_window_parity(name: &str, status: i32, listens: bool) {
+    let work = tempfile::tempdir().unwrap();
+    let artifact = build(name, work.path());
+    let root = tempfile::Builder::new().prefix("ken-fold-").tempdir_in("/tmp").unwrap();
+    let socket = root.path().join("listener.sock");
+    let args = ["unix", socket.to_str().unwrap()];
+    std::fs::write(root.path().join("px11-payload.bin"), b"PX11ok!").unwrap();
+    let reference = run(name, root.path(), &args);
+    assert_eq!(reference.status.code(), Some(status), "{name}: {reference:?}");
+    assert_eq!(socket.exists(), listens, "{name}: reference listener");
+    if listens {
+        std::fs::remove_file(&socket).unwrap();
+    }
+    let native = Command::new(artifact).current_dir(root.path()).args(args).output().unwrap();
+    assert_eq!(native.status.code(), reference.status.code(), "{name}: {native:?}");
+    assert_eq!(native.stdout, reference.stdout, "{name}: stdout");
+    assert_eq!(native.stderr, reference.stderr, "{name}: stderr");
+    assert_eq!(socket.exists(), listens, "{name}: native listener");
+}
+
+/// Durable invariant. MEASURED: the exchange's final zero-window receive
+/// returns the EOF branch in both lanes. CLAIMED: the folded receive builds
+/// without its dead response owner. GAP: exit parity does not count host calls.
+#[test]
+fn folded_zero_window_receive_builds_and_observes_eof() {
+    assert_folded_window_parity("s1_exchange_zero.ken", 0, true);
+}
+
+/// Durable invariant. MEASURED: both lanes select the fixture's failed body
+/// result for a zero window, without creating the listener on the other arm.
+/// CLAIMED: native lowering closes the dead read and subsequent listen edges.
+/// GAP: the status alone does not identify which operation was omitted.
+#[test]
+fn folded_zero_window_read_at_builds_and_skips_listen() {
+    assert_folded_window_parity("r1_readat_zero.ken", 71, false);
+}
+
 /// Promise class: durable invariant. MEASURED: a valid absolute Unix address
 /// without a listener returns the canonical NotFound cause through the
 /// SocketOp ConnectSocket and SocketResource Some envelope. CLAIMED: the

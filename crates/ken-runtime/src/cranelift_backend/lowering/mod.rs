@@ -7996,6 +7996,9 @@ impl<'a> Lowering<'a> {
         LRC_D2B_ENTERED.with(|cell| {
             cell.borrow_mut().insert(origin);
         });
+        if let Some(ledger) = &mut self.continuation_candidates {
+            ledger.branch_closeout.entered.insert(origin);
+        }
         if self
             .static_transition_plan
             .join_plan_token_if_planned(origin)?

@@ -7124,6 +7124,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
                 &carried_inputs,
                 retargeted_worker_body,
             )?;
+            compiler.close_statically_unselected_match_cases()?;
 
             // The Result slot is WRITTEN here and never read.
             let word = match lowered {
@@ -9373,6 +9374,7 @@ pub(super) struct ContinuationCandidateLedger {
     /// writer of each variant.
     settled: BTreeMap<ContinuationCallIdentity, CandidateDisposition>,
     transport_candidates: BTreeSet<ContinuationCallIdentity>,
+    pub(super) branch_closeout: super::joins::ArtifactBranchCloseout,
 }
 
 impl ContinuationCandidateLedger {
@@ -9409,6 +9411,7 @@ impl ContinuationCandidateLedger {
             candidates,
             settled: BTreeMap::new(),
             transport_candidates,
+            branch_closeout: Default::default(),
         })
     }
 
@@ -9447,6 +9450,35 @@ impl ContinuationCandidateLedger {
 
     pub(super) fn is_settled(&self, identity: &ContinuationCallIdentity) -> bool {
         self.settled.contains_key(identity)
+    }
+
+    fn settle_statically_unselected(
+        &mut self,
+        plan: &StaticTransitionPlan<'_>,
+        lowered: &BTreeSet<StaticOriginId>,
+    ) -> Result<(), CraneliftBackendError> {
+        let unsettled = self.candidates.iter().filter(|identity| {
+            !self.is_settled(identity) && !lowered.contains(&identity.producer_construct_origin())
+        });
+        let producers = unsettled.clone().map(|i| i.producer_construct_origin()).collect();
+        let dead = self.branch_closeout.dead_producers(plan, &producers)?;
+        let excluded: Vec<_> = unsettled
+            .filter(|identity| dead.contains(&identity.producer_construct_origin()))
+            .cloned()
+            .collect();
+        for identity in excluded {
+            self.settle(&identity, CandidateDisposition::StaticallyUnselected)?;
+        }
+        for identity in &self.branch_closeout.locally_unselected_calls {
+            if self.settled.get(identity) != Some(&CandidateDisposition::StaticallyUnselected) {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "an owner-local statically unselected call was not settled by the \
+                     artifact-wide predicate".to_string(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// **`RT-CONTINUATION-EDGE-DISPOSITION` `D2` — totality first, then the
@@ -10646,12 +10678,16 @@ pub(super) fn close_continuation_claim_ledger(
     // The candidate ledger is taken on the same boundary as the claim ledger,
     // and `D2` closes it FIRST: totality, then the derived subset, then the
     // claim ledger's exact laws over that subset.
-    let candidates = compiler.continuation_candidates.take().ok_or_else(|| {
+    let mut candidates = compiler.continuation_candidates.take().ok_or_else(|| {
         backend_module(
             LoweringCause::PlannerInvariant,
             "the continuation candidate ledger went missing".to_string(),
         )
     })?;
+    candidates.settle_statically_unselected(
+        &compiler.static_transition_plan,
+        &compiler.lowered_construct_origins,
+    )?;
     #[cfg(test)]
     D1_LAST_DISPOSITIONS.with(|cell| {
         *cell.borrow_mut() = candidates.dispositions().values().copied().fold(
