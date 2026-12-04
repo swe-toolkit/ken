@@ -5347,6 +5347,81 @@ pub(crate) fn checked_type_head_symbol(
     record_head_symbol_from_type(checked_type)
 }
 
+/// Domains of the leading Pi binders in the checked declaration signature.
+/// Each domain remains in the scope of the preceding binders.
+pub(crate) fn checked_pi_domains(
+    checked_type: &[u8],
+    count: usize,
+) -> Result<Vec<Vec<u8>>, String> {
+    let mut cursor = CanonicalCursor::new(checked_type);
+    let mut domains = Vec::with_capacity(count);
+    for _ in 0..count {
+        if cursor.read_tag()? != "pi" {
+            break;
+        }
+        domains.push(capture_canonical_term(&mut cursor)?);
+    }
+    Ok(domains)
+}
+
+/// A bare transparent constant other than `keep` (an alias such as
+/// `const Next : Type = A -> B -> HostIO a T`), unfolded once to its delivered
+/// body. Applied, opaque and missing constants are not aliases here.
+fn unfold_bare_type_alias(
+    semantic: &CheckedCoreSemanticInputs,
+    term: &[u8],
+    keep: &StableSymbol,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut cursor = CanonicalCursor::new(term);
+    if cursor.read_tag()? != "const" {
+        return Ok(None);
+    }
+    let symbol = decode_stable_symbol(&mut cursor)?;
+    skip_levels(&mut cursor)?;
+    if symbol == *keep || cursor.remaining() != 0 {
+        return Ok(None);
+    }
+    delivered_transparent_body(semantic, &symbol)
+}
+
+/// `checked_pi_codomain`, seeing through bare transparent type aliases where a
+/// Pi binder or the result is expected. `keep` is never unfolded. More than
+/// eight unfoldings fail closed.
+pub(crate) fn checked_pi_codomain_through_aliases(
+    semantic: &CheckedCoreSemanticInputs,
+    checked_type: &[u8],
+    binders: usize,
+    keep: &StableSymbol,
+) -> Result<Option<Vec<u8>>, String> {
+    let mut current = checked_type.to_vec();
+    let mut peeled = 0usize;
+    let mut unfolded = 0usize;
+    loop {
+        if let Some(body) = unfold_bare_type_alias(semantic, &current, keep)? {
+            unfolded += 1;
+            if unfolded > 8 {
+                return Ok(None);
+            }
+            current = body;
+            continue;
+        }
+        if peeled == binders {
+            return Ok(Some(current));
+        }
+        let mut cursor = CanonicalCursor::new(&current);
+        if cursor.read_tag()? != "pi" {
+            return Ok(None);
+        }
+        skip_term(&mut cursor)?;
+        let codomain = capture_canonical_term(&mut cursor)?;
+        if cursor.remaining() != 0 {
+            return Ok(None);
+        }
+        current = codomain;
+        peeled += 1;
+    }
+}
+
 /// The codomain of a canonical checked type after its first `binders` Pi
 /// binders, or None when it has fewer.
 pub(crate) fn checked_pi_codomain(

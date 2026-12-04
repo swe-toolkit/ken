@@ -108,6 +108,9 @@ fn erase_checked_package_with_host_root(
     let requested_targets = targets.clone();
     let mut prelowered = BTreeMap::new();
     if let Some((root, spine)) = host_root {
+        if let Some(plans) = native_plans.as_deref_mut() {
+            plans.host_answer_family = Some(spine.host_io.clone());
+        }
         // Classify using the same lowering without an authority, then discard
         // the trial's plans before lowering any caller for real.
         let mut trial = native_plans.as_deref().cloned();
@@ -355,72 +358,192 @@ fn collect_checked_body_declaration_refs(
     term: &CheckedCoreBodyTerm,
     output: &mut BTreeSet<StableSymbol>,
 ) {
-    match term {
-        CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. }
-        | CheckedCoreBodyTerm::RecursiveDeclarationCall(
-            checked_core::CheckedCoreRecursiveCallView { symbol, .. },
-        ) => {
-            output.insert(symbol.clone());
-        }
-        CheckedCoreBodyTerm::Lambda { body, .. } => {
-            collect_checked_body_declaration_refs(body, output);
-        }
-        CheckedCoreBodyTerm::Application { function, argument } => {
-            collect_checked_body_declaration_refs(function, output);
-            collect_checked_body_declaration_refs(argument, output);
-        }
-        CheckedCoreBodyTerm::Let { value, body, .. } => {
-            collect_checked_body_declaration_refs(value, output);
-            collect_checked_body_declaration_refs(body, output);
-        }
-        CheckedCoreBodyTerm::Match(view) => {
-            collect_checked_body_declaration_refs(&view.scrutinee, output);
-            for branch in &view.branches {
-                collect_checked_body_declaration_refs(&branch.method, output);
+    let result = try_walk_checked_body(term, 0, &mut |term, _| {
+        match term {
+            CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. }
+            | CheckedCoreBodyTerm::RecursiveDeclarationCall(
+                checked_core::CheckedCoreRecursiveCallView { symbol, .. },
+            ) => {
+                output.insert(symbol.clone());
             }
+            _ => {}
         }
-        CheckedCoreBodyTerm::PrimitiveApplication(view) => {
-            for argument in &view.arguments {
-                collect_checked_body_declaration_refs(argument, output);
-            }
-        }
-        CheckedCoreBodyTerm::StructuralPair { first, second } => {
-            collect_checked_body_declaration_refs(first, output);
-            collect_checked_body_declaration_refs(second, output);
-        }
-        CheckedCoreBodyTerm::StructuralFirstProjection(pair)
-        | CheckedCoreBodyTerm::StructuralSecondProjection(pair) => {
-            collect_checked_body_declaration_refs(pair, output);
-        }
-        CheckedCoreBodyTerm::RecordSigmaConstruction(view) => {
-            for field in &view.fields {
-                if let checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. } = field
-                {
-                    collect_checked_body_declaration_refs(value, output);
-                }
-            }
-        }
-        CheckedCoreBodyTerm::RecordSigmaProjection(view) => {
-            collect_checked_body_declaration_refs(&view.base, output);
-        }
-        CheckedCoreBodyTerm::DictionaryConstruction(view) => {
-            for field in &view.fields {
-                if let checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. } = field
-                {
-                    collect_checked_body_declaration_refs(value, output);
-                }
-            }
-        }
-        CheckedCoreBodyTerm::Variable { .. }
-        | CheckedCoreBodyTerm::IntegerLiteral { .. }
-        | CheckedCoreBodyTerm::ImportedDeclarationCall(_)
-        | CheckedCoreBodyTerm::PrimitiveLiteral(_)
-        | CheckedCoreBodyTerm::ConstructorReference(_)
-        | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
-        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
-        | CheckedCoreBodyTerm::ErasedOmegaSubterm
-        | CheckedCoreBodyTerm::Unreachable => {}
+        Ok::<(), std::convert::Infallible>(())
+    });
+    match result {
+        Ok(()) => (),
+        Err(never) => match never {},
     }
+}
+
+// Checked application identity, before runtime binder erasure or remapping.
+fn variable_application(
+    mut term: &CheckedCoreBodyTerm,
+) -> Option<(usize, Vec<&CheckedCoreBodyTerm>)> {
+    let mut args = Vec::new();
+    while let CheckedCoreBodyTerm::Application { function, argument } = term {
+        args.push(argument.as_ref());
+        term = function;
+    }
+    match term {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index } if !args.is_empty() => {
+            args.reverse();
+            Some((*de_bruijn_index, args))
+        }
+        _ => None,
+    }
+}
+
+fn checked_host_formals(
+    declaration: &checked_core::CheckedCoreDeclarationBodyView,
+) -> Result<(Vec<Option<Vec<u8>>>, &CheckedCoreBodyTerm), ErasureError> {
+    let mut erased = Vec::new();
+    let mut body = &declaration.body;
+    while let CheckedCoreBodyTerm::Lambda { erased_parameter, body: inner, .. } = body {
+        erased.push(*erased_parameter);
+        body = inner;
+    }
+    // The normalized Lambda domain has already unfolded HostIO to ITree.
+    // Recover the exact compiler-owned HostIO identity from the checked
+    // signature, not from an arbitrary ITree head or a source spelling.
+    let domains = checked_core::checked_pi_domains(&declaration.checked_type, erased.len())
+        .map_err(|reason| expression_lowering_error(&declaration.symbol, "host_answer_member_type", reason))?;
+    let formals = erased.into_iter().enumerate().map(|(position, erased)| {
+        (!erased).then(|| domains.get(position).cloned()).flatten()
+    }).collect();
+    Ok((formals, body))
+}
+
+fn host_answer_formal(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    owner: &StableSymbol,
+    formals: &[Option<Vec<u8>>],
+    depth: usize,
+    index: usize,
+    arity: usize,
+    host_io: &StableSymbol,
+) -> Result<Option<usize>, ErasureError> {
+    let Some(position) = depth.checked_sub(1).and_then(|last| last.checked_sub(index)) else {
+        return Ok(None);
+    };
+    let Some(Some(ty)) = formals.get(position) else { return Ok(None) };
+    let type_error = |reason: String| expression_lowering_error(owner, "host_answer_member_type", reason);
+    let Some(result) = checked_core::checked_pi_codomain_through_aliases(semantic, ty, arity, host_io)
+        .map_err(type_error)?
+    else {
+        return Ok(None);
+    };
+    let head = checked_core::checked_type_head_symbol(&result).map_err(type_error)?;
+    Ok((head.as_ref() == Some(host_io)).then_some(position))
+}
+
+fn refuse_uncertified_host_argument(
+    root: &StableSymbol,
+    member: &StableSymbol,
+    position: usize,
+) -> ErasureError {
+    expression_lowering_error(
+        root,
+        "host_answer_member_not_performed",
+        format!("{member} requires a host-lowered closure at formal parameter {}", position + 1),
+    )
+}
+
+fn direct_called_formals(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    member: &StableSymbol,
+    declaration: &checked_core::CheckedCoreDeclarationBodyView,
+    host_io: &StableSymbol,
+) -> Result<BTreeMap<usize, usize>, ErasureError> {
+    let (formals, body) = checked_host_formals(declaration)?;
+    let mut required = BTreeMap::new();
+    try_walk_checked_body(body, formals.len(), &mut |term, depth| {
+        if let Some((index, args)) = variable_application(term) {
+            let arity = args.len();
+            if let Some(position) =
+                host_answer_formal(semantic, member, &formals, depth, index, arity, host_io)?
+            {
+                if required.insert(position, arity).is_some_and(|prior| prior != arity) {
+                    return Err(refuse_uncertified_host_argument(member, member, position));
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(required)
+}
+
+fn member_host_arguments(
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    member: &StableSymbol,
+    stack: &[StableSymbol],
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    host_io: Option<&StableSymbol>,
+) -> Result<BTreeMap<usize, usize>, ErasureError> {
+    if stack.last() != Some(member) {
+        if let (Some(host_io), Some(declaration)) = (host_io, declarations.get(member)) {
+            return direct_called_formals(semantic, member, declaration, host_io);
+        }
+    }
+    Ok(BTreeMap::new())
+}
+
+fn try_walk_checked_body<E>(
+    term: &CheckedCoreBodyTerm,
+    depth: usize,
+    visit: &mut impl FnMut(&CheckedCoreBodyTerm, usize) -> Result<(), E>,
+) -> Result<(), E> {
+    visit(term, depth)?;
+    use CheckedCoreBodyTerm as T;
+    match term {
+        T::Lambda { body, .. } => try_walk_checked_body(body, depth + 1, visit)?,
+        T::Application { function, argument } => {
+            try_walk_checked_body(function, depth, visit)?;
+            try_walk_checked_body(argument, depth, visit)?;
+        }
+        T::Let { value, body, .. } => {
+            try_walk_checked_body(value, depth, visit)?;
+            try_walk_checked_body(body, depth + 1, visit)?;
+        }
+        T::Match(view) => {
+            try_walk_checked_body(&view.scrutinee, depth, visit)?;
+            for branch in &view.branches {
+                try_walk_checked_body(&branch.method, depth, visit)?;
+            }
+        }
+        T::PrimitiveApplication(view) => {
+            for argument in &view.arguments {
+                try_walk_checked_body(argument, depth, visit)?;
+            }
+        }
+        T::StructuralPair { first, second } => {
+            try_walk_checked_body(first, depth, visit)?;
+            try_walk_checked_body(second, depth, visit)?;
+        }
+        T::StructuralFirstProjection(base) | T::StructuralSecondProjection(base) => {
+            try_walk_checked_body(base, depth, visit)?;
+        }
+        T::RecordSigmaProjection(view) => try_walk_checked_body(&view.base, depth, visit)?,
+        T::RecordSigmaConstruction(view) => {
+            for field in &view.fields {
+                if let checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. } = field {
+                    try_walk_checked_body(value, depth, visit)?;
+                }
+            }
+        }
+        T::DictionaryConstruction(view) => {
+            for field in &view.fields {
+                if let checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. } = field {
+                    try_walk_checked_body(value, depth, visit)?;
+                }
+            }
+        }
+        T::Variable { .. } | T::IntegerLiteral { .. } | T::DirectDeclarationCall { .. }
+        | T::RecursiveDeclarationCall(_) | T::ImportedDeclarationCall(_) | T::PrimitiveLiteral(_)
+        | T::ConstructorReference(_) | T::ErasedConstructorArgument { .. }
+        | T::CarriedTypeArgument { .. } | T::ErasedOmegaSubterm | T::Unreachable => {}
+    }
+    Ok(())
 }
 
 fn admitted_recursive_member(
@@ -456,6 +579,7 @@ fn lower_emitted_member_call(
     path: &[u64],
     native_plans: &mut NativeLoweringPlanCollector,
     parent_oriented_frame: Option<u64>,
+    spine: Option<&CheckedHostSpineV1>,
 ) -> Result<Option<RuntimeExpr>, ErasureError> {
     let Some((symbol, level_args, arguments)) = direct_application_spine(term) else {
         return Ok(None);
@@ -484,6 +608,13 @@ fn lower_emitted_member_call(
     if erased_parameters.len() != arguments.len() {
         return Ok(None);
     }
+    let required = member_host_arguments(
+        semantic,
+        symbol,
+        stack,
+        declarations,
+        native_plans.host_answer_family.as_ref(),
+    )?;
     let mut args = Vec::with_capacity(arguments.len());
     for (index, (argument, erased)) in arguments.iter().zip(&erased_parameters).enumerate() {
         if *erased {
@@ -498,18 +629,22 @@ fn lower_emitted_member_call(
         }
         let mut child_path = path.to_vec();
         child_path.extend([11, index as u64]);
-        let argument = lower_body_term_with_plans(
-            argument,
-            declarations,
-            semantic,
-            stack,
-            root,
-            context_depth,
-            branch_remap,
-            &child_path,
-            native_plans,
-            parent_oriented_frame,
-        )?;
+        let arity = required.get(&index).copied();
+        let (argument, certified) = match spine {
+            Some(spine) if matches!(argument, CheckedCoreBodyTerm::Lambda { .. }) => {
+                lower_host_member_argument(
+                    argument, arity, declarations, semantic, stack, root, context_depth,
+                    spine, branch_remap, &child_path, Some(&mut *native_plans), parent_oriented_frame,
+                )?
+            }
+            _ => (lower_body_term_with_plans(
+                argument, declarations, semantic, stack, root, context_depth, branch_remap,
+                &child_path, native_plans, parent_oriented_frame,
+            )?, false),
+        };
+        if arity.is_some() && !certified {
+            return Err(refuse_uncertified_host_argument(root, symbol, index));
+        }
         refuse_performing_argument(
             root, &argument, &child_path, native_plans.performed_members.as_ref(),
         )?;
@@ -617,6 +752,7 @@ fn performed_bind_call(
         scrutinee_path,
         native_plans,
         parent_oriented_frame,
+        None,
     )?
     .ok_or_else(|| {
         expression_lowering_error(
@@ -1293,6 +1429,7 @@ struct PerformedMemberAuthority {
 #[derive(Clone)]
 struct NativeLoweringPlanCollector {
     performed_members: Option<PerformedMemberAuthority>,
+    host_answer_family: Option<StableSymbol>,
     joins: Option<NativeJoinPlanCollector>,
     oriented: OrientedSubcontinuationPlanCollector,
     bracket_constructor: Option<StableSymbol>,
@@ -1489,6 +1626,7 @@ impl NativeLoweringPlanCollector {
             .collect();
         Self {
             performed_members: None,
+            host_answer_family: None,
             joins: answer_symbols.map(NativeJoinPlanCollector::new),
             oriented: OrientedSubcontinuationPlanCollector::default(),
             bracket_constructor: None,
@@ -3336,7 +3474,63 @@ fn lower_checked_host_value(
     native_plans: Option<&mut NativeLoweringPlanCollector>,
     parent_oriented_frame: Option<u64>,
 ) -> Result<RuntimeExpr, ErasureError> {
+    lower_host_member_argument(
+        term, None, declarations, semantic, stack, root, context_depth, spine,
+        branch_remap, path, native_plans, parent_oriented_frame,
+    ).map(|(value, _)| value)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lower_host_member_argument(
+    term: &CheckedCoreBodyTerm,
+    required_arity: Option<usize>,
+    declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &checked_core::CheckedCoreSemanticInputs,
+    stack: &mut Vec<StableSymbol>,
+    root: &StableSymbol,
+    context_depth: usize,
+    spine: &CheckedHostSpineV1,
+    branch_remap: Option<&BranchBinderRemap>,
+    path: &[u64],
+    native_plans: Option<&mut NativeLoweringPlanCollector>,
+    parent_oriented_frame: Option<u64>,
+) -> Result<(RuntimeExpr, bool), ErasureError> {
     if let Some(native_plans) = native_plans {
+        if let Some(arity) = required_arity.filter(|arity| *arity > 1) {
+            let mut candidate = term;
+            let mut remap = branch_remap.cloned().unwrap_or_default();
+            let mut binders = Vec::with_capacity(arity);
+            for offset in 0..arity {
+                let CheckedCoreBodyTerm::Lambda { body, erased_parameter, .. } = candidate else {
+                    break;
+                };
+                binders.push((remap.runtime_depth(context_depth + offset), *erased_parameter));
+                remap = remap.enter_binding(*erased_parameter);
+                candidate = body;
+            }
+            if binders.len() == arity {
+                let mut trial = native_plans.clone();
+                match lower_checked_host_computation(
+                    candidate, declarations, semantic, stack, root, context_depth + arity,
+                    spine, Some(&remap), path, Some(&mut trial), parent_oriented_frame,
+                ) {
+                    Ok(mut body) => {
+                        for (depth, erased) in binders.into_iter().rev() {
+                            body = RuntimeExpr::LexicalClosure {
+                                captures: (0..depth).map(|i| RuntimeExpr::Var(i as u32)).collect(),
+                                params: if erased { Vec::new() } else { vec!["arg0".to_string()] },
+                                body: Box::new(body),
+                            };
+                        }
+                        *native_plans = trial;
+                        return Ok((body, true));
+                    }
+                    Err(ErasureError::ExpressionLowering { lane, .. })
+                        if lane == "unrecognized_checked_host_computation" => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
         let mut trial_plans = native_plans.clone();
         let (candidate, candidate_depth, entered_remap, is_lambda) =
             if let CheckedCoreBodyTerm::Lambda {
@@ -3378,15 +3572,15 @@ fn lower_checked_host_value(
                     let runtime_depth = branch_remap
                         .map(|remap| remap.runtime_depth(context_depth))
                         .unwrap_or(context_depth);
-                    Ok(RuntimeExpr::LexicalClosure {
+                    Ok((RuntimeExpr::LexicalClosure {
                         captures: (0..runtime_depth)
                             .map(|index| RuntimeExpr::Var(index as u32))
                             .collect(),
                         params: vec!["arg0".to_string()],
                         body: Box::new(body),
-                    })
+                    }, required_arity == Some(1)))
                 } else {
-                    Ok(body)
+                    Ok((body, false))
                 }
             }
             Err(ErasureError::ExpressionLowering { lane, .. })
@@ -3403,7 +3597,7 @@ fn lower_checked_host_value(
                     path,
                     native_plans,
                     parent_oriented_frame,
-                )
+                ).map(|value| (value, false))
             }
             Err(error) => Err(error),
         }
@@ -3416,7 +3610,7 @@ fn lower_checked_host_value(
             root,
             context_depth,
             branch_remap,
-        )
+        ).map(|value| (value, false))
     }
 }
 
@@ -3508,6 +3702,11 @@ fn lower_body_term_with_plans(
         });
     }
     if let Some((view, arguments)) = recursive_application_spine(term) {
+        if let Some((&position, _)) = member_host_arguments(
+            semantic, &view.symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
+        )?.first_key_value() {
+            return Err(refuse_uncertified_host_argument(root, &view.symbol, position));
+        }
         let call_template_id = native_plans.consume_recursive_invocation(
             &owner,
             view,
@@ -3544,6 +3743,11 @@ fn lower_body_term_with_plans(
         });
     }
     if let Some((symbol, level_args, arguments)) = direct_application_spine(term) {
+        if let Some((&position, _)) = member_host_arguments(
+            semantic, symbol, stack, declarations, native_plans.host_answer_family.as_ref(),
+        )?.first_key_value() {
+            return Err(refuse_uncertified_host_argument(root, symbol, position));
+        }
         reject_level_args(root, level_args)?;
         if let Some(declaration) = declarations.get(symbol) {
             let mut body = &declaration.body;
@@ -3975,6 +4179,7 @@ fn lower_body_term_with_plans(
                     &scrutinee_path,
                     native_plans,
                     nested_parent,
+                    None,
                 )?
             } else {
                 None
@@ -4376,6 +4581,7 @@ fn lower_checked_host_computation(
                     &scrutinee_path,
                     plans,
                     nested_oriented_parent,
+                    None,
                 )?
             } else {
                 None
@@ -4558,6 +4764,8 @@ fn lower_checked_host_computation(
                 && !stack.contains(symbol)
                 && !admitted_recursive_member(semantic, symbol)
             {
+                let required =
+                    member_host_arguments(semantic, symbol, stack, declarations, Some(&spine.host_io))?;
                 let authority = native_plans.as_deref().and_then(|plans| plans.performed_members.clone());
                 let mut values = Vec::new();
                 for (argument_index, (argument, erased)) in
@@ -4575,8 +4783,10 @@ fn lower_checked_host_computation(
                     }
                     let mut argument_path = path.to_vec();
                     argument_path.extend([4, argument_index as u64]);
-                    let argument = lower_checked_host_value(
+                    let arity = required.get(&argument_index).copied();
+                    let (argument, certified) = lower_host_member_argument(
                         argument,
+                        arity,
                         declarations,
                         semantic,
                         stack,
@@ -4588,6 +4798,9 @@ fn lower_checked_host_computation(
                         native_plans.as_deref_mut(),
                         parent_oriented_frame,
                     )?;
+                    if arity.is_some() && !certified {
+                        return Err(refuse_uncertified_host_argument(root, symbol, argument_index));
+                    }
                     refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
                     values.push(argument);
                 }
@@ -4595,6 +4808,7 @@ fn lower_checked_host_computation(
                 for erased in &erased_parameters {
                     inner_remap = inner_remap.enter_binding(*erased);
                 }
+                inner_remap.host_formal_base = context_depth;
                 stack.push(symbol.clone());
                 let lowered = lower_checked_host_computation(
                     declaration_body,
@@ -4637,6 +4851,7 @@ fn lower_checked_host_computation(
                     path,
                     plans,
                     parent_oriented_frame,
+                    Some(spine),
                 )? {
                     refuse_unperformed_host_answer(
                         root,
@@ -5015,6 +5230,36 @@ fn lower_checked_host_computation(
                 body: Box::new(call),
             }
         }));
+    }
+    if native_plans.is_some() {
+        if let (Some((index, arguments)), Some(declaration)) =
+            (variable_application(term), declarations.get(&owner))
+        {
+            let (formals, _) = checked_host_formals(declaration)?;
+            let Some(depth) = context_depth.checked_sub(branch_remap.map_or(0, |remap| remap.host_formal_base)) else {
+                return Err(expression_lowering_error(root, "host_answer_member_type", "missing lexical context for HostIO member"));
+            };
+            if host_answer_formal(semantic, &owner, &formals, depth, index, arguments.len(), &spine.host_io)?
+                .is_some()
+            {
+                let mut callee = lower_body_term_inner(
+                    term_application_head(term), declarations, semantic, stack, root,
+                    context_depth, branch_remap,
+                )?;
+                let authority = native_plans.as_deref().and_then(|plans| plans.performed_members.clone());
+                for (index, argument) in arguments.into_iter().enumerate() {
+                    let mut argument_path = path.to_vec();
+                    argument_path.extend([6, index as u64]);
+                    let argument = lower_checked_host_value(
+                        argument, declarations, semantic, stack, root, context_depth, spine,
+                        branch_remap, &argument_path, native_plans.as_deref_mut(), parent_oriented_frame,
+                    )?;
+                    refuse_performing_argument(root, &argument, &argument_path, authority.as_ref())?;
+                    callee = apply_runtime_callee(callee, vec![argument]);
+                }
+                return Ok(callee);
+            }
+        }
     }
     Err(expression_lowering_error(
         root,
@@ -5858,6 +6103,8 @@ fn lower_body_term(
 struct BranchBinderRemap {
     groups: Vec<BranchBinderGroup>,
     erased_binders: Vec<usize>,
+    // The context depth below the current inlined HostIO member's formals.
+    host_formal_base: usize,
 }
 
 #[derive(Clone)]

@@ -466,21 +466,14 @@ impl StaticTransitionPlan<'_> {
         })).chain(self.continuation_contexts.iter().map(|record| Some(record.raw_owner)));
         let fusion = self.static_continuation_fusions.installed_keys().iter()
             .flat_map(|record| [Some(record.producer_owner), Some(record.consumer_owner)]);
-        let effects = self.host_effect_seats.iter()
-            .flat_map(|record| [Some(record.producer_owner), Some(record.consumer_owner)]);
+        // Host effect seats and aggregate ownership close over the artifact,
+        // not each emitter. Their source owners remain provenance for D@K.
         let responses = self.static_response_continuations.iter().chain(self.bracket_rows.values())
             .flat_map(|record| [raw(record.base_owner()), Some(record.effect_source_owner()), Some(record.operation_source_owner())])
             .chain(self.handler_resumptions.iter().map(|record| raw(record.emission_owner)))
             .chain(self.relay_drive_pairs.keys().map(|(_, owner)| raw(*owner)))
             .chain(self.relay_routes.keys().map(|(_, owner, _)| raw(*owner)));
-        let aggregates = self.aggregate_ownership.iter().flat_map(|record| {
-            let emitter = match record.producer {
-                super::aggregates::AggregateOccurrenceProducer::Source(_) => None,
-                super::aggregates::AggregateOccurrenceProducer::SynthesizedUse { owner, .. } => raw(owner),
-            };
-            [record.owner, emitter]
-        })
-            .chain(self.recursive_residual_dispositions.iter().map(|record| raw(record.owner)))
+        let aggregates = self.recursive_residual_dispositions.iter().map(|record| raw(record.owner))
             .chain(self.recursive_carrier_boxed_stores.iter().map(|record| raw(record.owner)))
             .chain(self.producer_alternative_sets.iter().map(|record| raw(record.emission_owner)))
             .chain(self.checked_ih_environment_transports.iter().flat_map(|record| {
@@ -494,7 +487,7 @@ impl StaticTransitionPlan<'_> {
             super::selected_pending_calls::PendingCallAdmission::Refused(_)
             | super::selected_pending_calls::PendingCallAdmission::NotApplicable => None,
         }).flatten().map(raw);
-        if let Some(owner) = continuations.chain(fusion).chain(effects).chain(responses)
+        if let Some(owner) = continuations.chain(fusion).chain(responses)
             .chain(aggregates).chain(pending).flatten().find(|owner| excluded.contains(owner))
         {
             let origin = self.closure_arguments.specializations.iter()
