@@ -514,7 +514,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 62] = [
+    [ken_host::HostOpV1; 63] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -577,6 +577,7 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::MappingReadView,
     ken_host::HostOpV1::MappingWriteView,
     ken_host::HostOpV1::MappingAcquireFile,
+    ken_host::HostOpV1::BufferThaw,
 ];
 
 /// The seat contract of one admitted operation at one semantic ordinal.
@@ -834,6 +835,9 @@ fn host_effect_seat_contract(
         | (Op::MappingReadView, 3)
         | (Op::MappingWriteView, 0)
         | (Op::MappingWriteView, 3) => Some(phase_bearing_resource),
+        (Op::BufferThaw, 0) => Some(resource),
+        (Op::BufferThaw, 1) => Some(carried_exact_int),
+        (Op::BufferThaw, 2) => Some(carried_bytes),
         // RT-COMPMATCH-TREE-SCRUTINEE: the span start and length arrive from
         // prelude `spanBytes` as carried words. Both move together, as the
         // Mapping window family did: leaving one specialized-only makes a

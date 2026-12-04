@@ -5788,8 +5788,8 @@ fn ac1_a_specialized_constructor_scrutinee_still_selects_and_delivers() {
 /// not.
 /// **CLAIMED:** the original `D5` pair, ABI-A2's carried append/rename seats,
 /// ABI-S6's Mapping write payload, PX10 B2's Open Arg0 (F argv/null/live and
-/// R-NODES) and Push Arg2/3 (native smoke, operation-pair and F rows) are
-/// activated, and no others.
+/// R-NODES) and Push Arg2/3 (native smoke, operation-pair and F rows), and
+/// BufferThaw Arg2 (carried thaw payload) are activated, and no others.
 /// **THE GAP this closes:** a forbidden list only reddens on a seat someone
 /// thought to name. This scans the authoritative population and asserts the
 /// whole partition, so a new byte-span seat, or a later flip of one nobody
@@ -5863,6 +5863,7 @@ fn ac_4_byte_span_seats_are_activated_exactly_where_evidence_proved_them() {
                 ken_host::HostOpV1::MappingWriteView,
                 EffectSeatSlot::Argument(2),
             ),
+            (ken_host::HostOpV1::BufferThaw, EffectSeatSlot::Argument(2)),
         ],
         "the EITHER_PHASE byte-span inventory is not the evidence-backed set"
     );
@@ -6369,7 +6370,6 @@ fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_bound
         ken_host::HostOpV1::MonotonicTimerArm,
         ken_host::HostOpV1::MonotonicTimerDisarm,
         ken_host::HostOpV1::MonotonicTimerTake,
-        ken_host::HostOpV1::BufferThaw,
         ken_host::HostOpV1::NetAcceptNonblocking,
         ken_host::HostOpV1::NetReceiveNonblocking,
         ken_host::HostOpV1::NetSendNonblocking,

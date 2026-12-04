@@ -972,16 +972,17 @@ fn signal_claim_native_request_and_reply_known_answers() {
     assert_eq!((reply.tag, reply.detail, reply.bytes.len), (14, 0, 0));
 }
 
-/// Transition sentinel, retired by native BufferThaw parity. The C/Rust
-/// request layout is attested independently of admission to the native lane.
+/// Normative compatibility vector: the native wire decodes Target, start,
+/// and owned bytes. This measures decode, not host execution.
 #[test]
-fn buffer_thaw_layout_is_attested_but_not_admitted_to_native() {
+fn buffer_thaw_native_request_decodes_target_start_and_owned_bytes() {
     let op = HostOpV1::BufferThaw;
+    let mut backing = *b"?hello!";
     let request = BufferThawRequestV1 {
-        resource: 1,
+        resource: 17,
         start: 2,
         bytes: SliceV1 {
-            data: b"hello".as_ptr(),
+            data: backing[1..].as_ptr(),
             len: 5,
         },
     };
@@ -990,17 +991,18 @@ fn buffer_thaw_layout_is_attested_but_not_admitted_to_native() {
     let row = crate::HOST_EFFECT_ABI_V1_CATALOG.iter().find(|r| r.1 == 0x040A);
     assert_eq!(
         row,
-        Some(&("BufferThaw", 0x040A, "unavailable", "BufferThawRequestV1", 3, "HostReplyV1", 1))
+        Some(&("BufferThaw", 0x040A, "native", "BufferThawRequestV1", 3, "HostReplyV1", 1))
     );
     assert_eq!(
         crate::host_effect_wire_layout_v1(op).unwrap().request_offsets,
         [0, 8, 16, 24]
     );
-    assert_eq!(
-        require_native_operation_v1(op),
-        Err(crate::TerminalErrorV1::OperationUnavailable(op))
-    );
-    assert_eq!(unsafe { decode(op, &request) }.err(), Some(-3));
+    assert_eq!(require_native_operation_v1(op), Ok(()));
+    let (capability, resources, request) = unsafe { decode(op, &request) }.unwrap();
+    backing.fill(b'X');
+    assert_eq!(capability, None);
+    assert_eq!(resources, ResourceInputsV1::Target(token(17)));
+    assert_eq!(request, CanonicalRequestV1::BufferThaw { start: 2, bytes: b"hello".to_vec() });
 }
 
 /// Transition sentinel, retired by native nonblocking parity. The attested

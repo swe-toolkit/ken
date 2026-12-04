@@ -65,6 +65,22 @@ fn assert_success(case: &str, output: &Output) {
     assert_eq!(output.status.code(), Some(0), "{case}: {output:?}");
 }
 
+fn build_artifact(name: &str, artifacts: &Path, root: &Path) -> PathBuf {
+    let native = native_build(name, artifacts, root);
+    assert_success(name, &native);
+    let artifact = PathBuf::from(String::from_utf8(native.stdout).unwrap().trim());
+    assert!(artifact.starts_with(artifacts) && artifact.is_file());
+    artifact
+}
+
+fn assert_parity(name: &str, interpreted: &Output, native: &Output) {
+    assert_success(name, interpreted);
+    assert_success(name, native);
+    assert_eq!(native.status, interpreted.status, "{name}: status");
+    assert_eq!(native.stdout, interpreted.stdout, "{name}: stdout");
+    assert_eq!(native.stderr, interpreted.stderr, "{name}: stderr");
+}
+
 /// Durable invariant. MEASURED: the checked client's exit encodes exact
 /// bytes and span length, a capacity boundary, InvalidBounds with unchanged
 /// bytes, the same-range foreign-acquisition refusal, window replacement,
@@ -136,12 +152,12 @@ fn thaw_copies_exact_range_without_dispatching_invalid_admissions() {
     assert!(effects[3].resource_bindings.is_empty());
 }
 
-/// Durable invariant. MEASURED: the checked program slices the argument and
-/// sends a thawed span; a Rust peer reads exactly the middle byte then EOF.
-/// CLAIMED: computed Bytes can reach a stream via thaw. GAP: one octet cannot
-/// be partially sent; this does not assert a multi-byte write-all contract.
+/// Durable invariant. MEASURED: both lanes thaw the full argument and send
+/// its span; an independent peer reads the exact payload through EOF in each.
+/// CLAIMED: carried Bytes reach the stream unchanged via thaw. GAP: this is
+/// one small send, not a write-all contract across partial writes.
 #[test]
-fn thawed_computed_byte_reaches_independent_stream_peer() {
+fn thawed_argv_bytes_reach_independent_stream_peer_in_both_lanes() {
     let root = tempfile::Builder::new()
         .prefix("ken-thaw-")
         .tempdir_in("/tmp")
@@ -149,18 +165,27 @@ fn thawed_computed_byte_reaches_independent_stream_peer() {
     let path = root.path().join("peer.sock");
     let listener = UnixListener::bind(&path).unwrap();
     listener.set_nonblocking(true).unwrap();
-    let output = execute(
-        &fixture(SEND),
-        root.path(),
-        &[path.to_str().unwrap(), "xQy"],
-    );
-    assert_success("thaw and send", &output);
-    let (mut peer, _) = listener.accept().expect("the checked client connected");
-    peer.set_read_timeout(Some(std::time::Duration::from_secs(120)))
+    let artifacts = tempfile::tempdir_in(root.path()).unwrap();
+    let artifact = build_artifact(SEND, artifacts.path(), root.path());
+    let args = [path.to_str().unwrap(), "xQy"];
+    let read_peer = |lane| {
+        let (mut peer, _) = listener.accept().expect("the client connected");
+        peer.set_read_timeout(Some(std::time::Duration::from_secs(120)))
+            .unwrap();
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).expect("payload through EOF");
+        assert_eq!(bytes, b"xQy", "{lane}: peer payload");
+    };
+    let interpreted = execute(&fixture(SEND), root.path(), &args);
+    assert_success("interpreter thaw and send", &interpreted);
+    read_peer("interpreter");
+    let native = timed(artifact)
+        .current_dir(root.path())
+        .args(args)
+        .output()
         .unwrap();
-    let mut bytes = Vec::new();
-    peer.read_to_end(&mut bytes).expect("payload through EOF");
-    assert_eq!(bytes, b"Q");
+    assert_parity(SEND, &interpreted, &native);
+    read_peer("native");
 }
 
 /// Durable invariant. MEASURED: the peer observes ReadEof while inside the
@@ -192,7 +217,7 @@ fn repeat_close_and_post_close_send_and_receive_are_closed() {
 
 /// Durable invariant. MEASURED: the same early-close/EOF/bracket program
 /// builds and exits successfully on native too. CLAIMED: generic release
-/// already lowers for SocketStream. GAP: thaw has its own native sentinel.
+/// lowers for SocketStream. GAP: this does not exercise BufferThaw.
 #[test]
 fn close_socket_peer_eof_and_settlement_are_native() {
     let root = tempfile::tempdir().unwrap();
@@ -205,34 +230,29 @@ fn close_socket_peer_eof_and_settlement_are_native() {
     assert_success("native peer EOF before settlement", &output);
 }
 
-/// Transition sentinel: retire when BufferThaw is lowered natively.
-/// MEASURED: the thaw-only fixture runs under the interpreter, while native
-/// exits 1, produces no artifact, and its first error identifies FSOp.1034.
-/// CLAIMED: rejection is attributable to the represented-unavailable op.
-/// GAP: the separate stream native positive controls rule out an unrelated
-/// blanket failure, but this does not test any future thaw lowering.
+/// Durable invariant. MEASURED: both lanes accept the same sequence of
+/// thaw, range readback, invalid admissions, and stale-handle checks.
+/// CLAIMED: the native lane preserves the checked program's outcomes.
+/// GAP: the interpreter trace above independently measures non-dispatch.
 #[test]
-fn thaw_only_program_refuses_native_at_buffer_thaw() {
+fn thaw_ranges_and_resource_outcomes_match_in_both_lanes() {
     let root = tempfile::tempdir().unwrap();
-    assert_success(
-        "thaw-only interpreter",
-        &execute(&fixture(THAW_ONLY), root.path(), &[]),
-    );
     let out = tempfile::tempdir_in(root.path()).unwrap();
-    let output = native_build(THAW_ONLY, out.path(), root.path());
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let first = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("no native refusal: {stderr}"));
-    assert!(first.starts_with("error[N0001]"), "{stderr}");
-    let (_, cause) = first
-        .split_once("unsupported runtime-IR lowering: Effect: effect ")
-        .unwrap_or_else(|| panic!("untyped native refusal: {first}"));
-    assert!(
-        cause.ends_with("::FSOp.1034 is a represented unavailable lane"),
-        "{first}"
-    );
-    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    let artifact = build_artifact(THAW, out.path(), root.path());
+    let interpreted = execute(&fixture(THAW), root.path(), &[]);
+    let native = timed(artifact).current_dir(root.path()).output().unwrap();
+    assert_parity(THAW, &interpreted, &native);
+}
+
+/// Durable invariant. MEASURED: a single valid thaw succeeds in both lanes
+/// with the same outputs and exit. CLAIMED: the suspended continuation can
+/// consume a real thaw response. GAP: the independent peer checks the bytes.
+#[test]
+fn thaw_only_succeeds_in_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir_in(root.path()).unwrap();
+    let artifact = build_artifact(THAW_ONLY, out.path(), root.path());
+    let interpreted = execute(&fixture(THAW_ONLY), root.path(), &[]);
+    let native = timed(artifact).current_dir(root.path()).output().unwrap();
+    assert_parity(THAW_ONLY, &interpreted, &native);
 }

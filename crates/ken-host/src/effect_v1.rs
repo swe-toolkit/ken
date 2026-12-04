@@ -365,7 +365,8 @@ impl HostOpV1 {
             | Self::ReadinessWait
             | Self::ReadinessRearm
             | Self::SignalClaimOpen
-            | Self::SignalClaimTake => HostOpAvailabilityV1::NativeTested,
+            | Self::SignalClaimTake
+            | Self::BufferThaw => HostOpAvailabilityV1::NativeTested,
             Self::EventCounterOpen
             | Self::EventCounterAdd
             | Self::EventCounterTake
@@ -373,7 +374,6 @@ impl HostOpV1 {
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
-            | Self::BufferThaw
             | Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
             | Self::NetSendNonblocking
@@ -397,7 +397,6 @@ impl HostOpV1 {
                     | Self::MonotonicTimerArm
                     | Self::MonotonicTimerDisarm
                     | Self::MonotonicTimerTake
-                    | Self::BufferThaw
                     | Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
                     | Self::NetSendNonblocking
@@ -498,7 +497,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 62] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 63] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -561,6 +560,7 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 62] = [
     HostOpV1::ReadinessRearm,
     HostOpV1::SignalClaimOpen,
     HostOpV1::SignalClaimTake,
+    HostOpV1::BufferThaw,
 ];
 
 pub const HOST_EFFECT_ABI_V1_SCHEMA_VERSION: u32 = 1;
@@ -7337,8 +7337,8 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// the nonblocking socket, event counter, monotonic timer, and buffer
-    /// thaw operations. CLAIMED: no other native-unavailable operation gains
+    /// the nonblocking socket, event counter, and monotonic timer operations.
+    /// CLAIMED: no other native-unavailable operation gains
     /// executor admission. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
     /// The exception shrinks when native parity lands for each family.
@@ -7358,7 +7358,6 @@ mod tests {
             HostOpV1::MonotonicTimerArm,
             HostOpV1::MonotonicTimerDisarm,
             HostOpV1::MonotonicTimerTake,
-            HostOpV1::BufferThaw,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();

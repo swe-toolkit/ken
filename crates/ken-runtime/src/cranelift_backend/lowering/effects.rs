@@ -5207,6 +5207,39 @@ impl<'a> Lowering<'a> {
                         .stack_store(value, request, request_offset(index));
                 }
             }
+            ken_host::HostOpV1::BufferThaw => {
+                if capability.is_some() {
+                    return Err(unsupported(LoweringCause::Fragment,
+                        "Effect",
+                        "BufferThaw carried a capability",
+                    ));
+                }
+                let target = self.lower_resource_token_seat(
+                    builder,
+                    seats.operand(SEAT_0)?.1,
+                    "BufferThaw",
+                    "buffer",
+                )?;
+                let (start, valid) =
+                    self.narrow_positioned_int_seat(builder, &seats, 1, "thaw start")?;
+                let invalid = builder.ins().icmp_imm(
+                    cranelift_codegen::ir::condcodes::IntCC::Equal,
+                    valid,
+                    0,
+                );
+                let detail = builder
+                    .ins()
+                    .iconst(types::I64, RESOURCE_ERROR_INVALID_BOUNDS);
+                record_narrow_failure(builder, invalid, resource_error_reply_tag, detail);
+                let bytes = self.wire_bytes_seat(builder, &seats, SEAT_2)?;
+                if let Some((invalid, resource_code)) = bytes.refusal {
+                    record_narrow_failure(builder, invalid, resource_error_reply_tag, resource_code);
+                }
+                builder.ins().stack_store(target, request, request_offset(0));
+                builder.ins().stack_store(start, request, request_offset(1));
+                builder.ins().stack_store(bytes.pointer, request, request_offset(2));
+                builder.ins().stack_store(bytes.len, request, request_offset(3));
+            }
             ken_host::HostOpV1::MappingWriteView => {
                 if capability.is_some() {
                     return Err(unsupported(LoweringCause::Fragment,
@@ -5786,7 +5819,8 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::MappingAllocate
                 | ken_host::HostOpV1::MappingAcquireFile
                 | ken_host::HostOpV1::MappingReadView
-                | ken_host::HostOpV1::MappingWriteView => vec![
+                | ken_host::HostOpV1::MappingWriteView
+                | ken_host::HostOpV1::BufferThaw => vec![
                     success_tag,
                     wire.reply_error_tag as i64,
                     wire.reply_resource_error_tag as i64,
@@ -6051,6 +6085,7 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::MappingAcquireFile
                     | ken_host::HostOpV1::MappingReadView
                     | ken_host::HostOpV1::MappingWriteView
+                    | ken_host::HostOpV1::BufferThaw
                     | ken_host::HostOpV1::FsReadAt
                 | ken_host::HostOpV1::FsReadDirectoryBatch
                     | ken_host::HostOpV1::FsWriteAt
