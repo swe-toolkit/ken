@@ -11,7 +11,7 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{Decl, GlobalId, KernelError, Term};
 
 const GEOMETRY: &str = "Algorithm.Geometry.NatOrientation";
-const ACCEPTED: &str = include_str!("fixtures/geo_orient/accepted.ken");
+const ACCEPTED: &str = include_str!("fixtures/cat_geo_orient/accepted.ken");
 
 const AXIS_ACCEPTED: &str = r#"import Algorithm.Geometry.NatOrientation (orient, orient_shared_x, orient_shared_y)
 import Algorithm.Geometry.NatBox (Point, MkPoint)

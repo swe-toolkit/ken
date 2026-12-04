@@ -16,7 +16,7 @@ const LAWFUL_CLASSES: &str = "Core.Classes.LawfulClasses";
 const LAWFUL_FUNCTORS: &str = "Core.Classes.LawfulFunctors";
 const DERIVED: &str = "Data.Collections.Derived";
 const LAWFUL_FUNCTORS_KEN_MD: &str =
-    include_str!("../../../../catalog/packages/Core/Classes/LawfulFunctors.ken.md");
+    include_str!("../../../catalog/packages/Core/Classes/LawfulFunctors.ken.md");
 
 fn catalog_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

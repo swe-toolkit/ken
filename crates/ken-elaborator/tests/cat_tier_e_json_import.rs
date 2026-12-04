@@ -1,8 +1,8 @@
 //! Tier-E Json publication and strict-import controls.
 
-#[path = "../../tests/support/catalog_or.rs"]
+#[path = "support/catalog_or.rs"]
 mod catalog_or;
-#[path = "../../tests/support/catalog_publication.rs"]
+#[path = "support/catalog_publication.rs"]
 mod catalog_publication;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,7 @@ use ken_kernel::{Decl, GlobalId, Term};
 
 const JSON: &str = "Data.Serialization.Json";
 const JSON_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Data/Serialization/Json.ken.md");
+    include_str!("../../../catalog/packages/Data/Serialization/Json.ken.md");
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()

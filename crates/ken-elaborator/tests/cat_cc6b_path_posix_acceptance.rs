@@ -1,6 +1,6 @@
 //! CC6b `Capability.Filesystem.Path.Posix` acceptance.
 
-#[path = "../../tests/support/catalog_or.rs"]
+#[path = "support/catalog_or.rs"]
 mod catalog_or;
 
 use std::collections::BTreeSet;

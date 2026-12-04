@@ -15,7 +15,7 @@ use ken_elaborator::modules::PRELUDE_FLOOR_NAMES;
 use ken_elaborator::{literate, parser, Decl, ElabEnv, ExportForm};
 use ken_kernel::{Decl as KernelDecl, GlobalId, Term};
 
-#[path = "../../tests/support/catalog_or.rs"]
+#[path = "support/catalog_or.rs"]
 mod catalog_or;
 
 const ORDER: &str = "Data.Numeric.Nat.Order";

@@ -39,11 +39,11 @@ def listing(rows, matches):
 
 
 class Fixtures(unittest.TestCase):
-    def fixture(self, empty_index=None, formatter_relevant=True):
+    def fixture(self, empty_index=None, formatter_relevant=True, catalog_split=False):
         temporary = tempfile.TemporaryDirectory()
         root = Path(temporary.name) / "realized-shards"
         ordinary = [
-            ("fixture::bin", f"test_{index}")
+            ("fixture::cat_bin" if catalog_split and index >= 8 else "fixture::bin", f"test_{index}")
             for index in range(1, SHARD_COUNT if empty_index else SHARD_COUNT + 1)
         ]
         native = [
@@ -76,17 +76,23 @@ class Fixtures(unittest.TestCase):
                 (artifact / filename).write_text(json.dumps(listing(parity_rows, matches)))
         assignments = list(ordinary)
         eligible = set(ordinary + (corpus if formatter_relevant else []))
-        extra_assigned = False
+        corpus_assigned = set()
         for index in range(1, SHARD_COUNT + 1):
             identity = None if index == empty_index else assignments.pop(0)
             artifact = root / f"realized-shard-{index}"
             artifact.mkdir(parents=True)
             selected = set() if identity is None else {identity}
-            if selected and not extra_assigned and formatter_relevant:
-                selected.update(corpus)
-                extra_assigned = True
-            for name, matches in (("unfiltered-inventory.json", set(rows)), ("inventory.json", eligible), (f"selected-{index}.json", selected)):
-                value = listing(rows, matches)
+            def catalog(row):
+                return row[0].rpartition("::")[2].startswith("cat_")
+
+            lane = index >= 8 if catalog_split else None
+            visible = [row for row in rows if lane is not False or not catalog(row)]
+            available = eligible if lane is None else {row for row in eligible if catalog(row) == lane}
+            if selected and lane not in corpus_assigned and formatter_relevant:
+                selected.update(set(corpus) & available)
+                corpus_assigned.add(lane)
+            for name, matches in (("unfiltered-inventory.json", set(visible)), ("inventory.json", available), (f"selected-{index}.json", selected)):
+                value = listing(visible, matches)
                 value["rust-suites"]["empty"] = {"binary-id": "fixture::empty", "binary-name": "ordinary", "testcases": {}}
                 (artifact / name).write_text(json.dumps(value))
             terminal_records = [
@@ -103,15 +109,46 @@ class Fixtures(unittest.TestCase):
             }))
         return temporary
 
-    def run_fixture(self, temporary, formatter_relevant=True):
+    def run_fixture(self, temporary, formatter_relevant=True, catalog_split=False):
         return subprocess.run(
-            [sys.executable, str(SCRIPT)], cwd=temporary, text=True,
+            [sys.executable, str(SCRIPT), *(["--catalog-split"] if catalog_split else [])],
+            cwd=temporary, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
             env={**os.environ, "GITHUB_RUN_ID": "123",
                  "CI_FORMATTER_CORPUS_RELEVANT": "true" if formatter_relevant else "false"},
         )
 
-    def test_formatter_gate_only_exempts_two_exact_rows(self):
+    def test_catalog_split_preserves_both_lanes_with_or_without_formatter_parts(self):
+        for relevant in (True, False):
+            with self.fixture(formatter_relevant=relevant, catalog_split=True) as temporary:
+                result = self.run_fixture(temporary, formatter_relevant=relevant, catalog_split=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_catalog_split_rejects_a_pruned_language_inventory_and_a_cross_lane_selection(self):
+        for artifact, omitted, extra, error in (
+            ("unfiltered-inventory.json", ("fixture::bin", "test_1"), None,
+             "language unfiltered inventory differs"),
+            ("selected-8.json", None, ("fixture::bin", "test_1"),
+             "realized shard selection crosses its lane boundary"),
+        ):
+            with self.fixture(catalog_split=True) as temporary:
+                shard = 1 if omitted else 8
+                path = Path(temporary) / "realized-shards" / f"realized-shard-{shard}" / artifact
+                value = json.loads(path.read_text())
+                for key, suite in value["rust-suites"].copy().items():
+                    for row, metadata in suite["testcases"].items():
+                        identity = (suite["binary-id"], row)
+                        if identity == omitted:
+                            del value["rust-suites"][key]
+                            value["test-count"] -= 1
+                        if identity == extra:
+                            metadata["filter-match"]["status"] = "matches"
+                path.write_text(json.dumps(value))
+                result = self.run_fixture(temporary, catalog_split=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(error, result.stderr)
+
+    def test_formatter_gate_only_exempts_exact_rows(self):
         for relevant in (True, False):
             with self.fixture(formatter_relevant=relevant) as temporary:
                 result = self.run_fixture(temporary, formatter_relevant=relevant)

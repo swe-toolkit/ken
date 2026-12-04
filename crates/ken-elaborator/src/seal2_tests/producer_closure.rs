@@ -18,10 +18,13 @@ use ken_elaborator::ElabEnv;
 use ken_kernel::Term;
 
 use seal2_support::{
-    assert_confined, boundary_minters, carrier_closure, catalog_package_files, catalog_packages_dir,
-    catalog_root_facts, closed_producers, conservative_deep_producers, enumerate_producer_types,
-    head_only_producers, reaching_roots, result_type_produces, synthetic_facts, ALLOWED_SECTIONS,
+    assert_confined, boundary_minters, carrier_closure, closed_producers,
+    conservative_deep_producers, enumerate_producer_types, head_only_producers,
+    reaching_roots, result_type_produces, synthetic_facts, ALLOWED_SECTIONS,
 };
+
+#[cfg(feature = "catalog-unit-tests")]
+use seal2_support::{catalog_packages_dir, catalog_root_facts};
 
 fn carrier_former(env: &ElabEnv, carrier_name: &str) -> Term {
     Term::IndFormer {
@@ -274,12 +277,14 @@ fn closed_oracle_reaches_the_class_field_namespace() {
 /// roots for which the test can build an elaborated environment and run
 /// `closed_producers`. Removing an entry therefore makes admission fail before
 /// its loader can be skipped.
+#[cfg(feature = "catalog-unit-tests")]
 struct EnumeratedCarrierEnvironment {
     roots: &'static [&'static str],
     load: fn() -> ElabEnv,
     loaded_witnesses: &'static [&'static str],
 }
 
+#[cfg(feature = "catalog-unit-tests")]
 fn lawful_functors_surface() -> ElabEnv {
     let mut env = ElabEnv::new().expect("LawfulFunctors dependency environment");
     env.elaborate_module_from_roots(&[catalog_packages_dir()], "Core.Classes.LawfulFunctors")
@@ -287,6 +292,7 @@ fn lawful_functors_surface() -> ElabEnv {
     env
 }
 
+#[cfg(feature = "catalog-unit-tests")]
 fn effectful_classes_surface() -> ElabEnv {
     let mut env = ElabEnv::new().expect("EffectfulClasses dependency environment");
     env.elaborate_module_from_roots(&[catalog_packages_dir()], "Core.Classes.EffectfulClasses")
@@ -294,6 +300,7 @@ fn effectful_classes_surface() -> ElabEnv {
     env
 }
 
+#[cfg(feature = "catalog-unit-tests")]
 fn insertion_sort_surface() -> ElabEnv {
     let mut env = ElabEnv::new().expect("InsertionSort dependency environment");
     env.elaborate_module_from_roots(&[catalog_packages_dir()], "Algorithm.Sorting.InsertionSort")
@@ -301,6 +308,7 @@ fn insertion_sort_surface() -> ElabEnv {
     env
 }
 
+#[cfg(feature = "catalog-unit-tests")]
 fn graph_dependency_surface() -> ElabEnv {
     let mut env = ElabEnv::new().expect("Graphs.Dependency dependency environment");
     env.elaborate_module_from_roots(&[catalog_packages_dir()], "Algorithm.Graphs.Dependency")
@@ -308,6 +316,7 @@ fn graph_dependency_surface() -> ElabEnv {
     env
 }
 
+#[cfg(feature = "catalog-unit-tests")]
 fn decoder_surface() -> ElabEnv {
     let mut env = ElabEnv::new().expect("Decoder dependency environment");
     for provider in [
@@ -330,6 +339,7 @@ fn decoder_surface() -> ElabEnv {
     env
 }
 
+#[cfg(feature = "catalog-unit-tests")]
 const ENUMERATED_CARRIER_ENVIRONMENTS: &[EnumeratedCarrierEnvironment] = &[
     EnumeratedCarrierEnvironment {
         roots: &["Application/Configuration/Decoder.ken.md"],
@@ -372,31 +382,13 @@ const ENUMERATED_CARRIER_ENVIRONMENTS: &[EnumeratedCarrierEnvironment] = &[
     },
 ];
 
-/// The glob ranges over EVERY catalog package and classifies each Section (an
-/// unclassifiable root panics — pinned separately). Not a hardcoded list. (AC-4.)
-#[test]
-fn catalog_glob_ranges_over_every_package() {
-    let packages = catalog_package_files(); // panics on an unclassifiable root
-    assert!(
-        packages.len() >= 30,
-        "the glob must range over the whole catalog, found only {}",
-        packages.len()
-    );
-    for (section, path) in &packages {
-        assert!(
-            ALLOWED_SECTIONS.contains(&section.as_str()),
-            "package {} classified to a non-allowed Section `{section}`",
-            path.display()
-        );
-    }
-}
-
 /// The derived source-root confinement certificate (AC-4) + AC-7. Over the real
 /// catalog: every non-exempt root is admitted only if enumerated (Buffer/IO are
 /// non-exempt from their consumer signatures — this exercises the admission
 /// assertion against production data), else named and failed. The enumerated
 /// roots' canonical env (`prelude + Buffer + IO`) derives `{}` for both carriers
 /// — the AC-7 result and the conjunction's clause 1.
+#[cfg(all(test, feature = "catalog-unit-tests"))]
 #[test]
 fn catalog_source_root_confinement_certificate() {
     let facts = catalog_root_facts();
