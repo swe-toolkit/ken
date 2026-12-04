@@ -112,6 +112,7 @@ parity! {
     c7_kvis: 3, b"z";
     c8_pure: 4, b"";
     c8b_pure2: 4, b"";
+    v1_nobracket: 0, b"action\n";
 }
 
 // Refusal sentinel. MEASURED: native build refuses at go's fourth formal,

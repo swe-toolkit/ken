@@ -691,6 +691,7 @@ fn performed_bind_call(
     scrutinee_path: &[u64],
     native_plans: &mut NativeLoweringPlanCollector,
     parent_oriented_frame: Option<u64>,
+    spine: Option<&CheckedHostSpineV1>,
 ) -> Result<Option<(RuntimeExpr, usize)>, ErasureError> {
     if !computational || !view.computational_recursive_hypotheses {
         return Ok(None);
@@ -752,7 +753,7 @@ fn performed_bind_call(
         scrutinee_path,
         native_plans,
         parent_oriented_frame,
-        None,
+        spine,
     )?
     .ok_or_else(|| {
         expression_lowering_error(
@@ -4108,6 +4109,7 @@ fn lower_body_term_with_plans(
                 &direct_path,
                 native_plans,
                 parent_oriented_frame,
+                None,
             )? {
                 let branch = &view.branches[ret_branch];
                 let method =
@@ -4509,6 +4511,7 @@ fn lower_checked_host_computation(
                 &scrutinee_path,
                 plans,
                 parent_oriented_frame,
+                Some(spine),
             )? {
                 let branch = &view.branches[ret_branch];
                 let method =
@@ -4569,6 +4572,9 @@ fn lower_checked_host_computation(
         let scrutinee = if let Some(plans) = native_plans.as_deref_mut() {
             let mut scrutinee_path = path.to_vec();
             scrutinee_path.push(0);
+            // Certify only while classifying. In the real pass, performed_bind_call
+            // consumes performing binds, and data calls here must stay uncertified.
+            let scrutinee_spine = plans.performed_members.is_none().then_some(spine);
             let emitted_call = if computational {
                 lower_emitted_member_call(
                     &view.scrutinee,
@@ -4581,7 +4587,7 @@ fn lower_checked_host_computation(
                     &scrutinee_path,
                     plans,
                     nested_oriented_parent,
-                    None,
+                    scrutinee_spine,
                 )?
             } else {
                 None
