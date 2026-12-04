@@ -86,34 +86,38 @@ publication or landing result is claimed here.
 - why: the span minted by `thaw` is usable by the existing stream send
   operation and denotes the supplied bytes.
 
-### surface/ffi-io/buffer-thaw-native-refusal-transition
+### surface/ffi-io/buffer-thaw-native-tested-parity
 
-- promise class: transition sentinel — native thaw is deliberately
-  represented-unavailable in this slice.
+- promise class: durable invariant.
 - spec: §1.7.1 and §1.13.
-- given: native-build a checked client that reaches `thaw` with valid bounds
-  in a fresh empty artifact directory. Separately build and run the
-  stream-only loopback exchange from
+- given: run the same checked clients in both the checked interpreter and a
+  native build: the valid and end-at-capacity thaws in
+  `buffer-thaw-round-trip`; the negative-start, empty-input and
+  end-beyond-capacity pairs in
+  `buffer-thaw-admission-refusals-preserve-buffer`; and the retained-handle
+  retry in `buffer-thaw-after-settlement-is-closed`. Separately native-build
+  and run the stream-only loopback client from
   `surface/ffi-io/socket-loopback-exchange-and-eof` in
   `seed-stream-socket.md`, without `thaw`.
-- expect: the thaw build exits `1`, and the fresh artifact directory remains
-  empty after the refusal. Its first error is `N0001` with typed
-  `LoweringCause::Fragment`, identifying `thaw`'s `FSOp.1034`
-  represented-unavailable lane. The stream-only control builds and exchanges
-  its bytes.
-- controls: the stream-only native exchange rules out blanket refusal of
-  programs that use the existing socket lane.
-- why: this sentinel marks the represented-unavailable boundary, not a
-  permanent refusal. The Steward's native-thaw parity follow-on retires it
-  and adds a positive native-thaw observation; update
-  `crates/ken-runtime/src/native_execution_differential.rs`'s
-  `represented_unavailable_host_operations_match_the_px11_interpreter_boundary`
-  consumer at that transition. The stream-only control keeps the existing
-  native socket lane live meanwhile.
+- expect: both lanes return the exact supplied bytes for valid thaws, and
+  return `Err InvalidBounds` for each inadmissible range before any host call,
+  without changing retained bytes or live windows. Both return `Err Closed`
+  after settlement. The observations agree between lanes; valid native thaw
+  is no longer refused as represented-unavailable. The separate stream-only
+  native control exchanges its bytes. No diagnostic code or artifact-directory
+  behavior is pinned.
+- controls: the BufferThaw source clients, handles, buffer states, bounds and
+  bytes are identical in both lanes; only the execution lane changes. The
+  stream-only client excludes `thaw` and anchors the existing native socket
+  lane separately.
+- why: `NativeTested` requires native execution with the same copy, admission
+  and lifetime outcomes as the checked interpreter. This durable behavior
+  replaces the old represented-unavailable transition sentinel.
 
 ## Clean-room provenance
 
-These expectations are derived from first-party Ken Spec text, Architect
-AC-0 `evt_pd3knvsxk96g`, and first principles. No external, permissive,
-copyleft or `local/refs` material was consulted; an originality scan is not
-applicable.
+The existing expectations derive from first-party Ken Spec text, Architect
+AC-0 `evt_pd3knvsxk96g`, and first principles. The native-lane transition
+uses Spec child `353ebd438cf1a6981c89c4c20899687b9e7c94fe` and Architect
+ruling `evt_4m30j2adjp73q`. No external, permissive, copyleft or `local/refs`
+material was consulted; an originality scan is not applicable.
