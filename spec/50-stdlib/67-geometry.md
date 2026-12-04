@@ -24,7 +24,12 @@
 > SPEC-GEOMETRY-ORIENT-SCALE §22;
 > SPEC-GEOMETRY-ORIENT-REFLECT-DIAGONAL §23;
 > SPEC-GEOMETRY-AREA-SPLIT-X-SUM §24;
-> SPEC-GEOMETRY-AREA-SPLIT-Y-SUM §25).** Sections 1–4,
+> SPEC-GEOMETRY-AREA-SPLIT-Y-SUM §25;
+> SPEC-GEOMETRY-MANHATTAN-TRANSLATE §26;
+> SPEC-GEOMETRY-ORIENT-DIAGONAL-COLLINEAR §27;
+> SPEC-GEOMETRY-MANHATTAN-SCALE §28;
+> SPEC-GEOMETRY-AREA-HULL-INTERSECT-BOUND §29;
+> SPEC-GEOMETRY-MANHATTAN-BETWEEN-ADDITIVE §30).** Sections 1–4,
 > their catalog operations and checked laws, and their seeds are present
 > on main.
 > Section 4's package-owned roots-loader test executes its positive
@@ -2163,3 +2168,65 @@ probe, not a restriction on valid proofs of the stated type.
 
 NatBox's public checked-law count grows from forty-seven to forty-eight.
 No operation or law type from §§1–28 changes.
+
+## 30. A waypoint in the bounding box splits Manhattan distance
+
+> **Section 30 status: DRAFT v0 (SPEC-GEOMETRY-MANHATTAN-BETWEEN-ADDITIVE).**
+> Architect AC-0 (`evt_21hhfypnjzm7d`) checked the law in scratch on
+> `69bef7be0` with no new `Axiom`. The `arch_geo_d0` test passed 1/1;
+> with LawfulClasses, Conjunction, Transport, Nat Arithmetic and Nat
+> Order preloaded, the exact trusted `GlobalId` set stayed unchanged
+> (114 → 114) across the NatBox load and after the accepted client
+> prefix. NatBox owned no trusted identity. This is scratch evidence,
+> not assembled AC-T or official conformance execution.
+
+`Algorithm.Geometry.NatBox` must export the following public Transparent
+checked theorem. It is the sixth metric law in NatBox's §2 fence,
+immediately after `manhattan::scale` and before `contains_lo_corner`:
+
+```ken
+pub theorem manhattan_between_additive
+      (a : Point) (b : Point) (c : Point)
+    : IsTrue (contains (hull (MkBox a a) (MkBox c c)) b)
+      → Equal Nat (manhattan a c) (add (manhattan a b) (manhattan b c))
+```
+
+The sole premise says that the waypoint `b` lies in the hull of the
+singleton boxes at `a` and `c`. Each coordinate of `b` lies inclusively
+between the corresponding endpoint coordinates, regardless of their
+order on either axis. This includes endpoints and degenerate boxes.
+It does not require `b` to lie on a straight line between `a` and `c`.
+The conclusion is equality in the triangle bound of §2.1, not an
+unconditional reverse inequality. Use `manhattan_between_additive a b c`
+with a proof of the displayed containment.
+
+The proof matches on the three point binders and projects the two axis
+bounds with `proof left/right for bool_and`. The private
+`axis_distance_between` splits the distance on each axis. It reduces
+successor triples to their predecessors and uses symmetry for the
+reversed zero-endpoint case. Its private support lemmas are
+`axis_distance_between_zero`, `axis_distance_ordered` and
+`axis_distance_from_zero`. All four stay in NatBox's per-axis helper
+region immediately before `axis_distance_triangle`. Congruence rewrites
+the two axis distances and the existing `add_medial` regroups the sum
+into the two Manhattan legs. No new import, kernel or surface rule, or
+public export outside NatBox is needed.
+
+With `a = (0, 3)`, `c = (2, 0)` and `b = (1, 1)`, the hull ranges from
+`(0, 0)` to `(2, 3)` and contains `b`. The closed law application gives
+`5 = 3 + 2`. In contrast, `MkBox a c` alone is inverted on the y axis and
+does not contain `b`; it cannot replace the hull premise. The point
+`(3, 1)` lies outside the hull and gives split sum `5 + 2 = 7`, not `5`.
+This is a false unguarded equality, distinct from the false narrow
+containment claim.
+
+The open client cites the public law. On a fresh accepted prefix the
+same-form twin drops the premise but retains the law application. In
+D0 this refused with `KernelRejected(TypeMismatch)`: the application
+still needs the containment proof and has a function type, not the
+bare equality. Bare `Refl` and `Proved` under the open premise also
+refused in D0. The latter probes are observations about those proof
+forms, not required refusals or limits on valid proofs.
+
+NatBox's public checked-law count grows from forty-eight to forty-nine.
+No operation or law type from §§1–29 changes.

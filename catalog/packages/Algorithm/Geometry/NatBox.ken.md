@@ -3,7 +3,7 @@
 Points and axis-aligned boxes over `Nat` have total, exact membership and
 geometry operations. Six box-and-distance laws, ten structural
 commutativity, associativity, absorption, idempotence and distribution laws,
-five metric laws, two corner-membership laws, seven corner-wise containment
+six metric laws, two corner-membership laws, seven corner-wise containment
 laws, eight inclusion-order laws, three area laws, column-split and row-split
 area laws, a hull-intersection area bound, and three point-box laws carry
 kernel-checked generic proofs.
@@ -32,8 +32,8 @@ The two constructors are exported separately from their carrier types so a
 client can build a point and a box. Five original operations and six
 box-and-distance laws lead the definition; ten structural commutativity,
 associativity, absorption, idempotence and distribution laws follow
-intersection and hull, ahead of the five metric laws. The two corner-membership
-laws follow the five metric laws, and `contains_point_box` and
+intersection and hull, ahead of the six metric laws. The two corner-membership
+laws follow the six metric laws, and `contains_point_box` and
 `contains_point_box_equal` follow them. The corner-wise `inside` operation
 and its seven laws come next, then the eight
 inclusion-order laws, followed by `area`, its three laws, `area_point_box`,
@@ -990,7 +990,7 @@ Two points contained in `MkBox lo hi` are at most `manhattan lo hi` apart;
 an inverted box contains no point, so that bound needs no validity
 premise. Moving both points by the same offsets leaves the distance unchanged
 because each axis's two saturated differences cancel the shared offset.
-The four public theorems are supported by private per-axis proofs. No
+The six public metric laws are supported by private per-axis proofs. No
 additional numerical carrier or trusted arithmetic operation is needed.
 
 ```ken
@@ -1167,6 +1167,66 @@ pub proof scale for manhattan
       (add (mul (axis_distance px qx) k) (mul (axis_distance py qy) k))
       (mul_add_distrib_l (axis_distance px qx) (axis_distance py qy) k))
 
+pub theorem manhattan_between_additive
+      (a : Point) (b : Point) (c : Point)
+    : IsTrue (contains (hull (MkBox a a) (MkBox c c)) b)
+      → Equal Nat (manhattan a c) (add (manhattan a b) (manhattan b c)) =
+  match a {
+    MkPoint ax ay ↦
+      match b {
+        MkPoint bx by ↦
+          match c {
+            MkPoint cx cy ↦
+              λh.
+                let
+                  x_in_bounds : Bool = axis_contains (min ax cx) (max ax cx) bx;
+                  y_in_bounds : Bool = axis_contains (min ay cy) (max ay cy) by;
+                  x_split : Nat = add (axis_distance ax bx) (axis_distance bx cx);
+                  y_split : Nat = add (axis_distance ay by) (axis_distance by cy)
+                in
+                  trans
+                    Nat
+                    (add (axis_distance ax cx) (axis_distance ay cy))
+                    (add x_split y_split)
+                    (add
+                      (add (axis_distance ax bx) (axis_distance ay by))
+                      (add (axis_distance bx cx) (axis_distance by cy)))
+                    (trans
+                      Nat
+                      (add (axis_distance ax cx) (axis_distance ay cy))
+                      (add x_split (axis_distance ay cy))
+                      (add x_split y_split)
+                      (cong
+                        Nat
+                        Nat
+                        (axis_distance ax cx)
+                        x_split
+                        (add_right (axis_distance ay cy))
+                        (axis_distance_between
+                          ax
+                          bx
+                          cx
+                          ((proof left for bool_and) x_in_bounds y_in_bounds h)))
+                      (cong
+                        Nat
+                        Nat
+                        (axis_distance ay cy)
+                        y_split
+                        (add x_split)
+                        (axis_distance_between
+                          ay
+                          by
+                          cy
+                          ((proof right for bool_and) x_in_bounds y_in_bounds h))))
+                    (add_medial
+                      (axis_distance ax bx)
+                      (axis_distance bx cx)
+                      (axis_distance ay by)
+                      (axis_distance by cy))
+          }
+      }
+  }
+
 pub theorem contains_lo_corner
       (lo : Point) (hi : Point) (p : Point)
     : IsTrue (contains (MkBox lo hi) p) → IsTrue (contains (MkBox lo hi) lo) =
@@ -1282,6 +1342,138 @@ theorem axis_point_equal (c : Nat) (x : Nat) : IsTrue (axis_contains c c x) → 
       c
       ((proof right for bool_and) (leq_nat c x) (leq_nat x c) h)
       ((proof left for bool_and) (leq_nat c x) (leq_nat x c) h)
+
+theorem axis_distance_between
+      (a : Nat) (b : Nat) (c : Nat)
+    : IsTrue (axis_contains (min a c) (max a c) b)
+      → Equal Nat (axis_distance a c) (add (axis_distance a b) (axis_distance b c)) =
+  match a {
+    Zero ↦ axis_distance_between_zero b c;
+    Suc a2 ↦
+      match c {
+        Zero ↦
+          λh.
+            let
+              lower : Nat = axis_distance b Zero;
+              upper : Nat = axis_distance (Suc a2) b
+            in
+              trans
+                Nat
+                (axis_distance (Suc a2) Zero)
+                (axis_distance Zero (Suc a2))
+                (add upper lower)
+                (axis_distance_symm (Suc a2) Zero)
+                (trans
+                  Nat
+                  (axis_distance Zero (Suc a2))
+                  (add (axis_distance Zero b) (axis_distance b (Suc a2)))
+                  (add upper lower)
+                  (axis_distance_between_zero b (Suc a2) h)
+                  (trans
+                    Nat
+                    (add (axis_distance Zero b) (axis_distance b (Suc a2)))
+                    (add lower upper)
+                    (add upper lower)
+                    (trans
+                      Nat
+                      (add (axis_distance Zero b) (axis_distance b (Suc a2)))
+                      (add lower (axis_distance b (Suc a2)))
+                      (add lower upper)
+                      (cong
+                        Nat
+                        Nat
+                        (axis_distance Zero b)
+                        lower
+                        (add_right (axis_distance b (Suc a2)))
+                        (axis_distance_symm Zero b))
+                      (cong
+                        Nat
+                        Nat
+                        (axis_distance b (Suc a2))
+                        upper
+                        (add lower)
+                        (axis_distance_symm b (Suc a2))))
+                    ((proof comm for add) lower upper)));
+        Suc c2 ↦
+          match b {
+            Zero ↦ λh. absurd h;
+            Suc b2 ↦ axis_distance_between a2 b2 c2
+          }
+      }
+  }
+
+theorem axis_distance_between_zero
+      (b : Nat) (c : Nat)
+    : IsTrue (leq_nat b c)
+      → Equal Nat (axis_distance Zero c) (add (axis_distance Zero b) (axis_distance b c)) =
+  λh.
+    trans
+      Nat
+      (axis_distance Zero c)
+      (add b (axis_distance b c))
+      (add (axis_distance Zero b) (axis_distance b c))
+      (trans
+        Nat
+        (axis_distance Zero c)
+        c
+        (add b (axis_distance b c))
+        (axis_distance_from_zero c)
+        (axis_distance_ordered b c h))
+      (cong
+        Nat
+        Nat
+        b
+        (axis_distance Zero b)
+        (add_right (axis_distance b c))
+        (sym Nat (axis_distance Zero b) b (axis_distance_from_zero b)))
+
+theorem axis_distance_ordered
+      (b : Nat) (c : Nat)
+    : IsTrue (leq_nat b c) → Equal Nat c (add b (axis_distance b c)) =
+  match b {
+    Zero ↦
+      λh.
+        sym
+          Nat
+          (add Zero (axis_distance Zero c))
+          c
+          (trans
+            Nat
+            (add Zero (axis_distance Zero c))
+            (axis_distance Zero c)
+            c
+            ((proof zero_l for add) (axis_distance Zero c))
+            (axis_distance_from_zero c));
+    Suc b2 ↦
+      match c {
+        Zero ↦ λh. absurd h;
+        Suc c2 ↦
+          λh.
+            trans
+              Nat
+              (Suc c2)
+              (Suc (add b2 (axis_distance b2 c2)))
+              (add (Suc b2) (axis_distance b2 c2))
+              (cong
+                Nat
+                Nat
+                c2
+                (add b2 (axis_distance b2 c2))
+                Suc
+                (axis_distance_ordered b2 c2 h))
+              (sym
+                Nat
+                (add (Suc b2) (axis_distance b2 c2))
+                (Suc (add b2 (axis_distance b2 c2)))
+                ((proof suc_l for add) b2 (axis_distance b2 c2)))
+      }
+  }
+
+theorem axis_distance_from_zero (x : Nat) : Equal Nat (axis_distance Zero x) x =
+  match x {
+    Zero ↦ Proved;
+    Suc x2 ↦ cong Nat Nat (add Zero x2) x2 Suc ((proof zero_l for add) x2)
+  }
 
 theorem axis_distance_triangle
       (a : Nat) (b : Nat) (c : Nat)
@@ -3402,6 +3594,10 @@ coordinates by the same factor `k` multiplies the distance by `k`. The
 private `axis_distance_scale` uses `mul_sub_distrib_l` for each saturated
 subtraction and `mul_add_distrib_l` for their sum. The public proof then
 combines the two scaled axis distances using `mul_add_distrib_l` again.
+`manhattan_between_additive` projects membership onto both axes and splits
+both distances at the waypoint. The per-axis proof reduces three positive
+coordinates to their predecessors, using symmetry when the second endpoint
+is zero. `add_medial` then regroups the four distances into the two legs.
 
 `contains_lo_corner` and `contains_hi_corner` project both axis memberships
 from the point witness, apply the corresponding private
@@ -3516,13 +3712,15 @@ point on its inverted axis. `Eq Box` compares corners structurally rather
 than quotienting by membership. Hull computes a coordinatewise enclosure,
 including the corners of an empty input; it does not claim a least point-set
 union in the presence of differently represented empty boxes. Manhattan
-distance is exact and unsigned; its triangle inequality and zero-distance
-identity are proved. Corner-wise `inside` is directional and sufficient for
-point-set inclusion, but an empty inner box can be outside a second box by
-its corners despite having no points. Its converse law therefore requires
-a member of the inner box. The corner order is reflexive, transitive
-and antisymmetric; intersection is a greatest lower bound and hull a least
-upper bound for that order. So a box inside another
+distance is exact and unsigned; its triangle inequality is an equality
+when the waypoint is in the hull of the two endpoints' point boxes.
+This includes either endpoint and does not require collinearity. The
+zero-distance identity is also proved. Corner-wise `inside` is directional
+and sufficient for point-set inclusion, but an empty inner box can lie
+outside another box by its corners despite having no points. The converse
+therefore requires a member of the inner box. The corner order is reflexive,
+transitive and antisymmetric; intersection is a greatest lower bound and
+hull a least upper bound for that order. So a box inside another
 is its own intersection with it, and the outer box is their hull. The two
 mixed absorption laws return structural `Equal Box` to their shared left
 operand, without identifying boxes merely because they have the same points.
@@ -3547,11 +3745,10 @@ this interface.
 
 ## 7. Trust & derivation
 
-1. **Contract.** [Exact geometry, §§1–17, §20, §§24–26 and §§28–29](../../../../spec/50-stdlib/67-geometry.md)
-   specifies the seven operations and forty-eight public checked law types,
-   including the two structural distribution, two corner-membership,
-   inside-antisymmetry, three point-box and Manhattan translation and
-   scaling laws.
+1. **Contract.** [Exact geometry][geometry-spec], §§1–17, §20, §§24–26 and
+   §§28–30, specifies seven operations and forty-nine public checked law types,
+   including the structural distribution, corner-membership,
+   inside-antisymmetry, point-box and Manhattan metric laws.
 2. **Public API.** `Point`, `MkPoint`, `Box`, `MkBox`, `axis_contains`,
    `contains`, `intersect`, `hull`, `manhattan`, `intersect_sound`,
    `intersect_complete`, `hull_contains_left`, `hull_contains_right`,
@@ -3561,8 +3758,8 @@ this interface.
    `hull_intersect_distrib`, `manhattan_symm`,
    `manhattan_self`, `manhattan_triangle`, `manhattan_zero_equal`,
    `manhattan_box_diameter`, `manhattan::translate`, `manhattan::scale`,
-   `contains_lo_corner`, `contains_hi_corner`, `contains_point_box`,
-   `contains_point_box_equal`,
+   `manhattan_between_additive`, `contains_lo_corner`, `contains_hi_corner`,
+   `contains_point_box`, `contains_point_box_equal`,
    `inside`, `inside_sound`, `inside_refl`, `intersect_inside_left`,
    `intersect_inside_right`,
    `inside_hull_left`, `inside_hull_right`, `inside_complete`, `inside_trans`,
@@ -3645,6 +3842,10 @@ this interface.
    and a shared factor, then checks that scaling a distance of one by two
    gives a distance of two. Its package test checks both law uses, the
    independent distance controls, and the refusal of scaling invariance.
+   The [waypoint additivity seed][between-seed] states an open application,
+   a mixed-orientation split, an outside counterexample and a refused
+   application without the premise. Its [package test][between-test]
+   checks the corresponding clients and compares exact trusted identities.
    The [corner-membership seed](../../../../conformance/stdlib/geometry/seed-box-corner-membership.md)
    is authored in this candidate but has not been Ken-checked or officially
    conformance-run. The package-owned test checks both generic public laws and
@@ -3690,5 +3891,8 @@ this interface.
 
 [area-bound-seed]: ../../../../conformance/stdlib/geometry/seed-area-hull-intersect-bound.md
 [area-bound-test]: ../../../../crates/ken-elaborator/tests/cat_geometry_box_area_hull_intersect_bound.rs
+[between-seed]: ../../../../conformance/stdlib/geometry/seed-manhattan-between-additive.md
+[between-test]: ../../../../crates/ken-elaborator/tests/cat_geometry_manhattan_between_additive.rs
+[geometry-spec]: ../../../../spec/50-stdlib/67-geometry.md
 [id]: ../../../../conformance/stdlib/geometry/seed-box-intersect-hull-idempotence.md
 [scale-seed]: ../../../../conformance/stdlib/geometry/seed-manhattan-scale.md
