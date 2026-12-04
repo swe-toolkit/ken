@@ -11,12 +11,19 @@ use ken_elaborator::{parser, Decl, ElabEnv, ElabError, ImportKind};
 use ken_kernel::{Decl as KernelDecl, GlobalId, Term};
 
 const COMPARE: &str = "Core.Logic.Compare";
+
 const LAWFUL: &str = "Core.Classes.LawfulClasses";
+
 const DERIVED: &str = "Data.Collections.Derived";
+
 const TRANSPORT: &str = "Core.Logic.Transport";
+
 const POSIX: &str = "Capability.Filesystem.Path.Posix";
-const POSIX_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Filesystem/Path/Posix.ken.md");
+
+static POSIX_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Filesystem/Path/Posix.ken.md"))
+        .expect("catalog test fixture must be present")
+});
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -91,7 +98,7 @@ fn load_posix() -> LoadedPosix {
 }
 
 fn selective_imports() -> BTreeMap<String, BTreeSet<String>> {
-    let extracted = ken_elaborator::literate::extract_ken_md(POSIX_SOURCE)
+    let extracted = ken_elaborator::literate::extract_ken_md(&*POSIX_SOURCE)
         .expect("Posix literate source must extract");
     let declarations = parser::parse_decls(&extracted.source).expect("Posix source must parse");
     declarations
@@ -234,7 +241,7 @@ fn filesystem_path_posix_loader_visible_inventory_is_exact_and_usable() {
         "path_valid",
     ]);
     assert_eq!(
-        catalog_publication::published_module_surfaces(POSIX_SOURCE, POSIX, "posix"),
+        catalog_publication::published_module_surfaces(&*POSIX_SOURCE, POSIX, "posix"),
         expected
     );
 

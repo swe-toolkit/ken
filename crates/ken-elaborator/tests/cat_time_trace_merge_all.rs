@@ -10,9 +10,9 @@ use ken_elaborator::{Decl as SourceDecl, ElabEnv, ElabError};
 use ken_kernel::{Decl, KernelError};
 
 const TRACE: &str = "Data.Time.EventTrace";
-const ACCEPTED: &str = include_str!("fixtures/time_trace_merge_all/accepted.ken");
+const ACCEPTED: &str = include_str!("fixtures/cat_time_trace_merge_all/accepted.ken");
 const UNORDERED_PREMISE: &str =
-    include_str!("fixtures/time_trace_merge_all/ordered_premise_refused.ken");
+    include_str!("fixtures/cat_time_trace_merge_all/ordered_premise_refused.ken");
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -18,10 +18,13 @@
 //! vector only in the marker below — tests key on `ARGUMENT_LOOP_MARKER`, so
 //! the prose may be reworded without touching the assertions.
 
-use ken_elaborator::lexer::{Lexer, Token};
 use ken_elaborator::parser::parse_decls;
 use ken_elaborator::ElabError;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+#[path = "support/application_atom_if_census.rs"]
+mod census;
+use census::{has_argument_position_if, ken_fragments};
 
 /// The phrase that identifies the ARGUMENT LOOP as the producer. No other
 /// production emits it; the declaration parser's stray-token error enumerates
@@ -127,130 +130,6 @@ fn grouped_and_leading_if_are_unaffected() {
 fn ac_guard_unbroken_guarded_match_arms_still_parse() {
     parse_decls(GUARDED_ARM).expect("a guarded match arm must still parse");
     parse_decls(UNGUARDED_ARM).expect("an unguarded arm must still parse");
-}
-
-/// AC-INLINE-KEN-CENSUS. The fixture population includes Ken written inside
-/// Rust test files, which a sweep keyed on `.ken` / `.ken.md` cannot reach.
-///
-/// Four such files were found by four separate CI failures on the previous
-/// candidate and never by a census.
-///
-/// **The known answer is this suite's own `UNGROUPED_IF_ARG`, deliberately.**
-/// The first version of this control keyed on `lang_surface_if.rs` "because it
-/// contains an `if` in application-argument position" — and the same commit
-/// that shipped the control MIGRATED that `if` to the grouped form, so the
-/// control went on passing on legal leading-position `if`s and on one Rust
-/// `match` guard. **A known answer that the node's own fix can migrate away is
-/// not a known answer.** Worse, tightening the predicate correctly would have
-/// REDDENED it, so it was wired to fail on its own improvement.
-/// `UNGROUPED_IF_ARG` carries an argument-position `if` for exactly as long as
-/// this node exists and no fix of this node can remove it.
-#[test]
-fn ac_inline_ken_census_reaches_rust_test_sources() {
-    let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut sites: Vec<(String, usize, String)> = Vec::new();
-
-    for entry in std::fs::read_dir(&tests_dir).expect("tests dir").flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
-        // Test the KEN inside the string literals, not the Rust line. The Rust
-        // syntax around it (`:`, `"`, `=`) is what let a Rust `match` guard
-        // satisfy an earlier version.
-        for fragment in ken_fragments(&text) {
-            if has_argument_position_if(&fragment) {
-                sites.push((name.clone(), 0, fragment));
-            }
-        }
-    }
-
-    // The control is on the matching LINE, not the filename: the occurrence is
-    // the evidence, and a file can stop carrying one without anything failing.
-    assert!(
-        sites.iter().any(|(_, _, frag)| frag.contains(UNGROUPED_IF_ARG)),
-        "KNOWN-ANSWER CONTROL FAILED: the census must return the line carrying \
-         UNGROUPED_IF_ARG. A census that misses a member it is guaranteed to \
-         contain is blind, and its zero is not a measurement. Found: {sites:?}"
-    );
-}
-
-/// An application head followed by an UNGROUPED `if` — the shape `32 §3`
-/// forbids as an application argument.
-///
-/// **Driven by the real lexer, not a char-class approximation.** Three rounds
-/// of this control failed the same way: `" if "` minus `"(if "` admitted
-/// leading `if`, `else if` chains and Rust match guards; the repair then
-/// dropped every dotted head; the repair after that would have dropped the six
-/// reserved glyph names. A text heuristic has as many failure shapes as the
-/// grammar has atom productions, and each fix was "add the spelling I just
-/// found" rather than closing the class.
-///
-/// The structural characterisation closes it: **the token immediately before
-/// `KwIf` must be one that ENDS AN ATOM.** Then
-///
-///   `keep if …`      Ident   before KwIf  -> forbidden
-///   `M.f if …`       Ident   (dotted names lex as segments) -> forbidden
-///   `f::g Bool if …` ConId   -> forbidden
-///   `x ≤ y if …`     Ident   -> forbidden
-///   `keep (if …)`    LParen  before KwIf  -> legal, grouped
-///   `= if …`         Eq      -> legal, leading
-///   `… else if …`    KwElse  -> legal, chain
-///
-/// and the spelling of the head never enters the test at all.
-fn has_argument_position_if(fragment: &str) -> bool {
-    let Ok(tokens) = Lexer::lex(fragment) else {
-        // Not lexable as Ken (a Rust line, a `{placeholder}` template). Not a
-        // Ken fixture of this shape.
-        return false;
-    };
-    tokens
-        .windows(2)
-        .any(|pair| matches!(pair[1].0, Token::KwIf) && ends_an_atom(&pair[0].0))
-}
-
-/// Whether a token can END an application atom — i.e. whether an argument list
-/// could legitimately continue after it.
-///
-/// Enumerated over the token alphabet rather than over source spellings, which
-/// is what makes this closed against SPELLING: a name lexes to `Ident` /
-/// `ConId` however it is written — plain, dotted, `::`-qualified.
-///
-/// **Every arm is backed by a parser-verified case, and two candidate arms were
-/// REMOVED because the parser refuted them:**
-///
-///   `f ≤ if …`     the six glyph names, and `Operator` — parser ACCEPTS,
-///                  so a glyph before `if` is NOT this shape. Including them
-///                  made the predicate over-broad.
-///   `f [1] if …`   `RBracket` — rejects from a DIFFERENT producer, so it is
-///                  not evidence for this one.
-///
-/// Honest residual: `Nat`, `Str`, `CharLit` are verified representatives of the
-/// literal class; `IntLit`, `FloatLit`, `DecimalLit`, `Float32Lit`, `ByteStr`
-/// are the same atom production and are carried on that class argument, not on
-/// their own cases.
-fn ends_an_atom(token: &Token) -> bool {
-    matches!(
-        token,
-        Token::Ident(_)
-            | Token::ConId(_)
-            // literals
-            | Token::Nat(_)
-            | Token::IntLit(_)
-            | Token::FloatLit(_)
-            | Token::DecimalLit(_, _)
-            | Token::Float32Lit(_)
-            | Token::Str(_)
-            | Token::CharLit(_)
-            | Token::ByteStr(_)
-            // closers of a grouped / record atom
-            | Token::RParen
-            | Token::RBrace
-    )
 }
 
 /// The discriminating table — now the ANTI-DEGENERACY guard.
@@ -407,62 +286,6 @@ fn match_guards_are_an_accepted_false_positive() {
     );
 }
 
-/// No false negative anywhere in the test corpus — the sweep, not the table.
-///
-/// The table above is fragments I thought of. This walks every Ken fragment in
-/// every `tests/*.rs` file and holds the same one-directional standard against
-/// the population that actually exists. QA's point that a sweep must cover
-/// EXISTING fixtures and not just new ones is what this discharges.
-#[test]
-fn no_false_negative_across_the_test_corpus() {
-    let tests_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut checked = 0usize;
-    let mut misses: Vec<String> = Vec::new();
-    let mut reached_a_continuation_line = false;
-
-    for entry in std::fs::read_dir(&tests_dir).expect("tests dir").flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        for fragment in ken_fragments(&text) {
-            if fragment == CONTINUATION_LINE_FIXTURE {
-                reached_a_continuation_line = true;
-            }
-            let rejected_from_loop = match parse_decls(&fragment) {
-                Err(ElabError::ParseError { msg, .. }) => msg.contains(ARGUMENT_LOOP_MARKER),
-                _ => false,
-            };
-            if rejected_from_loop {
-                checked += 1;
-                if !has_argument_position_if(&fragment) {
-                    misses.push(format!("{}: {fragment}", path.display()));
-                }
-            }
-        }
-    }
-
-    assert!(misses.is_empty(), "FALSE NEGATIVES in the corpus: {misses:#?}");
-    // Positive control: a sweep that examined nothing proves nothing.
-    assert!(
-        checked > 0,
-        "the sweep found NO forbidden-shape fragment anywhere, so it cannot have \
-         demonstrated the absence of misses — the instrument did not reach"
-    );
-    // REACH control on THIS sweep's own extraction, not on `ken_fragments` in
-    // isolation. Measured: reverting only the sweep's extraction to per-line
-    // quote parity left every test green, because the extractor's own control
-    // calls `ken_fragments` directly and never learns what the sweep used.
-    assert!(
-        reached_a_continuation_line,
-        "the sweep never yielded a `\\`-continuation fragment, so its zero \
-         misses is a statement about what it looked at, not about the corpus"
-    );
-}
-
 /// QA condition (2): EVERY fixture this file exercises behaviourally, run
 /// through the one-directional check — not only the match guard QA found.
 ///
@@ -499,100 +322,6 @@ fn every_file_fixture_passes_the_one_directional_check() {
         "no fixture in FILE_FIXTURES is forbidden-shape, so the one-directional \
          check was vacuous over all of them"
     );
-}
-
-/// Every Rust string literal in `source`, decoded, tracked ACROSS lines.
-///
-/// **Per-line quote parity is unsound here and that is the whole reason this
-/// exists.** A `\`-continued literal puts Ken on physical lines carrying no
-/// `"` at all; splitting each line on `"` yields nothing for them and — worse —
-/// yields garbage for the line that closes the literal, because its quote count
-/// is odd. Measured on `lang_surface_if.rs` before this fix: lines 118-120
-/// produced ZERO fragments and line 121 produced `","`.
-///
-/// Errs toward OVER-extraction deliberately. Under the one-directional
-/// standard a spurious fragment costs nothing — it simply fails to parse — while
-/// a missed one is the fatal direction.
-///
-/// Residual, stated: `r"..."` raw strings and quotes inside `//` comments are
-/// not modelled. Neither appears in this corpus, and both would over-extract
-/// rather than under-extract if they did.
-fn ken_fragments(source: &str) -> Vec<String> {
-    #[derive(PartialEq)]
-    enum State {
-        Code,
-        LineComment,
-        BlockComment,
-        InString,
-    }
-
-    let mut out = Vec::new();
-    let mut state = State::Code;
-    let mut buffer = String::new();
-    let mut chars = source.chars().peekable();
-
-    while let Some(c) = chars.next() {
-        match state {
-            // Comments must be skipped, not scanned. This file's own doc
-            // comments discuss `"` characters, and treating those as literal
-            // delimiters desynchronises the tracker — which under-extracts,
-            // the fatal direction. Two earlier attempts failed here: a naive
-            // scan, then a scan plus a char-literal skip that ate three
-            // characters after every apostrophe in prose.
-            State::Code => match c {
-                '/' if chars.peek() == Some(&'/') => {
-                    chars.next();
-                    state = State::LineComment;
-                }
-                '/' if chars.peek() == Some(&'*') => {
-                    chars.next();
-                    state = State::BlockComment;
-                }
-                '"' => {
-                    buffer.clear();
-                    state = State::InString;
-                }
-                _ => {}
-            },
-            State::LineComment => {
-                if c == '\n' {
-                    state = State::Code;
-                }
-            }
-            State::BlockComment => {
-                if c == '*' && chars.peek() == Some(&'/') {
-                    chars.next();
-                    state = State::Code;
-                }
-            }
-            State::InString => match c {
-                '"' => {
-                    out.push(std::mem::take(&mut buffer));
-                    state = State::Code;
-                }
-                '\\' => match chars.next() {
-                    Some('n') => buffer.push('\n'),
-                    Some('t') => buffer.push('\t'),
-                    Some('r') => buffer.push('\r'),
-                    Some('0') => buffer.push('\0'),
-                    Some('\\') => buffer.push('\\'),
-                    Some('"') => buffer.push('"'),
-                    // `\` + newline is Rust line continuation: the newline AND
-                    // the following indentation are consumed. This is the case
-                    // a per-line extractor cannot see at all.
-                    Some('\n') => {
-                        while chars.peek().is_some_and(|n| n.is_whitespace() && *n != '\n') {
-                            chars.next();
-                        }
-                    }
-                    Some(other) => buffer.push(other),
-                    None => break,
-                },
-                _ => buffer.push(c),
-            },
-        }
-    }
-    out
 }
 
 /// Known answer for the extractor's cross-line tracking.

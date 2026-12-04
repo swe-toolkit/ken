@@ -11,18 +11,33 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{Decl, GlobalId, Term};
 
 const DC: &str = "Capability.Diagnostics.Core";
+
 const CURSOR: &str = "Capability.Parsing.Cursor";
+
 const DECODER: &str = "Capability.Parsing.Decoder";
+
 const NUMERIC: &str = "Capability.Parsing.Numeric";
+
 const PARSING: &str = "Capability.Parsing.Parsing";
+
 const ARGUMENTS: &str = "Capability.Process.Arguments";
+
 const TRANSPORT: &str = "Core.Logic.Transport";
-const NUMERIC_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Parsing/Numeric.ken.md");
-const PARSING_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Parsing/Parsing.ken.md");
-const ARGUMENTS_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Process/Arguments.ken.md");
+
+static NUMERIC_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Parsing/Numeric.ken.md"))
+        .expect("catalog test fixture must be present")
+});
+
+static PARSING_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Parsing/Parsing.ken.md"))
+        .expect("catalog test fixture must be present")
+});
+
+static ARGUMENTS_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Process/Arguments.ken.md"))
+        .expect("catalog test fixture must be present")
+});
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -326,7 +341,7 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
         "parse_nat_chars::nonempty",
     ]);
     assert_eq!(
-        catalog_publication::published_module_surfaces(NUMERIC_SOURCE, NUMERIC, "parsing_numeric"),
+        catalog_publication::published_module_surfaces(&*NUMERIC_SOURCE, NUMERIC, "parsing_numeric"),
         expected
     );
     let mut loaded = direct_numeric();
@@ -534,7 +549,7 @@ fn parsing_module_loader_visible_inventory_is_exact_and_coherent() {
         "valid_zero_width_span",
     ]);
     assert_eq!(
-        catalog_publication::published_module_surfaces(PARSING_SOURCE, PARSING, "parsing_module"),
+        catalog_publication::published_module_surfaces(&*PARSING_SOURCE, PARSING, "parsing_module"),
         expected
     );
     let mut loaded = direct_parsing();
@@ -796,7 +811,7 @@ fn process_arguments_loader_visible_inventory_is_exact_and_coherent() {
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(
-            ARGUMENTS_SOURCE,
+            &*ARGUMENTS_SOURCE,
             ARGUMENTS,
             "process_arguments",
         ),

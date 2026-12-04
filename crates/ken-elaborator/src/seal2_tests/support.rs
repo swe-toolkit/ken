@@ -68,6 +68,10 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub use super::catalog::{
+    catalog_package_files, catalog_packages_dir, classify_section, ALLOWED_SECTIONS,
+};
+
 use ken_elaborator::{
     extract_ken_md, parser, validate_ken_md_fences, ConstructorSignatureArg, Decl as SurfaceDecl,
     ElabEnv, ExplicitDataCtor, ExportForm, Expr, ImportKind, Type as SurfaceType,
@@ -522,30 +526,6 @@ pub fn conservative_deep_producers(env: &ElabEnv, carrier_name: &str) -> BTreeSe
 // Source-root closure (AC-4) — range over EVERY catalog package.
 // ---------------------------------------------------------------------------
 
-/// The controlled top-level catalog Sections (mirrors `catalog_taxonomy.rs`).
-/// Any package root outside this set is unclassifiable.
-pub const ALLOWED_SECTIONS: [&str; 7] = [
-    "Core",
-    "Data",
-    "Algorithm",
-    "Capability",
-    "Protocol",
-    "Application",
-    "Tooling",
-];
-
-/// Classify a catalog package's top-level Section, failing loudly (AC-5,
-/// source-root axis) on a root outside the controlled allowlist rather than
-/// silently covering fewer roots than claimed.
-pub fn classify_section(section: &str) -> &'static str {
-    ALLOWED_SECTIONS
-        .into_iter()
-        .find(|allowed| *allowed == section)
-        .unwrap_or_else(|| {
-            panic!("SEAL-2 catalog glob: package root `{section}` is not an allowed Section")
-        })
-}
-
 /// The landed Buffer + IO surface, loaded as its clients load it: through the
 /// strict roots loader. IO imports Buffer, so the flat-fence route can no
 /// longer stand for the pair. Every declaration either unit checks, private
@@ -568,47 +548,6 @@ pub fn landed_surface() -> ElabEnv {
         "every checked Buffer and IO declaration must be visible to the oracle"
     );
     env
-}
-
-/// The `catalog/packages` directory, relative to this crate.
-pub fn catalog_packages_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("catalog/packages")
-}
-
-/// Every `*.ken.md` package file under `catalog/packages`, each paired with its
-/// classified top-level Section (unclassifiable roots fail loudly). Sorted for
-/// determinism.
-pub fn catalog_package_files() -> Vec<(String, PathBuf)> {
-    let root = catalog_packages_dir();
-    let mut out = Vec::new();
-    collect_ken_md(&root, &root, &mut out);
-    out.sort_by(|a, b| a.1.cmp(&b.1));
-    out
-}
-
-fn collect_ken_md(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
-    for entry in fs::read_dir(dir).expect("read catalog dir") {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        let file_type = entry.file_type().expect("file type");
-        if file_type.is_dir() {
-            collect_ken_md(root, &path, out);
-        } else if path.to_string_lossy().ends_with(".ken.md") {
-            // The top-level Section is the first path component under `root`.
-            let rel = path.strip_prefix(root).expect("under catalog root");
-            let section = rel
-                .components()
-                .next()
-                .expect("package has a Section root")
-                .as_os_str()
-                .to_string_lossy()
-                .into_owned();
-            let section = classify_section(&section);
-            out.push((section.to_string(), path));
-        }
-    }
 }
 
 /// The sealed carrier type names, for the source-root confinement guard.

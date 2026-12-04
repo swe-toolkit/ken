@@ -13,72 +13,9 @@ use std::path::PathBuf;
 use ken_elaborator::{parser, Decl, ElabEnv, ElabError, ExportForm, ImportKind};
 use ken_kernel::GlobalId;
 
-const BYTES_KEYS: &str = "Data.Binary.BytesKeys";
+include!("../../tests/support/catalog_private/cat_bytes_keys_closeout.rs");
+
 const LAWFUL: &str = "Core.Classes.LawfulClasses";
-const BYTES_KEYS_KEN_MD: &str =
-    include_str!("../../../../catalog/packages/Data/Binary/BytesKeys.ken.md");
-
-fn catalog_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .join("catalog/packages")
-}
-
-fn load(module: &str) -> (ElabEnv, Vec<GlobalId>) {
-    let mut env = ElabEnv::new().expect("base environment");
-    let owned = env
-        .elaborate_module_from_roots(&[catalog_root()], module)
-        .unwrap_or_else(|error| panic!("{module} must isolated-roots-load: {error:?}"));
-    (env, owned)
-}
-
-#[derive(Debug)]
-struct PackageShape {
-    providers: BTreeSet<(String, String)>,
-    exports: BTreeSet<String>,
-    non_import_declarations: usize,
-}
-
-fn package_shape() -> PackageShape {
-    let extracted = ken_elaborator::literate::extract_ken_md(BYTES_KEYS_KEN_MD)
-        .expect("BytesKeys literate source must extract");
-    let declarations =
-        parser::parse_decls(&extracted.source).expect("BytesKeys extracted source must parse");
-    let mut providers = BTreeSet::new();
-    let mut exports = BTreeSet::new();
-    let mut non_import_declarations = 0;
-
-    for declaration in &declarations {
-        match declaration.unwrap_pub() {
-            Decl::ImportDecl { module, kind, .. } => match kind {
-                ImportKind::Selective(items) => {
-                    providers.extend(items.iter().map(|item| (module.clone(), item.name.clone())));
-                }
-                ImportKind::Qualified | ImportKind::Aliased(_) => {
-                    providers.insert((module.clone(), "*".to_owned()));
-                }
-            },
-            Decl::ExportDecl { form, .. } => {
-                non_import_declarations += 1;
-                let items = match form {
-                    ExportForm::Facade { items, .. } | ExportForm::InScope { items } => items,
-                };
-                exports.extend(
-                    items
-                        .iter()
-                        .map(|item| item.rename.clone().unwrap_or_else(|| item.name.clone())),
-                );
-            }
-            _ => non_import_declarations += 1,
-        }
-    }
-
-    PackageShape {
-        providers,
-        exports,
-        non_import_declarations,
-    }
-}
 
 fn instance_id(env: &ElabEnv, class: &str, head: &str) -> GlobalId {
     env.class_env
@@ -175,54 +112,4 @@ fn bytes_keys_direct_lawfulclasses_provider_is_exact() {
         shape.non_import_declarations, 0,
         "BytesKeys must remain a pure selective-import compatibility package"
     );
-}
-
-/// MEASURED: every semantic re-export item is queried through the already
-/// loaded BytesKeys module, and the successful set is empty. Relevant imported
-/// provider spellings plus an independent would-be local name each reject as
-/// exact qualified `UnboundName`. CLAIMED: BytesKeys publishes nothing and does
-/// not facade-export its provider. THE GAP: local publications are subsumed by
-/// the stronger empty-owned-inventory control; this test exhausts re-exports.
-#[test]
-fn bytes_keys_loader_visible_inventory_is_empty() {
-    let shape = package_shape();
-    let (mut env, _) = load(BYTES_KEYS);
-    let published = shape
-        .exports
-        .iter()
-        .filter(|surface| {
-            let alias = surface.replace("::", "_");
-            let source = format!("import {BYTES_KEYS} ({surface} as closeout_{alias})");
-            match env.elaborate_file(&source) {
-                Ok(_) => true,
-                Err(error) => {
-                    panic!("declared BytesKeys export {surface} was not loader-visible: {error:?}")
-                }
-            }
-        })
-        .cloned()
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        published,
-        BTreeSet::new(),
-        "BytesKeys loader-visible inventory must stay empty"
-    );
-
-    for name in [
-        "DecEq",
-        "uint8_deceq_eq",
-        "bytes_deceq_eq",
-        "bytes_keys_local_name",
-    ] {
-        let source = format!("import {BYTES_KEYS} ({name} as closeout_{name})");
-        match env.elaborate_file(&source) {
-            Err(ElabError::UnboundName { name: rejected, .. }) => {
-                assert_eq!(rejected, format!("{BYTES_KEYS}.{name}"));
-            }
-            Err(other) => {
-                panic!("BytesKeys import of {name} failed for the wrong reason: {other:?}")
-            }
-            Ok(_) => panic!("BytesKeys unexpectedly published {name}"),
-        }
-    }
 }
