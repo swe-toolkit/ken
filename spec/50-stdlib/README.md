@@ -610,9 +610,14 @@ no new `Axiom`, and unchanged scratch trust identity sets
 and NatBox checked exports, AC-2 seed and package-owned test. Scratch
 D0 and candidate-local checks are not official conformance-runner
 execution, CI, publication, landing or landed trust.
-Signed-coordinate geometry, Euclidean and floating-point distance,
-other dimensions, canonical empty boxes and point-set equality remain
-outside scope.
+Section 30 (SPEC-GEOMETRY-MANHATTAN-BETWEEN-ADDITIVE) specifies
+`manhattan_between_additive`: a waypoint inside the inclusive bounding
+box of two endpoints splits their Manhattan distance exactly, even
+when the endpoints have opposite order on the two axes. This is the
+sixth metric law in NatBox's definition block and brings NatBox to
+forty-nine public checked laws. Signed-coordinate geometry, Euclidean
+and floating-point distance, other dimensions, canonical empty boxes
+and point-set equality remain outside scope.
 
 The **exact rational-interval contract** is pinned in
 **`68-numerical.md`** §§1–26 (DRAFT v0;
