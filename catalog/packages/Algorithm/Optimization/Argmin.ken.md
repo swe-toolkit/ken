@@ -6,7 +6,8 @@ tie. `argmin_option` and `argmax_option` select from possibly empty lists,
 returning `None` for `Nil`. `least_k` takes up to `k` candidates in ascending
 cost order, retaining input order among equal-cost candidates. Both nonempty
 choices and `least_k` are unchanged by a cost transform that preserves and
-reflects every strict natural-cost comparison.
+reflects every strict natural-cost comparison. `greatest_k` takes the
+corresponding descending prefix, also keeping ties in input order.
 
 ## Contents
 
@@ -35,9 +36,10 @@ candidate equality.
 The minimum selector and its eleven laws lead, followed by its Option
 selector and eight laws. `cost_le`, `least_k` and their public laws follow
 before the maximum selector and its twelve laws, then its Option selector
-and eight laws. Each minimum or maximum selector's last law relates
+and eight laws. `cost_ge`, `greatest_k` and its eight laws follow the maximum
+Option selector. Each minimum or maximum selector's last law relates
 selection to mapping candidates.
-Private selection and least-k helpers close the definition. Natural-order
+Comparator-generic selection helpers close the definition. Natural-order
 facts come from `Data.Numeric.Nat.Order`; stable sorting, `take`, `map`,
 and their list laws come from `Data.Collections.Derived`.
 
@@ -440,9 +442,11 @@ pub theorem least_k_cheaper_class_selected
           (filter a (eq_from_ord a (cost_le a cost) z) (take a k (sort a (cost_le a cost) xs)))
           (filter a (eq_from_ord a (cost_le a cost) z) (sort a (cost_le a cost) xs))
           (filter a (eq_from_ord a (cost_le a cost) z) xs)
-          (least_k_cheaper_prefix
+          (sorted_prefix_class_complete
             a
-            cost
+            (cost_le a cost)
+            (λx. (proof refl for leq_nat) (cost x))
+            (λx. λq. λv. λxq. λqv. (proof trans for leq_nat) (cost x) (cost q) (cost v) xq qv)
             k
             (sort a (cost_le a cost) xs)
             ((proof sorted for sort)
@@ -453,7 +457,7 @@ pub theorem least_k_cheaper_class_selected
             y
             selected
             z
-            cheaper)
+            (lt_excludes_reverse_leq (cost z) (cost y) cheaper))
           ((proof stable_class for sort)
             a
             (cost_le a cost)
@@ -475,14 +479,15 @@ pub theorem least_k_separation
           (leq_nat (cost y) (cost z))
           (lt_nat (cost z) (cost y))
           (IsTrue (leq_nat (cost y) (cost z)))
-          (least_k_order_or_reverse_lt (cost y) (cost z))
+          (order_or_reverse_lt (cost y) (cost z))
           (λbound. bound)
           (λcheaper.
             absurd
               (unselected
-                (least_k_member_from_class_equal
+                (member_from_class_equal
                   a
-                  cost
+                  (cost_le a cost)
+                  (λx. (proof refl for leq_nat) (cost x))
                   z
                   (least_k a cost k xs)
                   xs
@@ -924,6 +929,202 @@ pub theorem argmax_option_map
         (f (argmax a (comp a b Nat cost f) (nonempty_cons a x rest)))
         (Some b)
         (argmax_map a b f cost (nonempty_cons a x rest))
+  }
+
+pub fn cost_ge (a : Type) (cost : a → Nat) (x : a) (y : a) : Bool = cost_le a cost y x
+
+pub fn greatest_k (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) : List a =
+  take a k (sort a (cost_ge a cost) xs)
+
+pub theorem greatest_k_length
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a)
+    : Equal Nat (length a (greatest_k a cost k xs)) (min k (length a xs)) =
+  trans
+    Nat
+    (length a (take a k (sort a (cost_ge a cost) xs)))
+    (min k (length a (sort a (cost_ge a cost) xs)))
+    (min k (length a xs))
+    ((proof length for take) a k (sort a (cost_ge a cost) xs))
+    (cong
+      Nat
+      Nat
+      (length a (sort a (cost_ge a cost) xs))
+      (length a xs)
+      (min k)
+      ((proof length for sort) a (cost_ge a cost) xs))
+
+pub theorem greatest_k_member
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (y : a)
+    : list_elem a y (greatest_k a cost k xs) → list_elem a y xs =
+  λmember.
+    (proof member for sort)
+      a
+      (cost_ge a cost)
+      xs
+      y
+      ((proof member for take) a k (sort a (cost_ge a cost) xs) y member)
+
+pub theorem greatest_k_sorted
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a)
+    : is_sorted a (cost_ge a cost) (greatest_k a cost k xs) =
+  (proof sorted for take)
+    a
+    (cost_ge a cost)
+    k
+    (sort a (cost_ge a cost) xs)
+    ((proof sorted for sort)
+      a
+      (cost_ge a cost)
+      (λx. λy. (proof total for leq_nat) (cost y) (cost x))
+      xs)
+
+pub theorem greatest_k_ties_earliest
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (w : a)
+    : Equal
+        (List a)
+        (filter a (eq_from_ord a (cost_ge a cost) w) (greatest_k a cost k xs))
+        (take
+          a
+          (length a (filter a (eq_from_ord a (cost_ge a cost) w) (greatest_k a cost k xs)))
+          (filter a (eq_from_ord a (cost_ge a cost) w) xs)) =
+  trans
+    (List a)
+    (filter a (eq_from_ord a (cost_ge a cost) w) (take a k (sort a (cost_ge a cost) xs)))
+    (take
+      a
+      (length
+        a
+        (filter a (eq_from_ord a (cost_ge a cost) w) (take a k (sort a (cost_ge a cost) xs))))
+      (filter a (eq_from_ord a (cost_ge a cost) w) (sort a (cost_ge a cost) xs)))
+    (take
+      a
+      (length
+        a
+        (filter a (eq_from_ord a (cost_ge a cost) w) (take a k (sort a (cost_ge a cost) xs))))
+      (filter a (eq_from_ord a (cost_ge a cost) w) xs))
+    ((proof filter_prefix for take)
+      a
+      (eq_from_ord a (cost_ge a cost) w)
+      k
+      (sort a (cost_ge a cost) xs))
+    (cong
+      (List a)
+      (List a)
+      (filter a (eq_from_ord a (cost_ge a cost) w) (sort a (cost_ge a cost) xs))
+      (filter a (eq_from_ord a (cost_ge a cost) w) xs)
+      (λclass_members.
+        take
+          a
+          (length a (filter a (eq_from_ord a (cost_ge a cost) w) (greatest_k a cost k xs)))
+          class_members)
+      ((proof stable_class for sort)
+        a
+        (cost_ge a cost)
+        (λx. λy. (proof total for leq_nat) (cost y) (cost x))
+        (λx. λy. λz. λxy. λyz. (proof trans for leq_nat) (cost z) (cost y) (cost x) yz xy)
+        w
+        xs))
+
+pub theorem greatest_k_costlier_class_selected
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (y : a) (z : a)
+    : list_elem a y (greatest_k a cost k xs)
+      → list_elem a z xs
+      → Equal Bool (lt_nat (cost y) (cost z)) True
+      → Equal
+        (List a)
+        (filter a (eq_from_ord a (cost_ge a cost) z) (greatest_k a cost k xs))
+        (filter a (eq_from_ord a (cost_ge a cost) z) xs) =
+  λselected.
+    λz_member.
+      λcostlier.
+        trans
+          (List a)
+          (filter a (eq_from_ord a (cost_ge a cost) z) (take a k (sort a (cost_ge a cost) xs)))
+          (filter a (eq_from_ord a (cost_ge a cost) z) (sort a (cost_ge a cost) xs))
+          (filter a (eq_from_ord a (cost_ge a cost) z) xs)
+          (sorted_prefix_class_complete
+            a
+            (cost_ge a cost)
+            (λx. (proof refl for leq_nat) (cost x))
+            (λx. λq. λv. λxq. λqv. (proof trans for leq_nat) (cost v) (cost q) (cost x) qv xq)
+            k
+            (sort a (cost_ge a cost) xs)
+            ((proof sorted for sort)
+              a
+              (cost_ge a cost)
+              (λx. λq. (proof total for leq_nat) (cost q) (cost x))
+              xs)
+            y
+            selected
+            z
+            (lt_excludes_reverse_leq (cost y) (cost z) costlier))
+          ((proof stable_class for sort)
+            a
+            (cost_ge a cost)
+            (λx. λq. (proof total for leq_nat) (cost q) (cost x))
+            (λx. λq. λv. λxq. λqv. (proof trans for leq_nat) (cost v) (cost q) (cost x) qv xq)
+            z
+            xs)
+
+pub theorem greatest_k_separation
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (y : a) (z : a)
+    : list_elem a y (greatest_k a cost k xs)
+      → list_elem a z xs
+      → (list_elem a z (greatest_k a cost k xs) → Bottom)
+      → IsTrue (leq_nat (cost z) (cost y)) =
+  λselected.
+    λinput_member.
+      λunselected.
+        or_cases
+          (leq_nat (cost z) (cost y))
+          (lt_nat (cost y) (cost z))
+          (IsTrue (leq_nat (cost z) (cost y)))
+          (order_or_reverse_lt (cost z) (cost y))
+          (λbound. bound)
+          (λcostlier.
+            absurd
+              (unselected
+                (member_from_class_equal
+                  a
+                  (cost_ge a cost)
+                  (λx. (proof refl for leq_nat) (cost x))
+                  z
+                  (greatest_k a cost k xs)
+                  xs
+                  (greatest_k_costlier_class_selected
+                    a
+                    cost
+                    k
+                    xs
+                    y
+                    z
+                    selected
+                    input_member
+                    costlier)
+                  input_member)))
+
+pub theorem greatest_k_one_nil
+      (a : Type) (cost : a → Nat)
+    : Equal (List a) (greatest_k a cost (Suc Zero) (Nil a)) (Nil a) =
+  Proved
+
+pub theorem greatest_k_one_cons
+      (a : Type) (cost : a → Nat) (x : a) (rest : List a)
+    : Equal
+        (List a)
+        (greatest_k a cost (Suc Zero) (Cons a x rest))
+        (Cons a (argmax a cost (nonempty_cons a x rest)) (Nil a)) =
+  match rest {
+    Nil ↦ Refl;
+    Cons y ys ↦
+      greatest_k_sort_cons_step
+        a
+        cost
+        x
+        y
+        ys
+        (sort a (cost_ge a cost) (Cons a y ys))
+        (greatest_k_one_cons a cost y ys)
   }
 
 fn argmin_from (a : Type) (cost : a → Nat) (x : a) (rest : List a) : a =
@@ -1706,286 +1907,283 @@ theorem argmax_option_greatest_base
     Cons x rest ↦ argmax_greatest a cost (nonempty_cons a x rest)
   }
 
-theorem least_k_sorted_head_bound
+fn bool_transitive (a : Type) (r : a → a → Bool) : Prop =
+  (x : a)
+    → (y : a)
+    → (z : a)
+    → Equal Bool
+    (r x y)
+    True → Equal Bool
+    (r y z)
+    True → Equal Bool
+    (r x z)
+    True
+
+theorem sorted_head_bound
       (a : Type)
-      (cost : a → Nat)
+      (r : a → a → Bool)
+      (r_refl : (x : a) → Equal Bool (r x x) True)
+      (r_trans : bool_transitive a r)
       (h : a)
       (t : List a)
-      (ordered : is_sorted a (cost_le a cost) (Cons a h t))
-    : (q : a) → list_elem a q (Cons a h t) → Equal Bool (leq_nat (cost h) (cost q)) True =
+      (ordered : is_sorted a r (Cons a h t))
+    : (q : a) → list_elem a q (Cons a h t) → Equal Bool (r h q) True =
   λq.
     λmember.
       elim_trunc
-        (Equal Bool (leq_nat (cost h) (cost q)) True)
+        (Equal Bool (r h q) True)
         (λcase.
           match case {
-            Inl same ↦
-              J
-                (λv _. Equal Bool (leq_nat (cost h) (cost v)) True)
-                ((proof refl for leq_nat) (cost h))
-                (sym a q h same);
-            Inr later ↦
-              list_sorted_head_bounded
-                a
-                (cost_le a cost)
-                (λx.
-                  λy. λz. λxy. λyz. (proof trans for leq_nat) (cost x) (cost y) (cost z) xy yz)
-                h
-                t
-                ordered
-                q
-                later
+            Inl same ↦ J (λv _. Equal Bool (r h v) True) (r_refl h) (sym a q h same);
+            Inr later ↦ list_sorted_head_bounded a r r_trans h t ordered q later
           })
         member
 
-theorem least_k_class_is_not_cheaper
+theorem sorted_class_excluded
       (a : Type)
-      (cost : a → Nat)
+      (r : a → a → Bool)
+      (r_trans : bool_transitive a r)
       (z : a)
       (h : a)
       (q : a)
-      (head_le_q : Equal Bool (leq_nat (cost h) (cost q)) True)
-      (z_lt_h : Equal Bool (lt_nat (cost z) (cost h)) True)
-    : Equal Bool (eq_from_ord a (cost_le a cost) z q) True → Bottom =
-  λsame_cost.
+      (head_q : Equal Bool (r h q) True)
+      (strict : Equal Bool (r h z) False)
+    : Equal Bool (eq_from_ord a r z q) True → Bottom =
+  λsame_class.
     trans
       Bool
       True
-      (lt_nat (cost z) (cost h))
+      (r h z)
       False
-      (sym Bool (lt_nat (cost z) (cost h)) True z_lt_h)
-      ((proof leq_not_lt for lt_nat)
-        (cost h)
-        (cost z)
-        ((proof trans for leq_nat)
-          (cost h)
-          (cost q)
-          (cost z)
-          head_le_q
-          ((proof right for bool_and)
-            (leq_nat (cost z) (cost q))
-            (leq_nat (cost q) (cost z))
-            same_cost)))
+      (sym
+        Bool
+        (r h z)
+        True
+        (r_trans h q z head_q ((proof right for bool_and) (r z q) (r q z) same_class)))
+      strict
 
-theorem least_k_no_cheaper_sorted_class
+theorem no_sorted_class
       (a : Type)
-      (cost : a → Nat)
+      (r : a → a → Bool)
+      (r_refl : (x : a) → Equal Bool (r x x) True)
+      (r_trans : bool_transitive a r)
       (z : a)
       (h : a)
       (t : List a)
-      (ordered : is_sorted a (cost_le a cost) (Cons a h t))
-      (z_lt_h : Equal Bool (lt_nat (cost z) (cost h)) True)
-    : Equal (List a) (filter a (eq_from_ord a (cost_le a cost) z) (Cons a h t)) (Nil a) =
+      (ordered : is_sorted a r (Cons a h t))
+      (strict : Equal Bool (r h z) False)
+    : Equal (List a) (filter a (eq_from_ord a r z) (Cons a h t)) (Nil a) =
   (proof empty_if_none for filter)
     a
-    (eq_from_ord a (cost_le a cost) z)
+    (eq_from_ord a r z)
     (Cons a h t)
     (λq.
       λmember.
         bool_false_of_not_true
-          (eq_from_ord a (cost_le a cost) z q)
-          (least_k_class_is_not_cheaper
+          (eq_from_ord a r z q)
+          (sorted_class_excluded
             a
-            cost
+            r
+            r_trans
             z
             h
             q
-            (least_k_sorted_head_bound a cost h t ordered q member)
-            z_lt_h))
+            (sorted_head_bound a r r_refl r_trans h t ordered q member)
+            strict))
 
-fn least_k_filter_step (a : Type) (h : a) (tail : List a) (keep : Bool) : List a =
+fn class_filter_step (a : Type) (h : a) (tail : List a) (keep : Bool) : List a =
   match keep {
     True ↦ Cons a h tail;
     False ↦ tail
   }
 
-theorem least_k_cheaper_prefix
-      (a : Type) (cost : a → Nat) (k : Nat) (sorted : List a)
-    : is_sorted a (cost_le a cost) sorted
+theorem sorted_prefix_class_complete
+      (a : Type)
+      (r : a → a → Bool)
+      (r_refl : (x : a) → Equal Bool (r x x) True)
+      (r_trans : bool_transitive a r)
+      (k : Nat)
+      (sorted : List a)
+    : is_sorted a r sorted
       → (y : a)
       → list_elem a y (take a k sorted)
       → (z : a)
-      → Equal Bool (lt_nat (cost z) (cost y)) True
+      → Equal Bool (r y z) False
       → Equal
         (List a)
-        (filter a (eq_from_ord a (cost_le a cost) z) (take a k sorted))
-        (filter a (eq_from_ord a (cost_le a cost) z) sorted) =
+        (filter a (eq_from_ord a r z) (take a k sorted))
+        (filter a (eq_from_ord a r z) sorted) =
   match k {
-    Zero ↦ λordered. λy. λmember. λz. λcheaper. absurd member;
+    Zero ↦ λordered. λy. λmember. λz. λstrict. absurd member;
     Suc m ↦
       match sorted {
-        Nil ↦ λordered. λy. λmember. λz. λcheaper. absurd member;
+        Nil ↦ λordered. λy. λmember. λz. λstrict. absurd member;
         Cons h t ↦
           λordered.
             λy.
               λmember.
                 λz.
-                  λcheaper.
+                  λstrict.
                     elim_trunc
                       (Equal
                         (List a)
-                        (filter
-                          a
-                          (eq_from_ord a (cost_le a cost) z)
-                          (take a (Suc m) (Cons a h t)))
-                        (filter a (eq_from_ord a (cost_le a cost) z) (Cons a h t)))
+                        (filter a (eq_from_ord a r z) (take a (Suc m) (Cons a h t)))
+                        (filter a (eq_from_ord a r z) (Cons a h t)))
                       (λcase.
                         match case {
                           Inl same_yh ↦
                             trans
                               (List a)
-                              (filter
-                                a
-                                (eq_from_ord a (cost_le a cost) z)
-                                (take a (Suc m) (Cons a h t)))
+                              (filter a (eq_from_ord a r z) (take a (Suc m) (Cons a h t)))
                               (Nil a)
-                              (filter a (eq_from_ord a (cost_le a cost) z) (Cons a h t))
-                              (least_k_no_cheaper_sorted_class
+                              (filter a (eq_from_ord a r z) (Cons a h t))
+                              (no_sorted_class
                                 a
-                                cost
+                                r
+                                r_refl
+                                r_trans
                                 z
                                 h
                                 (take a m t)
-                                ((proof sorted for take)
-                                  a
-                                  (cost_le a cost)
-                                  (Suc m)
-                                  (Cons a h t)
-                                  ordered)
-                                (J
-                                  (λv _. Equal Bool (lt_nat (cost z) (cost v)) True)
-                                  cheaper
-                                  same_yh))
+                                ((proof sorted for take) a r (Suc m) (Cons a h t) ordered)
+                                (J (λv _. Equal Bool (r v z) False) strict same_yh))
                               (sym
                                 (List a)
-                                (filter a (eq_from_ord a (cost_le a cost) z) (Cons a h t))
+                                (filter a (eq_from_ord a r z) (Cons a h t))
                                 (Nil a)
-                                (least_k_no_cheaper_sorted_class
+                                (no_sorted_class
                                   a
-                                  cost
+                                  r
+                                  r_refl
+                                  r_trans
                                   z
                                   h
                                   t
                                   ordered
-                                  (J
-                                    (λv _. Equal Bool (lt_nat (cost z) (cost v)) True)
-                                    cheaper
-                                    same_yh)));
+                                  (J (λv _. Equal Bool (r v z) False) strict same_yh)));
                           Inr later ↦
                             cong
                               (List a)
                               (List a)
-                              (filter a (eq_from_ord a (cost_le a cost) z) (take a m t))
-                              (filter a (eq_from_ord a (cost_le a cost) z) t)
+                              (filter a (eq_from_ord a r z) (take a m t))
+                              (filter a (eq_from_ord a r z) t)
                               (λclass_tail.
-                                least_k_filter_step
-                                  a
-                                  h
-                                  class_tail
-                                  (eq_from_ord a (cost_le a cost) z h))
-                              (least_k_cheaper_prefix
+                                class_filter_step a h class_tail (eq_from_ord a r z h))
+                              (sorted_prefix_class_complete
                                 a
-                                cost
+                                r
+                                r_refl
+                                r_trans
                                 m
                                 t
-                                (list_sorted_tail a (cost_le a cost) h t ordered)
+                                (list_sorted_tail a r h t ordered)
                                 y
                                 later
                                 z
-                                cheaper)
+                                strict)
                         })
                       member
       }
   }
 
-theorem least_k_order_or_reverse_lt
+theorem lt_excludes_reverse_leq
       (m : Nat) (n : Nat)
-    : IsTrue (bool_or (leq_nat m n) (lt_nat n m)) =
+    : Equal Bool (lt_nat m n) True → Equal Bool (leq_nat n m) False =
+  λless.
+    bool_false_of_not_true
+      (leq_nat n m)
+      (λreverse.
+        trans
+          Bool
+          True
+          (lt_nat m n)
+          False
+          (sym Bool (lt_nat m n) True less)
+          ((proof leq_not_lt for lt_nat) n m reverse))
+
+theorem order_or_reverse_lt (m : Nat) (n : Nat) : IsTrue (bool_or (leq_nat m n) (lt_nat n m)) =
   match m {
     Zero ↦ Proved;
     Suc m2 ↦
       match n {
         Zero ↦ Proved;
-        Suc n2 ↦ least_k_order_or_reverse_lt m2 n2
+        Suc n2 ↦ order_or_reverse_lt m2 n2
       }
   }
 
-theorem least_k_member_from_class_equal
+theorem member_from_class_equal
       (a : Type)
-      (cost : a → Nat)
+      (r : a → a → Bool)
+      (r_refl : (x : a) → Equal Bool (r x x) True)
       (z : a)
       (selected : List a)
       (xs : List a)
       (same_class : Equal
         (List a)
-        (filter a (eq_from_ord a (cost_le a cost) z) selected)
-        (filter a (eq_from_ord a (cost_le a cost) z) xs))
+        (filter a (eq_from_ord a r z) selected)
+        (filter a (eq_from_ord a r z) xs))
       (member : list_elem a z xs)
     : list_elem a z selected =
   and_fst
     (list_elem a z selected)
-    (Equal Bool (eq_from_ord a (cost_le a cost) z z) True)
+    (Equal Bool (eq_from_ord a r z z) True)
     (list_elem_filter_sound
       a
-      (eq_from_ord a (cost_le a cost) z)
+      (eq_from_ord a r z)
       z
       selected
       (J
         (λselected_class _. list_elem a z selected_class)
         (list_elem_filter_complete
           a
-          (eq_from_ord a (cost_le a cost) z)
+          (eq_from_ord a r z)
           z
           xs
           member
-          ((proof intro for bool_and)
-            (leq_nat (cost z) (cost z))
-            (leq_nat (cost z) (cost z))
-            ((proof refl for leq_nat) (cost z))
-            ((proof refl for leq_nat) (cost z))))
+          ((proof intro for bool_and) (r z z) (r z z) (r_refl z) (r_refl z)))
         (sym
           (List a)
-          (filter a (eq_from_ord a (cost_le a cost) z) selected)
-          (filter a (eq_from_ord a (cost_le a cost) z) xs)
+          (filter a (eq_from_ord a r z) selected)
+          (filter a (eq_from_ord a r z) xs)
           same_class)))
 
-fn least_k_le_pick (a : Type) (x : a) (y : a) (m : Nat) (n : Nat) : a =
+fn le_pick (a : Type) (x : a) (y : a) (m : Nat) (n : Nat) : a =
   match leq_nat m n {
     True ↦ x;
     False ↦ y
   }
 
-fn least_k_lt_pick (a : Type) (x : a) (y : a) (m : Nat) (n : Nat) : a =
+fn lt_pick (a : Type) (x : a) (y : a) (m : Nat) (n : Nat) : a =
   match lt_nat n m {
     True ↦ y;
     False ↦ x
   }
 
-theorem least_k_bool_choice_equiv
+theorem bool_choice_equiv
       (a : Type) (x : a) (y : a) (m : Nat) (n : Nat)
-    : Equal a (least_k_le_pick a x y m n) (least_k_lt_pick a x y m n) =
+    : Equal a (le_pick a x y m n) (lt_pick a x y m n) =
   match m {
     Zero ↦ Refl;
     Suc m2 ↦
       match n {
         Zero ↦ Refl;
-        Suc n2 ↦ least_k_bool_choice_equiv a x y m2 n2
+        Suc n2 ↦ bool_choice_equiv a x y m2 n2
       }
   }
 
-fn least_k_bool_pick (a : Type) (x : a) (h : a) (decision : Bool) : a =
+fn bool_pick (a : Type) (x : a) (h : a) (decision : Bool) : a =
   match decision {
     True ↦ x;
     False ↦ h
   }
 
-theorem least_k_take1_insert_cons
-      (a : Type) (cost : a → Nat) (x : a) (h : a) (t : List a) (decision : Bool)
-    : Equal Bool (cost_le a cost x h) decision
+theorem take1_insert_cons
+      (a : Type) (r : a → a → Bool) (x : a) (h : a) (t : List a) (decision : Bool)
+    : Equal Bool (r x h) decision
       → Equal
         (List a)
-        (take a (Suc Zero) (insert a (cost_le a cost) x (Cons a h t)))
-        (Cons a (least_k_bool_pick a x h decision) (Nil a)) =
+        (take a (Suc Zero) (insert a r x (Cons a h t)))
+        (Cons a (bool_pick a x h decision) (Nil a)) =
   match decision {
     True ↦
       λcomparison.
@@ -1998,11 +2196,11 @@ theorem least_k_take1_insert_cons
                 (Suc Zero)
                 (match d {
                   True ↦ Cons a x (Cons a h t);
-                  False ↦ Cons a h (insert a (cost_le a cost) x t)
+                  False ↦ Cons a h (insert a r x t)
                 }))
               (Cons a x (Nil a)))
           Refl
-          (sym Bool (cost_le a cost x h) True comparison);
+          (sym Bool (r x h) True comparison);
     False ↦
       λcomparison.
         J
@@ -2014,51 +2212,47 @@ theorem least_k_take1_insert_cons
                 (Suc Zero)
                 (match d {
                   True ↦ Cons a x (Cons a h t);
-                  False ↦ Cons a h (insert a (cost_le a cost) x t)
+                  False ↦ Cons a h (insert a r x t)
                 }))
               (Cons a h (Nil a)))
           Refl
-          (sym Bool (cost_le a cost x h) False comparison)
+          (sym Bool (r x h) False comparison)
   }
 
-theorem least_k_take1_insert_choice
-      (a : Type) (cost : a → Nat) (x : a) (h : a) (t : List a)
-    : Equal
+theorem take1_insert_choice
+      (a : Type) (r : a → a → Bool) (x : a) (h : a) (t : List a) (m : Nat) (n : Nat)
+    : Equal Bool (r x h) (leq_nat m n)
+      → Equal
         (List a)
-        (take a (Suc Zero) (insert a (cost_le a cost) x (Cons a h t)))
-        (Cons a (least_k_lt_pick a x h (cost x) (cost h)) (Nil a)) =
-  trans
-    (List a)
-    (take a (Suc Zero) (insert a (cost_le a cost) x (Cons a h t)))
-    (Cons a (least_k_le_pick a x h (cost x) (cost h)) (Nil a))
-    (Cons a (least_k_lt_pick a x h (cost x) (cost h)) (Nil a))
-    (least_k_take1_insert_cons a cost x h t (leq_nat (cost x) (cost h)) Refl)
-    (cong
-      a
+        (take a (Suc Zero) (insert a r x (Cons a h t)))
+        (Cons a (lt_pick a x h m n) (Nil a)) =
+  λordered_by.
+    trans
       (List a)
-      (least_k_le_pick a x h (cost x) (cost h))
-      (least_k_lt_pick a x h (cost x) (cost h))
-      (λchoice. Cons a choice (Nil a))
-      (least_k_bool_choice_equiv a x h (cost x) (cost h)))
+      (take a (Suc Zero) (insert a r x (Cons a h t)))
+      (Cons a (le_pick a x h m n) (Nil a))
+      (Cons a (lt_pick a x h m n) (Nil a))
+      (take1_insert_cons a r x h t (leq_nat m n) ordered_by)
+      (cong
+        a
+        (List a)
+        (le_pick a x h m n)
+        (lt_pick a x h m n)
+        (λchoice. Cons a choice (Nil a))
+        (bool_choice_equiv a x h m n))
 
-fn least_k_head_or (a : Type) (fallback : a) (xs : List a) : a =
+fn head_or (a : Type) (fallback : a) (xs : List a) : a =
   match xs {
     Nil ↦ fallback;
     Cons h t ↦ h
   }
 
-theorem least_k_list_singleton_head
+theorem list_singleton_head
       (a : Type) (h : a) (t : List a) (tail_choice : a)
     : Equal (List a) (take a (Suc Zero) (Cons a h t)) (Cons a tail_choice (Nil a))
       → Equal a h tail_choice =
   λsame_first.
-    cong
-      (List a)
-      a
-      (Cons a h (Nil a))
-      (Cons a tail_choice (Nil a))
-      (least_k_head_or a h)
-      same_first
+    cong (List a) a (Cons a h (Nil a)) (Cons a tail_choice (Nil a)) (head_or a h) same_first
 
 theorem least_k_sort_cons_step
       (a : Type) (cost : a → Nat) (x : a) (y : a) (ys : List a) (sorted_tail : List a)
@@ -2077,12 +2271,53 @@ theorem least_k_sort_cons_step
               (List a)
               (take a (Suc Zero) (insert a (cost_le a cost) x (Cons a v t)))
               (Cons a (argmin_from a cost x (Cons a y ys)) (Nil a)))
-          (least_k_take1_insert_choice a cost x (argmin_from a cost y ys) t)
+          (take1_insert_choice
+            a
+            (cost_le a cost)
+            x
+            (argmin_from a cost y ys)
+            t
+            (cost x)
+            (cost (argmin_from a cost y ys))
+            Refl)
           (sym
             a
             h
             (argmin_from a cost y ys)
-            (least_k_list_singleton_head a h t (argmin_from a cost y ys) tail_first))
+            (list_singleton_head a h t (argmin_from a cost y ys) tail_first))
+  }
+
+theorem greatest_k_sort_cons_step
+      (a : Type) (cost : a → Nat) (x : a) (y : a) (ys : List a) (sorted_tail : List a)
+    : Equal (List a) (take a (Suc Zero) sorted_tail) (Cons a (argmax_from a cost y ys) (Nil a))
+      → Equal
+        (List a)
+        (take a (Suc Zero) (insert a (cost_ge a cost) x sorted_tail))
+        (Cons a (argmax_from a cost x (Cons a y ys)) (Nil a)) =
+  match sorted_tail {
+    Nil ↦ λtail_first. absurd tail_first;
+    Cons h t ↦
+      λtail_first.
+        J
+          (λv _.
+            Equal
+              (List a)
+              (take a (Suc Zero) (insert a (cost_ge a cost) x (Cons a v t)))
+              (Cons a (argmax_from a cost x (Cons a y ys)) (Nil a)))
+          (take1_insert_choice
+            a
+            (cost_ge a cost)
+            x
+            (argmax_from a cost y ys)
+            t
+            (cost (argmax_from a cost y ys))
+            (cost x)
+            Refl)
+          (sym
+            a
+            h
+            (argmax_from a cost y ys)
+            (list_singleton_head a h t (argmax_from a cost y ys) tail_first))
   }
 
 theorem least_k_leq_order
@@ -2183,6 +2418,11 @@ Call `least_k a cost k xs` on an ordinary list when several least-cost
 candidates are needed. It returns at most `k` members; `Zero` returns `Nil`,
 while a bound beyond the list length returns the entire stable cost order.
 The one-result laws agree with the existing nonempty `argmin` selection.
+
+Call `greatest_k a cost k xs` for the costliest candidates. For example, if
+`A`, `B`, `C`, and `D` arrive in that order with costs `2`, `1`, `2`, and
+`3`, a bound of two selects `[D, A]`, not `[D, C]`. A bound of one gives
+the singleton of `argmax` on a nonempty list and `Nil` on an empty list.
 
 ## Laws & proofs
 
@@ -2327,6 +2567,19 @@ lift the corresponding maximum append laws through `Some` in the same way.
 Their strict comparison is oriented from the left maximum to the right, so
 an equal-cost tie retains the left part's selected candidate.
 
+### Greatest-k
+
+`greatest_k_length`, `greatest_k_member` and `greatest_k_sorted` compose
+sort and prefix laws under `cost_ge`. `greatest_k_ties_earliest` uses
+`sort::stable_class` and `take::filter_prefix` to keep a prefix of each
+input class in its original order. The shared `sorted_prefix_class_complete`
+proof makes a strictly costlier class complete in the selected prefix,
+using `lt_excludes_reverse_leq` to derive its strict premise. Separation
+then rules out any omitted costlier candidate by transporting membership
+across the class equality. The `Nil` law computes directly. The `Cons`
+law inducts over the tail and uses the shared one-element insertion
+proof at the reversed comparison to identify the head with `argmax`.
+
 ## Design notes
 
 `argmin_from` and `argmax_from` share a private `select_from` fold over the
@@ -2346,13 +2599,17 @@ selector handles an empty list by returning `None`, without another selection
 algorithm. `least_k` reuses the checked stable `sort` and public `take`
 instead of adding another prefix operation. Its order and class laws describe
 which members survive without promising a complexity bound.
+`greatest_k` reverses the comparator, not the input or the natural costs.
+Stable insertion puts an earlier equal-cost candidate before a later one
+under either comparator. The prefix and class proofs are shared without a
+candidate equality test or a bound on the costs.
 
 ## References
 
 - **Arg max — Wikipedia** — https://en.wikipedia.org/wiki/Arg_max —
   orientation on maximum-argument selection and ties among maximizers.
-- **Ken optimization contract** — `spec/50-stdlib/72-optimization.md` §§1, 3 —
-  the nonempty selectors, cost-order laws and proof boundaries.
+- **Ken optimization contract** — `spec/50-stdlib/72-optimization.md` —
+  the nonempty selectors, stable prefixes, cost-order laws and proof boundaries.
 - **Ken natural order** — `Data.Numeric.Nat.Order` — the canonical strict
   comparison and its checked non-strict bridges.
 
@@ -2382,7 +2639,10 @@ laws:
 `argmax_option_nil`, `argmax_option_cons`, `argmax_option_member`,
 `argmax_option_greatest`, `argmax_option_cost_order_invariant`,
 `argmax_option_append_keeps_left`, `argmax_option_append_takes_right`
-and `argmax_option_map`.
+and `argmax_option_map`; `cost_ge`, `greatest_k` and its eight laws:
+`greatest_k_length`, `greatest_k_member`, `greatest_k_sorted`,
+`greatest_k_ties_earliest`, `greatest_k_costlier_class_selected`,
+`greatest_k_separation`, `greatest_k_one_nil` and `greatest_k_one_cons`.
 Selection helpers, branch proofs, the shared membership induction,
 `option_image` and the Option proof helpers are private. The carrier, list
 view, membership predicate and Nat order retain their provider identities.
@@ -2457,6 +2717,13 @@ clients and closed controls from the [Option map seed][option-map-seed],
 rejects the isolated uncomposed-cost claim, and checks that `option_image`
 cannot be imported. This is a package check, not an official conformance run.
 
+The [§5 greatest-k seed][greatest-k-seed] records the open laws and four
+closed prefixes, including the refused later tie at the two-item cutoff.
+The `cat_optimization_greatest_k` package test applies the eight public
+laws and checks the closed prefixes and the isolated later-tie refusal,
+with exact provider-first trusted identity equality.
+
+[greatest-k-seed]: ../../../../conformance/stdlib/optimization/seed-greatest-k.md
 [option-map-seed]: ../../../../conformance/stdlib/optimization/seed-argmin-option-map.md
 [append-merge-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-append-merge.md
 [map-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-map.md

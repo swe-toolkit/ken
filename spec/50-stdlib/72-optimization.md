@@ -20,7 +20,8 @@
 > SPEC-OPTIMIZATION-LEAST-K-PREFIX §4.5;
 > SPEC-OPTIMIZATION-LEAST-K-SATURATED §4.6;
 > SPEC-OPTIMIZATION-LEAST-K-APPEND-MERGE §4.7;
-> SPEC-OPTIMIZATION-LEAST-K-MAP §4.8).** Section 1 specifies
+> SPEC-OPTIMIZATION-LEAST-K-MAP §4.8;
+> SPEC-OPTIMIZATION-GREATEST-K §5).** Section 1 specifies
 > the non-empty least-cost selector and seven initial laws; its catalog
 > module and seed are present on main. Section 1.4's Option selector,
 > four laws and seed are also present on main. Section 1.5's checked
@@ -83,6 +84,11 @@
 > their open clients on that base in scratch, with no new `Axiom` and
 > identical trusted `GlobalId` sets (114 → 114). This is not assembled
 > AC-T, official conformance, CI or landing evidence for the new laws.
+>
+> Section 5 specifies stable greatest-cost selection under a `Nat` cost:
+> `cost_ge`, `greatest_k`, and eight checked public laws. The §5 evidence
+> is Architect AC-0 scratch evidence, not assembled AC-T or official
+> conformance execution.
 
 ## 1. Least-cost candidate
 
@@ -243,10 +249,10 @@ Greatest-cost selection (`argmax`) on `NonEmpty a` under a `Nat` cost
 is specified in §3, not deferred. Real-valued and continuous
 optimization, infinite or implicit search spaces, heuristics and
 approximation guarantees, costs into an arbitrary `Ord`,
-multi-objective and lexicographic costs, greatest-cost top-k,
-and top-k over arbitrary candidate orders remain deferred. Stable
-least-cost selection of multiple results under a `Nat` cost is
-specified in §4; the Option-returning single selector over a
+multi-objective and lexicographic costs, and top-k over arbitrary
+candidate orders remain deferred. Stable selection of multiple results
+under a `Nat` cost is specified in §4 for least cost and §5 for greatest
+cost; the Option-returning single selector over a
 possibly empty `List` is specified in §1.4. The right-fold
 description is not a machine-checked complexity result; all
 asymptotic and resource claims remain deferred.
@@ -1298,11 +1304,10 @@ selector, law, dependency, or required execution strategy.
 
 Option-returning maximization on a possibly empty input is specified
 in §3.4, and append-split selection in §3.6; neither is deferred.
-Arbitrary candidate orders or equality decisions, multiple sorted
-results, continuous optimization, approximation guarantees and
-performance bounds remain outside §3. Section 4 separately specifies
-stable least-cost top-k under a `Nat` cost; §3 still supplies no
-greatest-cost top-k selection.
+Arbitrary candidate orders or equality decisions, continuous
+optimization, approximation guarantees and performance bounds remain
+outside §3. Stable top-k selection under a `Nat` cost is specified
+separately in §4 for least cost and §5 for greatest cost.
 
 ### 3.4 Greatest-cost Option selector over a possibly empty list
 
@@ -1371,9 +1376,10 @@ each isolated refused theorem. It checks the exact trusted-base
 identities relative to the provider closure, without claiming a
 landed trust measurement. No ambient name beyond the
 package's current census row or change to existing selectors is
-required. Option minimization remains §1.4; `argmax_option` adds no
-`argmax` law, generic Option search, top-k selection or runtime-cost
-promise.
+required. Option minimization remains §1.4. The `argmax_option`
+contract adds no `argmax` law, generic Option search or runtime-cost
+promise. Section 5 separately relates greatest-cost top-k at `k = 1`
+to the single-result selector.
 
 ### 3.5 Invariance under a strict-order-preserving cost transform
 
@@ -1918,10 +1924,10 @@ trust and observed mutations of position-only selection, duplicated
 cheapest output, skipped cost classes and later-tie selection fail
 in scratch; its B1–B8 correction was not a candidate run. This
 section adds no `argmin`, `argmin_option`, `argmax`, `argmax_option`
-or `find_below` operation or law type change in §§1–3. Greatest-cost
-top-k, arbitrary candidate-order or non-`Nat` cost variants, infinite
-or implicit search, heuristic or approximate results, and runtime
-complexity or memory bounds remain outside §4.
+or `find_below` operation or law type change in §§1–3. Section 5
+specifies the greatest-cost dual. Arbitrary candidate-order or non-`Nat`
+cost variants, infinite or implicit search, heuristic or approximate
+results, and runtime complexity or memory bounds remain outside §4.
 
 ### 4.4 Invariance under a strict-order-preserving cost transform
 
@@ -2460,3 +2466,114 @@ Section 4.11 adds one public theorem (52 → 53, or 58 → 59 public
 declarations) and changes no existing operation or law type. Section 3.10
 adds one more public theorem (53 → 54, or 59 → 60 public declarations).
 The six operations and all existing operation and law types are unchanged.
+
+## 5. Stable selection of the k greatest-cost candidates
+
+`Algorithm.Optimization.Argmin` exports `cost_ge` and `greatest_k` as
+Transparent functions. With a cost `a → Nat`, `greatest_k` returns at
+most `k` candidates in non-increasing cost order, taking earlier input
+occurrences first within each cost class. It needs no `DecEq a` or bound
+on the costs. Place both definitions and the eight public theorems below
+in order after `argmax_option_map` and before the private `argmin_from`.
+
+```ken
+pub fn cost_ge (a : Type) (cost : a → Nat) (x : a) (y : a) : Bool = cost_le a cost y x
+
+pub fn greatest_k (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) : List a =
+  take a k (sort a (cost_ge a cost) xs)
+```
+
+The comparator reverses the arguments of `cost_le`, not the values of
+the cost function. Stable `sort` inserts a head into its sorted tail. It
+places the head before a tied tail candidate because `cost_ge` is true on
+that tie. Taking the prefix therefore retains the earliest occurrences,
+even when the bound cuts through a tie class. Reversing the result of an
+ascending stable sort would reverse the order within ties as well.
+
+### 5.1 Eight checked public laws
+
+```ken
+pub theorem greatest_k_length (a : Type) (cost : a → Nat) (k : Nat) (xs : List a)
+  : Equal Nat (length a (greatest_k a cost k xs)) (min k (length a xs))
+
+pub theorem greatest_k_member (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (y : a)
+  : list_elem a y (greatest_k a cost k xs) → list_elem a y xs
+
+pub theorem greatest_k_sorted (a : Type) (cost : a → Nat) (k : Nat) (xs : List a)
+  : is_sorted a (cost_ge a cost) (greatest_k a cost k xs)
+
+pub theorem greatest_k_ties_earliest (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (w : a)
+  : Equal (List a)
+      (filter a (eq_from_ord a (cost_ge a cost) w) (greatest_k a cost k xs))
+      (take a (length a (filter a (eq_from_ord a (cost_ge a cost) w) (greatest_k a cost k xs)))
+        (filter a (eq_from_ord a (cost_ge a cost) w) xs))
+
+pub theorem greatest_k_costlier_class_selected
+    (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (y : a) (z : a)
+  : list_elem a y (greatest_k a cost k xs) → list_elem a z xs
+    → Equal Bool (lt_nat (cost y) (cost z)) True
+    → Equal (List a) (filter a (eq_from_ord a (cost_ge a cost) z) (greatest_k a cost k xs))
+        (filter a (eq_from_ord a (cost_ge a cost) z) xs)
+
+pub theorem greatest_k_separation (a : Type) (cost : a → Nat) (k : Nat) (xs : List a) (y : a) (z : a)
+  : list_elem a y (greatest_k a cost k xs) → list_elem a z xs
+    → (list_elem a z (greatest_k a cost k xs) → Bottom)
+    → IsTrue (leq_nat (cost z) (cost y))
+
+pub theorem greatest_k_one_nil (a : Type) (cost : a → Nat)
+  : Equal (List a) (greatest_k a cost (Suc Zero) (Nil a)) (Nil a)
+
+pub theorem greatest_k_one_cons (a : Type) (cost : a → Nat) (x : a) (rest : List a)
+  : Equal (List a) (greatest_k a cost (Suc Zero) (Cons a x rest))
+      (Cons a (argmax a cost (nonempty_cons a x rest)) (Nil a))
+```
+
+The first three laws give the exact output length, input membership of
+any output value, and non-increasing cost order. Both class laws use
+`eq_from_ord` on `cost_ge` to compare costs, not candidate identities.
+The ties law keeps exactly the input prefix of each cost class up to
+that class's selected length. If `y` is selected and a strictly costlier
+`z` occurs in the input, the whole class of `z` is selected, with the
+same order and multiplicities as in the input. Separation then says
+that an input candidate proved absent from the result cannot be
+strictly costlier than a selected candidate. Equal costs are allowed
+across the selection boundary.
+
+At `k = 1`, `Nil` yields `Nil` and `Cons` yields the singleton of
+`argmax` on the same nonempty input. Thus §3.4 gives the corresponding
+`argmax_option` result: `None` in the empty case and `Some` of that same
+candidate in the nonempty case. The laws return list equalities, not an
+Option-valued `greatest_k`.
+
+### 5.2 Proof boundary and finite controls
+
+The two selectors share private comparator-generic proofs rather than
+duplicating the least-cost derivation. In particular,
+`sorted_prefix_class_complete` proves that a class strictly ahead of a
+selected member is included in full. The private
+`lt_excludes_reverse_leq` supplies the strict-order step for the
+costlier-class law. The one-element proof shares the insertion-choice
+lemma but uses its own `greatest_k_sort_cons_step` to agree with
+`argmax_from`, rather than the least-cost fold. No new import, public
+`Data` lemma, `Axiom`, kernel rule or surface feature is needed.
+
+For input `[A, B, C, D]` with costs `[2, 1, 2, 3]`, the full stable
+cost order is `[D, A, C, B]`. The closed controls at `k = 0, 1, 2, 4`
+return `[]`, `[D]`, `[D, A]`, and `[D, A, C, B]`, respectively. The
+same-form false twin claims `[D, C]` at `k = 2` on a fresh accepted
+prefix. It keeps the cost order but drops the earlier tied `A`, so it
+violates the tie law. The Architect's scratch twin refused at its own
+`Refl`; that observed diagnostic is not a general `Refl` promise.
+
+Architect AC-0 (`evt_6jzvapng0zdew`) checked the catalog block, clients
+of all eight laws, and the closed controls on `65fbdca86`. The four
+named `cat_optimization_least_k` rows passed in that scratch worktree
+with identical trusted identity sets across the Argmin load. This is
+scratch regression and trust evidence, not a check of the assembled
+AC-T, official conformance, CI or landing.
+
+Section 5 grows Argmin from six to eight public operations and from
+fifty-four to sixty-two public theorems (60 → 70 public declarations).
+All §§1–4 public operation and law types remain unchanged. Arbitrary
+candidate order, other cost domains, and complexity are outside this
+contract.
