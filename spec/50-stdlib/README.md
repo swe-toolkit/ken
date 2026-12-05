@@ -942,9 +942,11 @@ Section 4.11 (SPEC-OPTIMIZATION-LEAST-K-SORTED-INPUT) specifies
 returns the first `k` candidates, using Derived's public
 `sort::sorted_fixed` law.
 Section 5 (SPEC-OPTIMIZATION-GREATEST-K) specifies `cost_ge`, `greatest_k`,
-and eight checked laws. Stable sort under the reversed comparator followed
-by `take k` keeps earlier candidates at equal cost. At `k = 1` it agrees
-with the single-result maximum selector, with `Nil` on empty input.
+and eight base laws in §5.1. Stable sort under the reversed comparator
+followed by `take k` keeps earlier candidates at equal cost. At `k = 1` it
+agrees with the single-result maximum selector, with `Nil` on empty input.
+Section 5.3 adds `greatest_k_cost_order_invariant`: a transform preserving
+and reflecting strict cost comparisons leaves the selected list unchanged.
 Architect's checked §5 development is scratch evidence, not assembled
 AC-T or official conformance. Continuous or implicit search, heuristics,
 approximation, arbitrary-order or multi-objective costs, and complexity
