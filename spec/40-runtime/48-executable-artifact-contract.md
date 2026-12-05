@@ -322,8 +322,14 @@ does not derive them from native bytes. Changing field order alone must not
 change the preimage when the canonical value set is identical. A change to
 a required value, evidence lane, unavailable marker, unsupported reason,
 target identity, artifact fingerprint, or compatibility rule changes the
-preimage. A present `annotations` map contributes its canonical entries in
-key order; an absent map contributes no bytes, not even a tag or count.
+preimage. A present `annotations` map is the final section of the preimage,
+after the `unknown_semantic_fields` collection (which every valid profile-1
+contract encodes as empty). It is encoded as the collection
+`annotations=[<n>:` , then one `entry={key=<k>:<key>;value=<v>:<value>;};`
+per entry in ascending byte-wise order of the UTF-8 key, then `];`. Here
+`<n>` is the decimal entry count, `<k>` and `<v>` are decimal byte counts,
+and `<value>` is the raw byte string. An absent map contributes no bytes,
+not even a tag or count.
 Thus v0 emission keeps exactly its original preimage and fingerprint.
 An added annotation changes artifact identity for the conformance pair,
 not semantic meaning or status.
