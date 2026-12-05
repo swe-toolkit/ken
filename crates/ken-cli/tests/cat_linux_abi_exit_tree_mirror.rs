@@ -870,10 +870,13 @@ fn exclusion_input_accepts_the_byte_cap_and_refuses_overflow() {
         f.directory("src/skip", 0o750);
         f
     };
+    // The application's exclusion-input byte cap; the filler is derived from
+    // it so the accepted input sits exactly at the cap.
+    const INPUT_CAP: usize = 4096;
     let mut input = b"skip\n".to_vec();
-    input.extend(b"x\n".repeat(2045));
+    input.extend(b"x\n".repeat((INPUT_CAP - input.len() - 1) / 2));
     input.push(b'x');
-    assert_eq!(input.len(), 4096);
+    assert_eq!(input.len(), INPUT_CAP);
     let accepted = fixture();
     let observed = accepted.run_with_stdin_chunks(ARGS, &input, 1);
     assert_exit(&observed, 0);
