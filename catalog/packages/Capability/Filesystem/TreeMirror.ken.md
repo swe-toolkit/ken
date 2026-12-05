@@ -460,18 +460,14 @@ pub fn accepted (excluded : List (List (List UInt8))) (listing : List Entry) : E
 pub fn held_path
       (excluded : List (List (List UInt8))) (source : List Entry)
     : List (List UInt8) → Bool =
-  let listed =
-    target_listed source
+  let
+    listed = target_listed source;
+    roots = filter Entry (λentry. bool_and (is_other_entry entry) (listed entry)) source
   in
     λpath.
       bool_and
         (bool_not (excluded_path excluded path))
-        (any_entry
-          (λentry.
-            bool_and
-              (bool_and (is_other_entry entry) (listed entry))
-              (path_prefix (entry_path entry) path))
-          source)
+        (any_entry (λentry. path_prefix (entry_path entry) path) roots)
 
 fn writable (excluded : List (List (List UInt8))) (source : List Entry) : Entry → Bool =
   let
