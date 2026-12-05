@@ -22,7 +22,8 @@ port. The responder stops cleanly on `SIGINT` or `SIGTERM`, after printing
 `stopped`. Exhausting its readiness-wake budget is an error, not a clean
 stop. `mute` exercises stream fallback; `'drop 2'` drops the first two
 well-formed datagrams; `replay` sends the previous answer before the current
-one. Stream requests do not spend the drop quota.
+one on datagram requests only. Stream requests do not spend the drop quota,
+and each gets exactly one answer frame.
 
 The client arguments are name, port, exchange count, datagram budget,
 per-attempt deadline in milliseconds, and inter-exchange gap in
