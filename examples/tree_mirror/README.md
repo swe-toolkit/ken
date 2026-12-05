@@ -9,7 +9,8 @@ paths. The program rejects dot and parent segments; none of the paths can be
 a prefix of another. `SOURCE` must exist; `DEST` may be absent. `WORK` must
 not exist. A non-terminal stdin can supply newline-separated relative
 exclusion paths, up to 4096 bytes. A path and its descendants are excluded;
-matching destination entries are pruned. Terminal stdin supplies no exclusions.
+matching destination entries are pruned, also beneath a refused path.
+Terminal stdin supplies no exclusions.
 
 Both walks must finish before the program mutates the filesystem. The root
 has depth zero. Directories at depth 64 are not opened, and each open
@@ -29,7 +30,7 @@ checksum on each copy line. Stdout reports counts by action kind.
 | Exit | Meaning |
 | --- | --- |
 | 0 | Mirrored without refusals. |
-| 1 | Mirrored admissible entries; refused entries are reported on stderr and in the manifest. |
+| 1 | Mirrored admissible entries; refused entries are reported on stderr and in the manifest, and the destination at and beneath each refused path is left unchanged. |
 | 2 | Invalid arguments, exclusions, or `WORK`. |
 | 3 | A walk or operation failed. No rollback is attempted. |
 | 4 | Exhausted walk budget, unclean destination, or duplicate paths; no filesystem mutation. |

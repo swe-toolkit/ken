@@ -818,6 +818,204 @@ fn symlink_entries_are_reported_without_requesting_their_paths() {
     }
 }
 
+/// The non-regular source kinds a refusal must hold. The planner sees each
+/// as `EntryOther`, so one row per kind measures the walker's mapping too.
+#[derive(Clone, Copy, Debug)]
+enum Refused {
+    Symlink,
+    Fifo,
+    DirectorySymlink,
+}
+
+fn make_refused(fixture: &Fixture, path: &str, refused: Refused) {
+    match refused {
+        Refused::Symlink => fixture.link(path, "../elsewhere"),
+        Refused::DirectorySymlink => {
+            fixture.directory("inside", 0o755);
+            fixture.link(path, "../inside");
+        }
+        Refused::Fifo => {
+            let status = std::process::Command::new("mkfifo")
+                .arg(fixture.root.join(path))
+                .status()
+                .expect("run mkfifo");
+            assert!(status.success(), "mkfifo {path}: {status}");
+        }
+    }
+}
+
+// `src/a` reuses the fresh fixture's `private` payload, whose checksum is
+// independently calculated in FRESH_ACTIONS.
+const HELD_COPY: &str = "copy a checksum=131597";
+
+/// The reproducer: a refused `src/data` beside a destination subtree that
+/// holds real data at and beneath the same path.
+fn refused_tree(refused: Refused) -> Fixture {
+    let f = Fixture::new();
+    f.file("src/a", &[0, 1, 255, 13], 0o600);
+    make_refused(&f, "src/data", refused);
+    f.directory("dst", 0o755);
+    f.directory("dst/data", 0o755);
+    f.directory("dst/data/important", 0o750);
+    f.file("dst/data/important/file", b"destination data\n", 0o640);
+    f
+}
+
+/// Paths of mutating requests at or beneath `held`, in trace order.
+fn mutated_beneath(observed: &EffectObservation, held: &str) -> Vec<String> {
+    observed
+        .effect_trace
+        .iter()
+        .filter(|event| is_mutation(event))
+        .flat_map(|event| request_paths(&event.request).into_iter().flatten())
+        .filter(|path| {
+            *path == held.as_bytes()
+                || path
+                    .strip_prefix(held.as_bytes())
+                    .is_some_and(|rest| rest.starts_with(b"/"))
+        })
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect()
+}
+
+fn refused_on_stderr(observed: &EffectObservation) -> Vec<&[u8]> {
+    observed
+        .stderr
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// REFUSAL-PRESERVES-DEST R1-R3 (durable invariant). A refused source entry
+/// holds the destination at and beneath its path: the held subtree is
+/// byte-identical by an independent lstat walk, no mutating request names a
+/// path in it, and the manifest records only the refusal there.
+fn check_refusal_holds(refused: Refused) {
+    let fixture = refused_tree(refused);
+    let held = snapshot(&fixture.root.join("dst/data"));
+    assert!(held.contains_key(Path::new("important/file")));
+    let observed = fixture.run(ARGS, b"");
+    assert_exit(&observed, 1);
+    assert!(fixture.root.join("dst/data").is_dir(), "held path removed");
+    assert_eq!(snapshot(&fixture.root.join("dst/data")), held);
+    assert_eq!(
+        fs::read(fixture.root.join("dst/a")).unwrap(),
+        [0, 1, 255, 13]
+    );
+    assert_report(
+        &fixture,
+        &observed,
+        "prune-file=0 prune-directory=0 mkdir=0 copy=1 directory-mode=0 refuse=1\n",
+        &[HELD_COPY, "refuse data"],
+    );
+    assert_eq!(refused_on_stderr(&observed), [b"refuse data".as_slice()]);
+    assert_eq!(mutated_beneath(&observed, "dst/data"), Vec::<String>::new());
+}
+
+#[test]
+fn refused_symlink_holds_the_destination_r1() {
+    check_refusal_holds(Refused::Symlink);
+}
+
+#[test]
+fn refused_fifo_holds_the_destination_r2() {
+    check_refusal_holds(Refused::Fifo);
+}
+
+#[test]
+fn refused_directory_symlink_holds_the_destination_r3() {
+    check_refusal_holds(Refused::DirectorySymlink);
+}
+
+/// REFUSAL-PRESERVES-DEST R4 (durable invariant). A refused entry under an
+/// accepted directory holds its own destination subtree, while an ordinary
+/// stale sibling under that directory is still pruned.
+#[test]
+fn nested_refusal_holds_beside_an_ordinary_prune_r4() {
+    let fixture = Fixture::new();
+    fixture.directory("src/d", 0o755);
+    make_refused(&fixture, "src/d/link", Refused::Symlink);
+    fixture.directory("dst", 0o755);
+    fixture.directory("dst/d", 0o755);
+    fixture.directory("dst/d/link", 0o755);
+    fixture.directory("dst/d/link/important", 0o750);
+    fixture.file("dst/d/link/important/file", b"destination data\n", 0o640);
+    fixture.file("dst/d/stale", b"gone from source\n", 0o600);
+    let held = snapshot(&fixture.root.join("dst/d/link"));
+    assert!(held.contains_key(Path::new("important/file")));
+    let observed = fixture.run(ARGS, b"");
+    assert_exit(&observed, 1);
+    assert!(
+        fixture.root.join("dst/d/link").is_dir(),
+        "held path removed"
+    );
+    assert_eq!(snapshot(&fixture.root.join("dst/d/link")), held);
+    assert!(!fixture.root.join("dst/d/stale").exists());
+    assert_report(
+        &fixture,
+        &observed,
+        "prune-file=1 prune-directory=0 mkdir=0 copy=0 directory-mode=1 refuse=1\n",
+        &["prune-file d/stale", "directory-mode d", "refuse d/link"],
+    );
+    assert_eq!(refused_on_stderr(&observed), [b"refuse d/link".as_slice()]);
+    assert_eq!(
+        mutated_beneath(&observed, "dst/d/link"),
+        Vec::<String>::new()
+    );
+}
+
+/// REFUSAL-PRESERVES-DEST R5 (durable invariant). An exclusion beneath a
+/// refused path still prunes its own destination subtree; the rest of the
+/// held region, including the refused path itself, stays byte-identical.
+#[test]
+fn exclusion_beneath_a_refusal_still_prunes_r5() {
+    let fixture = refused_tree(Refused::Symlink);
+    fixture.file("dst/data/keep", b"kept beside the exclusion\n", 0o644);
+    let mut held = snapshot(&fixture.root.join("dst/data"));
+    held.retain(|path, _| !path.starts_with("important"));
+    assert!(held.contains_key(Path::new("keep")));
+    let observed = fixture.run(ARGS, b"data/important\n");
+    assert_exit(&observed, 1);
+    assert!(fixture.root.join("dst/data").is_dir(), "held path removed");
+    assert_eq!(snapshot(&fixture.root.join("dst/data")), held);
+    assert_report(
+        &fixture,
+        &observed,
+        "prune-file=1 prune-directory=1 mkdir=0 copy=1 directory-mode=0 refuse=1\n",
+        &[
+            "prune-file data/important/file",
+            "prune-directory data/important",
+            HELD_COPY,
+            "refuse data",
+        ],
+    );
+    assert_eq!(
+        mutated_beneath(&observed, "dst/data"),
+        ["dst/data/important/file", "dst/data/important"]
+    );
+}
+
+/// REFUSAL-PRESERVES-DEST R6 (durable invariant, regression pin). An
+/// exclusion at the refused path removes the refusal, and the destination
+/// there is pruned as before.
+#[test]
+fn exclusion_at_a_refusal_prunes_as_before_r6() {
+    let fixture = refused_tree(Refused::Symlink);
+    let observed = check_success(&fixture, Some("data"));
+    assert!(!fixture.root.join("dst/data").exists());
+    assert_report(
+        &fixture,
+        &observed,
+        "prune-file=1 prune-directory=2 mkdir=0 copy=1 directory-mode=0 refuse=0\n",
+        &[
+            "prune-file data/important/file",
+            "prune-directory data/important",
+            "prune-directory data",
+            HELD_COPY,
+        ],
+    );
+}
+
 /// TREE-MIRROR R-escape-argument and R-dest-unclean (durable invariant).
 /// Both preserve the tree; invalid arguments never enter the filesystem
 /// seam and unclean destination refusal never enters its mutation seam.
@@ -1035,6 +1233,7 @@ fn mirror_paths_confined_checks_without_new_trust() {
         "mirror_paths_confined",
         "confined_join",
         "mirror_reproduces_source",
+        "mirror_refusals_hands_off",
     ] {
         let proof = env.globals[&format!("{MIRROR}.{name}")];
         assert!(local.contains(&proof), "{name} must be owned by {MIRROR}");
@@ -1044,11 +1243,12 @@ fn mirror_paths_confined_checks_without_new_trust() {
         ));
     }
     env.elaborate_file(
-        "import Capability.Filesystem.TreeMirror (MirrorPathsConfined, mirror_paths_confined, MirrorReproducesSource, mirror_reproduces_source, confined_join, path_confined)\n\
+        "import Capability.Filesystem.TreeMirror (MirrorPathsConfined, mirror_paths_confined, MirrorReproducesSource, mirror_reproduces_source, MirrorRefusalsHandsOff, mirror_refusals_hands_off, confined_join, path_confined)\n\
          import Core.Classes.LawfulClasses (IsTrue)\n\
          import Data.Collections.Derived (list_append)\n\
          theorem check_plan_policy : MirrorPathsConfined = mirror_paths_confined\n\
          theorem check_pointwise_reproduction : MirrorReproducesSource = mirror_reproduces_source\n\
+         theorem check_refusals_hands_off : MirrorRefusalsHandsOff = mirror_refusals_hands_off\n\
          theorem check_join (left : List (List UInt8)) (right : List (List UInt8)) :\n\
            IsTrue (path_confined left) → IsTrue (path_confined right) →\n\
            IsTrue (path_confined (list_append (List UInt8) left right)) = confined_join left right",
