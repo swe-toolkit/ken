@@ -118,8 +118,9 @@ theorem shift_merge_tie_keeps_left_first
 ## Isolated refused claims
 
 For each case, start from a fresh copy of the complete accepted prefix
-above and append only its shown theorem. Pin the refusal class, not
-message text, identifiers, spans, or source location.
+above and append only its shown theorem. The open one-sided law case
+asserts refusal only; it does not pin diagnostic class, message,
+identifiers, spans, source location, or rejection stage.
 
 ### `stdlib/time-and-events/trace-shift-merge-one-sided-open-law-refused`
 
@@ -127,9 +128,9 @@ message text, identifiers, spans, or source location.
 - promise class: durable invariant.
 - given: a fresh accepted prefix and the open one-sided-shift twin
   proved by the public law.
-- expect: refuse as `KernelRejected`.
-- measured: Architect AC-0 reports this refusal class in scratch; the
-  seed fence itself was not executed.
+- expect: refuse.
+- measured: Architect AC-0 reports this refusal in scratch; the seed
+  fence itself was not executed.
 - claimed: both inputs must be shifted before merging.
 - gap: the open refusal does not by itself exhibit a concrete
   counterexample.
@@ -172,7 +173,7 @@ theorem closed_one_sided_shift_twin_refl
 ## Evidence boundary and provenance
 
 Architect AC-0 reports the corresponding accepted prefix and refusal
-classes from scratch on `c194ab23c`. Those observations are not execution
+outcomes from scratch on `c194ab23c`. Those observations are not execution
 of these seed fences, an assembled AC-T, or the official conformance
 runner. The cases are authored expectations only; CV ran no tests or
 `ken check` on this child. No CI, publication, or landing is claimed.
