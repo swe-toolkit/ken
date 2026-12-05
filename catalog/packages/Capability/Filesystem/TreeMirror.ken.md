@@ -194,7 +194,7 @@ pub const MirrorReproducesSource : Prop =
       (mirror_plan excluded source target)
       (view_of target_contents (filter Entry (target_listed target) target))
       query)
-    (accepted_view source_contents excluded source query)
+    (mirrored_view source_contents target_contents excluded source target query)
 
 pub theorem mirror_reproduces_source : MirrorReproducesSource =
   λexcluded.
@@ -216,6 +216,79 @@ pub theorem mirror_reproduces_source : MirrorReproducesSource =
                       target_distinct
                       clean
                       query
+
+pub fn mirrored_view
+      (source_contents : List (List UInt8) → Bytes)
+      (target_contents : List (List UInt8) → Bytes)
+      (excluded : List (List (List UInt8)))
+      (source : List Entry)
+      (target : List Entry)
+    : List (List UInt8) → Option Node =
+  λquery.
+    match held_path excluded source query {
+      True ↦ view_of target_contents (filter Entry (target_listed target) target) query;
+      False ↦ accepted_view source_contents excluded source query
+    }
+
+pub fn action_outside (held : List (List UInt8) → Bool) (action : MirrorAction) : Bool =
+  match action {
+    RefuseEntry _ ↦ True;
+    PruneFile path ↦ bool_not (held path);
+    PruneDirectory path ↦ bool_not (held path);
+    MakeDirectory path ↦ bool_not (held path);
+    CopyFile path _ ↦ bool_not (held path);
+    SetDirectoryMode path _ ↦ bool_not (held path)
+  }
+
+pub const MirrorRefusalsHandsOff : Prop =
+  (excluded : List (List (List UInt8)))
+    → (source : List Entry)
+    → (target : List Entry)
+    → IsTrue
+    (all_actions
+      (action_outside (held_path excluded source))
+      (mirror_plan excluded source target))
+
+pub theorem mirror_refusals_hands_off : MirrorRefusalsHandsOff =
+  λexcluded.
+    λsource.
+      λtarget.
+        let
+          check = action_outside (held_path excluded source);
+          prune_steps = prunes excluded source target;
+          make_steps = makes excluded source target;
+          copy_steps = copies excluded source;
+          mode_steps = directory_modes excluded source;
+          refuse_steps = refusals excluded source;
+          finish_steps = list_append MirrorAction mode_steps refuse_steps;
+          write_steps = list_append MirrorAction copy_steps finish_steps;
+          build_steps = list_append MirrorAction make_steps write_steps
+        in
+          all_actions_append
+            check
+            prune_steps
+            build_steps
+            (prunes_outside excluded source target)
+            (all_actions_append
+              check
+              make_steps
+              write_steps
+              (makes_outside excluded source target)
+              (all_actions_append
+                check
+                copy_steps
+                finish_steps
+                (copies_outside excluded source)
+                (all_actions_append
+                  check
+                  mode_steps
+                  refuse_steps
+                  (directory_modes_outside excluded source)
+                  (all_mapped
+                    check
+                    refuse_action
+                    (refusal_entries excluded source)
+                    (λentry. λmember. Proved)))))
 
 fn path_eq (left : List (List UInt8)) (right : List (List UInt8)) : Bool =
   (DecEq_instance_List (List UInt8) (DecEq_instance_List UInt8 DecEq_instance_UInt8)).eq
@@ -384,6 +457,29 @@ pub fn accepted (excluded : List (List (List UInt8))) (listing : List Entry) : E
         (bool_not (is_other_entry entry))
         (bool_and (listed entry) (bool_not (excluded_path excluded (entry_path entry))))
 
+pub fn held_path
+      (excluded : List (List (List UInt8))) (source : List Entry)
+    : List (List UInt8) → Bool =
+  let listed =
+    target_listed source
+  in
+    λpath.
+      bool_and
+        (bool_not (excluded_path excluded path))
+        (any_entry
+          (λentry.
+            bool_and
+              (bool_and (is_other_entry entry) (listed entry))
+              (path_prefix (entry_path entry) path))
+          source)
+
+fn writable (excluded : List (List (List UInt8))) (source : List Entry) : Entry → Bool =
+  let
+    eligible = accepted excluded source;
+    held = held_path excluded source
+  in
+    λentry. bool_and (eligible entry) (bool_not (held (entry_path entry)))
+
 fn same_class (left : EntryKind) (right : EntryKind) : Bool =
   match left {
     EntryFile _ ↦
@@ -436,14 +532,17 @@ fn prune_entry
     : Entry → Bool =
   let
     eligible_source = accepted excluded source;
-    listed_target = target_listed target
+    listed_target = target_listed target;
+    held = held_path excluded source
   in
     λentry.
       bool_and
         (listed_target entry)
         (bool_and
           (bool_not (is_other_entry entry))
-          (bool_not (kept_by eligible_source source entry)))
+          (bool_and
+            (bool_not (held (entry_path entry)))
+            (bool_not (kept_by eligible_source source entry))))
 
 fn prunes
       (excluded : List (List (List UInt8))) (source : List Entry) (target : List Entry)
@@ -502,7 +601,7 @@ fn directory_mode_action (entry : Entry) : MirrorAction =
 
 fn mode_entry (excluded : List (List (List UInt8))) (source : List Entry) : Entry → Bool =
   let eligible =
-    accepted excluded source
+    writable excluded source
   in
     λentry. bool_and (eligible entry) (is_directory_entry entry)
 
@@ -548,7 +647,7 @@ fn makes
 
 fn copy_entry (excluded : List (List (List UInt8))) (source : List Entry) : Entry → Bool =
   let eligible =
-    accepted excluded source
+    writable excluded source
   in
     λentry. bool_and (eligible entry) (is_file_entry entry)
 
@@ -802,9 +901,7 @@ theorem prunes_confined
               entry
               ((proof left for bool_and)
                 (target_listed target entry)
-                (bool_and
-                  (bool_not (is_other_entry entry))
-                  (bool_not (kept_by (accepted excluded source) source entry)))
+                (prune_rest excluded source entry)
                 pruned))
 
 theorem makes_confined
@@ -837,10 +934,14 @@ theorem makes_confined
               excluded
               source
               entry
-              ((proof left for bool_and)
-                (accepted excluded source entry)
-                (is_directory_entry entry)
-                directory))
+              (writable_accepted
+                excluded
+                source
+                entry
+                ((proof left for bool_and)
+                  (writable excluded source entry)
+                  (is_directory_entry entry)
+                  directory)))
 
 theorem copies_confined
       (excluded : List (List (List UInt8))) (source : List Entry) (target : List Entry)
@@ -862,10 +963,14 @@ theorem copies_confined
               excluded
               source
               entry
-              ((proof left for bool_and)
-                (accepted excluded source entry)
-                (is_file_entry entry)
-                (selected_entry keep source entry member))))
+              (writable_accepted
+                excluded
+                source
+                entry
+                ((proof left for bool_and)
+                  (writable excluded source entry)
+                  (is_file_entry entry)
+                  (selected_entry keep source entry member)))))
 
 theorem directory_modes_confined
       (excluded : List (List (List UInt8))) (source : List Entry) (target : List Entry)
@@ -888,14 +993,18 @@ theorem directory_modes_confined
               excluded
               source
               entry
-              ((proof left for bool_and)
-                (accepted excluded source entry)
-                (is_directory_entry entry)
-                (selected_entry
-                  keep
-                  source
-                  entry
-                  ((proof member for sort) Entry deeper_first selected entry member)))))
+              (writable_accepted
+                excluded
+                source
+                entry
+                ((proof left for bool_and)
+                  (writable excluded source entry)
+                  (is_directory_entry entry)
+                  (selected_entry
+                    keep
+                    source
+                    entry
+                    ((proof member for sort) Entry deeper_first selected entry member))))))
 
 theorem confined_valid
       (path : List (List UInt8))
@@ -2002,20 +2111,26 @@ theorem prune_when_absent
       (listed : IsTrue (target_listed target entry))
       (hit : IsTrue (path_eq query (entry_path entry)))
       (missing : NoMatch query (filter Entry (accepted excluded source) source))
+      (outside : IsTrue (bool_not (held_path excluded source (entry_path entry))))
     : IsTrue (prune_entry excluded source target entry) =
   let
     regular = bool_not (is_other_entry entry);
+    unheld = bool_not (held_path excluded source (entry_path entry));
     absent = bool_not (kept_by (accepted excluded source) source entry)
   in
     (proof intro for bool_and)
       (target_listed target entry)
-      (bool_and regular absent)
+      (bool_and regular (bool_and unheld absent))
       listed
       ((proof intro for bool_and)
         regular
-        absent
+        (bool_and unheld absent)
         (listed_target_regular target entry clean member listed)
-        (no_kept_target excluded source query entry missing hit))
+        ((proof intro for bool_and)
+          unheld
+          absent
+          outside
+          (no_kept_target excluded source query entry missing hit)))
 
 theorem grouped_plan
       (contents : Contents)
@@ -2116,10 +2231,14 @@ theorem mode_absent
     selected =
       (proof member for sort) Entry deeper_first (filter Entry keep source) entry member;
     eligible =
-      (proof left for bool_and)
-        (accepted excluded source entry)
-        (is_directory_entry entry)
-        (selected_entry keep source entry selected)
+      writable_accepted
+        excluded
+        source
+        entry
+        ((proof left for bool_and)
+          (writable excluded source entry)
+          (is_directory_entry entry)
+          (selected_entry keep source entry selected))
   in
     no_accepted_entry
       excluded
@@ -2149,10 +2268,14 @@ theorem make_absent
         (bool_not (kept_by (target_listed target) target entry))
         (selected_entry keep source entry selected);
     eligible =
-      (proof left for bool_and)
-        (accepted excluded source entry)
-        (is_directory_entry entry)
-        directory
+      writable_accepted
+        excluded
+        source
+        entry
+        ((proof left for bool_and)
+          (writable excluded source entry)
+          (is_directory_entry entry)
+          directory)
   in
     no_accepted_entry
       excluded
@@ -2174,10 +2297,14 @@ theorem copy_absent
   let
     keep = copy_entry excluded source;
     eligible =
-      (proof left for bool_and)
-        (accepted excluded source entry)
-        (is_file_entry entry)
-        (selected_entry keep source entry member)
+      writable_accepted
+        excluded
+        source
+        entry
+        ((proof left for bool_and)
+          (writable excluded source entry)
+          (is_file_entry entry)
+          (selected_entry keep source entry member))
   in
     no_accepted_entry
       excluded
@@ -2198,6 +2325,7 @@ theorem prune_absent_query
       (distinct : IsTrue (distinct_paths target))
       (clean : IsTrue (target_clean target))
       (missing : NoMatch query (filter Entry (accepted excluded source) source))
+      (unheld : Equal Bool (held_path excluded source query) False)
     : Equal
         (Option Node)
         (run_plan
@@ -2249,9 +2377,7 @@ theorem prune_absent_query
                       is_listed =
                         (proof left for bool_and)
                           (target_listed target entry)
-                          (bool_and
-                            (bool_not (is_other_entry entry))
-                            (bool_not (kept_by (accepted excluded source) source entry)))
+                          (prune_rest excluded source entry)
                           selected
                     in
                       no_target
@@ -2290,7 +2416,8 @@ theorem prune_absent_query
                       original_member
                       is_listed
                       hit
-                      missing)
+                      missing
+                      (unheld_path excluded source query (entry_path entry) unheld hit))
               in
                 run_phase_exact
                   contents
@@ -2318,6 +2445,7 @@ theorem query_absent_after_modes
       (distinct : IsTrue (distinct_paths target))
       (clean : IsTrue (target_clean target))
       (missing : NoMatch query (filter Entry (accepted excluded source) source))
+      (unheld : Equal Bool (held_path excluded source query) False)
     : Equal
         (Option Node)
         (after_modes excluded source target contents target_contents query)
@@ -2377,7 +2505,8 @@ theorem query_absent_after_modes
             query
             distinct
             clean
-            missing)))
+            missing
+            unheld)))
 
 fn before_copies
       (excluded : List Relative)
@@ -2439,7 +2568,7 @@ theorem mode_misses_file
       original = from_filter keep source entry selected;
       directory =
         (proof right for bool_and)
-          (accepted excluded source entry)
+          (writable excluded source entry)
           (is_directory_entry entry)
           (selected_entry keep source entry selected);
       same =
@@ -2484,6 +2613,7 @@ theorem query_present_after_modes
       (distinct : IsTrue (distinct_paths source))
       (member : list_elem Entry entry (filter Entry (accepted excluded source) source))
       (hit : IsTrue (path_eq query (entry_path entry)))
+      (outside : IsTrue (bool_not (held_path excluded source (entry_path entry))))
     : Equal
         (Option Node)
         (after_modes excluded source target contents target_contents query)
@@ -2492,6 +2622,12 @@ theorem query_present_after_modes
     eligible = accepted excluded source;
     in_source = from_filter eligible source entry member;
     is_accepted = selected_entry eligible source entry member;
+    is_writable =
+      (proof intro for bool_and)
+        (eligible entry)
+        (bool_not (held_path excluded source (entry_path entry)))
+        is_accepted
+        outside;
     made = before_copies excluded source target contents target_contents;
     copied = run_plan contents (copies excluded source) made;
     moded = after_modes excluded source target contents target_contents;
@@ -2513,9 +2649,9 @@ theorem query_present_after_modes
               source
               in_source
               ((proof intro for bool_and)
-                (eligible entry)
+                (writable excluded source entry)
                 (is_file_entry entry)
-                is_accepted
+                is_writable
                 file)
         in
           trans
@@ -2557,9 +2693,9 @@ theorem query_present_after_modes
               entry
               in_source
               ((proof intro for bool_and)
-                (eligible entry)
+                (writable excluded source entry)
                 (is_directory_entry entry)
-                is_accepted
+                is_writable
                 directory)
         in
           run_phase_exact
@@ -2578,7 +2714,7 @@ theorem query_present_after_modes
             selected
             (λbefore. mode_writes contents entry query before directory hit))
 
-theorem reproduce_query
+theorem reproduce_unheld
       (excluded : List Relative)
       (source : List Entry)
       (target : List Entry)
@@ -2588,6 +2724,7 @@ theorem reproduce_query
       (target_distinct : IsTrue (distinct_paths target))
       (clean : IsTrue (target_clean target))
       (query : Relative)
+      (unheld : Equal Bool (held_path excluded source query) False)
     : Equal
         (Option Node)
         (run_plan
@@ -2645,7 +2782,8 @@ theorem reproduce_query
                   query
                   target_distinct
                   clean
-                  missing)
+                  missing
+                  unheld)
                 (sym (Option Node) expected (None Node) empty))
           (λentry.
             λmember.
@@ -2669,8 +2807,598 @@ theorem reproduce_query
                         entry
                         source_distinct
                         member
-                        hit)
+                        hit
+                        (unheld_path excluded source query (entry_path entry) unheld hit))
                       (sym (Option Node) expected node found))))
+
+fn prune_rest (excluded : List Relative) (source : List Entry) (entry : Entry) : Bool =
+  bool_and
+    (bool_not (is_other_entry entry))
+    (bool_and
+      (bool_not (held_path excluded source (entry_path entry)))
+      (bool_not (kept_by (accepted excluded source) source entry)))
+
+theorem writable_accepted
+      (excluded : List Relative) (source : List Entry) (entry : Entry)
+    : IsTrue (writable excluded source entry) → IsTrue (accepted excluded source entry) =
+  (proof left for bool_and)
+    (accepted excluded source entry)
+    (bool_not (held_path excluded source (entry_path entry)))
+
+theorem writable_outside
+      (excluded : List Relative) (source : List Entry) (entry : Entry)
+    : IsTrue (writable excluded source entry)
+      → IsTrue (bool_not (held_path excluded source (entry_path entry))) =
+  (proof right for bool_and)
+    (accepted excluded source entry)
+    (bool_not (held_path excluded source (entry_path entry)))
+
+theorem prune_outside_entry
+      (excluded : List Relative) (source : List Entry) (target : List Entry) (entry : Entry)
+    : IsTrue (prune_entry excluded source target entry)
+      → IsTrue (bool_not (held_path excluded source (entry_path entry))) =
+  λpruned.
+    let
+      regular = bool_not (is_other_entry entry);
+      unheld = bool_not (held_path excluded source (entry_path entry));
+      absent = bool_not (kept_by (accepted excluded source) source entry);
+      rest =
+        (proof right for bool_and)
+          (target_listed target entry)
+          (prune_rest excluded source entry)
+          pruned
+    in
+      (proof left for bool_and)
+        unheld
+        absent
+        ((proof right for bool_and) regular (bool_and unheld absent) rest)
+
+theorem unheld_path
+      (excluded : List Relative) (source : List Entry) (query : Relative) (path : Relative)
+    : Equal Bool (held_path excluded source query) False
+      → IsTrue (path_eq query path)
+      → IsTrue (bool_not (held_path excluded source path)) =
+  λunheld.
+    λhit.
+      J
+        (λactual _. IsTrue (bool_not (held_path excluded source actual)))
+        (J
+          (λflag _. IsTrue (bool_not flag))
+          Proved
+          (sym Bool (held_path excluded source query) False unheld))
+        (path_same query path hit)
+
+theorem held_conflict
+      (excluded : List Relative) (source : List Entry) (query : Relative) (path : Relative)
+    : IsTrue (held_path excluded source query)
+      → IsTrue (bool_not (held_path excluded source path))
+      → IsTrue (path_eq query path)
+      → Bottom =
+  λheld.
+    λoutside.
+      λhit.
+        not_true
+          (held_path excluded source path)
+          outside
+          (J
+            (λactual _. IsTrue (held_path excluded source actual))
+            held
+            (path_same query path hit))
+
+theorem prune_outside
+      (held : Relative → Bool) (entry : Entry)
+    : IsTrue (bool_not (held (entry_path entry)))
+      → IsTrue (action_outside held (prune_action entry)) =
+  match entry {
+    MkEntry path kind ↦
+      match kind {
+        EntryFile _ ↦ λoutside. outside;
+        EntryDirectory _ ↦ λoutside. outside;
+        EntryOther ↦ λoutside. Proved
+      }
+  }
+
+theorem copy_outside
+      (held : Relative → Bool) (entry : Entry)
+    : IsTrue (bool_not (held (entry_path entry)))
+      → IsTrue (action_outside held (copy_action entry)) =
+  match entry {
+    MkEntry path kind ↦
+      match kind {
+        EntryFile _ ↦ λoutside. outside;
+        EntryDirectory _ ↦ λoutside. Proved;
+        EntryOther ↦ λoutside. Proved
+      }
+  }
+
+theorem mode_outside
+      (held : Relative → Bool) (entry : Entry)
+    : IsTrue (bool_not (held (entry_path entry)))
+      → IsTrue (action_outside held (directory_mode_action entry)) =
+  match entry {
+    MkEntry path kind ↦
+      match kind {
+        EntryFile _ ↦ λoutside. Proved;
+        EntryDirectory _ ↦ λoutside. outside;
+        EntryOther ↦ λoutside. Proved
+      }
+  }
+
+theorem prunes_outside
+      (excluded : List Relative) (source : List Entry) (target : List Entry)
+    : IsTrue
+        (all_actions
+          (action_outside (held_path excluded source))
+          (prunes excluded source target)) =
+  let
+    held = held_path excluded source;
+    keep = prune_entry excluded source target;
+    selected = filter Entry keep target
+  in
+    all_mapped
+      (action_outside held)
+      prune_action
+      (sort Entry deeper_first selected)
+      (λentry.
+        λmember.
+          prune_outside
+            held
+            entry
+            (prune_outside_entry
+              excluded
+              source
+              target
+              entry
+              (selected_entry
+                keep
+                target
+                entry
+                ((proof member for sort) Entry deeper_first selected entry member))))
+
+theorem makes_outside
+      (excluded : List Relative) (source : List Entry) (target : List Entry)
+    : IsTrue
+        (all_actions
+          (action_outside (held_path excluded source))
+          (makes excluded source target)) =
+  let
+    keep = make_entry excluded source target;
+    selected = filter Entry keep source
+  in
+    all_mapped
+      (action_outside (held_path excluded source))
+      make_action
+      (sort Entry shallower_first selected)
+      (λentry.
+        λmember.
+          let
+            made =
+              selected_entry
+                keep
+                source
+                entry
+                ((proof member for sort) Entry shallower_first selected entry member);
+            directory =
+              (proof left for bool_and)
+                (mode_entry excluded source entry)
+                (bool_not (kept_by (target_listed target) target entry))
+                made
+          in
+            writable_outside
+              excluded
+              source
+              entry
+              ((proof left for bool_and)
+                (writable excluded source entry)
+                (is_directory_entry entry)
+                directory))
+
+theorem copies_outside
+      (excluded : List Relative) (source : List Entry)
+    : IsTrue
+        (all_actions (action_outside (held_path excluded source)) (copies excluded source)) =
+  let
+    held = held_path excluded source;
+    keep = copy_entry excluded source
+  in
+    all_mapped
+      (action_outside held)
+      copy_action
+      (filter Entry keep source)
+      (λentry.
+        λmember.
+          copy_outside
+            held
+            entry
+            (writable_outside
+              excluded
+              source
+              entry
+              ((proof left for bool_and)
+                (writable excluded source entry)
+                (is_file_entry entry)
+                (selected_entry keep source entry member))))
+
+theorem directory_modes_outside
+      (excluded : List Relative) (source : List Entry)
+    : IsTrue
+        (all_actions
+          (action_outside (held_path excluded source))
+          (directory_modes excluded source)) =
+  let
+    held = held_path excluded source;
+    keep = mode_entry excluded source;
+    selected = filter Entry keep source
+  in
+    all_mapped
+      (action_outside held)
+      directory_mode_action
+      (sort Entry deeper_first selected)
+      (λentry.
+        λmember.
+          mode_outside
+            held
+            entry
+            (writable_outside
+              excluded
+              source
+              entry
+              ((proof left for bool_and)
+                (writable excluded source entry)
+                (is_directory_entry entry)
+                (selected_entry
+                  keep
+                  source
+                  entry
+                  ((proof member for sort) Entry deeper_first selected entry member)))))
+
+theorem mode_held
+      (excluded : List Relative)
+      (source : List Entry)
+      (query : Relative)
+      (held : IsTrue (held_path excluded source query))
+      (entry : Entry)
+      (member : list_elem Entry entry (mode_selection excluded source))
+    : IsTrue (path_eq query (entry_path entry)) → Bottom =
+  let
+    keep = mode_entry excluded source;
+    selected =
+      (proof member for sort) Entry deeper_first (filter Entry keep source) entry member
+  in
+    held_conflict
+      excluded
+      source
+      query
+      (entry_path entry)
+      held
+      (writable_outside
+        excluded
+        source
+        entry
+        ((proof left for bool_and)
+          (writable excluded source entry)
+          (is_directory_entry entry)
+          (selected_entry keep source entry selected)))
+
+theorem copy_held
+      (excluded : List Relative)
+      (source : List Entry)
+      (query : Relative)
+      (held : IsTrue (held_path excluded source query))
+      (entry : Entry)
+      (member : list_elem Entry entry (copy_selection excluded source))
+    : IsTrue (path_eq query (entry_path entry)) → Bottom =
+  held_conflict
+    excluded
+    source
+    query
+    (entry_path entry)
+    held
+    (writable_outside
+      excluded
+      source
+      entry
+      ((proof left for bool_and)
+        (writable excluded source entry)
+        (is_file_entry entry)
+        (selected_entry (copy_entry excluded source) source entry member)))
+
+theorem make_held
+      (excluded : List Relative)
+      (source : List Entry)
+      (target : List Entry)
+      (query : Relative)
+      (held : IsTrue (held_path excluded source query))
+      (entry : Entry)
+      (member : list_elem Entry entry (make_selection excluded source target))
+    : IsTrue (path_eq query (entry_path entry)) → Bottom =
+  let
+    keep = make_entry excluded source target;
+    selected =
+      (proof member for sort) Entry shallower_first (filter Entry keep source) entry member;
+    directory =
+      (proof left for bool_and)
+        (mode_entry excluded source entry)
+        (bool_not (kept_by (target_listed target) target entry))
+        (selected_entry keep source entry selected)
+  in
+    held_conflict
+      excluded
+      source
+      query
+      (entry_path entry)
+      held
+      (writable_outside
+        excluded
+        source
+        entry
+        ((proof left for bool_and)
+          (writable excluded source entry)
+          (is_directory_entry entry)
+          directory))
+
+theorem prune_held
+      (excluded : List Relative)
+      (source : List Entry)
+      (target : List Entry)
+      (query : Relative)
+      (held : IsTrue (held_path excluded source query))
+      (entry : Entry)
+      (member : list_elem Entry entry (prune_selection excluded source target))
+    : IsTrue (path_eq query (entry_path entry)) → Bottom =
+  let
+    keep = prune_entry excluded source target;
+    selected =
+      (proof member for sort) Entry deeper_first (filter Entry keep target) entry member
+  in
+    held_conflict
+      excluded
+      source
+      query
+      (entry_path entry)
+      held
+      (prune_outside_entry
+        excluded
+        source
+        target
+        entry
+        (selected_entry keep target entry selected))
+
+theorem held_unchanged
+      (excluded : List Relative)
+      (source : List Entry)
+      (target : List Entry)
+      (contents : Contents)
+      (target_contents : Contents)
+      (query : Relative)
+      (held : IsTrue (held_path excluded source query))
+    : Equal
+        (Option Node)
+        (run_plan
+          contents
+          (mirror_plan excluded source target)
+          (view_of target_contents (filter Entry (target_listed target) target))
+          query)
+        (view_of target_contents (filter Entry (target_listed target) target) query) =
+  let
+    initial = view_of target_contents (filter Entry (target_listed target) target);
+    pruned = run_plan contents (prunes excluded source target) initial;
+    made = run_plan contents (makes excluded source target) pruned;
+    copied = run_plan contents (copies excluded source) made;
+    moded = run_plan contents (directory_modes excluded source) copied;
+    planned = run_plan contents (mirror_plan excluded source target) initial query;
+    completed = run_plan contents (refusals excluded source) moded query;
+    unchanged = initial query
+  in
+    trans
+      (Option Node)
+      planned
+      completed
+      unchanged
+      (grouped_plan
+        contents
+        (prunes excluded source target)
+        (makes excluded source target)
+        (copies excluded source)
+        (directory_modes excluded source)
+        (refusals excluded source)
+        initial
+        query)
+      (trans
+        (Option Node)
+        completed
+        (moded query)
+        unchanged
+        (refuse_unchanged contents (refusal_entries excluded source) moded query)
+        (trans
+          (Option Node)
+          (moded query)
+          (copied query)
+          unchanged
+          (run_phase_misses
+            contents
+            directory_mode_action
+            (mode_selection excluded source)
+            query
+            copied
+            mode_path
+            (mode_held excluded source query held))
+          (trans
+            (Option Node)
+            (copied query)
+            (made query)
+            unchanged
+            (run_phase_misses
+              contents
+              copy_action
+              (copy_selection excluded source)
+              query
+              made
+              copy_path
+              (copy_held excluded source query held))
+            (trans
+              (Option Node)
+              (made query)
+              (pruned query)
+              unchanged
+              (run_phase_misses
+                contents
+                make_action
+                (make_selection excluded source target)
+                query
+                pruned
+                make_path
+                (make_held excluded source target query held))
+              (run_phase_misses
+                contents
+                prune_action
+                (prune_selection excluded source target)
+                query
+                initial
+                prune_path
+                (prune_held excluded source target query held))))))
+
+theorem mirrored_held
+      (contents : Contents)
+      (target_contents : Contents)
+      (excluded : List Relative)
+      (source : List Entry)
+      (target : List Entry)
+      (query : Relative)
+    : IsTrue (held_path excluded source query)
+      → Equal
+        (Option Node)
+        (mirrored_view contents target_contents excluded source target query)
+        (view_of target_contents (filter Entry (target_listed target) target) query) =
+  cong
+    Bool
+    (Option Node)
+    (held_path excluded source query)
+    True
+    (λflag.
+      match flag {
+        True ↦ view_of target_contents (filter Entry (target_listed target) target) query;
+        False ↦ accepted_view contents excluded source query
+      })
+
+theorem mirrored_unheld
+      (contents : Contents)
+      (target_contents : Contents)
+      (excluded : List Relative)
+      (source : List Entry)
+      (target : List Entry)
+      (query : Relative)
+    : Equal Bool (held_path excluded source query) False
+      → Equal
+        (Option Node)
+        (mirrored_view contents target_contents excluded source target query)
+        (accepted_view contents excluded source query) =
+  cong
+    Bool
+    (Option Node)
+    (held_path excluded source query)
+    False
+    (λflag.
+      match flag {
+        True ↦ view_of target_contents (filter Entry (target_listed target) target) query;
+        False ↦ accepted_view contents excluded source query
+      })
+
+theorem reproduce_query
+      (excluded : List Relative)
+      (source : List Entry)
+      (target : List Entry)
+      (contents : Contents)
+      (target_contents : Contents)
+      (source_distinct : IsTrue (distinct_paths source))
+      (target_distinct : IsTrue (distinct_paths target))
+      (clean : IsTrue (target_clean target))
+      (query : Relative)
+    : Equal
+        (Option Node)
+        (run_plan
+          contents
+          (mirror_plan excluded source target)
+          (view_of target_contents (filter Entry (target_listed target) target))
+          query)
+        (mirrored_view contents target_contents excluded source target query) =
+  reproduce_flag
+    excluded
+    source
+    target
+    contents
+    target_contents
+    source_distinct
+    target_distinct
+    clean
+    query
+    (held_path excluded source query)
+    Refl
+
+theorem reproduce_flag
+      (excluded : List Relative)
+      (source : List Entry)
+      (target : List Entry)
+      (contents : Contents)
+      (target_contents : Contents)
+      (source_distinct : IsTrue (distinct_paths source))
+      (target_distinct : IsTrue (distinct_paths target))
+      (clean : IsTrue (target_clean target))
+      (query : Relative)
+      (flag : Bool)
+    : Equal Bool (held_path excluded source query) flag
+      → Equal
+        (Option Node)
+        (run_plan
+          contents
+          (mirror_plan excluded source target)
+          (view_of target_contents (filter Entry (target_listed target) target))
+          query)
+        (mirrored_view contents target_contents excluded source target query) =
+  let
+    initial = view_of target_contents (filter Entry (target_listed target) target);
+    planned = run_plan contents (mirror_plan excluded source target) initial query;
+    mirrored = mirrored_view contents target_contents excluded source target query;
+    accepted_query = accepted_view contents excluded source query
+  in
+    match flag {
+      True ↦
+        λheld.
+          trans
+            (Option Node)
+            planned
+            (initial query)
+            mirrored
+            (held_unchanged excluded source target contents target_contents query held)
+            (sym
+              (Option Node)
+              mirrored
+              (initial query)
+              (mirrored_held contents target_contents excluded source target query held));
+      False ↦
+        λunheld.
+          trans
+            (Option Node)
+            planned
+            accepted_query
+            mirrored
+            (reproduce_unheld
+              excluded
+              source
+              target
+              contents
+              target_contents
+              source_distinct
+              target_distinct
+              clean
+              query
+              unheld)
+            (sym
+              (Option Node)
+              mirrored
+              accepted_query
+              (mirrored_unheld contents target_contents excluded source target query unheld))
+    }
 ```
 
 ## Using it
@@ -2682,9 +3410,15 @@ exclusion removes both its own entry and its descendants from the source view.
 ## Laws & proofs
 
 `MirrorPathsConfined` states that a non-refusal action has a confined path
-and listed directory prefixes. `MirrorReproducesSource` states pointwise
-agreement in the model, with distinct paths in both listings and a clean
-target. The model treats bytes as functions of relative file paths.
+and listed directory prefixes. A path is held (`held_path`) when it is not
+excluded and a listed source entry of another kind, such as a symlink, FIFO
+or socket, sits at it or above it. `MirrorReproducesSource` states pointwise
+agreement in the model with `mirrored_view`, given distinct paths in both
+listings and a clean target: a held path keeps its initial target view, and
+any other path takes the accepted source view. `MirrorRefusalsHandsOff`
+states, with no hypotheses, that no prune, directory, copy or mode action in
+the plan has a held path. The model treats bytes as functions of relative
+file paths.
 
 ## Design notes
 
@@ -2697,8 +3431,10 @@ index across entries instead of rescanning the listing at each ancestor.
 Prune children before parents and create parents before children. Apply
 source directory modes after the file copies, deepest first, so a parent
 mode change does not interfere with its descendants. Refusals leave the
-model unchanged. The model does not prove that effects succeed: the caller
-must stop on a failure, and the host must enforce its own resolution policy.
+model unchanged. A refused entry also holds the destination at and beneath
+its path, except where an exclusion applies. The model does not prove that
+effects succeed: the caller must stop on a failure, and the host must enforce
+its own resolution policy.
 
 ## References
 
