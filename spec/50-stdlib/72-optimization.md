@@ -2473,8 +2473,9 @@ The six operations and all existing operation and law types are unchanged.
 Transparent functions. With a cost `a → Nat`, `greatest_k` returns at
 most `k` candidates in non-increasing cost order, taking earlier input
 occurrences first within each cost class. It needs no `DecEq a` or bound
-on the costs. Place both definitions and the eight public theorems below
-in order after `argmax_option_map` and before the private `argmin_from`.
+on the costs. Place both definitions, the eight public theorems in §5.1,
+and the ninth in §5.3, in that order after `argmax_option_map` and before
+the private `argmin_from`.
 
 ```ken
 pub fn cost_ge (a : Type) (cost : a → Nat) (x : a) (y : a) : Bool = cost_le a cost y x
@@ -2572,8 +2573,49 @@ with identical trusted identity sets across the Argmin load. This is
 scratch regression and trust evidence, not a check of the assembled
 AC-T, official conformance, CI or landing.
 
-Section 5 grows Argmin from six to eight public operations and from
-fifty-four to sixty-two public theorems (60 → 70 public declarations).
-All §§1–4 public operation and law types remain unchanged. Arbitrary
-candidate order, other cost domains, and complexity are outside this
-contract.
+The initial §5 block grows Argmin from six to eight public operations and
+from fifty-four to sixty-two public theorems (60 → 70 public declarations).
+All §§1–4 public operation and law types remain unchanged.
+Arbitrary candidate order, other cost domains, and complexity are outside
+this contract.
+
+### 5.3 Invariance under a strict-order-preserving cost transform
+
+`Algorithm.Optimization.Argmin` must export this public Transparent
+checked theorem immediately after `greatest_k_one_cons`, as the ninth §5
+law and the last declaration before the private `argmin_from`:
+
+```ken
+pub theorem greatest_k_cost_order_invariant
+      (a : Type)
+      (cost : a → Nat)
+      (f : Nat → Nat)
+      (same_order : (i : Nat) → (j : Nat) → Equal Bool (lt_nat (f i) (f j)) (lt_nat i j))
+      (k : Nat)
+      (xs : List a)
+    : Equal (List a) (greatest_k a (comp a Nat Nat f cost) k xs) (greatest_k a cost k xs)
+```
+
+As in §4.4, `same_order` requires `f` to preserve and reflect every strict
+comparison of natural costs. That is the only premise. The conclusion is
+equality of the selected lists, including the order of tied candidates.
+The proof uses comparator congruence for `sort` and carries the equality
+through `take` as in §4.4, applying §4.4's pointwise order equality at
+swapped arguments because `cost_ge a cost x y = cost_le a cost y x`. The
+swap is inline; no additional declaration is needed.
+
+The premise matters. For §5.2's four-label input at `k = 2`, the original
+cost gives `[D, A]`, but a constant-zero transform ties all costs and
+keeps the input prefix `[A, B]`. It violates `same_order` at `i = 1`,
+`j = 2`: the transformed comparison is `False` and the original is
+`True`. This discriminator follows from the definitions; it is not an
+executed seed result.
+
+Architect AC-0 (`evt_2ksnq85przc02`) checked the inline swap and an open
+public client on `9bae6ec6a`. The scratch least-k cost-order and greatest-k
+package targets passed with unchanged trusted identity sets across the
+Argmin load. This is not assembled AC-T, official conformance, or CI.
+
+Section 5.3 adds one public theorem (62 → 63), bringing Argmin to 71
+public declarations (70 → 71). The eight public operations and all prior
+operation and law types remain unchanged.

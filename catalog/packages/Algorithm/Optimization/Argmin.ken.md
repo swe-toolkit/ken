@@ -4,10 +4,10 @@
 natural-number costs, respectively, retaining the earliest candidate on a
 tie. `argmin_option` and `argmax_option` select from possibly empty lists,
 returning `None` for `Nil`. `least_k` takes up to `k` candidates in ascending
-cost order, retaining input order among equal-cost candidates. Both nonempty
-choices and `least_k` are unchanged by a cost transform that preserves and
-reflects every strict natural-cost comparison. `greatest_k` takes the
-corresponding descending prefix, also keeping ties in input order.
+cost order, and `greatest_k` takes the corresponding descending prefix. Both
+keep ties in input order. The nonempty selectors, `least_k`, and `greatest_k`
+are unchanged by a cost transform that preserves and reflects every strict
+natural-cost comparison.
 
 ## Contents
 
@@ -15,6 +15,7 @@ corresponding descending prefix, also keeping ties in input order.
 - [Definition](#definition)
 - [Using it](#using-it)
 - [Laws & proofs](#laws--proofs)
+  - [Greatest-k](#greatest-k)
 - [Design notes](#design-notes)
 - [References](#references)
 - [Trust & derivation](#trust--derivation)
@@ -36,7 +37,7 @@ candidate equality.
 The minimum selector and its eleven laws lead, followed by its Option
 selector and eight laws. `cost_le`, `least_k` and their public laws follow
 before the maximum selector and its twelve laws, then its Option selector
-and eight laws. `cost_ge`, `greatest_k` and its eight laws follow the maximum
+and eight laws. `cost_ge`, `greatest_k` and its nine laws follow the maximum
 Option selector. Each minimum or maximum selector's last law relates
 selection to mapping candidates.
 Comparator-generic selection helpers close the definition. Natural-order
@@ -1126,6 +1127,27 @@ pub theorem greatest_k_one_cons
         (sort a (cost_ge a cost) (Cons a y ys))
         (greatest_k_one_cons a cost y ys)
   }
+
+pub theorem greatest_k_cost_order_invariant
+      (a : Type)
+      (cost : a → Nat)
+      (f : Nat → Nat)
+      (same_order : (i : Nat) → (j : Nat) → Equal Bool (lt_nat (f i) (f j)) (lt_nat i j))
+      (k : Nat)
+      (xs : List a)
+    : Equal (List a) (greatest_k a (comp a Nat Nat f cost) k xs) (greatest_k a cost k xs) =
+  cong
+    (List a)
+    (List a)
+    (sort a (cost_ge a (comp a Nat Nat f cost)) xs)
+    (sort a (cost_ge a cost) xs)
+    (take a k)
+    ((proof comparator_cong for sort)
+      a
+      (cost_ge a (comp a Nat Nat f cost))
+      (cost_ge a cost)
+      (λx. λy. least_k_cost_le_order a cost f same_order y x)
+      xs)
 
 fn argmin_from (a : Type) (cost : a → Nat) (x : a) (rest : List a) : a =
   select_from a cost lt_nat x rest
@@ -2639,10 +2661,11 @@ laws:
 `argmax_option_nil`, `argmax_option_cons`, `argmax_option_member`,
 `argmax_option_greatest`, `argmax_option_cost_order_invariant`,
 `argmax_option_append_keeps_left`, `argmax_option_append_takes_right`
-and `argmax_option_map`; `cost_ge`, `greatest_k` and its eight laws:
+and `argmax_option_map`; `cost_ge`, `greatest_k` and its nine laws:
 `greatest_k_length`, `greatest_k_member`, `greatest_k_sorted`,
 `greatest_k_ties_earliest`, `greatest_k_costlier_class_selected`,
-`greatest_k_separation`, `greatest_k_one_nil` and `greatest_k_one_cons`.
+`greatest_k_separation`, `greatest_k_one_nil`, `greatest_k_one_cons` and
+`greatest_k_cost_order_invariant`.
 Selection helpers, branch proofs, the shared membership induction,
 `option_image` and the Option proof helpers are private. The carrier, list
 view, membership predicate and Nat order retain their provider identities.
@@ -2719,9 +2742,11 @@ cannot be imported. This is a package check, not an official conformance run.
 
 The [§5 greatest-k seed][greatest-k-seed] records the open laws and four
 closed prefixes, including the refused later tie at the two-item cutoff.
-The `cat_optimization_greatest_k` package test applies the eight public
-laws and checks the closed prefixes and the isolated later-tie refusal,
-with exact provider-first trusted identity equality.
+The `cat_optimization_greatest_k` package test applies the eight §5.1
+laws and checks the closed prefixes and the isolated later-tie refusal.
+The `cat_optimization_greatest_k_cost_order` package test applies the §5.3
+law and rejects the equality that flattening the costs would require.
+Both compare exact trusted identities after loading the providers.
 
 [greatest-k-seed]: ../../../../conformance/stdlib/optimization/seed-greatest-k.md
 [option-map-seed]: ../../../../conformance/stdlib/optimization/seed-argmin-option-map.md
