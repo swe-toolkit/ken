@@ -471,8 +471,6 @@ The conformance corpus for this chapter should mutate one dimension at a time:
 
 - valid v0 with matching checked-core, runtime, report, and explicit native
   unavailable lanes accepts;
-- valid v0 with matching checked-core, runtime, report, and exact native
-  artifact identity accepts when native evidence exists;
 - missing `contract_kind`, missing `version`, or unsupported `version` rejects;
 - missing checked-core binding, runtime binding, report binding, or
   native-artifact binding rejects;
