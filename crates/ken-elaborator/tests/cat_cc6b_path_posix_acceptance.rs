@@ -12,11 +12,12 @@ use ken_kernel::{Decl, GlobalId};
 
 include!("support/catalog_private/cat_cc6b_path_posix_acceptance.rs");
 
-const PATH_POSIX_PUBLIC: [&str; 15] = [
+const PATH_POSIX_PUBLIC: [&str; 16] = [
     "MkPath",
     "Path",
     "path_is_absolute",
     "path_join",
+    "path_join_valid",
     "path_normalize",
     "path_normalize_absolute_has_no_dotdot",
     "path_normalize_has_no_dot",

@@ -21,8 +21,11 @@ const TRANSPORT: &str = "Core.Logic.Transport";
 const POSIX: &str = "Capability.Filesystem.Path.Posix";
 
 static POSIX_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Filesystem/Path/Posix.ken.md"))
-        .expect("catalog test fixture must be present")
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../catalog/packages/Capability/Filesystem/Path/Posix.ken.md"
+    ))
+    .expect("catalog test fixture must be present")
 });
 
 fn names(items: &[&str]) -> BTreeSet<String> {
@@ -235,6 +238,7 @@ fn filesystem_path_posix_loader_visible_inventory_is_exact_and_usable() {
         "path_parent",
         "path_parse",
         "path_parse_render_parse",
+        "path_join_valid",
         "path_parse_render_valid",
         "path_parse_valid",
         "path_render",
@@ -345,6 +349,7 @@ fn filesystem_path_posix_imports_are_exact_canonical_and_internals_private() {
         "path_segment_eq",
         "path_finish_segment",
         "path_list_tail",
+        "path_segments_valid_append",
     ] {
         assert_private(surface);
     }

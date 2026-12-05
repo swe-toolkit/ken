@@ -1,0 +1,1550 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (is_terminal, read, write)
+
+import Capability.Filesystem.Authority
+  (FS,
+    append_file,
+    change_mode,
+    create_directory,
+    file_metadata,
+    read_bytes,
+    remove_directory,
+    remove_file,
+    rename_file,
+    withDirectory,
+    write_file)
+
+import Capability.Filesystem.Path.Posix (MkPath, path_parse, path_render)
+
+import Capability.Filesystem.TreeMirror
+  (Entry,
+    EntryKind,
+    MkEntry,
+    EntryFile,
+    EntryDirectory,
+    EntryOther,
+    MirrorAction,
+    PruneFile,
+    PruneDirectory,
+    MakeDirectory,
+    CopyFile,
+    SetDirectoryMode,
+    RefuseEntry,
+    distinct_paths,
+    mirror_plan,
+    path_confined,
+    path_prefix,
+    target_clean)
+
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze, thaw, transfer_count_int)
+
+import Capability.System.IO (readAt, readDirectoryBatch, setLength, sync, writeAll)
+
+import Capability.System.Mapping
+  (MappingHandle, MkMappingWindow, Anonymous, FileBacked, mapBytes, mapWrite)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    resourceMetadata,
+    withBuffer,
+    withMapping,
+    withResource)
+
+import Core.Classes.LawfulClasses (bool_and, bool_not, bool_or)
+
+import Data.Collections.Derived (list_append, map)
+
+import Data.Numeric.Nat.Arithmetic (mul)
+
+const Relative : Type = List (List UInt8)
+
+const Exclusions : Type = List Relative
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const four : Nat = Suc (Suc (Suc (Suc Zero)))
+
+const walk_depth_budget : Nat = mul four (mul four four)
+
+const walk_batch_budget : Nat = mul four (mul four four)
+
+const exclusion_read_budget : Nat =
+  Suc (mul four (mul four (mul four (mul four (mul four four)))))
+
+fn reverse_into
+      (element : Type) (items : List element) (reversed : List element)
+    : List element =
+  match items {
+    Nil ↦ reversed;
+    Cons item rest ↦ reverse_into element rest (Cons element item reversed)
+  }
+
+fn reverse (element : Type) (items : List element) : List element =
+  reverse_into element items (Nil element)
+
+fn text (value : String) : Bytes = bytes_encode value
+
+fn rooted (root : Relative) (relative : Relative) : Bytes =
+  path_render (MkPath False (list_append (List UInt8) root relative))
+
+fn relative_argument (raw : Bytes) : Option Relative =
+  match path_parse raw {
+    MkPath True _ ↦ None Relative;
+    MkPath False path ↦
+      match path_confined path {
+        True ↦ Some Relative path;
+        False ↦ None Relative
+      }
+  }
+
+fn unrelated (left : Relative) (right : Relative) : Bool =
+  bool_not (bool_or (path_prefix left right) (path_prefix right left))
+
+data Roots = MkRoots Relative Relative Relative
+
+fn validate_roots
+      (source : Option Relative) (target : Option Relative) (work : Option Relative)
+    : Option Roots =
+  match source {
+    None ↦ None Roots;
+    Some from ↦
+      match target {
+        None ↦ None Roots;
+        Some to ↦
+          match work {
+            None ↦ None Roots;
+            Some scratch ↦
+              match bool_and
+                (unrelated from to)
+                (bool_and (unrelated from scratch) (unrelated to scratch)) {
+                True ↦ Some Roots (MkRoots from to scratch);
+                False ↦ None Roots
+              }
+          }
+      }
+  }
+
+fn arguments (args : List Bytes) : Option Roots =
+  match args {
+    Nil ↦ None Roots;
+    Cons source rest ↦
+      match rest {
+        Nil ↦ None Roots;
+        Cons target rest ↦
+          match rest {
+            Nil ↦ None Roots;
+            Cons work rest ↦
+              match rest {
+                Nil ↦
+                  validate_roots
+                    (relative_argument source)
+                    (relative_argument target)
+                    (relative_argument work);
+                Cons _ _ ↦ None Roots
+              }
+          }
+      }
+  }
+
+fn exclusion_lines (input : List UInt8) (line : List UInt8) : Option Exclusions =
+  match input {
+    Nil ↦
+      match line {
+        Nil ↦ Some Exclusions (Nil Relative);
+        Cons _ _ ↦
+          match relative_argument (list_to_bytes (reverse UInt8 line)) {
+            None ↦ None Exclusions;
+            Some path ↦ Some Exclusions (Cons Relative path (Nil Relative))
+          }
+      };
+    Cons byte rest ↦
+      match eq_int (uint8_to_int byte) (10 : Int) {
+        False ↦ exclusion_lines rest (Cons UInt8 byte line);
+        True ↦
+          match relative_argument (list_to_bytes (reverse UInt8 line)) {
+            None ↦ None Exclusions;
+            Some path ↦
+              match exclusion_lines rest (Nil UInt8) {
+                None ↦ None Exclusions;
+                Some paths ↦ Some Exclusions (Cons Relative path paths)
+              }
+          }
+      }
+  }
+
+fn bracket_value
+      (value : Type) (outcome : ResourceBracketResult Bytes value)
+    : Result Bytes value =
+  match outcome {
+    ResourceBracketOk answer ↦ Ok Bytes value answer;
+    ResourceBracketBodyError error ↦ Err Bytes value error;
+    ResourceBracketReleaseError _ ↦ Err Bytes value (text "resource release failed");
+    ResourceBracketBodyAndReleaseError error _ ↦ Err Bytes value error
+  }
+
+proc read_exclusion_chunks
+      (mapping : MappingHandle) (offset : Int) (fuel : Nat)
+    : HostIO AFull (ResourceBodyResult Bytes Exclusions)
+    visits [FS, Console] =
+  match fuel {
+    Zero ↦
+      host_pure
+        AFull
+        (ResourceBodyResult Bytes Exclusions)
+        (ResourceBodyErr Bytes Exclusions (text "exclusions exceed 4096 bytes"));
+    Suc more ↦
+      host_bind
+        AFull
+        (Result IOError ReadResult)
+        (ResourceBodyResult Bytes Exclusions)
+        (host_console
+          AFull
+          (Result IOError ReadResult)
+          (read ConsoleStream.Stdin (sub_int (4097 : Int) offset)))
+        (λinput.
+          match input {
+            Err _ ↦
+              host_pure
+                AFull
+                (ResourceBodyResult Bytes Exclusions)
+                (ResourceBodyErr Bytes Exclusions (text "cannot read exclusions"));
+            Ok chunk ↦
+              match chunk {
+                ReadResult.Eof ↦
+                  host_bind
+                    AFull
+                    (Result ResourceError Bytes)
+                    (ResourceBodyResult Bytes Exclusions)
+                    (mapBytes AFull mapping (MkMappingWindow (0 : Int) offset))
+                    (λmapped.
+                      host_pure
+                        AFull
+                        (ResourceBodyResult Bytes Exclusions)
+                        (match mapped {
+                          Err _ ↦
+                            ResourceBodyErr
+                              Bytes
+                              Exclusions
+                              (text "cannot read exclusion mapping");
+                          Ok bytes ↦
+                            match exclusion_lines (bytes_to_list bytes) (Nil UInt8) {
+                              None ↦
+                                ResourceBodyErr
+                                  Bytes
+                                  Exclusions
+                                  (text "invalid exclusion path");
+                              Some paths ↦ ResourceBodyOk Bytes Exclusions paths
+                            }
+                        }));
+                ReadResult.Chunk bytes ↦
+                  let next_offset =
+                    add_int offset (bytes_length bytes)
+                  in
+                    match leq_int next_offset (4096 : Int) {
+                      False ↦
+                        host_pure
+                          AFull
+                          (ResourceBodyResult Bytes Exclusions)
+                          (ResourceBodyErr
+                            Bytes
+                            Exclusions
+                            (text "exclusions exceed 4096 bytes"));
+                      True ↦
+                        host_bind
+                          AFull
+                          (Result ResourceError Unit)
+                          (ResourceBodyResult Bytes Exclusions)
+                          (mapWrite AFull mapping offset bytes)
+                          (λwritten.
+                            match written {
+                              Err _ ↦
+                                host_pure
+                                  AFull
+                                  (ResourceBodyResult Bytes Exclusions)
+                                  (ResourceBodyErr
+                                    Bytes
+                                    Exclusions
+                                    (text "cannot write exclusion mapping"));
+                              Ok _ ↦ read_exclusion_chunks mapping next_offset more
+                            })
+                    }
+              }
+          })
+  }
+
+proc read_exclusions : HostIO AFull (Result Bytes Exclusions) visits [FS, Console] =
+  host_bind
+    AFull
+    Bool
+    (Result Bytes Exclusions)
+    (host_console AFull Bool (is_terminal ConsoleStream.Stdin))
+    (λterminal.
+      match terminal {
+        True ↦ host_pure AFull (Result Bytes Exclusions) (Ok Bytes Exclusions (Nil Relative));
+        False ↦
+          host_bind
+            AFull
+            (Result ResourceError (ResourceBracketResult Bytes Exclusions))
+            (Result Bytes Exclusions)
+            (withMapping
+              AFull
+              Bytes
+              Exclusions
+              (Anonymous (4096 : Int))
+              MappingProt.ReadWrite
+              (λmapping. read_exclusion_chunks mapping (0 : Int) exclusion_read_budget))
+            (λoutcome.
+              host_pure
+                AFull
+                (Result Bytes Exclusions)
+                (match outcome {
+                  Err _ ↦ Err Bytes Exclusions (text "cannot allocate exclusion mapping");
+                  Ok bracket ↦ bracket_value Exclusions bracket
+                }))
+      })
+
+data Seen = MkSeen Entry Int
+
+const Listing : Type = List Seen
+
+data WalkFailure = WalkLimit Bytes | WalkError Bytes
+
+const WalkBody : Type = ResourceBodyResult WalkFailure Listing
+
+const WalkResult : Type = Result WalkFailure (Option Listing)
+
+fn seen_entry (seen : Seen) : Entry =
+  match seen {
+    MkSeen entry _ ↦ entry
+  }
+
+fn ignored_entry (path : Relative) : Seen = MkSeen (MkEntry path EntryOther) (0 : Int)
+
+fn walk_limit (budget : String) (path : Bytes) : WalkFailure =
+  WalkLimit (bytes_concat (text budget) path)
+
+fn walk_error (detail : String) (path : Bytes) : WalkFailure =
+  WalkError (bytes_concat (text detail) path)
+
+fn not_found (error : FileError) : Bool =
+  match error {
+    MkFileError _ _ kind ↦
+      match kind {
+        IOError.NotFound ↦ True;
+        IOError.PermissionDenied ↦ False;
+        IOError.CapabilityDenied ↦ False;
+        IOError.BrokenPipe ↦ False;
+        IOError.Interrupted ↦ False;
+        IOError.AlreadyExists ↦ False;
+        IOError.InvalidInput ↦ False;
+        IOError.IsDirectory ↦ False;
+        IOError.NotDirectory ↦ False;
+        IOError.NotEmpty ↦ False;
+        IOError.Unsupported ↦ False;
+        IOError.Revoked ↦ False;
+        IOError.Other _ ↦ False
+      }
+  }
+
+fn finish_walk_open (missing_ok : Bool) (path : Bytes) (error : FileError) : WalkResult =
+  match bool_and missing_ok (not_found error) {
+    True ↦ Ok WalkFailure (Option Listing) (None Listing);
+    False ↦ Err WalkFailure (Option Listing) (walk_error "cannot open directory: " path)
+  }
+
+fn finish_walk
+      (path : Bytes) (bracket : ResourceBracketResult WalkFailure Listing)
+    : WalkResult =
+  match bracket {
+    ResourceBracketOk listing ↦ Ok WalkFailure (Option Listing) (Some Listing listing);
+    ResourceBracketBodyError error ↦ Err WalkFailure (Option Listing) error;
+    ResourceBracketReleaseError _ ↦
+      Err WalkFailure (Option Listing) (walk_error "cannot release directory: " path);
+    ResourceBracketBodyAndReleaseError error _ ↦ Err WalkFailure (Option Listing) error
+  }
+
+proc walk_directory
+      (cap : Cap AFull)
+      (root : Relative)
+      (relative : Relative)
+      (depth : Nat)
+      (missing_ok : Bool)
+      (listing : Listing)
+    : HostIO AFull WalkResult
+    visits [FS] =
+  let path =
+    rooted root relative
+  in
+    match depth {
+      Zero ↦
+        host_pure
+          AFull
+          WalkResult
+          (Err WalkFailure (Option Listing) (walk_limit "walk depth budget exhausted: " path));
+      Suc below ↦
+        host_bind
+          AFull
+          (Result FileError (ResourceBracketResult WalkFailure Listing))
+          WalkResult
+          (withDirectory
+            AFull
+            WalkFailure
+            Listing
+            cap
+            path
+            (λdir.
+              walk_batches
+                cap
+                root
+                relative
+                dir
+                walk_batch_budget
+                below
+                listing
+                (Nil (List DirEntry))))
+          (λopened.
+            host_pure
+              AFull
+              WalkResult
+              (match opened {
+                Err error ↦ finish_walk_open missing_ok path error;
+                Ok bracket ↦ finish_walk path bracket
+              }))
+    }
+
+proc walk_batches
+      (cap : Cap AFull)
+      (root : Relative)
+      (relative : Relative)
+      (dir : DirectoryHandle)
+      (calls : Nat)
+      (below : Nat)
+      (listing : Listing)
+      (reversed : List (List DirEntry))
+    : HostIO AFull WalkBody
+    visits [FS] =
+  match calls {
+    Zero ↦
+      host_pure
+        AFull
+        WalkBody
+        (ResourceBodyErr
+          WalkFailure
+          Listing
+          (walk_limit "walk batch budget exhausted: " (rooted root relative)));
+    Suc remaining ↦
+      host_bind
+        AFull
+        (Result ResourceError DirectoryProgress)
+        WalkBody
+        (readDirectoryBatch AFull dir)
+        (λobserved.
+          match observed {
+            Err _ ↦
+              host_pure
+                AFull
+                WalkBody
+                (ResourceBodyErr
+                  WalkFailure
+                  Listing
+                  (walk_error "cannot read directory: " (rooted root relative)));
+            Ok progress ↦
+              match progress {
+                DirectoryProgress.DirectoryEntries entries ↦
+                  walk_batches
+                    cap
+                    root
+                    relative
+                    dir
+                    remaining
+                    below
+                    listing
+                    (Cons (List DirEntry) entries reversed);
+                DirectoryProgress.DirectoryEnd ↦
+                  walk_complete_batches
+                    cap
+                    root
+                    relative
+                    below
+                    (reverse (List DirEntry) reversed)
+                    listing
+              }
+          })
+  }
+
+proc walk_complete_batches
+      (cap : Cap AFull)
+      (root : Relative)
+      (parent : Relative)
+      (below : Nat)
+      (batches : List (List DirEntry))
+      (listing : Listing)
+    : HostIO AFull WalkBody
+    visits [FS] =
+  match batches {
+    Nil ↦ host_pure AFull WalkBody (ResourceBodyOk WalkFailure Listing listing);
+    Cons entries rest ↦
+      host_bind
+        AFull
+        WalkBody
+        WalkBody
+        (walk_children cap root parent below entries (Nil Seen))
+        (λwalked.
+          match walked {
+            ResourceBodyErr error ↦
+              host_pure AFull WalkBody (ResourceBodyErr WalkFailure Listing error);
+            ResourceBodyOk batch_listing ↦
+              walk_complete_batches
+                cap
+                root
+                parent
+                below
+                rest
+                (list_append Seen batch_listing listing)
+          })
+  }
+
+proc walk_children
+      (cap : Cap AFull)
+      (root : Relative)
+      (parent : Relative)
+      (below : Nat)
+      (children : List DirEntry)
+      (listing : Listing)
+    : HostIO AFull WalkBody
+    visits [FS] =
+  match children {
+    Nil ↦ host_pure AFull WalkBody (ResourceBodyOk WalkFailure Listing listing);
+    Cons entry rest ↦
+      match entry {
+        DirEntry.MkDirEntry name kind ↦
+          let relative =
+            list_append
+              (List UInt8)
+              parent
+              (Cons (List UInt8) (bytes_to_list name) (Nil (List UInt8)))
+          in
+            host_bind
+              AFull
+              (Result WalkFailure Listing)
+              WalkBody
+              (walk_child cap root relative kind below listing)
+              (λchild.
+                match child {
+                  Err error ↦
+                    host_pure AFull WalkBody (ResourceBodyErr WalkFailure Listing error);
+                  Ok accumulated ↦ walk_children cap root parent below rest accumulated
+                })
+      }
+  }
+
+proc walk_child
+      (cap : Cap AFull)
+      (root : Relative)
+      (relative : Relative)
+      (kind : FileKind)
+      (below : Nat)
+      (listing : Listing)
+    : HostIO AFull (Result WalkFailure Listing)
+    visits [FS] =
+  match path_confined relative {
+    False ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+    True ↦
+      match kind {
+        FileKind.KSymlink ↦
+          host_pure
+            AFull
+            (Result WalkFailure Listing)
+            (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+        FileKind.KOther ↦
+          host_pure
+            AFull
+            (Result WalkFailure Listing)
+            (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+        FileKind.KFile ↦ walk_metadata cap root relative below listing;
+        FileKind.KDirectory ↦ walk_metadata cap root relative below listing
+      }
+  }
+
+proc walk_metadata
+      (cap : Cap AFull)
+      (root : Relative)
+      (relative : Relative)
+      (below : Nat)
+      (listing : Listing)
+    : HostIO AFull (Result WalkFailure Listing)
+    visits [FS] =
+  let path =
+    rooted root relative
+  in
+    host_bind
+      AFull
+      (Result FileError FileMetadata)
+      (Result WalkFailure Listing)
+      (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+      (λobserved.
+        match observed {
+          Err _ ↦
+            host_pure
+              AFull
+              (Result WalkFailure Listing)
+              (Err WalkFailure Listing (walk_error "cannot read metadata: " path));
+          Ok metadata ↦
+            match metadata {
+              FileMetadata.MkFileMetadata size kind maybe_mode _ _ _ _ _ _ _ _ ↦
+                match maybe_mode {
+                  None ↦
+                    host_pure
+                      AFull
+                      (Result WalkFailure Listing)
+                      (Err WalkFailure Listing (walk_error "entry has no mode: " path));
+                  Some mode ↦ walk_observed cap root relative kind size mode below listing
+                }
+            }
+        })
+
+proc walk_observed
+      (cap : Cap AFull)
+      (root : Relative)
+      (relative : Relative)
+      (kind : FileKind)
+      (size : Int)
+      (mode : Int)
+      (below : Nat)
+      (listing : Listing)
+    : HostIO AFull (Result WalkFailure Listing)
+    visits [FS] =
+  match kind {
+    FileKind.KFile ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok
+          WalkFailure
+          Listing
+          (Cons Seen (MkSeen (MkEntry relative (EntryFile mode)) size) listing));
+    FileKind.KDirectory ↦
+      host_bind
+        AFull
+        WalkResult
+        (Result WalkFailure Listing)
+        (walk_directory
+          cap
+          root
+          relative
+          below
+          False
+          (Cons Seen (MkSeen (MkEntry relative (EntryDirectory mode)) size) listing))
+        (λwalked.
+          host_pure
+            AFull
+            (Result WalkFailure Listing)
+            (match walked {
+              Err error ↦ Err WalkFailure Listing error;
+              Ok maybe_listing ↦
+                match maybe_listing {
+                  None ↦
+                    Err
+                      WalkFailure
+                      Listing
+                      (walk_error "directory went missing: " (rooted root relative));
+                  Some accumulated ↦ Ok WalkFailure Listing accumulated
+                }
+            }));
+    FileKind.KSymlink ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing));
+    FileKind.KOther ↦
+      host_pure
+        AFull
+        (Result WalkFailure Listing)
+        (Ok WalkFailure Listing (Cons Seen (ignored_entry relative) listing))
+  }
+
+const chunk_capacity : Int = (4096 : Int)
+
+const CopyBody : Type = ResourceBodyResult Bytes Int
+
+const CopyResult : Type = Result Bytes Int
+
+fn checksum_bytes (bytes : List UInt8) (sum : Int) : Int =
+  match bytes {
+    Nil ↦ sum;
+    Cons byte rest ↦
+      checksum_bytes
+        rest
+        (mod_int (add_int (mul_int sum (257 : Int)) (uint8_to_int byte)) (4294967291 : Int))
+  }
+
+proc copy_error (detail : String) : HostIO AFull CopyBody visits [FS] =
+  host_pure AFull CopyBody (ResourceBodyErr Bytes Int (text detail))
+
+proc write_chunk
+      (target : File)
+      (offset : Int)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+      (sum : Int)
+      (next : Int → HostIO AFull CopyBody)
+    : HostIO AFull CopyBody
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    CopyBody
+    (writeAll AFull target offset buffer span)
+    (λwritten.
+      match written {
+        Err _ ↦ copy_error "positioned write failed";
+        Ok _ ↦
+          host_bind
+            AFull
+            (Result ResourceError Bytes)
+            CopyBody
+            (freeze AFull buffer span)
+            (λfrozen.
+              match frozen {
+                Err _ ↦ copy_error "freeze of written span failed";
+                Ok bytes ↦ next (checksum_bytes (bytes_to_list bytes) sum)
+              })
+      })
+
+proc copy_small
+      (source : File)
+      (target : File)
+      (buffer : BufferHandle)
+      (size : Int)
+      (offset : Int)
+      (sum : Int)
+      (fuel : Nat)
+    : HostIO AFull CopyBody
+    visits [FS] =
+  match eq_int offset size {
+    True ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum);
+    False ↦
+      match fuel {
+        Zero ↦ copy_error "positioned read did not reach the observed length";
+        Suc remaining ↦
+          host_bind
+            AFull
+            (Result ResourceError ReadProgress)
+            CopyBody
+            (readAt AFull source offset buffer (MkBufferWindow (0 : Int) (sub_int size offset)))
+            (λread_result.
+              match read_result {
+                Err _ ↦ copy_error "positioned read failed";
+                Ok progress ↦
+                  match progress {
+                    ReadProgress.ReadEof ↦
+                      copy_error "source is shorter than its observed length";
+                    ReadProgress.ReadSome span count ↦
+                      write_chunk
+                        target
+                        offset
+                        buffer
+                        span
+                        sum
+                        (λnew_sum.
+                          copy_small
+                            source
+                            target
+                            buffer
+                            size
+                            (add_int offset (transfer_count_int count))
+                            new_sum
+                            remaining)
+                  }
+              })
+      }
+  }
+
+proc copy_mapping
+      (target : File) (buffer : BufferHandle) (mapping : MappingHandle) (size : Int)
+    : HostIO AFull CopyBody
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bytes)
+    CopyBody
+    (mapBytes AFull mapping (MkMappingWindow (0 : Int) size))
+    (λmapped.
+      match mapped {
+        Err _ ↦ copy_error "file mapping read failed";
+        Ok bytes ↦
+          host_bind
+            AFull
+            (Result ResourceError BufferSpan)
+            CopyBody
+            (thaw AFull buffer (0 : Int) bytes)
+            (λthawed.
+              match thawed {
+                Err _ ↦ copy_error "thaw of mapped bytes failed";
+                Ok span ↦
+                  write_chunk
+                    target
+                    (0 : Int)
+                    buffer
+                    span
+                    (0 : Int)
+                    (λsum. host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum))
+              })
+      })
+
+fn copy_bracket_body (bracket : ResourceBracketResult Bytes Int) : CopyBody =
+  match bracket_value Int bracket {
+    Err error ↦ ResourceBodyErr Bytes Int error;
+    Ok sum ↦ ResourceBodyOk Bytes Int sum
+  }
+
+proc copy_to_buffer
+      (source : File) (target : File) (buffer : BufferHandle) (size : Int)
+    : HostIO AFull CopyBody
+    visits [FS] =
+  match leq_int chunk_capacity size {
+    False ↦ copy_small source target buffer size (0 : Int) (0 : Int) exclusion_read_budget;
+    True ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Bytes Int))
+        CopyBody
+        (withMapping
+          AFull
+          Bytes
+          Int
+          (FileBacked source size)
+          MappingProt.ReadOnly
+          (λmapping. copy_mapping target buffer mapping size))
+        (λacquired.
+          match acquired {
+            Err _ ↦ copy_error "cannot acquire file-backed mapping";
+            Ok bracket ↦ host_pure AFull CopyBody (copy_bracket_body bracket)
+          })
+  }
+
+proc finalize_staged
+      (target : File) (size : Int) (sum : Int)
+    : HostIO AFull CopyBody
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    CopyBody
+    (setLength AFull target size)
+    (λsized.
+      match sized {
+        Err _ ↦ copy_error "cannot set staging file length";
+        Ok _ ↦
+          host_bind
+            AFull
+            (Result ResourceError Unit)
+            CopyBody
+            (sync AFull target)
+            (λsynced.
+              match synced {
+                Err _ ↦ copy_error "cannot sync staging file";
+                Ok _ ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum)
+              })
+      })
+
+proc stage_bytes
+      (source : File) (target : File) (size : Int)
+    : HostIO AFull CopyBody
+    visits [FS] =
+  match eq_int size (0 : Int) {
+    True ↦ finalize_staged target size (0 : Int);
+    False ↦
+      let capacity =
+        match leq_int chunk_capacity size {
+          True ↦ size;
+          False ↦ chunk_capacity
+        }
+      in
+        host_bind
+          AFull
+          (Result ResourceError (ResourceBracketResult Bytes Int))
+          CopyBody
+          (withBuffer
+            AFull
+            Bytes
+            Int
+            capacity
+            (λbuffer. copy_to_buffer source target buffer size))
+          (λbuffered.
+            match buffered {
+              Err _ ↦ copy_error "cannot allocate copy buffer";
+              Ok bracket ↦
+                match bracket_value Int bracket {
+                  Err error ↦ host_pure AFull CopyBody (ResourceBodyErr Bytes Int error);
+                  Ok sum ↦ finalize_staged target size sum
+                }
+            })
+  }
+
+proc open_staging
+      (cap : Cap AFull) (staging : Bytes) (source : File) (size : Int)
+    : HostIO AFull CopyBody
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Bytes Int))
+    CopyBody
+    (withResource
+      AFull
+      Bytes
+      Int
+      cap
+      staging
+      (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew)
+      (λtarget. stage_bytes source target size))
+    (λopened.
+      match opened {
+        Err _ ↦ copy_error "cannot create staging file";
+        Ok bracket ↦ host_pure AFull CopyBody (copy_bracket_body bracket)
+      })
+
+proc stage_file
+      (cap : Cap AFull) (source : Bytes) (staging : Bytes) (size : Int)
+    : HostIO AFull CopyResult
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Bytes Int))
+    CopyResult
+    (withResource
+      AFull
+      Bytes
+      Int
+      cap
+      source
+      ResourceOpenMode.ResourceRead
+      (λfile. open_staging cap staging file size))
+    (λopened.
+      host_pure
+        AFull
+        CopyResult
+        (match opened {
+          Err _ ↦ Err Bytes Int (text "cannot open source file");
+          Ok bracket ↦ bracket_value Int bracket
+        }))
+
+const Step : Type = Result Bytes Unit
+
+proc fs_then
+      (operation : FS AFull (Result FileError Unit))
+      (failure : String)
+      (next : HostIO AFull Step)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result FileError Unit)
+    Step
+    (host_fs AFull (Result FileError Unit) operation)
+    (λobserved.
+      match observed {
+        Err _ ↦ host_pure AFull Step (Err Bytes Unit (text failure));
+        Ok _ ↦ next
+      })
+
+proc check_staged_size
+      (file : File) (expected : Int)
+    : HostIO AFull (ResourceBodyResult Bytes Unit)
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError FileMetadata)
+    (ResourceBodyResult Bytes Unit)
+    (resourceMetadata AFull file)
+    (λobserved.
+      host_pure
+        AFull
+        (ResourceBodyResult Bytes Unit)
+        (match observed {
+          Err _ ↦ ResourceBodyErr Bytes Unit (text "cannot read metadata of staging handle");
+          Ok metadata ↦
+            match metadata {
+              FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _ ↦
+                match eq_int expected size {
+                  True ↦ ResourceBodyOk Bytes Unit MkUnit;
+                  False ↦
+                    ResourceBodyErr Bytes Unit (text "staging length does not match source")
+                }
+            }
+        }))
+
+proc verify_published
+      (cap : Cap AFull) (destination : Bytes) (size : Int) (sum : Int)
+    : HostIO AFull Step
+    visits [FS] =
+  host_bind
+    AFull
+    (Result FileError Bytes)
+    Step
+    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap destination))
+    (λobserved.
+      host_pure
+        AFull
+        Step
+        (match observed {
+          Err _ ↦ Err Bytes Unit (text "cannot read published file");
+          Ok bytes ↦
+            match bool_and
+              (eq_int (bytes_length bytes) size)
+              (eq_int (checksum_bytes (bytes_to_list bytes) (0 : Int)) sum) {
+              True ↦ Ok Bytes Unit MkUnit;
+              False ↦ Err Bytes Unit (text "published file verification failed")
+            }
+        }))
+
+proc publish_checked
+      (cap : Cap AFull) (staging : Bytes) (destination : Bytes) (size : Int) (sum : Int)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Bytes Unit))
+    Step
+    (withResource
+      AFull
+      Bytes
+      Unit
+      cap
+      staging
+      ResourceOpenMode.ResourceMetadata
+      (λfile. check_staged_size file size))
+    (λopened.
+      match opened {
+        Err _ ↦
+          host_pure AFull Step (Err Bytes Unit (text "cannot open staging metadata handle"));
+        Ok bracket ↦
+          match bracket_value Unit bracket {
+            Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+            Ok _ ↦
+              fs_then
+                (rename_file AFull cap staging destination)
+                "cannot publish staging file"
+                (verify_published cap destination size sum)
+          }
+      })
+
+proc copy_file
+      (cap : Cap AFull)
+      (source : Bytes)
+      (staging : Bytes)
+      (destination : Bytes)
+      (size : Int)
+      (mode : Int)
+    : HostIO AFull CopyResult
+    visits [FS, Console] =
+  host_bind
+    AFull
+    CopyResult
+    CopyResult
+    (stage_file cap source staging size)
+    (λstaged.
+      match staged {
+        Err error ↦ host_pure AFull CopyResult (Err Bytes Int error);
+        Ok sum ↦
+          host_bind
+            AFull
+            Step
+            CopyResult
+            (fs_then
+              (change_mode AFull cap staging mode)
+              "cannot set staged file mode"
+              (publish_checked cap staging destination size sum))
+            (λpublished.
+              host_pure
+                AFull
+                CopyResult
+                (match published {
+                  Err error ↦ Err Bytes Int error;
+                  Ok _ ↦ Ok Bytes Int sum
+                }))
+      })
+
+fn one_segment (name : String) : Relative =
+  Cons (List UInt8) (bytes_to_list (text name)) (Nil (List UInt8))
+
+fn digit (value : Int) : Bytes =
+  match bytes_slice (text "0123456789") value (1 : Int) {
+    None ↦ text "?";
+    Some byte ↦ byte
+  }
+
+fn decimal_fuel (fuel : Nat) (value : Int) : Bytes =
+  match fuel {
+    Zero ↦ text "?";
+    Suc remaining ↦
+      match leq_int value (9 : Int) {
+        True ↦ digit value;
+        False ↦
+          bytes_concat
+            (decimal_fuel remaining (div_int value (10 : Int)))
+            (digit (mod_int value (10 : Int)))
+      }
+  }
+
+fn decimal (value : Int) : Bytes = decimal_fuel (mul four four) value
+
+fn hex_digit (value : Int) : Bytes =
+  match bytes_slice (text "0123456789abcdef") value (1 : Int) {
+    None ↦ text "?";
+    Some byte ↦ byte
+  }
+
+fn display_path_bytes (path : List UInt8) : Bytes =
+  match path {
+    Nil ↦ text "";
+    Cons byte rest ↦
+      let
+        code = uint8_to_int byte;
+        printable = bool_and (leq_int (32 : Int) code) (leq_int code (126 : Int));
+        ordinary = bool_and printable (bool_not (eq_int code (92 : Int)));
+        shown =
+          match ordinary {
+            True ↦ list_to_bytes (Cons UInt8 byte (Nil UInt8));
+            False ↦
+              bytes_concat
+                (text "\\x")
+                (bytes_concat
+                  (hex_digit (div_int code (16 : Int)))
+                  (hex_digit (mod_int code (16 : Int))))
+          }
+      in
+        bytes_concat shown (display_path_bytes rest)
+  }
+
+fn action_label (verb : String) (path : Relative) : Bytes =
+  bytes_concat
+    (text verb)
+    (display_path_bytes (bytes_to_list (path_render (MkPath False path))))
+
+fn regular_size (path : Relative) (listing : Listing) : Option Int =
+  match listing {
+    Nil ↦ None Int;
+    Cons observation remaining ↦
+      match observation {
+        MkSeen entry size ↦
+          match entry {
+            MkEntry seen_path _ ↦
+              match bool_and (path_prefix path seen_path) (path_prefix seen_path path) {
+                True ↦ Some Int size;
+                False ↦ regular_size path remaining
+              }
+          }
+      }
+  }
+
+proc log_action
+      (cap : Cap AFull) (manifest : Bytes) (description : Bytes)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  fs_then
+    (append_file AFull cap manifest (bytes_concat description (text "\n")))
+    "cannot append manifest"
+    (host_pure AFull Step (Ok Bytes Unit MkUnit))
+
+proc report_refusal
+      (cap : Cap AFull) (manifest : Bytes) (description : Bytes)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    Step
+    (host_console
+      AFull
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat description (text "\n"))))
+    (λwritten.
+      match written {
+        Err _ ↦ host_pure AFull Step (Err Bytes Unit (text "cannot report refused entry"));
+        Ok _ ↦ log_action cap manifest description
+      })
+
+data Job = MkJob Relative Relative Bytes Bytes Listing
+
+proc perform_action
+      (cap : Cap AFull) (job : Job) (action : MirrorAction)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  match job {
+    MkJob source destination staging manifest source_listing ↦
+      match action {
+        PruneFile path ↦
+          fs_then
+            (remove_file AFull cap (rooted destination path))
+            "cannot prune file"
+            (log_action cap manifest (action_label "prune-file " path));
+        PruneDirectory path ↦
+          fs_then
+            (remove_directory AFull cap False (rooted destination path))
+            "cannot prune directory"
+            (log_action cap manifest (action_label "prune-directory " path));
+        MakeDirectory path ↦
+          fs_then
+            (create_directory AFull cap (rooted destination path))
+            "cannot create planned directory"
+            (log_action cap manifest (action_label "mkdir " path));
+        SetDirectoryMode path mode ↦
+          fs_then
+            (change_mode AFull cap (rooted destination path) mode)
+            "cannot set directory mode"
+            (log_action cap manifest (action_label "directory-mode " path));
+        RefuseEntry path ↦ report_refusal cap manifest (action_label "refuse " path);
+        CopyFile path mode ↦
+          match regular_size path source_listing {
+            None ↦
+              host_pure AFull Step (Err Bytes Unit (text "copy path not in source listing"));
+            Some size ↦
+              host_bind
+                AFull
+                CopyResult
+                Step
+                (copy_file cap (rooted source path) staging (rooted destination path) size mode)
+                (λcopied.
+                  match copied {
+                    Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+                    Ok sum ↦
+                      log_action
+                        cap
+                        manifest
+                        (bytes_concat
+                          (action_label "copy " path)
+                          (bytes_concat (text " checksum=") (decimal sum)))
+                  })
+          }
+      }
+  }
+
+proc execute_actions
+      (cap : Cap AFull) (job : Job) (actions : List MirrorAction)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  match actions {
+    Nil ↦ host_pure AFull Step (Ok Bytes Unit MkUnit);
+    Cons action remaining ↦
+      host_bind
+        AFull
+        Step
+        Step
+        (perform_action cap job action)
+        (λperformed.
+          match performed {
+            Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+            Ok _ ↦ execute_actions cap job remaining
+          })
+  }
+
+data Counts = MkCounts Int Int Int Int Int Int
+
+fn count_step (action : MirrorAction) (counts : Counts) : Counts =
+  match counts {
+    MkCounts files dirs made copied mode refused ↦
+      match action {
+        PruneFile _ ↦ MkCounts (add_int files (1 : Int)) dirs made copied mode refused;
+        PruneDirectory _ ↦ MkCounts files (add_int dirs (1 : Int)) made copied mode refused;
+        MakeDirectory _ ↦ MkCounts files dirs (add_int made (1 : Int)) copied mode refused;
+        CopyFile _ _ ↦ MkCounts files dirs made (add_int copied (1 : Int)) mode refused;
+        SetDirectoryMode _ _ ↦ MkCounts files dirs made copied (add_int mode (1 : Int)) refused;
+        RefuseEntry _ ↦ MkCounts files dirs made copied mode (add_int refused (1 : Int))
+      }
+  }
+
+fn count_actions (actions : List MirrorAction) (counts : Counts) : Counts =
+  match actions {
+    Nil ↦ counts;
+    Cons action rest ↦ count_actions rest (count_step action counts)
+  }
+
+fn count_field (label : String) (count : Int) : Bytes =
+  bytes_concat (text label) (decimal count)
+
+proc exit_with_line
+      (stream : ConsoleStream) (message : Bytes) (code : ExitCode)
+    : HostIO AFull ExitCode
+    visits [Console] =
+  host_bind
+    AFull
+    (Result IOError Unit)
+    ExitCode
+    (host_console AFull (Result IOError Unit) (write stream (bytes_concat message (text "\n"))))
+    (λwritten.
+      host_pure
+        AFull
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+proc fail_run (error : Bytes) : HostIO AFull ExitCode visits [Console] =
+  exit_with_line ConsoleStream.Stderr error (ExitCode.Failure 3)
+
+proc finish_run (counts : Counts) : HostIO AFull ExitCode visits [Console] =
+  match counts {
+    MkCounts files dirs made copied mode refused ↦
+      let
+        report =
+          bytes_concat
+            (count_field "prune-file=" files)
+            (bytes_concat
+              (count_field " prune-directory=" dirs)
+              (bytes_concat
+                (count_field " mkdir=" made)
+                (bytes_concat
+                  (count_field " copy=" copied)
+                  (bytes_concat
+                    (count_field " directory-mode=" mode)
+                    (count_field " refuse=" refused)))));
+        status =
+          match eq_int refused (0 : Int) {
+            True ↦ ExitCode.Success;
+            False ↦ ExitCode.Failure 1
+          }
+      in
+        exit_with_line ConsoleStream.Stdout report status
+  }
+
+proc actions_then_cleanup
+      (cap : Cap AFull) (job : Job) (folder : Bytes) (actions : List MirrorAction)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  host_bind
+    AFull
+    Step
+    Step
+    (execute_actions cap job actions)
+    (λapplied.
+      match applied {
+        Err error ↦ host_pure AFull Step (Err Bytes Unit error);
+        Ok _ ↦
+          fs_then
+            (remove_directory AFull cap False folder)
+            "cannot remove staging directory"
+            (host_pure AFull Step (Ok Bytes Unit MkUnit))
+      })
+
+proc start_actions
+      (cap : Cap AFull)
+      (destination : Relative)
+      (absent : Bool)
+      (job : Job)
+      (folder : Bytes)
+      (actions : List MirrorAction)
+    : HostIO AFull Step
+    visits [FS, Console] =
+  match absent {
+    False ↦ actions_then_cleanup cap job folder actions;
+    True ↦
+      fs_then
+        (create_directory AFull cap (rooted destination (Nil (List UInt8))))
+        "cannot create destination"
+        (actions_then_cleanup cap job folder actions)
+  }
+
+proc prepare_work
+      (cap : Cap AFull)
+      (roots : Roots)
+      (absent : Bool)
+      (observed : Listing)
+      (actions : List MirrorAction)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match roots {
+    MkRoots source destination work ↦
+      let
+        work_path = rooted work (Nil (List UInt8));
+        staging_prefix = one_segment "staging";
+        folder = rooted work staging_prefix;
+        staging = rooted work (list_append (List UInt8) staging_prefix (one_segment "next"));
+        manifest = rooted work (one_segment "MANIFEST");
+        job = MkJob source destination staging manifest observed
+      in
+        host_bind
+          AFull
+          (Result FileError FileMetadata)
+          ExitCode
+          (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap work_path))
+          (λwork_status.
+            match work_status {
+              Ok _ ↦
+                exit_with_line
+                  ConsoleStream.Stderr
+                  (text "WORK already exists")
+                  (ExitCode.Failure 2);
+              Err error ↦
+                match not_found error {
+                  False ↦
+                    exit_with_line
+                      ConsoleStream.Stderr
+                      (text "WORK is not available")
+                      (ExitCode.Failure 2);
+                  True ↦
+                    host_bind
+                      AFull
+                      Step
+                      ExitCode
+                      (fs_then
+                        (create_directory AFull cap work_path)
+                        "cannot create WORK"
+                        (fs_then
+                          (create_directory AFull cap folder)
+                          "cannot create staging directory"
+                          (fs_then
+                            (write_file
+                              AFull
+                              cap
+                              manifest
+                              CreatePolicy.CreateNew
+                              (text "tree_mirror\n"))
+                            "cannot write manifest header"
+                            (start_actions cap destination absent job folder actions))))
+                      (λcomplete.
+                        match complete {
+                          Err detail ↦ fail_run detail;
+                          Ok _ ↦
+                            finish_run
+                              (count_actions
+                                actions
+                                (MkCounts
+                                  (0 : Int)
+                                  (0 : Int)
+                                  (0 : Int)
+                                  (0 : Int)
+                                  (0 : Int)
+                                  (0 : Int)))
+                        })
+                }
+            })
+  }
+
+proc validate_listings
+      (cap : Cap AFull)
+      (roots : Roots)
+      (excluded : Exclusions)
+      (source : Listing)
+      (target : Listing)
+      (absent : Bool)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  let
+    source_entries = map Seen Entry seen_entry (reverse Seen source);
+    target_entries = map Seen Entry seen_entry (reverse Seen target);
+    clean =
+      bool_and
+        (distinct_paths source_entries)
+        (bool_and (distinct_paths target_entries) (target_clean target_entries))
+  in
+    match clean {
+      True ↦
+        prepare_work
+          cap
+          roots
+          absent
+          source
+          (mirror_plan excluded source_entries target_entries);
+      False ↦
+        exit_with_line
+          ConsoleStream.Stderr
+          (text "unclean destination or duplicate paths")
+          (ExitCode.Failure 4)
+    }
+
+proc fail_walk (failure : WalkFailure) : HostIO AFull ExitCode visits [Console] =
+  match failure {
+    WalkLimit detail ↦ exit_with_line ConsoleStream.Stderr detail (ExitCode.Failure 4);
+    WalkError detail ↦ fail_run detail
+  }
+
+proc walk_destination
+      (cap : Cap AFull)
+      (roots : Roots)
+      (destination : Relative)
+      (excluded : Exclusions)
+      (source : Listing)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  host_bind
+    AFull
+    WalkResult
+    ExitCode
+    (walk_directory cap destination (Nil (List UInt8)) walk_depth_budget True (Nil Seen))
+    (λwalked.
+      match walked {
+        Err error ↦ fail_walk error;
+        Ok listing ↦
+          match listing {
+            None ↦ validate_listings cap roots excluded source (Nil Seen) True;
+            Some target ↦ validate_listings cap roots excluded source target False
+          }
+      })
+
+proc walk_roots
+      (cap : Cap AFull) (roots : Roots) (excluded : Exclusions)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match roots {
+    MkRoots source destination work ↦
+      host_bind
+        AFull
+        WalkResult
+        ExitCode
+        (walk_directory cap source (Nil (List UInt8)) walk_depth_budget False (Nil Seen))
+        (λwalked.
+          match walked {
+            Err error ↦ fail_walk error;
+            Ok listing ↦
+              match listing {
+                None ↦ fail_run (text "source is missing");
+                Some entries ↦ walk_destination cap roots destination excluded entries
+              }
+          })
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput argv _ _ ↦
+      match arguments argv {
+        None ↦
+          exit_with_line
+            ConsoleStream.Stderr
+            (text "usage: tree_mirror SOURCE DEST WORK (three unrelated relative paths)")
+            (ExitCode.Failure 2);
+        Some roots ↦
+          match caps {
+            ProgramCaps.MkProgramCaps cap ↦
+              host_bind
+                AFull
+                (Result Bytes Exclusions)
+                ExitCode
+                read_exclusions
+                (λexclusions.
+                  match exclusions {
+                    Err detail ↦
+                      exit_with_line ConsoleStream.Stderr detail (ExitCode.Failure 2);
+                    Ok accepted ↦ walk_roots cap roots accepted
+                  })
+          }
+      }
+  }

@@ -2085,6 +2085,29 @@ pub proof member for sort
           ((proof member for insert) a le h (sort a le t) y member)
   }
 
+pub proof member_complete for sort
+      (a : Type) (le : a → a → Bool) (xs : List a) (y : a)
+    : list_elem a y xs → list_elem a y (sort a le xs) =
+  match xs {
+    Nil ↦ λmember. absurd member;
+    Cons h t ↦
+      λmember.
+        insert_member_complete
+          a
+          le
+          h
+          (sort a le t)
+          y
+          (derived_sort_member_cons
+            a
+            h
+            (sort a le t)
+            t
+            y
+            ((proof member_complete for sort) a le t y)
+            member)
+  }
+
 pub proof stable_class for insert
       (a : Type)
       (le : a → a → Bool)
@@ -3850,6 +3873,88 @@ theorem derived_insert_member_cons_case
               })
             → list_elem a y (Cons a x (Cons a h t)))
           (derived_insert_member_false a le x h t y ih)
+          (sym Bool (le x h) False comparison)
+  }
+
+theorem insert_member_complete
+      (a : Type) (le : a → a → Bool) (x : a) (xs : List a) (y : a)
+    : list_elem a y (Cons a x xs) → list_elem a y (insert a le x xs) =
+  match xs {
+    Nil ↦ λmember. member;
+    Cons h t ↦
+      insert_member_complete_step a le x h t y (insert_member_complete a le x t y) (le x h) Refl
+  }
+
+theorem insert_member_complete_step
+      (a : Type)
+      (le : a → a → Bool)
+      (x : a)
+      (h : a)
+      (t : List a)
+      (y : a)
+      (insert_tail : list_elem a y (Cons a x t) → list_elem a y (insert a le x t))
+      (decision : Bool)
+    : Equal Bool (le x h) decision
+      → list_elem a y (Cons a x (Cons a h t))
+      → list_elem a y (insert a le x (Cons a h t)) =
+  match decision {
+    True ↦
+      λcomparison.
+        J
+          (λd _.
+            list_elem a y (Cons a x (Cons a h t))
+            → list_elem
+              a
+              y
+              (match d {
+                True ↦ Cons a x (Cons a h t);
+                False ↦ Cons a h (insert a le x t)
+              }))
+          (λmember. member)
+          (sym Bool (le x h) True comparison);
+    False ↦
+      λcomparison.
+        J
+          (λd _.
+            list_elem a y (Cons a x (Cons a h t))
+            → list_elem
+              a
+              y
+              (match d {
+                True ↦ Cons a x (Cons a h t);
+                False ↦ Cons a h (insert a le x t)
+              }))
+          (λmember.
+            elim_trunc
+              (list_elem a y (Cons a h (insert a le x t)))
+              (λplace.
+                match place {
+                  Inl same_x ↦
+                    list_elem_later
+                      a
+                      y
+                      h
+                      (insert a le x t)
+                      (insert_tail (trunc_intro (Inl (Equal a y x) (list_elem a y t) same_x)));
+                  Inr others ↦
+                    elim_trunc
+                      (list_elem a y (Cons a h (insert a le x t)))
+                      (λlater.
+                        match later {
+                          Inl same_h ↦
+                            trunc_intro
+                              (Inl (Equal a y h) (list_elem a y (insert a le x t)) same_h);
+                          Inr tail_member ↦
+                            list_elem_later
+                              a
+                              y
+                              h
+                              (insert a le x t)
+                              (insert_tail (list_elem_later a y x t tail_member))
+                        })
+                      others
+                })
+              member)
           (sym Bool (le x h) False comparison)
   }
 
