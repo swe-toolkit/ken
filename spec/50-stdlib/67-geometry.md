@@ -2230,3 +2230,29 @@ forms, not required refusals or limits on valid proofs.
 
 NatBox's public checked-law count grows from forty-eight to forty-nine.
 No operation or law type from §§1–29 changes.
+
+## 31. A shared translation preserves box area
+
+> **Section 31 status: DRAFT v0 (SPEC-GEOMETRY-AREA-TRANSLATE).**
+
+`Algorithm.Geometry.NatBox` must export this checked proof attached to
+`area`, immediately after `area_hull_intersect_bound` and before the
+private `axis_within` in its §2 definition fence:
+
+```ken
+pub proof translate for area
+      (lx : Nat) (ly : Nat) (hx : Nat) (hy : Nat) (dx : Nat) (dy : Nat)
+    : Equal Nat
+        (area (MkBox (MkPoint (add lx dx) (add ly dy)) (MkPoint (add hx dx) (add hy dy))))
+        (area (MkBox (MkPoint lx ly) (MkPoint hx hy)))
+```
+
+Use `(proof translate for area) lx ly hx hy dx dy`. Adding `dx` to
+both x coordinates and `dy` to both y coordinates leaves the natural
+area unchanged. The law has no premise: it applies to all six natural
+coordinates, including boxes inverted on either or both axes and zero
+offsets. It makes no claim about moving just one corner or scaling a
+box.
+
+NatBox's public checked-law count grows from forty-nine to fifty.
+No operation or law type from §§1–30 changes.
