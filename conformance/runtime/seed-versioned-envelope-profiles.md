@@ -6,7 +6,8 @@ Spec: `spec/40-runtime/46-checked-core-package.md` §§3.1, 4, 7, 8,
 12.
 
 Scope: the AC-2 accepted-metadata/rejected-semantic-field pairs for the two
-envelopes. This seed does not claim coverage of the other AC-1 or AC-3
+envelopes, plus the Profile-1 §48 refusal of `available` native-artifact
+status (AC-1). This seed does not claim coverage of the remaining AC-1 or AC-3
 requirements.
 
 ## Evidence boundary and provenance
@@ -35,7 +36,9 @@ Provenance is first-party: the exact Spec child at
 `3bf3aa4b0b5a025accf927ceccc6dd029ea00482`, Architect ruling
 `evt_x2k09xh07ty3`, spec-author handoff `evt_7ack2gx06h76e`, and the checked-in
 frame `/workspaces/ken/tmp/exit-frames/SPEC-ENVELOPE-VERSIONED-PROFILES.md`.
-No external references, `local/refs`, or copyleft material were consulted.
+The added §48 refusal row follows Architect ruling `evt_6k8q0n3ardx5k` and
+Spec child `e09c199ad2a7fb56d12bf451a2df6c45a994455f`. No external references,
+`local/refs`, or copyleft material were consulted.
 
 For each mutation, refresh the affected profile identity before evaluation.
 A stale fingerprint is not the intended rejection for an unknown semantic
@@ -116,6 +119,29 @@ field.
   exception.
 - reachability: the in-process field and closed-schema validator are present
   on base. This row is specified and reachable, but no execution is claimed.
+
+### Profile 1 rejects `available` native-artifact status
+
+- promise class: durable invariant.
+- spec: `48` §§5, 5.4, 7, 12.
+- given: start with a valid profile-1 contract with an explicit
+  `unavailable` native-artifact status, a ready phase gate, and a supported
+  target. Keep the checked-core, runtime, report, target, and other contract
+  facts fixed. Build the paired variant with status `available`, nonempty
+  kind, backend, platform target, and evidence source, a present artifact
+  hash, a positive available evidence lane, and `produced_from` exactly
+  matching the checked-core, runtime, and report bindings. Recompute
+  `contract_hash`.
+- expect: the `unavailable` control is accepted; the `available` variant is
+  rejected at `NativeArtifactBinding` before use. Do not pin a diagnostic.
+- why: Profile 1 has no native-hash algorithm or byte-domain slot, so it does
+  not admit a native-availability claim. A later profile must type the digest
+  before accepting `available`.
+- reachability: SPECIFIED; in-process-reachable by source inspection on base
+  `9bae6ec6a679ac0141eb71c67cb04693360bd929`; production-producer GAP; not run.
+  The current validator has an `Available` arm that can accept a coherent
+  value. The v0 producer constructs only `unavailable` or `unsupported`
+  statuses.
 
 ## Pair discrimination
 
