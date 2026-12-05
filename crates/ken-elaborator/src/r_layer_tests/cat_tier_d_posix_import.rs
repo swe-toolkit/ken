@@ -235,6 +235,7 @@ fn filesystem_path_posix_loader_visible_inventory_is_exact_and_usable() {
         "path_parent",
         "path_parse",
         "path_parse_render_parse",
+        "path_join_valid",
         "path_parse_render_valid",
         "path_parse_valid",
         "path_render",
@@ -345,6 +346,7 @@ fn filesystem_path_posix_imports_are_exact_canonical_and_internals_private() {
         "path_segment_eq",
         "path_finish_segment",
         "path_list_tail",
+        "path_segments_valid_append",
     ] {
         assert_private(surface);
     }

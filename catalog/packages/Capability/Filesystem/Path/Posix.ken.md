@@ -82,6 +82,9 @@ with `cong`. The path-specific theorem names retain the endpoints and their
 domain meaning;
 the generic equality steps need no path-local copies.
 
+`path_join_valid` states that joining two valid paths gives a valid path; an
+absolute right side replaces the left.
+
 ```ken
 fn path_render_segments (segments : List (List UInt8)) : List UInt8 =
   match segments {
@@ -1204,6 +1207,46 @@ pub theorem path_parse_render_parse
       (raw : Bytes)
     : Eq Path (path_parse (path_render (path_parse raw))) (path_parse raw) =
   path_parse_render_valid (path_parse raw) (path_parse_valid raw)
+
+theorem path_segments_valid_append
+      (left : List (List UInt8)) (right : List (List UInt8))
+    : Eq Bool (path_segments_valid left) True
+      → Eq Bool (path_segments_valid right) True
+      → Eq Bool (path_segments_valid (list_append (List UInt8) left right)) True =
+  match left {
+    Nil ↦ λleft_valid. λright_valid. right_valid;
+    Cons segment rest ↦
+      λleft_valid.
+        λright_valid.
+          path_bool_and_intro
+            (path_segment_valid segment)
+            (path_segments_valid (list_append (List UInt8) rest right))
+            (path_segments_valid_head segment rest left_valid)
+            (path_segments_valid_append
+              rest
+              right
+              (path_segments_valid_tail segment rest left_valid)
+              right_valid)
+  }
+
+pub theorem path_join_valid
+      (left : Path) (right : Path)
+    : Eq Bool (path_valid left) True
+      → Eq Bool (path_valid right) True
+      → Eq Bool (path_valid (path_join left right)) True =
+  match right {
+    MkPath right_absolute right_segments ↦
+      match right_absolute {
+        True ↦ λleft_valid. λright_valid. right_valid;
+        False ↦
+          match left {
+            MkPath left_absolute left_segments ↦
+              λleft_valid.
+                λright_valid.
+                  path_segments_valid_append left_segments right_segments left_valid right_valid
+          }
+      }
+  }
 ```
 
 ## 3. Lexical normalization

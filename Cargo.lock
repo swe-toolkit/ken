@@ -606,6 +606,7 @@ dependencies = [
  "ken-kernel",
  "ken-runtime",
  "libc",
+ "num-bigint",
  "serde_json",
  "tempfile",
 ]
