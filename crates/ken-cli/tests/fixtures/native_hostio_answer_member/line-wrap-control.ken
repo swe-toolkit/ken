@@ -1,0 +1,25 @@
+program capabilities FS AFull
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Resource (withBuffer, ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk)
+
+const Body : Type = ResourceBodyResult Unit Unit
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+proc run_actions (fuel : Nat) : HostIO AFull Body visits [FS, Console] =
+  match fuel {
+    Zero ↦ host_bind AFull Unit Body
+      (host_console AFull Unit (print_line "action"))
+      (λ_. passed);
+    Suc rest ↦ host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+      (withBuffer AFull Unit Unit (7 : Int) (λ_. passed))
+      (λanswer. match answer {
+        Ok _ ↦ run_actions rest;
+        Err _ ↦ passed
+      })
+  }
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Body ExitCode
+    (run_actions (Suc Zero))
+    (λ_. host_pure AFull ExitCode ExitCode.Success)

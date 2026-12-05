@@ -1215,6 +1215,7 @@ fn collect_runtime_declaration_refs(expr: &RuntimeExpr, output: &mut BTreeSet<St
 /// Values are resolved from the same live environment and stable-symbol table
 /// as the entrypoint plan.  No source spelling is accepted at this boundary.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct CheckedHostSpineV1 {
     pub host_io: StableSymbol,
     pub ret: StableSymbol,
@@ -1430,6 +1431,7 @@ struct PerformedMemberAuthority {
 #[derive(Clone)]
 struct NativeLoweringPlanCollector {
     performed_members: Option<PerformedMemberAuthority>,
+    host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
     joins: Option<NativeJoinPlanCollector>,
     oriented: OrientedSubcontinuationPlanCollector,
@@ -1627,6 +1629,7 @@ impl NativeLoweringPlanCollector {
             .collect();
         Self {
             performed_members: None,
+            host_scrutinee_spine: None,
             host_answer_family: None,
             joins: answer_symbols.map(NativeJoinPlanCollector::new),
             oriented: OrientedSubcontinuationPlanCollector::default(),
@@ -4097,6 +4100,7 @@ fn lower_body_term_with_plans(
             let computational = match_uses_computational_recursive_hypothesis(view, root)?;
             let mut direct_path = path.to_vec();
             direct_path.push(19);
+            let host_spine = native_plans.host_scrutinee_spine.clone();
             if let Some((call, ret_branch)) = performed_bind_call(
                 view,
                 computational,
@@ -4109,7 +4113,7 @@ fn lower_body_term_with_plans(
                 &direct_path,
                 native_plans,
                 parent_oriented_frame,
-                None,
+                host_spine.as_ref(),
             )? {
                 let branch = &view.branches[ret_branch];
                 let method =
@@ -4169,6 +4173,11 @@ fn lower_body_term_with_plans(
             };
             let mut scrutinee_path = path.to_vec();
             scrutinee_path.push(19);
+            let classifying_spine = if native_plans.performed_members.is_none() {
+                native_plans.host_scrutinee_spine.clone()
+            } else {
+                None
+            };
             let emitted_call = if computational {
                 lower_emitted_member_call(
                     &view.scrutinee,
@@ -4181,7 +4190,7 @@ fn lower_body_term_with_plans(
                     &scrutinee_path,
                     native_plans,
                     nested_parent,
-                    None,
+                    classifying_spine.as_ref(),
                 )?
             } else {
                 None
@@ -4589,18 +4598,23 @@ fn lower_checked_host_computation(
             };
             match emitted_call {
                 Some(call) => call,
-                None => lower_body_term_with_plans(
-                    &view.scrutinee,
-                    declarations,
-                    semantic,
-                    stack,
-                    root,
-                    context_depth,
-                    branch_remap,
-                    &scrutinee_path,
-                    plans,
-                    nested_oriented_parent,
-                )?,
+                None => {
+                    let saved = plans.host_scrutinee_spine.replace(spine.clone());
+                    let lowered = lower_body_term_with_plans(
+                        &view.scrutinee,
+                        declarations,
+                        semantic,
+                        stack,
+                        root,
+                        context_depth,
+                        branch_remap,
+                        &scrutinee_path,
+                        plans,
+                        nested_oriented_parent,
+                    );
+                    plans.host_scrutinee_spine = saved;
+                    lowered?
+                }
             }
         } else {
             lower_body_term_inner(
@@ -10297,6 +10311,11 @@ mod px7l_tests {
     }
 
     fn spine() -> CheckedHostSpineV1 {
+        spine_in("px7l")
+    }
+
+    fn spine_in(unit: &str) -> CheckedHostSpineV1 {
+        let family = |name| StableSymbol::declaration(unit, &[], name);
         let fs_family = family("FSOp");
         let console_family = family("ConsoleOp");
         let clock_family = family("ClockOp");
@@ -10622,6 +10641,65 @@ mod px7l_tests {
             ErasureError::ExpressionLowering { lane, .. } => lane,
             other => panic!("expected expression-lowering error, got {other:?}"),
         }
+    }
+
+    // Durable invariant: the fallback has dynamic scope, including on Err.
+    // MEASURED: a bad value-route scrutinee returns its lowering error and
+    // leaves the prior (distinct or absent) spine in the collector.
+    // GAP: this synthetic match exercises restoration, not call admission.
+    fn spine_after_erroring_host_fallback_scrutinee(
+        prior: Option<CheckedHostSpineV1>,
+    ) -> Option<CheckedHostSpineV1> {
+        let root = family("main");
+        let active = spine();
+        let bad_scrutinee = arch_nest_match_on(0, &family("Choice"));
+        let mut plans = NativeLoweringPlanCollector::new(None, vec![], vec![], vec![]);
+        plans.host_scrutinee_spine = prior;
+        let result = lower_checked_host_computation(
+            &bad_scrutinee,
+            &BTreeMap::new(),
+            &checked_core::CheckedCoreSemanticInputs::default(),
+            &mut vec![root.clone()],
+            &root,
+            0,
+            &active,
+            None,
+            &[],
+            Some(&mut plans),
+            None,
+        );
+        assert_eq!(
+            lane(result.expect_err("the fallback scrutinee has no runtime binder")),
+            "unbound_de_bruijn_variable"
+        );
+        plans.host_scrutinee_spine
+    }
+
+    #[test]
+    fn erroring_host_fallback_scrutinee_restores_absent_spine() {
+        assert!(
+            spine_after_erroring_host_fallback_scrutinee(None).is_none(),
+            "the temporary spine must not leak when no prior spine was installed"
+        );
+    }
+
+    #[test]
+    fn erroring_host_fallback_scrutinee_restores_present_spine() {
+        // A different unit makes every symbol distinguishable from the active
+        // spine. Also give the optional and vector fields nonempty values.
+        let mut prior = spine_in("px7l-prior");
+        prior.bracket_finalizer_constructor = Some(StableSymbol::declaration(
+            "px7l-prior",
+            &[],
+            "BracketFinalizer",
+        ));
+        prior.io_errors = vec![prior.resource_host_io.clone()];
+        let expected = Some(prior);
+        assert_eq!(
+            spine_after_erroring_host_fallback_scrutinee(expected.clone()),
+            expected,
+            "the entire prior spine must be restored on scrutinee error"
+        );
     }
 
     #[test]
