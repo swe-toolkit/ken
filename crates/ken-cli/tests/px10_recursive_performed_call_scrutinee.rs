@@ -1,5 +1,5 @@
-//! PX10 B2 C3: a real self-recursive performed-call scrutinee must refuse
-//! before native emission; unrelated recursive calls remain executable.
+//! A direct self-recursive performed bind runs natively; result-position
+//! calls beneath a case split remain outside direct-style lowering.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -26,70 +26,27 @@ fn roots() -> [std::path::PathBuf; 1] {
     [std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")]
 }
 
-/// Promise class: durable fail-closed refusal. MEASURED: the real recursive
-/// p10/p5/p7 checked sources refuse on the exact erasure cause before native
-/// emission. CLAIMED: a performed self-call hidden by a checked invocation
-/// wrapper cannot enter the native planner as a bare computational scrutinee.
-/// THE GAP: these three sources exercise the recursive wrapper; other checked
-/// metadata wrappers are classified exhaustively by the production predicate.
-fn assert_self_recursive_scrutinee_refuses(name: &'static str, raw: &'static str) {
-    std::thread::Builder::new()
-        .name(format!("px10-b2-c3-refuse-{name}"))
-        // Scratch 16 MiB workers measured 1560 KiB resident stack on these
-        // refusal fixtures; stated 4 MiB leaves 2536 KiB headroom.
-        .stack_size(4 * 1024 * 1024)
-        .spawn(move || {
-            let root = tempfile::tempdir().expect("isolated recursive refusal root");
-            let error = ken_cli::build_native_program_with_roots(
-                &with_native_grant(raw),
-                ken_cli::SourceFormat::Ken,
-                &roots(),
-                name,
-                root.path().join("native"),
-                ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-            )
-            .expect_err("a performed recursive self-call cannot be lowered as a scrutinee");
-            assert!(
-                matches!(
-                    &error,
-                    ken_elaborator::compiler_driver::NativeProgramBuildError::Erasure(
-                        ken_elaborator::erasure::ErasureError::ExpressionLowering {
-                            lane: "performed_call_scrutinee_not_direct",
-                            ..
-                        }
-                    )
-                ),
-                "{name}: wrong build refusal: {error:?}"
-            );
-        })
-        .expect("stated recursive refusal worker")
-        .join()
-        .expect("recursive refusal worker completed");
+#[test]
+fn p10_direct_recursive_bind_keeps_native_parity() {
+    assert_recursive_parity("p10", P10, Some(b"end\n"));
 }
 
 #[test]
-fn p10_self_recursive_bind_scrutinee_refuses_before_native_emission() {
-    assert_self_recursive_scrutinee_refuses("p10", P10);
+fn p5_direct_recursive_bind_keeps_native_parity() {
+    assert_recursive_parity("p5", P5, Some(b"count\nend\n"));
 }
 
 #[test]
-fn p5_self_recursive_bind_scrutinee_refuses_before_native_emission() {
-    assert_self_recursive_scrutinee_refuses("p5", P5);
+fn p7_direct_recursive_bind_keeps_native_parity() {
+    assert_recursive_parity("p7", P7, Some(b"count\ntick\ntick\nend\n"));
 }
 
-#[test]
-fn p7_self_recursive_bind_scrutinee_refuses_before_native_emission() {
-    assert_self_recursive_scrutinee_refuses("p7", P7);
-}
-
-/// Promise class: durable fail-closed refusal. MEASURED: all three decreasing
-/// variants execute on the checked interpreter and refuse before native
-/// emission. V-MATCH2 reaches the Match result-position arm: disabling only
+/// Promise class: durable fail-closed refusal. Both match variants execute
+/// on the checked interpreter. V-MATCH2 reaches the Match result-position arm: disabling only
 /// that arm lets it build; disabling only ComputationalMatch does not. The
 /// mixed Match has one pure result and one recursive performed call; replacing
 /// Match's `any` with `all` lets it build, so the refusal depends on ANY case.
-/// V-LET2 refuses as a direct Call after its Let is removed before erasure;
-/// it is not a witness of the Let arm. CLAIMED: a performed call in one
+/// CLAIMED: a performed call in one
 /// surviving Match case result cannot pass the native erasure guard even if
 /// the other case is pure. THE GAP: If, ComputationalMatch, and Let are
 /// classified by the exhaustive predicate but unwitnessed by these rows.
@@ -150,8 +107,10 @@ fn assert_result_position_variant_refuses(name: &'static str, raw: &'static str)
 }
 
 #[test]
-fn vlet2_result_position_performed_call_refuses_before_native_emission() {
-    assert_result_position_variant_refuses("vlet2", VLET2);
+fn vlet2_removed_let_direct_recursive_bind_keeps_native_parity() {
+    // The unused Let disappears before erasure. This is a direct-call parity
+    // row, not a witness of the Let arm, which remains unwitnessed.
+    assert_recursive_parity("vlet2", VLET2, Some(b"end\n"));
 }
 
 #[test]
@@ -164,14 +123,10 @@ fn vmatch_mixed_pure_and_performed_case_refuses_before_native_emission() {
     assert_result_position_variant_refuses("vmatch_mixed", VMATCH_MIXED);
 }
 
-/// Promise class: durable differential. MEASURED: the print-only p2 and the
-/// different-performing-member p8 run against a fresh checked interpreter
-/// and a native artifact with equal terminal result, stdout and complete
-/// ordered canonical effect trace. CLAIMED: the C3 guard rejects the missed
-/// self-call shape without rejecting other recursion and performed calls.
-/// THE GAP: the checked fixture set is bounded; it does not claim every
-/// recursive effectful program now has executable native parity.
-fn assert_recursive_control_parity(name: &'static str, raw: &'static str) {
+/// Durable differential: compare the interpreter and native terminal result,
+/// stdout and complete ordered canonical effect trace. This covers direct
+/// binds and the existing controls, not recursion under an intervening match.
+fn assert_recursive_parity(name: &'static str, raw: &'static str, stdout: Option<&'static [u8]>) {
     std::thread::Builder::new()
         .name(format!("px10-b2-c3-parity-{name}"))
         // Scratch 16 MiB workers measured 1564 KiB resident stack on p2/p8;
@@ -219,6 +174,9 @@ fn assert_recursive_control_parity(name: &'static str, raw: &'static str) {
                 reference.stdout.ends_with(b"end\n"),
                 "{name}: {reference:?}"
             );
+            if let Some(stdout) = stdout {
+                assert_eq!(reference.stdout, stdout, "{name}: witness output");
+            }
             assert_eq!(native.stdout, reference.stdout, "{name}: stdout");
             assert_eq!(native.terminal_exit, reference.terminal_exit);
             assert_eq!(native.terminal_error, reference.terminal_error);
@@ -235,10 +193,10 @@ fn assert_recursive_control_parity(name: &'static str, raw: &'static str) {
 
 #[test]
 fn p2_print_only_self_recursion_keeps_native_parity() {
-    assert_recursive_control_parity("p2", P2);
+    assert_recursive_parity("p2", P2, None);
 }
 
 #[test]
 fn p8_other_performing_member_keeps_native_parity() {
-    assert_recursive_control_parity("p8", P8);
+    assert_recursive_parity("p8", P8, None);
 }

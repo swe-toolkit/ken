@@ -1,0 +1,52 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_bind, host_console, host_program_then, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult,
+    ResourceBracketOk, withBuffer)
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+proc nest (n : Nat) : HostIO AFull Body visits [FS, Console] =
+  match n {
+    Zero ↦ host_bind AFull Unit Body (host_console AFull Unit (print_line "leaf")) (λ_. passed);
+    Suc m ↦
+      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+        (withBuffer AFull Unit Unit (16 : Int)
+          (λbuffer.
+            host_bind AFull (Result ResourceError BufferSpan) Body
+              (thaw AFull buffer (0 : Int) (bytes_encode "hi"))
+              (λthawed.
+                match thawed {
+                  Ok _ ↦ nest m;
+                  Err _ ↦ nest m
+                })))
+
+            (λanswer.
+              match answer {
+                Ok (ResourceBracketOk _) ↦
+                  host_bind AFull Unit Body (host_console AFull Unit (print_line "closed")) (λ_. passed);
+                Ok _ ↦ failed;
+                Err _ ↦ failed
+              })
+  }
+
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull Body ExitCode
+    (nest (Suc (Suc (Suc Zero))))
+    (λr.
+      match r {
+        ResourceBodyOk _ ↦ host_program_then AFull (print_line "end") ExitCode.Success;
+        ResourceBodyErr _ ↦ host_program_then AFull (print_line "err") (ExitCode.Failure 1)
+      })
+
