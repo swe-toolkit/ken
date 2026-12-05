@@ -298,6 +298,16 @@ class DurationShardControls(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "catalog binary discovered in language projection"):
                 _planner.filtered_projection(authority, filtered, lane="language")
 
+    def test_catalog_only_uses_all_thirteen_slots_and_rejects_language_lane(self):
+        identities = [("fixture::cat_package", f"test_{i}") for i in range(13)]
+        live = [(f"{binary} {name}", binary, name) for binary, name in identities]
+        durations = {row[0]: 1.0 for row in live}
+        plan = _planner._plan_bins(live, durations, lane="catalog", mode="catalog-only")
+        self.assertEqual([len(row[4]) for row in plan], [1] * 13)
+        self.assertCountEqual([test for row in plan for test in row[4]], identities)
+        with self.assertRaisesRegex(SystemExit, "requires the catalog lane"):
+            _planner._plan_bins(live, durations, lane="language", mode="catalog-only")
+
     def test_live_native_binary_cannot_enter_a_shard(self):
         rows = [("fixture::ordinary", "ordinary", "ordinary_test", "matches")]
         rows.extend(

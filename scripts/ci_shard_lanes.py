@@ -4,6 +4,10 @@ SHARD_LANES = {
     "language": tuple(range(7)),
     "catalog": tuple(range(7, 13)),
 }
+SHARD_LANES_BY_MODE = {
+    "full": SHARD_LANES,
+    "catalog-only": {"catalog": tuple(range(13))},
+}
 
 
 def binary_lane(binary_name):

@@ -13,7 +13,7 @@ import warnings
 
 import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
-from ci_shard_lanes import SHARD_LANES, binary_lane, has_catalog_module_rows, test_lane
+from ci_shard_lanes import SHARD_LANES, SHARD_LANES_BY_MODE, binary_lane, has_catalog_module_rows, test_lane
 
 
 N = 13
@@ -529,7 +529,7 @@ def project_test_wall_seconds(test_sum_seconds, longest_test_seconds, model):
     return max(0.0, predicted)
 
 
-def _plan_bins(live, durations, wall_model=None, objective="default", lane=None):
+def _plan_bins(live, durations, wall_model=None, objective="default", lane=None, mode="full"):
     """Assign every live test once, using only the supplied training weights."""
     if objective == "default":
         objective = "sum-lpt" if wall_model is None else "convex-test-wall"
@@ -538,7 +538,9 @@ def _plan_bins(live, durations, wall_model=None, objective="default", lane=None)
     if objective != "sum-lpt" and wall_model is None:
         raise SystemExit("test-wall objectives require a fitted model")
 
-    slots = SHARD_LANES[lane] if lane is not None else range(N)
+    if mode not in SHARD_LANES_BY_MODE or (mode == "catalog-only" and lane != "catalog"):
+        raise SystemExit("catalog-only planning requires the catalog lane")
+    slots = SHARD_LANES_BY_MODE[mode][lane] if lane is not None else range(N)
     bins = [(0.0, index, 0.0, 0.0, []) for index in range(N)]
     ordered = sorted(live, key=lambda row: (-durations[row[0]], row[0]))
     for rendered, binary_id, name in ordered:
@@ -721,7 +723,14 @@ def main():
     population_baseline = None
     population_reference = None
     objective = "default"
+    mode = "full"
     lane = None
+    if "--mode" in arguments:
+        option = arguments.index("--mode")
+        if option < 2 or option + 1 >= len(arguments) or arguments[option + 1] not in SHARD_LANES_BY_MODE:
+            raise SystemExit("--mode must follow timing files and name full or catalog-only")
+        mode = arguments[option + 1]
+        del arguments[option : option + 2]
     if "--lane" in arguments:
         option = arguments.index("--lane")
         if option < 2 or option + 1 >= len(arguments) or arguments[option + 1] not in SHARD_LANES:
@@ -865,7 +874,7 @@ def main():
             RuntimeWarning,
             stacklevel=2,
         )
-    bins = _plan_bins(live, planned_durations, wall_model, objective, lane)
+    bins = _plan_bins(live, planned_durations, wall_model, objective, lane, mode)
 
     if output:
         os.makedirs(output, exist_ok=True)
