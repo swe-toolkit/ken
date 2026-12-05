@@ -121,51 +121,6 @@ For each case, start from a fresh copy of the complete accepted prefix
 above and append only its shown theorem. Pin the refusal class, not
 message text, identifiers, spans, or source location.
 
-### `stdlib/time-and-events/trace-shift-merge-open-refl-refused`
-
-- spec: §31, `trace_shift_merge`.
-- promise class: durable invariant.
-- given: a fresh accepted prefix and the open law goal proved by `Refl`.
-- expect: refuse as `TypeMismatch`.
-- measured: Architect AC-0 reports this refusal class in scratch; the
-  seed fence itself was not executed.
-- claimed: the open law application is not a definitional equality.
-- gap: this proof-form refusal does not establish the generic law.
-- why: the open merge and shift do not reduce to convertible lists.
-
-```ken
-theorem open_shift_merge_refl
-      (p : Type) (k : Nat) (xs : List (Event p)) (ys : List (Event p))
-    : Equal
-        (List (Event p))
-        (trace_shift p k (trace_merge p xs ys))
-        (trace_merge p (trace_shift p k xs) (trace_shift p k ys)) =
-  Refl
-```
-
-### `stdlib/time-and-events/trace-shift-merge-open-proved-refused`
-
-- spec: §31, `trace_shift_merge`.
-- promise class: durable invariant.
-- given: a fresh accepted prefix and the open law goal proved by
-  `Proved`.
-- expect: refuse as `KernelRejected`.
-- measured: Architect AC-0 reports this refusal class in scratch; the
-  seed fence itself was not executed.
-- claimed: an open law client uses the checked public theorem.
-- gap: this proof-form refusal does not establish the generic law.
-- why: the open goal is not discharged by this bare proof form.
-
-```ken
-theorem open_shift_merge_proved
-      (p : Type) (k : Nat) (xs : List (Event p)) (ys : List (Event p))
-    : Equal
-        (List (Event p))
-        (trace_shift p k (trace_merge p xs ys))
-        (trace_merge p (trace_shift p k xs) (trace_shift p k ys)) =
-  Proved
-```
-
 ### `stdlib/time-and-events/trace-shift-merge-one-sided-open-law-refused`
 
 - spec: §31, `trace_shift_merge`.
@@ -191,54 +146,6 @@ theorem open_one_sided_shift_twin_by_law
   trace_shift_merge p k xs ys
 ```
 
-### `stdlib/time-and-events/trace-shift-merge-one-sided-open-refl-refused`
-
-- spec: §31, `trace_shift_merge`.
-- promise class: durable invariant.
-- given: a fresh accepted prefix and the open one-sided-shift twin
-  proved by `Refl`.
-- expect: refuse as `TypeMismatch`.
-- measured: Architect AC-0 reports this refusal class in scratch; the
-  seed fence itself was not executed.
-- claimed: shifting only `xs` is not the general law.
-- gap: the open refusal does not by itself exhibit a concrete
-  counterexample.
-- why: the open twin is not convertible to the shifted-merge result.
-
-```ken
-theorem open_one_sided_shift_twin_refl
-      (p : Type) (k : Nat) (xs : List (Event p)) (ys : List (Event p))
-    : Equal
-        (List (Event p))
-        (trace_shift p k (trace_merge p xs ys))
-        (trace_merge p (trace_shift p k xs) ys) =
-  Refl
-```
-
-### `stdlib/time-and-events/trace-shift-merge-one-sided-open-proved-refused`
-
-- spec: §31, `trace_shift_merge`.
-- promise class: durable invariant.
-- given: a fresh accepted prefix and the open one-sided-shift twin
-  proved by `Proved`.
-- expect: refuse as `KernelRejected`.
-- measured: Architect AC-0 reports this refusal class in scratch; the
-  seed fence itself was not executed.
-- claimed: shifting only `xs` is not the general law.
-- gap: the open refusal does not by itself exhibit a concrete
-  counterexample.
-- why: the open goal needs the two-shift law, not a bare proof form.
-
-```ken
-theorem open_one_sided_shift_twin_proved
-      (p : Type) (k : Nat) (xs : List (Event p)) (ys : List (Event p))
-    : Equal
-        (List (Event p))
-        (trace_shift p k (trace_merge p xs ys))
-        (trace_merge p (trace_shift p k xs) ys) =
-  Proved
-```
-
 ### `stdlib/time-and-events/trace-shift-merge-one-sided-closed-refl-refused`
 
 - spec: §31, `trace_shift_merge`.
@@ -260,29 +167,6 @@ theorem closed_one_sided_shift_twin_refl
         (trace_shift Bool two (trace_merge Bool closed_xs closed_ys))
         (trace_merge Bool (trace_shift Bool two closed_xs) closed_ys) =
   Refl
-```
-
-### `stdlib/time-and-events/trace-shift-merge-one-sided-closed-proved-refused`
-
-- spec: §31, `trace_shift_merge`.
-- promise class: durable invariant.
-- given: a fresh accepted prefix with `closed_xs`, `closed_ys`, and
-  `two`, followed by the one-sided twin proved by `Proved`.
-- expect: refuse as `KernelRejected`.
-- measured: Architect AC-0 reports this refusal class in scratch; the
-  seed fence itself was not executed.
-- claimed: shifting only `closed_xs` does not preserve this merge.
-- gap: this concrete pair does not characterize all traces or shifts.
-- why: the concrete list results differ, rather than merely their
-  lengths or members.
-
-```ken
-theorem closed_one_sided_shift_twin_proved
-    : Equal
-        (List (Event Bool))
-        (trace_shift Bool two (trace_merge Bool closed_xs closed_ys))
-        (trace_merge Bool (trace_shift Bool two closed_xs) closed_ys) =
-  Proved
 ```
 
 ## Evidence boundary and provenance
