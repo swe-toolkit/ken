@@ -126,8 +126,10 @@ not an independent export name. Compute it from these bytes in order:
    encoding (§2.2). The field is structured; do not encode its display
    spelling as a string.
 5. `u64be(core_semantic_hash)` of the provider.
-6. `enc(stable_symbol)`: the package- and module-qualified declaration
-   spelling `decl:` followed by the canonical components joined by `::`.
+6. The export's stable symbol in chapter 46's canonical stable-symbol
+   encoding (§2.2): `enc("symbol")`, the encoded namespace string, the
+   component count as `u64be`, and each component as `enc` in order. Do
+   not encode its display spelling.
 7. `u64be(n)` for the number of arguments, with `n ≥ 1`.
 8. `enc(t1)` through `enc(tn)` in parameter order.
 9. `enc(r)` for the result type.
