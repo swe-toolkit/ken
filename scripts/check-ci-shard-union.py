@@ -10,7 +10,7 @@ import sys
 
 import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
-from ci_shard_lanes import CATALOG_PRIVATE_IDS, SHARD_LANES, binary_lane, test_lane
+from ci_shard_lanes import SHARD_LANES, binary_lane, has_catalog_module_rows, test_lane
 
 
 SHARD_COUNT = 13
@@ -232,8 +232,8 @@ def lane_authorities(listings):
     stripped_ids = {identity for identity, name in full[3].items() if binary_lane(name) == "catalog"}
     if not stripped_ids:
         raise ShardCheckError("full inventory has no catalog integration identities")
-    if not CATALOG_PRIVATE_IDS <= full[1]:
-        raise ShardCheckError("crate-private catalog rows missing from full live inventory")
+    if not has_catalog_module_rows(full[1], full[3]):
+        raise ShardCheckError("full live inventory has no catalog module tests in non-catalog binaries")
     # The private lib rows are discovered in both trees, but run only on the
     # full-tree lane. Only the catalog integration targets disappear from L.
     projected = (*[rows - stripped_ids for rows in full[:3]],

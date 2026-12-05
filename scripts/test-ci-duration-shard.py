@@ -249,8 +249,10 @@ class DurationShardControls(unittest.TestCase):
 
     def test_catalog_lane_filters_before_planning_and_keeps_global_slots(self):
         corpus = _planner.FORMATTER_CORPUS_TESTS
-        ordinary = {("fixture::language", "run"), ("fixture::cat_package", "run")}
-        private = _planner.CATALOG_PRIVATE_IDS
+        ordinary = {("fixture::language", name) for name in
+                    ("run", "outer::cat_x", "xcat_y::check", "cat::check")}
+        ordinary.add(("fixture::cat_package", "run"))
+        private = {("fixture", "cat_root::check"), ("fixture", "outer::cat_nested::check")}
         rows = corpus | ordinary | private
 
         def is_catalog(row):
@@ -289,8 +291,8 @@ class DurationShardControls(unittest.TestCase):
                     self.assertEqual(len(plan), 13)
                     self.assertTrue({i for i, row in enumerate(plan) if row[4]} <= expected_slots)
                     self.assertCountEqual([test for row in plan for test in row[4]], live)
-            authority.write_text(json.dumps(inventory(rows - {min(private)})))
-            with self.assertRaisesRegex(SystemExit, "crate-private catalog rows missing"):
+            authority.write_text(json.dumps(inventory(rows - private)))
+            with self.assertRaisesRegex(SystemExit, "no catalog module tests in non-catalog binaries"):
                 _planner.filtered_projection(authority, filtered, lane="catalog")
             authority.write_text(json.dumps(inventory(rows)))
             with self.assertRaisesRegex(SystemExit, "catalog binary discovered in language projection"):

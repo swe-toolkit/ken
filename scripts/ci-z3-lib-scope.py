@@ -10,19 +10,20 @@ import sys
 from pathlib import Path
 
 import ci_workspace_timings
-from ci_shard_lanes import CATALOG_PRIVATE_LIB_TESTS
+from ci_shard_lanes import catalog_module
 
 BINARY_ID = "ken-elaborator"
 EXCLUDED = frozenset({
     "r_layer_tests::kenfmt_b4_splicing::formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_1_of_3",
     "r_layer_tests::kenfmt_b4_splicing::formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_2_of_3",
     "r_layer_tests::kenfmt_b4_splicing::formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_3_of_3",
-}) | CATALOG_PRIVATE_LIB_TESTS
+})
 
 
 def filter_expression():
     tests = " | ".join(f"test(={name})" for name in sorted(EXCLUDED))
-    return f"not (binary_id(={BINARY_ID}) & ({tests}))"
+    # Mirror test_lane for the lib's module paths, not cat_ function names.
+    return f"not (binary_id(={BINARY_ID}) & (test(/(^|::)cat_[^:]*::/) | {tests}))"
 
 
 def check(full, selected):
@@ -33,7 +34,11 @@ def check(full, selected):
         raise ValueError("nextest filtered and unfiltered lib inventories differ")
     if not expected_excluded <= live:
         raise ValueError("measured Z3 exclusions missing from the lib inventory")
-    expected = live - expected_excluded
+    module_rows = {row for row in live if row.partition(" ")[0] == BINARY_ID
+                   and catalog_module(row.partition(" ")[2])}
+    if not module_rows:
+        raise ValueError("catalog module tests missing from the Z3 lib inventory")
+    expected = live - expected_excluded - module_rows
     if actual != expected:
         missing = sorted(expected - actual)
         unexpected = sorted(actual - expected)
@@ -122,7 +127,8 @@ def main(argv):
         except (OSError, ValueError, ci_workspace_timings.TimingArtifactError) as error:
             print(f"Z3 lib selection failed: {error}", file=sys.stderr)
             return 2
-        print(f"Z3 lib selection verified: {count} selected, {len(EXCLUDED)} exact exclusions")
+        _, live = ci_workspace_timings.listed_identities(full)
+        print(f"Z3 lib selection verified: {count} selected, {len(live) - count} exact exclusions")
         return 0
     print("usage: ci-z3-lib-scope.py filter | check FULL_JSON SELECTED_JSON | "
           "record-partition FULL_JSON SELECTED_JSON LOG OUTPUT | check-union PART1 PART2",

@@ -23,6 +23,7 @@ _spec.loader.exec_module(_checker)
 REQUIRED_RT_PARITY_ARMS = _checker.REQUIRED_RT_PARITY_ARMS
 SHARD_COUNT = _checker.SHARD_COUNT
 RT_PARITY_SHARD_COUNT = _checker.RT_PARITY_SHARD_COUNT
+CATALOG_MODULE_ROWS = [("fixture", "cat_root::check"), ("fixture", "outer::cat_nested::check")]
 
 
 def listing(rows, matches):
@@ -58,7 +59,7 @@ class Fixtures(unittest.TestCase):
             for arm in sorted(REQUIRED_RT_PARITY_ARMS)
         ]
         corpus = sorted(_checker.FORMATTER_CORPUS_TESTS)
-        private = sorted(_checker.CATALOG_PRIVATE_IDS) if catalog_split else []
+        private = CATALOG_MODULE_ROWS if catalog_split else []
         rows = ordinary + native + corpus + private
         parity_rows = [
             ("fixture::rt_parity_native", f"parity_test_{index}")
@@ -135,7 +136,7 @@ class Fixtures(unittest.TestCase):
              "language unfiltered inventory differs"),
             ("selected-8.json", None, ("fixture::bin", "test_1"),
              "realized shard selection crosses its lane boundary"),
-            ("selected-1.json", None, min(_checker.CATALOG_PRIVATE_IDS),
+            ("selected-1.json", None, CATALOG_MODULE_ROWS[0],
              "realized shard selection crosses its lane boundary"),
         ):
             with self.fixture(catalog_split=True) as temporary:

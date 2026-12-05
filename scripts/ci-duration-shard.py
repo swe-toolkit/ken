@@ -13,7 +13,7 @@ import warnings
 
 import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
-from ci_shard_lanes import CATALOG_PRIVATE_IDS, SHARD_LANES, binary_lane, test_lane
+from ci_shard_lanes import SHARD_LANES, binary_lane, has_catalog_module_rows, test_lane
 
 
 N = 13
@@ -104,8 +104,11 @@ def filtered_projection(inventory, output, skip_formatter=False, lane=None):
     with open(inventory, encoding="utf-8") as source:
         value = json.load(source)
     live = set(tests(value))
-    if lane is not None and not CATALOG_PRIVATE_IDS <= live:
-        raise SystemExit("crate-private catalog rows missing from live inventory")
+    if lane == "catalog":
+        binary_names = {(suite["binary-id"], name): suite["binary-name"]
+                        for suite in value["rust-suites"].values() for name in suite["testcases"]}
+        if not has_catalog_module_rows(live, binary_names):
+            raise SystemExit("full live inventory has no catalog module tests in non-catalog binaries")
     required_skips = {
         (binary, test) for binary, test in FORMATTER_CORPUS_TESTS
         if lane is None or test_lane(binary.rpartition("::")[2], (binary, test)) == lane
