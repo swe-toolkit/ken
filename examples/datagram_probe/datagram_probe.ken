@@ -3,18 +3,61 @@ program capabilities FS AFull, Net Loopback, Resolve Table "./probe.hosts"
 import Capability.Console.Text (print_line)
 
 import Capability.Net.Datagram
-  (SocketAddress, socket_ipv4, Nonblocking, DatagramReceipt, DatagramFit,
-    with_datagram_socket, datagram_local_address, receive_datagram, send_datagram,
-    receive_datagram_nonblocking, send_datagram_nonblocking)
+  (SocketAddress,
+    socket_ipv4,
+    Nonblocking,
+    DatagramReceipt,
+    DatagramFit,
+    with_datagram_socket,
+    datagram_local_address,
+    receive_datagram,
+    send_datagram,
+    receive_datagram_nonblocking,
+    send_datagram_nonblocking)
 
 import Capability.Net.DatagramProbe
-  (RequestId, ClientState, ClientPhase, Answered, AwaitingDatagram, ClientEvent,
-    Begin, Attempt, Answer, Malformed, ClientAction, SendDatagram, ArmTimer,
-    OpenStream, Accept, Drop, Fail, ClientStep, MkClientStep, client_start,
-    client_attempts, client_phase, outstanding_attempt, client_step, encode_request,
-    parse_answer, ProbePolicy, AnswerAll, DropFirst, MuteDatagrams, ReplayPrevious,
-    ProbeTransport, DatagramRequest, StreamRequest, Received, Reply, ProbeReply,
-    ResponderState, responder_start, responder_step, responder_next, responder_replies)
+  (RequestId,
+    ClientState,
+    ClientPhase,
+    Answered,
+    AwaitingDatagram,
+    ClientEvent,
+    Begin,
+    Attempt,
+    Answer,
+    Malformed,
+    ClientAction,
+    SendDatagram,
+    ArmTimer,
+    OpenStream,
+    Accept,
+    Drop,
+    Fail,
+    ClientStep,
+    MkClientStep,
+    client_start,
+    client_attempts,
+    client_phase,
+    outstanding_attempt,
+    client_step,
+    encode_request,
+    parse_answer,
+    ProbePolicy,
+    AnswerAll,
+    DropFirst,
+    MuteDatagrams,
+    ReplayPrevious,
+    ProbeTransport,
+    DatagramRequest,
+    StreamRequest,
+    Received,
+    Reply,
+    ProbeReply,
+    ResponderState,
+    responder_start,
+    responder_step,
+    responder_next,
+    responder_replies)
 
 import Capability.Net.Option
   (with_reusable_socket_listener, StreamOption, set_stream_option, stream_option)
@@ -22,31 +65,61 @@ import Capability.Net.Option
 import Capability.Net.Resolve (resolve_name)
 
 import Capability.Net.Stream
-  (with_socket_accept_nonblocking, with_socket_connection,
-    receive_socket, send_socket, receive_socket_nonblocking, send_socket_nonblocking)
+  (with_socket_accept_nonblocking,
+    with_socket_connection,
+    receive_socket,
+    send_socket,
+    receive_socket_nonblocking,
+    send_socket_nonblocking)
 
 import Capability.Parsing.Numeric (parse_nat, numeric_argument_origin)
 
 import Capability.Process.Exit (host_bind, host_clock, host_console, host_entropy, host_pure)
 
-import Capability.System.Buffer (BufferHandle, BufferWindow, MkBufferWindow, thaw, transfer_count_nat)
+import Capability.System.Buffer
+  (BufferHandle, BufferWindow, MkBufferWindow, thaw, transfer_count_nat)
 
 import Capability.System.Entropy (random_bytes)
 
 import Capability.System.IO (spanBytes)
 
 import Capability.System.Readiness
-  (with_readiness_set, readiness_register, readiness_deregister, readiness_rearm,
-    readiness_wait, ReadinessOutcome, ReadinessReady, ReadinessExpired,
-    ReadinessEvent, MemberReady, MemberReleased, ReadableInterest, LevelTriggered,
-    OneShot, EdgeTriggered, with_signal_claim, signal_claim_take, Signal,
-    with_event_counter, event_counter_add, event_counter_take, with_monotonic_timer,
-    monotonic_timer_arm, monotonic_timer_disarm, monotonic_timer_take)
+  (with_readiness_set,
+    readiness_register,
+    readiness_deregister,
+    readiness_rearm,
+    readiness_wait,
+    ReadinessOutcome,
+    ReadinessReady,
+    ReadinessExpired,
+    ReadinessEvent,
+    MemberReady,
+    MemberReleased,
+    ReadableInterest,
+    LevelTriggered,
+    OneShot,
+    EdgeTriggered,
+    with_signal_claim,
+    signal_claim_take,
+    Signal,
+    with_event_counter,
+    event_counter_add,
+    event_counter_take,
+    with_monotonic_timer,
+    monotonic_timer_arm,
+    monotonic_timer_disarm,
+    monotonic_timer_take)
 
 import Capability.System.Resource
-  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr,
-    ResourceBracketResult, ResourceBracketOk, ResourceBracketBodyError,
-    ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError, withBuffer)
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer)
 
 import Capability.Time.Monotonic (monotonic_now, sleep_until)
 
@@ -65,20 +138,34 @@ import Data.Numeric.Nat.Arithmetic (add, mul)
 import Data.Vector.Vector (VCons, VNil)
 
 const Set : Type = Resource ResourceKind.ReadinessSet
+
 const Datagram : Type = Resource ResourceKind.SocketDatagram
+
 const Listener : Type = Resource ResourceKind.SocketListener
+
 const Stream : Type = Resource ResourceKind.SocketStream
+
 const Claim : Type = Resource ResourceKind.SignalClaim
+
 const Counter : Type = Resource ResourceKind.EventCounter
+
 const Timer : Type = Resource ResourceKind.MonotonicTimer
+
 const Packet : Type = List UInt8
+
 const Body : Type = ResourceBodyResult UInt8 Unit
+
 const Bracket : Type = ResourceBracketResult UInt8 Unit
 
 const frame_size : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))
+
 const ten : Nat = Suc frame_size
+
 const sixteen : Nat = add ten (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))
-const forever : Deadline = Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (9223372036854775807 : Int))
+
+const forever : Deadline =
+  Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (9223372036854775807 : Int))
+
 const datagram_window : BufferWindow = MkBufferWindow (0 : Int) (64 : Int)
 
 fn transfer_window (limit : Nat) : BufferWindow = MkBufferWindow (0 : Int) (nat_int limit)
@@ -90,7 +177,10 @@ fn nat_int (n : Nat) : Int =
   }
 
 fn positive (n : Nat) : Bool =
-  match n { Zero ↦ False; Suc _ ↦ True }
+  match n {
+    Zero ↦ False;
+    Suc _ ↦ True
+  }
 
 fn drop_prefix (count : Nat) (bytes : Packet) : Packet =
   match count {
@@ -104,15 +194,24 @@ fn drop_prefix (count : Nat) (bytes : Packet) : Packet =
 
 fn loopback (octet : UInt8) (port : UInt16) : SocketAddress =
   socket_ipv4
-    (VCons UInt8 (Suc (Suc (Suc Zero))) (127 : UInt8)
-      (VCons UInt8 (Suc (Suc Zero)) (0 : UInt8)
+    (VCons
+      UInt8
+      (Suc (Suc (Suc Zero)))
+      (127 : UInt8)
+      (VCons
+        UInt8
+        (Suc (Suc Zero))
+        (0 : UInt8)
         (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero octet (VNil UInt8)))))
     port
 
 fn tag_is (tag : UInt16) (number : Int) : Bool = eq_int (uint16_to_int tag) number
 
 fn after (now : MonotonicInstant) (ns : Int) : MonotonicInstant =
-  match now { MonotonicInstant.MkMonotonicInstant stamp ↦ MonotonicInstant.MkMonotonicInstant (add_int stamp ns) }
+  match now {
+    MonotonicInstant.MkMonotonicInstant stamp ↦
+      MonotonicInstant.MkMonotonicInstant (add_int stamp ns)
+  }
 
 fn append_text (a : String) (b : String) : String =
   list_char_to_string (list_append Char (string_to_list_char a) (string_to_list_char b))
@@ -160,10 +259,18 @@ fn decimal_digits (places : List Int) (number : Int) (started : Bool) : List Cha
       match split_digit ten number place (0 : Int) {
         DigitAndRemainder digit remainder ↦
           match started {
-            True ↦ Cons Char (char_or_zero (add_int digit (48 : Int))) (decimal_digits rest remainder True);
+            True ↦
+              Cons
+                Char
+                (char_or_zero (add_int digit (48 : Int)))
+                (decimal_digits rest remainder True);
             False ↦
               match eq_int digit (0 : Int) {
-                False ↦ Cons Char (char_or_zero (add_int digit (48 : Int))) (decimal_digits rest remainder True);
+                False ↦
+                  Cons
+                    Char
+                    (char_or_zero (add_int digit (48 : Int)))
+                    (decimal_digits rest remainder True);
                 True ↦ decimal_digits rest remainder False
               }
           }
@@ -176,11 +283,16 @@ fn decimal_text (number : Int) : String =
   match eq_int number (0 : Int) {
     True ↦ "0";
     False ↦
-      let places = decimal_places thirty_nine (1 : Int) (Nil Int) in
-      match leq_int (0 : Int) number {
-        True ↦ list_char_to_string (decimal_digits places number False);
-        False ↦ append_text "-" (list_char_to_string (decimal_digits places (sub_int (0 : Int) number) False))
-      }
+      let places =
+        decimal_places thirty_nine (1 : Int) (Nil Int)
+      in
+        match leq_int (0 : Int) number {
+          True ↦ list_char_to_string (decimal_digits places number False);
+          False ↦
+            append_text
+              "-"
+              (list_char_to_string (decimal_digits places (sub_int (0 : Int) number) False))
+        }
   }
 
 fn hex_digit (digit : Int) : Char =
@@ -194,27 +306,51 @@ fn hex_bytes (bytes : Packet) : List Char =
     Nil ↦ Nil Char;
     Cons byte remaining ↦
       match split_digit sixteen (uint8_to_int byte) (16 : Int) (0 : Int) {
-        DigitAndRemainder high low ↦ Cons Char (hex_digit high) (Cons Char (hex_digit low) (hex_bytes remaining))
+        DigitAndRemainder high low ↦
+          Cons Char (hex_digit high) (Cons Char (hex_digit low) (hex_bytes remaining))
       }
   }
 
 fn pure (t : Type) (x : t) : HostIO AFull t = host_pure AFull t x
+
 fn failed (r : Type) (code : UInt8) : HostIO AFull (ResourceBodyResult UInt8 r) =
   pure (ResourceBodyResult UInt8 r) (ResourceBodyErr UInt8 r code)
+
 fn succeeded (r : Type) (value : r) : HostIO AFull (ResourceBodyResult UInt8 r) =
   pure (ResourceBodyResult UInt8 r) (ResourceBodyOk UInt8 r value)
 
-proc checked (t : Type) (r : Type) (action : HostIO AFull (Result ResourceError t))
-      (code : UInt8) (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  host_bind AFull (Result ResourceError t) (ResourceBodyResult UInt8 r) action
+proc checked
+      (t : Type)
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError t))
+      (code : UInt8)
+      (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  host_bind
+    AFull
+    (Result ResourceError t)
+    (ResourceBodyResult UInt8 r)
+    action
     (λoutcome.
-      match outcome { Ok value ↦ next value; Err _ ↦ failed r code })
+      match outcome {
+        Ok value ↦ next value;
+        Err _ ↦ failed r code
+      })
 
-proc settled (t : Type) (r : Type) (action : HostIO AFull (Result ResourceError (ResourceBracketResult UInt8 t)))
-      (code : UInt8) (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  checked (ResourceBracketResult UInt8 t) r action code
+proc settled
+      (t : Type)
+      (r : Type)
+      (action : HostIO AFull (Result ResourceError (ResourceBracketResult UInt8 t)))
+      (code : UInt8)
+      (next : t → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  checked
+    (ResourceBracketResult UInt8 t)
+    r
+    action
+    code
     (λoutcome.
       match outcome {
         ResourceBracketOk value ↦ next value;
@@ -223,80 +359,158 @@ proc settled (t : Type) (r : Type) (action : HostIO AFull (Result ResourceError 
         ResourceBracketBodyAndReleaseError _ _ ↦ failed r code
       })
 
-proc write_line (r : Type) (line : String) (next : HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  host_bind AFull Unit (ResourceBodyResult UInt8 r) (host_console AFull Unit (print_line line)) (λ_. next)
+proc write_line
+      (r : Type) (line : String) (next : HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  host_bind
+    AFull
+    Unit
+    (ResourceBodyResult UInt8 r)
+    (host_console AFull Unit (print_line line))
+    (λ_. next)
 
-proc now (r : Type) (next : MonotonicInstant → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  host_bind AFull MonotonicInstant (ResourceBodyResult UInt8 r) (host_clock AFull MonotonicInstant monotonic_now) next
+proc now
+      (r : Type) (next : MonotonicInstant → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  host_bind
+    AFull
+    MonotonicInstant
+    (ResourceBodyResult UInt8 r)
+    (host_clock AFull MonotonicInstant monotonic_now)
+    next
 
-proc with_batch (r : Type) (set : Set) (next : List ReadinessEvent → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  checked ReadinessOutcome r (readiness_wait AFull set forever) 20
+proc with_batch
+      (r : Type)
+      (set : Set)
+      (next : List ReadinessEvent → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  checked
+    ReadinessOutcome
+    r
+    (readiness_wait AFull set forever)
+    20
     (λreport.
       match report {
         ReadinessExpired ↦ next (Nil ReadinessEvent);
         ReadinessReady first rest ↦ next (Cons ReadinessEvent first rest)
       })
 
-proc send_stream_frame (r : Type) (socket : Stream) (buffer : BufferHandle) (nonblocking : Bool)
-      (fuel : Nat) (bytes : Packet) (next : HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc send_stream_frame
+      (r : Type)
+      (socket : Stream)
+      (buffer : BufferHandle)
+      (nonblocking : Bool)
+      (fuel : Nat)
+      (bytes : Packet)
+      (next : HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match bytes {
     Nil ↦ next;
     Cons _ _ ↦
       match fuel {
         Zero ↦ failed r 23;
         Suc more ↦
-          checked BufferSpan r (thaw AFull buffer (0 : Int) (list_to_bytes bytes)) 21
+          checked
+            BufferSpan
+            r
+            (thaw AFull buffer (0 : Int) (list_to_bytes bytes))
+            21
             (λspan.
-              send_stream_chunk r socket buffer span nonblocking
+              send_stream_chunk
+                r
+                socket
+                buffer
+                span
+                nonblocking
                 (λprogress.
                   match progress {
-                    WriteProgress.Wrote count ↦ send_stream_frame r socket buffer nonblocking more
-                      (drop_prefix (transfer_count_nat count) bytes) next
+                    WriteProgress.Wrote count ↦
+                      send_stream_frame
+                        r
+                        socket
+                        buffer
+                        nonblocking
+                        more
+                        (drop_prefix (transfer_count_nat count) bytes)
+                        next
                   }))
       }
   }
 
-proc send_stream_chunk (r : Type) (socket : Stream) (buffer : BufferHandle) (span : BufferSpan)
-      (nonblocking : Bool) (next : WriteProgress → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc send_stream_chunk
+      (r : Type)
+      (socket : Stream)
+      (buffer : BufferHandle)
+      (span : BufferSpan)
+      (nonblocking : Bool)
+      (next : WriteProgress → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match nonblocking {
     True ↦
-      checked (Nonblocking WriteProgress) r (send_socket_nonblocking AFull socket buffer span) 22
+      checked
+        (Nonblocking WriteProgress)
+        r
+        (send_socket_nonblocking AFull socket buffer span)
+        22
         (λsent.
-          match sent { Nonblocking.Completed progress ↦ next progress; Nonblocking.WouldBlock ↦ failed r 23 });
+          match sent {
+            Nonblocking.Completed progress ↦ next progress;
+            Nonblocking.WouldBlock ↦ failed r 23
+          });
     False ↦ checked WriteProgress r (send_socket AFull socket buffer span) 22 next
   }
 
 -- Responder
-
 data Server = ServerHandles Set Datagram Listener Claim BufferHandle ProbePolicy
 
 data ServerProgress = ServerRunning Nat ResponderState | ServerStopped
 
 data StreamFrame = Collecting Packet | StreamFinished Packet | StreamMalformed
 
-proc server_datagrams (r : Type) (datagram : Datagram) (buffer : BufferHandle)
-      (replies : List (ProbeReply SocketAddress)) (next : HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc server_datagrams
+      (r : Type)
+      (datagram : Datagram)
+      (buffer : BufferHandle)
+      (replies : List (ProbeReply SocketAddress))
+      (next : HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match replies {
     Nil ↦ next;
     Cons (Reply peer frame) rest ↦
-      checked BufferSpan r (thaw AFull buffer (0 : Int) (list_to_bytes frame)) 24
+      checked
+        BufferSpan
+        r
+        (thaw AFull buffer (0 : Int) (list_to_bytes frame))
+        24
         (λspan.
-          checked Unit r (send_datagram AFull datagram peer buffer span) 25
+          checked
+            Unit
+            r
+            (send_datagram AFull datagram peer buffer span)
+            25
             (λ_. server_datagrams r datagram buffer rest next))
   }
 
-proc receive_request (r : Type) (server : Server) (state : ResponderState)
+proc receive_request
+      (r : Type)
+      (server : Server)
+      (state : ResponderState)
       (next : ResponderState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match server {
     ServerHandles _ datagram _ _ buffer policy ↦
-      checked DatagramReceipt r (receive_datagram AFull datagram buffer datagram_window) 26
+      checked
+        DatagramReceipt
+        r
+        (receive_datagram AFull datagram buffer datagram_window)
+        26
         (λreceipt.
           match receipt {
             DatagramReceipt.EmptyDatagram _ ↦ next state;
@@ -307,34 +521,67 @@ proc receive_request (r : Type) (server : Server) (state : ResponderState)
                   match sender {
                     None ↦ next state;
                     Some peer ↦
-                      checked Bytes r (spanBytes AFull buffer span) 27
+                      checked
+                        Bytes
+                        r
+                        (spanBytes AFull buffer span)
+                        27
                         (λbytes.
-                          let step = responder_step SocketAddress policy state
-                                (Received SocketAddress DatagramRequest peer (bytes_to_list bytes)) in
-                          server_datagrams r datagram buffer (responder_replies SocketAddress step)
-                            (next (responder_next SocketAddress step)))
+                          let step =
+                            responder_step
+                              SocketAddress
+                              policy
+                              state
+                              (Received
+                                SocketAddress
+                                DatagramRequest
+                                peer
+                                (bytes_to_list bytes))
+                          in
+                            server_datagrams
+                              r
+                              datagram
+                              buffer
+                              (responder_replies SocketAddress step)
+                              (next (responder_next SocketAddress step)))
                   }
               }
           })
   }
 
-proc server_signal (claim : Claim) (stop : HostIO AFull (ResourceBodyResult UInt8 ServerProgress))
+proc server_signal
+      (claim : Claim)
+      (stop : HostIO AFull (ResourceBodyResult UInt8 ServerProgress))
       (next : HostIO AFull (ResourceBodyResult UInt8 ServerProgress))
-    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  checked (Nonblocking Signal) ServerProgress (signal_claim_take AFull claim) 28
+    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  checked
+    (Nonblocking Signal)
+    ServerProgress
+    (signal_claim_take AFull claim)
+    28
     (λsignal.
       match signal {
         Nonblocking.Completed _ ↦ write_line ServerProgress "stopped" stop;
         Nonblocking.WouldBlock ↦ next
       })
 
-proc collect_request (stream : Stream) (buffer : BufferHandle) (fuel : Nat) (partial : Packet)
+proc collect_request
+      (stream : Stream)
+      (buffer : BufferHandle)
+      (fuel : Nat)
+      (partial : Packet)
       (next : StreamFrame → HostIO AFull (ResourceBodyResult UInt8 ServerProgress))
-    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match fuel {
     Zero ↦ next StreamMalformed;
     Suc more ↦
-      checked (Nonblocking ReadProgress) ServerProgress (receive_socket_nonblocking AFull stream buffer datagram_window) 29
+      checked
+        (Nonblocking ReadProgress)
+        ServerProgress
+        (receive_socket_nonblocking AFull stream buffer datagram_window)
+        29
         (λreceived.
           match received {
             Nonblocking.WouldBlock ↦
@@ -344,44 +591,83 @@ proc collect_request (stream : Stream) (buffer : BufferHandle) (fuel : Nat) (par
               };
             Nonblocking.Completed ReadProgress.ReadEof ↦ next (StreamFinished partial);
             Nonblocking.Completed (ReadProgress.ReadSome span _) ↦
-              checked Bytes ServerProgress (spanBytes AFull buffer span) 30
+              checked
+                Bytes
+                ServerProgress
+                (spanBytes AFull buffer span)
+                30
                 (λbytes.
-                  let frame = list_append UInt8 partial (bytes_to_list bytes) in
-                  match leq_nat (length UInt8 frame) frame_size {
-                    True ↦ collect_request stream buffer more frame next;
-                    False ↦ next StreamMalformed
-                  })
+                  let frame =
+                    list_append UInt8 partial (bytes_to_list bytes)
+                  in
+                    match leq_nat (length UInt8 frame) frame_size {
+                      True ↦ collect_request stream buffer more frame next;
+                      False ↦ next StreamMalformed
+                    })
           })
   }
 
-proc send_stream_replies (buffer : BufferHandle) (replies : List (ProbeReply Stream))
+proc send_stream_replies
+      (buffer : BufferHandle)
+      (replies : List (ProbeReply Stream))
       (done : HostIO AFull (ResourceBodyResult UInt8 ServerProgress))
-    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match replies {
     Nil ↦ done;
     Cons (Reply stream frame) rest ↦
-      send_stream_frame ServerProgress stream buffer True frame_size frame
+      send_stream_frame
+        ServerProgress
+        stream
+        buffer
+        True
+        frame_size
+        frame
         (send_stream_replies buffer rest done)
   }
 
-proc active_stream (server : Server) (stream : Stream)
-      (fuel : Nat) (state : ResponderState) (partial : Packet)
-    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc active_stream
+      (server : Server)
+      (stream : Stream)
+      (fuel : Nat)
+      (state : ResponderState)
+      (partial : Packet)
+    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match fuel {
     Zero ↦ failed ServerProgress 31;
     Suc more ↦
       match server {
         ServerHandles set _ _ _ _ _ ↦
-          with_batch ServerProgress set
+          with_batch
+            ServerProgress
+            set
             (λevents.
-              stream_events server stream more state partial events (active_stream server stream more))
+              stream_events
+                server
+                stream
+                more
+                state
+                partial
+                events
+                (active_stream server stream more))
       }
   }
 
-proc stream_events (server : Server) (stream : Stream) (fuel : Nat)
-      (state : ResponderState) (partial : Packet) (events : List ReadinessEvent)
-      (next_wait : ResponderState → Packet → HostIO AFull (ResourceBodyResult UInt8 ServerProgress))
-    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc stream_events
+      (server : Server)
+      (stream : Stream)
+      (fuel : Nat)
+      (state : ResponderState)
+      (partial : Packet)
+      (events : List ReadinessEvent)
+      (next_wait : ResponderState
+        → Packet
+        → HostIO
+        AFull
+        (ResourceBodyResult UInt8 ServerProgress))
+    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match events {
     Nil ↦ next_wait state partial;
     Cons report rest ↦
@@ -391,22 +677,45 @@ proc stream_events (server : Server) (stream : Stream) (fuel : Nat)
             MemberReleased _ ↦ failed ServerProgress 32;
             MemberReady tag _ ↦
               match tag_is tag (1 : Int) {
-                True ↦ receive_request ServerProgress server state
-                  (λupdated. stream_events server stream fuel updated partial rest next_wait);
+                True ↦
+                  receive_request
+                    ServerProgress
+                    server
+                    state
+                    (λupdated. stream_events server stream fuel updated partial rest next_wait);
                 False ↦
                   match tag_is tag (3 : Int) {
-                    True ↦ server_signal claim (succeeded ServerProgress ServerStopped)
-                      (stream_events server stream fuel state partial rest next_wait);
+                    True ↦
+                      server_signal
+                        claim
+                        (succeeded ServerProgress ServerStopped)
+                        (stream_events server stream fuel state partial rest next_wait);
                     False ↦
-                      collect_request stream buffer ten partial
+                      collect_request
+                        stream
+                        buffer
+                        ten
+                        partial
                         (λrequest.
                           match request {
-                            Collecting prefix ↦ stream_events server stream fuel state prefix rest next_wait;
-                            StreamMalformed ↦ succeeded ServerProgress (ServerRunning fuel state);
+                            Collecting prefix ↦
+                              stream_events server stream fuel state prefix rest next_wait;
+                            StreamMalformed ↦
+                              succeeded ServerProgress (ServerRunning fuel state);
                             StreamFinished frame ↦
-                              let step = responder_step Stream policy state (Received Stream StreamRequest stream frame) in
-                              send_stream_replies buffer (responder_replies Stream step)
-                                (succeeded ServerProgress (ServerRunning fuel (responder_next Stream step)))
+                              let step =
+                                responder_step
+                                  Stream
+                                  policy
+                                  state
+                                  (Received Stream StreamRequest stream frame)
+                              in
+                                send_stream_replies
+                                  buffer
+                                  (responder_replies Stream step)
+                                  (succeeded
+                                    ServerProgress
+                                    (ServerRunning fuel (responder_next Stream step)))
                           })
                   }
               }
@@ -414,13 +723,25 @@ proc stream_events (server : Server) (stream : Stream) (fuel : Nat)
       }
   }
 
-proc accept_stream (server : Server) (fuel : Nat) (state : ResponderState)
+proc accept_stream
+      (server : Server)
+      (fuel : Nat)
+      (state : ResponderState)
       (next : ServerProgress → HostIO AFull (ResourceBodyResult UInt8 Unit))
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match server {
     ServerHandles set _ listener _ _ _ ↦
-      checked (Nonblocking (ResourceBracketResult UInt8 ServerProgress)) Unit
-        (with_socket_accept_nonblocking AFull UInt8 ServerProgress listener (serve_connection server fuel state)) 33
+      checked
+        (Nonblocking (ResourceBracketResult UInt8 ServerProgress))
+        Unit
+        (with_socket_accept_nonblocking
+          AFull
+          UInt8
+          ServerProgress
+          listener
+          (serve_connection server fuel state))
+        33
         (λaccepted.
           match accepted {
             Nonblocking.WouldBlock ↦ next (ServerRunning fuel state);
@@ -431,26 +752,66 @@ proc accept_stream (server : Server) (fuel : Nat) (state : ResponderState)
           })
   }
 
-proc serve_connection (server : Server) (fuel : Nat) (state : ResponderState) (stream : Stream)
-    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc serve_connection
+      (server : Server) (fuel : Nat) (state : ResponderState) (stream : Stream)
+    : HostIO AFull (ResourceBodyResult UInt8 ServerProgress)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match server {
     ServerHandles set _ listener _ _ _ ↦
-      checked Unit ServerProgress (readiness_deregister AFull set (2 : UInt16)) 34
+      checked
+        Unit
+        ServerProgress
+        (readiness_deregister AFull set (2 : UInt16))
+        34
         (λ_.
-          checked Unit ServerProgress (readiness_register AFull set ResourceKind.SocketStream stream ReadableInterest EdgeTriggered (4 : UInt16)) 35
+          checked
+            Unit
+            ServerProgress
+            (readiness_register
+              AFull
+              set
+              ResourceKind.SocketStream
+              stream
+              ReadableInterest
+              EdgeTriggered
+              (4 : UInt16))
+            35
             (λ_.
-              host_bind AFull (ResourceBodyResult UInt8 ServerProgress) (ResourceBodyResult UInt8 ServerProgress)
+              host_bind
+                AFull
+                (ResourceBodyResult UInt8 ServerProgress)
+                (ResourceBodyResult UInt8 ServerProgress)
                 (active_stream server stream fuel state (Nil UInt8))
                 (λprogress.
-                  checked Unit ServerProgress (readiness_deregister AFull set (4 : UInt16)) 36
+                  checked
+                    Unit
+                    ServerProgress
+                    (readiness_deregister AFull set (4 : UInt16))
+                    36
                     (λ_.
-                      checked Unit ServerProgress (readiness_register AFull set ResourceKind.SocketListener listener ReadableInterest LevelTriggered (2 : UInt16)) 37
+                      checked
+                        Unit
+                        ServerProgress
+                        (readiness_register
+                          AFull
+                          set
+                          ResourceKind.SocketListener
+                          listener
+                          ReadableInterest
+                          LevelTriggered
+                          (2 : UInt16))
+                        37
                         (λ_. pure (ResourceBodyResult UInt8 ServerProgress) progress)))))
   }
 
-proc idle_events (server : Server) (fuel : Nat) (state : ResponderState) (events : List ReadinessEvent)
+proc idle_events
+      (server : Server)
+      (fuel : Nat)
+      (state : ResponderState)
+      (events : List ReadinessEvent)
       (next_wait : Nat → ResponderState → HostIO AFull Body)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match events {
     Nil ↦ next_wait fuel state;
     Cons report rest ↦
@@ -460,22 +821,37 @@ proc idle_events (server : Server) (fuel : Nat) (state : ResponderState) (events
             MemberReleased _ ↦ failed Unit 32;
             MemberReady tag _ ↦
               match tag_is tag (1 : Int) {
-                True ↦ receive_request Unit server state
-                  (λupdated. idle_events server fuel updated rest next_wait);
+                True ↦
+                  receive_request
+                    Unit
+                    server
+                    state
+                    (λupdated. idle_events server fuel updated rest next_wait);
                 False ↦
                   match tag_is tag (2 : Int) {
-                    True ↦ accept_stream server fuel state
-                      (λprogress.
-                        match progress {
-                          ServerStopped ↦ succeeded Unit MkUnit;
-                          ServerRunning remaining updated ↦ idle_events server remaining updated rest next_wait
-                        });
+                    True ↦
+                      accept_stream
+                        server
+                        fuel
+                        state
+                        (λprogress.
+                          match progress {
+                            ServerStopped ↦ succeeded Unit MkUnit;
+                            ServerRunning remaining updated ↦
+                              idle_events server remaining updated rest next_wait
+                          });
                     False ↦
-                      checked (Nonblocking Signal) Unit (signal_claim_take AFull claim) 28
+                      checked
+                        (Nonblocking Signal)
+                        Unit
+                        (signal_claim_take AFull claim)
+                        28
                         (λsignal.
                           match signal {
-                            Nonblocking.Completed _ ↦ write_line Unit "stopped" (succeeded Unit MkUnit);
-                            Nonblocking.WouldBlock ↦ idle_events server fuel state rest next_wait
+                            Nonblocking.Completed _ ↦
+                              write_line Unit "stopped" (succeeded Unit MkUnit);
+                            Nonblocking.WouldBlock ↦
+                              idle_events server fuel state rest next_wait
                           })
                   }
               }
@@ -485,8 +861,10 @@ proc idle_events (server : Server) (fuel : Nat) (state : ResponderState) (events
 
 -- The returned ledger includes inner-stream wakes. The outer structural
 -- counter only bounds recursion and never funds a readiness wait.
-proc idle_server (outer : Nat) (server : Server) (ledger : Nat) (state : ResponderState)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc idle_server
+      (outer : Nat) (server : Server) (ledger : Nat) (state : ResponderState)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match outer {
     Zero ↦ failed Unit 31;
     Suc more ↦
@@ -495,87 +873,235 @@ proc idle_server (outer : Nat) (server : Server) (ledger : Nat) (state : Respond
         Suc remaining ↦
           match server {
             ServerHandles set _ _ _ _ _ ↦
-              with_batch Unit set (λevents. idle_events server remaining state events (idle_server more server))
+              with_batch
+                Unit
+                set
+                (λevents. idle_events server remaining state events (idle_server more server))
           }
       }
   }
 
-proc server_members (server : Server) (port : UInt16) (fuel : Nat)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc server_members
+      (server : Server) (port : UInt16) (fuel : Nat)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match server {
     ServerHandles set datagram listener claim _ _ ↦
-      checked Unit Unit (readiness_register AFull set ResourceKind.SocketDatagram datagram ReadableInterest LevelTriggered (1 : UInt16)) 38
+      checked
+        Unit
+        Unit
+        (readiness_register
+          AFull
+          set
+          ResourceKind.SocketDatagram
+          datagram
+          ReadableInterest
+          LevelTriggered
+          (1 : UInt16))
+        38
         (λ_.
-          checked Unit Unit (readiness_register AFull set ResourceKind.SocketListener listener ReadableInterest LevelTriggered (2 : UInt16)) 39
+          checked
+            Unit
+            Unit
+            (readiness_register
+              AFull
+              set
+              ResourceKind.SocketListener
+              listener
+              ReadableInterest
+              LevelTriggered
+              (2 : UInt16))
+            39
             (λ_.
-              checked Unit Unit (readiness_register AFull set ResourceKind.SignalClaim claim ReadableInterest LevelTriggered (3 : UInt16)) 40
-                (λ_. write_line Unit (append_text "listening " (decimal_text (uint16_to_int port)))
-                  (idle_server fuel server fuel responder_start))))
+              checked
+                Unit
+                Unit
+                (readiness_register
+                  AFull
+                  set
+                  ResourceKind.SignalClaim
+                  claim
+                  ReadableInterest
+                  LevelTriggered
+                  (3 : UInt16))
+                40
+                (λ_.
+                  write_line
+                    Unit
+                    (append_text "listening " (decimal_text (uint16_to_int port)))
+                    (idle_server fuel server fuel responder_start))))
   }
 
-proc responder_resources (cap : Cap AFull) (port : UInt16) (policy : ProbePolicy) (fuel : Nat) (claim : Claim) (set : Set)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  settled Unit Unit
-    (with_datagram_socket AFull UInt8 Unit cap (loopback (3 : UInt8) port)
+proc responder_resources
+      (cap : Cap AFull)
+      (port : UInt16)
+      (policy : ProbePolicy)
+      (fuel : Nat)
+      (claim : Claim)
+      (set : Set)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  settled
+    Unit
+    Unit
+    (with_datagram_socket
+      AFull
+      UInt8
+      Unit
+      cap
+      (loopback (3 : UInt8) port)
       (λdatagram.
-        checked SocketAddress Unit (datagram_local_address AFull datagram) 41
+        checked
+          SocketAddress
+          Unit
+          (datagram_local_address AFull datagram)
+          41
           (λbound_address.
-            settled Unit Unit
-              (with_reusable_socket_listener AFull UInt8 Unit cap bound_address
+            settled
+              Unit
+              Unit
+              (with_reusable_socket_listener
+                AFull
+                UInt8
+                Unit
+                cap
+                bound_address
                 (λlistener.
-                  settled Unit Unit
-                    (withBuffer AFull UInt8 Unit (64 : Int)
-                      (λbuffer. server_members (ServerHandles set datagram listener claim buffer policy) port fuel))
-                    42 (succeeded Unit)))
-              43 (succeeded Unit))))
-    44 (succeeded Unit)
+                  settled
+                    Unit
+                    Unit
+                    (withBuffer
+                      AFull
+                      UInt8
+                      Unit
+                      (64 : Int)
+                      (λbuffer.
+                        server_members
+                          (ServerHandles set datagram listener claim buffer policy)
+                          port
+                          fuel))
+                    42
+                    (succeeded Unit)))
+              43
+              (succeeded Unit))))
+    44
+    (succeeded Unit)
 
-proc responder (cap : Cap AFull) (port : UInt16) (policy : ProbePolicy) (fuel : Nat)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  settled Unit Unit
-    (with_signal_claim AFull UInt8 Unit (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
+proc responder
+      (cap : Cap AFull) (port : UInt16) (policy : ProbePolicy) (fuel : Nat)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  settled
+    Unit
+    Unit
+    (with_signal_claim
+      AFull
+      UInt8
+      Unit
+      (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
       (λclaim.
-        settled Unit Unit (with_readiness_set AFull UInt8 Unit (responder_resources cap port policy fuel claim)) 45 (succeeded Unit)))
-    46 (succeeded Unit)
+        settled
+          Unit
+          Unit
+          (with_readiness_set AFull UInt8 Unit (responder_resources cap port policy fuel claim))
+          45
+          (succeeded Unit)))
+    46
+    (succeeded Unit)
 
 -- Client
-
-data Client = ClientHandles (Cap AFull) SocketAddress Set Datagram Counter Timer BufferHandle Int Int
+data Client =
+  ClientHandles (Cap AFull) SocketAddress Set Datagram Counter Timer BufferHandle Int Int
 
 data Exchange = ExchangeFinished Nat ClientState
 
 fn id_text (id : RequestId) : String = list_char_to_string (hex_bytes id)
 
 fn send_line (number : Nat) (state : ClientState) (id : RequestId) : String =
-  join_words (Cons String "send" (Cons String (decimal_text (nat_int number))
-    (Cons String (decimal_text (nat_int (client_attempts state))) (Cons String (id_text id) (Nil String)))))
+  join_words
+    (Cons
+      String
+      "send"
+      (Cons
+        String
+        (decimal_text (nat_int number))
+        (Cons
+          String
+          (decimal_text (nat_int (client_attempts state)))
+          (Cons String (id_text id) (Nil String)))))
 
 fn accept_line (number : Nat) (route : String) (ordinal : Nat) (id : RequestId) : String =
-  join_words (Cons String "accept" (Cons String (decimal_text (nat_int number)) (Cons String route
-    (Cons String (decimal_text (nat_int ordinal)) (Cons String (id_text id) (Nil String))))))
+  join_words
+    (Cons
+      String
+      "accept"
+      (Cons
+        String
+        (decimal_text (nat_int number))
+        (Cons
+          String
+          route
+          (Cons
+            String
+            (decimal_text (nat_int ordinal))
+            (Cons String (id_text id) (Nil String))))))
 
-proc report_accept (r : Type) (timer : Timer) (line : String) (next : HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  checked Unit r (monotonic_timer_disarm AFull timer) 50
-    (λ_. checked (Nonblocking UInt64) r (monotonic_timer_take AFull timer) 51 (λ_. write_line r line next))
+proc report_accept
+      (r : Type)
+      (timer : Timer)
+      (line : String)
+      (next : HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  checked
+    Unit
+    r
+    (monotonic_timer_disarm AFull timer)
+    50
+    (λ_.
+      checked
+        (Nonblocking UInt64)
+        r
+        (monotonic_timer_take AFull timer)
+        51
+        (λ_. write_line r line next))
 
-proc answer_actions (r : Type) (timer : Timer) (number : Nat) (before : ClientState) (stream : Bool)
-      (actions : List ClientAction) (next : HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc answer_actions
+      (r : Type)
+      (timer : Timer)
+      (number : Nat)
+      (before : ClientState)
+      (stream : Bool)
+      (actions : List ClientAction)
+      (next : HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match actions {
     Nil ↦ next;
     Cons action rest ↦
       match action {
-        Drop id ↦ write_line r (append_text "drop " (id_text id)) (answer_actions r timer number before stream rest next);
+        Drop id ↦
+          write_line
+            r
+            (append_text "drop " (id_text id))
+            (answer_actions r timer number before stream rest next);
         Accept id ↦
           match stream {
-            True ↦ report_accept r timer (accept_line number "stream" (client_attempts before) id)
-              (answer_actions r timer number before stream rest next);
+            True ↦
+              report_accept
+                r
+                timer
+                (accept_line number "stream" (client_attempts before) id)
+                (answer_actions r timer number before stream rest next);
             False ↦
               match outstanding_attempt before id {
                 None ↦ failed r 52;
-                Some ordinal ↦ report_accept r timer (accept_line number "datagram" ordinal id)
-                  (answer_actions r timer number before stream rest next)
+                Some ordinal ↦
+                  report_accept
+                    r
+                    timer
+                    (accept_line number "datagram" ordinal id)
+                    (answer_actions r timer number before stream rest next)
               }
           };
         Fail ↦ failed r 53;
@@ -586,61 +1112,121 @@ proc answer_actions (r : Type) (timer : Timer) (number : Nat) (before : ClientSt
   }
 
 fn parsed_answer (frame : Packet) : ClientEvent =
-  match parse_answer frame { None ↦ Malformed; Some id ↦ Answer id }
+  match parse_answer frame {
+    None ↦ Malformed;
+    Some id ↦ Answer id
+  }
 
 fn datagram_answer (receipt : DatagramReceipt) : Option BufferSpan =
   match receipt {
     DatagramReceipt.EmptyDatagram _ ↦ None BufferSpan;
     DatagramReceipt.ReceivedDatagram span _ fit _ ↦
-      match fit { DatagramFit.WholeDatagram ↦ Some BufferSpan span; DatagramFit.TruncatedDatagram ↦ None BufferSpan }
+      match fit {
+        DatagramFit.WholeDatagram ↦ Some BufferSpan span;
+        DatagramFit.TruncatedDatagram ↦ None BufferSpan
+      }
   }
 
-proc handle_answer (r : Type) (timer : Timer) (number : Nat) (state : ClientState) (stream : Bool)
-      (event : ClientEvent) (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  match client_step state event {
-    MkClientStep updated actions ↦ answer_actions r timer number state stream actions (next updated)
-  }
-
-proc drain_answers (r : Type) (client : Client) (fuel : Nat) (number : Nat) (state : ClientState)
+proc handle_answer
+      (r : Type)
+      (timer : Timer)
+      (number : Nat)
+      (state : ClientState)
+      (stream : Bool)
+      (event : ClientEvent)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  match client_step state event {
+    MkClientStep updated actions ↦
+      answer_actions r timer number state stream actions (next updated)
+  }
+
+proc drain_answers
+      (r : Type)
+      (client : Client)
+      (fuel : Nat)
+      (number : Nat)
+      (state : ClientState)
+      (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match fuel {
     Zero ↦ failed r 54;
     Suc more ↦
       match client {
         ClientHandles _ _ set datagram _ timer buffer _ _ ↦
-          checked (Nonblocking DatagramReceipt) r (receive_datagram_nonblocking AFull datagram buffer datagram_window) 55
+          checked
+            (Nonblocking DatagramReceipt)
+            r
+            (receive_datagram_nonblocking AFull datagram buffer datagram_window)
+            55
             (λreceived.
               match received {
-                Nonblocking.WouldBlock ↦ checked Unit r (readiness_rearm AFull set (1 : UInt16)) 56 (λ_. next state);
+                Nonblocking.WouldBlock ↦
+                  checked Unit r (readiness_rearm AFull set (1 : UInt16)) 56 (λ_. next state);
                 Nonblocking.Completed receipt ↦
                   match datagram_answer receipt {
-                    None ↦ handle_answer r timer number state False Malformed (λupdated. drain_answers r client more number updated next);
-                    Some span ↦ checked Bytes r (spanBytes AFull buffer span) 57
-                      (λbytes. handle_answer r timer number state False (parsed_answer (bytes_to_list bytes))
-                        (λupdated. drain_answers r client more number updated next))
+                    None ↦
+                      handle_answer
+                        r
+                        timer
+                        number
+                        state
+                        False
+                        Malformed
+                        (λupdated. drain_answers r client more number updated next);
+                    Some span ↦
+                      checked
+                        Bytes
+                        r
+                        (spanBytes AFull buffer span)
+                        57
+                        (λbytes.
+                          handle_answer
+                            r
+                            timer
+                            number
+                            state
+                            False
+                            (parsed_answer (bytes_to_list bytes))
+                            (λupdated. drain_answers r client more number updated next))
                   }
               })
       }
   }
 
-proc read_stream_answer (stream : Stream) (buffer : BufferHandle) (fuel : Nat) (needed : Nat) (prefix : Packet)
-    : HostIO AFull (ResourceBodyResult UInt8 ClientEvent) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc read_stream_answer
+      (stream : Stream) (buffer : BufferHandle) (fuel : Nat) (needed : Nat) (prefix : Packet)
+    : HostIO AFull (ResourceBodyResult UInt8 ClientEvent)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match needed {
     Zero ↦ succeeded ClientEvent (parsed_answer prefix);
     Suc _ ↦
       match fuel {
         Zero ↦ succeeded ClientEvent Malformed;
         Suc more ↦
-          checked ReadProgress ClientEvent (receive_socket AFull stream buffer (transfer_window needed)) 58
+          checked
+            ReadProgress
+            ClientEvent
+            (receive_socket AFull stream buffer (transfer_window needed))
+            58
             (λread.
               match read {
                 ReadProgress.ReadEof ↦ succeeded ClientEvent Malformed;
                 ReadProgress.ReadSome span count ↦
-                  checked Bytes ClientEvent (spanBytes AFull buffer span) 59
-                    (λchunk. read_stream_answer stream buffer more (decrease_by needed (transfer_count_nat count))
-                      (list_append UInt8 prefix (bytes_to_list chunk)))
+                  checked
+                    Bytes
+                    ClientEvent
+                    (spanBytes AFull buffer span)
+                    59
+                    (λchunk.
+                      read_stream_answer
+                        stream
+                        buffer
+                        more
+                        (decrease_by needed (transfer_count_nat count))
+                        (list_append UInt8 prefix (bytes_to_list chunk)))
               })
       }
   }
@@ -649,32 +1235,66 @@ fn decrease_by (total : Nat) (used : Nat) : Nat =
   match used {
     Zero ↦ total;
     Suc more ↦
-      match total { Zero ↦ Zero; Suc remaining ↦ decrease_by remaining more }
+      match total {
+        Zero ↦ Zero;
+        Suc remaining ↦ decrease_by remaining more
+      }
   }
 
-proc stream_exchange (buffer : BufferHandle) (id : RequestId) (stream : Stream)
-    : HostIO AFull (ResourceBodyResult UInt8 ClientEvent) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  checked Unit ClientEvent (set_stream_option AFull stream StreamOption.NoDelay True) 60
+proc stream_exchange
+      (buffer : BufferHandle) (id : RequestId) (stream : Stream)
+    : HostIO AFull (ResourceBodyResult UInt8 ClientEvent)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  checked
+    Unit
+    ClientEvent
+    (set_stream_option AFull stream StreamOption.NoDelay True)
+    60
     (λ_.
-      checked Unit ClientEvent (set_stream_option AFull stream StreamOption.KeepAlive True) 61
+      checked
+        Unit
+        ClientEvent
+        (set_stream_option AFull stream StreamOption.KeepAlive True)
+        61
         (λ_.
-          checked Bool ClientEvent (stream_option AFull stream StreamOption.NoDelay) 62
+          checked
+            Bool
+            ClientEvent
+            (stream_option AFull stream StreamOption.NoDelay)
+            62
             (λnodelay.
-              checked Bool ClientEvent (stream_option AFull stream StreamOption.KeepAlive) 63
+              checked
+                Bool
+                ClientEvent
+                (stream_option AFull stream StreamOption.KeepAlive)
+                63
                 (λkeepalive.
                   match nodelay {
                     False ↦ failed ClientEvent 64;
                     True ↦
                       match keepalive {
                         False ↦ failed ClientEvent 64;
-                        True ↦ send_stream_frame ClientEvent stream buffer False frame_size (encode_request id)
-                          (read_stream_answer stream buffer frame_size frame_size (Nil UInt8))
+                        True ↦
+                          send_stream_frame
+                            ClientEvent
+                            stream
+                            buffer
+                            False
+                            frame_size
+                            (encode_request id)
+                            (read_stream_answer stream buffer frame_size frame_size (Nil UInt8))
                       }
                   }))))
 
-proc attempt_actions (r : Type) (client : Client) (number : Nat) (state : ClientState)
-      (actions : List ClientAction) (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc attempt_actions
+      (r : Type)
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
+      (actions : List ClientAction)
+      (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match actions {
     Nil ↦ next state;
     Cons action rest ↦
@@ -682,18 +1302,56 @@ proc attempt_actions (r : Type) (client : Client) (number : Nat) (state : Client
         ClientHandles cap peer _ datagram _ timer buffer deadline _ ↦
           match action {
             SendDatagram id ↦
-              checked BufferSpan r (thaw AFull buffer (0 : Int) (list_to_bytes (encode_request id))) 65
+              checked
+                BufferSpan
+                r
+                (thaw AFull buffer (0 : Int) (list_to_bytes (encode_request id)))
+                65
                 (λspan.
-                  checked (Nonblocking Unit) r (send_datagram_nonblocking AFull datagram peer buffer span) 66
-                    (λ_. write_line r (send_line number state id) (attempt_actions r client number state rest next)));
+                  checked
+                    (Nonblocking Unit)
+                    r
+                    (send_datagram_nonblocking AFull datagram peer buffer span)
+                    66
+                    (λ_.
+                      write_line
+                        r
+                        (send_line number state id)
+                        (attempt_actions r client number state rest next)));
             ArmTimer ↦
-              now r (λstamp.
-                checked Unit r (monotonic_timer_arm AFull timer (Deadline.MkDeadline (after stamp deadline)) (None Int)) 67
-                  (λ_. attempt_actions r client number state rest next));
+              now
+                r
+                (λstamp.
+                  checked
+                    Unit
+                    r
+                    (monotonic_timer_arm
+                      AFull
+                      timer
+                      (Deadline.MkDeadline (after stamp deadline))
+                      (None Int))
+                    67
+                    (λ_. attempt_actions r client number state rest next));
             OpenStream id ↦
-              settled ClientEvent r (with_socket_connection AFull UInt8 ClientEvent cap peer (stream_exchange buffer id)) 68
+              settled
+                ClientEvent
+                r
+                (with_socket_connection
+                  AFull
+                  UInt8
+                  ClientEvent
+                  cap
+                  peer
+                  (stream_exchange buffer id))
+                68
                 (λanswer.
-                  handle_answer r timer number state True answer
+                  handle_answer
+                    r
+                    timer
+                    number
+                    state
+                    True
+                    answer
                     (λupdated. attempt_actions r client number updated rest next));
             Fail ↦ failed r 69;
             Accept _ ↦ failed r 69;
@@ -702,10 +1360,18 @@ proc attempt_actions (r : Type) (client : Client) (number : Nat) (state : Client
       }
   }
 
-proc fresh_attempt (r : Type) (client : Client) (number : Nat) (state : ClientState)
+proc fresh_attempt
+      (r : Type)
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  host_bind AFull (Result IOError Bytes) (ResourceBodyResult UInt8 r)
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  host_bind
+    AFull
+    (Result IOError Bytes)
+    (ResourceBodyResult UInt8 r)
     (host_entropy AFull (Result IOError Bytes) (random_bytes 8))
     (λentropy.
       match entropy {
@@ -716,14 +1382,27 @@ proc fresh_attempt (r : Type) (client : Client) (number : Nat) (state : ClientSt
           }
       })
 
-proc timer_ready (r : Type) (client : Client) (number : Nat) (state : ClientState)
+proc timer_ready
+      (r : Type)
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client {
     ClientHandles _ _ set _ _ timer _ _ _ ↦
-      checked (Nonblocking UInt64) r (monotonic_timer_take AFull timer) 71
+      checked
+        (Nonblocking UInt64)
+        r
+        (monotonic_timer_take AFull timer)
+        71
         (λexpiry.
-          checked Unit r (readiness_rearm AFull set (2 : UInt16)) 72
+          checked
+            Unit
+            r
+            (readiness_rearm AFull set (2 : UInt16))
+            72
             (λ_.
               match expiry {
                 Nonblocking.WouldBlock ↦ next state;
@@ -731,9 +1410,14 @@ proc timer_ready (r : Type) (client : Client) (number : Nat) (state : ClientStat
               }))
   }
 
-proc attempt_if_awaiting (r : Type) (client : Client) (number : Nat) (state : ClientState)
+proc attempt_if_awaiting
+      (r : Type)
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client_phase state {
     AwaitingDatagram ↦ fresh_attempt r client number state next;
     ClientPhase.Idle ↦ next state;
@@ -741,12 +1425,21 @@ proc attempt_if_awaiting (r : Type) (client : Client) (number : Nat) (state : Cl
     Answered ↦ next state
   }
 
-proc counter_ready (r : Type) (client : Client) (number : Nat) (state : ClientState)
+proc counter_ready
+      (r : Type)
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 r))
-    : HostIO AFull (ResourceBodyResult UInt8 r) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 r)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client {
     ClientHandles _ _ _ _ counter _ _ _ _ ↦
-      checked (Nonblocking UInt64) r (event_counter_take AFull counter) 73
+      checked
+        (Nonblocking UInt64)
+        r
+        (event_counter_take AFull counter)
+        73
         (λtaken.
           match taken {
             Nonblocking.WouldBlock ↦ next state;
@@ -754,24 +1447,40 @@ proc counter_ready (r : Type) (client : Client) (number : Nat) (state : ClientSt
           })
   }
 
-const sixty_four : Nat = mul (decrease_by frame_size (Suc Zero)) (decrease_by frame_size (Suc Zero))
+const sixty_four : Nat =
+  mul (decrease_by frame_size (Suc Zero)) (decrease_by frame_size (Suc Zero))
 
-proc client_events (client : Client) (number : Nat) (state : ClientState) (events : List ReadinessEvent)
+proc client_events
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
+      (events : List ReadinessEvent)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 Exchange))
-    : HostIO AFull (ResourceBodyResult UInt8 Exchange) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 Exchange)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match events {
     Nil ↦ next state;
     Cons report rest ↦
       match report {
         MemberReleased _ ↦ failed Exchange 74;
         MemberReady tag _ ↦
-          dispatch_client_tag client number state tag (λupdated. client_events client number updated rest next)
+          dispatch_client_tag
+            client
+            number
+            state
+            tag
+            (λupdated. client_events client number updated rest next)
       }
   }
 
-proc dispatch_client_tag (client : Client) (number : Nat) (state : ClientState) (tag : UInt16)
+proc dispatch_client_tag
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
+      (tag : UInt16)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 Exchange))
-    : HostIO AFull (ResourceBodyResult UInt8 Exchange) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 Exchange)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match tag_is tag (1 : Int) {
     True ↦ drain_answers Exchange client sixty_four number state next;
     False ↦
@@ -781,8 +1490,10 @@ proc dispatch_client_tag (client : Client) (number : Nat) (state : ClientState) 
       }
   }
 
-proc await_exchange (client : Client) (fuel : Nat) (number : Nat) (state : ClientState)
-    : HostIO AFull (ResourceBodyResult UInt8 Exchange) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc await_exchange
+      (client : Client) (fuel : Nat) (number : Nat) (state : ClientState)
+    : HostIO AFull (ResourceBodyResult UInt8 Exchange)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client_phase state {
     Answered ↦ succeeded Exchange (ExchangeFinished fuel state);
     ClientPhase.Idle ↦ failed Exchange 75;
@@ -794,24 +1505,38 @@ proc await_exchange (client : Client) (fuel : Nat) (number : Nat) (state : Clien
       }
   }
 
-proc wait_for_client (client : Client) (number : Nat) (state : ClientState)
+proc wait_for_client
+      (client : Client)
+      (number : Nat)
+      (state : ClientState)
       (next : ClientState → HostIO AFull (ResourceBodyResult UInt8 Exchange))
-    : HostIO AFull (ResourceBodyResult UInt8 Exchange) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+    : HostIO AFull (ResourceBodyResult UInt8 Exchange)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client {
     ClientHandles _ _ set _ _ _ _ deadline _ ↦
-      now Exchange
+      now
+        Exchange
         (λstamp.
-          checked ReadinessOutcome Exchange
-            (readiness_wait AFull set (Deadline.MkDeadline (after stamp (mul_int (4 : Int) deadline)))) 77
+          checked
+            ReadinessOutcome
+            Exchange
+            (readiness_wait
+              AFull
+              set
+              (Deadline.MkDeadline (after stamp (mul_int (4 : Int) deadline))))
+            77
             (λreport.
               match report {
                 ReadinessExpired ↦ failed Exchange 78;
-                ReadinessReady first rest ↦ client_events client number state (Cons ReadinessEvent first rest) next
+                ReadinessReady first rest ↦
+                  client_events client number state (Cons ReadinessEvent first rest) next
               }))
   }
 
-proc begin_client (client : Client) (fuel : Nat) (number : Nat) (state : ClientState)
-    : HostIO AFull (ResourceBodyResult UInt8 Exchange) visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc begin_client
+      (client : Client) (fuel : Nat) (number : Nat) (state : ClientState)
+    : HostIO AFull (ResourceBodyResult UInt8 Exchange)
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client_step state Begin {
     MkClientStep started actions ↦
       match actions {
@@ -819,7 +1544,11 @@ proc begin_client (client : Client) (fuel : Nat) (number : Nat) (state : ClientS
         Nil ↦
           match client {
             ClientHandles _ _ _ _ counter _ _ _ _ ↦
-              checked (Nonblocking Unit) Exchange (event_counter_add AFull counter (1 : UInt64)) 80
+              checked
+                (Nonblocking Unit)
+                Exchange
+                (event_counter_add AFull counter (1 : UInt64))
+                80
                 (λadded.
                   match added {
                     Nonblocking.WouldBlock ↦ failed Exchange 80;
@@ -829,12 +1558,18 @@ proc begin_client (client : Client) (fuel : Nat) (number : Nat) (state : ClientS
       }
   }
 
-proc exchanges (client : Client) (count : Nat) (fuel : Nat) (number : Nat) (state : ClientState)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc exchanges
+      (client : Client) (count : Nat) (fuel : Nat) (number : Nat) (state : ClientState)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match count {
     Zero ↦ succeeded Unit MkUnit;
     Suc rest ↦
-      host_bind AFull (ResourceBodyResult UInt8 Exchange) Body (begin_client client fuel number state)
+      host_bind
+        AFull
+        (ResourceBodyResult UInt8 Exchange)
+        Body
+        (begin_client client fuel number state)
         (λexchange.
           match exchange {
             ResourceBodyErr code ↦ failed Unit code;
@@ -846,52 +1581,158 @@ proc exchanges (client : Client) (count : Nat) (fuel : Nat) (number : Nat) (stat
           })
   }
 
-proc client_gap (client : Client) (next : HostIO AFull Body)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc client_gap
+      (client : Client) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client {
     ClientHandles _ _ _ _ _ _ _ _ gap ↦
-      now Unit (λstamp.
-        host_bind AFull Unit Body (host_clock AFull Unit (sleep_until (Deadline.MkDeadline (after stamp gap)))) (λ_. next))
+      now
+        Unit
+        (λstamp.
+          host_bind
+            AFull
+            Unit
+            Body
+            (host_clock AFull Unit (sleep_until (Deadline.MkDeadline (after stamp gap))))
+            (λ_. next))
   }
 
-proc client_members (client : Client) (count : Nat) (budget : Nat)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc client_members
+      (client : Client) (count : Nat) (budget : Nat)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match client {
     ClientHandles _ _ set datagram counter timer _ _ _ ↦
-      checked Unit Unit (readiness_register AFull set ResourceKind.SocketDatagram datagram ReadableInterest OneShot (1 : UInt16)) 81
+      checked
+        Unit
+        Unit
+        (readiness_register
+          AFull
+          set
+          ResourceKind.SocketDatagram
+          datagram
+          ReadableInterest
+          OneShot
+          (1 : UInt16))
+        81
         (λ_.
-          checked Unit Unit (readiness_register AFull set ResourceKind.MonotonicTimer timer ReadableInterest OneShot (2 : UInt16)) 82
+          checked
+            Unit
+            Unit
+            (readiness_register
+              AFull
+              set
+              ResourceKind.MonotonicTimer
+              timer
+              ReadableInterest
+              OneShot
+              (2 : UInt16))
+            82
             (λ_.
-              checked Unit Unit (readiness_register AFull set ResourceKind.EventCounter counter ReadableInterest EdgeTriggered (3 : UInt16)) 83
-                (λ_. exchanges client count (mul count sixty_four) (Suc Zero) (client_start budget))))
+              checked
+                Unit
+                Unit
+                (readiness_register
+                  AFull
+                  set
+                  ResourceKind.EventCounter
+                  counter
+                  ReadableInterest
+                  EdgeTriggered
+                  (3 : UInt16))
+                83
+                (λ_.
+                  exchanges
+                    client
+                    count
+                    (mul count sixty_four)
+                    (Suc Zero)
+                    (client_start budget))))
   }
 
-proc client_resources (cap : Cap AFull) (peer : SocketAddress) (count : Nat) (budget : Nat) (deadline : Int) (gap : Int)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  settled Unit Unit
-    (with_event_counter AFull UInt8 Unit
+proc client_resources
+      (cap : Cap AFull)
+      (peer : SocketAddress)
+      (count : Nat)
+      (budget : Nat)
+      (deadline : Int)
+      (gap : Int)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  settled
+    Unit
+    Unit
+    (with_event_counter
+      AFull
+      UInt8
+      Unit
       (λcounter.
-        settled Unit Unit
-          (with_monotonic_timer AFull UInt8 Unit
+        settled
+          Unit
+          Unit
+          (with_monotonic_timer
+            AFull
+            UInt8
+            Unit
             (λtimer.
-              settled Unit Unit
-                (with_readiness_set AFull UInt8 Unit
+              settled
+                Unit
+                Unit
+                (with_readiness_set
+                  AFull
+                  UInt8
+                  Unit
                   (λset.
-                    settled Unit Unit
-                      (with_datagram_socket AFull UInt8 Unit cap (loopback (1 : UInt8) (0 : UInt16))
+                    settled
+                      Unit
+                      Unit
+                      (with_datagram_socket
+                        AFull
+                        UInt8
+                        Unit
+                        cap
+                        (loopback (1 : UInt8) (0 : UInt16))
                         (λdatagram.
-                          settled Unit Unit
-                            (withBuffer AFull UInt8 Unit (64 : Int)
-                              (λbuffer. client_members (ClientHandles cap peer set datagram counter timer buffer deadline gap) count budget))
-                            84 (succeeded Unit)))
-                      85 (succeeded Unit)))
-                86 (succeeded Unit)))
-          87 (succeeded Unit)))
-    88 (succeeded Unit)
+                          settled
+                            Unit
+                            Unit
+                            (withBuffer
+                              AFull
+                              UInt8
+                              Unit
+                              (64 : Int)
+                              (λbuffer.
+                                client_members
+                                  (ClientHandles
+                                    cap
+                                    peer
+                                    set
+                                    datagram
+                                    counter
+                                    timer
+                                    buffer
+                                    deadline
+                                    gap)
+                                  count
+                                  budget))
+                            84
+                            (succeeded Unit)))
+                      85
+                      (succeeded Unit)))
+                86
+                (succeeded Unit)))
+          87
+          (succeeded Unit)))
+    88
+    (succeeded Unit)
 
-proc report_times (wall : Instant) (start : MonotonicInstant)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  now Unit
+proc report_times
+      (wall : Instant) (start : MonotonicInstant)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  now
+    Unit
     (λfinish.
       match wall {
         Instant.MkInstant wall_ns ↦
@@ -899,29 +1740,57 @@ proc report_times (wall : Instant) (start : MonotonicInstant)
             MonotonicInstant.MkMonotonicInstant begin_ns ↦
               match finish {
                 MonotonicInstant.MkMonotonicInstant end_ns ↦
-                  write_line Unit (append_text "wall_start_ns " (decimal_text wall_ns))
-                    (write_line Unit (append_text "monotonic_elapsed_ns " (decimal_text (sub_int end_ns begin_ns)))
+                  write_line
+                    Unit
+                    (append_text "wall_start_ns " (decimal_text wall_ns))
+                    (write_line
+                      Unit
+                      (append_text
+                        "monotonic_elapsed_ns "
+                        (decimal_text (sub_int end_ns begin_ns)))
                       (succeeded Unit MkUnit))
               }
           }
       })
 
-proc client (cap : Cap AFull) (name : Bytes) (port : UInt16) (count : Nat) (budget : Nat) (deadline : Int) (gap : Int)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
-  checked (List SocketAddress) Unit (resolve_name AFull cap name port) 89
+proc client
+      (cap : Cap AFull)
+      (name : Bytes)
+      (port : UInt16)
+      (count : Nat)
+      (budget : Nat)
+      (deadline : Int)
+      (gap : Int)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
+  checked
+    (List SocketAddress)
+    Unit
+    (resolve_name AFull cap name port)
+    89
     (λaddresses.
       match addresses {
         Nil ↦ failed Unit 90;
         Cons peer _ ↦
-          host_bind AFull Instant Body (host_clock AFull Instant wall_now)
+          host_bind
+            AFull
+            Instant
+            Body
+            (host_clock AFull Instant wall_now)
             (λwall.
-              now Unit (λstart.
-                host_bind AFull Body Body (client_resources cap peer count budget deadline gap)
-                  (λoutcome.
-                    match outcome {
-                      ResourceBodyErr code ↦ failed Unit code;
-                      ResourceBodyOk _ ↦ report_times wall start
-                    })))
+              now
+                Unit
+                (λstart.
+                  host_bind
+                    AFull
+                    Body
+                    Body
+                    (client_resources cap peer count budget deadline gap)
+                    (λoutcome.
+                      match outcome {
+                        ResourceBodyErr code ↦ failed Unit code;
+                        ResourceBodyOk _ ↦ report_times wall start
+                      })))
       })
 
 -- Argv counts use a byte-decimal fold. Ports and times remain Int.
@@ -958,7 +1827,7 @@ fn parse_digits (digits : Packet) : Option Nat =
   match digits {
     Nil ↦ None Nat;
     Cons _ _ ↦
-      match decimal_steps digits (λseed. seed) {
+      match decimal_steps digits (λseed.seed) {
         None ↦ None Nat;
         Some build ↦ Some Nat (build Zero)
       }
@@ -1003,21 +1872,28 @@ fn parse_policy (word : Bytes) : Option ProbePolicy =
 fn parse_drop_policy (word : Packet) : Option ProbePolicy =
   match word {
     Cons d (Cons r (Cons o (Cons p (Cons separator (Cons first rest))))) ↦
-      let prefix = Cons UInt8 d (Cons UInt8 r (Cons UInt8 o (Cons UInt8 p (Cons UInt8 separator (Nil UInt8))))) in
-      match bytes_deceq_eq (list_to_bytes prefix) (bytes_encode "drop ") {
-        False ↦ None ProbePolicy;
-        True ↦
-          match parse_digits (Cons UInt8 first rest) {
-            None ↦ None ProbePolicy;
-            Some count ↦ Some ProbePolicy (DropFirst count)
-          }
-      };
+      let prefix =
+        Cons
+          UInt8
+          d
+          (Cons UInt8 r (Cons UInt8 o (Cons UInt8 p (Cons UInt8 separator (Nil UInt8)))))
+      in
+        match bytes_deceq_eq (list_to_bytes prefix) (bytes_encode "drop ") {
+          False ↦ None ProbePolicy;
+          True ↦
+            match parse_digits (Cons UInt8 first rest) {
+              None ↦ None ProbePolicy;
+              Some count ↦ Some ProbePolicy (DropFirst count)
+            }
+        };
     Nil ↦ None ProbePolicy;
     Cons _ _ ↦ None ProbePolicy
   }
 
-proc server_args (cap : Cap AFull) (args : List Bytes)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc server_args
+      (cap : Cap AFull) (args : List Bytes)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match args {
     Cons port (Cons policy (Cons wakes (Nil))) ↦
       match parse_port port {
@@ -1036,8 +1912,10 @@ proc server_args (cap : Cap AFull) (args : List Bytes)
     Cons _ _ ↦ failed Unit 2
   }
 
-proc client_args (cap : Cap AFull) (args : List Bytes)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc client_args
+      (cap : Cap AFull) (args : List Bytes)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match args {
     Cons name (Cons port (Cons count (Cons budget (Cons deadline (Cons gap (Nil)))))) ↦
       match parse_port port {
@@ -1048,7 +1926,8 @@ proc client_args (cap : Cap AFull) (args : List Bytes)
             Some exchanges_count ↦
               match parse_count budget {
                 None ↦ failed Unit 2;
-                Some retries ↦ client_timing cap name validated_port exchanges_count retries deadline gap
+                Some retries ↦
+                  client_timing cap name validated_port exchanges_count retries deadline gap
               }
           }
       };
@@ -1056,9 +1935,16 @@ proc client_args (cap : Cap AFull) (args : List Bytes)
     Cons _ _ ↦ failed Unit 2
   }
 
-proc client_timing (cap : Cap AFull) (name : Bytes) (port : UInt16) (count : Nat) (budget : Nat)
-      (deadline_arg : Bytes) (gap_arg : Bytes)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc client_timing
+      (cap : Cap AFull)
+      (name : Bytes)
+      (port : UInt16)
+      (count : Nat)
+      (budget : Nat)
+      (deadline_arg : Bytes)
+      (gap_arg : Bytes)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match parse_number deadline_arg {
     None ↦ failed Unit 2;
     Some deadline_ms ↦
@@ -1067,14 +1953,23 @@ proc client_timing (cap : Cap AFull) (name : Bytes) (port : UInt16) (count : Nat
         True ↦
           match parse_number gap_arg {
             None ↦ failed Unit 2;
-            Some gap_ms ↦ client cap name port count budget
-              (mul_int deadline_ms (1000000 : Int)) (mul_int gap_ms (1000000 : Int))
+            Some gap_ms ↦
+              client
+                cap
+                name
+                port
+                count
+                budget
+                (mul_int deadline_ms (1000000 : Int))
+                (mul_int gap_ms (1000000 : Int))
           }
       }
   }
 
-proc run_args (cap : Cap AFull) (args : List Bytes)
-    : HostIO AFull Body visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc run_args
+      (cap : Cap AFull) (args : List Bytes)
+    : HostIO AFull Body
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match args {
     Nil ↦ failed Unit 2;
     Cons mode rest ↦
@@ -1088,13 +1983,19 @@ proc run_args (cap : Cap AFull) (args : List Bytes)
       }
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull)
-    : HostIO AFull ExitCode visits [FS, Net, Clock, Console, Resolve, Entropy] =
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Clock, Console, Resolve, Entropy] =
   match input {
     MkProcessInput arguments _ _ ↦
       match caps {
         ProgramCaps.MkProgramCaps cap ↦
-          host_bind AFull Body ExitCode (run_args cap arguments)
+          host_bind
+            AFull
+            Body
+            ExitCode
+            (run_args cap arguments)
             (λoutcome.
               match outcome {
                 ResourceBodyOk _ ↦ pure ExitCode ExitCode.Success;

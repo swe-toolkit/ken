@@ -631,8 +631,19 @@ fn datagram_probe_interpreter_trace_r1_through_r4() {
     let (client, _, _) = exchange(&app, root.path(), "replay");
     let lines = output(&client);
     let [first, _] = check_accepts(&lines, "datagram", [1, 1]);
+    // The replayed exchange-1 answer must be rejected while exchange 2 is
+    // awaiting: after its first send and before its accept. A drop of that id
+    // elsewhere (a late duplicate inside exchange 1) does not witness it.
+    let second_send = lines
+        .iter()
+        .position(|line| matches!(line, Line::Send(2, ..)))
+        .expect("exchange 2 send");
+    let second_accept = lines
+        .iter()
+        .position(|line| matches!(line, Line::Accept(2, ..)))
+        .expect("exchange 2 accept");
     assert!(
-        lines.iter().any(|line| *line == Line::Drop(first)),
-        "missing rejected replay: {lines:?}"
+        lines[second_send..second_accept].contains(&Line::Drop(first)),
+        "exchange 2 did not reject the replayed exchange-1 answer: {lines:?}"
     );
 }
