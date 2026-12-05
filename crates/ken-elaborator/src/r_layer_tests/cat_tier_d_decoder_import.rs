@@ -11,11 +11,17 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{Decl as KernelDecl, GlobalId, Term};
 
 const DIAGNOSTICS_CORE: &str = "Capability.Diagnostics.Core";
+
 const PARSING_CURSOR: &str = "Capability.Parsing.Cursor";
+
 const PARSING_DECODER: &str = "Capability.Parsing.Decoder";
+
 const NAT_ORDER: &str = "Data.Numeric.Nat.Order";
-const PARSING_DECODER_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Parsing/Decoder.ken.md");
+
+static PARSING_DECODER_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Parsing/Decoder.ken.md"))
+        .expect("catalog test fixture must be present")
+});
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -210,7 +216,7 @@ fn parsing_decoder_loader_visible_inventory_is_exact() {
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(
-            PARSING_DECODER_SOURCE,
+            &*PARSING_DECODER_SOURCE,
             PARSING_DECODER,
             "parsing_decoder",
         ),

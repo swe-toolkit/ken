@@ -247,6 +247,55 @@ class DurationShardControls(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "formatter corpus exclusion missing"):
                 _planner.filtered_projection(authority, filtered, True)
 
+    def test_catalog_lane_filters_before_planning_and_keeps_global_slots(self):
+        corpus = _planner.FORMATTER_CORPUS_TESTS
+        ordinary = {("fixture::language", "run"), ("fixture::cat_package", "run")}
+        private = _planner.CATALOG_PRIVATE_IDS
+        rows = corpus | ordinary | private
+
+        def is_catalog(row):
+            return row[0].rpartition("::")[2].startswith("cat_")
+
+        def inventory(discovered):
+            suites = {
+                f"{binary} {test}": {
+                    "binary-id": binary,
+                    "binary-name": binary.rpartition("::")[2],
+                    "testcases": {test: {"filter-match": {"status": "matches"}}},
+                }
+                for binary, test in discovered
+            }
+            return {"test-count": len(discovered), "rust-suites": suites}
+
+        with tempfile.TemporaryDirectory() as temporary:
+            authority = Path(temporary) / "authority.json"
+            filtered = Path(temporary) / "filtered.json"
+            for lane, catalog, expected_slots in (
+                ("language", False, set(range(7))),
+                ("catalog", True, set(range(7, 13))),
+            ):
+                authority.write_text(json.dumps(inventory(rows if catalog else {
+                    row for row in rows if not is_catalog(row)
+                })))
+                for skip in (False, True):
+                    _planner.filtered_projection(authority, filtered, skip, lane)
+                    live = set(_planner.tests(json.loads(filtered.read_text())))
+                    self.assertEqual(live, {
+                        row for row in (ordinary | private if skip else rows)
+                        if (is_catalog(row) or row in private) == catalog
+                    })
+                    rendered = [(f"{binary} {test}", binary, test) for binary, test in live]
+                    plan = _planner._plan_bins(rendered, {r[0]: 1.0 for r in rendered}, lane=lane)
+                    self.assertEqual(len(plan), 13)
+                    self.assertTrue({i for i, row in enumerate(plan) if row[4]} <= expected_slots)
+                    self.assertCountEqual([test for row in plan for test in row[4]], live)
+            authority.write_text(json.dumps(inventory(rows - {min(private)})))
+            with self.assertRaisesRegex(SystemExit, "crate-private catalog rows missing"):
+                _planner.filtered_projection(authority, filtered, lane="catalog")
+            authority.write_text(json.dumps(inventory(rows)))
+            with self.assertRaisesRegex(SystemExit, "catalog binary discovered in language projection"):
+                _planner.filtered_projection(authority, filtered, lane="language")
+
     def test_live_native_binary_cannot_enter_a_shard(self):
         rows = [("fixture::ordinary", "ordinary", "ordinary_test", "matches")]
         rows.extend(

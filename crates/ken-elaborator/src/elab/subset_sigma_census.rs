@@ -3,9 +3,11 @@
 //! the exact local context and subset type at its production introduction.
 
 use super::*;
+#[cfg(all(test, feature = "catalog-unit-tests"))]
 use crate::ElabEnv;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
+#[cfg(all(test, feature = "catalog-unit-tests"))]
 use std::path::PathBuf;
 
 thread_local! {
@@ -13,6 +15,7 @@ thread_local! {
     static PAIRS: RefCell<Vec<PairWitness>> = const { RefCell::new(Vec::new()) };
 }
 
+#[cfg_attr(not(feature = "catalog-unit-tests"), allow(dead_code))]
 #[derive(Debug)]
 struct PairWitness {
     owner: String,
@@ -51,6 +54,7 @@ pub(super) fn record_pair(cx: &ElabCtx<'_>, pair: &Term, target: &Term, span: &S
     });
 }
 
+#[cfg(all(test, feature = "catalog-unit-tests"))]
 fn take_pairs() -> Vec<PairWitness> {
     PAIRS.with(|pairs| std::mem::take(&mut *pairs.borrow_mut()))
 }
@@ -64,6 +68,7 @@ fn take_pairs() -> Vec<PairWitness> {
 // checked subset pairs and no trusted assumption in a proof field.
 // THE GAP: this does not census a newly added catalog root; the independent
 // 78-root population/parity sweep is a separate acceptance measurement.
+#[cfg(all(test, feature = "catalog-unit-tests"))]
 #[test]
 fn catalog_six_closures_introduce_sixteen_independently_checked_pairs() {
     // Baseline's measured prelude peak was 1,982,464 bytes at 569f52f19.

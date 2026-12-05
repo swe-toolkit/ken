@@ -12,6 +12,7 @@ rust-version.workspace = true
 default = []
 r3-4b-observation = ["ken-runtime/r3-4b-observation"]
 z3-process = []
+catalog-unit-tests = []
 
 [dependencies]
 ken-diagnostic = { path = "../ken-diagnostic" }

@@ -11,12 +11,20 @@ use ken_elaborator::{literate, parser, Decl as SurfaceDecl, ElabEnv, ElabError, 
 use ken_kernel::{Decl, GlobalId, Term};
 
 const DECODER: &str = "Application.Configuration.Decoder";
-const DECODER_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Application/Configuration/Decoder.ken.md");
+
+static DECODER_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Application/Configuration/Decoder.ken.md"))
+        .expect("catalog test fixture must be present")
+});
+
 const SCHEMA: &str = "Application.Input.Schema";
+
 const TRANSPORT: &str = "Core.Logic.Transport";
-const SCHEMA_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Application/Input/Schema.ken.md");
+
+static SCHEMA_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Application/Input/Schema.ken.md"))
+        .expect("catalog test fixture must be present")
+});
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -195,7 +203,7 @@ fn collect_decl_globals(declaration: &Decl, out: &mut BTreeSet<GlobalId>) {
 /// import items; it does not show that every listed name is consumed.
 #[test]
 fn decoder_selective_import_ledger_is_exact() {
-    let extracted = literate::extract_ken_md(DECODER_SOURCE).expect("Decoder extraction");
+    let extracted = literate::extract_ken_md(&*DECODER_SOURCE).expect("Decoder extraction");
     let declarations = parser::parse_decls(&extracted.source).expect("Decoder source must parse");
     let actual = declarations
         .iter()
@@ -334,7 +342,7 @@ fn decoder_selective_import_ledger_is_exact() {
 fn decoder_loader_visible_inventory_is_exact_and_usable() {
     let expected = public_surface();
     assert_eq!(
-        catalog_publication::published_module_surfaces(DECODER_SOURCE, DECODER, "decoder"),
+        catalog_publication::published_module_surfaces(&*DECODER_SOURCE, DECODER, "decoder"),
         expected
     );
     let (mut env, _, _) = load_decoder();
@@ -497,7 +505,7 @@ fn decoder_checked_provider_and_schema_closure_is_exact() {
     );
     assert!(schema_imports().is_subset(&schema_names));
     let schema_public =
-        catalog_publication::published_module_surfaces(SCHEMA_SOURCE, SCHEMA, "decoder_schema");
+        catalog_publication::published_module_surfaces(&*SCHEMA_SOURCE, SCHEMA, "decoder_schema");
     let attached_schema_proofs = schema_public
         .iter()
         .filter(|surface| surface.contains("::"))

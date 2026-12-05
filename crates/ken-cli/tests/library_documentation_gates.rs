@@ -1167,12 +1167,13 @@ fn shallow_clone_self_heals_from_an_independent_full_history_origin() {
     // The checkout under test: a real depth=1 clone of the SYNTHETIC
     // origin — not of this test's own (possibly shallow, in CI)
     // checkout. Same topology as CI's `actions/checkout`, but the source
-    // of truth is self-contained.
+    // of truth is self-contained. Launch from that scratch base as well.
     let checkout = base.join("checkout");
     let clone_status = std::process::Command::new("git")
         .args(["clone", "--quiet", "--depth=1"])
         .arg(format!("file://{}", origin.display()))
         .arg(&checkout)
+        .current_dir(&base)
         .status()
         .expect("run git clone --depth=1");
     assert!(clone_status.success(), "git clone --depth=1 failed");
@@ -1276,6 +1277,7 @@ fn shallow_clone_self_heals_when_object_present_but_ancestry_unprovable() {
         .args(["clone", "--quiet", "--depth=1"])
         .arg(format!("file://{}", origin.display()))
         .arg(&checkout)
+        .current_dir(&base)
         .status()
         .expect("run git clone --depth=1");
     assert!(clone_status.success(), "git clone --depth=1 failed");

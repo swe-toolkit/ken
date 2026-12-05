@@ -11,14 +11,25 @@ use ken_elaborator::{ElabEnv, ElabError};
 use ken_kernel::{Decl as KernelDecl, GlobalId, Term};
 
 const DIAGNOSTICS_CORE: &str = "Capability.Diagnostics.Core";
-const DIAGNOSTICS_CORE_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Diagnostics/Core.ken.md");
+
+static DIAGNOSTICS_CORE_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Diagnostics/Core.ken.md"))
+        .expect("catalog test fixture must be present")
+});
+
 const FORMATTING_DOC: &str = "Capability.Formatting.Doc";
-const FORMATTING_DOC_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Formatting/Doc.ken.md");
+
+static FORMATTING_DOC_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Formatting/Doc.ken.md"))
+        .expect("catalog test fixture must be present")
+});
+
 const PARSING_CURSOR: &str = "Capability.Parsing.Cursor";
-const PARSING_CURSOR_SOURCE: &str =
-    include_str!("../../../../catalog/packages/Capability/Parsing/Cursor.ken.md");
+
+static PARSING_CURSOR_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Parsing/Cursor.ken.md"))
+        .expect("catalog test fixture must be present")
+});
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
@@ -187,7 +198,7 @@ fn diagnostics_core_loader_visible_inventory_is_exact() {
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(
-            DIAGNOSTICS_CORE_SOURCE,
+            &*DIAGNOSTICS_CORE_SOURCE,
             DIAGNOSTICS_CORE,
             "diagnostics_core",
         ),
@@ -233,7 +244,7 @@ fn formatting_doc_loader_visible_inventory_is_exact() {
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(
-            FORMATTING_DOC_SOURCE,
+            &*FORMATTING_DOC_SOURCE,
             FORMATTING_DOC,
             "formatting_doc",
         ),
@@ -306,7 +317,7 @@ fn parsing_cursor_loader_visible_inventory_is_exact() {
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(
-            PARSING_CURSOR_SOURCE,
+            &*PARSING_CURSOR_SOURCE,
             PARSING_CURSOR,
             "parsing_cursor",
         ),
