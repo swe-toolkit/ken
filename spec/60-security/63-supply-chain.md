@@ -50,6 +50,9 @@ ken-package :=
   `.vo`/`.agdai`/`.olean` pattern, and it is the format for consuming a binary
   package without re-verifying its internals while still **re-checking the
   contracts you rely on**.
+- **Static native library consumers** use the checked semantic companion
+  and pre-link checks in [49](../40-runtime/49-library-artifact-contract.md).
+  A matching native archive is not a substitute for the kernel re-check.
 - **`trusted_base_delta`** (`../20-verification/25 §3`) is the consume-time
   attestation: it lists every postulate, open hole, **FFI postulate**
   (`../30-surface/38 §3`), and **declassification authority** (`61 §4`) the
