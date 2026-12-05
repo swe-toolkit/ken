@@ -1215,6 +1215,7 @@ fn collect_runtime_declaration_refs(expr: &RuntimeExpr, output: &mut BTreeSet<St
 /// Values are resolved from the same live environment and stable-symbol table
 /// as the entrypoint plan.  No source spelling is accepted at this boundary.
 #[derive(Clone, Debug)]
+#[cfg_attr(test, derive(PartialEq, Eq))]
 pub(crate) struct CheckedHostSpineV1 {
     pub host_io: StableSymbol,
     pub ret: StableSymbol,
@@ -10310,6 +10311,11 @@ mod px7l_tests {
     }
 
     fn spine() -> CheckedHostSpineV1 {
+        spine_in("px7l")
+    }
+
+    fn spine_in(unit: &str) -> CheckedHostSpineV1 {
+        let family = |name| StableSymbol::declaration(unit, &[], name);
         let fs_family = family("FSOp");
         let console_family = family("ConsoleOp");
         let clock_family = family("ClockOp");
@@ -10637,40 +10643,63 @@ mod px7l_tests {
         }
     }
 
-    #[test]
-    fn erroring_host_fallback_scrutinee_restores_prior_spine() {
-        // Durable invariant: the fallback has dynamic scope, including on Err.
-        // MEASURED: a bad value-route scrutinee returns its lowering error and
-        // leaves the prior (distinct or absent) spine in the collector.
-        // GAP: this synthetic match exercises restoration, not call admission.
+    // Durable invariant: the fallback has dynamic scope, including on Err.
+    // MEASURED: a bad value-route scrutinee returns its lowering error and
+    // leaves the prior (distinct or absent) spine in the collector.
+    // GAP: this synthetic match exercises restoration, not call admission.
+    fn spine_after_erroring_host_fallback_scrutinee(
+        prior: Option<CheckedHostSpineV1>,
+    ) -> Option<CheckedHostSpineV1> {
         let root = family("main");
         let active = spine();
-        let mut prior = spine();
-        prior.host_io = family("PriorHostIO");
         let bad_scrutinee = arch_nest_match_on(0, &family("Choice"));
-        for saved in [None, Some(prior)] {
-            let expected = saved.as_ref().map(|spine| spine.host_io.clone());
-            let mut plans = NativeLoweringPlanCollector::new(None, vec![], vec![], vec![]);
-            plans.host_scrutinee_spine = saved;
-            let result = lower_checked_host_computation(
-                &bad_scrutinee,
-                &BTreeMap::new(),
-                &checked_core::CheckedCoreSemanticInputs::default(),
-                &mut vec![root.clone()],
-                &root,
-                0,
-                &active,
-                None,
-                &[],
-                Some(&mut plans),
-                None,
-            );
-            assert_eq!(
-                lane(result.expect_err("the fallback scrutinee has no runtime binder")),
-                "unbound_de_bruijn_variable"
-            );
-            assert_eq!(plans.host_scrutinee_spine.map(|spine| spine.host_io), expected);
-        }
+        let mut plans = NativeLoweringPlanCollector::new(None, vec![], vec![], vec![]);
+        plans.host_scrutinee_spine = prior;
+        let result = lower_checked_host_computation(
+            &bad_scrutinee,
+            &BTreeMap::new(),
+            &checked_core::CheckedCoreSemanticInputs::default(),
+            &mut vec![root.clone()],
+            &root,
+            0,
+            &active,
+            None,
+            &[],
+            Some(&mut plans),
+            None,
+        );
+        assert_eq!(
+            lane(result.expect_err("the fallback scrutinee has no runtime binder")),
+            "unbound_de_bruijn_variable"
+        );
+        plans.host_scrutinee_spine
+    }
+
+    #[test]
+    fn erroring_host_fallback_scrutinee_restores_absent_spine() {
+        assert!(
+            spine_after_erroring_host_fallback_scrutinee(None).is_none(),
+            "the temporary spine must not leak when no prior spine was installed"
+        );
+    }
+
+    #[test]
+    fn erroring_host_fallback_scrutinee_restores_present_spine() {
+        // A different unit makes every symbol distinguishable from the active
+        // spine. Also give the optional and vector fields nonempty values.
+        let mut prior = spine_in("px7l-prior");
+        prior.bracket_finalizer_constructor = Some(StableSymbol::declaration(
+            "px7l-prior",
+            &[],
+            "BracketFinalizer",
+        ));
+        prior.io_errors = vec![prior.resource_host_io.clone()];
+        let expected = Some(prior);
+        assert_eq!(
+            spine_after_erroring_host_fallback_scrutinee(expected.clone()),
+            expected,
+            "the entire prior spine must be restored on scrutinee error"
+        );
     }
 
     #[test]
