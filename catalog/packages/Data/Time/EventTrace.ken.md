@@ -59,7 +59,8 @@ it applies. `trace_merge_sorted_sort` follows the fixed point, then
 `trace_sort_append_sorted_suffix`. `event_shift` and `trace_shift` follow
 `event_singleton` in the public operation block. The nine window-sort
 helpers are followed by `trace_window_shift` and its two private helpers,
-which close the definition fence.
+then `trace_shift_merge` and its four private helpers, which close the
+definition fence.
 Windowing includes the lower bound
 but excludes the upper; a merge tie favors the left input without examining
 payloads. Membership uses Ω-valued `list_elem`, so neither a payload equality
@@ -5132,6 +5133,161 @@ theorem window_shift_keep
         False ↦ λsame. ih
       }
   }
+
+pub theorem trace_shift_merge
+      (p : Type) (k : Nat) (xs : List (Event p)) (ys : List (Event p))
+    : Equal
+        (List (Event p))
+        (trace_shift p k (trace_merge p xs ys))
+        (trace_merge p (trace_shift p k xs) (trace_shift p k ys)) =
+  match xs {
+    Nil ↦ Refl;
+    Cons x xt ↦
+      shift_merge_into
+        p
+        k
+        x
+        xt
+        (trace_merge p xt)
+        (trace_merge p (trace_shift p k xt))
+        (λzs. trace_shift_merge p k xt zs)
+        ys
+  }
+
+theorem shift_merge_into
+      (p : Type)
+      (k : Nat)
+      (x : Event p)
+      (xt : List (Event p))
+      (rest : List (Event p) → List (Event p))
+      (shifted_rest : List (Event p) → List (Event p))
+      (rest_shift : (zs : List (Event p))
+        → Equal
+        (List (Event p))
+        (trace_shift p k (rest zs))
+        (shifted_rest (trace_shift p k zs)))
+      (ys : List (Event p))
+    : Equal
+        (List (Event p))
+        (trace_shift p k (trace_merge_into p x xt rest ys))
+        (trace_merge_into
+          p
+          (event_shift p k x)
+          (trace_shift p k xt)
+          shifted_rest
+          (trace_shift p k ys)) =
+  match ys {
+    Nil ↦ Refl;
+    Cons y yt ↦
+      shift_merge_step
+        p
+        k
+        x
+        xt
+        rest
+        shifted_rest
+        y
+        yt
+        (rest_shift (Cons (Event p) y yt))
+        (shift_merge_into p k x xt rest shifted_rest rest_shift yt)
+        (event_before p (event_shift p k x) (event_shift p k y))
+        (event_before p x y)
+        (event_before_shift p k x y)
+  }
+
+theorem event_before_shift
+      (p : Type) (k : Nat) (e : Event p) (f : Event p)
+    : Equal Bool (event_before p (event_shift p k e) (event_shift p k f)) (event_before p e f) =
+  match e {
+    MkEvent t x ↦
+      match f {
+        MkEvent u y ↦ leq_nat_add_right_equiv t u k
+      }
+  }
+
+fn merge_step
+      (p : Type)
+      (x : Event p)
+      (xt : List (Event p))
+      (rest : List (Event p) → List (Event p))
+      (y : Event p)
+      (yt : List (Event p))
+      (decision : Bool)
+    : List (Event p) =
+  match decision {
+    True ↦ Cons (Event p) x (rest (Cons (Event p) y yt));
+    False ↦ Cons (Event p) y (trace_merge_into p x xt rest yt)
+  }
+
+theorem shift_merge_step
+      (p : Type)
+      (k : Nat)
+      (x : Event p)
+      (xt : List (Event p))
+      (rest : List (Event p) → List (Event p))
+      (shifted_rest : List (Event p) → List (Event p))
+      (y : Event p)
+      (yt : List (Event p))
+      (head_shift : Equal
+        (List (Event p))
+        (trace_shift p k (rest (Cons (Event p) y yt)))
+        (shifted_rest (trace_shift p k (Cons (Event p) y yt))))
+      (tail_shift : Equal
+        (List (Event p))
+        (trace_shift p k (trace_merge_into p x xt rest yt))
+        (trace_merge_into
+          p
+          (event_shift p k x)
+          (trace_shift p k xt)
+          shifted_rest
+          (trace_shift p k yt)))
+      (shifted_decision : Bool)
+      (decision : Bool)
+    : Equal Bool shifted_decision decision
+      → Equal
+        (List (Event p))
+        (trace_shift p k (merge_step p x xt rest y yt decision))
+        (merge_step
+          p
+          (event_shift p k x)
+          (trace_shift p k xt)
+          shifted_rest
+          (event_shift p k y)
+          (trace_shift p k yt)
+          shifted_decision) =
+  match shifted_decision {
+    True ↦
+      match decision {
+        True ↦
+          λsame.
+            cong
+              (List (Event p))
+              (List (Event p))
+              (trace_shift p k (rest (Cons (Event p) y yt)))
+              (shifted_rest (trace_shift p k (Cons (Event p) y yt)))
+              (λtail. Cons (Event p) (event_shift p k x) tail)
+              head_shift;
+        False ↦ λsame. absurd same
+      };
+    False ↦
+      match decision {
+        True ↦ λsame. absurd same;
+        False ↦
+          λsame.
+            cong
+              (List (Event p))
+              (List (Event p))
+              (trace_shift p k (trace_merge_into p x xt rest yt))
+              (trace_merge_into
+                p
+                (event_shift p k x)
+                (trace_shift p k xt)
+                shifted_rest
+                (trace_shift p k yt))
+              (λtail. Cons (Event p) (event_shift p k y) tail)
+              tail_shift
+      }
+  }
 ```
 
 ## 3. Using it
@@ -5170,6 +5326,14 @@ tests by the two Nat Order cancellation laws. The resulting decision
 equality rules out the mixed branches of `window_shift_keep`. If both
 windows keep the head, the tail equality lifts under `Cons` with the
 shifted head; if both skip it, the tail equality suffices.
+
+`trace_shift_merge` inducts on the left trace. Its private merge lemma
+inducts on the right trace and takes the remaining merge as a function,
+with the left induction hypothesis stating that shifting commutes with
+that function. Shifting both heads preserves their timestamp comparison,
+so the two merges cannot choose different branches. Each matching branch
+lifts the appropriate induction hypothesis under `Cons` with the same
+shifted event, preserving payloads and left-first ties.
 
 Filtering preserves order by transitivity of the timestamp comparison even
 when intervening entries disappear. The generic sorted-filter proof and its
@@ -5454,7 +5618,7 @@ merging, not window multiplicity.
 1. **Public API.** `Event`, `MkEvent`, its two projections, the time
    comparison, ordering predicate, window predicate, `trace_window`,
    `trace_merge`, `trace_merge_all`, `event_singleton`, `event_shift`,
-   `trace_shift`, and forty-two checked laws form the package surface.
+   `trace_shift`, and forty-three checked laws form the package surface.
    The eleven public functions include the two shift operations; the
    other nine retain their types.
 2. **Source map.** [Definition](#2-definition) contains every public
@@ -5535,7 +5699,9 @@ merging, not window multiplicity.
    new helper or import.
    The shift law uses Nat Order's `leq_nat_add_right_equiv` and
    `lt_nat::add_cancel_r`; importing `lt_nat` supplies the attached proof.
-4. **Trusted-base delta.** Zero: all forty-two exported laws have checked
+   The shift/merge law reuses `leq_nat_add_right_equiv` through the private
+   `event_before_shift`, with no new import.
+4. **Trusted-base delta.** Zero: all forty-three exported laws have checked
    proof bodies, and this package adds no `Axiom` or primitive. Imported
    logical, numeric and collection providers retain their inherited trust.
 5. **Validation.** The
@@ -5621,6 +5787,9 @@ merging, not window multiplicity.
    public imports and the remaining private suffix helper. The
    [sorted merge seed] and its package test check the open law and refuse
    the swapped append after computing the two different tie orders.
+   The [shift/merge seed] applies the law to open inputs and distinguishes
+   shifting both inputs from shifting just one. Its package test checks
+   those clients and controls.
    These package tests are not conformance-runner execution.
 
 [nested-absorption seed]: ../../../../conformance/stdlib/time-and-events/seed-window-nested-absorb.md
@@ -5628,3 +5797,4 @@ merging, not window multiplicity.
 [sort-idempotence seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-sort-idempotent.md
 [ordered batches seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-merge-all-ordered-sort.md
 [window-sort seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-window-sort-commute.md
+[shift/merge seed]: ../../../../conformance/stdlib/time-and-events/seed-trace-shift-merge.md

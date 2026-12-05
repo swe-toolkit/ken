@@ -2325,3 +2325,41 @@ future implementations to reject other ways of proving that goal.
 Section 30 adds two public EventTrace functions (eleven in total) and one
 public theorem (forty-two in total). All §§1–29 operation and law types
 remain unchanged.
+
+## 31. Shifting distributes over merging traces
+
+`Data.Time.EventTrace` must export this public Transparent checked theorem
+immediately after `window_shift_keep`, extending the definition fence
+beyond its §30 endpoint:
+
+```ken
+pub theorem trace_shift_merge
+      (p : Type) (k : Nat) (xs : List (Event p)) (ys : List (Event p))
+    : Equal
+        (List (Event p))
+        (trace_shift p k (trace_merge p xs ys))
+        (trace_merge p (trace_shift p k xs) (trace_shift p k ys))
+```
+
+Merging first and shifting the result gives exactly the same list as
+shifting both inputs by `k` and then merging. The law has no premise:
+ordinary application `trace_shift_merge p k xs ys` covers unordered
+traces, empty traces, ties, and `k = Zero` as well as positive shifts.
+It equates lists, not just their lengths or members. Shifting preserves
+payloads and the order of events in the result; when compared head times
+are equal, the merge still takes the left event first. This is not a
+sorting guarantee for unordered inputs.
+
+Both inputs on the right are shifted. For `xs = [(0, True)]`,
+`ys = [(1, False)]`, and `k = 2`, the common result is
+`[(2, True), (3, False)]`. Shifting only `xs` before merging instead
+produces `[(1, False), (2, True)]`.
+
+Architect AC-0 (`evt_71rzmebtk7rwm`) checked the law in scratch on
+`c194ab23c` without a new assumption. The exact trusted `GlobalId` set
+was unchanged (114 → 114) across loading EventTrace and after the
+accepted client prefix. This is not assembled AC-T or official
+conformance evidence.
+
+Section 31 adds one public theorem (forty-three in total) and leaves the
+eleven public functions and all §§1–30 operation and law types unchanged.
