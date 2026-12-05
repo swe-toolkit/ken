@@ -35,19 +35,19 @@ filter = 'package(=ken-elaborator) & kind(=test) & test(=catalog_ambient_passthr
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_1_of_4)'
+filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::cat_lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_1_of_4)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_2_of_4)'
+filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::cat_lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_2_of_4)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_3_of_4)'
+filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::cat_lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_3_of_4)'
 priority = 100
 
 [[profile.default.overrides]]
-filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_4_of_4)'
+filter = 'package(=ken-elaborator) & kind(=lib) & test(=r_layer_tests::cat_lang_mod_catalog_evidence_frontier::catalog_evidence_frontier_is_closed_and_honest_part_4_of_4)'
 priority = 100
 
 # Run 47472736028 timed out this row at 360.082 s. Give it the runner's

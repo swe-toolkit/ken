@@ -10,7 +10,7 @@ import sys
 
 import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
-from ci_shard_lanes import CATALOG_PRIVATE_IDS, SHARD_LANES, binary_lane, test_lane
+from ci_shard_lanes import SHARD_LANES_BY_MODE, binary_lane, has_catalog_module_rows, test_lane
 
 
 SHARD_COUNT = 13
@@ -226,19 +226,19 @@ def check_rt_parity_shards() -> int:
     return len(union)
 
 
-def lane_authorities(listings):
-    """Use a full checkout as authority; compare the projection to its language subset."""
-    full = listings[SHARD_LANES["catalog"][0]]
+def lane_authorities(listings, shard_lanes):
+    """Require full catalog discovery; compare any language lane to its projection."""
+    full = listings[shard_lanes["catalog"][0]]
     stripped_ids = {identity for identity, name in full[3].items() if binary_lane(name) == "catalog"}
     if not stripped_ids:
         raise ShardCheckError("full inventory has no catalog integration identities")
-    if not CATALOG_PRIVATE_IDS <= full[1]:
-        raise ShardCheckError("crate-private catalog rows missing from full live inventory")
+    if not has_catalog_module_rows(full[1], full[3]):
+        raise ShardCheckError("full live inventory has no catalog module tests in non-catalog binaries")
     # The private lib rows are discovered in both trees, but run only on the
     # full-tree lane. Only the catalog integration targets disappear from L.
     projected = (*[rows - stripped_ids for rows in full[:3]],
                  {identity: name for identity, name in full[3].items() if identity not in stripped_ids})
-    for lane, slots in SHARD_LANES.items():
+    for lane, slots in shard_lanes.items():
         expected = full if lane == "catalog" else projected
         if any(listings[slot] != expected for slot in slots):
             raise ShardCheckError(f"{lane} unfiltered inventory differs from full-tree authority")
@@ -246,16 +246,19 @@ def lane_authorities(listings):
 
 
 def main() -> int:
-    split = sys.argv[1:] == ["--catalog-split"]
-    if sys.argv[1:] and not split:
-        raise SystemExit("usage: check-ci-shard-union.py [--catalog-split]")
+    args = sys.argv[1:]
+    catalog_only = args == ["--catalog-only"]
+    split = catalog_only or args == ["--catalog-split"]
+    if args and not split:
+        raise SystemExit("usage: check-ci-shard-union.py [--catalog-split | --catalog-only]")
+    shard_lanes = SHARD_LANES_BY_MODE["catalog-only" if catalog_only else "full"]
     try:
         artifacts = artifact_paths(ROOT)
         unfiltered = [read_listing(paths[0]) for paths in artifacts]
         inventories = [read_listing(paths[1]) for paths in artifacts]
         selections = [read_listing(paths[2]) for paths in artifacts]
         authority_discovered, authority_live, authority_excluded, authority_classes = (
-            lane_authorities(unfiltered) if split else unfiltered[0]
+            lane_authorities(unfiltered, shard_lanes) if split else unfiltered[0]
         )
         if not split and any(
             (rows[0], rows[1], rows[2], rows[3]) != (
@@ -273,11 +276,13 @@ def main() -> int:
                 raise ShardCheckError("formatter corpus exclusion absent from authority inventory")
             skips = FORMATTER_CORPUS_TESTS
         population = authority_live - authority_excluded - skips
-        lanes = {slot: lane for lane, slots in SHARD_LANES.items() for slot in slots}
+        lanes = {slot: lane for lane, slots in shard_lanes.items() for slot in slots}
         lane_populations = {
             lane: {row for row in population if test_lane(authority_classes[row], row) == lane}
-            for lane in SHARD_LANES
+            for lane in shard_lanes
         } if split else {None: population}
+        if catalog_only:
+            population = lane_populations["catalog"]
         for index, (discovered, selected, _, classes) in enumerate(inventories):
             if discovered != unfiltered[index][0] or (split and classes != unfiltered[index][3]):
                 raise ShardCheckError("filtered and unfiltered discovered inventories differ")
@@ -358,7 +363,7 @@ def main() -> int:
                 + ", ".join(sorted(missing_arms))
             )
         rt_parity_count = (
-            check_rt_parity_shards() if RT_PARITY_ROOT.exists() else None
+            check_rt_parity_shards() if not catalog_only and RT_PARITY_ROOT.exists() else None
         )
     except ShardCheckError as error:
         print(f"realized-shard check failed: {error}", file=sys.stderr)

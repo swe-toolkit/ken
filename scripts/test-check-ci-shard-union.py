@@ -23,6 +23,7 @@ _spec.loader.exec_module(_checker)
 REQUIRED_RT_PARITY_ARMS = _checker.REQUIRED_RT_PARITY_ARMS
 SHARD_COUNT = _checker.SHARD_COUNT
 RT_PARITY_SHARD_COUNT = _checker.RT_PARITY_SHARD_COUNT
+CATALOG_MODULE_ROWS = [("fixture", "cat_root::check"), ("fixture", "outer::cat_nested::check")]
 
 
 def listing(rows, matches):
@@ -39,11 +40,11 @@ def listing(rows, matches):
 
 
 class Fixtures(unittest.TestCase):
-    def fixture(self, empty_index=None, formatter_relevant=True, catalog_split=False):
+    def fixture(self, empty_index=None, formatter_relevant=True, catalog_split=False, catalog_only=False):
         temporary = tempfile.TemporaryDirectory()
         root = Path(temporary.name) / "realized-shards"
         ordinary = [
-            ("fixture::cat_bin" if catalog_split and index >= 8 else "fixture::bin", f"test_{index}")
+            ("fixture::cat_bin" if catalog_only or (catalog_split and index >= 8) else "fixture::bin", f"test_{index}")
             for index in range(1, SHARD_COUNT if empty_index else SHARD_COUNT + 1)
         ]
         native = [
@@ -58,14 +59,15 @@ class Fixtures(unittest.TestCase):
             for arm in sorted(REQUIRED_RT_PARITY_ARMS)
         ]
         corpus = sorted(_checker.FORMATTER_CORPUS_TESTS)
-        private = sorted(_checker.CATALOG_PRIVATE_IDS) if catalog_split else []
-        rows = ordinary + native + corpus + private
+        private = CATALOG_MODULE_ROWS if catalog_split or catalog_only else []
+        language = [("fixture", "outer::cat_function")] if catalog_only else []
+        rows = ordinary + native + corpus + private + language
         parity_rows = [
             ("fixture::rt_parity_native", f"parity_test_{index}")
             for index in range(1, RT_PARITY_SHARD_COUNT * 2 + 1)
         ]
         parity_root = Path(temporary.name) / "realized-rt-parity"
-        for index in range(1, RT_PARITY_SHARD_COUNT + 1):
+        for index in (() if catalog_only else range(1, RT_PARITY_SHARD_COUNT + 1)):
             artifact = parity_root / f"rt-parity-shard-{index}"
             artifact.mkdir(parents=True)
             per_shard = len(parity_rows) // RT_PARITY_SHARD_COUNT
@@ -86,7 +88,7 @@ class Fixtures(unittest.TestCase):
             def catalog(row):
                 return row[0].rpartition("::")[2].startswith("cat_")
 
-            lane = index >= 8 if catalog_split else None
+            lane = True if catalog_only else (index >= 8 if catalog_split else None)
             visible = [row for row in rows if lane is not False or not catalog(row)]
             available = eligible if lane is None else {
                 row for row in eligible if (catalog(row) or row in private) == lane
@@ -114,9 +116,10 @@ class Fixtures(unittest.TestCase):
             }))
         return temporary
 
-    def run_fixture(self, temporary, formatter_relevant=True, catalog_split=False):
+    def run_fixture(self, temporary, formatter_relevant=True, catalog_split=False, catalog_only=False):
+        mode = ["--catalog-only"] if catalog_only else (["--catalog-split"] if catalog_split else [])
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *(["--catalog-split"] if catalog_split else [])],
+            [sys.executable, str(SCRIPT), *mode],
             cwd=temporary, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
             env={**os.environ, "GITHUB_RUN_ID": "123",
@@ -135,7 +138,7 @@ class Fixtures(unittest.TestCase):
              "language unfiltered inventory differs"),
             ("selected-8.json", None, ("fixture::bin", "test_1"),
              "realized shard selection crosses its lane boundary"),
-            ("selected-1.json", None, min(_checker.CATALOG_PRIVATE_IDS),
+            ("selected-1.json", None, CATALOG_MODULE_ROWS[0],
              "realized shard selection crosses its lane boundary"),
         ):
             with self.fixture(catalog_split=True) as temporary:
@@ -154,6 +157,58 @@ class Fixtures(unittest.TestCase):
                 result = self.run_fixture(temporary, catalog_split=True)
             self.assertEqual(result.returncode, 2)
             self.assertIn(error, result.stderr)
+
+    def test_catalog_only_requires_thirteen_full_tree_artifacts(self):
+        for relevant in (True, False):
+            with self.fixture(formatter_relevant=relevant, catalog_only=True) as temporary:
+                result = self.run_fixture(temporary, formatter_relevant=relevant, catalog_only=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"{SHARD_COUNT + len(CATALOG_MODULE_ROWS)} canonical test identities", result.stdout)
+        with self.fixture(catalog_split=True) as temporary:
+            mixed = self.run_fixture(temporary, catalog_only=True)
+        self.assertEqual(mixed.returncode, 2)
+        self.assertIn("full inventory has no catalog integration identities", mixed.stderr)
+
+    def test_catalog_only_rejects_pruned_or_invalid_realizations(self):
+        for change, error in (
+            ("pruned", "catalog unfiltered inventory differs"),
+            ("language", "selection crosses its lane boundary"),
+            ("overlap", "selections overlap"),
+            ("loss", "union differs"),
+            ("missing shard", f"expected exactly {SHARD_COUNT}"),
+            ("no module rows", "no catalog module tests in non-catalog binaries"),
+        ):
+            with self.subTest(change=change), self.fixture(catalog_only=True) as temporary:
+                root = Path(temporary) / "realized-shards"
+                shard = SHARD_COUNT
+                artifact = root / f"realized-shard-{shard}"
+                if change == "missing shard":
+                    artifact.rename(root / "extra")
+                elif change in {"pruned", "no module rows"}:
+                    for folder in (root.iterdir() if change == "no module rows" else [artifact]):
+                        path = folder / "unfiltered-inventory.json"
+                        value = json.loads(path.read_text())
+                        for key, suite in list(value["rust-suites"].items()):
+                            targets = CATALOG_MODULE_ROWS if change == "no module rows" else [("fixture::cat_bin", "test_1")]
+                            if any((suite["binary-id"], name) in targets for name in suite["testcases"]):
+                                del value["rust-suites"][key]
+                                value["test-count"] -= 1
+                        path.write_text(json.dumps(value))
+                else:
+                    path = artifact / f"selected-{shard}.json"
+                    value = json.loads(path.read_text())
+                    target = {"language": ("fixture", "outer::cat_function"),
+                              "overlap": ("fixture::cat_bin", "test_1"),
+                              "loss": ("fixture::cat_bin", f"test_{shard}")}[change]
+                    for suite in value["rust-suites"].values():
+                        for name, metadata in suite["testcases"].items():
+                            if (suite["binary-id"], name) == target:
+                                metadata["filter-match"]["status"] = "mismatch" if change == "loss" else "matches"
+                    path.write_text(json.dumps(value))
+                    self.refresh_timing(root, shard)
+                result = self.run_fixture(temporary, catalog_only=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(error, result.stderr)
 
     def test_formatter_gate_only_exempts_exact_rows(self):
         for relevant in (True, False):

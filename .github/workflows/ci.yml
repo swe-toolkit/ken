@@ -76,11 +76,15 @@ jobs:
           mode=full
           if classified=$(python3 scripts/ci-doc-only.py paths.json) && [ "$classified" = doc-only ]; then
             mode=doc-only
+          elif classified=$(python3 scripts/ci-catalog-only.py paths.json) && [ "$classified" = catalog-only ]; then
+            mode=catalog-only
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: Check changed-path and formatter corpus gates
         run: |
           python3 scripts/test-ci-changed-paths.py
+          python3 scripts/test-ci-catalog-only.py
+          python3 scripts/test-ci-tested-merge.py
           python3 scripts/test-ci-formatter-corpus-relevant.py
       # Required, not best effort: the publisher will not merge on a run that
       # has no record of its tested base, so a recording failure fails the run.
@@ -152,11 +156,12 @@ jobs:
   # See docs/program/11-test-suite-and-ci-remediation.md §1/§3.
   test-shard:
     needs: classify-paths
-    if: needs.classify-paths.outputs.mode == 'full'
+    if: needs.classify-paths.outputs.mode == 'full' || needs.classify-paths.outputs.mode == 'catalog-only'
     name: test shard ${{ matrix.shard }}/13
     runs-on: ubuntu-latest
     env:
-      CI_SHARD_LANE: ${{ matrix.shard <= 7 && 'language' || 'catalog' }}
+      CI_MODE: ${{ needs.classify-paths.outputs.mode }}
+      CI_SHARD_LANE: ${{ needs.classify-paths.outputs.mode == 'full' && matrix.shard <= 7 && 'language' || 'catalog' }}
       CI_RUSTC_TIMING_WORKSPACE: ${{ github.workspace }}
       RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-timing.py
     strategy:
@@ -173,7 +178,7 @@ jobs:
       - name: Record checkout end
         run: echo "CI_PHASE_TIMING shard=${{ matrix.shard }} phase=checkout event=end unix_s=$(date -u +%s.%N)"
       - name: Project the language checkout
-        if: matrix.shard <= 7
+        if: env.CI_SHARD_LANE == 'language'
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Start resource monitor
         id: resource_monitor_start
@@ -318,7 +323,7 @@ jobs:
             docs/program/evidence/ci-workspace-run-46853851813/shard-11.json \
             docs/program/evidence/ci-workspace-run-46853851813/shard-12.json \
             docs/program/evidence/ci-workspace-run-46853851813/shard-13.json \
-            --objective sum-lpt --lane "$CI_SHARD_LANE" \
+            --objective sum-lpt --mode "$CI_MODE" --lane "$CI_SHARD_LANE" \
             --population-baseline \
             docs/program/evidence/ci-workspace-run-36419387050/inventory.json \
             --population-reference \
@@ -435,7 +440,7 @@ jobs:
           path: catalog-unit-partition.json
           if-no-files-found: error
       - name: Doctests
-        if: matrix.shard == 1
+        if: env.CI_SHARD_LANE == 'language' && matrix.shard == 1
         run: cargo test --workspace --doc --locked
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
@@ -742,8 +747,8 @@ jobs:
           shard_union='${{ needs.verify-realized-shard-union.result }}'
           mode='${{ needs.classify-paths.outputs.mode }}'
           z3_relevant='${{ needs.classify-paths.outputs.z3_relevant }}'
-          # doc-only skips the heavy jobs by design; only in that mode is a
-          # skipped job accepted as passing.
+          # Doc-only skips the heavy jobs. Catalog-only requires all catalog
+          # shards and relays; it skips only the three auxiliary test jobs.
           skip_ok=0
           case "$mode" in doc-only) skip_ok=1 ;; esac
           # In full mode the z3 job alone may also skip, and only when
@@ -778,6 +783,11 @@ jobs:
             name="${pair%:*}"; result="${pair##*:}"
             ok=$skip_ok
             if [ "$name" = "z3 checks" ]; then ok=$z3_skip_ok; fi
+            if [ "$mode" = catalog-only ]; then
+              case "$name" in
+                "native auxiliary tests"|"native-rt-parity"|"z3 checks") ok=1 ;;
+              esac
+            fi
             if [ "$result" != "success" ] && ! { [ "$ok" = 1 ] && [ "$result" = skipped ]; }; then
               echo "::error::$name did not pass ($result)." >&2
               failed=1
@@ -922,7 +932,7 @@ jobs:
 
   verify-realized-shard-union:
     needs: [classify-paths, test-shard, native-rt-parity, z3-process-adapter]
-    if: always() && needs.classify-paths.outputs.mode == 'full'
+    if: always() && (needs.classify-paths.outputs.mode == 'full' || needs.classify-paths.outputs.mode == 'catalog-only')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -931,6 +941,7 @@ jobs:
           pattern: realized-shard-*
           path: realized-shards
       - uses: actions/download-artifact@v4
+        if: needs.classify-paths.outputs.mode == 'full'
         with:
           pattern: rt-parity-shard-*
           path: realized-rt-parity
@@ -943,25 +954,30 @@ jobs:
         run: python3 scripts/ci-resource-monitor.py start
       - name: Verify realized partition
         env:
+          CI_MODE: ${{ needs.classify-paths.outputs.mode }}
           CI_FORMATTER_CORPUS_RELEVANT: ${{ needs.classify-paths.outputs.formatter_corpus_relevant }}
         run: |
-          test -d realized-rt-parity
+          case "$CI_MODE" in
+            full) test -d realized-rt-parity; union_mode=--catalog-split ;;
+            catalog-only) union_mode=--catalog-only ;;
+            *) exit 2 ;;
+          esac
           python3 scripts/test-ci-duration-shard.py
           python3 scripts/test-check-ci-shard-union.py
           python3 scripts/ci-strip-catalog.py self-test
           python3 scripts/ci-catalog-unit-scope.py self-test
-          python3 scripts/check-ci-shard-union.py --catalog-split
+          python3 scripts/check-ci-shard-union.py "$union_mode"
           python3 scripts/ci-catalog-unit-scope.py check-union \
             realized-catalog-lib/catalog-lib-part-11/catalog-unit-partition.json \
             realized-catalog-lib/catalog-lib-part-12/catalog-unit-partition.json \
             realized-catalog-lib/catalog-lib-part-13/catalog-unit-partition.json
       - uses: actions/download-artifact@v4
-        if: needs.classify-paths.outputs.z3_relevant != 'false'
+        if: needs.classify-paths.outputs.mode == 'full' && needs.classify-paths.outputs.z3_relevant != 'false'
         with:
           pattern: z3-lib-part-*
           path: realized-z3
       - name: Verify realized Z3 lib partition union
-        if: needs.classify-paths.outputs.z3_relevant != 'false'
+        if: needs.classify-paths.outputs.mode == 'full' && needs.classify-paths.outputs.z3_relevant != 'false'
         run: >-
           python3 scripts/ci-z3-lib-scope.py check-union
           realized-z3/z3-lib-part-1/z3-lib-partition.json

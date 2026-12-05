@@ -79,10 +79,11 @@ with tempfile.TemporaryDirectory() as d:
     summary = os.path.join(d, "summary.md")
     env = {**os.environ, **ENV, "GITHUB_SHA": merge, "PR_HEAD_SHA": head,
            "GITHUB_STEP_SUMMARY": summary}
-    subprocess.run(["python3", os.path.join(HERE, "ci-tested-merge.py"), "record", "doc-only", out],
-                   check=True, capture_output=True, text=True, cwd=d, env=env)
-    got = json.load(open(out))
-    assert (got["sha"], got["base_sha"], got["merge_head_sha"], got["mode"]) == (merge, base, head, "doc-only"), got
+    for mode in ("doc-only", "catalog-only"):
+        subprocess.run(["python3", os.path.join(HERE, "ci-tested-merge.py"), "record", mode, out],
+                       check=True, capture_output=True, text=True, cwd=d, env=env)
+        got = json.load(open(out))
+        assert (got["sha"], got["base_sha"], got["merge_head_sha"], got["mode"]) == (merge, base, head, mode), got
     assert f"base={base}" in open(summary).read()
     bad = subprocess.run(["python3", os.path.join(HERE, "ci-tested-merge.py"), "record", "full", out],
                          capture_output=True, text=True, cwd=d, env={**env, "PR_HEAD_SHA": base})

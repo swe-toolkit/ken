@@ -19,8 +19,8 @@ mod cat_tier_e_argparse_import;
 mod cat_tier_e_decoder_import;
 mod cat_tier_e_json_import;
 mod cat_tier_e_schema_import;
-mod cc6b_path_posix_acceptance;
-mod lang_mod_catalog_evidence_frontier;
+mod cat_cc6b_path_posix_acceptance;
+mod cat_lang_mod_catalog_evidence_frontier;
 #[cfg(all(test, feature = "catalog-unit-tests"))]
 mod cat_kenfmt_corpus;
 mod constrained_instance_elaboration;
