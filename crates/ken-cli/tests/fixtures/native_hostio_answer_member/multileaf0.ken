@@ -1,0 +1,73 @@
+program capabilities FS AFull
+import Capability.Console.Text (is_terminal)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketBodyAndReleaseError, ResourceBracketBodyError, ResourceBracketOk, ResourceBracketReleaseError, ResourceBracketResult, withResource)
+
+fn leaf_body (terminal : Bool) (_resource : Resource ResourceKind.FsHandle)
+  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  match terminal {
+    True |-> host_pure AFull (ResourceBodyResult Unit Unit)
+      (ResourceBodyOk Unit Unit MkUnit);
+    False |-> host_pure AFull (ResourceBodyResult Unit Unit)
+      (ResourceBodyErr Unit Unit MkUnit)
+  }
+
+fn body_result
+  (outcome : Result FileError (ResourceBracketResult Unit Unit))
+  : HostIO AFull (ResourceBodyResult Unit Unit) =
+  match outcome {
+    Ok (ResourceBracketOk unit) |->
+      host_pure AFull (ResourceBodyResult Unit Unit)
+        (ResourceBodyOk Unit Unit MkUnit);
+    Ok bracket |->
+      host_pure AFull (ResourceBodyResult Unit Unit)
+        (ResourceBodyErr Unit Unit MkUnit);
+    Err error |->
+      host_pure AFull (ResourceBodyResult Unit Unit)
+        (ResourceBodyErr Unit Unit MkUnit)
+  }
+
+proc level_one_body
+  (cap : Cap AFull) (terminal : Bool)
+  (_resource : Resource ResourceKind.FsHandle)
+  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit))
+    (ResourceBodyResult Unit Unit)
+    (withResource AFull Unit Unit cap (bytes_encode "held-1.bin")
+      ResourceOpenMode.ResourceMetadata (\resource. leaf_body terminal resource))
+    (\outcome. body_result outcome)
+
+proc level_two_body
+  (cap : Cap AFull) (terminal : Bool)
+  (_resource : Resource ResourceKind.FsHandle)
+  : HostIO AFull (ResourceBodyResult Unit Unit) visits [FS] =
+  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit))
+    (ResourceBodyResult Unit Unit)
+    (withResource AFull Unit Unit cap (bytes_encode "held-2.bin")
+      ResourceOpenMode.ResourceMetadata (\resource. level_one_body cap terminal resource))
+    (\outcome. body_result outcome)
+
+fn after_root
+  (outcome : Result FileError (ResourceBracketResult Unit Unit))
+  : HostIO AFull ExitCode =
+  match outcome {
+    Ok (ResourceBracketOk unit) |-> host_pure AFull ExitCode ExitCode.Success;
+    Ok (ResourceBracketBodyError error) |-> host_pure AFull ExitCode (ExitCode.Failure 81);
+    Ok (ResourceBracketReleaseError error) |-> host_pure AFull ExitCode (ExitCode.Failure 82);
+    Ok (ResourceBracketBodyAndReleaseError body_error release_error) |->
+      host_pure AFull ExitCode (ExitCode.Failure 83);
+    Err error |-> host_pure AFull ExitCode (ExitCode.Failure 84)
+  }
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap |->
+      host_bind AFull Bool ExitCode
+        (host_console AFull Bool (is_terminal ConsoleStream.Stdout))
+        (\terminal.
+          host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) ExitCode
+            (withResource AFull Unit Unit cap (bytes_encode "held-0.bin")
+              ResourceOpenMode.ResourceMetadata (\resource. leaf_body terminal resource))
+            (\outcome. after_root outcome))
+  }

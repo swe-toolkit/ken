@@ -1430,6 +1430,7 @@ struct PerformedMemberAuthority {
 #[derive(Clone)]
 struct NativeLoweringPlanCollector {
     performed_members: Option<PerformedMemberAuthority>,
+    host_scrutinee_spine: Option<CheckedHostSpineV1>,
     host_answer_family: Option<StableSymbol>,
     joins: Option<NativeJoinPlanCollector>,
     oriented: OrientedSubcontinuationPlanCollector,
@@ -1627,6 +1628,7 @@ impl NativeLoweringPlanCollector {
             .collect();
         Self {
             performed_members: None,
+            host_scrutinee_spine: None,
             host_answer_family: None,
             joins: answer_symbols.map(NativeJoinPlanCollector::new),
             oriented: OrientedSubcontinuationPlanCollector::default(),
@@ -4097,6 +4099,7 @@ fn lower_body_term_with_plans(
             let computational = match_uses_computational_recursive_hypothesis(view, root)?;
             let mut direct_path = path.to_vec();
             direct_path.push(19);
+            let host_spine = native_plans.host_scrutinee_spine.clone();
             if let Some((call, ret_branch)) = performed_bind_call(
                 view,
                 computational,
@@ -4109,7 +4112,7 @@ fn lower_body_term_with_plans(
                 &direct_path,
                 native_plans,
                 parent_oriented_frame,
-                None,
+                host_spine.as_ref(),
             )? {
                 let branch = &view.branches[ret_branch];
                 let method =
@@ -4169,6 +4172,11 @@ fn lower_body_term_with_plans(
             };
             let mut scrutinee_path = path.to_vec();
             scrutinee_path.push(19);
+            let classifying_spine = if native_plans.performed_members.is_none() {
+                native_plans.host_scrutinee_spine.clone()
+            } else {
+                None
+            };
             let emitted_call = if computational {
                 lower_emitted_member_call(
                     &view.scrutinee,
@@ -4181,7 +4189,7 @@ fn lower_body_term_with_plans(
                     &scrutinee_path,
                     native_plans,
                     nested_parent,
-                    None,
+                    classifying_spine.as_ref(),
                 )?
             } else {
                 None
@@ -4589,18 +4597,23 @@ fn lower_checked_host_computation(
             };
             match emitted_call {
                 Some(call) => call,
-                None => lower_body_term_with_plans(
-                    &view.scrutinee,
-                    declarations,
-                    semantic,
-                    stack,
-                    root,
-                    context_depth,
-                    branch_remap,
-                    &scrutinee_path,
-                    plans,
-                    nested_oriented_parent,
-                )?,
+                None => {
+                    let saved = plans.host_scrutinee_spine.replace(spine.clone());
+                    let lowered = lower_body_term_with_plans(
+                        &view.scrutinee,
+                        declarations,
+                        semantic,
+                        stack,
+                        root,
+                        context_depth,
+                        branch_remap,
+                        &scrutinee_path,
+                        plans,
+                        nested_oriented_parent,
+                    );
+                    plans.host_scrutinee_spine = saved;
+                    lowered?
+                }
             }
         } else {
             lower_body_term_inner(
@@ -10621,6 +10634,42 @@ mod px7l_tests {
         match error {
             ErasureError::ExpressionLowering { lane, .. } => lane,
             other => panic!("expected expression-lowering error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn erroring_host_fallback_scrutinee_restores_prior_spine() {
+        // Durable invariant: the fallback has dynamic scope, including on Err.
+        // MEASURED: a bad value-route scrutinee returns its lowering error and
+        // leaves the prior (distinct or absent) spine in the collector.
+        // GAP: this synthetic match exercises restoration, not call admission.
+        let root = family("main");
+        let active = spine();
+        let mut prior = spine();
+        prior.host_io = family("PriorHostIO");
+        let bad_scrutinee = arch_nest_match_on(0, &family("Choice"));
+        for saved in [None, Some(prior)] {
+            let expected = saved.as_ref().map(|spine| spine.host_io.clone());
+            let mut plans = NativeLoweringPlanCollector::new(None, vec![], vec![], vec![]);
+            plans.host_scrutinee_spine = saved;
+            let result = lower_checked_host_computation(
+                &bad_scrutinee,
+                &BTreeMap::new(),
+                &checked_core::CheckedCoreSemanticInputs::default(),
+                &mut vec![root.clone()],
+                &root,
+                0,
+                &active,
+                None,
+                &[],
+                Some(&mut plans),
+                None,
+            );
+            assert_eq!(
+                lane(result.expect_err("the fallback scrutinee has no runtime binder")),
+                "unbound_de_bruijn_variable"
+            );
+            assert_eq!(plans.host_scrutinee_spine.map(|spine| spine.host_io), expected);
         }
     }
 

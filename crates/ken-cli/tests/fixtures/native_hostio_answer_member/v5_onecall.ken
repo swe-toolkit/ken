@@ -1,0 +1,33 @@
+program capabilities FS AFull, Process
+import Capability.Console.Text (print_line, is_terminal)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Readiness (with_readiness_set, with_signal_claim, Signal)
+import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, ResourceBracketOk)
+
+const Body : Type = ResourceBodyResult Unit Unit
+const Set : Type = Resource ResourceKind.ReadinessSet
+const Claim : Type = Resource ResourceKind.SignalClaim
+const Next : Type = Int → Int → HostIO AFull Body
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+proc run_actions (cap : Cap AFull) (set : Set) (fuel : Nat)
+                 (live : Int) (pending : Int) (next : Next) : HostIO AFull Body visits [Console] =
+  match fuel {
+    Zero ↦ next live pending;
+    Suc rest ↦ run_actions cap set rest live pending next
+  }
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Process, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦ host_bind AFull Bool ExitCode
+      (host_console AFull Bool (is_terminal ConsoleStream.Stdout))
+      (λterminal. host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+      (with_readiness_set AFull Unit Unit (λset. match terminal {
+        False ↦ run_actions cap set (Suc Zero) (0 : Int) (0 : Int)
+          (λ_live. λ_pending. host_bind AFull Unit Body
+            (host_console AFull Unit (print_line "terminal"))
+            (λ_. passed));
+        True ↦ passed
+      }))
+      (λ_. host_pure AFull ExitCode ExitCode.Success))
+  }
