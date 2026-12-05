@@ -297,9 +297,11 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
                 "import Data.Collections.Derived (length)\n\
                  import Data.Numeric.Nat.Order (min)\n"
             }
-            "take::member" | "insert::member" | "sort::member" | "filter::empty_if_none" => {
-                "import Data.Collections.Derived (list_elem)\n"
-            }
+            "take::member"
+            | "insert::member"
+            | "sort::member"
+            | "sort::member_complete"
+            | "filter::empty_if_none" => "import Data.Collections.Derived (list_elem)\n",
             "take::filter_prefix" => "import Data.Collections.Derived (filter, length)\n",
             "take::prefix" => "import Core.Classes.LawfulClasses (leq_nat)\n",
             "take::saturated" => {
@@ -351,7 +353,7 @@ fn top_level_publication_queries() -> Vec<PublicationQuery> {
 /// bound proofs, five `list_append` attached
 /// proofs, three `map` proofs, `reverse::involutive` and `reverse::perm`,
 /// three generic sort operations (`Perm`, `insert`, `sort`), the attached
-/// insert laws and nine attached sort proofs, structural `is_sorted`, public
+/// insert laws and ten attached sort proofs, structural `is_sorted`, public
 /// `take` and its seven attached laws, public `zip`, and Ω-list membership with checked
 /// lemmas.
 /// THE GAP: none
@@ -470,6 +472,7 @@ fn derived_loader_publishes_exactly_its_authorized_export_surface() {
             "sort::sorted_fixed".to_owned(),
             "sort::length".to_owned(),
             "sort::member".to_owned(),
+            "sort::member_complete".to_owned(),
             "sort::stable_class".to_owned(),
             "sort::comparator_cong".to_owned(),
             "sort::take_append".to_owned(),

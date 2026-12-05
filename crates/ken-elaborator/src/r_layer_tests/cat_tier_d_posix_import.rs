@@ -21,8 +21,11 @@ const TRANSPORT: &str = "Core.Logic.Transport";
 const POSIX: &str = "Capability.Filesystem.Path.Posix";
 
 static POSIX_SOURCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../catalog/packages/Capability/Filesystem/Path/Posix.ken.md"))
-        .expect("catalog test fixture must be present")
+    std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../catalog/packages/Capability/Filesystem/Path/Posix.ken.md"
+    ))
+    .expect("catalog test fixture must be present")
 });
 
 fn names(items: &[&str]) -> BTreeSet<String> {

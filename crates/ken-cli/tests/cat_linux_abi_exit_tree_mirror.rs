@@ -22,6 +22,7 @@ struct ScriptedHost {
     posix: PosixHost,
     input: Vec<u8>,
     offset: usize,
+    chunk_limit: usize,
 }
 
 impl HostHandler for ScriptedHost {
@@ -48,7 +49,10 @@ impl HostHandler for ScriptedHost {
         if self.offset == self.input.len() {
             return Ok(HostRead::Eof);
         }
-        let end = self.offset.saturating_add(limit).min(self.input.len());
+        let end = self
+            .offset
+            .saturating_add(limit.min(self.chunk_limit))
+            .min(self.input.len());
         let bytes = self.input[self.offset..end].to_vec();
         self.offset = end;
         Ok(HostRead::Chunk(bytes))
@@ -315,6 +319,16 @@ impl Fixture {
     }
 
     fn run(&self, args: [&[u8]; 3], input: &[u8]) -> EffectObservation {
+        self.run_with_stdin_chunks(args, input, usize::MAX)
+    }
+
+    fn run_with_stdin_chunks(
+        &self,
+        args: [&[u8]; 3],
+        input: &[u8],
+        chunk_limit: usize,
+    ) -> EffectObservation {
+        assert!(chunk_limit > 0);
         let source =
             fs::read_to_string(Path::new(REPO).join("examples/tree_mirror/tree_mirror.ken"))
                 .expect("read the tree_mirror application");
@@ -322,6 +336,7 @@ impl Fixture {
             posix: PosixHost::new_at(&self.root),
             input: input.to_vec(),
             offset: 0,
+            chunk_limit,
         };
         let observation = std::thread::scope(|scope| {
             // This row bypasses the CLI worker to install a scripted stdin.
@@ -529,24 +544,25 @@ fn assert_exit(observed: &EffectObservation, expected: u8) {
     );
 }
 
-fn assert_published_after_sync(observed: &EffectObservation, expected: &Snapshot) {
+fn assert_staged_publication(observed: &EffectObservation, expected: &Snapshot) {
     use std::collections::BTreeSet;
 
     use ken_host::{CanonicalReplyV1, CreatePolicyV1, FsOpenModeV1, ResourceBindingRole};
 
     let wanted = expected
         .iter()
-        .filter_map(|(path, (_, kind))| match kind {
-            Node::File(_) => Some(
+        .filter_map(|(path, (mode, kind))| match kind {
+            Node::File(_) => Some((
                 Path::new("dst")
                     .join(path)
                     .as_os_str()
                     .as_encoded_bytes()
                     .to_vec(),
-            ),
+                *mode,
+            )),
             _ => None,
         })
-        .collect::<BTreeSet<_>>();
+        .collect::<BTreeMap<_, _>>();
     let mut published = BTreeSet::new();
     let mut segment_start = 0;
     for (i, event) in observed.effect_trace.iter().enumerate() {
@@ -598,20 +614,32 @@ fn assert_published_after_sync(observed: &EffectObservation, expected: &Snapshot
         };
         let sized = position(Op::FsSetLength, write_open, staging_handle);
         let synced = position(Op::FsSync, write_open, staging_handle);
+        let expected_mode = wanted.get(destination).expect("renamed a planned file");
+        let staged_mode = segment
+            .iter()
+            .position(|event| {
+                succeeded(event, Op::FsChangeMode)
+                    && matches!(&event.request, Request::FsChangeMode { path, mode }
+                        if path == source && u32::from(*mode) == *expected_mode)
+            })
+            .unwrap_or_else(|| {
+                panic!("missing staging mode {expected_mode:o} for {destination:?} before rename")
+            });
         let checked = position(Op::FsHandleMetadata, meta_open, metadata_handle);
         assert!(
-            sized < synced && synced < checked,
+            sized < synced && synced < staged_mode && staged_mode < checked,
             "copy ordering for {destination:?}"
         );
         segment_start = i + 1;
     }
     assert_eq!(
-        published, wanted,
+        published,
+        wanted.into_keys().collect::<BTreeSet<_>>(),
         "published exactly the expected file paths"
     );
 }
 
-fn check_success(fixture: Fixture, excluded: Option<&str>) -> EffectObservation {
+fn check_success(fixture: &Fixture, excluded: Option<&str>) -> EffectObservation {
     let source = snapshot(&fixture.root.join("src"));
     let expected = source
         .into_iter()
@@ -626,9 +654,37 @@ fn check_success(fixture: Fixture, excluded: Option<&str>) -> EffectObservation 
     assert!(fixture.root.join("work/MANIFEST").is_file());
     assert!(!fixture.root.join("work/staging").exists());
     assert_confined(&observed);
-    assert_published_after_sync(&observed, &expected);
+    assert_staged_publication(&observed, &expected);
     observed
 }
+
+fn assert_report(fixture: &Fixture, observed: &EffectObservation, summary: &str, actions: &[&str]) {
+    assert_eq!(observed.stdout, summary.as_bytes());
+    let manifest = fs::read_to_string(fixture.root.join("work/MANIFEST")).unwrap();
+    let body = manifest
+        .strip_prefix("tree_mirror\n")
+        .expect("manifest header");
+    assert!(body.ends_with('\n'), "unterminated manifest action");
+    // The fixture oracle pins every record, including duplicate or missing
+    // records, without depending on the order of equal-depth siblings.
+    let mut actual: Vec<_> = body.lines().collect();
+    let mut expected = actions.to_vec();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(actual, expected);
+}
+
+// Expected records for the fresh fixture, also used by the symlink row.
+// The checksum literals are independently calculated from its three payloads.
+const FRESH_ACTIONS: &[&str] = &[
+    "mkdir sub",
+    "mkdir sub/deeper",
+    "copy private checksum=131597",
+    "copy sub/deeper/mapped checksum=431616184",
+    "copy sub/empty checksum=0",
+    "directory-mode sub/deeper",
+    "directory-mode sub",
+];
 
 /// TREE-MIRROR R-fresh/R-incremental/R-exclusions and the AC-0 effect roster
 /// (durable invariant). The filesystem oracle is an independent lstat walk,
@@ -636,9 +692,47 @@ fn check_success(fixture: Fixture, excluded: Option<&str>) -> EffectObservation 
 /// Sync durability is not observable without a crash.
 #[test]
 fn mirror_trees_and_observe_the_operation_roster() {
-    let fresh = check_success(fresh_tree(), None);
-    let incremental = check_success(incremental_tree(), None);
-    let exclusions = check_success(excluded_tree(), Some("skip"));
+    let fixture = fresh_tree();
+    let fresh = check_success(&fixture, None);
+    // Literal fixture vectors, not counts from the observed plan or checksums
+    // read back from the manifest. They cover mapped, buffered and empty copies.
+    assert_report(
+        &fixture,
+        &fresh,
+        "prune-file=0 prune-directory=0 mkdir=2 copy=3 directory-mode=2 refuse=0\n",
+        FRESH_ACTIONS,
+    );
+    let fixture = incremental_tree();
+    let incremental = check_success(&fixture, None);
+    assert_report(
+        &fixture,
+        &incremental,
+        "prune-file=2 prune-directory=3 mkdir=0 copy=4 directory-mode=1 refuse=0\n",
+        &[
+            "prune-file replaced/nested/leaf",
+            "prune-file stale/leaf",
+            "prune-directory replaced/nested",
+            "prune-directory replaced",
+            "prune-directory stale",
+            "copy added checksum=43912858",
+            "copy changed checksum=554101704",
+            "copy replaced checksum=1514727463",
+            "copy kept/data checksum=826683897",
+            "directory-mode kept",
+        ],
+    );
+    let fixture = excluded_tree();
+    let exclusions = check_success(&fixture, Some("skip"));
+    assert_report(
+        &fixture,
+        &exclusions,
+        "prune-file=1 prune-directory=1 mkdir=0 copy=1 directory-mode=0 refuse=0\n",
+        &[
+            "prune-file skip/child",
+            "prune-directory skip",
+            "copy skip-sibling checksum=1925488727",
+        ],
+    );
     for operation in [
         Op::ConsoleIsTerminal,
         Op::ConsoleRead,
@@ -683,6 +777,14 @@ fn symlink_entries_are_reported_without_requesting_their_paths() {
     let observed = fixture.run(ARGS, b"");
     assert_exit(&observed, 1);
     assert_eq!(snapshot(&fixture.root.join("dst")), expected);
+    let mut actions = FRESH_ACTIONS.to_vec();
+    actions.extend(["refuse escape", "refuse link-directory", "refuse link-file"]);
+    assert_report(
+        &fixture,
+        &observed,
+        "prune-file=0 prune-directory=0 mkdir=2 copy=3 directory-mode=2 refuse=3\n",
+        &actions,
+    );
     let mut refused = observed
         .stderr
         .split(|b| *b == b'\n')
@@ -741,6 +843,75 @@ fn invalid_roots_and_unclean_destination_refuse_before_mutation() {
     assert!(!observed.effect_trace.iter().any(is_mutation));
 }
 
+/// TREE-MIRROR stdin budgets (durable invariant). At the byte cap,
+/// one-byte short reads still leave a call for EOF. One extra byte must
+/// refuse before the filesystem seam, even if the paths are all valid.
+#[test]
+fn exclusion_input_accepts_the_byte_cap_and_refuses_overflow() {
+    use ken_host::{CanonicalReplyV1 as Reply, ConsoleStreamV1};
+
+    fn reads(observed: &EffectObservation) -> impl Iterator<Item = &Outcome> {
+        observed.effect_trace.iter().filter_map(|event| {
+            matches!(
+                event.request,
+                Request::ConsoleRead {
+                    stream: ConsoleStreamV1::Stdin,
+                    ..
+                }
+            )
+            .then_some(&event.outcome)
+        })
+    }
+
+    // Use short valid names so this measures stdin, not long-path parsing.
+    // Only `skip` matches a fixture path and must affect the accepted mirror.
+    let fixture = || {
+        let f = Fixture::new();
+        f.directory("src/skip", 0o750);
+        f
+    };
+    let mut input = b"skip\n".to_vec();
+    input.extend(b"x\n".repeat(2045));
+    input.push(b'x');
+    assert_eq!(input.len(), 4096);
+    let accepted = fixture();
+    let observed = accepted.run_with_stdin_chunks(ARGS, &input, 1);
+    assert_exit(&observed, 0);
+    let mut outcomes = reads(&observed);
+    for byte in &input {
+        assert!(
+            matches!(outcomes.next(), Some(Outcome::Success(Reply::ReadChunk(bytes))) if bytes == &[*byte])
+        );
+    }
+    assert!(matches!(
+        outcomes.next(),
+        Some(Outcome::Success(Reply::ReadEof))
+    ));
+    assert_eq!(outcomes.next(), None, "4096 one-byte reads plus EOF");
+    let mut expected = snapshot(&accepted.root.join("src"));
+    expected.retain(|path, _| !path.starts_with("skip"));
+    assert_eq!(snapshot(&accepted.root.join("dst")), expected);
+
+    input.push(b'x');
+    let rejected = fixture();
+    let before = snapshot(&rejected.root);
+    let observed = rejected.run(ARGS, &input);
+    assert_exit(&observed, 2);
+    assert!(reads(&observed).any(
+        |reply| matches!(reply, Outcome::Success(Reply::ReadChunk(bytes)) if bytes == &input)
+    ));
+    assert!(observed.stdout.is_empty());
+    assert!(!observed.effect_trace.iter().any(fs_request));
+    assert!(
+        !observed
+            .effect_trace
+            .iter()
+            .any(|event| event.operation == Op::MappingWriteView),
+        "reject the oversized chunk before attempting to write it"
+    );
+    assert_eq!(snapshot(&rejected.root), before);
+}
+
 fn deep_tree(depth: usize) -> Fixture {
     let fixture = Fixture::new();
     let mut chain = String::from("src");
@@ -783,7 +954,7 @@ fn walk_limits_refuse_without_making_a_partial_mirror() {
 /// permitted directory still participates in a complete mirror.
 #[test]
 fn walks_under_the_depth_limit_still_mirror_completely() {
-    check_success(deep_tree(63), None);
+    check_success(&deep_tree(63), None);
 }
 
 /// TREE-MIRROR R-walk-limit control (durable invariant). Long names make
@@ -792,7 +963,7 @@ fn walks_under_the_depth_limit_still_mirror_completely() {
 fn walks_under_the_batch_limit_still_mirror_completely() {
     use ken_host::{CanonicalReplyV1 as Reply, ResourceBindingRole};
 
-    let observed = check_success(wide_tree(160, 255), None);
+    let observed = check_success(&wide_tree(160, 255), None);
     let source = observed
         .effect_trace
         .iter()
