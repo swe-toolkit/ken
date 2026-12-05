@@ -144,7 +144,7 @@ and the consumer checks each in its own scope:
 | Checked core | Emitted package; stable meaning, exact package provenance, and dependency closure | Refuses a mismatch in the carried package or dependency identities |
 | Runtime | Erasure result and selected target; profile-1 package provenance, not an independent digest | Refuses a binding to another package or target; has the same-package gap in §5.2 |
 | Report | Runtime analysis of the bound program and target | Refuses a stale report, mismatched target verdict, or a blocked phase gate presented as ready |
-| Native | Exact claimed native bytes and their producing run, or explicit unavailable/unsupported status | Refuses native evidence outside the matching checked-core, runtime, and report bindings |
+| Native | Explicit unavailable or unsupported status in profile 1; `available` is reserved for a later profile that types its digest (§5.4) | Refuses an `available` claim in profile 1; in any profile, refuses native evidence outside the matching checked-core, runtime, and report bindings |
 | Toolchain and provenance | Exact-run facts from their respective producers or explicit unavailable markers | Requires an evidence source or explicit marker; grants no proof authority |
 | Full envelope | Contract producer; canonical composition of the bindings and statuses | Detects stale or inconsistent envelope data; does not replace any individual check |
 
@@ -224,6 +224,23 @@ checked-core, runtime, and report bindings. A native artifact hash by itself is
 not enough to identify an executable Ken artifact. An `unavailable` or
 `unsupported` marker is part of the contract hash.
 
+Profile 1 does not admit `available`. It fixes no algorithm or byte domain
+for the native artifact hash, so an `available` status would carry a digest
+that no profile-1 consumer can type, recompute or compare. A profile-1
+producer emits only `unavailable` or `unsupported`, and a profile-1 consumer
+rejects an `available` status at the native-artifact binding before any use.
+A later profile may admit `available` only by typing this slot with an
+algorithm and the exact-bytes domain of the artifact named by `kind`. That
+changes a fingerprint type and requires a major bump (§8).
+
+**GAP on `9bae6ec6a`.** The v0 producer never emits `available`: its only
+native-status constructor returns `unsupported` or `unavailable`. The
+in-process validator still accepts a coherent `available` status. It checks
+the evidence lane, the required text, a present hash, `produced_from`
+against the checked-core, runtime and report bindings, a ready phase gate,
+and a supported target, but never the digest. No production path constructs
+that status, so the gap has no as-built consumer.
+
 ### 5.5 Toolchain and Backend Facts
 
 The toolchain binding records exact-run facts or explicit unavailable markers
@@ -293,11 +310,12 @@ algorithm identifier or dispatch.
 
 `dependency_semantic_hashes` values remain opaque strings and compare
 exactly, including in this contract. A textual prefix is not an algorithm
-identifier. An available native-artifact hash is imported evidence for the
-specified artifact kind, not computed by this envelope or a substitute for
-its package, runtime, or report bindings. Toolchain and attestation identities
-retain their respective evidence scopes; this profile adds no signature or
-attestation format.
+identifier. Profile 1 types no native-artifact hash because it admits no
+`available` status (§5.4). A later profile that admits one must give that
+slot its own row in this table. The slot is never computed by this envelope
+and never substitutes for its package, runtime, or report bindings.
+Toolchain and attestation identities retain their respective evidence
+scopes; this profile adds no signature or attestation format.
 
 Profile 1 preserves the existing canonical field encodings for the contract
 and the runtime report. For scalar fields these use a field name, a decimal
@@ -405,8 +423,9 @@ A closed pure target `main : Int` has:
 - a runtime-IR report whose carried artifact tuple matches that binding,
   whose selected target is in `supported_runtime_targets`, and whose native
   phase gate is ready;
-- a native-artifact binding that is either `available` with hash `Hn`, or
-  explicitly `unavailable` until emission exists; and
+- a native-artifact binding that is explicitly `unavailable` (profile 1
+  admits no `available` status; a later profile with a typed native digest
+  may admit one); and
 - explicit unavailable lanes for object/linker/library/interop claims.
 
 The contract may report tested native facts when exact-run evidence exists.
@@ -462,6 +481,8 @@ The conformance corpus for this chapter should mutate one dimension at a time:
 - a runtime artifact fingerprint that differs from the checked-core
   provenance value rejects;
 - stale report identity or report artifact identity mismatch rejects;
+- an `available` native-artifact status rejects under profile 1, even with
+  coherent `produced_from` bindings;
 - blocked `native_phase_gate` rejects any `available` native-artifact claim;
 - selected target absent from `supported_runtime_targets` rejects any starter
   executable claim;
