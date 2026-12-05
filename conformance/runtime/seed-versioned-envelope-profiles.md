@@ -140,8 +140,10 @@ field.
 - reachability: SPECIFIED; in-process-reachable by source inspection on base
   `9bae6ec6a679ac0141eb71c67cb04693360bd929`; production-producer GAP; not run.
   The current validator has an `Available` arm that can accept a coherent
-  value. The v0 producer constructs only `unavailable` or `unsupported`
-  statuses.
+  value. On base, executing this paired `available` variant would be accepted
+  by the v0 validator and fail the specified refusal. This is a source-derived
+  prediction, not an execution result. The v0 producer constructs only
+  `unavailable` or `unsupported` statuses.
 
 ## Pair discrimination
 
