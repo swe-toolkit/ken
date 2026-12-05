@@ -246,11 +246,27 @@ Both must return `42` for `41` and `9223372036854775809` for
 `9223372036854775808`. The latter input and result exceed `i64`, exercising
 the shared arena. These are required observations, not measurements.
 
-Results alone also pass if C lowers `f` from the checked package itself.
+In this separate-compilation case, C must return the value produced by
+L's linked adapter for `f`, not an equivalent value computed locally.
 Check that C's object has an undefined reference to `f`'s derived native
 name and contains no lowered unit for `f`'s body, and that L's archive
-member defines that name. Require both the native binding and the matching
-results.
+member defines that name. These checks alone do not show that C uses the
+adapter's result.
+
+To test that dependence, relink the exact same C object in an isolated
+test harness, replacing only the library implementation behind that name.
+Keep the target ABI and runtime support fixed. The control adapter obeys
+§4, succeeds on the same inputs, and writes `x + 2` instead of `x + 1`.
+C must now return `43` and `9223372036854775810`, respectively. A local
+`x + 1` with a dead reference, or a call whose result is discarded in
+favor of local `x + 1`, would still return the original values. This
+control specifies the behavior at the adapter boundary, not a call
+instruction, relocation kind, or object layout.
+
+The control substitutes native behavior only in the link harness; it is
+not a second valid provider for the checked declaration. The ordinary
+separate build must still validate and link the exact archive under §6.
+The control does not change admission or establish translation validity.
 
 ### 7.2 AC-2: Single-dimension refusals
 
