@@ -1,7 +1,7 @@
-# CheckedCorePackage v0
+# CheckedCorePackage profiles
 
-> Status: **DRAFT v0** (NC1). Normative for the stable
-> post-elaboration, kernel-admitted compiler input consumed by the Rust
+> Status: **DRAFT** (NC1). Profile 1 is `CheckedCorePackage v0`. Normative
+> for the stable post-elaboration, kernel-admitted input consumed by the Rust
 > bootstrap compiler. It defines the semantic artifact boundary before
 > erasure/runtime IR. It does not define native backend lowering, runtime IR,
 > ABI, layout, or compiler verification.
@@ -32,9 +32,11 @@ prove no new theorem, and do not expand the type-soundness TCB. A bad package
 reader may reject or miscompile; it cannot make an unchecked term into a Ken
 proof unless the kernel itself admits that term.
 
-This chapter defines the semantic contents of the artifact. Emitter-specific
-canonical bytes and stable-symbol spellings must preserve the value sets,
-coverage rules, and compatibility semantics defined here.
+The package's semantic contract is distinct from its wire profile. A profile
+fixes its kind, major version, canonical bytes, and fingerprint types; it
+must preserve the authority and coverage rules of this chapter. Profile 1
+uses the existing kind and `version = 0`; the number 1 is a profile label,
+not a new wire value.
 
 ### 1.1 NC4 Emitter and Validator
 
@@ -179,7 +181,31 @@ Unsupported `package_kind`, unsupported `version`, missing version, or a
 malformed header is a loud reject before semantic use. There is no downgrade,
 best-effort reader mode, inferred translation, or raw-source fallback.
 
-### 3.1 Hash Boundary
+### 3.1 Profile 1 Fingerprint Types and Hash Boundary
+
+Profile 1 fixes the type of each fingerprint slot by `(package_kind, version)`
+and the slot's role. There is no per-value algorithm identifier or algorithm
+dispatch. Each computed fingerprint below is an unsigned 64-bit FNV-1a value
+with offset basis `0xcbf29ce484222325` and prime `0x100000001b3`.
+
+| Slot | Algorithm | Canonical preimage domain | Boundary |
+|---|---|---|---|
+| `core_semantic_hash` | FNV-1a 64 | `CheckedCorePackage`, followed by `0` and the canonical semantic inputs | Checked declaration graph to dependency, erasure, and executable consumers |
+| `artifact_hash` | FNV-1a 64 | `CheckedCorePackageEnvelope`, followed by the header, semantic fingerprint, and canonical `CheckedCoreArtifact` payload | Exact package to provenance, erasure, and executable consumers |
+
+The domain tags are encoded strings, not bare prefixes. The canonical
+encoding uses unsigned big-endian 64-bit lengths and counts, including byte
+lengths for UTF-8 strings and byte strings. Stable maps and sets use stable
+key order (§3.2). The artifact preimage excludes its own fingerprint; the
+serialized package carries that fingerprint separately. Profile 1 preserves
+the existing encoding, including the earlier v0 empty-plan encoding (§4).
+
+The `dependency_semantic_hashes` values in profile 1 are opaque strings.
+Compare them exactly; a prefix such as `sha256:` is not a parsed algorithm
+identifier. The duplicated maps name one dependency closure. The header
+copy exposes the edges for inspection; the semantic copy commits them in the
+semantic fingerprint. Reject disagreement; neither copy corroborates the
+other by independent evidence.
 
 `core_semantic_hash` is the canonical hash of checked-core meaning. It includes
 the package kind and version, stable symbols, checked declarations, semantic
@@ -188,15 +214,28 @@ entries, Ω erasure plans when present, and dependency semantic hashes.
 It excludes raw source bytes, diagnostic-only source display data, and
 non-semantic annotations.
 
-`artifact_hash` is the hash of the serialized package artifact/provenance
-envelope. It may include source identity, source hashes, signatures, and
-non-semantic annotations as required by `63`.
+`artifact_hash` fingerprints the package envelope, not just the checked
+meaning. Profile 1 covers the header, the semantic fingerprint and payload,
+source identity, and serialized annotations. External signatures or
+attestations remain governed by `63`; a fingerprint is not an attestation.
+
+The package emitter supplies both fingerprints. Consumers recompute each
+against its own preimage: the semantic check catches a different declaration,
+trust boundary, or dependency graph presented as the same checked meaning;
+the artifact check catches different provenance or diagnostic data presented
+as the same package. Do not merge the slots. These are consistency checks
+between cooperating producers, not authentication against adversarial input.
+A fingerprint match is not a proof, a signature, or a collision-resistance
+claim. Before use, recheck the package and its bindings; for proof claims,
+recheck the checked declarations through the kernel (`18`, `63`). Preserve
+provenance and explicit unsupported or unavailable evidence. A package,
+Ward result, test, or monitor cannot promote a claim to `proved` (`71`).
 
 Two packages with the same checked core and semantic metadata but different
 comments, spans, formatting, or source spelling have the same
-`core_semantic_hash`. Changing a checked term, stable-symbol binding, semantic
-metadata entry, obligation, assumption, trust delta, unsupported semantic entry,
-or dependency semantic hash changes `core_semantic_hash`.
+`core_semantic_hash`. Changes to a checked term, stable-symbol binding,
+semantic metadata entry, obligation, assumption, trust delta, unsupported
+semantic entry, or dependency semantic hash change its canonical input.
 
 ### 3.2 Stable Symbols and Canonical Inputs
 
@@ -238,12 +277,11 @@ metadata, class/instance metadata, recursion metadata, effects/foreign
 metadata, obligations, assumptions, `trusted_base_delta`, Ω erasure plans,
 unsupported semantic entries, behavioral export references/hashes, and
 dependency semantic hashes.
-`artifact_hash` may additionally include source identity, source hashes,
-signatures, provenance, and non-semantic annotations. Changing comments, spans,
-formatting, source spelling, producer-local allocation order, or non-semantic
-annotations must not change `core_semantic_hash`; changing any semantic or
-trust input must change `core_semantic_hash` or a referenced dependency/export
-hash.
+Changing comments, spans, formatting, source spelling, producer-local
+allocation order, or non-semantic annotations must not change the semantic
+preimage. Changing a semantic or trust input changes that preimage or a
+referenced dependency/export input. This specifies hash participation, not
+collision freedom.
 
 ## 4. Required Sections
 
@@ -294,11 +332,11 @@ confers proof authority: a wrong plan can miscompile but cannot certify a
 Ken proof. Runtime consumers fail closed when a selected declaration lacks
 its plan (`47 §1`/§4).
 
-Unknown top-level semantic sections or unknown required features reject unless a
-selected, versioned translator explicitly handles them. Unknown entries inside
-the namespaced `annotations` lane may be ignored because they are not semantic.
-If no non-semantic annotations are present, the lane may be omitted; omission of
-`annotations` is equivalent to an empty non-semantic annotation set.
+Reject a missing or unknown kind or major version before semantic use.
+Under a known profile, ignore or preserve unknown metadata keys inside
+`annotations` as specified in §8. Reject unknown fields outside that lane
+and unknown required features. A consumer does not guess the meaning of
+an unknown field or honor a producer flag that marks it ignorable.
 
 ## 5. Declaration and Metadata Coverage
 
@@ -455,7 +493,9 @@ canonical field reordering, producer-local `GlobalId` allocation changes, or
 new non-semantic annotations may preserve v0 if every required v0 field keeps
 the same value set and interpretation.
 
-**Bump** when a required semantic field is added or removed, `empty`/missing
+**Bump** the major version or use a new kind when the fingerprint type
+changes or an annotation would acquire semantic force. Also bump when a
+required semantic field is added or removed, `empty`/missing
 semantics change, a default or value set changes, stable-symbol identity
 changes, hash participation changes, a core term/declaration encoding changes
 meaning, trust/obligation projection changes, unsupported/lowerability
@@ -466,7 +506,13 @@ recover meaning.
 source and target versions, maps every required field, recomputes semantic and
 artifact hashes, preserves or conservatively widens assumption/trust data, and
 fails loudly if any field cannot be translated. Translation produces a new
-artifact identity and is never implicit at a consume boundary.
+artifact identity and is never implicit at a consume boundary. A consumer
+of a later profile N rejects an older profile M unless a named translation
+from M to N is explicitly selected. Profile 1 is the first profile. The
+same numeric fingerprint under another algorithm does not authorize reuse:
+changing the algorithm changes the profile, which must be validated before
+any comparison. Archived packages retain their original profile and can
+be checked with its verifier without reinterpreting their fingerprints.
 
 ## 8. Unsupported and Extension Semantics
 
@@ -484,12 +530,17 @@ There are three separate cases:
    dependency closure reaches a lowering-blocking entry rejects before
    erasure/runtime IR, naming the stable symbol and reason. No consumer may
    reinterpret an absent entry as `supported`.
-3. **Non-semantic annotation.** `annotations` is an optional namespaced lane for
-   diagnostics, display, profiling notes, or provenance decoration. Unknown
-   annotations may be ignored, are excluded from `core_semantic_hash`, and are
-   included only in `artifact_hash` if serialized. A consumer must not branch on
-   an annotation to determine checked-core meaning. A missing `annotations`
-   lane is valid and means there are no non-semantic annotations.
+3. **Optional metadata.** `annotations` is an optional map from namespaced
+   strings to byte strings for diagnostics, display, profiling notes, or
+   provenance decoration. Its keys are not required features. A consumer may
+   preserve unknown entries or ignore their values for interpretation; it
+   still includes the supplied map when recomputing `artifact_hash`. A
+   missing map means an empty map and uses profile 1's empty-map encoding.
+   No annotation affects checked meaning, dependency resolution, authority,
+   obligations, trust, lowerability, or status. Adding a key cannot change a
+   consume verdict for an otherwise valid envelope with recomputed artifact
+   identity. A key that would change such a verdict must instead be a semantic
+   field of a new major profile.
 
 A producer that cannot represent the checked meaning of a declaration in v0 must
 not emit a v0 package for that declaration. The unsupported lane is for honest
@@ -571,7 +622,11 @@ artifacts once the emitter exists, then mutate one dimension at a time:
 - missing `package_kind`, missing `version`, or unsupported `version` rejects;
 - required section omitted rejects, while an explicit empty section can accept;
 - omitted `annotations` accepts and means no non-semantic annotations;
-- unknown semantic field rejects unless it is in `annotations`;
+- extension pair: an unknown namespaced key inside `annotations` accepts
+  with unchanged `core_semantic_hash` and a changed artifact preimage;
+  the corresponding unknown obligation or trust field outside the lane
+  rejects, even with refreshed envelope fingerprints. Accepting both is
+  not conformance;
 - dropped metadata, orphan metadata, or primitive/class/inductive/effect use
   without metadata rejects;
 - changing primitive partiality, data constructor recursion positions,
