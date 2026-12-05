@@ -104,9 +104,9 @@ to that same declaration, including its qualifications.
 | `40-runtime/43-termination.md` | `DRAFT v0` | Normative for the totality/partiality boundary. |
 | `40-runtime/44-capacity.md` | `Elaborated (X2 contract)` | Normative for observable capacity failure, logical isolation, and semantics-invisible reclamation; storage organization is private. |
 | `40-runtime/45-native-backend.md` | `DRAFT v0 (spec-design)` | Binding backend design for model, trust posture, and differential discipline; target choice remains open. |
-| `40-runtime/46-checked-core-package.md` | `DRAFT v0 (NC1)` | Normative for the stable checked-core compiler input and its stated exclusions. |
+| `40-runtime/46-checked-core-package.md` | `DRAFT (NC1); profile 1 = v0` | Normative for the stable checked-core compiler input and its stated exclusions. |
 | `40-runtime/47-erasure-runtime-ir.md` | `DRAFT v0 (NC5)` | Normative for erasure, runtime IR, loud refusal, and interpreter comparison; backend details are excluded. |
-| `40-runtime/48-executable-artifact-contract.md` | `DRAFT v0 (NC19)` | Normative for the executable-artifact contract and loud rejection rules; emission and ABI details are excluded. |
+| `40-runtime/48-executable-artifact-contract.md` | `DRAFT (NC19); profile 1 = v0` | Normative for the executable-artifact contract and loud rejection rules; emission and ABI details are excluded. |
 | `40-runtime/README.md` | `DRAFT v0` | Normative for the value/equality/callable/reference-semantics contract; private representation choices remain outside it. |
 | `50-stdlib/51-lawful-classes.md` | `DRAFT v0 (ES4-classes; SPEC-CORE-BOOL-EQ-FROM-IFF-PUBLIC §9)` | Binding pattern for lawful catalog entries: ordinary Ken, proved laws, and zero trusted-base delta. |
 | `50-stdlib/52-map.md` | `DRAFT v0 (VAL2 #8 / OQ-A)` | Binding operator-locked Map shape and proof discipline; the named staged proof history remains scoped as declared. |

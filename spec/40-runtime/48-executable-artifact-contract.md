@@ -1,8 +1,9 @@
-# ExecutableArtifactContract v0
+# ExecutableArtifactContract profiles
 
-> Status: **DRAFT v0** (NC19). Normative for the first native
-> executable-artifact contract above `CheckedCorePackage v0` and
-> `RuntimeProgram`. It defines identity binding, evidence lanes, unavailable
+> Status: **DRAFT** (NC19). Profile 1 is `ExecutableArtifactContract v0`.
+> Normative for the first native executable-artifact contract above
+> `CheckedCorePackage v0` and `RuntimeProgram`. It defines identity binding,
+> evidence lanes, unavailable
 > native claims, compatibility, and loud rejection rules for closed Ken-only
 > executable attempts. It does not define object emission, linker behavior,
 > ABI, interop, cross-package native linking, kernel rules, trusted
@@ -87,9 +88,12 @@ program-phase precondition, not a new semantic input. A later contract instance
 must still bind to its own exact checked-core, runtime, report, native, and
 toolchain artifacts.
 
-## 4. Contract Kind, Version, and Closed Schema
+## 4. Contract Kind, Version, and Profile Selection
 
-A v0 contract has a required header:
+The identity and evidence rules of this chapter are distinct from the wire
+profile. A profile fixes its canonical bytes and fingerprint types. Profile 1
+uses the existing `(contract_kind, version)` pair; the number 1 is a profile
+label, not a new wire value. Its required header is:
 
 - `contract_kind` is the semantic value `KenExecutableArtifactContract`.
 - `version` is the integer `0`.
@@ -98,14 +102,32 @@ A v0 contract has a required header:
 - `target` identifies the selected closed target by stable package-bound
   symbol or selected dependency-closure identity. This is not ordinary
   function-value identity (`41 §2.1`).
-- `contract_hash` is the canonical hash of the full contract fields defined by
-  this chapter.
+- `contract_hash` fingerprints the canonical envelope (§7).
 
-The v0 schema is closed. Unsupported `contract_kind`, unsupported `version`,
-missing kind/version, malformed header, missing required field, unknown
-semantic field, or unknown evidence status rejects before executable-artifact
-use. There is no downgrade, inferred translation, best-effort consume mode, or
+Apply the three-way rule before executable-artifact use:
+
+1. Reject a missing or unsupported `contract_kind` or major `version`,
+   including an unknown pair, rather than falling back to a known profile.
+2. Reject an unknown field outside `annotations`. It is a semantic field
+   for admission purposes; a consumer does not guess its meaning or honor
+   a producer flag claiming that it is ignorable. Missing required fields,
+   malformed values, and unknown evidence statuses also reject.
+3. For a known profile, `annotations` is an optional map from namespaced
+   strings to byte strings, as in `46 §8`. Ignore unknown keys for all
+   verdicts. A missing map means no annotations. No key, known or unknown,
+   can decide semantic identity, authority, evidence status, availability,
+   support, or acceptance. Adding a key to an otherwise valid envelope with
+   recomputed artifact identity leaves those verdicts unchanged. A field
+   that would affect a verdict must be semantic and requires a major bump.
+
+There is no downgrade, inferred translation, best-effort consume mode, or
 source reconstruction fallback.
+
+**GAP on `9bae6ec6a`.** The v0 producer emits no annotations, and the
+in-process validator has no slot for them and no byte reader. It can reject
+an unknown semantic field, but cannot exercise the accepted annotation rule.
+The Runtime annotations-lane follow-up does not block this profile or its
+native-library companion.
 
 Every required field must be present. When a fact is unavailable in NC19, the
 field carries an explicit `unavailable` marker with a reason and evidence lane.
@@ -114,7 +136,17 @@ Omission is invalid and is not equivalent to unavailable.
 ## 5. Required Identity Bindings
 
 An executable-artifact contract cannot describe native executable facts unless
-it binds all semantic authorities first.
+it binds all semantic authorities first. The producer records separate bindings
+and the consumer checks each in its own scope:
+
+| Binding | Source and scope | What the consuming check protects |
+|---|---|---|
+| Checked core | Emitted package; stable meaning, exact package provenance, and dependency closure | Refuses a mismatch in the carried package or dependency identities |
+| Runtime | Erasure result and selected target; profile-1 package provenance, not an independent digest | Refuses a binding to another package or target; has the same-package gap in §5.2 |
+| Report | Runtime analysis of the bound program and target | Refuses a stale report, mismatched target verdict, or a blocked phase gate presented as ready |
+| Native | Explicit unavailable or unsupported status in profile 1; `available` is reserved for a later profile that types its digest (§5.4) | Refuses an `available` claim in profile 1; in any profile, refuses native evidence outside the matching checked-core, runtime, and report bindings |
+| Toolchain and provenance | Exact-run facts from their respective producers or explicit unavailable markers | Requires an evidence source or explicit marker; grants no proof authority |
+| Full envelope | Contract producer; canonical composition of the bindings and statuses | Detects stale or inconsistent envelope data; does not replace any individual check |
 
 ### 5.1 Checked-Core Binding
 
@@ -127,24 +159,37 @@ The checked-core binding records:
 - checked-core package `artifact_hash`; and
 - dependency semantic hashes, either embedded or referenced by exact digest.
 
-These values are imported from the checked-core package. The executable
-contract does not recompute checked-core meaning from native bytes, reports,
+These values originate in the checked-core package. The v0 contract validator
+checks the carried values against the supplied `RuntimeProgram`, not an
+independently loaded package. Recheck the package, dependency bindings, and
+applicable provenance at their own consume boundaries (`46`, `63`);
+validation of this contract does not discharge those checks. The executable
+contract does not recover checked-core meaning from native bytes, reports,
 source paths, or toolchain facts.
 
 ### 5.2 Runtime Binding
 
-The runtime binding records the exact `RuntimeProgram` identity:
+Profile 1 binds the `RuntimeProgram` by its package identity,
+`core_semantic_hash`, `artifact_hash`, and selected target. The binding also
+records the evidence source. The first three fields must equal the
+checked-core binding; the selected target must match the contract target.
+A mismatch rejects before native-artifact use.
 
-- runtime package identity;
-- runtime `core_semantic_hash`;
-- runtime artifact hash;
-- selected target identity; and
-- runtime artifact evidence source.
+`runtime.artifact_hash` is the `CheckedCorePackage` artifact fingerprint
+carried into `RuntimeProgram` by erasure. It is provenance, not a hash
+computed over the operational artifact and not a native artifact hash.
+Retain both `checked_core.artifact_hash` and `runtime.artifact_hash` as
+separate slots and require equality. In v0 the validator checks both
+against the same supplied program value. The slots have one source and
+are not independent corroboration; removing one would change the envelope
+shape and the `contract_hash` preimage.
 
-The runtime package identity and `core_semantic_hash` must equal the
-checked-core binding. A mismatch rejects before native-artifact use. The runtime
-artifact hash identifies the backend-neutral operational artifact; it is not a
-native artifact hash.
+**GAP.** Different erasure implementations can produce two `RuntimeProgram`s
+from the same package for the same target with identical runtime bindings.
+Profile 1 cannot distinguish them by that binding. A toolchain fact is
+separate evidence, not runtime identity, and can be explicitly unavailable.
+An independently hashed runtime identity is deferred to the `SPEC-ALIGN-B1`
+remainder and requires a major bump (§8).
 
 ### 5.3 Report Binding
 
@@ -179,6 +224,23 @@ checked-core, runtime, and report bindings. A native artifact hash by itself is
 not enough to identify an executable Ken artifact. An `unavailable` or
 `unsupported` marker is part of the contract hash.
 
+Profile 1 does not admit `available`. It fixes no algorithm or byte domain
+for the native artifact hash, so an `available` status would carry a digest
+that no profile-1 consumer can type, recompute or compare. A profile-1
+producer emits only `unavailable` or `unsupported`, and a profile-1 consumer
+rejects an `available` status at the native-artifact binding before any use.
+A later profile may admit `available` only by typing this slot with an
+algorithm and the exact-bytes domain of the artifact named by `kind`. That
+changes a fingerprint type and requires a major bump (§8).
+
+**GAP on `9bae6ec6a`.** The v0 producer never emits `available`: its only
+native-status constructor returns `unsupported` or `unavailable`. The
+in-process validator still accepts a coherent `available` status. It checks
+the evidence lane, the required text, a present hash, `produced_from`
+against the checked-core, runtime and report bindings, a ready phase gate,
+and a supported target, but never the digest. No production path constructs
+that status, so the gap has no as-built consumer.
+
 ### 5.5 Toolchain and Backend Facts
 
 The toolchain binding records exact-run facts or explicit unavailable markers
@@ -212,7 +274,9 @@ Each claim in the contract declares its evidence lane. NC19 recognizes:
 
 The lane is normative. A consumer must not reinterpret an unavailable claim as
 tested, an unsupported target as comparison-unavailable, a tested native run as
-proved semantics, or a report gate as proof of compiler correctness.
+proved semantics, or a report gate as proof of compiler correctness. Native
+bytes, tests, Ward results, and monitors cannot promote a claim to `proved`
+(`71`).
 
 The required unavailable lanes for NC19 are:
 
@@ -230,10 +294,34 @@ If a future work package supplies exact evidence for any of these lanes, it
 does so by a versioned extension, bump, or explicit translation. NC19 v0 cannot
 make the lane available by prose.
 
-## 7. Hash Boundary
+## 7. Profile 1 Fingerprint Types and Hash Boundary
 
-`contract_hash` is the canonical hash of the v0 executable-artifact contract.
-It includes:
+Profile 1 fixes the algorithm and domain by kind, major version, and slot.
+Its computed fingerprints use unsigned 64-bit FNV-1a with offset basis
+`0xcbf29ce484222325` and prime `0x100000001b3`. There is no per-value
+algorithm identifier or dispatch.
+
+| Slot | Algorithm | Canonical preimage domain | Boundary |
+|---|---|---|---|
+| `contract_hash` | FNV-1a 64 | `contract_kind = KenExecutableArtifactContract`, followed by the version and canonical contract fields | Executable contract to packaging and evidence consumers |
+| `report.report_hash` and its references | FNV-1a 64 | `kind = RuntimeIrProgramReport`, followed by the canonical report fields | Runtime analysis report to executable contract and downstream evidence consumers |
+| Checked-core and runtime `core_semantic_hash` references | FNV-1a 64 | Imported `CheckedCorePackage` semantic domain (`46 §3.1`) | Package meaning to runtime, report, and native evidence bindings |
+| Checked-core and runtime `artifact_hash` references | FNV-1a 64 | Imported `CheckedCorePackageEnvelope` domain (`46 §3.1`) | Exact package provenance through erasure to report and native evidence bindings |
+
+`dependency_semantic_hashes` values remain opaque strings and compare
+exactly, including in this contract. A textual prefix is not an algorithm
+identifier. Profile 1 types no native-artifact hash because it admits no
+`available` status (§5.4). A later profile that admits one must give that
+slot its own row in this table. The slot is never computed by this envelope
+and never substitutes for its package, runtime, or report bindings.
+Toolchain and attestation identities retain their respective evidence
+scopes; this profile adds no signature or attestation format.
+
+Profile 1 preserves the existing canonical field encodings for the contract
+and the runtime report. For scalar fields these use a field name, a decimal
+UTF-8 byte count, and the value; collections use canonical order and an
+explicit count. These bytes are preimages, not a v0 decode interface.
+`contract_hash` excludes itself and includes:
 
 - contract kind and version;
 - target identity;
@@ -244,13 +332,29 @@ It includes:
 - toolchain/backend facts or explicit unavailable markers;
 - evidence lanes and evidence sources;
 - required NC19 unavailable lanes; and
-- compatibility/version metadata.
+- compatibility/version metadata; and
+- the `annotations` map when present (§4).
 
-`contract_hash` imports checked-core and runtime hashes as fields; it does not
-derive them from native bytes. Changing field order alone must not change the
-meaning when the canonical value set is identical. Changing any required value,
-evidence lane, unavailable marker, unsupported reason, target identity,
-artifact hash, or compatibility rule changes `contract_hash`.
+`contract_hash` imports checked-core and runtime fingerprints as fields; it
+does not derive them from native bytes. Changing field order alone must not
+change the preimage when the canonical value set is identical. A change to
+a required value, evidence lane, unavailable marker, unsupported reason,
+target identity, artifact fingerprint, or compatibility rule changes the
+preimage. A present `annotations` map is the final section of the preimage,
+after the `unknown_semantic_fields` collection (which every valid profile-1
+contract encodes as empty). It is encoded as the collection
+`annotations=[<n>:` , then one `entry={key=<k>:<key>;value=<v>:<value>;};`
+per entry in ascending byte-wise order of the UTF-8 key, then `];`. Here
+`<n>` is the decimal entry count, `<k>` and `<v>` are decimal byte counts,
+and `<value>` is the raw byte string. An absent map contributes no bytes,
+not even a tag or count.
+Thus v0 emission keeps exactly its original preimage and fingerprint.
+An added annotation changes artifact identity for the conformance pair,
+not semantic meaning or status.
+
+These fingerprints detect accidental mismatches and stale evidence between
+cooperating producers. They are not authentication against an adversarial
+producer; no verdict may rely on collision resistance.
 
 Native artifact hashes, object hashes, toolchain versions, provenance
 attestations, and report hashes are implementation/evidence identities. They
@@ -265,8 +369,10 @@ The compatibility rule is: preserve, bump, or translate explicitly.
 meaning, the same authority boundary, and the same
 available/unavailable/unsupported verdicts to the same contract payload.
 
-**Bump** when a required field is added or removed, a value set changes, an
-unknown field becomes meaningful, hash participation changes, missing versus
+**Bump** the major version or use a new kind when a fingerprint type or
+required value set changes, a required field is added or removed, an unknown
+or optional field becomes meaningful, hash participation changes beyond an
+allowed optional extension, missing versus
 unavailable semantics change, authority boundaries change, or any consumer
 would need source text, native bytes, or report prose to recover semantic
 meaning.
@@ -275,7 +381,14 @@ meaning.
 source and target versions, maps every required field, recomputes
 `contract_hash`, preserves checked-core/runtime identities, conservatively
 preserves or widens unavailable and unsupported lanes, and fails loudly if any
-field cannot be mapped. Translation is never implicit at a consume boundary.
+field cannot be mapped. A translator may drop annotations, but recomputes
+`contract_hash` for the new contract identity. Translation is never implicit
+at a consume boundary. A consumer of profile N rejects an older profile M
+unless a named M-to-N translator is explicitly selected. A digest with the
+same numeric value under another algorithm does not match: that algorithm
+requires a different profile, which must be validated before comparison.
+Archives can retain the original profile and verifier; do not reinterpret
+old fingerprints as new ones.
 
 ## 9. Unsupported and Unavailable Semantics
 
@@ -303,21 +416,23 @@ continue for this target or construct." The two states are not interchangeable.
 
 A closed pure target `main : Int` has:
 
-- a checked-core package binding with `core_semantic_hash = Hc`;
-- a runtime binding with the same package identity and `core_semantic_hash =
-  Hc`, plus runtime artifact hash `Hr`;
-- a runtime-IR report whose artifact identity matches `Hr`, whose selected
-  target is in `supported_runtime_targets`, and whose native phase gate is
-  ready;
-- a native-artifact binding that is either `available` with hash `Hn`, or
-  explicitly `unavailable` until emission exists; and
+- a checked-core package binding with `core_semantic_hash = Hc` and
+  `artifact_hash = Ha`;
+- a runtime binding with the same package identity, `core_semantic_hash =
+  Hc`, and package artifact fingerprint `Ha` as the checked-core binding;
+- a runtime-IR report whose carried artifact tuple matches that binding,
+  whose selected target is in `supported_runtime_targets`, and whose native
+  phase gate is ready;
+- a native-artifact binding that is explicitly `unavailable` (profile 1
+  admits no `available` status; a later profile with a typed native digest
+  may admit one); and
 - explicit unavailable lanes for object/linker/library/interop claims.
 
 The contract may report tested native facts when exact-run evidence exists.
 Those facts do not prove the checked-core term correct; the package/runtime
 bindings remain the semantic authorities.
 
-### 10.2 Stale Runtime Hash
+### 10.2 Stale Runtime Provenance
 
 If the checked-core binding names `core_semantic_hash = Hc` but the runtime
 binding names a runtime artifact produced from another package or another
@@ -356,15 +471,16 @@ The conformance corpus for this chapter should mutate one dimension at a time:
 
 - valid v0 with matching checked-core, runtime, report, and explicit native
   unavailable lanes accepts;
-- valid v0 with matching checked-core, runtime, report, and exact native
-  artifact identity accepts when native evidence exists;
 - missing `contract_kind`, missing `version`, or unsupported `version` rejects;
 - missing checked-core binding, runtime binding, report binding, or
   native-artifact binding rejects;
 - checked-core/runtime package identity mismatch rejects;
 - checked-core/runtime `core_semantic_hash` mismatch rejects;
-- stale runtime artifact hash rejects;
+- a runtime artifact fingerprint that differs from the checked-core
+  provenance value rejects;
 - stale report identity or report artifact identity mismatch rejects;
+- an `available` native-artifact status rejects under profile 1, even with
+  coherent `produced_from` bindings;
 - blocked `native_phase_gate` rejects any `available` native-artifact claim;
 - selected target absent from `supported_runtime_targets` rejects any starter
   executable claim;
@@ -372,7 +488,14 @@ The conformance corpus for this chapter should mutate one dimension at a time:
   `available`;
 - missing explicit unavailable marker rejects when native artifact status is not
   `available`;
-- unknown semantic field rejects;
+- extension pair: an unknown namespaced key inside `annotations` accepts
+  with refreshed `contract_hash` and unchanged semantic and evidence
+  verdicts; an unknown obligation or trust field outside that lane rejects
+  at the closed-schema check, even if the envelope fingerprint is refreshed.
+  Rejecting both or accepting both fails the pair. The accepted half is a
+  GAP on the v0 executable surface (§4); the rejected half is reachable
+  through the in-process unknown-semantic-field map. Reachability is not
+  an execution result;
 - native artifact/toolchain/report facts without exact checked-core and runtime
   binding reject;
 - object, linker, library ABI, C ABI, Rust interop, stable foreign ABI,
