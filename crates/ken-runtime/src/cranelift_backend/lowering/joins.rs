@@ -1749,7 +1749,17 @@ impl<'a> Lowering<'a> {
                 match join_plan.representation {
                     JoinResultRepresentation::NativeScalarPair => {
                         let (value, branch_kind) =
-                            self.merge_scalar_branch(builder, &join_plan, lowered, "Match")?;
+                            match self.merge_scalar_branch(builder, &join_plan, lowered, "Match") {
+                                Ok(merged) => merged,
+                                Err(refusal) => {
+                                    if std::mem::take(&mut self.scalar_operand_refused) {
+                                        if let Some(cell) = self.refused_scalar_join {
+                                            cell.set(Some(join_plan.origin));
+                                        }
+                                    }
+                                    return Err(refusal);
+                                }
+                            };
                         Self::record_scalar_merge_kind("Match", &mut merge_kind, branch_kind)?;
                         builder
                             .ins()
