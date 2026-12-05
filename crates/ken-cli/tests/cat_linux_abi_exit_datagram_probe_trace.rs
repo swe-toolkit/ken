@@ -152,6 +152,7 @@ fn exchange(
     source: &str,
     root: &Path,
     policy: &str,
+    budget: &str,
 ) -> (EffectObservation, EffectObservation, u16) {
     let address = reserve_pair();
     let port = address.port().to_string();
@@ -160,7 +161,7 @@ fn exchange(
     let client = run_mode(
         source,
         root,
-        &["client", "probe", &port, "2", "3", "3000", "10"],
+        &["client", "probe", &port, "2", budget, "3000", "10"],
     );
     let result = client.result.recv_timeout(CLIENT_BOUND);
     // SAFETY: the successful handshake follows claiming signals and opening
@@ -620,6 +621,34 @@ fn r3_trace(client: &EffectObservation, server: &EffectObservation) {
     );
 }
 
+fn replay_stream_trace(client: &EffectObservation, server: &EffectObservation) {
+    assert_eq!(events(client, Op::NetDatagramSendToNonblocking).count(), 0);
+    assert_eq!(
+        events(client, Op::NetConnect)
+            .filter(|e| matches!(e.outcome, Success(Reply::ResourceAcquired { .. })))
+            .count(),
+        2
+    );
+    // One request per accepted stream (the handshake and both exchanges),
+    // so each accepted stream carries exactly one 9-byte answer frame.
+    let accepted = events(server, Op::NetAcceptNonblocking)
+        .filter(|e| matches!(e.outcome, Success(Reply::ResourceAcquired { .. })))
+        .count();
+    let mut frames = std::collections::BTreeMap::new();
+    for send in events(server, Op::NetSendNonblocking) {
+        assert!(
+            matches!(send.request, Request::NetSendNonblocking { length: 9, .. }),
+            "stream reply was not one 9-byte frame: {send:?}"
+        );
+        *frames.entry(send.resource_bindings.clone()).or_insert(0) += 1;
+    }
+    assert_eq!(frames.len(), accepted, "streams answered: {frames:?}");
+    assert!(
+        frames.values().all(|&count| count == 1),
+        "a stream got more than one frame: {frames:?}"
+    );
+}
+
 fn trust_gate() {
     let mut env = ElabEnv::new().unwrap();
     for provider in [
@@ -668,8 +697,9 @@ fn trust_gate() {
 }
 
 /// Durable invariant. MEASURED: typed dispatch requests/replies and transcript
-/// fields witness the clean, retry, fallback and replay transitions, and the
-/// answer count of a datagram-only responder witnesses its decimal wake
+/// fields witness the clean, retry, fallback and replay transitions, a
+/// replaying responder answers each stream request with exactly one frame,
+/// and the answer count of a datagram-only responder witnesses its decimal wake
 /// budget (exactly 105; 4096 outlasts 20). CLAIMED: the example obeys these
 /// exercised rows. GAP: these are interpreter
 /// observations; identical listener requests do not prove source forwarding.
@@ -690,19 +720,19 @@ fn datagram_probe_interpreter_trace_r1_through_r4() {
     assert_eq!(events(&refused, Op::NetListenReusable).count(), 0);
 
     eprintln!("R1 clean");
-    let (client, server, port) = exchange(&app, root.path(), "answer");
+    let (client, server, port) = exchange(&app, root.path(), "answer", "3");
     check_accepts(&output(&client), "datagram", [1, 1]);
     r1_trace(&client, &server, port);
     eprintln!("R2 drop 2");
-    let (client, _, _) = exchange(&app, root.path(), "drop 2");
+    let (client, _, _) = exchange(&app, root.path(), "drop 2", "3");
     check_accepts(&output(&client), "datagram", [3, 1]);
     r2_trace(&client);
     eprintln!("R3 mute");
-    let (client, server, _) = exchange(&app, root.path(), "mute");
+    let (client, server, _) = exchange(&app, root.path(), "mute", "3");
     check_accepts(&output(&client), "stream", [3, 3]);
     r3_trace(&client, &server);
     eprintln!("R4 replay");
-    let (client, _, _) = exchange(&app, root.path(), "replay");
+    let (client, _, _) = exchange(&app, root.path(), "replay", "3");
     let lines = output(&client);
     let [first, _] = check_accepts(&lines, "datagram", [1, 1]);
     // The replayed exchange-1 answer must be rejected while exchange 2 is
@@ -720,6 +750,13 @@ fn datagram_probe_interpreter_trace_r1_through_r4() {
         lines[second_send..second_accept].contains(&Line::Drop(first)),
         "exchange 2 did not reject the replayed exchange-1 answer: {lines:?}"
     );
+    // Replay repeats a previous answer on datagram requests only. With a
+    // zero datagram budget both exchanges fall back to the stream at once,
+    // and the second stream request must still get exactly one frame.
+    eprintln!("R4 replay stream");
+    let (client, server, _) = exchange(&app, root.path(), "replay", "0");
+    check_accepts(&output(&client), "stream", [0, 0]);
+    replay_stream_trace(&client, &server);
     // The argv wake count is a byte-decimal Nat. An exact three-digit known
     // answer pins place values and a zero digit; the 4096 run, used by every
     // row above, must outlast twenty wakes under the same 8 MiB worker.

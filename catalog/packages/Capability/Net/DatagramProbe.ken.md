@@ -613,7 +613,7 @@ fn reply_request
         encode_answer id
       in
         match transport {
-          StreamRequest ↦ emit_reply ordinal previous frame (replays policy);
+          StreamRequest ↦ emit_reply ordinal previous frame False;
           DatagramRequest ↦
             match policy {
               AnswerAll ↦ emit_reply (Suc ordinal) previous frame False;
@@ -628,14 +628,6 @@ fn reply_request
                 }
             }
         }
-  }
-
-fn replays (policy : ProbePolicy) : Bool =
-  match policy {
-    ReplayPrevious ↦ True;
-    AnswerAll ↦ False;
-    DropFirst _ ↦ False;
-    MuteDatagrams ↦ False
   }
 
 fn emit_reply
@@ -1448,8 +1440,10 @@ ordinal of an answered datagram from the state before its `Answer` step.
 Start the responder with `responder_start` and choose one policy for the run.
 Pass the actual sender and the received frame to `responder_step`. Execute
 `responder_replies` and retain `responder_next`. Stream requests do not
-consume the drop policy's datagram quota. Malformed frames change neither the
-responder state nor its replies.
+consume the drop policy's datagram quota, and each receives exactly one
+answer frame: the replay policy repeats the previous answer only for datagram
+requests, because the client reads one frame per stream. Malformed frames
+change neither the responder state nor its replies.
 
 ## Laws & proofs
 
