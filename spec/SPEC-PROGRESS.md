@@ -107,6 +107,7 @@ to that same declaration, including its qualifications.
 | `40-runtime/46-checked-core-package.md` | `DRAFT (NC1); profile 1 = v0` | Normative for the stable checked-core compiler input and its stated exclusions. |
 | `40-runtime/47-erasure-runtime-ir.md` | `DRAFT v0 (NC5)` | Normative for erasure, runtime IR, loud refusal, and interpreter comparison; backend details are excluded. |
 | `40-runtime/48-executable-artifact-contract.md` | `DRAFT (NC19); profile 1 = v0` | Normative for the executable-artifact contract and loud rejection rules; emission and ABI details are excluded. |
+| `40-runtime/49-library-artifact-contract.md` | `DRAFT (SPEC-NATIVE-LIBRARY-CONTRACT); profile 1 = v0` | Stage 1 specifies the Linux Ken-to-Ken static archive and companion, canonical export binding, carrier ABI, pre-link refusals, and trust lanes. Stage 2 emission, kernel re-check from the companion, and separate-link evidence are not delivered. |
 | `40-runtime/README.md` | `DRAFT v0` | Normative for the value/equality/callable/reference-semantics contract; private representation choices remain outside it. |
 | `50-stdlib/51-lawful-classes.md` | `DRAFT v0 (ES4-classes; SPEC-CORE-BOOL-EQ-FROM-IFF-PUBLIC §9)` | Binding pattern for lawful catalog entries: ordinary Ken, proved laws, and zero trusted-base delta. |
 | `50-stdlib/52-map.md` | `DRAFT v0 (VAL2 #8 / OQ-A)` | Binding operator-locked Map shape and proof discipline; the named staged proof history remains scoped as declared. |
