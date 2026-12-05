@@ -16,7 +16,8 @@ use ken_elaborator::ElabEnv;
 use ken_host::{
     CanonicalOutcomeV1::Success, CanonicalReplyV1 as Reply, CanonicalRequestV1 as Request,
     DatagramReceiptV1 as Receipt, EffectEvent, EffectObservation, HostOpV1 as Op,
-    ReadinessInterestV1, ReadinessModeV1, ResourceKindV1, SocketAddressV1,
+    ReadinessInterestV1, ReadinessModeV1, ResourceBindingRole, ResourceKindV1, SocketAddressV1,
+    WriteProgressV1,
 };
 use ken_interp::PosixHost;
 use ken_kernel::{Decl, GlobalId};
@@ -630,22 +631,29 @@ fn replay_stream_trace(client: &EffectObservation, server: &EffectObservation) {
         2
     );
     // One request per accepted stream (the handshake and both exchanges),
-    // so each accepted stream carries exactly one 9-byte answer frame.
+    // so each accepted stream carries exactly one 9-byte answer frame. A
+    // send may complete short (spec 38) and the example then sends the rest,
+    // so measure the bytes transferred per stream, not the request count.
     let accepted = events(server, Op::NetAcceptNonblocking)
         .filter(|e| matches!(e.outcome, Success(Reply::ResourceAcquired { .. })))
         .count();
-    let mut frames = std::collections::BTreeMap::new();
+    let mut written = std::collections::BTreeMap::new();
     for send in events(server, Op::NetSendNonblocking) {
-        assert!(
-            matches!(send.request, Request::NetSendNonblocking { length: 9, .. }),
-            "stream reply was not one 9-byte frame: {send:?}"
-        );
-        *frames.entry(send.resource_bindings.clone()).or_insert(0) += 1;
+        let stream = send
+            .resource_bindings
+            .iter()
+            .find(|(role, _)| *role == ResourceBindingRole::File)
+            .map(|(_, identity)| *identity)
+            .expect("stream send names its socket");
+        // A send that made no progress transfers nothing; count only bytes.
+        if let Success(Reply::WriteProgress(WriteProgressV1::Wrote(count))) = send.outcome {
+            *written.entry(stream).or_insert(0) += count.get();
+        }
     }
-    assert_eq!(frames.len(), accepted, "streams answered: {frames:?}");
+    assert_eq!(written.len(), accepted, "streams answered: {written:?}");
     assert!(
-        frames.values().all(|&count| count == 1),
-        "a stream got more than one frame: {frames:?}"
+        written.values().all(|&bytes| bytes == 9),
+        "a stream did not carry exactly one 9-byte frame: {written:?}"
     );
 }
 
