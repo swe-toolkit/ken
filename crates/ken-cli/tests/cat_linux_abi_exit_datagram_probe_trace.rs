@@ -202,6 +202,78 @@ fn exchange(
     (client, server, address.port())
 }
 
+/// Drive a responder whose only wakes are datagram requests, one received
+/// per wake, and count its answers. With `stop_after`, stop sending at that
+/// many answers and claim-stop it with SIGTERM; otherwise send until it exits.
+fn wake_budget(
+    source: &str,
+    root: &Path,
+    wakes: &str,
+    stop_after: Option<u32>,
+) -> (u32, EffectObservation, u16) {
+    let address = reserve_pair();
+    let port = address.port().to_string();
+    let responder = run_mode(source, root, &["responder", &port, "answer", wakes]);
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut sent = 0u64;
+    let mut request = |udp: &UdpSocket| {
+        sent += 1;
+        udp.send_to(format!("Q{sent:08}").as_bytes(), address)
+            .unwrap();
+    };
+    let mut reply = [0; 64];
+    // Resend until the first answer. Every request the bound responder
+    // receives costs one wake and is answered, so answers are counted, not
+    // sends; a request sent before the bind is simply lost.
+    udp.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let end = Instant::now() + HANDSHAKE_BOUND;
+    loop {
+        request(&udp);
+        if udp.recv_from(&mut reply).is_ok() {
+            break;
+        }
+        assert!(
+            Instant::now() < end && !responder.worker.is_finished(),
+            "no first datagram answer for wakes={wakes}"
+        );
+    }
+    let mut answers = 1;
+    // A slow answer is retried rather than read as silence: only the
+    // responder's own exit ends the count.
+    while stop_after.is_none_or(|limit| answers < limit) && !responder.worker.is_finished() {
+        request(&udp);
+        if udp.recv_from(&mut reply).is_ok() {
+            answers += 1;
+        }
+    }
+    if stop_after.is_some() {
+        assert!(
+            !responder.worker.is_finished(),
+            "wakes={wakes}: responder exhausted its budget after {answers} answers"
+        );
+        // SAFETY: the responder answered, so it has claimed SIGTERM and
+        // opened its sockets. Signal this exact worker, as in `exchange`.
+        assert_eq!(
+            unsafe {
+                libc::syscall(
+                    libc::SYS_tgkill,
+                    libc::getpid(),
+                    responder.tid,
+                    libc::SIGTERM,
+                )
+            },
+            0
+        );
+    }
+    let observed = finish(responder, Duration::from_secs(15), "wake budget");
+    // Answers sent before the exit are already queued on loopback.
+    while udp.recv_from(&mut reply).is_ok() {
+        answers += 1;
+    }
+    (answers, observed, address.port())
+}
+
 fn address(port: u16) -> SocketAddressV1 {
     SocketAddressV1::Inet4 {
         octets: SERVER_IP,
@@ -596,8 +668,10 @@ fn trust_gate() {
 }
 
 /// Durable invariant. MEASURED: typed dispatch requests/replies and transcript
-/// fields witness the clean, retry, fallback and replay transitions. CLAIMED:
-/// the example obeys these four exercised rows. GAP: these are interpreter
+/// fields witness the clean, retry, fallback and replay transitions, and the
+/// answer count of a datagram-only responder witnesses its decimal wake
+/// budget (exactly 105; 4096 outlasts 20). CLAIMED: the example obeys these
+/// exercised rows. GAP: these are interpreter
 /// observations; identical listener requests do not prove source forwarding.
 #[test]
 fn datagram_probe_interpreter_trace_r1_through_r4() {
@@ -645,5 +719,28 @@ fn datagram_probe_interpreter_trace_r1_through_r4() {
     assert!(
         lines[second_send..second_accept].contains(&Line::Drop(first)),
         "exchange 2 did not reject the replayed exchange-1 answer: {lines:?}"
+    );
+    // The argv wake count is a byte-decimal Nat. An exact three-digit known
+    // answer pins place values and a zero digit; the 4096 run, used by every
+    // row above, must outlast twenty wakes under the same 8 MiB worker.
+    eprintln!("wakes 105");
+    let (answers, server, port) = wake_budget(&app, root.path(), "105", None);
+    assert_eq!(server.exit_status, 31, "wakes=105 exhausts with exit 31");
+    assert_eq!(answers, 105, "wakes=105 funds exactly 105 datagram wakes");
+    assert_eq!(
+        String::from_utf8_lossy(&server.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [format!("listening {port}")]
+    );
+    eprintln!("wakes 4096");
+    let (answers, server, port) = wake_budget(&app, root.path(), "4096", Some(20));
+    assert!(answers >= 20, "wakes=4096 answered only {answers}");
+    assert_eq!(server.exit_status, 0, "wakes=4096 stops on its claim");
+    assert_eq!(
+        String::from_utf8_lossy(&server.stdout)
+            .lines()
+            .collect::<Vec<_>>(),
+        [format!("listening {port}"), "stopped".into()]
     );
 }
