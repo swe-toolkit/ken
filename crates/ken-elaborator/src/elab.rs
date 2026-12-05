@@ -36,6 +36,9 @@ mod refinement_tests;
 #[cfg(test)]
 #[path = "elab/subset_sigma_census.rs"]
 mod subset_sigma_census;
+#[cfg(test)]
+#[path = "elab/scope_restore_tests.rs"]
+mod scope_restore_tests;
 
 use crate::ast::{
     BinOp, DefKeyword, Fixity, FixityAssoc, LiteralPat, NumLit, RecursiveResultSelector,
@@ -1075,6 +1078,20 @@ struct ElabCtx<'e> {
 enum SurfaceBindingTarget {
     Context(usize),
     Virtual(usize),
+}
+
+/// Leave a refinement split's scope. The pop is ordinary code, so every
+/// build profile restores the outer split; only the check is debug-only.
+fn leave_split(cx: &mut ElabCtx<'_>, split_id: u64) {
+    let popped = cx.active_splits.pop();
+    debug_assert_eq!(popped, Some(split_id));
+}
+
+/// Leave a hidden binder's scope: its recorded position is popped in
+/// ordinary code in every build profile; only the check is debug-only.
+fn leave_hidden_position(cx: &mut ElabCtx<'_>, position: usize) {
+    let popped = cx.hidden_positions.pop();
+    debug_assert_eq!(popped, Some(position));
 }
 
 impl<'e> ElabCtx<'e> {
@@ -2465,7 +2482,8 @@ impl<'a> SequencedBody<'a> {
 
     fn leave(&self, cx: &mut ElabCtx<'_>) {
         if matches!(self, SequencedBody::Scrutinee { .. } | SequencedBody::Application { .. }) {
-            debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+            let top = cx.ctx.len() - 1;
+            leave_hidden_position(cx, top);
         }
         cx.ctx.pop();
         cx.pop_let_latent();
@@ -2563,14 +2581,16 @@ fn check_let(
     let first = check_let_once(cx, ty_opt, rhs, body, expected, span, result_predicates, true);
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            check_let_once(cx, ty_opt, rhs, body, expected, span, result_predicates, true)
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                check_let_once(cx, ty_opt, rhs, body, expected, span, result_predicates, true)
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 
@@ -2658,7 +2678,8 @@ fn check_let_once(
     );
     cx.path_conditions.truncate(path_base);
     if convoy {
-        debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+        let top = cx.ctx.len() - 1;
+        leave_hidden_position(cx, top);
         cx.ctx.pop();
     }
     cx.ctx.pop();
@@ -2804,14 +2825,16 @@ fn check_if(
     let first = check_if_once(cx, condition, then_branch, else_branch, expected, span, result_predicates);
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            check_if_once(cx, condition, then_branch, else_branch, expected, span, result_predicates)
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                check_if_once(cx, condition, then_branch, else_branch, expected, span, result_predicates)
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 
@@ -2862,7 +2885,8 @@ fn check_if_branch(
     };
     cx.path_conditions.truncate(base);
     if convoy {
-        debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+        let top = cx.ctx.len() - 1;
+        leave_hidden_position(cx, top);
         cx.ctx.pop();
     }
     checked.map(|body| if convoy { Term::lam(equation, body) } else { body })
@@ -2884,14 +2908,16 @@ fn infer_if(
     let first = infer_if_once(cx, condition, then_branch, else_branch, span);
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            infer_if_once(cx, condition, then_branch, else_branch, span)
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                infer_if_once(cx, condition, then_branch, else_branch, span)
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 
@@ -2920,7 +2946,8 @@ fn infer_if_once(
     let then_result = infer(cx, then_branch);
     cx.path_conditions.truncate(base);
     if convoy {
-        debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+        let top = cx.ctx.len() - 1;
+        leave_hidden_position(cx, top);
         cx.ctx.pop();
     }
     let (then_core, then_ty) = then_result?;
@@ -2940,7 +2967,8 @@ fn infer_if_once(
     let else_result = check(cx, else_branch, &else_expected, else_branch.span());
     cx.path_conditions.truncate(base);
     if convoy {
-        debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+        let top = cx.ctx.len() - 1;
+        leave_hidden_position(cx, top);
         cx.ctx.pop();
     }
     let else_core = else_result?;
@@ -3864,14 +3892,16 @@ fn check_sequenced_scrutinee(
     let first = check_sequenced_bind(cx, &None, scrut, body.clone(), expected, span, predicates);
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            check_sequenced_bind(cx, &None, scrut, body, expected, span, predicates)
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                check_sequenced_bind(cx, &None, scrut, body, expected, span, predicates)
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 
@@ -10116,7 +10146,7 @@ fn check_constructor_convoy_branch(
             })
     });
     cx.path_conditions.truncate(path_base);
-    debug_assert_eq!(cx.hidden_positions.pop(), Some(position));
+    leave_hidden_position(cx, position);
     cx.ctx.pop();
     attempt.map(|body| Term::lam(branch_equation, body))
 }
@@ -11096,7 +11126,7 @@ fn check_match_dependent(
         cx, first, snapshot, split_id, scrut, equation, arms, expected, span, predicates,
     );
     cx.leave_match_latent();
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     cx.recursive_convoy_refused_splits.remove(&split_id);
     result
 }
@@ -14983,17 +15013,19 @@ fn infer_application_slot(
     let first = infer_sequenced_bind(cx, &None, argument, body, span);
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            infer_sequenced_bind(
-                cx, &None, argument,
-                SequencedBody::Application { expr: expr.clone(), slot }, span,
-            )
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                infer_sequenced_bind(
+                    cx, &None, argument,
+                    SequencedBody::Application { expr: expr.clone(), slot }, span,
+                )
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result.map(Some)
 }
 
@@ -15086,14 +15118,16 @@ fn infer_let(
     let first = infer_let_once(cx, ty_opt, rhs, body, span, true);
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            infer_let_once(cx, ty_opt, rhs, body, span, true)
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                infer_let_once(cx, ty_opt, rhs, body, span, true)
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 
@@ -15132,14 +15166,16 @@ fn infer_sequenced_scrutinee(
     let first = infer_sequenced_bind(cx, &None, scrut, body.clone(), span);
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            infer_sequenced_bind(cx, &None, scrut, body, span)
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                infer_sequenced_bind(cx, &None, scrut, body, span)
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 
@@ -15285,7 +15321,8 @@ fn infer_let_once(
     let inferred = infer(cx, body);
     cx.path_conditions.truncate(path_base);
     if convoy {
-        debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+        let top = cx.ctx.len() - 1;
+        leave_hidden_position(cx, top);
         cx.ctx.pop();
     }
     cx.ctx.pop();
@@ -26643,7 +26680,8 @@ fn assemble_literal_convoy(
     cx.push_match_binder(else_eq.clone(), MatchBinderOrigin::GeneratedEquation);
     cx.hidden_positions.push(position);
     let next = assemble_literal_convoy(cx, rest, fallback, result_ty, span, depth + 1);
-    debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+    let top = cx.ctx.len() - 1;
+    leave_hidden_position(cx, top);
     cx.ctx.pop();
     make_if_elim_with_convoy(
         cx, condition, Term::lam(then_eq, branch.clone()),
@@ -26678,20 +26716,22 @@ fn compile_literal_column(
     );
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            *ret_ty_slot = saved_result;
-            arm_used.clone_from_slice(&saved_used);
-            subsumed_by.clone_from_slice(&saved_subsumed);
-            compile_literal_column_once(
-                cx, arms, col_types, col_kinds, rows, real_depth_so_far,
-                top_span, root_frame_depth, ret_ty_slot, arm_used, subsumed_by,
-            )
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                *ret_ty_slot = saved_result;
+                arm_used.clone_from_slice(&saved_used);
+                subsumed_by.clone_from_slice(&saved_subsumed);
+                compile_literal_column_once(
+                    cx, arms, col_types, col_kinds, rows, real_depth_so_far,
+                    top_span, root_frame_depth, ret_ty_slot, arm_used, subsumed_by,
+                )
+            }
+            Err(error) => Err(error),
+        },
         other => other,
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 
@@ -26814,7 +26854,8 @@ fn compile_literal_column_once(
             cx.path_conditions.truncate(path_base);
             if convoy {
                 while cx.ctx.len() > proof_base {
-                    debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+                    let top = cx.ctx.len() - 1;
+                    leave_hidden_position(cx, top);
                     cx.ctx.pop();
                 }
             }
@@ -26836,7 +26877,8 @@ fn compile_literal_column_once(
         cx.path_conditions.truncate(path_base);
         if convoy {
             while cx.ctx.len() > proof_base {
-                debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+                let top = cx.ctx.len() - 1;
+                leave_hidden_position(cx, top);
                 cx.ctx.pop();
             }
         }
@@ -27696,7 +27738,8 @@ fn compile_match_matrix(
             (cx.path_conditions[frame_pos].condition,
                 cx.path_conditions[frame_pos].install_depth,
                 cx.path_conditions[frame_pos].witness_position) = previous;
-            debug_assert_eq!(cx.hidden_positions.pop(), Some(cx.ctx.len() - 1));
+            let top = cx.ctx.len() - 1;
+            leave_hidden_position(cx, top);
             cx.ctx.pop();
             Ok(Term::lam(proof_ty, inner?))
         }
@@ -28144,23 +28187,25 @@ fn build_ctor_buckets(
     );
     let result = match first {
         Err(ElabError::RefinementSplitDemand { split_id: requested, .. })
-            if requested == split_id => {
-            snapshot.rollback(cx)?;
-            cx.convoy_splits.insert(split_id);
-            *ret_ty_slot = saved_result;
-            arm_used.clone_from_slice(&saved_used);
-            subsumed_by.clone_from_slice(&saved_subsumed);
-            build_ctor_buckets_once(
-                cx, arms, ind0, d_id0, m0, params0, rows, tail_col_types,
-                tail_col_kinds, real_depth_so_far, top_span, root_frame_depth,
-                ret_ty_slot, arm_used, subsumed_by, allow_index_omission, indexed_root,
-                tail_under_split, split_level_args, split_column_type, split_span,
-                split_core, predicates, split_id, true,
-            ).map(|methods| (methods, true))
-        }
+            if requested == split_id => match snapshot.rollback(cx) {
+            Ok(()) => {
+                cx.convoy_splits.insert(split_id);
+                *ret_ty_slot = saved_result;
+                arm_used.clone_from_slice(&saved_used);
+                subsumed_by.clone_from_slice(&saved_subsumed);
+                build_ctor_buckets_once(
+                    cx, arms, ind0, d_id0, m0, params0, rows, tail_col_types,
+                    tail_col_kinds, real_depth_so_far, top_span, root_frame_depth,
+                    ret_ty_slot, arm_used, subsumed_by, allow_index_omission, indexed_root,
+                    tail_under_split, split_level_args, split_column_type, split_span,
+                    split_core, predicates, split_id, true,
+                ).map(|methods| (methods, true))
+            }
+            Err(error) => Err(error),
+        },
         other => other.map(|methods| (methods, false)),
     };
-    debug_assert_eq!(cx.active_splits.pop(), Some(split_id));
+    leave_split(cx, split_id);
     result
 }
 

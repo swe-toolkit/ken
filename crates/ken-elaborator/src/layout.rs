@@ -2126,7 +2126,8 @@ fn collect_let_segment<'a>(
     let mut segment = Vec::new();
     let mut names = std::collections::HashSet::new();
     for binding in bindings {
-        debug_assert!(names.insert(binding.name.as_str()));
+        let fresh = names.insert(binding.name.as_str());
+        debug_assert!(fresh);
         segment.push(binding);
     }
     let mut tail = body;
@@ -2205,6 +2206,24 @@ mod tests {
         assert_eq!(
             format_ken(source).unwrap(),
             "module M {\n  const a : Nat = Zero;\n  const b : Nat = Zero;\n}\n"
+        );
+    }
+
+    /// Durable invariant: distinct let scopes remain distinct on formatting.
+    /// The assertions-off run distinguishes the old debug-only insertion.
+    #[test]
+    fn formatting_preserves_let_rebinding_scope() {
+        let source = "const value : Nat = let x = Zero in let x = Suc x in x";
+        let formatted = format_ken(source).expect("format nested let scopes");
+        assert_eq!(
+            format_ken(&formatted).unwrap_or_else(|error| {
+                panic!("formatted rebinding must reparse: {error:?}\n{formatted}")
+            }),
+            formatted,
+        );
+        assert_eq!(
+            formatted,
+            "const value : Nat =\n  let\n    x = Zero\n  in\n    let x = Suc x in x\n"
         );
     }
 
