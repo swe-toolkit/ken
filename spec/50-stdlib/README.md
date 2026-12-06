@@ -618,6 +618,10 @@ sixth metric law in NatBox's definition block.
 Section 31 (SPEC-GEOMETRY-AREA-TRANSLATE) specifies `area::translate`:
 translating both corners by the same offset preserves area without an
 ordering premise. It brings NatBox to fifty public checked laws.
+Section 32 (SPEC-GEOMETRY-CONTAINS-TRANSLATE) specifies `contains::translate`:
+translating a box and a point by the same offsets leaves membership
+unchanged without an ordering premise. It brings NatBox to fifty-one
+public checked laws.
 Signed-coordinate geometry, Euclidean and floating-point distance,
 other dimensions, canonical empty boxes and point-set equality remain
 outside scope.
