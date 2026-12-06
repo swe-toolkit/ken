@@ -30,7 +30,8 @@
 > SPEC-LINEAR-ALGEBRA-ADD-CANCEL-LEFT §28;
 > SPEC-LINEAR-ALGEBRA-DOT-CAUCHY-SCHWARZ §29;
 > SPEC-LINEAR-ALGEBRA-TRACE-CAUCHY-SCHWARZ §30;
-> SPEC-LINEAR-ALGEBRA-MATRIX-VECTOR-FROBENIUS-BOUND §31).** Sections 1–6 and their
+> SPEC-LINEAR-ALGEBRA-MATRIX-VECTOR-FROBENIUS-BOUND §31;
+> SPEC-LINEAR-ALGEBRA-TRACE-TRANSPOSE-SWAP §33).** Sections 1–6 and their
 > twenty public checked laws are present in the catalog. Package-owned
 > tests check the authored §4–6 seeds against root-loaded exports; they
 > are not official conformance-runner runs or landed trust measurements.
@@ -2590,3 +2591,57 @@ execution of the assembled candidate or the conformance seed.
 
 The §§1–32 roster is twelve operations, seventy-six laws and eighty-eight
 public names. No operation or law type from §§1–31 changes.
+
+## 33. Moving the transpose across a trace pairing
+
+`Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
+checked theorem immediately after `trace_product_comm` and before
+`matrix_zero_of_trace_gram_zero` in its §2 definition fence:
+
+```ken
+pub theorem trace_transpose_swap
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m) (b : Vec (Vec Nat n) m)
+    : Equal Nat
+        (trace m (matrix_product m n m a (transpose m n b)))
+        (trace n (matrix_product n m n (transpose m n a) b))
+```
+
+Both matrices have shape `m` by `n`. The pairing is the same whether the
+transpose is on the second factor in the `m` by `m` product or on the
+first factor in the `n` by `n` product. The law equates the traces, not
+the matrices. There is no premise, including when `m` or `n` is zero.
+Clients apply `trace_transpose_swap m n a b`.
+
+Let `bt = transpose m n b` and `at = transpose m n a`. The proof first
+uses rectangular `trace_product_comm m n a bt` to move from the trace of
+`a × bt` to the trace of `bt × a`. The latter product is square of size
+`n`, so `sym` of `trace_transpose` permits transposing it under `trace n`.
+Then `transpose_product n m n bt a` reverses the factors, yielding
+`at × transpose n m bt`. A congruence on the right factor uses
+`transpose_invol m n b` to recover `b`; a congruence under `trace n`
+carries the product equality to the trace. `trans` composes the steps.
+The proof does not use the private `trace_row_dot_sum`. No helper,
+import, `Axiom`, kernel rule, surface feature or export outside NatMatrix
+is added.
+
+For `m = 1`, `n = 2`, `a = [[1, 2]]` and `b = [[3, 4]]`, the two traces
+are both `11`. Replacing `b` by `a` only in the right product gives trace
+`5`, so the altered equality is false. Architect D0 accepted the true
+closed equality by `Proved` and rejected the altered equality with
+`KernelRejected(TypeMismatch)`. Bare `Refl` also refused the true closed
+control in scratch, so it does not distinguish the two claims there.
+The open client uses the law with all four arguments open. The open twin
+uses that same application but pairs `a` with itself on the right; D0
+reported `KernelRejected(TypeMismatch)` for that probe. The isolated
+acceptance cases must give each twin a fresh copy of the accepted prefix
+and require refusal in its own declaration. D0 did not measure that
+isolation or span confinement. Bare open `Refl` and `Proved` results are
+not refusal requirements.
+
+Architect AC-0 (`evt_19pes05j2bvga`) measured identical exact trusted
+`GlobalId` sets (114 → 114) across the NatMatrix load and after the
+accepted prefix in scratch on `622aa86e1`. This is not assembled AC-T or
+official conformance evidence.
+
+The §§1–33 roster is twelve operations, seventy-seven laws and eighty-nine
+public names. No operation or law type from §§1–32 changes.
