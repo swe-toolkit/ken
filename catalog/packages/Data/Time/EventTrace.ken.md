@@ -59,8 +59,9 @@ it applies. `trace_merge_sorted_sort` follows the fixed point, then
 `trace_sort_append_sorted_suffix`. `event_shift` and `trace_shift` follow
 `event_singleton` in the public operation block. The nine window-sort
 helpers are followed by `trace_window_shift` and its two private helpers,
-then `trace_shift_merge` and its four private helpers, which close the
-definition fence.
+then `trace_shift_merge` and its four private helpers. The batch law
+`trace_shift_merge_all` follows those helpers and closes the definition
+fence.
 Windowing includes the lower bound
 but excludes the upper; a merge tie favors the left input without examining
 payloads. Membership uses Ω-valued `list_elem`, so neither a payload equality
@@ -5288,6 +5289,33 @@ theorem shift_merge_step
               tail_shift
       }
   }
+
+pub theorem trace_shift_merge_all
+      (p : Type) (k : Nat) (traces : List (List (Event p)))
+    : Equal
+        (List (Event p))
+        (trace_shift p k (trace_merge_all p traces))
+        (trace_merge_all p (map (List (Event p)) (List (Event p)) (trace_shift p k) traces)) =
+  match traces {
+    Nil ↦ Proved;
+    Cons t rest ↦
+      trans
+        (List (Event p))
+        (trace_shift p k (trace_merge p t (trace_merge_all p rest)))
+        (trace_merge p (trace_shift p k t) (trace_shift p k (trace_merge_all p rest)))
+        (trace_merge
+          p
+          (trace_shift p k t)
+          (trace_merge_all p (map (List (Event p)) (List (Event p)) (trace_shift p k) rest)))
+        (trace_shift_merge p k t (trace_merge_all p rest))
+        (cong
+          (List (Event p))
+          (List (Event p))
+          (trace_shift p k (trace_merge_all p rest))
+          (trace_merge_all p (map (List (Event p)) (List (Event p)) (trace_shift p k) rest))
+          (λzs. trace_merge p (trace_shift p k t) zs)
+          (trace_shift_merge_all p k rest))
+  }
 ```
 
 ## 3. Using it
@@ -5334,6 +5362,13 @@ that function. Shifting both heads preserves their timestamp comparison,
 so the two merges cannot choose different branches. Each matching branch
 lifts the appropriate induction hypothesis under `Cons` with the same
 shifted event, preserving payloads and left-first ties.
+
+`trace_shift_merge_all` inducts on the list of traces. The empty batch
+merges to the empty trace on both sides. In the cons case,
+`trace_shift_merge` rewrites the shifted head merge into a merge of the
+shifted head with the shifted merge of the remaining traces, and the
+recursive call on the tail lifts under `cong` with that shifted head as the
+fixed left argument. It needs no helper and no new import.
 
 Filtering preserves order by transitivity of the timestamp comparison even
 when intervening entries disappear. The generic sorted-filter proof and its
@@ -5618,7 +5653,7 @@ merging, not window multiplicity.
 1. **Public API.** `Event`, `MkEvent`, its two projections, the time
    comparison, ordering predicate, window predicate, `trace_window`,
    `trace_merge`, `trace_merge_all`, `event_singleton`, `event_shift`,
-   `trace_shift`, and forty-three checked laws form the package surface.
+   `trace_shift`, and forty-four checked laws form the package surface.
    The eleven public functions include the two shift operations; the
    other nine retain their types.
 2. **Source map.** [Definition](#2-definition) contains every public
@@ -5701,7 +5736,7 @@ merging, not window multiplicity.
    `lt_nat::add_cancel_r`; importing `lt_nat` supplies the attached proof.
    The shift/merge law reuses `leq_nat_add_right_equiv` through the private
    `event_before_shift`, with no new import.
-4. **Trusted-base delta.** Zero: all forty-three exported laws have checked
+4. **Trusted-base delta.** Zero: all forty-four exported laws have checked
    proof bodies, and this package adds no `Axiom` or primitive. Imported
    logical, numeric and collection providers retain their inherited trust.
 5. **Validation.** The
