@@ -82,6 +82,17 @@ the end of this run of sections.
   `clear_interval()` on close. **Never the convo `schedule_call`** — it posts its
   read into the space as a System event everyone sees, while `set_interval`
   wakes only your own session and posts nothing (COORDINATION §13).
+## Catalog package contracts: the completion gate
+
+The completion-law rule is in `spec-author.md` ("Catalog package contracts name
+their completion laws"). It applies at two points:
+
+- Do not route a new package contract to the conformance-validator until its
+  chapter has a `Completion laws` subsection.
+- Route a law WP on a package that is already complete only when its frame
+  names the client that needs the law. Otherwise return the frame to the
+  Steward in the WP thread, naming the missing client.
+
 ## Producer mode: level-discipline reconcile
 
 **Before handing a kernel WP to the Architect, run a level-discipline reconcile

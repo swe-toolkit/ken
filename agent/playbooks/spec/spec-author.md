@@ -27,6 +27,32 @@ copied or close-paraphrased copyleft source**. If your spec text would let a
 reader reconstruct a reference's code structure line-for-line, you have gone
 too far: describe the *what*, not the *how* of any particular implementation.
 
+## Catalog package contracts name their completion laws
+
+Operator, 2026-12-06: the spec states which laws a catalog package must prove
+to count as complete, and once they are proved the package is complete. The
+catalog then grows by adding useful packages, not by proving more laws in
+complete ones.
+
+- **Every package contract carries a `Completion laws` subsection.** List each
+  law by its public name and type, with one clause naming the client use it
+  serves. The package is complete when every listed law is proved in the
+  catalog at zero trust.
+- **Choose for "good enough" breadth.** List the laws a client needs to use the
+  package correctly: each operation's defining property, how the package's
+  operations interact, and any law a known consumer cites. Do not list a law
+  only because it is true. A mirror or closure of a listed law belongs on the
+  list only when a client needs it.
+- **A package already in the catalog with no list.** At your next touch of its
+  chapter, add the list from the laws its chapter already states. Do not grow
+  the list to create work.
+- **A law outside a complete package's list is an addition.** Specify it only
+  when the frame names the client that needs it: a package, a program, or a
+  spec chapter. Without that client, return the frame to the Steward.
+
+You will be tempted to list every law the D0 can prove. Each one costs a full
+spec, seed, catalog and review cycle, paid instead of the next package.
+
 ## Grounding
 
 - **Ground every premise (§7):** to claim "the spec says X" or "the correct
