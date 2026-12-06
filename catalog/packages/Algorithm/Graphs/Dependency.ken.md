@@ -1183,6 +1183,23 @@ pub theorem dependency_finds_cycle
     HasCycle found ↦ Proved
   }
 
+pub theorem dependency_finds_order_edgeless
+      (q : Type) (fq : Finite q) (d : DecEq q)
+    : Equal Bool
+        (order_found
+          q
+          d
+          (graph_edgeless q)
+          (dependency_order_or_cycle q fq d (graph_edgeless q)))
+        True =
+  match dependency_order_or_cycle q fq d (graph_edgeless q) {
+    HasOrder found ↦ Proved;
+    HasCycle cycle ↦
+      match cycle {
+        MkCycle s next first rest ↦ absurd first
+      }
+  }
+
 pub theorem contains_sound
       (q : Type) (d : DecEq q) (x : q) (xs : List q)
     : Equal Bool (contains q d x xs) True → list_elem q x xs =
@@ -1294,7 +1311,8 @@ const reaches_false : Bool = graph_reachable Bool bool_finite forward True (λv.
 
 The order and cycle laws match on `dependency_order_or_cycle` and refute the
 impossible arm with `cycle_refutes_order`, so they hold whatever the search
-order.
+order. `dependency_finds_order_edgeless` needs no supplied order: on the
+edgeless graph a cycle's first edge is `False`, which refutes the cycle arm.
 
 `topo_order_reverse` rebuilds an order on the reversed graph using the
 reversed vertex list. `DC.reverse::perm` carries distinctness and coverage
@@ -3788,8 +3806,9 @@ constructors (`MkGraph`, `WalkHere`, `WalkStep`, `MkCycle`, `MkReach`,
 `ordered_vertices`, `topo_order_edge_antitone`, `topo_order_reverse`,
 `topo_order_union`, `dependency_order_or_cycle`, `order_found`,
 `graph_from_successors`, and `successors_append`. Its one public constant is
-`graph_edgeless`. Forty-seven kernel-checked theorems expose the laws, including
-`dependency_finds_order`, `dependency_finds_cycle`, the appended-list edge
+`graph_edgeless`. Forty-eight kernel-checked theorems expose the laws, including
+`dependency_finds_order`, `dependency_finds_cycle`,
+`dependency_finds_order_edgeless`, the appended-list edge
 equation, `topo_order_reverse_vertices`, `topo_order_union_vertices`,
 `graph_reachable_edgeless`, `graph_reachable_edge_equiv`,
 `graph_union_reachable_edgeless`, `graph_reachable_target_or`,
@@ -3868,7 +3887,12 @@ trusted identities, checks both endpoint decisions before and after joining
 the chain with its reverse, and refuses the directed swap. The order-decision
 package test checks the three exports and exact trusted identities, applies
 both open laws, and distinguishes the order and cycle answers with closed
-controls and refused twins. These package tests stand in for neither official
+controls and refused twins. The §30 edgeless order-decision package test
+checks the law by selective import, compares exact trusted identities and
+checks `edgeless_walk_start`'s import boundary. It applies the law to open
+evidence, shows by closed controls that the edgeless graph answers with an
+order and the self-loop graph with a cycle, and refuses the self-loop
+graph's order claim. These package tests stand in for neither official
 conformance-runner execution nor CI, and do not establish execution of the §2
 seed.
 
