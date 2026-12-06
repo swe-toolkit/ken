@@ -2279,6 +2279,10 @@ impl<'a> Lowering<'a> {
                     LoweringCause::PlannerInvariant,
                     "an emitted checked call has no defining unit".to_string(),
                 ))?;
+                let admitted_repeat = self.recursive_call_markers.take_repeat_admission(
+                    self.defining_function_id,
+                    (owner, call_template_id),
+                );
                 let ledger = self.checked_call_ledger.as_mut().ok_or_else(|| {
                     backend_module(LoweringCause::PlannerInvariant,
                         "a checked declaration-unit call was emitted outside the unit bundle pass"
@@ -2314,11 +2318,11 @@ impl<'a> Lowering<'a> {
                     callee: emitted_callee,
                     resolved: target_function,
                 };
-                ledger.record_emitted(owner, call_template_id, record)?;
+                ledger.record_emitted(owner, call_template_id, call, record, admitted_repeat)?;
                 #[cfg(test)]
                 match mutation {
                     D5CloseoutMutation::DuplicateLedgerEntry => {
-                        ledger.record_emitted(owner, call_template_id, record)?;
+                        ledger.record_emitted(owner, call_template_id, call, record, false)?;
                     }
                     D5CloseoutMutation::ExtraLedgerEntry => {
                         // ⚠ Keyed off the real template so each call site adds a
@@ -2326,7 +2330,7 @@ impl<'a> Lowering<'a> {
                         // the duplicate check at the second call site instead, and
                         // this row would measure duplication rather than the
                         // planned-set membership it names.
-                        ledger.record_emitted(owner, call_template_id ^ u64::MAX, record)?;
+                        ledger.record_emitted(owner, call_template_id ^ u64::MAX, call, record, false)?;
                     }
                     D5CloseoutMutation::Exact
                     | D5CloseoutMutation::SuppressLedgerEntry

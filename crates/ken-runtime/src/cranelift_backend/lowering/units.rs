@@ -1845,8 +1845,9 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
 /// oriented plan's own `recursive_calls` identities; `consumed` is what the
 /// affine marker machinery actually took; `emitted` is recorded only after the
 /// `Inst` exists, from the emitted call itself. Set equality across the three
-/// is what "every planned checked call became exactly one correct direct call,
-/// and no other checked call was emitted" means.
+/// is what "every planned checked call became a correct direct call, and no
+/// other checked call was emitted" means. A repeated emission needs an affine
+/// marker admission and a finished-CFG exclusivity proof.
 ///
 /// ⛔ **Sets, not counts.** Two populations of the same size can differ, and a
 /// length comparison would pass for one that swapped a template for another.
@@ -1862,7 +1863,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
 #[derive(Debug, Default)]
 pub(in crate::cranelift_backend) struct CheckedCallLedger {
     planned: BTreeSet<(PredeclaredFunctionId, u64)>,
-    emitted: BTreeMap<(PredeclaredFunctionId, u64), CheckedCallRecord>,
+    emitted: BTreeMap<RecursiveCallKey, (CheckedCallRecord, BTreeSet<cranelift_codegen::ir::Inst>)>,
 }
 
 /// One emitted checked call, bound to the exact occurrence and target the
@@ -1902,9 +1903,8 @@ impl CheckedCallLedger {
                         return Err(backend_module(LoweringCause::PlannerInvariant,
                             "unplanned checked recursive template in one unit".to_string()));
                     }
-                    // This is the set of obligations, not an affine use count.
-                    // A repeated source marker does not mint a second obligation;
-                    // the lowering consumer rejects its second use in this unit.
+                    // Repeating the same marker on exclusive paths in the
+                    // finished function does not mint a second obligation.
                     ledger.planned.insert((unit.function(), *call_template_id));
                     represented.insert(*call_template_id);
                 }
@@ -1923,16 +1923,25 @@ impl CheckedCallLedger {
         &mut self,
         owner: PredeclaredFunctionId,
         call_template_id: u64,
+        inst: cranelift_codegen::ir::Inst,
         record: CheckedCallRecord,
+        admitted_repeat: bool,
     ) -> Result<(), CraneliftBackendError> {
-        if self.emitted.insert((owner, call_template_id), record).is_some() {
-            return Err(backend_module(
-                LoweringCause::PlannerInvariant,
-                "one checked recursive call template emitted more than one declaration-unit call"
-                    .to_string(),
-            ));
+        match self.emitted.entry((owner, call_template_id)) {
+            std::collections::btree_map::Entry::Vacant(entry) if !admitted_repeat => {
+                entry.insert((record, BTreeSet::from([inst])));
+                Ok(())
+            }
+            std::collections::btree_map::Entry::Occupied(mut entry) if admitted_repeat => {
+                let (prior, instructions) = entry.get_mut();
+                // Marker admission is provisional until the finished CFG check.
+                if *prior != record || record.callee != record.resolved || !instructions.insert(inst) {
+                    return Err(unadmitted_checked_call_repeat());
+                }
+                Ok(())
+            }
+            _ => Err(unadmitted_checked_call_repeat()),
         }
-        Ok(())
     }
 
     /// **Planned = consumed = emitted, before the artifact is published.**
@@ -1960,7 +1969,7 @@ impl CheckedCallLedger {
         // ⛔ The callee is the one decoded from the emitted instruction; a
         // tuple that disagrees here is a call that went somewhere the planner
         // did not resolve.
-        for ((owner, call_template_id), record) in &self.emitted {
+        for ((owner, call_template_id), (record, _)) in &self.emitted {
             if record.callee != record.resolved {
                 return Err(backend_module(
                     LoweringCause::PlannerInvariant,
@@ -1973,6 +1982,25 @@ impl CheckedCallLedger {
             }
         }
         Ok(())
+    }
+}
+
+fn unadmitted_checked_call_repeat() -> CraneliftBackendError {
+    backend_module(
+        LoweringCause::PlannerInvariant,
+        "one checked recursive call template emitted more than one declaration-unit call".to_string(),
+    )
+}
+
+impl Lowering<'_> {
+    fn define_finished_function<M: Module>(
+        &mut self,
+        module: &mut M,
+        id: FuncId,
+        ctx: &mut cranelift_codegen::Context,
+    ) -> Result<(), CraneliftBackendError> {
+        self.recursive_call_markers.finish_function(id, &ctx.func)?;
+        define_native_function(module, id, ctx)
     }
 }
 
@@ -8683,7 +8711,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        define_native_function(module, id, &mut ctx)?;
+        compiler.define_finished_function(module, id, &mut ctx)?;
         defined += 1;
     }
     Ok(defined)
@@ -9033,7 +9061,7 @@ pub(super) fn define_root_adapter<M: Module>(
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
     check_function_entity_capacity(&ctx.func, "define")?;
-    define_native_function(module, adapter_id, &mut ctx)
+    compiler.define_finished_function(module, adapter_id, &mut ctx)
 }
 
 /// **`D2` — define every declared unit against its declared activation frame.**
@@ -11046,7 +11074,7 @@ pub(super) fn define_unit_bodies<M: Module>(
                 "the checked call ledger went missing".to_string(),
             )
         })?
-        .close(&compiler.consumed_recursive_call_templates)?;
+        .close(&compiler.recursive_call_markers.first.keys().copied().collect())?;
     root_result.ok_or_else(|| {
         backend_module(
             LoweringCause::PlannerInvariant,
@@ -11241,7 +11269,7 @@ fn define_transfer_helper_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        define_native_function(module, id, &mut ctx)?;
+        compiler.define_finished_function(module, id, &mut ctx)?;
     }
     Ok(())
 }
@@ -12043,7 +12071,7 @@ fn define_unit_body<M: Module>(
     #[cfg(any(test, feature = "px8-ds-test-support"))]
     record_native_function_entity_size(&ctx.func);
     check_function_entity_capacity(&ctx.func, "define")?;
-    define_native_function(module, id, &mut ctx)?;
+    compiler.define_finished_function(module, id, &mut ctx)?;
     define_transfer_helper_bodies(module, compiler, helpers, &transfer_helpers, &transfer_helper_ids)?;
     // ⛔ Counted HERE, adjacent to `define_function`, and NOT at the call site
     // in the loop above -- where it was first written and where it was
@@ -12992,6 +13020,7 @@ fn call_may_access_location(
 
 pub(super) fn close_and_define_staged_result_bodies<M: Module>(
     module: &mut M,
+    compiler: &mut Lowering<'_>,
     helpers: ArtifactHelpers<'_>,
     mut staged: Vec<StagedResultBody>,
 ) -> Result<(), CraneliftBackendError> {
@@ -13456,7 +13485,7 @@ pub(super) fn close_and_define_staged_result_bodies<M: Module>(
         #[cfg(any(test, feature = "px8-ds-test-support"))]
         record_native_function_entity_size(&ctx.func);
         check_function_entity_capacity(&ctx.func, "define")?;
-        define_native_function(module, body.target, &mut ctx)?;
+        compiler.define_finished_function(module, body.target, &mut ctx)?;
     }
     Ok(())
 }

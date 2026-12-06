@@ -1,0 +1,39 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr, ResourceBracketResult,
+    ResourceBracketOk, withBuffer)
+
+proc loop (buffer : BufferHandle) (n : Nat) (acc : UInt8)
+    : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  match n {
+    Zero ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 acc);
+    Suc m ↦
+      host_bind AFull (Result ResourceError BufferSpan) (ResourceBodyResult Unit UInt8)
+        (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+        (λanswer.
+          match answer {
+            Ok _ ↦ loop buffer m (40 : UInt8);
+            Err _ ↦ host_pure AFull (ResourceBodyResult Unit UInt8) (ResourceBodyOk Unit UInt8 (41 : UInt8))
+          })
+  }
+
+proc body (buffer : BufferHandle) : HostIO AFull (ResourceBodyResult Unit UInt8) visits [FS] =
+  loop buffer (Suc (Suc (Suc Zero))) (7 : UInt8)
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit UInt8))
+    ExitCode
+    (withBuffer AFull Unit UInt8 (16 : Int) body)
+    (λanswer.
+      match answer {
+        Ok (ResourceBracketOk v) ↦ host_pure AFull ExitCode (ExitCode.Failure v);
+        Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8));
+        Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure (2 : UInt8))
+      })

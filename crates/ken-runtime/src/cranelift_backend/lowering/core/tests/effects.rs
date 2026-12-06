@@ -83,7 +83,7 @@ fn run_checked_bounded_nat_fixture(
         checked_frame_events: None,
         checked_call_token_events: None,
         active_subcontinuation_frame: None,
-        consumed_recursive_call_templates: BTreeSet::new(),
+        recursive_call_markers: Default::default(),
         pending_recursive_call: None,
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),

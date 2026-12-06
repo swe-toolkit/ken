@@ -3205,7 +3205,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         checked_frame_events: None,
         checked_call_token_events: None,
         active_subcontinuation_frame: None,
-        consumed_recursive_call_templates: BTreeSet::new(),
+        recursive_call_markers: Default::default(),
         pending_recursive_call: None,
         pending_computational_ih_call: None,
         active_recursive_invocations: Vec::new(),
@@ -3366,6 +3366,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
             staged_result_bodies.extend(staged_response_owners);
             super::units::close_and_define_staged_result_bodies(
                 &mut module,
+                &mut compiler,
                 helpers,
                 staged_result_bodies,
             )?;
@@ -3381,6 +3382,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
                 process_mode,
                 project_public_scalar_root,
             )?;
+            compiler.recursive_call_markers.close()?;
             // Every generated `Function` that can own a causal token now exists
             // and has recorded itself, so the composite closeout runs here.
             //
@@ -4119,7 +4121,7 @@ impl<'a> Lowering<'a> {
                 body,
                 ..
             } => {
-                let instance = self.enter_checked_recursive_invocation(*call_template_id, body)?;
+                let instance = self.enter_checked_recursive_invocation(builder, *call_template_id, body)?;
                 let body = self.child_occurrence(static_origin, 0, body)?;
                 let result = self.lower_computational_producer_expr(
                     builder,
@@ -17773,7 +17775,7 @@ impl<'a> Lowering<'a> {
                 ..
             } => {
                 let instance =
-                    self.enter_checked_recursive_invocation(*call_template_id, body)?;
+                    self.enter_checked_recursive_invocation(builder, *call_template_id, body)?;
                 let body = self.child_occurrence(static_origin, 0, body)?;
                 let result = self.lower_expr(builder, body, env);
                 self.leave_checked_recursive_invocation(instance)?;
