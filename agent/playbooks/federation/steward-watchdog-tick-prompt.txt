@@ -21,7 +21,8 @@ Confirm the lieutenant owns any SHA already marked `ROUTED:`.
 one seat is Working or the row names a real blocker, event, and owner. Do not
 read roster history; none belongs in that file.
 
-4. DROPPED DELIVERY. A kicked seat idle at the composer is stalled. Reuse the
+4. DROPPED DELIVERY. A kicked seat idle at the composer is stalled. Text at
+its prompt is harness hint text, not unsent input; ignore it. Reuse the
 existing WP anchor, repair transport once, and confirm Working. Rouse the leader
 before a worker. A seat idle to wait for the build lock is stalled when
 `lsof /tmp/ken-build-locks/build.lock` shows the lock free, when no run of
