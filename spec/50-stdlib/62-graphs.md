@@ -2389,3 +2389,58 @@ message is required.
 
 The roster through §29 is twenty-four public functions, forty-seven public
 theorems and one public constant. No §§1–28 operation or law type changes.
+
+## 30. The decision finds an order for an edgeless graph
+
+> **Section 30 status: DRAFT v0 (SPEC-GRAPHS-EDGELESS-ORDER-FOUND).**
+> Architect AC-0 (`evt_132ysxbrz39y6`) checked the law in scratch on
+> `6693bb1d4`. This is scratch evidence, not an assembled AC-T run.
+
+`Algorithm.Graphs.Dependency` must export this public Transparent checked
+law in its §2 fence, immediately after `dependency_finds_cycle` and before
+`contains_sound`. The three §29 declarations stay contiguous:
+
+```ken
+pub theorem dependency_finds_order_edgeless
+      (q : Type) (fq : Finite q) (d : DecEq q)
+    : Equal Bool
+        (order_found q d (graph_edgeless q) (dependency_order_or_cycle q fq d (graph_edgeless q)))
+        True
+```
+
+On `graph_edgeless q`, the actual decision returns `HasOrder`, so its
+`order_found` projection is `True`. The client supplies only the displayed
+finite-carrier and decidable-equality evidence, not a `TopoOrder` witness.
+The law does not prescribe which order the decision returns.
+
+The proof matches `dependency_order_or_cycle q fq d (graph_edgeless q)`
+exactly as written in the goal. In `HasOrder`, the classifier reduces to
+`True` and `Proved` closes the goal. In `HasCycle`, destructuring `MkCycle`
+exposes the first edge's evidence, which reduces to `Equal Bool False True`
+because the graph has no edges. `absurd` eliminates that evidence inline.
+The proof uses neither `dependency_finds_order` nor the private
+`edgeless_walk_start`, which stays private and unchanged. No helper,
+import, `Axiom`, kernel rule, surface feature or export outside Dependency
+is added.
+
+The open client applies `dependency_finds_order_edgeless q fq d` with all
+three binders open. In D0, bare `Refl` did not close that goal by conversion
+and bare `Proved` was rejected by the kernel. Neither observation limits
+which valid proofs a conforming implementation may accept.
+
+For `Bool` with `bool_finite` and `DecEq_instance_Bool`, `order_found` on
+the decision is `True` for the edgeless graph and `False` for a graph
+whose only edge is `True → True`. Both closed controls accepted by `Proved`
+in D0. On a fresh copy of the accepted prefix, the twin keeps the
+self-loop graph and claims `True` by `Proved`. D0 reports
+`KernelRejected(TypeMismatch)` in that declaration.
+The twin fails because the classifier result differs, not because of the
+proof form. No finer span or diagnostic wording is required.
+
+Architect D0 measured unchanged exact trusted `GlobalId` sets (114 → 114)
+across the Dependency load with the eleven §29 providers preloaded, and
+after checking the accepted prefix. Dependency owned no trusted identity.
+The selective import of `edgeless_walk_start` refused in scratch.
+
+The roster through §30 is twenty-four public functions, forty-eight public
+theorems and one public constant. No §§1–29 operation or law type changes.
