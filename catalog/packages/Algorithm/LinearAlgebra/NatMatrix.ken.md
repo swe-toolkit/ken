@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and seventy-five algebraic laws have checked proofs.
+all arithmetic is exact, and seventy-six algebraic laws have checked proofs.
 
 ## Contents
 
@@ -47,9 +47,10 @@ the trailing minor. Its five checked laws
 make it additive over `matrix_add`, homogeneous under `matrix_scale`,
 invariant under `transpose`, equal to the dimension on `identity` and zero
 on `matrix_zero`. A sixth law exchanges factors of a product under the
-trace, including rectangular factors. The named private stages
-build columns and row products; no second matrix carrier or numeric primitive
-is needed.
+trace, including rectangular factors. The self-dot of a vector sum expands
+into two self-dots and twice the cross dot. The named private stages build
+columns and row products; no second matrix carrier or numeric primitive is
+needed.
 
 ```ken
 import Data.Vector.Vector (Vec, VNil, VCons, map, zip_with, vec_zero_vnil)
@@ -2757,6 +2758,83 @@ pub theorem matrix_vector_frobenius_bound
         (λz. mul z length)
         (sym Nat gram rows (trace_gram_row_dot_sum m n a)))
       (matrix_vector_row_bound m n a x)
+
+pub theorem dot_add_self_expand
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n)
+    : Equal Nat
+        (dot n (vector_add n xs ys) (vector_add n xs ys))
+        (add (add (dot n xs xs) (mul (Suc (Suc Zero)) (dot n xs ys))) (dot n ys ys)) =
+  let
+    total = vector_add n xs ys;
+    left = dot n xs xs;
+    cross = dot n xs ys;
+    right = dot n ys ys
+  in
+    trans
+      Nat
+      (dot n total total)
+      (add (dot n xs total) (dot n ys total))
+      (add (add left (mul (Suc (Suc Zero)) cross)) right)
+      (dot_distrib n xs ys total)
+      (trans
+        Nat
+        (add (dot n xs total) (dot n ys total))
+        (add (add left cross) (add cross right))
+        (add (add left (mul (Suc (Suc Zero)) cross)) right)
+        (trans
+          Nat
+          (add (dot n xs total) (dot n ys total))
+          (add (add left cross) (dot n ys total))
+          (add (add left cross) (add cross right))
+          (cong
+            Nat
+            Nat
+            (dot n xs total)
+            (add left cross)
+            (λz. add z (dot n ys total))
+            (dot_distrib_right n xs xs ys))
+          (cong
+            Nat
+            Nat
+            (dot n ys total)
+            (add cross right)
+            (add (add left cross))
+            (trans
+              Nat
+              (dot n ys total)
+              (add (dot n ys xs) right)
+              (add cross right)
+              (dot_distrib_right n ys xs ys)
+              (cong Nat Nat (dot n ys xs) cross (λz. add z right) (dot_comm n ys xs)))))
+        (trans
+          Nat
+          (add (add left cross) (add cross right))
+          (add (add left (add cross cross)) right)
+          (add (add left (mul (Suc (Suc Zero)) cross)) right)
+          (add_regroup left cross cross right)
+          (cong
+            Nat
+            Nat
+            (add cross cross)
+            (mul (Suc (Suc Zero)) cross)
+            (λz. add (add left z) right)
+            (sym
+              Nat
+              (mul (Suc (Suc Zero)) cross)
+              (add cross cross)
+              (trans
+                Nat
+                (mul (Suc (Suc Zero)) cross)
+                (add (mul (Suc Zero) cross) cross)
+                (add cross cross)
+                (mul_suc_left (Suc Zero) cross)
+                (cong
+                  Nat
+                  Nat
+                  (mul (Suc Zero) cross)
+                  cross
+                  (λz. add z cross)
+                  ((proof one_l for mul) cross)))))))
 
 theorem matrix_add_assoc_cons
       (k : Nat)
@@ -6231,8 +6309,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–31 owns
-eighty-seven public names across twelve operations and seventy-five laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–32 owns
+eighty-eight public names across twelve operations and seventy-six laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -6288,10 +6366,11 @@ premise with `matrix_vector_product`, uses `transpose_adjoint` and
 not `a × transpose a`, and adds no helper. None of the four laws requires a
 square input or introduces a Gram operation. After
 `matrix_vector_zero_of_gram_vector_zero` come `trace_cauchy_schwarz` and
-`matrix_vector_frobenius_bound`, which ends the public block. The five
-flattening and trace correspondence helpers stay private, as do the two
-helpers for the Frobenius bound. The trace helpers
-for the corner entry, the minor and their transport steps also stay private.
+`matrix_vector_frobenius_bound`. Then `dot_add_self_expand` ends the public
+block. It reuses the private `add_regroup` and `mul_suc_left` and adds no
+helper. The five flattening and trace correspondence helpers stay private,
+as do the two helpers for the Frobenius bound. The trace helpers for the
+corner entry, the minor and their transport steps also stay private.
 `vector_add_cancel_left` and `vector_add_cancel_right` follow
 `vector_add_zero_right` in that order; `matrix_add_cancel_left` and
 `matrix_add_cancel_right` follow `matrix_add_zero_right` in that order. The
@@ -6304,7 +6383,7 @@ private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All seventy-five laws have
+and `mul_cancel_left` helpers remain private. All seventy-six laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
