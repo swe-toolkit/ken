@@ -387,8 +387,10 @@ uninterpreted tail. AC-0 measured both false claims but did not isolate
 them on separate accepted prefixes; this seed specifies those separate
 refusals, without turning the observed diagnostics into promises.
 
-The `incomplete_prefix` law is not tested here: its proof remains
-unmeasured and §1.3 assigns the checked development to Foundation. The
+The `incomplete_prefix` law is not tested here: Foundation's
+`cat_protocol_encoding_varint` package test checked the law at child
+`eddca1852` (4/4, trusted identity set unchanged). This seed does not test
+the proof, and no executable conformance runner is available. The
 `Octet`/`UInt8`/`Bytes` bridge remains lawless and outside this seed.
 Provenance is first-party Spec, the AC-2 frame, and Architect AC-0; no
 external reference, `local/refs`, Yon, or copyleft material was consulted.
