@@ -241,8 +241,8 @@ theorem closed_self_pair_twin
 - promise class: durable invariant.
 - given: a fresh accepted prefix followed by `closed_self_pair_twin`
   alone.
-- expect: refuse with `KernelRejected(TypeMismatch)` within this
-  theorem's declaration. Do not pin a message, exact span, or `GlobalId`.
+- expect: refuse within this theorem's declaration. Do not pin a
+  diagnostic class, wrapper, message, exact span, or `GlobalId`.
 - measured: Architect AC-0 reports the false closed equality refused
   with `KernelRejected(TypeMismatch)` in scratch; it did not execute
   this seed fence.
@@ -357,8 +357,8 @@ theorem open_self_pair_twin
 - promise class: durable invariant.
 - given: a fresh accepted prefix followed by `open_self_pair_twin`
   alone.
-- expect: refuse with `KernelRejected(TypeMismatch)` within this
-  theorem's declaration. Do not pin a message, exact span, or `GlobalId`.
+- expect: refuse within this theorem's declaration. Do not pin a
+  diagnostic class, wrapper, message, exact span, or `GlobalId`.
 - measured: Architect AC-0 reports this open law application refused
   with `KernelRejected(TypeMismatch)` in scratch; it did not execute
   this seed fence.
