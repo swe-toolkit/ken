@@ -1,9 +1,9 @@
 # Protocol encoding: unsigned varints
 
-> **Status: DRAFT v0 (SPEC-ENCODING-VARINT-FRAMING §1).** Architect
-> AC-0 checked `decode_encode` and `encode_decode` in scratch. The
-> `incomplete_prefix` type is specified here; its proof still needs a
-> checked development. Length-prefixed framing is a separate follow-on.
+> **Status: DRAFT v0 (SPEC-ENCODING-VARINT-FRAMING §1).** The catalog
+> package checks all three completion laws, including `incomplete_prefix`.
+> The exact trusted `GlobalId` set was unchanged across the Varint load
+> (§1.4). Length-prefixed framing is a separate follow-on.
 
 ## 1. Unsigned varints
 
@@ -124,13 +124,15 @@ pub theorem incomplete_prefix
       → Equal VarintResult (decode pre) VarintIncomplete
 ```
 
-The third type is normative. Its proof was predicted, not checked, in
-AC-0: the only final octet is last, so a strict prefix can contain only
-continuation octets, which propagate the incomplete result from empty
-input. Foundation must check that development with unchanged trusted
-identities before the catalog claims the law. This is a claim about
-prefixes of `encode n`, not a guarantee about extending arbitrary
-malformed inputs.
+AC-0 predicted the proof of `incomplete_prefix`; Foundation checked it in
+`Protocol.Encoding.Varint`. `octets_final_last` proves `final_last` for
+`encode n`: no octet follows its first final octet. The split equality
+transports that property to `pre` followed by the nonempty suffix. In the
+proof of `prefix_incomplete`, a final octet inside `pre` is impossible, and
+continuation octets propagate the incomplete result from empty input. The
+Varint load left the exact trusted `GlobalId` set unchanged. This is a
+claim about prefixes of `encode n`, not a guarantee about extending
+arbitrary malformed inputs.
 
 ### 1.4 Examples and proof evidence
 
@@ -170,6 +172,16 @@ refused; an incidental terminal limitation or diagnostic does not
 establish refusal. D0 did not isolate each false case on its own fresh
 accepted prefix and did not execute the authored seed or establish
 assembled acceptance or CI.
+
+Foundation QA's `cat_protocol_encoding_varint` run at child `eddca1852`
+(`evt_680wbhzxvzs7x`) passed 4/4. The three Foundation paths are identical
+in the assembled candidate. The test checks that all three laws are owned
+by the package, Transparent and public, and that the exact trusted
+`GlobalId` set is unchanged across the Varint load. Each refused twin runs
+on its own fresh accepted prefix. The non-minimal value claim refuses
+under `Refl`; the accepted `decode_zero_with_trailing_octet` control uses
+`Refl` on a non-nullary `VarintValue` goal. This is package-test evidence,
+not official conformance execution.
 
 ## 2. Deferred byte bridge and length-prefixed framing
 

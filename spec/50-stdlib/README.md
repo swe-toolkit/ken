@@ -1009,10 +1009,10 @@ selector is specified in §1.4, not §2.
 - Protocol encoding: [§73](73-protocol-encoding.md) specifies
   `Protocol.Encoding.Varint`, a pure unsigned base-128 codec over
   structural octets. Its completion laws cover round trip with an exact
-  remainder, canonical spelling and incomplete strict prefixes. The
-  first two have scratch proof evidence; the third still needs a checked
-  development. Length-prefixed framing for the `kv_service` record log
-  and the lawless bridge to host bytes are deferred.
+  remainder, canonical spelling and incomplete strict prefixes. All three
+  laws are checked in the catalog package. Length-prefixed framing for
+  the `kv_service` record log and the lawless bridge to host bytes are
+  deferred.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
