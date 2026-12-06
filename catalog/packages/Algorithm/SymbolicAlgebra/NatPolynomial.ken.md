@@ -96,6 +96,8 @@ structural `Equal Expr`, by induction through `cong`.
 `deriv_iter` applies `deriv` a natural number of times. For a power of one
 variable, as many derivatives as the exponent give the factorial of that
 exponent up to `poly_eq`; one more derivative gives zero.
+`deriv_iter_add` distributes repeated differentiation over a sum as a
+structural `Equal Expr`.
 
 ```ken
 import Core.Logic.Transport (cong, sym, trans)
@@ -1882,6 +1884,14 @@ pub theorem deriv_iter_var_pow_vanishes
       (deriv_iter v n (expr_pow (EVar v) n))
       (EConst (factorial n))
       (deriv_iter_var_pow v n))
+
+pub theorem deriv_iter_add
+      (v : Nat) (n : Nat) (a : Expr) (b : Expr)
+    : Equal Expr (deriv_iter v n (EAdd a b)) (EAdd (deriv_iter v n a) (deriv_iter v n b)) =
+  match n {
+    Zero ↦ Refl;
+    Suc k ↦ deriv_iter_add v k (deriv v a) (deriv v b)
+  }
 
 theorem expr_add_cong
       (a1 : Expr)
@@ -3920,6 +3930,9 @@ factorial by reduction. `deriv_iter_var_pow_vanishes` uses
 `deriv_iter_outer` to put the extra derivative on the outside, then
 uses `poly_eq_deriv` on the factorial law. A constant differentiates to
 zero, so there is no second induction on the power.
+`deriv_iter_add` inducts on the number of derivatives with both summands
+generalised to their derivatives; each step is one reduction of `deriv`'s
+`EAdd` arm, with no helper.
 
 `monomials_reify` round-trips every ordered monomial list structurally. Its
 private monomial-expression proof uses the predecessor coefficient spelling
@@ -4183,7 +4196,7 @@ for coefficient equality, not a new trusted equality primitive.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–30 and
+The [contract](../../../../spec/50-stdlib/66-symbolic-algebra.md) §§1–32 and
 its [distributed seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial.md),
 [canonical-equality seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-canonical-equality.md),
 [substitution seed](../../../../conformance/stdlib/symbolic-algebra/seed-nat-polynomial-substitution.md),
@@ -4214,7 +4227,7 @@ specify the public surface and the seed observations. The equivalence seed is
 authored but has not been Ken-checked or executed by the official conformance
 runner. The public API comprises
 `Expr`, `Monomial`, `Poly`, their exported constructors, sixteen operations,
-and fifty-one checked theorems. Horner, substitution, differentiation and
+and fifty-two checked theorems. Horner, substitution, differentiation and
 normalization expose no additional helpers. Definition locates the
 implementations and law statements; Using it gives client idioms;
 Laws & proofs traces the proof families; Design notes separates their
@@ -4319,6 +4332,15 @@ congruence between distinct variables, a substitution claim with the
 substitution dropped, and a structural equality of the commuted-sum squares,
 each at its own proof on a fresh accepted prefix. It does not execute the
 separate conformance seed.
+
+The `cat_symbolic_algebra_deriv_iter_add` package test checks the §32 law's
+owned Transparent body, exact trusted identities and open client, and the
+closed values that separate it from the claim of the
+[iterated-derivative sum seed] that differentiates only the first summand; it
+uses its own client, not that seed.
+
+[iterated-derivative sum seed]:
+ ../../../../conformance/stdlib/symbolic-algebra/seed-iterated-derivative-add.md
 
 Package tests are not official conformance-runner execution or CI. The
 extension adds no Axiom, postulate, primitive or foreign operation; inherited
