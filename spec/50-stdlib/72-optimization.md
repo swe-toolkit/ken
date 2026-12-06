@@ -2624,8 +2624,7 @@ operation and law types remain unchanged.
 
 `Algorithm.Optimization.Argmin` must export this public Transparent
 checked theorem immediately after `greatest_k_cost_order_invariant`,
-as the tenth §5 law and the last public declaration before the private
-`argmin_from`:
+as the tenth §5 law:
 
 ```ken
 pub theorem greatest_k_prefix
@@ -2671,4 +2670,60 @@ conformance evidence.
 
 Section 5.4 adds one public theorem (63 → 64), bringing Argmin to 72 public
 declarations (71 → 72). The eight public operations and all prior
+operation and law types remain unchanged.
+
+### 5.5 A greatest-cost shortlist covering the input is the full sort
+
+`Algorithm.Optimization.Argmin` must export this public Transparent
+checked theorem immediately after `greatest_k_prefix` and before the
+private `argmin_from`, as the eleventh and final §5 law:
+
+```ken
+pub theorem greatest_k_saturated
+      (a : Type) (cost : a → Nat) (k : Nat) (xs : List a)
+    : Equal Bool (leq_nat (length a xs) k) True
+      → Equal (List a) (greatest_k a cost k xs) (sort a (cost_ge a cost) xs)
+```
+
+The only premise is that `k` covers the input length. Under that bound,
+the result is the full stable descending-cost sort, as a list: every
+candidate is retained and ties stay in input order. This is not the input
+order in general, nor the reversal of the stable ascending sort. The same
+bound allows the empty input at `k = Zero`. Clients apply
+`greatest_k_saturated a cost k xs covered` with a proof `covered` of the
+stated Bool equation.
+
+`greatest_k` unfolds to `take` of the list sorted by `cost_ge`. As in
+§4.6, `sort::length` supplies the equality between the sorted and input
+lengths. Apply `cong` under `λn. leq_nat n k`, then compose with `covered`
+using `trans`, to obtain the bound on the sorted list. The public
+`take::saturated` at that list closes the goal by conversion. This repeats
+§4.6's route at `cost_ge`; it does not invoke `least_k_saturated`.
+No new helper, import, public `Data` lemma, `Axiom`, kernel rule or
+surface feature is needed.
+
+On §5.2's input `[A, B, C, D]` at costs `[2, 1, 2, 3]`, both `k = 4`
+and `k = 9` give `[D, A, C, B]`. Reversing the ascending sort instead
+would give `[D, C, A, B]`, reversing the tied pair. At `k = 3`, the
+bound is false and the result is `[D, A, C]`, not the full sort.
+
+In Architect D0, `Refl` accepted the true closed list equalities and
+refused the false input-order and reversed-ascending claims, as well as
+the full-sort claim at the short bound. `Proved` refused even the true
+closed list control, but supplied the true closed Bool premises at
+`k = 4` and `k = 9`; it could not supply the false premise at `k = 3`.
+These probes distinguish a false list conclusion from failure to supply
+the bound. No diagnostic wording
+or bare proof-form refusal on a true goal is required. The open client
+applies the law with its premise intact. D0 ran the refusal probes
+cumulatively and did not establish fresh-prefix isolation or confinement
+to each false declaration.
+
+Architect AC-0 (`evt_575bzz8gtspwq`) measured identical exact trusted
+`GlobalId` sets (114 → 114) across the Argmin load and after the accepted
+client prefix in scratch on `707ed4103`. This is not assembled AC-T or
+official conformance evidence.
+
+Section 5.5 adds one public theorem (64 → 65), bringing Argmin to 73 public
+declarations (72 → 73). The eight public operations and all prior
 operation and law types remain unchanged.

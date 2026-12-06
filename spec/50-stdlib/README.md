@@ -956,6 +956,8 @@ Section 5.3 adds `greatest_k_cost_order_invariant`: a transform preserving
 and reflecting strict cost comparisons leaves the selected list unchanged.
 Section 5.4 adds `greatest_k_prefix`: the narrower greatest-cost shortlist
 is the first `k` of the wider one.
+Section 5.5 adds `greatest_k_saturated`: when the bound covers the input,
+the greatest-cost shortlist is the full stable descending-cost sort.
 Architect's checked §5 development is scratch evidence, not assembled
 AC-T or official conformance. Continuous or implicit search, heuristics,
 approximation, arbitrary-order or multi-objective costs, and complexity
