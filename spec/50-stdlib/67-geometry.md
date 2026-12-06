@@ -29,7 +29,9 @@
 > SPEC-GEOMETRY-ORIENT-DIAGONAL-COLLINEAR §27;
 > SPEC-GEOMETRY-MANHATTAN-SCALE §28;
 > SPEC-GEOMETRY-AREA-HULL-INTERSECT-BOUND §29;
-> SPEC-GEOMETRY-MANHATTAN-BETWEEN-ADDITIVE §30).** Sections 1–4,
+> SPEC-GEOMETRY-MANHATTAN-BETWEEN-ADDITIVE §30;
+> SPEC-GEOMETRY-AREA-TRANSLATE §31;
+> SPEC-GEOMETRY-CONTAINS-TRANSLATE §32).** Sections 1–4,
 > their catalog operations and checked laws, and their seeds are present
 > on main.
 > Section 4's package-owned roots-loader test executes its positive
@@ -2256,3 +2258,62 @@ box.
 
 NatBox's public checked-law count grows from forty-nine to fifty.
 No operation or law type from §§1–30 changes.
+
+## 32. A shared translation preserves box membership
+
+> **Section 32 status: DRAFT v0 (SPEC-GEOMETRY-CONTAINS-TRANSLATE).**
+
+`Algorithm.Geometry.NatBox` must export this public Transparent checked
+proof immediately after `translate for area` and before the private
+`axis_within` in its §2 definition fence:
+
+```ken
+pub proof translate for contains
+      (lx : Nat) (ly : Nat) (hx : Nat) (hy : Nat) (px : Nat) (py : Nat) (dx : Nat) (dy : Nat)
+    : Equal Bool
+        (contains
+          (MkBox (MkPoint (add lx dx) (add ly dy)) (MkPoint (add hx dx) (add hy dy)))
+          (MkPoint (add px dx) (add py dy)))
+        (contains (MkBox (MkPoint lx ly) (MkPoint hx hy)) (MkPoint px py))
+```
+
+Use `(proof translate for contains) lx ly hx hy px py dx dy`.
+Add `dx` to both x coordinates of the corners and to the point's x
+coordinate; add `dy` to the corresponding y coordinates. The Boolean
+membership result is unchanged. There is no premise: zero offsets and
+boxes inverted on either or both axes are included. The law does not
+guarantee invariance when only the point moves.
+
+For explicit corners and point, `contains` unfolds to `bool_and` of the
+two `axis_contains` results. Private `axis_contains_translate`, immediately
+after `axis_span_translate`, proves that adding the same offset to all
+three coordinates of an axis preserves `axis_contains`. It recurses on
+the offset itself. The zero case closes by `Refl`; in the successor case,
+`add` introduces one successor in each coordinate and each `leq_nat`
+comparison reduces to the comparison of the predecessors. The recursive
+proof therefore has the required type by conversion. One `cong` per axis
+rewrites the conjunction and `trans` joins the equalities. The proof does
+not use `leq_nat_add_right_equiv`. No import, public helper, `Axiom`, kernel
+rule or surface feature is added.
+
+The open client applies the public proof with all eight coordinates and
+offsets open. Bare `Refl` and `Proved` did not close that open goal in D0;
+these are scratch observations, not required refusals.
+
+For the box `(0, 0)–(1, 1)` and point `(1, 1)`, membership is `True`.
+Translating both by `(1, 1)` still gives `True`. Moving only the point
+to `(2, 2)` gives `False`. In D0 the closed equality for the shared move
+was accepted by `Proved`; the point-only claim refused by the same form
+with `KernelRejected(TypeMismatch)` in its own declaration. The open
+point-only twin using the public proof also refused because the proof
+translates the box as well. Bare `Refl` refused even the true closed
+control in D0, so it would not distinguish the closed claims. No exact
+span or diagnostic wording is required.
+
+Architect AC-0 (`evt_5mtfcnhw14fv`) measured identical exact trusted
+`GlobalId` sets (114 → 114) across the NatBox load and after the accepted
+prefix in scratch on `20695985e`. This is not assembled AC-T or official
+conformance evidence.
+
+NatBox's public checked-law count grows from fifty to fifty-one.
+No operation or law type from §§1–31 changes.
