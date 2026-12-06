@@ -1,8 +1,9 @@
 # Checksums and mirror manifests
 
-> **Status: DRAFT v0 (APP-TREE-VERIFY).** Architect AC-0 checked the
-> checksum fold and manifest line laws in one scratch module. The
-> plain-path law is specified but was not checked in D0.
+> **Status: DRAFT v0 (APP-TREE-VERIFY).** QA checked the checksum fold
+> and manifest line laws across the split packages (§3). The plain-path
+> proof stopped at `intToChar` at existing trust. No path-text round-trip
+> law is exported, and no trusted fact was added.
 
 These packages serve `tree_verify`, a read-only consumer of the
 `WORK/MANIFEST` written by `tree_mirror`. A copy line records a display
@@ -138,20 +139,11 @@ characters are preserved. The `render_decimal_digits` law in
 [§59 §10](59-parsing-syntax-diagnostics.md#10-decimal-rendering) supplies
 the premise for a copy line constructed with `render_decimal`.
 
-`unescape_display_plain` lets the verifier recover path bytes for its
-plain paths. Use only the plain-path precondition:
-
-```ken
-pub theorem unescape_display_plain (path : List UInt8)
-    : IsTrue (path_plain path)
-      → Equal (Option (List UInt8)) (unescape_path (display_path path)) (Some (List UInt8) path)
-```
-
-This proof is predicted, not measured. If it does not close at existing
-trust, report the gap: the package remains incomplete against this law,
-but the gap is neither an APP-TREE-VERIFY acceptance failure nor a stop.
-The `\xHH` arm has the behavior stated above but no round-trip proof
-requirement here. Do not introduce a trusted fact to complete either arm.
+No path-text round-trip law is exported. The attempted plain-path proof
+stopped at conversion of an open `intToChar` application and did not close
+at existing trust. The `\xHH` arm would additionally need facts about
+`Int` division and remainder. No trusted fact was added. A later work
+package must not introduce a trusted fact to prove either arm.
 
 ## 3. Client use and evidence boundary
 
@@ -165,9 +157,16 @@ files were opened, compared, or left unchanged by a program run.
 Architect AC-0 (`evt_3779x1qh0v41`) checked `checksum_from_append`,
 `render_decimal_digits`, and `parse_render_manifest_line` together in
 scratch on `93570cfe8`: the exact trusted `GlobalId` set stayed unchanged
-(114 → 114) across the load and client prefix. It checked the open
-composition of the two text laws, not the split package closure or the
-plain-path law. The parser accepted `copy a checksum=5 checksum=7` as
-path display `a checksum=5` with checksum `7`, and refused the
-first-separator claim under the same `Refl` terminal. These are scratch
-observations, not package, CLI, or official conformance execution.
+(114 → 114) across the load and client prefix. The parser accepted
+`copy a checksum=5 checksum=7` as path display `a checksum=5` with
+checksum `7`, and refused the first-separator claim under the same `Refl`
+terminal.
+
+Ergo QA ran `cat_mirror_manifest` at child `7ca1284` (`evt_12cb8x2jbw2m4`),
+whose seven Ergo paths match the assembled candidate byte for byte. Both
+tests passed. The open client composes `render_decimal_digits` with
+`parse_render_manifest_line` across the split packages. The exact trusted
+`GlobalId` set (114 entries) was unchanged at each of the three package
+loads and after elaborating the client.
+This is package-test evidence, not a CLI or official conformance run.
+The plain-path law was not delivered.

@@ -396,6 +396,10 @@ it, and each constructor renders as an ASCII digit. This proves the
 output alphabet, not injectivity, a parse-after-render law, or agreement
 with the existing writer by kernel reduction. `div_int` and `mod_int`
 remain opaque to kernel conversion. Writer agreement in the stated range
-is a runtime contract; the open composition with the manifest law was
-checked in Architect AC-0 scratch (`evt_3779x1qh0v41`), not in a split
-package run.
+is a runtime contract. Architect AC-0 checked the open composition with
+the manifest law in scratch (`evt_3779x1qh0v41`). Ergo QA then checked it
+across the split packages in `cat_mirror_manifest` at child `7ca1284`, on
+the same Ergo paths. The exact trusted `GlobalId` set (114 entries) stayed
+unchanged at each package load. See
+[§74 §3](74-mirror-verification.md#3-client-use-and-evidence-boundary)
+for the package-test evidence.
