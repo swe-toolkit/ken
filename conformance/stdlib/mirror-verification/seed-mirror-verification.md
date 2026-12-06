@@ -22,6 +22,14 @@ cases assert individual specified operations and examples only.
 - why: checks the specified multiplier, byte conversion, and modulus at a
   concrete input.
 
+### stdlib/mirror-verification/checksum-from-empty-returns-accumulator
+  (oracle)
+- spec: `74 §1`
+- given: `checksum_from 123 []`.
+- expect: `123`.
+- why: pins the specified empty-input base case independently of the append
+  law and `checksum`'s zero initial accumulator.
+
 ### stdlib/mirror-verification/checksum-step-modulus-boundary (oracle)
 - spec: `74 §1`
 - given: `checksum_step 4294967290 0`.
