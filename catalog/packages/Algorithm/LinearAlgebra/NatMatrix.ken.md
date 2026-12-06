@@ -2601,7 +2601,11 @@ pub theorem trace_transpose_swap
         (trace n swapped)
         (trace n (transpose n n swapped))
         (trace n target)
-        (sym Nat (trace n (transpose n n swapped)) (trace n swapped) (trace_transpose n swapped))
+        (sym
+          Nat
+          (trace n (transpose n n swapped))
+          (trace n swapped)
+          (trace_transpose n swapped))
         (cong
           (Vec (Vec Nat n) n)
           Nat
