@@ -2489,3 +2489,57 @@ Gcd has one public data family with one exported constructor, four public
 functions and one public attached law. RationalInterval remains at
 sixty-nine public theorems and nine public functions. No operation or law
 type from §§1–29 changes.
+
+## 31. Right-zero identity for gcd
+
+> **Section 31 status: DRAFT v0 (SPEC-NUMERICAL-GCD-ZERO-IDENTITY).**
+> Architect AC-0 (`evt_shc4sgcyctmt`) checked the law in scratch on
+> `22bbf8683`. That is scratch evidence, not assembled AC-T or official
+> conformance evidence.
+
+`Algorithm.Numeric.Gcd` must export this public Transparent attached proof
+immediately after `gcd::comm` and before `gcd_spec`:
+
+```ken
+pub proof zero_r for gcd (a : Nat) : Equal Nat (gcd a Zero) a
+```
+
+Clients apply `(proof zero_r for gcd) a`. There is no premise, including
+when `a` is zero. The proof uses the §30 divisibility contract, not the
+fuel search. `gcd_divides_left a Zero` shows that `gcd a Zero` divides `a`.
+The witnesses `divides_self a` and `divides_zero a` show that `a` divides
+both inputs, so `divides_gcd` shows that `a` divides `gcd a Zero`.
+`divides_antisym` concludes equality. All three helpers stay private;
+there is no new helper, import, `Axiom`, kernel rule or surface feature.
+
+There is no separate left-zero export. For open `b`, compose commutation
+with right-zero identity to derive `Equal Nat (gcd Zero b) b`:
+
+```ken
+trans Nat (gcd Zero b) (gcd b Zero) b ((proof comm for gcd) Zero b) ((proof zero_r for gcd) b)
+```
+
+The open right-zero client applies the public proof with `a` open. Bare
+`Refl` did not close that goal by conversion in D0, and bare `Proved` was
+rejected by the kernel. These observations do not restrict valid proofs.
+Separate closed controls for `gcd 4 0 = 4` and `gcd 0 0 = 0` accepted by
+`Proved` in D0, independently of the law.
+
+On fresh copies of the accepted prefix, the open twin uses the same law
+application but claims `Equal Nat (gcd a Zero) Zero`; the closed twin
+claims `gcd 4 0 = 0` using `Proved`. D0 reports
+`KernelRejected(TypeMismatch)` within each twin's own theorem, with the
+refusal span covering its proof token. The true claims accept in the same
+forms: the open law's right endpoint is `a`, and the closed value is `4`.
+The zero instance is true and is not a counterexample. No exact span or
+`GlobalId` is required.
+
+With LawfulClasses, Transport, OrdResult, Nat Arithmetic and Nat Order
+preloaded, D0 measured identical exact trusted `GlobalId` sets (114 → 114)
+across the Gcd load and after the accepted client prefix. The open
+left-zero derivation was checked as a separate scratch probe.
+
+Section 31 raises Gcd's public attached laws from one to two. Its data
+family, exported constructor and four public functions are unchanged, and
+RationalInterval remains at sixty-nine public theorems and nine public
+functions. No operation or law type from §§1–30 changes.
