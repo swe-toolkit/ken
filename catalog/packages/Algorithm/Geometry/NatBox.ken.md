@@ -38,8 +38,8 @@ laws follow the six metric laws, and `contains_point_box` and
 and its seven laws come next, then the eight
 inclusion-order laws, followed by `area`, its three laws, `area_point_box`,
 `area_positive_contains_lo_corner`, `area_split_x`, `area_split_y`,
-`area_hull_intersect_bound` and `area::translate`. Per-axis proof helpers
-and distance helpers stay private.
+`area_hull_intersect_bound`, `area::translate` and `contains::translate`.
+Per-axis proof helpers and distance helpers stay private.
 
 Intersection takes coordinatewise maximum lower and minimum upper bounds;
 hull takes the opposite bounds. Distance adds two saturated absolute
@@ -2706,6 +2706,35 @@ pub proof translate for area
       (λw. mul (axis_span lx hx) w)
       (axis_span_translate ly hy dy))
 
+pub proof translate for contains
+      (lx : Nat) (ly : Nat) (hx : Nat) (hy : Nat) (px : Nat) (py : Nat) (dx : Nat) (dy : Nat)
+    : Equal Bool
+        (contains
+          (MkBox (MkPoint (add lx dx) (add ly dy)) (MkPoint (add hx dx) (add hy dy)))
+          (MkPoint (add px dx) (add py dy)))
+        (contains (MkBox (MkPoint lx ly) (MkPoint hx hy)) (MkPoint px py)) =
+  trans
+    Bool
+    (bool_and
+      (axis_contains (add lx dx) (add hx dx) (add px dx))
+      (axis_contains (add ly dy) (add hy dy) (add py dy)))
+    (bool_and (axis_contains lx hx px) (axis_contains (add ly dy) (add hy dy) (add py dy)))
+    (bool_and (axis_contains lx hx px) (axis_contains ly hy py))
+    (cong
+      Bool
+      Bool
+      (axis_contains (add lx dx) (add hx dx) (add px dx))
+      (axis_contains lx hx px)
+      (λw. bool_and w (axis_contains (add ly dy) (add hy dy) (add py dy)))
+      (axis_contains_translate lx hx px dx))
+    (cong
+      Bool
+      Bool
+      (axis_contains (add ly dy) (add hy dy) (add py dy))
+      (axis_contains ly hy py)
+      (λw. bool_and (axis_contains lx hx px) w)
+      (axis_contains_translate ly hy py dy))
+
 fn axis_within (l1 : Nat) (h1 : Nat) (l2 : Nat) (h2 : Nat) : Bool =
   bool_and (leq_nat l2 l1) (leq_nat h1 h2)
 
@@ -2981,6 +3010,14 @@ theorem axis_span_translate
   match d {
     Zero ↦ Refl;
     Suc k ↦ axis_span_translate lo hi k
+  }
+
+theorem axis_contains_translate
+      (lo : Nat) (hi : Nat) (x : Nat) (d : Nat)
+    : Equal Bool (axis_contains (add lo d) (add hi d) (add x d)) (axis_contains lo hi x) =
+  match d {
+    Zero ↦ Refl;
+    Suc k ↦ axis_contains_translate lo hi x k
   }
 
 theorem axis_corner_from_span
@@ -3736,6 +3773,11 @@ both arguments of the saturated subtraction, leaving the span unchanged.
 Two `cong` rewrites preserve the product, and `trans` joins them. The
 argument also covers inverted axes.
 
+`contains::translate` cancels the shared offset in each `axis_contains`
+through the private `axis_contains_translate`, which recurses on the
+offset. One `cong` per axis rewrites the `bool_and`, and `trans` joins the
+rewrites. This also covers inverted boxes.
+
 `intersect_hull_distrib` uses `max::distrib` for each lower coordinate and
 `min::distrib` for each upper coordinate. `hull_intersect_distrib` reverses
 those selectors. Both reuse private `point_equal` and `box_equal` to lift
@@ -3786,7 +3828,7 @@ this interface.
 ## 7. Trust & derivation
 
 1. **Contract.** [Exact geometry][geometry-spec], §§1–17, §20, §§24–26 and
-   §§28–31, specifies seven operations and fifty public checked law types,
+   §§28–32, specifies seven operations and fifty-one public checked law types,
    including the structural distribution, corner-membership,
    inside-antisymmetry, point-box and Manhattan metric laws.
 2. **Public API.** `Point`, `MkPoint`, `Box`, `MkBox`, `axis_contains`,
@@ -3808,7 +3850,7 @@ this interface.
    `hull_monotone`, `area`, `area_inside`,
    `area_inverted_x`, `area_inverted_y`, `area_point_box`,
    `area_positive_contains_lo_corner`, `area_split_x`, `area_split_y`,
-   `area_hull_intersect_bound` and `area::translate`.
+   `area_hull_intersect_bound`, `area::translate` and `contains::translate`.
    `axis_point_equal`, `axis_within`, `axis_span`,
    `box_with_lo`, `box_with_hi`, `box_equal`, generic multiplication bounds,
    per-axis lemmas, proof transport helpers, the subtraction chain helper,
@@ -3931,11 +3973,16 @@ this interface.
    The [area translation package test][area-translate-test] checks an open
    law application and refuses translation of only the high corner. Its
    closed controls distinguish area four from area nine on that input.
+   The [§32 membership translation seed][contains-translate-seed] and its
+   [package test][contains-translate-test] distinguish moving a box and
+   point together from moving only the point.
    These seeds supplement rather than replace the checked generic law bodies.
 
 [area-bound-seed]: ../../../../conformance/stdlib/geometry/seed-area-hull-intersect-bound.md
 [area-bound-test]: ../../../../crates/ken-elaborator/tests/cat_geometry_box_area_hull_intersect_bound.rs
 [area-translate-test]: ../../../../crates/ken-elaborator/tests/cat_geometry_box_area_translate.rs
+[contains-translate-seed]: ../../../../conformance/stdlib/geometry/seed-contains-translate.md
+[contains-translate-test]: ../../../../crates/ken-elaborator/tests/cat_geometry_box_contains_translate.rs
 [between-seed]: ../../../../conformance/stdlib/geometry/seed-manhattan-between-additive.md
 [between-test]: ../../../../crates/ken-elaborator/tests/cat_geometry_manhattan_between_additive.rs
 [geometry-spec]: ../../../../spec/50-stdlib/67-geometry.md
