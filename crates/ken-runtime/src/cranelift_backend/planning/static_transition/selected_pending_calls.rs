@@ -208,10 +208,9 @@ impl PendingRefusal {
             | Self::MissingDeclaredMembers
             | Self::RelocatedWorkMissingLoweringBinding
             | Self::SelectedPendingLeafRelocatesUnaccountedJoins
-            | Self::PendingResultNotValidatedByResponseOwner => LoweringCause::Fragment,
-            Self::RouteLookupFailed | Self::ProducerHasAlternativeSet => {
-                LoweringCause::PlannerInvariant
-            }
+            | Self::PendingResultNotValidatedByResponseOwner
+            | Self::ProducerHasAlternativeSet => LoweringCause::Fragment,
+            Self::RouteLookupFailed => LoweringCause::PlannerInvariant,
             Self::RouteIndexOverflow => LoweringCause::Capacity,
         }
     }
@@ -1592,7 +1591,7 @@ mod tests {
                 .cause()
                 .code()
                 .as_str(),
-            "N0003"
+            "N0001"
         );
         assert_eq!(PendingRefusal::RouteIndexOverflow.cause().code().as_str(), "N0002");
         assert_eq!(
