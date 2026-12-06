@@ -1,0 +1,351 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write, read, is_terminal)
+
+import Capability.Filesystem.Authority
+  (FS,
+    read_bytes,
+    write_file,
+    append_file,
+    change_mode,
+    create_directory,
+    withDirectory,
+    remove_directory,
+    remove_file,
+    rename_file,
+    file_metadata)
+
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+import Capability.System.Buffer (BufferHandle, BufferWindow, MkBufferWindow, freeze, thaw)
+
+import Capability.System.IO (readAt, readDirectoryBatch, writeAt, setLength, sync)
+
+import Capability.System.Mapping
+  (MappingHandle, MkMappingWindow, Anonymous, FileBacked, mapBytes, mapWrite)
+
+import Capability.System.Resource
+  (resourceMetadata,
+    ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withResource,
+    withBuffer,
+    withMapping)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const File : Type = Resource ResourceKind.FsHandle
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
+  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure AFull Unit MkUnit)
+
+proc say_then (text : Bytes) (next : HostIO AFull Body) : HostIO AFull Body visits [Console] =
+  host_bind AFull Unit Body (say text) (λ_. next)
+
+fn io_tag (error : IOError) : Bytes =
+  match error {
+    IOError.NotFound ↦ (t "NotFound");
+    IOError.PermissionDenied ↦ (t "PermissionDenied");
+    IOError.CapabilityDenied ↦ (t "CapabilityDenied");
+    IOError.BrokenPipe ↦ (t "BrokenPipe");
+    IOError.Interrupted ↦ (t "Interrupted");
+    IOError.AlreadyExists ↦ (t "AlreadyExists");
+    IOError.InvalidInput ↦ (t "InvalidInput");
+    IOError.IsDirectory ↦ (t "IsDirectory");
+    IOError.NotDirectory ↦ (t "NotDirectory");
+    IOError.NotEmpty ↦ (t "NotEmpty");
+    IOError.Unsupported ↦ (t "Unsupported");
+    IOError.Revoked ↦ (t "Revoked");
+    IOError.Other errno ↦ (t "Other")
+  }
+
+fn resource_tag (error : ResourceError) : Bytes =
+  match error {
+    ResourceError.ResourceHostIO io ↦ bytes_concat (t "HostIO ") (io_tag io);
+    ResourceError.Closed ↦ (t "Closed");
+    ResourceError.MalformedResource ↦ (t "Malformed");
+    ResourceError.RightNotHeld required held ↦ bytes_concat (t "RightNotHeld ") (bytes_concat (int_text required) (bytes_concat (t "/") (int_text held)));
+    ResourceError.ReleaseFailed _ _ _ ↦ (t "ReleaseFailed");
+    ResourceError.ResourceKindMismatch _ _ ↦ (t "KindMismatch");
+    ResourceError.BufferLimit ↦ (t "BufferLimit");
+    ResourceError.AllocationFailed ↦ (t "AllocationFailed");
+    ResourceError.InvalidOffset ↦ (t "InvalidOffset");
+    ResourceError.InvalidBounds ↦ (t "InvalidBounds");
+    ResourceError.NoProgress ↦ (t "NoProgress");
+    ResourceError.MappingLimit ↦ (t "MappingLimit")
+  }
+
+fn file_tag (error : FileError) : Bytes =
+  match error {
+    MkFileError operation path kind ↦ io_tag kind
+  }
+
+fn kind_tag (kind : FileKind) : Bytes =
+  match kind {
+    FileKind.KFile ↦ (t "file");
+    FileKind.KDirectory ↦ (t "dir");
+    FileKind.KSymlink ↦ (t "symlink");
+    FileKind.KOther ↦ (t "other")
+  }
+
+fn digit (value : Int) : Bytes =
+  match bytes_slice (t "0123456789") value (1 : Int) {
+    None ↦ (t "?");
+    Some one ↦ one
+  }
+
+fn int_text_fuel (fuel : Nat) (value : Int) : Bytes =
+  match fuel {
+    Zero ↦ (t "?");
+    Suc more ↦
+      match leq_int value (9 : Int) {
+        True ↦ digit value;
+        False ↦ bytes_concat (int_text_fuel more (div_int value (10 : Int))) (digit (mod_int value (10 : Int)))
+      }
+  }
+
+fn int_text (value : Int) : Bytes = int_text_fuel (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))))) value
+
+fn mode_text (mode : Option Int) : Bytes =
+  match mode {
+    None ↦ (t "none");
+    Some m ↦ int_text m
+  }
+
+fn metadata_text (metadata : FileMetadata) : Bytes =
+  match metadata {
+    FileMetadata.MkFileMetadata size kind mode links major minor inode m c a b ↦
+      bytes_concat
+        (bytes_concat (int_text size) (t " "))
+        (bytes_concat (kind_tag kind) (bytes_concat (t " ") (mode_text mode)))
+  }
+
+fn bracket_tag (outcome : Result FileError (ResourceBracketResult Unit Unit)) : Bytes =
+  match outcome {
+    Err error ↦ bytes_concat (t "open-err ") (file_tag error);
+    Ok bracket ↦
+      match bracket {
+        ResourceBracketOk _ ↦ (t "ok");
+        ResourceBracketBodyError _ ↦ (t "body-err");
+        ResourceBracketReleaseError _ ↦ (t "release-err");
+        ResourceBracketBodyAndReleaseError _ _ ↦ (t "both-err")
+      }
+  }
+
+fn resource_bracket_tag (outcome : Result ResourceError (ResourceBracketResult Unit Unit)) : Bytes =
+  match outcome {
+    Err _ ↦ (t "acquire-err");
+    Ok bracket ↦
+      match bracket {
+        ResourceBracketOk _ ↦ (t "ok");
+        ResourceBracketBodyError _ ↦ (t "body-err");
+        ResourceBracketReleaseError _ ↦ (t "release-err");
+        ResourceBracketBodyAndReleaseError _ _ ↦ (t "both-err")
+      }
+  }
+
+fn unit_tag (outcome : Result FileError Unit) : Bytes =
+  match outcome {
+    Err error ↦ bytes_concat (t "err ") (file_tag error);
+    Ok _ ↦ (t "ok")
+  }
+
+proc fs_step (label : Bytes) (action : FS AFull (Result FileError Unit)) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull (Result FileError Unit) Unit (host_fs AFull (Result FileError Unit) action)
+    (λoutcome. say (bytes_concat label (bytes_concat (t " ") (unit_tag outcome))))
+
+proc metadata_step (cap : Cap AFull) (path : Bytes) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull (Result FileError FileMetadata) Unit
+    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap path))
+    (λoutcome.
+      match outcome {
+        Err error ↦ say (bytes_concat (t "metadata ") (bytes_concat path (bytes_concat (t " err ") (file_tag error))));
+        Ok metadata ↦ say (bytes_concat (t "metadata ") (bytes_concat path (bytes_concat (t " ") (metadata_text metadata))))
+      })
+
+proc read_step (cap : Cap AFull) (path : Bytes) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull (Result FileError Bytes) Unit
+    (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap path))
+    (λoutcome.
+      match outcome {
+        Err error ↦ say (bytes_concat (t "read ") (bytes_concat path (bytes_concat (t " err ") (file_tag error))));
+        Ok bytes ↦ say (bytes_concat (t "read ") (bytes_concat path (bytes_concat (t " ok ") bytes)))
+      })
+
+fn entries_text (entries : List DirEntry) : Bytes =
+  match entries {
+    Nil ↦ (t "");
+    Cons entry rest ↦
+      match entry {
+        DirEntry.MkDirEntry name kind ↦
+          bytes_concat (bytes_concat name (bytes_concat (t ":") (kind_tag kind)))
+            (bytes_concat (t " ") (entries_text rest))
+      }
+  }
+
+proc list_batches (dir : DirectoryHandle) (fuel : Nat) : HostIO AFull Body visits [FS, Console] =
+  match fuel {
+    Zero ↦ failed;
+    Suc more ↦
+      host_bind AFull (Result ResourceError DirectoryProgress) Body (readDirectoryBatch AFull dir)
+        (λprogress.
+          match progress {
+            Err _ ↦ say_then (t "batch err") failed;
+            Ok step ↦
+              match step {
+                DirectoryProgress.DirectoryEntries entries ↦
+                  say_then (bytes_concat (t "batch ") (entries_text entries)) (list_batches dir more);
+                DirectoryProgress.DirectoryEnd ↦ say_then (t "batch end") passed
+              }
+          })
+  }
+
+proc copy_into (buffer : BufferHandle) (span : BufferSpan) (target : File) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result ResourceError Bytes) Body (freeze AFull buffer span)
+    (λfrozen.
+      match frozen {
+        Err _ ↦ say_then (t "freeze err") failed;
+        Ok bytes ↦
+          say_then (bytes_concat (t "freeze ") bytes)
+            (host_bind AFull (Result ResourceError BufferSpan) Body (thaw AFull buffer (0 : Int) bytes)
+              (λthawed.
+                match thawed {
+                  Err _ ↦ say_then (t "thaw err") failed;
+                  Ok again ↦
+                    host_bind AFull (Result ResourceError WriteProgress) Body (writeAt AFull target (0 : Int) buffer again)
+                      (λwrote.
+                        match wrote {
+                          Err _ ↦ say_then (t "writeAt err") failed;
+                          Ok _ ↦
+                            host_bind AFull (Result ResourceError Unit) Body (setLength AFull target (bytes_length bytes))
+                              (λset.
+                                match set {
+                                  Err _ ↦ say_then (t "setLength err") failed;
+                                  Ok _ ↦
+                                    host_bind AFull (Result ResourceError Unit) Body (sync AFull target)
+                                      (λsynced.
+                                        match synced {
+                                          Err _ ↦ say_then (t "sync err") failed;
+                                          Ok _ ↦ say_then (t "sync ok") passed
+                                        })
+                                })
+                        })
+                })
+            )
+      })
+
+proc read_into (cap : Cap AFull) (source : File) (buffer : BufferHandle) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result ResourceError ReadProgress) Body (readAt AFull source (0 : Int) buffer (MkBufferWindow (0 : Int) (64 : Int)))
+    (λprogress.
+      match progress {
+        Err _ ↦ say_then (t "readAt err") failed;
+        Ok step ↦
+          match step {
+            ReadProgress.ReadEof ↦ say_then (t "readAt eof") failed;
+            ReadProgress.ReadSome span count ↦
+              host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) Body
+                (withResource AFull Unit Unit cap (t "dst/a.tmp")
+                  (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateNew)
+                  (λtarget. copy_into buffer span target))
+                (λoutcome. say_then (bytes_concat (t "write bracket ") (bracket_tag outcome)) passed)
+          }
+      })
+
+proc handle_metadata_body (source : File) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result ResourceError FileMetadata) Body (resourceMetadata AFull source)
+    (λmeta.
+      match meta {
+        Err error ↦ say_then (bytes_concat (t "handle metadata err ") (resource_tag error)) failed;
+        Ok metadata ↦ say_then (bytes_concat (t "handle metadata ") (metadata_text metadata)) passed
+      })
+
+proc handle_copy (cap : Cap AFull) (source : File) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+    (withBuffer AFull Unit Unit (64 : Int) (λbuffer. read_into cap source buffer))
+    (λoutcome. say_then (bytes_concat (t "buffer bracket ") (resource_bracket_tag outcome)) passed)
+
+proc anonymous_body (contents : Bytes) (mapping : MappingHandle) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result ResourceError Unit) Body (mapWrite AFull mapping (0 : Int) contents)
+    (λwritten.
+      match written {
+        Err _ ↦ say_then (t "mapWrite err") failed;
+        Ok _ ↦
+          host_bind AFull (Result ResourceError Bytes) Body (mapBytes AFull mapping (MkMappingWindow (0 : Int) (bytes_length contents)))
+            (λread.
+              match read {
+                Err _ ↦ say_then (t "anon mapBytes err") failed;
+                Ok bytes ↦ say_then (bytes_concat (t "anon ") bytes) passed
+              })
+      })
+
+proc file_mapping_body (mapping : MappingHandle) (length : Int) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result ResourceError Bytes) Body (mapBytes AFull mapping (MkMappingWindow (0 : Int) length))
+    (λread.
+      match read {
+        Err _ ↦ say_then (t "file mapBytes err") failed;
+        Ok bytes ↦
+          say_then (bytes_concat (t "mapped ") bytes)
+            (host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+              (withMapping AFull Unit Unit (Anonymous length) MappingProt.ReadWrite (λanon. anonymous_body bytes anon))
+              (λoutcome. say_then (bytes_concat (t "anon bracket ") (resource_bracket_tag outcome)) passed))
+      })
+
+proc mapping_copy (size : Int) (source : File) : HostIO AFull Body visits [FS, Console] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) Body
+    (withMapping AFull Unit Unit (FileBacked source size) MappingProt.ReadOnly (λmapping. file_mapping_body mapping size))
+    (λoutcome. say_then (bytes_concat (t "file mapping bracket ") (resource_bracket_tag outcome)) passed)
+
+proc open_meta_then (cap : Cap AFull) (path : Bytes) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) Unit
+    (withResource AFull Unit Unit cap path ResourceOpenMode.ResourceMetadata handle_metadata_body)
+    (λoutcome. say (bytes_concat (t "metadata handle ") (bracket_tag outcome)))
+
+proc open_then (cap : Cap AFull) (label : Bytes) (path : Bytes) (body : File → HostIO AFull Body) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) Unit
+    (withResource AFull Unit Unit cap path ResourceOpenMode.ResourceRead body)
+    (λoutcome. say (bytes_concat label (bytes_concat (t " ") (bracket_tag outcome))))
+
+proc directory_then (cap : Cap AFull) (path : Bytes) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) Unit
+    (withDirectory AFull Unit Unit cap path (λdir. list_batches dir (Suc (Suc (Suc (Suc Zero))))))
+    (λoutcome. say (bytes_concat (t "directory ") (bytes_concat path (bytes_concat (t " ") (bracket_tag outcome)))))
+
+proc console_steps : HostIO AFull Unit visits [Console] =
+  host_bind AFull Bool Unit (host_console AFull Bool (is_terminal ConsoleStream.Stdin))
+    (λterminal.
+      host_bind AFull (Result IOError ReadResult) Unit (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (64 : Int)))
+        (λread.
+          match read {
+            Err error ↦ say (bytes_concat (t "stdin err ") (io_tag error));
+            Ok chunk ↦
+              match chunk {
+                ReadResult.Eof ↦ say (match terminal { True ↦ (t "stdin tty eof"); False ↦ (t "stdin pipe eof") });
+                ReadResult.Chunk bytes ↦ say (bytes_concat (t "stdin chunk ") bytes)
+              }
+          }))
+
+proc seq (first : HostIO AFull Unit) (rest : HostIO AFull Unit) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull Unit Unit first (λ_. rest)
+
+proc run (cap : Cap AFull) : HostIO AFull Unit visits [FS, Console] =
+  seq (fs_step (t "mkdir dst") (create_directory AFull cap (t "dst")))
+  (seq (fs_step (t "mkdir dst again") (create_directory AFull cap (t "dst")))
+   (say (t "done")))
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind AFull Unit ExitCode (run cap) (λ_. host_pure AFull ExitCode ExitCode.Success)
+  }
