@@ -1,7 +1,7 @@
 # Dimension-safe natural matrices
 
 Natural vectors and row-major matrices carry dimensions in their `Vec` types;
-all arithmetic is exact, and seventy-six algebraic laws have checked proofs.
+all arithmetic is exact, and seventy-seven algebraic laws have checked proofs.
 
 ## Contents
 
@@ -47,10 +47,11 @@ the trailing minor. Its five checked laws
 make it additive over `matrix_add`, homogeneous under `matrix_scale`,
 invariant under `transpose`, equal to the dimension on `identity` and zero
 on `matrix_zero`. A sixth law exchanges factors of a product under the
-trace, including rectangular factors. The self-dot of a vector sum expands
-into two self-dots and twice the cross dot. The named private stages build
-columns and row products; no second matrix carrier or numeric primitive is
-needed.
+trace, including rectangular factors. A seventh law moves the transpose
+across the trace pairing of two matrices of the same shape. The self-dot
+of a vector sum expands into two self-dots and twice the cross dot. The
+named private stages build columns and row products; no second matrix
+carrier or numeric primitive is needed.
 
 ```ken
 import Data.Vector.Vector (Vec, VNil, VCons, map, zip_with, vec_zero_vnil)
@@ -2577,6 +2578,49 @@ pub theorem trace_product_comm
             swapped
             (row_dot_sum_comm n m at b)
             (sym Nat swapped (row_dot_sum n m b at) (trace_row_dot_sum n m b at)))))
+
+pub theorem trace_transpose_swap
+      (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m) (b : Vec (Vec Nat n) m)
+    : Equal Nat
+        (trace m (matrix_product m n m a (transpose m n b)))
+        (trace n (matrix_product n m n (transpose m n a) b)) =
+  let
+    bt = transpose m n b;
+    at = transpose m n a;
+    swapped = matrix_product n m n bt a;
+    target = matrix_product n m n at b
+  in
+    trans
+      Nat
+      (trace m (matrix_product m n m a bt))
+      (trace n swapped)
+      (trace n target)
+      (trace_product_comm m n a bt)
+      (trans
+        Nat
+        (trace n swapped)
+        (trace n (transpose n n swapped))
+        (trace n target)
+        (sym Nat (trace n (transpose n n swapped)) (trace n swapped) (trace_transpose n swapped))
+        (cong
+          (Vec (Vec Nat n) n)
+          Nat
+          (transpose n n swapped)
+          target
+          (trace n)
+          (trans
+            (Vec (Vec Nat n) n)
+            (transpose n n swapped)
+            (matrix_product n m n at (transpose n m bt))
+            target
+            (transpose_product n m n bt a)
+            (cong
+              (Vec (Vec Nat n) m)
+              (Vec (Vec Nat n) n)
+              (transpose n m bt)
+              b
+              (λrows. matrix_product n m n at rows)
+              (transpose_invol m n b)))))
 
 pub theorem matrix_zero_of_trace_gram_zero
       (m : Nat) (n : Nat) (a : Vec (Vec Nat n) m)
@@ -6267,6 +6311,14 @@ the double transpose, and `dot_comm` swaps each row's factors before the
 final trace correspondence. `trace_transpose` alone cannot exchange the
 rectangular dimensions, since it only applies to square results.
 
+`trace_transpose_swap` uses `trace_product_comm` to exchange the factors
+and move from the `m`-by-`m` trace to the `n`-by-`n` trace. It applies
+`trace_transpose` in reverse to introduce a transpose of that square
+product. Then `transpose_product` reverses the product under the
+transpose, and `transpose_invol` removes the double transpose of the
+second input matrix. Congruence carries the last two steps through
+`trace`. The proof needs no new helper and covers zero dimensions.
+
 ## 5. Design notes
 
 A matrix is `Vec (Vec Nat n) m`, not a list plus an unchecked width. `transpose`
@@ -6309,8 +6361,8 @@ by natural-number arithmetic.
 
 ## 7. Trust & derivation
 
-The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–32 owns
-eighty-eight public names across twelve operations and seventy-six laws. The
+The [contract](../../../../spec/50-stdlib/65-linear-algebra.md) §§1–33 owns
+eighty-nine public names across twelve operations and seventy-seven laws. The
 [original seed](../../../../conformance/stdlib/linear-algebra/seed-nat-matrix.md),
 [distributivity seed](../../../../conformance/stdlib/linear-algebra/seed-matrix-sum-distributivity.md),
 [sum-law seed](../../../../conformance/stdlib/linear-algebra/seed-vector-matrix-sum-comm-assoc.md),
@@ -6350,7 +6402,8 @@ uses `dot_scale` for its row step and adds no private helper. `trace` follows
 `matrix_scale`, and its public law family follows `matrix_vector_scale`.
 `trace_zero` follows `trace_identity` and adds no helper;
 `trace_product_comm` follows `trace_zero`, and its nine row-pairing helpers
-stay private. The four Gram laws are
+stay private. `trace_transpose_swap` follows `trace_product_comm` and adds
+no helper. The four Gram laws are
 `matrix_zero_of_trace_gram_zero`, `matrix_zero_of_gram_zero`,
 `transpose_gram` and `matrix_vector_zero_of_gram_vector_zero`. The first
 uses `trace_row_dot_sum` and `transpose_invol` to rewrite the Gram trace as
@@ -6383,7 +6436,7 @@ private `vector_add_eq_zero_cons` and `matrix_add_eq_zero_cons` follow
 `matrix_add_cancel_cons`. `vector_scale_cancel` follows
 `vector_add_eq_zero_right`, and `matrix_scale_cancel` follows
 `matrix_add_eq_zero_right`. The scaling proofs' `map_injective`, `map_view`
-and `mul_cancel_left` helpers remain private. All seventy-six laws have
+and `mul_cancel_left` helpers remain private. All seventy-seven laws have
 checked bodies.
 This package adds no Axiom, postulate, primitive, `Float` or trusted-base
 entry; dependencies retain their own trust posture. Root-loaded acceptance
@@ -6463,6 +6516,10 @@ identities after loading NatMatrix and the accepted client. The
 [Frobenius bound seed][frobenius-seed] pairs an open application with strict
 and tight closed bounds. Its package test checks both cases, isolates the
 false equality and reversed bound, and checks exact trusted identities.
+The [trace transpose seed][trace-transpose-swap-seed] contrasts the shared
+trace pairing with a right-hand self-pairing. Its
+[package test][trace-transpose-swap-test] checks the open and zero-dimensional
+applications, the closed values and the two isolated self-pairing refusals.
 These tests use root-loaded exports and are not official conformance-runner
 runs or claims of CI, publication or landing.
 
@@ -6475,3 +6532,5 @@ runs or claims of CI, publication or landing.
 [cauchy-schwarz-seed]: ../../../../conformance/stdlib/linear-algebra/seed-dot-cauchy-schwarz.md
 [trace-cauchy-schwarz-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-cauchy-schwarz.md
 [frobenius-seed]: ../../../../conformance/stdlib/linear-algebra/seed-matrix-vector-frobenius-bound.md
+[trace-transpose-swap-seed]: ../../../../conformance/stdlib/linear-algebra/seed-trace-transpose-swap.md
+[trace-transpose-swap-test]: ../../../../crates/ken-elaborator/tests/cat_linear_algebra_trace_transpose_swap.rs
