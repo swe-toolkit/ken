@@ -43,7 +43,7 @@ import Capability.Diagnostics.Core
 
 import Core.Logic.Transport (cong, trans)
 
-import Core.Classes.LawfulClasses (charToInt)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, charToInt)
 
 pub const numeric_empty_input_code : DiagnosticCode =
   MkDiagnosticCode "text.numeric.empty-input"
@@ -617,6 +617,143 @@ theorem format_digits_roundtrip
           (Some (List Int) (decimal_digit_values rest))
           (parsed_int_prepend (decimal_digit_value digit))
           (format_digits_roundtrip rest))
+  }
+```
+
+### Bounded decimal rendering
+
+`render_decimal` emits the unsigned decimal representation for values from
+zero up to (but excluding) 10^16. Outside that range only the digit property
+is specified. The law establishes that the output consists of decimal
+digits, not numeric injectivity or a parse/render round trip.
+
+```ken
+pub fn is_decimal (c : Char) : Bool =
+  bool_and (leq_int (48 : Int) (charToInt c)) (leq_int (charToInt c) (57 : Int))
+
+pub fn all_decimal (cs : List Char) : Bool =
+  match cs {
+    Nil ↦ True;
+    Cons c rest ↦ bool_and (is_decimal c) (all_decimal rest)
+  }
+
+pub fn render_decimal (value : Int) : List Char =
+  digits_text (decimal_digits sixteen value (Nil Digit))
+
+pub theorem render_decimal_digits (value : Int) : IsTrue (all_decimal (render_decimal value)) =
+  digits_text_decimal (decimal_digits sixteen value (Nil Digit))
+
+data Digit : Type where {
+  D0 : Digit;
+  D1 : Digit;
+  D2 : Digit;
+  D3 : Digit;
+  D4 : Digit;
+  D5 : Digit;
+  D6 : Digit;
+  D7 : Digit;
+  D8 : Digit;
+  D9 : Digit
+}
+
+const four : Nat = Suc (Suc (Suc (Suc Zero)))
+
+const sixteen : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc four)))))))))))
+
+fn glyph_onto (glyph : List Char) (tail : List Char) : List Char =
+  match glyph {
+    Nil ↦ tail;
+    Cons c rest ↦ Cons Char c tail
+  }
+
+fn digit_onto (d : Digit) (tail : List Char) : List Char =
+  match d {
+    D0 ↦ glyph_onto (string_to_list_char "0") tail;
+    D1 ↦ glyph_onto (string_to_list_char "1") tail;
+    D2 ↦ glyph_onto (string_to_list_char "2") tail;
+    D3 ↦ glyph_onto (string_to_list_char "3") tail;
+    D4 ↦ glyph_onto (string_to_list_char "4") tail;
+    D5 ↦ glyph_onto (string_to_list_char "5") tail;
+    D6 ↦ glyph_onto (string_to_list_char "6") tail;
+    D7 ↦ glyph_onto (string_to_list_char "7") tail;
+    D8 ↦ glyph_onto (string_to_list_char "8") tail;
+    D9 ↦ glyph_onto (string_to_list_char "9") tail
+  }
+
+fn digit_of (value : Int) : Digit =
+  match leq_int value (0 : Int) {
+    True ↦ D0;
+    False ↦
+      match leq_int value (1 : Int) {
+        True ↦ D1;
+        False ↦
+          match leq_int value (2 : Int) {
+            True ↦ D2;
+            False ↦
+              match leq_int value (3 : Int) {
+                True ↦ D3;
+                False ↦
+                  match leq_int value (4 : Int) {
+                    True ↦ D4;
+                    False ↦
+                      match leq_int value (5 : Int) {
+                        True ↦ D5;
+                        False ↦
+                          match leq_int value (6 : Int) {
+                            True ↦ D6;
+                            False ↦
+                              match leq_int value (7 : Int) {
+                                True ↦ D7;
+                                False ↦
+                                  match leq_int value (8 : Int) {
+                                    True ↦ D8;
+                                    False ↦ D9
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+      }
+  }
+
+fn decimal_digits (fuel : Nat) (value : Int) (acc : List Digit) : List Digit =
+  match fuel {
+    Zero ↦ Cons Digit (digit_of value) acc;
+    Suc remaining ↦
+      match leq_int value (9 : Int) {
+        True ↦ Cons Digit (digit_of value) acc;
+        False ↦
+          decimal_digits
+            remaining
+            (div_int value (10 : Int))
+            (Cons Digit (digit_of (mod_int value (10 : Int))) acc)
+      }
+  }
+
+fn digits_text (ds : List Digit) : List Char =
+  match ds {
+    Nil ↦ Nil Char;
+    Cons d rest ↦ digit_onto d (digits_text rest)
+  }
+
+theorem digits_text_decimal (ds : List Digit) : Equal Bool (all_decimal (digits_text ds)) True =
+  match ds {
+    Nil ↦ Proved;
+    Cons d rest ↦
+      match d {
+        D0 ↦ digits_text_decimal rest;
+        D1 ↦ digits_text_decimal rest;
+        D2 ↦ digits_text_decimal rest;
+        D3 ↦ digits_text_decimal rest;
+        D4 ↦ digits_text_decimal rest;
+        D5 ↦ digits_text_decimal rest;
+        D6 ↦ digits_text_decimal rest;
+        D7 ↦ digits_text_decimal rest;
+        D8 ↦ digits_text_decimal rest;
+        D9 ↦ digits_text_decimal rest
+      }
   }
 ```
 

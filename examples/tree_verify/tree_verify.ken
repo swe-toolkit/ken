@@ -1,0 +1,302 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (IO, printLine, eprintLine)
+
+import Capability.Filesystem.Authority (read_bytes)
+
+import Capability.Filesystem.MirrorManifest
+  (ManifestLine,
+    ManifestPruneFile,
+    ManifestPruneDirectory,
+    ManifestMakeDirectory,
+    ManifestDirectoryMode,
+    ManifestRefuse,
+    ManifestCopy,
+    parse_manifest_line,
+    unescape_path)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+
+import Core.Classes.LawfulClasses (charToInt)
+
+import Core.Logic.Compare (list_eq)
+
+import Data.Binary.Checksum (checksum)
+
+import Data.Collections.Derived (list_append, reverse)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match input {
+    MkProcessInput argv _ _ ↦
+      match argv {
+        Cons destination rest ↦
+          match rest {
+            Cons work extra ↦
+              match extra {
+                Nil ↦
+                  match caps {
+                    ProgramCaps.MkProgramCaps cap ↦ verify_manifest cap destination work
+                  };
+                Cons _ _ ↦ usage
+              };
+            Nil ↦ usage
+          };
+        Nil ↦ usage
+      }
+  }
+
+const Verification : Type = Result String Int
+
+proc usage : HostIO APartial ExitCode visits [Console] =
+  exit_after (eprintLine "usage: tree_verify DEST WORK") (ExitCode.Failure 2)
+
+proc verify_manifest
+      (cap : Cap APartial) (destination : Bytes) (work : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result FileError Bytes)
+    ExitCode
+    (host_fs
+      APartial
+      (Result FileError Bytes)
+      (read_bytes APartial cap (bytes_concat work (bytes_encode "/MANIFEST"))))
+    (λobserved.
+      match observed {
+        Err _ ↦ bad_manifest "cannot read WORK/MANIFEST";
+        Ok bytes ↦
+          match bytes_decode bytes {
+            Err _ ↦ bad_manifest "WORK/MANIFEST is not UTF-8";
+            Ok text ↦
+              match parse_manifest (split_lines (string_to_list_char text)) {
+                Err problem ↦ bad_manifest problem;
+                Ok copies ↦
+                  host_bind
+                    APartial
+                    Verification
+                    ExitCode
+                    (verify_copies
+                      cap
+                      (bytes_concat destination (bytes_encode "/"))
+                      copies
+                      (0 : Int))
+                    (λverified. finish verified)
+              }
+          }
+      })
+
+proc bad_manifest (problem : String) : HostIO APartial ExitCode visits [Console] =
+  exit_after (eprintLine problem) (ExitCode.Failure 2)
+
+proc finish (verified : Verification) : HostIO APartial ExitCode visits [Console] =
+  match verified {
+    Err problem ↦ exit_after (eprintLine problem) (ExitCode.Failure 1);
+    Ok count ↦
+      exit_after
+        (printLine (suffixed "verified copies: " (render_decimal count)))
+        ExitCode.Success
+  }
+
+proc exit_after
+      (printed : IO (Result IOError Unit)) (code : ExitCode)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console APartial (Result IOError Unit) printed)
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+data Copy = CopyEntry (List Char) Bytes (List Char)
+
+-- Finish parsing and validating all records before reading any copy.
+fn parse_manifest (lines : List (List Char)) : Result String (List Copy) =
+  match lines {
+    Nil ↦ Err String (List Copy) (malformed (1 : Int));
+    Cons header rest ↦
+      match chars_equal header (string_to_list_char "tree_mirror") {
+        True ↦ parse_records rest (2 : Int);
+        False ↦ Err String (List Copy) (malformed (1 : Int))
+      }
+  }
+
+fn parse_records (lines : List (List Char)) (number : Int) : Result String (List Copy) =
+  match lines {
+    Nil ↦ Ok String (List Copy) (Nil Copy);
+    Cons line rest ↦
+      match parse_manifest_line line {
+        None ↦ Err String (List Copy) (malformed number);
+        Some action ↦
+          match checked_copy action {
+            Err _ ↦ Err String (List Copy) (malformed number);
+            Ok copy ↦ prepend_copy copy (parse_records rest (add_int number (1 : Int)))
+          }
+      }
+  }
+
+fn prepend_copy
+      (copy : Option Copy) (remaining : Result String (List Copy))
+    : Result String (List Copy) =
+  match remaining {
+    Err problem ↦ Err String (List Copy) problem;
+    Ok copies ↦
+      match copy {
+        None ↦ Ok String (List Copy) copies;
+        Some entry ↦ Ok String (List Copy) (Cons Copy entry copies)
+      }
+  }
+
+fn checked_copy (action : ManifestLine) : Result Unit (Option Copy) =
+  match action {
+    ManifestCopy display expected ↦
+      match expected {
+        Nil ↦ Err Unit (Option Copy) MkUnit;
+        Cons _ _ ↦
+          match checked_path display {
+            None ↦ Err Unit (Option Copy) MkUnit;
+            Some bytes ↦ Ok Unit (Option Copy) (Some Copy (CopyEntry display bytes expected))
+          }
+      };
+    ManifestPruneFile display ↦ skip_record display;
+    ManifestPruneDirectory display ↦ skip_record display;
+    ManifestMakeDirectory display ↦ skip_record display;
+    ManifestDirectoryMode display ↦ skip_record display;
+    ManifestRefuse display ↦ skip_record display
+  }
+
+fn skip_record (display : List Char) : Result Unit (Option Copy) =
+  match checked_path display {
+    None ↦ Err Unit (Option Copy) MkUnit;
+    Some _ ↦ Ok Unit (Option Copy) (None Copy)
+  }
+
+fn checked_path (display : List Char) : Option Bytes =
+  match unescape_path display {
+    None ↦ None Bytes;
+    Some path ↦
+      match ordinary_segments path SegmentEmpty {
+        False ↦ None Bytes;
+        True ↦ Some Bytes (list_to_bytes path)
+      }
+  }
+
+-- Require the writer's relative paths with nonempty, ordinary components.
+-- Keep the decoded bytes unchanged; lexical checks do not resolve symlinks.
+data Segment = SegmentEmpty | SegmentDot | SegmentDotDot | SegmentOrdinary
+
+fn ordinary_segment (segment : Segment) : Bool =
+  match segment {
+    SegmentEmpty ↦ False;
+    SegmentDot ↦ False;
+    SegmentDotDot ↦ False;
+    SegmentOrdinary ↦ True
+  }
+
+fn add_dot (segment : Segment) : Segment =
+  match segment {
+    SegmentEmpty ↦ SegmentDot;
+    SegmentDot ↦ SegmentDotDot;
+    SegmentDotDot ↦ SegmentOrdinary;
+    SegmentOrdinary ↦ SegmentOrdinary
+  }
+
+fn ordinary_segments (bytes : List UInt8) (segment : Segment) : Bool =
+  match bytes {
+    Nil ↦ ordinary_segment segment;
+    Cons b rest ↦
+      match eq_int (uint8_to_int b) (47 : Int) {
+        True ↦
+          match ordinary_segment segment {
+            False ↦ False;
+            True ↦ ordinary_segments rest SegmentEmpty
+          };
+        False ↦
+          match eq_int (uint8_to_int b) (0 : Int) {
+            True ↦ False;
+            False ↦
+              match eq_int (uint8_to_int b) (46 : Int) {
+                True ↦ ordinary_segments rest (add_dot segment);
+                False ↦ ordinary_segments rest SegmentOrdinary
+              }
+          }
+      }
+  }
+
+proc verify_copies
+      (cap : Cap APartial) (prefix : Bytes) (copies : List Copy) (count : Int)
+    : HostIO APartial Verification
+    visits [FS] =
+  match copies {
+    Nil ↦ host_pure APartial Verification (Ok String Int count);
+    Cons entry rest ↦
+      match entry {
+        CopyEntry display relative expected ↦
+          host_bind
+            APartial
+            (Result FileError Bytes)
+            Verification
+            (host_fs
+              APartial
+              (Result FileError Bytes)
+              (read_bytes APartial cap (bytes_concat prefix relative)))
+            (λobserved.
+              match observed {
+                Err _ ↦
+                  host_pure
+                    APartial
+                    Verification
+                    (Err String Int (suffixed "cannot read published file: " display));
+                Ok contents ↦
+                  match chars_equal
+                    (render_decimal (checksum (bytes_to_list contents)))
+                    expected {
+                    True ↦ verify_copies cap prefix rest (add_int count (1 : Int));
+                    False ↦
+                      host_pure
+                        APartial
+                        Verification
+                        (Err String Int (suffixed "checksum mismatch: " display))
+                  }
+              })
+      }
+  }
+
+fn chars_equal (left : List Char) (right : List Char) : Bool =
+  list_eq Char (λc d. eq_int (charToInt c) (charToInt d)) left right
+
+fn suffixed (prefix : String) (suffix : List Char) : String =
+  list_char_to_string (list_append Char (string_to_list_char prefix) suffix)
+
+fn malformed (number : Int) : String =
+  suffixed "malformed manifest line " (render_decimal number)
+
+-- A final LF terminates its record; it does not introduce an empty record.
+fn split_lines (text : List Char) : List (List Char) = collect_lines text (Nil Char)
+
+fn collect_lines (text : List Char) (reversed : List Char) : List (List Char) =
+  match text {
+    Nil ↦
+      match reversed {
+        Nil ↦ Nil (List Char);
+        Cons _ _ ↦ Cons (List Char) (reverse Char reversed) (Nil (List Char))
+      };
+    Cons c rest ↦
+      match eq_int (charToInt c) (10 : Int) {
+        True ↦ Cons (List Char) (reverse Char reversed) (collect_lines rest (Nil Char));
+        False ↦ collect_lines rest (Cons Char c reversed)
+      }
+  }
