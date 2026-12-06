@@ -1233,54 +1233,26 @@ fn carried_nat_single_level_controls_match_interpreter() {
 }
 
 #[cfg(target_os = "linux")]
-// Promise class: current boundary, until the selected-pending route admits
-// two Vis leaves with this non-marked continuation. MEASURED: a two-leaf
-// two-deep match refuses the native build with a typed Fragment cause
-// and PendingCallAdmission ProducerHasAlternativeSet (the producer's result
-// has an issued alternative set, Ruling 1), not an ObjectEmission internal
-// error. CLAIMED: this WP does not widen pending-call admission. THE GAP: the
-// refusal says nothing about whether a later separately ruled route could
-// safely admit this shape.
+// Promise class: durable differential. MEASURED: exit, stdout and full
+// effect-trace agreement when the two-deep Nat match selects either read
+// leaf or the pure branch. CLAIMED: the issued transport preserves the
+// selected continuation. THE GAP: this only covers the bounded Nat route.
 #[test]
-fn carried_nat_two_leaf_pending_route_stays_typed_unsupported() {
+fn carried_nat_two_leaf_pending_route_matches_interpreter() {
     in_large_stack_thread("rt-carried-nat-two-leaf", || {
-        let source = carried_nat_predecessor_source(
-            12,
-            "buffer_span_budget span",
-            CarriedNatArm::TwoLeafTwoDeep,
-        );
-        let root = output_dir("nat-pred-two-leaf-refusal");
-        let error = ken_cli::build_native_program_with_roots(
-            &source,
-            ken_cli::SourceFormat::Ken,
-        &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
-            "rt_carried_nat_two_leaf",
-            root.path(),
-            ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-        )
-        .expect_err("the two-leaf selected-pending route must refuse at admission");
-        let ken_elaborator::compiler_driver::NativeProgramBuildError::Packaging(packaging) = &error
-        else {
-            panic!("a typed native admission refusal is required: {error:?}");
-        };
-        assert_eq!(
-            packaging.stage,
-            ken_runtime::ObjectLinkerPackagingStage::ObjectEmission
-        );
-        assert_eq!(
-            packaging.source_cause,
-            Some(ken_runtime::LoweringCause::Fragment)
-        );
-        assert!(
-            packaging
-                .reason
-                .contains("PendingCallAdmission: refused pending call for producer"),
-            "wrong refusal route: {error:?}"
-        );
-        assert!(
-            packaging.reason.contains("ProducerHasAlternativeSet"),
-            "wrong refusal route: {error:?}"
-        );
+        for (case, offset, expected_reads) in [
+            ("nat-reached-pred-two-leaf-b1", 12, 2),
+            ("nat-reached-pred-two-leaf-b2", 11, 2),
+            ("nat-reached-pred-two-leaf-b6", 0, 1),
+        ] {
+            assert_carried_nat_case(
+                case,
+                offset,
+                "buffer_span_budget span",
+                CarriedNatArm::TwoLeafTwoDeep,
+                expected_reads,
+            );
+        }
     });
 }
 

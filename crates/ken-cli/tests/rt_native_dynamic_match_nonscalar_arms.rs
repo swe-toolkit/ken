@@ -95,28 +95,44 @@ fn host_result_bytes_join_runs_both_mkdir_outcomes() {
     assert_mkdir_tree(exec_root.path());
 }
 
-/// Transition sentinel: retire when the pending-alternative successor admits
-/// P-copy. MEASURED: the first error is the pending-call refusal, not a scalar
-/// join refusal. CLAIMED: this build reaches the next boundary. THE GAP: it
-/// does not execute P-copy, nor does it lock down the selected producer's ID.
+/// Durable invariant. MEASURED: the nested copy completes, reaches the outer
+/// continuation in both lanes, and leaves the same copied bytes. CLAIMED: the
+/// reachable re-entry case can settle the outer bracket and run its resume.
+/// THE GAP: this row does not observe the order of individual release syscalls.
 #[test]
-fn buffered_copy_reaches_pending_alternative_refusal() {
+fn buffered_copy_resumes_after_outer_bracket_settlement() {
     let scratch = tempfile::tempdir().unwrap();
+    let run_root = tempfile::tempdir_in(scratch.path()).unwrap();
+    let exec_root = tempfile::tempdir_in(scratch.path()).unwrap();
     let artifacts = tempfile::tempdir_in(scratch.path()).unwrap();
+    let input = b"hello tree";
+    for root in [&run_root, &exec_root] {
+        fs::create_dir(root.path().join("src")).unwrap();
+        fs::write(root.path().join("src/a.txt"), input).unwrap();
+    }
+    let run = timed(KEN)
+        .current_dir(run_root.path())
+        .arg("run")
+        .arg(fixture("P-copy.ken"))
+        .output()
+        .expect("P-copy interpreter");
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    assert!(run.stderr.is_empty(), "{run:?}");
+    assert!(run.stdout.ends_with(b"handle copy ok\ndone\n"), "{run:?}");
     let built = native_build("P-copy.ken", scratch.path(), artifacts.path());
-    assert_eq!(built.status.code(), Some(1), "{built:?}");
-    assert!(built.stdout.is_empty(), "{built:?}");
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    let first_error = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("P-copy produced no typed diagnostic: {stderr}"));
-    assert!(
-        first_error.starts_with(concat!(
-            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: PendingCallAdmission: refused pending call for producer "
-        )) && first_error.ends_with(": ProducerHasAlternativeSet"),
-        "P-copy stopped at the wrong boundary: {first_error}"
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let starter = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
+    assert!(starter.starts_with(artifacts.path()) && starter.is_file());
+    let exec = timed(starter)
+        .current_dir(exec_root.path())
+        .output()
+        .expect("P-copy native starter");
+    assert_eq!(
+        (exec.status, &exec.stdout, &exec.stderr),
+        (run.status, &run.stdout, &run.stderr)
     );
-    assert!(fs::read_dir(artifacts.path()).unwrap().next().is_none());
+    for root in [&run_root, &exec_root] {
+        assert_eq!(fs::read(root.path().join("dst/a.tmp")).unwrap(), input);
+        assert_eq!(fs::read(root.path().join("src/a.txt")).unwrap(), input);
+    }
 }
