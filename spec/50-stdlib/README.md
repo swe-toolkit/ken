@@ -1006,6 +1006,13 @@ selector is specified in §1.4, not §2.
   and UTF-8 layer, generic `Encode`/`Decode` derivation and Merkle hashing
   remain separate. §1 specifies a prospective package, not landed
   catalog code, a shipped conformance seed, CI or a trusted-base delta.
+- Protocol encoding: [§73](73-protocol-encoding.md) specifies
+  `Protocol.Encoding.Varint`, a pure unsigned base-128 codec over
+  structural octets. Its completion laws cover round trip with an exact
+  remainder, canonical spelling and incomplete strict prefixes. The
+  first two have scratch proof evidence; the third still needs a checked
+  development. Length-prefixed framing for the `kv_service` record log
+  and the lawless bridge to host bytes are deferred.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
