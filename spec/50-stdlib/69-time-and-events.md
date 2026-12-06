@@ -21,7 +21,8 @@
 > SPEC-TIME-MERGE-LENGTH §19;
 > SPEC-TIME-MERGE-DISTINCT-TIMES-COMMUTE §20;
 > SPEC-TIME-MERGE-SINGLETONS-SORT §21;
-> SPEC-TIME-MERGE-ORDERED-SORT-APPEND §22).** The §1–2 EventTrace
+> SPEC-TIME-MERGE-ORDERED-SORT-APPEND §22;
+> SPEC-TIME-TRACE-SHIFT-MERGE-ALL §32).** The §1–2 EventTrace
 > operations, five checked laws, two generic filter prerequisites and
 > both existing seeds are present on main. Section 3 specifies the
 > Architect-D0-checked ordered-input distribution law. The checked §3
@@ -2363,3 +2364,58 @@ conformance evidence.
 
 Section 31 adds one public theorem (forty-three in total) and leaves the
 eleven public functions and all §§1–30 operation and law types unchanged.
+
+## 32. Shifting distributes over merging a batch
+
+`Data.Time.EventTrace` must export this public Transparent checked theorem
+immediately after `shift_merge_step`, the last of §31's private helpers.
+The new theorem closes the definition fence:
+
+```ken
+pub theorem trace_shift_merge_all
+      (p : Type) (k : Nat) (traces : List (List (Event p)))
+    : Equal
+        (List (Event p))
+        (trace_shift p k (trace_merge_all p traces))
+        (trace_merge_all p (map (List (Event p)) (List (Event p)) (trace_shift p k) traces))
+```
+
+Merging the batch and shifting its result gives the same list as shifting
+every trace before merging. The right side uses Derived's public `map`.
+There is no premise: the batch may be empty, its traces may be empty or
+unordered, and `k` may be zero. The equality preserves event order and
+payloads; it does not assert that the merge sorts unordered inputs.
+
+The proof inducts on `traces`. In D0, the `Nil` case closes by `Proved`.
+In the `Cons t rest` case, `trace_shift_merge` distributes the shift over
+the head trace and the merged tail. Then `cong` under the merge with the
+shifted head replaces the shifted tail merge by the merge of the mapped
+tail, using the induction hypothesis. `trans` composes the equalities.
+No helper, import, `Axiom`, kernel rule, surface feature or public export
+outside EventTrace is added.
+
+The open client applies `trace_shift_merge_all p k traces` with all three
+arguments open. Bare `Refl` and bare `Proved` did not close that open goal
+in D0; neither outcome is a required refusal.
+
+For the batch `[[(0, True)], [(1, False)]]` at `k = 2`, both sides give
+`[(2, True), (3, False)]`. Shifting only the first trace before merging
+instead gives `[(1, False), (2, True)]`. At zero offset those routes agree,
+and the empty batch yields the empty list on both sides.
+
+In D0, `Refl` accepted the true nonempty closed list equalities and
+refused the one-sided twin at `k = 2`. `Proved` refused even the true
+nonempty controls, so it would not distinguish those claims. Conversely,
+`Proved` accepted the true empty control, for which `Refl` refused.
+These are observations about the proof forms, not promises about which
+other valid proofs may check or about diagnostic wording. The open twin
+that shifts only the head trace and applies the batch law also refused
+in D0 with `KernelRejected(TypeMismatch)`: the law shifts every trace.
+
+Architect AC-0 (`evt_242vx4nx9w5rk`) measured identical exact trusted
+`GlobalId` sets (114 → 114) across the EventTrace load and after the
+accepted prefix in scratch on `4ec0b27f3`. This is not assembled AC-T or
+official conformance evidence.
+
+Section 32 adds one public theorem (forty-four in total) and leaves the
+eleven public functions and all §§1–31 operation and law types unchanged.
