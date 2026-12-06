@@ -1,0 +1,301 @@
+# Ken-to-Ken static library artifact contract
+
+> Status: **DRAFT (SPEC-NATIVE-LIBRARY-CONTRACT); profile 1 = v0.**
+> Stage 1 specifies the contract. Stage 2 must implement and validate the
+> first separately compiled import. The `Library` target kind exists, but
+> native preparation on `82739fc79` refuses it. No library emitter,
+> companion reader, or kernel re-check from serialized package bytes is
+> claimed to be available on that base.
+
+## 1. Boundary
+
+A library build produces a Linux static archive and a semantic companion.
+A consumer builds against the companion and links that archive only after
+validating the pair. It does not need the provider's source. The provider's
+checked-core package supplies meaning and proof terms; the archive supplies
+executable code. Linking neither checks a theorem nor makes a native
+realization equivalent to its checked definition.
+
+This chapter is for Ken-to-Ken static linkage on the same bound Linux target
+ABI. The adapter uses the platform calling convention internally; that does
+not specify a public C ABI. Shared libraries, Rust wrappers, FFI, host effects,
+package discovery, lockfiles, and cross-compilation are outside this profile.
+The first build does not require changing any checked-core semantic content or
+runtime representation. If Stage 2 needs either change, return the design
+for a ruling rather than widening the profile.
+
+## 2. Companion profile and identities
+
+`(companion_kind = KenNativeLibraryCompanion, version = 0)` selects profile 1
+of this kind. It is neither an extension of the `CheckedCorePackage` fields
+([46](46-checked-core-package.md)) nor an `available` native binding in
+[48](48-executable-artifact-contract.md). Chapter 48 profile 1 still admits
+only `unavailable` or `unsupported` in its executable native binding. None
+of this chapter's admission-bearing fields is an annotation on another kind.
+
+A companion supplies the following required fields:
+
+| Field | Meaning |
+|---|---|
+| `companion_kind`, `version`, `producer`, `spec_ref`, `companion_hash` | Kind, major version, producer, specification reference, and fingerprint of this envelope excluding its own fingerprint slot |
+| Provider binding | The unchanged provider `CheckedCorePackage`, with `package_identity`, `core_semantic_hash`, and `artifact_hash` bound to it |
+| `library_abi_profile_id` | Identity of the selected library calling convention and import profile |
+| Export table | One entry per exported checked declaration: stable symbol, admitted shape, and derived native name |
+| `native_archive_digest` | Exact native archive identity, not an object-only, extracted-content, or executable identity |
+| `runtime_support_abi_identity` | Identity covering the activation services layout, `NativeIntV1`, and its arena layout |
+| `target_abi_identity` | The bound target's 32-byte `TARGET_ABI_MANIFEST_HASH` value |
+| `import_set` | The undefined-symbol allowlist of the bound library ABI profile |
+
+The checked closure for each export and its dependency semantic hashes,
+obligations, assumptions, and `trusted_base_delta` come from the provider
+package. The three imported identity values keep their chapter 46 profile-1
+types and are compared exactly. Do not assign the imported fingerprints a
+new algorithm or use them as authentication. Dependency hash strings retain
+the exact-equality, opaque interpretation from 46 §3.1. The consumer's kernel
+re-checks the supplied checked closure, rather than taking the fingerprint
+as evidence of its meaning.
+
+Reject an unknown kind or major version, a malformed or missing required
+field, and an unknown field outside `annotations`. Under a known profile,
+`annotations` is an optional map from namespaced strings to byte strings.
+Unknown keys do not affect identity of checked meaning, authority, evidence
+status, or any admission verdict for an otherwise valid envelope. There is
+no downgrade, inferred translation, or fallback to another digest algorithm.
+A later profile must type its own slots; equality of digest bytes cannot
+make an artifact under an unsupported profile admissible.
+
+### 2.1 Computed digests
+
+| Slot | Algorithm | Exact preimage | Binding |
+|---|---|---|---|
+| `native_archive_digest` | SHA-256 | All bytes of the archive file, unchanged | From the companion to the archive that the consumer will link |
+| Native-name digest | SHA-256 | Canonical export-name preimage in §3 | From provider identity, export, and ABI shape to the native symbol |
+| `companion_hash` | SHA-256 | Canonical companion fields below, excluding `companion_hash` | From the envelope to its provider, export, ABI, and archive bindings |
+
+Kind, version, and slot fix the algorithm. There is no per-value algorithm
+identifier. The digest value has 32 bytes. Matching archive bytes relies on
+collision resistance; matching the envelope digest is not a signature or
+a substitute for provenance and policy checks under 63. Neither value
+certifies the archive's behavior.
+
+### 2.2 Canonical companion fields
+
+Write `u64be(x)` for the eight unsigned big-endian bytes of `x`, `blob(b)`
+for `u64be` of the byte length followed by `b`, and `enc(s)` for `blob` of a
+string's UTF-8 bytes. Use the chapter 46 canonical stable-symbol field
+encoding where indicated: `enc("symbol")`, the encoded namespace string,
+the component count as `u64be`, and each component as `enc` in order.
+Use raw digest bytes, not hexadecimal, in digest fields.
+
+For `companion_hash`, concatenate these fields in order:
+
+1. `enc(companion_kind)`, `u64be(version)`, `enc(producer)`, `enc(spec_ref)`.
+2. The provider `package_identity` in canonical stable-symbol encoding,
+   then `u64be(core_semantic_hash)` and `u64be(artifact_hash)`. These fields
+   bind the provider package carried by the companion; its own encoding
+   remains chapter 46's.
+3. `enc(library_abi_profile_id)` and the export table. Encode the table as
+   its `u64be` entry count followed by entries sorted by the byte order of
+   their canonical stable-symbol encodings. Each entry contains that
+   encoding, then the declared shape as an argument count and encoded type
+   strings (the grammar of §3 steps 7–9), then `enc` of the recorded name.
+   A claimed shape can be encoded before its admission is decided at step 5.
+4. The 32 raw bytes of `native_archive_digest`, then `enc` of the runtime
+   support ABI identity string and the 32 raw bytes of `target_abi_identity`.
+5. The `u64be` import count followed by each symbol name as `enc`, in
+   ascending UTF-8 byte order.
+6. The annotations count as `u64be` followed by entries in ascending UTF-8
+   key byte order, each as `enc(key)` then `blob(value)`. A missing map
+   uses the empty-map encoding. Values are not interpreted in validation,
+   but their canonical bytes participate in the envelope digest.
+
+Duplicate keys or symbols in a collection are invalid. Canonical ordering is
+not evidence that a field's value is correct. Verify the supplied envelope
+fingerprint and perform the independent checks in §6.
+
+## 3. Export identity and native name
+
+The export is the package- and module-qualified stable declaration symbol
+from 46 §3.2, resolved in the bound provider package. The native name is
+not an independent export name. Compute it from these bytes in order:
+
+1. `enc("KenNativeLibraryExportName")`.
+2. `u64be(0)`, the name scheme version.
+3. `enc(library_abi_profile_id)`.
+4. The provider `package_identity` in chapter 46's canonical stable-symbol
+   encoding (§2.2). The field is structured; do not encode its display
+   spelling as a string.
+5. `u64be(core_semantic_hash)` of the provider.
+6. The export's stable symbol in chapter 46's canonical stable-symbol
+   encoding (§2.2): `enc("symbol")`, the encoded namespace string, the
+   component count as `u64be`, and each component as `enc` in order. Do
+   not encode its display spelling.
+7. `u64be(n)` for the number of arguments, with `n ≥ 1`.
+8. `enc(t1)` through `enc(tn)` in parameter order.
+9. `enc(r)` for the result type.
+
+Steps 7–9 encode the admitted shape; there is no separate shape string.
+Each type string is exactly `Int` or `Bool`. The symbol is the ASCII prefix
+`ken_lib_v0_` followed by 64 lowercase hex digits of the SHA-256 digest of
+those bytes, for 75 bytes in total. The consumer recomputes it. A different
+provider semantic fingerprint changes the input to this derivation; neither
+a matching name nor linker resolution replaces pre-link validation.
+
+Each library object defines the Global adapter for its export. That adapter
+calls the export's checked target lowered within that object. The target's
+whole native closure and any helper copies stay Local, including internal
+unit names whose ordinals have no semantic identity. The object defines no
+other Global, no `main` or `ken_nc23_entrypoint`, and no initializer section.
+
+## 4. Callable shapes and carrier layout
+
+The admitted shape is a public, closed, non-polymorphic, non-dependent,
+effect-free function `T1 → … → Tn → R`, with `n ≥ 1` and only `Int` and
+`Bool` as parameter or result types. The checked declaration must meet
+that restriction; a proof binder is not admitted by erasing it. The export
+shape must also match the erased callable. Providers cannot emit other
+shapes; consumers refuse them in the unsupported lane of 48 §9, not as
+unavailable evidence. This excludes `Nat`, other inductives, fixed-width
+integers, floats, `Char`, `String`, `Bytes`, records, closures, higher-order
+arguments, type and class dictionary parameters, effects, and zero-argument
+constants.
+
+The version-0 adapter uses the bound target's platform C calling convention:
+
+```text
+(services: *GeneratedActivationServicesV1, args: *const [Carrier; n],
+ result: *mut Carrier) -> u64 status
+```
+
+A `Carrier` is 16 bytes, aligned to 8, with native-endian `u64` words
+`word0`, `word1` in that order. `args` points to `n` carriers at stride 16
+and alignment 8, even with mixed parameter types. `result` points to one
+carrier. The words are in-memory values, not a byte serialization.
+
+- `Int` uses `NativeIntV1` in place: `word0` is the tag and `word1` the
+  payload. Tag 0 holds an unboxed `i64`; tag 1 holds an index in the
+  caller's native-Int arena reached via `services`.
+- `Bool` uses `word0 = 0` or `1`, and `word1 = 0`. A different incoming
+  Bool carrier traps; the adapter does not normalize it.
+- Status 0 means the adapter wrote the result. Any nonzero status is a
+  trap and leaves the result unspecified. The diagnostic mapping of
+  nonzero statuses does not decide a verdict and is left to Stage 2.
+
+Besides the caller's services pointer, the seam carries only arguments,
+the result, big-Int limbs by reference through that arena, and trap status.
+No closure, frame, host-dispatch context, or Ken heap object crosses.
+
+## 5. Runtime ownership and archive boundary
+
+The consumer executable is the sole owner of the boundary store,
+activation, services block, and process frame. Its generated stub creates
+and destroys them and its link includes `libken_runtime_support.a` exactly
+once. The library receives caller services, not a second runtime. A big
+Int allocated by the library lives in the caller's activation arena and
+cannot outlive it. Local helper copies may share that arena only under the
+same runtime-support ABI. The consumer must match both the runtime-support
+ABI identity and target ABI identity against its own.
+
+The archive contains only the companion-bound library objects. They have
+no mutable globals, initializers, or runtime-support members. Local
+read-only data is allowed. The defined Global-symbol set must be exactly
+the set of derived exports, with a unique definition for each. Undefined
+symbols must be a subset of the bound profile's import set. The set is
+fixed by the supported ABI profile, not by what an individual producer
+chooses to put in the companion. Stage 2 records its concrete membership
+from the first emitted library object. No host-dispatch import (including
+`ken_host_dispatch_v1`), selected-call import, or transitive native library
+import is admitted. A consumer can have its own Local copy of code from a
+shared checked dependency; matching dependency identities is still required.
+
+## 6. Consume before link
+
+The build request supplies the expected provider `package_identity` and
+`core_semantic_hash` explicitly. A self-consistent pair is not a pin to
+itself. Missing pin, missing companion or archive, and any failed check
+below refuse before linking; they do not cause source fallback or local
+recompilation of the export. Apply the checks in this order:
+
+| Step | Check | Refusal class |
+|---|---|---|
+| 1 | Validate companion kind, version, required field encoding, and `companion_hash`; require the supported library profile | Invalid companion/profile |
+| 2 | Compare the companion's provider identity with the independently supplied pin | Provider identity mismatch |
+| 3 | Bind the supplied provider package to its identities and have the consumer kernel re-check each imported export's checked closure; audit its `trusted_base_delta` and governing policy under 63 §3 | Package, closure, or trust refusal |
+| 4 | Compare every imported dependency's recorded semantic hash to the consumer's corresponding dependency identity | Dependency mismatch |
+| 5 | Verify that every declared export has an admitted shape matching the checked declaration | Unsupported export shape or shape mismatch |
+| 6 | Recompute SHA-256 over the exact archive bytes to be linked and compare to the companion | Archive digest mismatch |
+| 7 | Check target and runtime-support ABI identities and the profile import set, recompute the derived export names, and validate the archive members and their Global and undefined symbol sets | ABI, export binding, or symbol-set refusal |
+
+A format check at step 1 can encode any well-formed declared shape; it
+must not decide whether a type spelling or arity is admitted. That decision
+belongs to step 5. Name derivation applies only to an admitted shape.
+Re-check at step 3 uses the checked package, not archive bytes or a decoded
+body view alone. Keep admission provisional until all checks
+and applicable provenance and policy checks under 63 §3 succeed. The link
+uses the same archive bytes checked at step 6. Kernel admission from the
+companion and multi-object linking are Stage 2 work, not present behavior.
+
+## 7. Acceptance observations for the first import
+
+### 7.1 AC-1: Separate compilation
+
+Use a library L exporting `f : Int → Int` with meaning `f(x) = x + 1` and a
+consumer C returning `f` of its input. Compare C built with only L's
+archive and companion (L's source absent) against the single-graph build.
+Both must return `42` for `41` and `9223372036854775809` for
+`9223372036854775808`. The latter input and result exceed `i64`, exercising
+the shared arena. These are required observations, not measurements.
+
+In this separate-compilation case, C must return the value produced by
+L's linked adapter for `f`, not an equivalent value computed locally.
+Check that C's object has an undefined reference to `f`'s derived native
+name and contains no lowered unit for `f`'s body, and that L's archive
+member defines that name. These checks alone do not show that C uses the
+adapter's result.
+
+To test that dependence, relink the exact same C object in an isolated
+test harness, replacing only the library implementation behind that name.
+Keep the target ABI and runtime support fixed. The control adapter obeys
+§4, succeeds on the same inputs, and writes `x + 2` instead of `x + 1`.
+C must now return `43` and `9223372036854775810`, respectively. A local
+`x + 1` with a dead reference, or a call whose result is discarded in
+favor of local `x + 1`, would still return the original values. This
+control specifies the behavior at the adapter boundary, not a call
+instruction, relocation kind, or object layout.
+
+The control substitutes native behavior only in the link harness; it is
+not a second valid provider for the checked declaration. The ordinary
+separate build must still validate and link the exact archive under §6.
+The control does not change admission or establish translation validity.
+
+### 7.2 AC-2: Single-dimension refusals
+
+Start from fixtures with the preceding checks valid. Each row isolates the
+specified check, not an earlier malformed header or stale envelope digest.
+
+| Difference from the corresponding valid fixture | Required refusal |
+|---|---|
+| Supply a coherent archive and companion from another build of L with different checked meaning, while retaining C's original provider pin | Step 2: provider identity mismatch |
+| Change one archive byte, leaving the companion unchanged | Step 6: archive digest mismatch |
+| The companion's recorded semantic hash for dependency D differs from C's D, with the provider pin and re-check valid | Step 4: dependency mismatch |
+| The companion declares an otherwise well-formed checked export of shape `List Int → Int` | Step 5: unsupported export shape |
+
+A resolvable native symbol is not an acceptance criterion. A conforming
+consumer reports the refusal before invoking the linker.
+
+### 7.3 AC-3: Exact trust lanes
+
+The first import requires only the narrow checks from the seven work areas
+of the compiler continuation plan (08 §5): context-sensitive companion
+binding validation (§6), the trust report below, and the four negative rows
+in §7.2. It does not require the broader validation campaign.
+
+| Lane | Report contents |
+|---|---|
+| Checked package facts | Consumer-re-checked provider closure and its audited, listed `trusted_base_delta` |
+| Tested native behavior | The exact AC-1 observations for the linked run and its single-graph control |
+| Unavailable | Lowering pass certificates, Ken-checked validators, runtime-IR to Cranelift translation validation of the library object, native reproducibility checks, and whole-compiler proof |
+
+The archive digest checks the supplied bytes; the consumer does not rebuild
+and compare the archive. No native byte, digest, test observation, or
+monitor result enters `Σ` or upgrades a claim to `proved`.
