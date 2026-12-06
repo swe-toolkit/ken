@@ -2538,3 +2538,56 @@ assembled candidate or the conformance seed.
 
 The §§1–31 roster is twelve operations, seventy-five laws and eighty-seven
 public names. No operation or law type from §§1–30 changes.
+
+## 32. Expanding the self-dot of a vector sum
+
+> **Section 32 status: DRAFT v0.** Architect AC-0 (`evt_4k36tazx08s3s`)
+> checked the law in scratch on `6693bb1d4`. The assembled candidate still
+> owes AC-T.
+
+`Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
+checked theorem immediately after `matrix_vector_frobenius_bound` and
+before `matrix_add_assoc_cons`, at the new end of the public block:
+
+```ken
+pub theorem dot_add_self_expand
+      (n : Nat) (xs : Vec Nat n) (ys : Vec Nat n)
+    : Equal Nat
+        (dot n (vector_add n xs ys) (vector_add n xs ys))
+        (add (add (dot n xs xs) (mul (Suc (Suc Zero)) (dot n xs ys))) (dot n ys ys))
+```
+
+The self-dot of the sum is the self-dot of `xs`, plus twice the cross dot,
+plus the self-dot of `ys`, in that order. There is no premise; the law
+includes dimension zero. Clients apply `dot_add_self_expand n xs ys`.
+
+The proof uses bilinearity without a new induction: `dot_distrib` splits
+the left argument and `dot_distrib_right` splits both right arguments.
+`dot_comm` rewrites `dot n ys xs` to `dot n xs ys`. The existing private
+`add_regroup` puts the equal cross terms together; private `mul_suc_left`
+and Nat Arithmetic's `one_l` proof for `mul` identify their sum with twice
+the cross dot. The helpers stay private and unchanged. The proof does not
+use `mul_add_expand`, `dot_two_leq_self_sum` or `two_mul_leq_squares`; these
+also stay private and unchanged. No helper, import, `Axiom`, kernel rule,
+surface feature or export outside NatMatrix is added.
+
+The open client applies the theorem with `n`, `xs` and `ys` all open. In
+D0, bare `Refl` did not close the goal by conversion and bare `Proved`
+was rejected by the kernel. Neither result is a conformance requirement.
+
+At `n = 1` with `xs = ys = [1]`, the sum is `[2]` and its self-dot is `4`.
+Each individual self-dot and the cross dot are `1`. Dropping the doubled
+cross dot leaves `2`, not `4`. On a fresh copy of the accepted prefix,
+the closed twin that drops it and uses `Proved` was rejected in D0 with
+`KernelRejected(TypeMismatch)` in its own declaration. The same closed
+claim with the cross term retained accepted by `Proved`: the twin fails
+because its equality is false, not because of a proof-form limit.
+
+With Vector, Nat Arithmetic, Transport, LawfulClasses and Nat Order
+preloaded, Architect D0 measured identical exact trusted `GlobalId` sets
+(114 → 114) across the NatMatrix load and after the accepted prefix.
+NatMatrix owned no trusted identity. This is scratch evidence, not
+execution of the assembled candidate or the conformance seed.
+
+The §§1–32 roster is twelve operations, seventy-six laws and eighty-eight
+public names. No operation or law type from §§1–31 changes.
