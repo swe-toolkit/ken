@@ -56,7 +56,7 @@ the true nullary outcomes, and the closed `decode_encode 300` application.
 
 ### stdlib/protocol-encoding/varint-nullary-outcomes
 
-- spec: §1.2 and §1.4.
+- spec: §1.2, §1.3 and §1.4.
 - promise class: durable invariant.
 - given: `[x80, x00]` and `[x80]`.
 - expect: the first is `VarintMalformed`; the second is
@@ -66,7 +66,47 @@ the true nullary outcomes, and the closed `decode_encode 300` application.
 - claimed: malformed and incomplete remain distinct result constructors.
 - gap: these two inputs do not exhaust all malformed or incomplete
   inputs.
-- why: the inputs differ by arrival of the final zero octet.
+- why: the inputs differ by arrival of the final zero octet. `[x80]` is
+  also a concrete strict prefix of the encoding `[x80, x01]` for 128.
+
+### stdlib/protocol-encoding/varint-empty-input-is-incomplete
+
+- spec: §1.2.
+- promise class: durable invariant.
+- given: `decode []`.
+- expect: `VarintIncomplete`.
+- measured: public `decode` on the empty input.
+- claimed: exhaustion before a final octet is incomplete, including when
+  no octet has arrived.
+- gap: the finite input does not establish behavior for every exhausted
+  continuation chain.
+- why: it pins the empty-input case independently of the `[x80]` case,
+  which reaches empty input only through a continuation.
+
+### stdlib/protocol-encoding/varint-final-octet-preserves-malformed-suffix
+
+- spec: §1.2.
+- promise class: durable invariant.
+- given: `decode [x00, x80, x00]`.
+- expect: `VarintValue Zero [x80, x00]`.
+- measured: public `decode` with a final first octet and a malformed tail.
+- claimed: the tail is returned unchanged without decoding it.
+- gap: the one malformed suffix does not establish all possible tails.
+- why: decoding or validating the tail instead of returning it would
+  change the result or remainder; `[x80, x00]` is itself malformed.
+
+### stdlib/protocol-encoding/varint-malformed-tail-propagates
+
+- spec: §1.2.
+- promise class: durable invariant.
+- given: `decode [x80, x80, x00]`.
+- expect: `VarintMalformed`.
+- measured: public `decode` when a continuation head has a malformed tail.
+- claimed: malformed outcomes propagate unchanged through enclosing
+  continuations.
+- gap: the finite nesting does not exercise every continuation depth.
+- why: the inner `[x80, x00]` is malformed; the outer continuation must
+  propagate that result rather than replace it.
 
 ```ken
 import Protocol.Encoding.Varint
@@ -387,10 +427,12 @@ uninterpreted tail. AC-0 measured both false claims but did not isolate
 them on separate accepted prefixes; this seed specifies those separate
 refusals, without turning the observed diagnostics into promises.
 
-The `incomplete_prefix` law is not tested here: Foundation's
+The universal `incomplete_prefix` proof is not tested here. The `[x80]`
+row above is one behavior example for a strict prefix of the encoding of
+128, not evidence for the universal law. Foundation's
 `cat_protocol_encoding_varint` package test checked the law at child
-`eddca1852` (4/4, trusted identity set unchanged). This seed does not test
-the proof, and no executable conformance runner is available. The
+`eddca1852` (4/4, trusted identity set unchanged). No executable
+conformance runner is available to execute this seed. The
 `Octet`/`UInt8`/`Bytes` bridge remains lawless and outside this seed.
 Provenance is first-party Spec, the AC-2 frame, and Architect AC-0; no
 external reference, `local/refs`, Yon, or copyleft material was consulted.
