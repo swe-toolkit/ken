@@ -24,8 +24,8 @@ read roster history; none belongs in that file.
 4. DROPPED DELIVERY. A kicked seat idle at the composer is stalled. Text at
 its prompt is harness hint text, not unsent input; ignore it. Reuse the
 existing WP anchor, repair transport once, and confirm Working. Rouse the leader
-before a worker. A seat idle to wait for the build lock is stalled when
-`lsof /tmp/ken-build-locks/build.lock` shows the lock free, when no run of
+before a worker. A seat idle to wait for a build slot is stalled when
+`pgrep -af 'cargo (build|test|nextest)'` shows fewer than two runs, when no run of
 its own is queued there, or when its queued run has exited: nothing wakes it.
 Tell it in its WP thread (name the result file if the run finished) and
 confirm Working.

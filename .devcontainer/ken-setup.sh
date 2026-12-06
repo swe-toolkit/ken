@@ -15,7 +15,11 @@ echo "[ken-setup] system build deps + SMT solver..."
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential pkg-config libssl-dev cmake \
-  z3
+  z3 parallel
+
+# GNU `sem` (from `parallel`) is the counting semaphore scripts/ken-cargo uses
+# for KEN_BUILD_SLOTS > 1. Accept its citation notice once so it never prompts.
+mkdir -p "$HOME/.parallel" && touch "$HOME/.parallel/will-cite"
 
 # sccache — the shared compiler cache (COORDINATION §12 build-slot model). The
 # build's .cargo/config or ken-env sets RUSTC_WRAPPER=sccache; we just install

@@ -1,7 +1,7 @@
 # Compute budget & build discipline
 
-Ken is developed by many parallel agents. Until hardware grows, the dev machine
-is an **8-core / 16 GB laptop**, and the binding constraint is the **Rust build**
+Ken is developed by many parallel agents. The dev machine is an **8-thread /
+26 GB VM** (upgraded 2026-12-06 from 16 GB), and the binding constraint is the **Rust build**
 — specifically concurrent **linking**, which is the worst RAM spike. The failure
 mode to prevent: several build teams each running `cargo build --workspace -j8` at
 once → dozens of rustc processes + simultaneous link spikes → swap death / OOM.
@@ -19,10 +19,13 @@ scripts/ken-cargo build -p ken-kernel
 scripts/ken-cargo test  -p ken-kernel
 ```
 
-- `KEN_BUILD_SLOTS` (default **1**) = how many cargo invocations run at once
-  across the whole machine. **1 is correct for 16 GB** — one build at a time, with
-  `-j6` from `.cargo/config.toml`, leaves cores for the OS, the agent harness, and
-  a scoped test. Raise it (and use GNU `sem`) when you add RAM/cores.
+- `KEN_BUILD_SLOTS` (default **2**) = how many cargo invocations run at once
+  across the whole machine. **2 is correct for 26 GB** (operator, 2026-12-06):
+  two builds at a time, each with `-j4` from `.cargo/config.toml`, fill the eight
+  threads without oversubscribing them. Slots above 1 use GNU `sem` (package
+  `parallel`, installed by `.devcontainer/ken-setup.sh`); without `sem` the
+  wrapper falls back to the single flock. Every seat must use the same value: a
+  seat on the flock path does not coordinate with seats on the `sem` path.
 - Never run raw `cargo build`/`cargo test` in an agent — it bypasses the lock.
 
 ### 1a. Build scratch lives on the repo volume, not `/tmp`
@@ -42,8 +45,9 @@ project real time twice, most recently as nine rows of a 138-row census run.
 baseline finding** — the same class as a `Toolchain`-stage
 `ObjectLinkerPackagingError` from a missing staticlib.
 
-The build **lock** deliberately does *not* follow `TMPDIR` (it stays at
-`/tmp/ken-build-locks`). Two seats resolving different lock paths would each
+The single-slot build **lock** deliberately does *not* follow `TMPDIR` (it
+stays at `/tmp/ken-build-locks`; the `sem` semaphore lives under
+`~/.parallel/semaphores`). Two seats resolving different lock paths would each
 acquire "the" lock and build concurrently, which is exactly what the lock
 exists to prevent.
 
