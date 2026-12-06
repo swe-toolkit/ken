@@ -2542,8 +2542,7 @@ public names. No operation or law type from §§1–30 changes.
 ## 32. Expanding the self-dot of a vector sum
 
 > **Section 32 status: DRAFT v0.** Architect AC-0 (`evt_4k36tazx08s3s`)
-> checked the law in scratch on `6693bb1d4`. The assembled candidate still
-> owes AC-T.
+> checked the law in scratch on `6693bb1d4`.
 
 `Algorithm.LinearAlgebra.NatMatrix` must export this public Transparent
 checked theorem immediately after `matrix_vector_frobenius_bound` and
