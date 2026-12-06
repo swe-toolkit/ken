@@ -327,6 +327,26 @@ more:
    `request_context_reset` is broken in this harness. Read it at the point of
    compacting.
 
+## 3a. Never end a turn waiting on something that cannot wake you
+
+An idle seat is re-invoked only by a mention, a harness-tracked background
+run exiting, or the resume watcher. A finished detached process wakes nothing,
+and an auto-compaction during the wait leaves you at an empty prompt with no
+watcher. Both have stalled rulings until the Steward roused you.
+
+- Launch a run whose result you will act on so that its exit re-invokes you:
+  the harness background run (Bash `run_in_background`), or a Monitor with an
+  until-loop on the result file. `nohup ... & disown` wakes nothing; use it
+  only for the post-compact resume watcher.
+- A measurement delegated under §4a wakes you through the ring's mention in the
+  WP thread. Ask for that mention when you post the D0.
+- Put every pending run in `ARCHITECT-STATE.md`'s next-action line: pid, log
+  path, and the result that decides the ruling. On every resume, check those
+  runs first; if one has exited, rule from it in that turn.
+
+You will be tempted to end the turn with "waiting for the probes" because the
+run is long. That is the stall, unless the run's exit is wired to wake you.
+
 ## 4. Stay in your lane
 
 You design and review; you do **not** author production code, own `/spec`

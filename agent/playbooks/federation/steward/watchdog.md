@@ -48,6 +48,11 @@ Capture enough history to distinguish a spinner or completed turn from an idle
 composer. If the capture does not include the evidence needed for a verdict,
 report unknown; do not infer idle from a narrow or empty tail.
 
+Text shown at a seat's input prompt is harness hint text, not an unsent
+message from the operator (operator, 2026-12-06). Disregard it: a seat with
+text at its prompt and no spinner or running shell is idle, and you rouse it
+the same way.
+
 Rouse the ring leader, not individual workers, except when the leader is also
 down and the active product lane would otherwise stop. A repeated need to rouse
 workers is a leader-watchdog defect to report, not a duty for the Steward to
