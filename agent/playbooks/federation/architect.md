@@ -268,6 +268,10 @@ arrangement; you and foundation-qa do.
   `divides_gcd`) and descends into the more fundamental pieces it is built from,
   most-fundamental last. The first thing a human reader sees is the module's
   purpose, not its plumbing. Block a module arranged bottom-up.
+- **Require a completion list on a new package contract.** Block a package's
+  spec chapter that has no `Completion laws` subsection, and a law on a
+  complete package whose frame names no client
+  (`../spec/spec-author.md`, "Catalog package contracts").
 
 ## 3. Self-compact: checkpoint-and-seam
 

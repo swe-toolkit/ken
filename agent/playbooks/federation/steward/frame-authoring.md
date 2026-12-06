@@ -47,6 +47,20 @@ the ring to try it. The attempt may hard-stop with evidence. Split discovery
 from repair only when the attempt would be destructive, unbounded, or an order
 of magnitude larger under one outcome.
 
+## Catalog lanes
+
+A catalog lane's next WP is one of these, in this order:
+
+1. a missing law from an active package's `Completion laws` list;
+2. the contract for the next useful package on the lane's layers, which the
+   spec states with its completion list (`../../spec/spec-author.md`).
+
+A new law on a complete package is framed only as part of a WP whose client
+needs it, and the frame names that client. You will be tempted to frame the
+mirror of a law that just landed because it is small and the ring is idle. That
+is the pattern this rule exists to stop: an idle catalog ring needs the next
+package.
+
 ## Acceptance criteria
 
 Each criterion names a property and the observation that distinguishes a good
