@@ -19,8 +19,9 @@ followed by its increasingly fundamental implementation support.
 
 The package exports `Divides` with its constructor `MkDivides`, `gcd`, the
 contract functions `divides_gcd`, `gcd_divides_left`, and `gcd_divides_right`,
-and the attached proof `gcd::comm`. The proof uses the imported
-`leq_nat_add_right_bound`, antisymmetry of `leq_nat`, and `mul::zero_l`.
+and the attached proofs `gcd::comm` and `gcd::zero_r`. The commutation proof
+uses the imported `leq_nat_add_right_bound`, antisymmetry of `leq_nat`, and
+`mul::zero_l`.
 
 ```ken
 import Core.Classes.LawfulClasses (leq_nat)
@@ -72,6 +73,13 @@ pub proof comm for gcd (a : Nat) (b : Nat) : Equal Nat (gcd a b) (gcd b a) =
     (gcd b a)
     (divides_gcd (gcd a b) b a (gcd_divides_right a b) (gcd_divides_left a b))
     (divides_gcd (gcd b a) a b (gcd_divides_right b a) (gcd_divides_left b a))
+
+pub proof zero_r for gcd (a : Nat) : Equal Nat (gcd a Zero) a =
+  divides_antisym
+    (gcd a Zero)
+    a
+    (gcd_divides_left a Zero)
+    (divides_gcd a a Zero (divides_self a) (divides_zero a))
 
 fn gcd_spec (a : Nat) (b : Nat) : GcdSpec a b (gcd a b) =
   gcd_fuel_spec
@@ -526,6 +534,11 @@ quotient as proof-relevant data in `Type`.
 that each gcd divides the other. Divisibility antisymmetry turns those two
 witnesses into equality, so the law does not depend on how the fuel search
 computes the gcd.
+
+`gcd::zero_r` takes the same route. `gcd_divides_left` shows that `gcd a Zero`
+divides `a`, and `divides_gcd` applied to the witnesses that `a` divides `a`
+and `Zero` shows the converse, so antisymmetry gives equality. The left form
+`gcd Zero b = b` follows from `gcd::comm` and `gcd::zero_r` by `trans`.
 
 ## Trust and derivation
 
