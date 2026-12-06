@@ -65,6 +65,7 @@ chmod +x "$scratch/bin/flock"
 exec 9>"$scratch/locks/build.lock"
 "$real_flock" 9
 PATH="$scratch/bin:$PATH" \
+KEN_BUILD_SLOTS=1 \
 KEN_TMPDIR="$scratch/tmp" \
 KEN_LOCK_DIR="$scratch/locks" \
 KEN_BUILD_WAIT=30 \
