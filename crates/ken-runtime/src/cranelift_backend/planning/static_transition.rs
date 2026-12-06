@@ -939,6 +939,16 @@ fn inline_synthesized_seat_emission_owners(
     let mut owners = emission_owners_containing(plan, seat)?;
     if plan.static_response_plan_installed {
         if !plan.bracket_settlements.regions.is_empty() && plan.bracket_rows.is_empty() {
+            if let Some(infeasible) = plan.static_response_infeasible.as_ref() {
+                return Err(unsupported(
+                    LoweringCause::Fragment,
+                    "StaticBracketResponsePlane",
+                    format!(
+                        "a bracket-bearing response plane is statically infeasible: {}",
+                        infeasible.reason()
+                    ),
+                ));
+            }
             return Err(planner_error(
                 "bracket rows are not resolved before synthesized seat ownership",
             ));

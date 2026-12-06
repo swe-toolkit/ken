@@ -699,11 +699,15 @@ fn performed_bind_call(
     let Some(authority) = native_plans.performed_members.clone() else {
         return Ok(None);
     };
-    let Some((symbol, _, _)) = direct_application_spine(&view.scrutinee) else {
-        return Ok(None);
-    };
-    if !authority.members.contains(symbol) {
-        return Ok(None);
+    let recursive = recursive_application_spine(&view.scrutinee)
+        .is_some_and(|(call, _)| authority.members.contains(&call.symbol));
+    if !recursive {
+        let Some((symbol, _, _)) = direct_application_spine(&view.scrutinee) else {
+            return Ok(None);
+        };
+        if !authority.members.contains(symbol) {
+            return Ok(None);
+        }
     }
     let owner = stack
         .last()
@@ -742,6 +746,22 @@ fn performed_bind_call(
         ));
     };
     native_plans.retire_performed_bind_match(&owner, view)?;
+    if recursive {
+        // Keep the checked invocation wrapper and its occurrence marker.
+        let call = lower_body_term_with_plans(
+            &view.scrutinee,
+            declarations,
+            semantic,
+            stack,
+            root,
+            context_depth,
+            branch_remap,
+            scrutinee_path,
+            native_plans,
+            parent_oriented_frame,
+        )?;
+        return Ok(Some((call, ret_branch)));
+    }
     let call = lower_emitted_member_call(
         &view.scrutinee,
         declarations,
