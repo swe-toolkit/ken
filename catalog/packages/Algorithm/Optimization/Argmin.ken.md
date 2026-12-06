@@ -37,7 +37,7 @@ candidate equality.
 The minimum selector and its eleven laws lead, followed by its Option
 selector and eight laws. `cost_le`, `least_k` and their public laws follow
 before the maximum selector and its twelve laws, then its Option selector
-and eight laws. `cost_ge`, `greatest_k` and its nine laws follow the maximum
+and eight laws. `cost_ge`, `greatest_k` and its ten laws follow the maximum
 Option selector. Each minimum or maximum selector's last law relates
 selection to mapping candidates.
 Comparator-generic selection helpers close the definition. Natural-order
@@ -1148,6 +1148,20 @@ pub theorem greatest_k_cost_order_invariant
       (cost_ge a cost)
       (λx. λy. least_k_cost_le_order a cost f same_order y x)
       xs)
+
+pub theorem greatest_k_prefix
+      (a : Type) (cost : a → Nat) (k : Nat) (m : Nat) (xs : List a)
+    : Equal (List a) (greatest_k a cost k xs) (take a k (greatest_k a cost (add k m) xs)) =
+  sym
+    (List a)
+    (take a k (take a (add k m) (sort a (cost_ge a cost) xs)))
+    (take a k (sort a (cost_ge a cost) xs))
+    ((proof prefix for take)
+      a
+      k
+      (add k m)
+      (sort a (cost_ge a cost) xs)
+      (leq_nat_add_left_bound k m))
 
 fn argmin_from (a : Type) (cost : a → Nat) (x : a) (rest : List a) : a =
   select_from a cost lt_nat x rest
@@ -2601,6 +2615,9 @@ then rules out any omitted costlier candidate by transporting membership
 across the class equality. The `Nil` law computes directly. The `Cons`
 law inducts over the tail and uses the shared one-element insertion
 proof at the reversed comparison to identify the head with `argmax`.
+As in `least_k_prefix`, `greatest_k_prefix` reverses `take::prefix` on a
+single list sorted by `cost_ge`, with `leq_nat_add_left_bound` supplying
+k ≤ k + m.
 
 ## Design notes
 
@@ -2661,11 +2678,11 @@ laws:
 `argmax_option_nil`, `argmax_option_cons`, `argmax_option_member`,
 `argmax_option_greatest`, `argmax_option_cost_order_invariant`,
 `argmax_option_append_keeps_left`, `argmax_option_append_takes_right`
-and `argmax_option_map`; `cost_ge`, `greatest_k` and its nine laws:
+and `argmax_option_map`; `cost_ge`, `greatest_k` and its ten laws:
 `greatest_k_length`, `greatest_k_member`, `greatest_k_sorted`,
 `greatest_k_ties_earliest`, `greatest_k_costlier_class_selected`,
-`greatest_k_separation`, `greatest_k_one_nil`, `greatest_k_one_cons` and
-`greatest_k_cost_order_invariant`.
+`greatest_k_separation`, `greatest_k_one_nil`, `greatest_k_one_cons`,
+`greatest_k_cost_order_invariant` and `greatest_k_prefix`.
 Selection helpers, branch proofs, the shared membership induction,
 `option_image` and the Option proof helpers are private. The carrier, list
 view, membership predicate and Nat order retain their provider identities.
@@ -2746,9 +2763,14 @@ The `cat_optimization_greatest_k` package test applies the eight §5.1
 laws and checks the closed prefixes and the isolated later-tie refusal.
 The `cat_optimization_greatest_k_cost_order` package test applies the §5.3
 law and rejects the equality that flattening the costs would require.
-Both compare exact trusted identities after loading the providers.
+The [§5.4 greatest-k prefix seed][greatest-k-prefix-seed] and the
+`cat_optimization_greatest_k_prefix` package test distinguish the narrower
+prefix from both the whole wider shortlist and its last two candidates.
+All three package tests compare exact trusted identities after loading the
+providers.
 
 [greatest-k-seed]: ../../../../conformance/stdlib/optimization/seed-greatest-k.md
+[greatest-k-prefix-seed]: ../../../../conformance/stdlib/optimization/seed-greatest-k-prefix.md
 [option-map-seed]: ../../../../conformance/stdlib/optimization/seed-argmin-option-map.md
 [append-merge-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-append-merge.md
 [map-seed]: ../../../../conformance/stdlib/optimization/seed-least-k-map.md

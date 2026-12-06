@@ -2619,3 +2619,56 @@ Argmin load. This is not assembled AC-T, official conformance, or CI.
 Section 5.3 adds one public theorem (62 → 63), bringing Argmin to 71
 public declarations (70 → 71). The eight public operations and all prior
 operation and law types remain unchanged.
+
+### 5.4 A narrower greatest-cost shortlist is a prefix of a wider one
+
+`Algorithm.Optimization.Argmin` must export this public Transparent
+checked theorem immediately after `greatest_k_cost_order_invariant`,
+as the tenth §5 law and the last public declaration before the private
+`argmin_from`:
+
+```ken
+pub theorem greatest_k_prefix
+      (a : Type) (cost : a → Nat) (k : Nat) (m : Nat) (xs : List a)
+    : Equal (List a) (greatest_k a cost k xs) (take a k (greatest_k a cost (add k m) xs))
+```
+
+The narrower list is the first `k` entries of the wider one, not the
+whole wider list or its last `k` entries in general. This is structural
+list equality, preserving the stable order of ties. There is no premise,
+including when `k` or `m` is zero or either bound exceeds the input length.
+
+Both `greatest_k` calls unfold to `take` over the same stable `sort` by
+`cost_ge`. Apply the public `take::prefix` to that sorted list with
+`leq_nat_add_left_bound k m` supplying `k ≤ k + m`, then use `sym` to
+orient the equality as displayed. This is §4.5's proof route with
+`cost_ge` in place of `cost_le`; it does not invoke `least_k_prefix` or
+`greatest_k_cost_order_invariant`. No new helper, import, public `Data`
+lemma, `Axiom`, kernel rule or surface feature is needed.
+
+The open client applies `greatest_k_prefix a cost k m xs` with all five
+binders open. In D0, bare `Refl` did not close the goal by conversion and
+bare `Proved` was rejected by the kernel. Neither is a refusal requirement
+on the open goal.
+
+On §5.2's input `[A, B, C, D]` with costs `[2, 1, 2, 3]`, at `k = 2`
+and `m = 1`, the narrower list is `[D, A]` and the wider is `[D, A, C]`.
+The first two of the wider list are `[D, A]`; its last two are `[A, C]`.
+`A` stays ahead of the tied `C`, even across the cutoff. The closed
+prefix equality accepted by `Refl` in D0. On separate fresh copies of
+its accepted prefix, replacing the right side by the whole wider list
+or by its last two entries refused with elaborator `TypeMismatch` at
+the twin's own `Refl`. The same-form control distinguishes true from
+false here; `Proved` refused even the true closed control in D0 and would
+not discriminate these claims. No exact span or diagnostic wording is
+required.
+
+Architect AC-0 (`evt_dtjqfczfrsjm`) checked the law and corresponding
+clients in scratch on `ddee00d42`. The exact trusted `GlobalId` set was
+unchanged (114 → 114) across the Argmin load and after the open client and
+closed prefix. This is scratch evidence, not assembled AC-T or official
+conformance evidence.
+
+Section 5.4 adds one public theorem (63 → 64), bringing Argmin to 72 public
+declarations (71 → 72). The eight public operations and all prior
+operation and law types remain unchanged.

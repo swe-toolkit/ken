@@ -950,6 +950,8 @@ followed by `take k` keeps earlier candidates at equal cost. At `k = 1` it
 agrees with the single-result maximum selector, with `Nil` on empty input.
 Section 5.3 adds `greatest_k_cost_order_invariant`: a transform preserving
 and reflecting strict cost comparisons leaves the selected list unchanged.
+Section 5.4 adds `greatest_k_prefix`: the narrower greatest-cost shortlist
+is the first `k` of the wider one.
 Architect's checked §5 development is scratch evidence, not assembled
 AC-T or official conformance. Continuous or implicit search, heuristics,
 approximation, arbitrary-order or multi-objective costs, and complexity
