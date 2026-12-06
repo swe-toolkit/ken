@@ -25,7 +25,8 @@
 > SPEC-SYMBOLIC-ALGEBRA-SUBSTITUTE-FRESH §23;
 > SPEC-SYMBOLIC-ALGEBRA-DERIV-FRESH §24;
 > SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR §25;
-> SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR-RIGHT §26).**
+> SPEC-SYMBOLIC-ALGEBRA-DERIV-ABSENT-FACTOR-RIGHT §26;
+> SPEC-SYMBOLIC-ALGEBRA-DERIV-ITER-ADD §32).**
 > The §1–9 catalog
 > operations, checked laws and authored seeds are present on this base;
 > historical scratch D0 and package checks do not establish official
@@ -2293,3 +2294,58 @@ Section 31 raises NatPolynomial's public operation count from fifteen
 to sixteen and its public theorem count from forty-nine to fifty-one.
 It adds one Nat.Arithmetic public name and leaves all §§1–30 operation
 and law types unchanged.
+
+## 32. Repeated differentiation distributes over a sum
+
+`Algorithm.SymbolicAlgebra.NatPolynomial` must export this public
+Transparent checked theorem immediately after
+`deriv_iter_var_pow_vanishes` and before private `expr_add_cong`, at the
+end of the public `deriv_iter` block in the §2 definition fence:
+
+```ken
+pub theorem deriv_iter_add
+      (v : Nat) (n : Nat) (a : Expr) (b : Expr)
+    : Equal Expr (deriv_iter v n (EAdd a b)) (EAdd (deriv_iter v n a) (deriv_iter v n b)) =
+  match n {
+    Zero ↦ Refl;
+    Suc k ↦ deriv_iter_add v k (deriv v a) (deriv v b)
+  }
+```
+
+This is a structural `Equal Expr`, not a comparison by `poly_eq`.
+It applies without a premise to any variable index, iteration count and
+pair of summands. Clients apply `deriv_iter_add v n a b` directly.
+
+The proof inducts on `n` with both summands general. At `Zero`, both
+sides reduce to `EAdd a b`, so `Refl` closes the goal. At `Suc k`, unfold
+`deriv_iter` on both sides. One reduction of the `EAdd` arm of `deriv`
+turns the left argument to the remaining `k` iterations into
+`EAdd (deriv v a) (deriv v b)`. The right side also iterates `k` times
+on those derivatives, separately. The recursive call on `k` at the two
+derivatives therefore has the required type by conversion. No helper,
+import, `Axiom`, kernel rule or surface feature is added.
+
+For `v = 0`, `n = 1` and `a = b = EVar Zero`, both sides reduce to
+`EAdd (EConst (Suc Zero)) (EConst (Suc Zero))`. Differentiating only the
+left summand instead leaves `EVar Zero` in the second position, a
+structurally different result. At zero iterations the two routes agree.
+Architect D0 accepted the true closed controls by `Refl` and refused the
+false closed twin with that same terminal. `Proved` refused the true
+closed controls too, so its refusal would not distinguish these claims.
+
+The open client applies the law with all four arguments open. An open
+twin that leaves `b` unchanged but cites the law was rejected in D0 with
+`KernelRejected(TypeMismatch)`. Each refused case must have its own
+fresh accepted prefix with only the false declaration appended; D0 ran
+the refusals cumulatively and did not establish that isolation. Bare
+open `Refl` and `Proved` outcomes are not refusal requirements.
+
+Architect AC-0 (`evt_4p4dz3f6ndv9g`) measured identical exact trusted
+`GlobalId` sets (114 → 114) across the NatPolynomial load and after the
+accepted client prefix in scratch on `cf6b68584`. This is not evidence
+of assembled AC-T or official conformance execution.
+
+Section 32 raises NatPolynomial's public theorem count from fifty-one
+to fifty-two. It adds no operation (sixteen in total) and no public name
+outside NatPolynomial, and leaves all §§1–31 operation and law types
+unchanged.
