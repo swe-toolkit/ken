@@ -15,6 +15,21 @@ use crate::cranelift_backend::surface::{backend_module, CraneliftBackendError, L
 use crate::RuntimeExpr;
 
 impl Lowering<'_> {
+    /// A root Deferred settlement returns an ordinary Vis to the driver. A
+    /// pending-Vis frame cannot forward it: the only lawful return in this
+    /// position is an issued T1 exit, which is consumed in place instead.
+    pub(super) fn require_deferred_settlement_driver(
+        &self,
+    ) -> Result<(), CraneliftBackendError> {
+        if self.function_local.pending_vis_frame.is_some() {
+            return Err(backend_module(
+                LoweringCause::Fragment,
+                "a root Deferred bracket settlement would return a Vis without a pending-Vis member or bracket exit".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn settle_bracket_at_source(
         &mut self,
         builder: &mut FunctionBuilder<'_>,

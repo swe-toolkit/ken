@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::aggregates::computational_match_can_reenter;
 use super::continuations::ContinuationContextId;
 use super::occurrences::StaticOriginId;
 use super::continuations::{ContinuationSpecializationId, StaticContinuationFusionId};
@@ -507,6 +508,7 @@ impl StaticTransitionPlan<'_> {
         let mut seen = BTreeSet::new();
         let mut returned = BTreeSet::new();
         let mut returning_units = BTreeSet::new();
+        let mut continuation_origins = None;
         while let Some(origin) = pending.pop() {
             if !seen.insert(origin) {
                 continue;
@@ -569,11 +571,14 @@ impl StaticTransitionPlan<'_> {
                 }
                 RuntimeExpr::ComputationalMatch { cases, .. } => {
                     let possible = self.returned_vis_scrutinee_constructors(child(0)?)?;
-                    for (index, case) in cases.iter().enumerate() {
-                        if possible
-                            .as_ref()
-                            .is_none_or(|names| names.contains(case.constructor.as_str()))
-                        {
+                    let initially_reachable = cases.iter().map(|case| possible
+                        .as_ref().is_none_or(|names| names.contains(case.constructor.as_str())))
+                        .collect::<Vec<_>>();
+                    let reentry = computational_match_can_reenter(
+                        self, origin, cases, &initially_reachable, &mut continuation_origins,
+                    )?;
+                    for (index, reachable) in initially_reachable.into_iter().enumerate() {
+                        if reachable || reentry {
                             pending.push(child(1 + index)?);
                         }
                     }
