@@ -355,3 +355,47 @@ state whether spans are in the parent source or in a new generated artifact.
 
 Conformance:
 `../../conformance/stdlib/parsing/seed-cat5-parsing-syntax-diagnostics.md`.
+
+## 10. Decimal rendering
+
+`Capability.Parsing.Numeric` exports these pure operations in addition to
+its existing parsing and formatting surface:
+
+```ken
+pub fn is_decimal (c : Char) : Bool
+pub fn all_decimal (cs : List Char) : Bool
+pub fn render_decimal (value : Int) : List Char
+```
+
+`is_decimal` recognizes precisely ASCII `0` through `9` (character codes
+48 through 57). Its checked definition uses two inclusive `leq_int`
+comparisons on `charToInt c` joined by `bool_and`, not the existing
+`char_to_digit`. `all_decimal` is `True` exactly when every character is
+an ASCII decimal digit; this includes the empty list. Neither operation
+changes the existing decimal parser.
+
+For `0 ≤ value < 10^16`, `render_decimal` returns the ordinary unsigned
+base-ten digits, most significant first, with no leading zeros except
+`0` itself. It matches the mirror writer's decimal spelling in that range
+and uses the same sixteen-step fuel. Outside the range its represented
+value is unspecified, but the output still contains only decimal digits.
+
+### 10.1 Completion laws
+
+`render_decimal_digits` supplies the decimal-field premise of the
+[mirror manifest line law](74-mirror-verification.md#23-completion-laws)
+for any `value`, with no range premise:
+
+```ken
+pub theorem render_decimal_digits (value : Int) : IsTrue (all_decimal (render_decimal value))
+```
+
+The proof proceeds through a private ten-constructor digit carrier:
+choosing a digit does not require a proof of the arithmetic that chose
+it, and each constructor renders as an ASCII digit. This proves the
+output alphabet, not injectivity, a parse-after-render law, or agreement
+with the existing writer by kernel reduction. `div_int` and `mod_int`
+remain opaque to kernel conversion. Writer agreement in the stated range
+is a runtime contract; the open composition with the manifest law was
+checked in Architect AC-0 scratch (`evt_3779x1qh0v41`), not in a split
+package run.

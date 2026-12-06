@@ -1006,6 +1006,12 @@ selector is specified in §1.4, not §2.
   and UTF-8 layer, generic `Encode`/`Decode` derivation and Merkle hashing
   remain separate. §1 specifies a prospective package, not landed
   catalog code, a shipped conformance seed, CI or a trusted-base delta.
+- [Mirror verification](74-mirror-verification.md) specifies a chunkable
+  checksum fold and a manifest line codec for `tree_verify`. The codec's
+  decimal-field premise is supplied by
+  [Numeric's rendering law](59-parsing-syntax-diagnostics.md#10-decimal-rendering).
+  The path-text completion law covers only plain paths; a proof of the
+  escaped-path round trip is outside this contract.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
