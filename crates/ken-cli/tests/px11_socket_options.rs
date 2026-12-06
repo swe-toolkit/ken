@@ -659,14 +659,13 @@ fn px11_option_reusable_listener_lane_rows_share_one_native_build() {
     ]);
 }
 
-/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2; PX10-NATIVE-BRANCH-ALTERNATIVES
-/// AC-2b and AC-2g.
-/// Promise class: transition sentinel, retired when PX10-NATIVE-SPAWN-PARITY
-/// Increment B2 removes the producer-alternative-set containment, after which
-/// this fixture's native build is expected to succeed and this row turns red
-/// for review. MEASURED: native-building `px11_option_readback.ken`, whose
-/// procs take a `next : HostIO` continuation and call it from match arms,
-/// exits 1 with the typed N0003 `PendingCallAdmission` refusal
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2; the R3 pending-call guard.
+/// Promise class: transition sentinel for R3. Retire or replace this exact
+/// refusal pin when RT-NATIVE-CLOSED-PRODUCER-STATIC-UNSELECTED changes the
+/// boundary; the fixture must still refuse by a typed cause, not an internal
+/// invariant failure. MEASURED: native-building `px11_option_readback.ken`,
+/// whose procs take a `next : HostIO` continuation and call it from match
+/// arms, exits 1 with the typed N0001 `PendingCallAdmission` refusal
 /// `ProducerHasAlternativeSet`, empty stdout and no artifact. CLAIMED: the
 /// native lane refuses this shape at build time by a typed cause and never
 /// miscompiles it. THE GAP: the producer named is incidental and not pinned.
@@ -681,7 +680,7 @@ fn px11_option_readback_native_build_refuses_producer_alternative_set() {
         .find(|line| line.starts_with("error["))
         .unwrap_or_else(|| panic!("no diagnostic: {stderr}"));
     assert!(
-        refusal.starts_with("error[N0003]")
+        refusal.starts_with("error[N0001]")
             && refusal.contains("PendingCallAdmission")
             && refusal.ends_with("ProducerHasAlternativeSet"),
         "the typed producer-alternative-set refusal: {refusal}"

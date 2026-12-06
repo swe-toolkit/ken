@@ -51,7 +51,7 @@ fn issued_set_refuses_second_pending_route_authority() {
                 other => panic!("expected an object-emission refusal, got {other:?}"),
             };
             assert_eq!(error.stage, ObjectLinkerPackagingStage::ObjectEmission);
-            assert_eq!(error.source_cause, Some(LoweringCause::PlannerInvariant));
+            assert_eq!(error.source_cause, Some(LoweringCause::Fragment));
             assert!(error.reason.contains("PendingCallAdmission"), "{error:?}");
             assert!(
                 error.reason.contains("ProducerHasAlternativeSet"),

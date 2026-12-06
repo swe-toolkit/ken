@@ -1235,7 +1235,7 @@ fn carried_nat_single_level_controls_match_interpreter() {
 #[cfg(target_os = "linux")]
 // Promise class: current boundary, until the selected-pending route admits
 // two Vis leaves with this non-marked continuation. MEASURED: a two-leaf
-// two-deep match refuses the native build with a typed PlannerInvariant cause
+// two-deep match refuses the native build with a typed Fragment cause
 // and PendingCallAdmission ProducerHasAlternativeSet (the producer's result
 // has an issued alternative set, Ruling 1), not an ObjectEmission internal
 // error. CLAIMED: this WP does not widen pending-call admission. THE GAP: the
@@ -1269,7 +1269,7 @@ fn carried_nat_two_leaf_pending_route_stays_typed_unsupported() {
         );
         assert_eq!(
             packaging.source_cause,
-            Some(ken_runtime::LoweringCause::PlannerInvariant)
+            Some(ken_runtime::LoweringCause::Fragment)
         );
         assert!(
             packaging

@@ -113,7 +113,7 @@ fn buffered_copy_reaches_pending_alternative_refusal() {
         .unwrap_or_else(|| panic!("P-copy produced no typed diagnostic: {stderr}"));
     assert!(
         first_error.starts_with(concat!(
-            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
+            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
             "unsupported runtime-IR lowering: PendingCallAdmission: refused pending call for producer "
         )) && first_error.ends_with(": ProducerHasAlternativeSet"),
         "P-copy stopped at the wrong boundary: {first_error}"
