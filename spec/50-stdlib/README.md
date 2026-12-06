@@ -614,10 +614,13 @@ Section 30 (SPEC-GEOMETRY-MANHATTAN-BETWEEN-ADDITIVE) specifies
 `manhattan_between_additive`: a waypoint inside the inclusive bounding
 box of two endpoints splits their Manhattan distance exactly, even
 when the endpoints have opposite order on the two axes. This is the
-sixth metric law in NatBox's definition block and brings NatBox to
-forty-nine public checked laws. Signed-coordinate geometry, Euclidean
-and floating-point distance, other dimensions, canonical empty boxes
-and point-set equality remain outside scope.
+sixth metric law in NatBox's definition block.
+Section 31 (SPEC-GEOMETRY-AREA-TRANSLATE) specifies `area::translate`:
+translating both corners by the same offset preserves area without an
+ordering premise. It brings NatBox to fifty public checked laws.
+Signed-coordinate geometry, Euclidean and floating-point distance,
+other dimensions, canonical empty boxes and point-set equality remain
+outside scope.
 
 The **exact rational-interval contract** is pinned in
 **`68-numerical.md`** §§1–26 (DRAFT v0;
