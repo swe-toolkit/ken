@@ -79,7 +79,7 @@ struct ReadinessDeregisterRequestV1 { uint64_t set; uint64_t tag; };
 struct ReadinessWaitRequestV1 { uint64_t set; uint64_t deadline; uint64_t deadline_in_domain; };
 struct EventCounterAddRequestV1 { uint64_t counter; uint64_t amount; };
 struct EventCounterTakeRequestV1 { uint64_t counter; };
-struct MonotonicTimerArmRequestV1 { uint64_t timer; uint64_t first; uint64_t period; };
+struct MonotonicTimerArmRequestV1 { uint64_t timer; uint64_t first; uint64_t first_in_domain; uint64_t period; uint64_t period_kind; };
 struct MonotonicTimerRequestV1 { uint64_t timer; };
 struct SignalClaimOpenRequestV1 { uint64_t signals; };
 struct SignalClaimRequestV1 { uint64_t claim; };
@@ -196,7 +196,7 @@ int main(void) {
     FACT_SIZE(ReadinessWaitRequestV1); FACT_ALIGN(ReadinessWaitRequestV1); FACT_OFFSET(ReadinessWaitRequestV1, set); FACT_OFFSET(ReadinessWaitRequestV1, deadline); FACT_OFFSET(ReadinessWaitRequestV1, deadline_in_domain);
     FACT_SIZE(EventCounterAddRequestV1); FACT_ALIGN(EventCounterAddRequestV1); FACT_OFFSET(EventCounterAddRequestV1, counter); FACT_OFFSET(EventCounterAddRequestV1, amount);
     FACT_SIZE(EventCounterTakeRequestV1); FACT_ALIGN(EventCounterTakeRequestV1); FACT_OFFSET(EventCounterTakeRequestV1, counter);
-    FACT_SIZE(MonotonicTimerArmRequestV1); FACT_ALIGN(MonotonicTimerArmRequestV1); FACT_OFFSET(MonotonicTimerArmRequestV1, timer); FACT_OFFSET(MonotonicTimerArmRequestV1, first); FACT_OFFSET(MonotonicTimerArmRequestV1, period);
+    FACT_SIZE(MonotonicTimerArmRequestV1); FACT_ALIGN(MonotonicTimerArmRequestV1); FACT_OFFSET(MonotonicTimerArmRequestV1, timer); FACT_OFFSET(MonotonicTimerArmRequestV1, first); FACT_OFFSET(MonotonicTimerArmRequestV1, first_in_domain); FACT_OFFSET(MonotonicTimerArmRequestV1, period); FACT_OFFSET(MonotonicTimerArmRequestV1, period_kind);
     FACT_SIZE(MonotonicTimerRequestV1); FACT_ALIGN(MonotonicTimerRequestV1); FACT_OFFSET(MonotonicTimerRequestV1, timer);
     FACT_SIZE(SignalClaimOpenRequestV1); FACT_ALIGN(SignalClaimOpenRequestV1); FACT_OFFSET(SignalClaimOpenRequestV1, signals);
     FACT_SIZE(SignalClaimRequestV1); FACT_ALIGN(SignalClaimRequestV1); FACT_OFFSET(SignalClaimRequestV1, claim);

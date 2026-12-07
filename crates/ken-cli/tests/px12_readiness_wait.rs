@@ -662,34 +662,47 @@ fn checked_monotonic_timer_expiry_counts_and_invalid_operands() {
     assert_success(TIMER, &run(TIMER, root.path()));
 }
 
-/// Transition sentinel until native timer parity. Measured: a program using
-/// only timer operations and native-supported companions succeeds interpreted
-/// and refuses native lowering without an artifact. Gap: the native planner
-/// reports just one timer operation; the ABI and inventory gates pin all four.
+/// Durable invariant: a due one-shot delivers exactly one expiry, then WouldBlock.
 #[test]
-fn monotonic_timer_program_refuses_native_by_typed_cause() {
+fn timer_due_one_shot_and_empty_take_match_both_lanes() {
     let root = tempfile::tempdir().unwrap();
-    assert_success(TIMER_ONLY, &run(TIMER_ONLY, root.path()));
-    let profile = root.path().join("profile.json");
-    std::fs::write(&profile, PROFILE).unwrap();
-    let out = tempfile::tempdir_in(root.path()).unwrap();
-    let output = native_build(TIMER_ONLY, out.path(), &profile);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let refusal = stderr
-        .lines()
-        .find(|line| line.starts_with("error["))
-        .unwrap_or_else(|| panic!("{stderr}"));
-    assert!(refusal.starts_with("error[N0001]"), "{refusal}");
-    let (_, reason) = refusal
-        .split_once("unsupported runtime-IR lowering: Effect: effect ")
-        .unwrap_or_else(|| panic!("{refusal}"));
-    assert!(
-        (2313..=2316).any(|code| reason
-            .ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))),
-        "{refusal}"
-    );
-    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    assert_native_parity("px12_monotonic_timer_native_one_shot.ken", root.path());
+}
+
+/// Durable invariant: a clock read after disarm confirms pre-expiry, then Take is empty.
+#[test]
+fn timer_disarm_before_expiry_matches_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_monotonic_timer_native_disarm.ken", root.path());
+}
+
+/// Durable invariant: replacing the due periodic schedule leaves one new one-shot expiry and then WouldBlock.
+#[test]
+fn timer_replacement_discards_due_schedule_on_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_monotonic_timer_native_replace.ken", root.path());
+}
+
+/// Durable invariant: a post-arm clock barrier precedes Take, which must yield at least two expiries.
+#[test]
+fn timer_periodic_count_matches_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_monotonic_timer_native_periodic.ken", root.path());
+}
+
+/// Durable invariant: three held-timer domain errors are InvalidInput; the released timer with invalid operands is Closed.
+#[test]
+fn timer_arm_operand_domains_and_closed_precedence_match_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_monotonic_timer_native_domain.ken", root.path());
+}
+
+/// Durable invariant: checked acquisition, future arm, empty Take, and disarm
+/// execute without unrelated readiness operations in either lane.
+#[test]
+fn timer_only_program_matches_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity(TIMER_ONLY, root.path());
 }
 
 /// Durable invariants. Checked fixtures discriminate the exact result on
