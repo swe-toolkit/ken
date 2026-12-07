@@ -3230,9 +3230,9 @@ enum ProducerLocalKind {
     /// deliberately no `RecursiveIhBinder` arm here — see the walk.
     CaseArgumentBinder { match_origin: StaticOriginId },
     /// The result of a direct declaration call bound by a `Let` -- B1a's
-    /// direct-style bind of a performed member. The `Call` occurrence owns the
-    /// identity; its carrier is the one its result travels in, read off its
-    /// semantic seed, and its referent lifetime is the `Call` occurrence's own.
+    /// direct-style bind of a performed member. The call may sit under one
+    /// `CheckedRecursiveInvocation` marker. The `Call`, not the marker, owns
+    /// the identity, carrier seed, and referent lifetime.
     DeclarationCallResult,
 }
 
@@ -3461,7 +3461,9 @@ fn walk_continuation_value_environment_impl(
             // the value — while the locator names this `Let`'s body, whose
             // environment holds it at index 0. The two differ on purpose.
             // A `Let`-bound direct declaration call result is producer-local on
-            // the same terms (B1a direct-style bind).
+            // the same terms (B1a direct-style bind), including under one
+            // `CheckedRecursiveInvocation`. The call owns the binding even
+            // when marked; the marker does not change the locator.
             let bound_origin = child(0)?;
             let value = match plan.planned_occurrence_expr(bound_origin)? {
                 RuntimeExpr::Effect { .. } => producer_local_value(
@@ -3483,6 +3485,24 @@ fn walk_continuation_value_environment_impl(
                         child(1)?,
                         0,
                     )?
+                }
+                RuntimeExpr::CheckedRecursiveInvocation { .. } => {
+                    let call_origin = plan.semantic.child_origin(bound_origin, 0)?;
+                    match plan.planned_occurrence_expr(call_origin)? {
+                        RuntimeExpr::Call { callee, .. }
+                            if matches!(callee.as_ref(), RuntimeExpr::DeclarationRef { .. }) =>
+                        {
+                            producer_local_value(
+                                plan,
+                                ProducerLocalKind::DeclarationCallResult,
+                                call_origin,
+                                0,
+                                child(1)?,
+                                0,
+                            )?
+                        }
+                        _ => value,
+                    }
                 }
                 _ => value,
             };

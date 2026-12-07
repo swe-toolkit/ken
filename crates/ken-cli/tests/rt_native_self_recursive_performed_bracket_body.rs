@@ -1,5 +1,5 @@
-//! Direct non-tail recursion preserves effect order; a bracket still needs a
-//! statically feasible response plane to emit a native artifact.
+//! Direct non-tail recursion preserves effect order, including when a bracket
+//! release continuation captures the result of a direct recursive call.
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
@@ -15,7 +15,7 @@ const ERASURE_REFUSAL: &str = concat!(
     "a performed call is a computational match's scrutinee that B1a direct-style lowering did not consume"
 );
 
-fn check_row(fixture: &str, expected_stdout: &[u8], refusal: Option<&str>) {
+fn check_row(fixture: &str, expected_exit: i32, expected_stdout: &[u8], refusal: Option<&str>) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/self_recursive_performed_bracket_body")
         .join(fixture);
@@ -32,7 +32,7 @@ fn check_row(fixture: &str, expected_stdout: &[u8], refusal: Option<&str>) {
         command
     };
     let assert_run = |output: &Output| {
-        assert_eq!(output.status.code(), Some(0), "{fixture}: {output:?}");
+        assert_eq!(output.status.code(), Some(expected_exit), "{fixture}: {output:?}");
         assert_eq!(output.stdout, expected_stdout, "{fixture}: stdout");
         assert!(output.stderr.is_empty(), "{fixture}: {output:?}");
     };
@@ -81,29 +81,27 @@ fn check_row(fixture: &str, expected_stdout: &[u8], refusal: Option<&str>) {
 fn r3_non_tail_recursive_bind_preserves_effect_order() {
     check_row(
         "r3.ken",
+        0,
         b"pre\npre\npre\npost\npost\npost\ntick\ntick\ntick\ntick\ntick\ntick\nend\n",
         None,
     );
 }
 
 #[test]
-fn b1_infeasible_bracket_plane_refuses_with_its_typed_reason() {
-    check_row(
-        "b1.ken",
-        b"leaf\nclosed\nclosed\nclosed\nend\n",
-        Some(concat!(
-            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: StaticBracketResponsePlane: ",
-            "a bracket-bearing response plane is statically infeasible: ",
-            "a K capture has no closed static source coordinate"
-        )),
-    );
+fn b1_release_captures_the_recursive_body_success() {
+    check_row("b1.ken", 0, b"leaf\nclosed\nclosed\nclosed\nend\n", None);
+}
+
+#[test]
+fn b1e_release_captures_the_recursive_body_error() {
+    check_row("b1e.ken", 1, b"leaf\nerr\n", None);
 }
 
 #[test]
 fn b1t_recursion_under_bracket_continuation_stays_outside_direct_style() {
     check_row(
         "b1t.ken",
+        0,
         b"leaf\nclosed\nclosed\nclosed\nend\n",
         Some(ERASURE_REFUSAL),
     );
@@ -113,6 +111,7 @@ fn b1t_recursion_under_bracket_continuation_stays_outside_direct_style() {
 fn b2_recursive_case_split_stays_outside_direct_style() {
     check_row(
         "b2.ken",
+        0,
         b"leaf\nclosed\nclosed\nclosed\nend\n",
         Some(ERASURE_REFUSAL),
     );
