@@ -366,11 +366,11 @@ impl HostOpV1 {
             | Self::ReadinessRearm
             | Self::SignalClaimOpen
             | Self::SignalClaimTake
-            | Self::BufferThaw => HostOpAvailabilityV1::NativeTested,
-            Self::EventCounterOpen
+            | Self::BufferThaw
+            | Self::EventCounterOpen
             | Self::EventCounterAdd
-            | Self::EventCounterTake
-            | Self::MonotonicTimerOpen
+            | Self::EventCounterTake => HostOpAvailabilityV1::NativeTested,
+            Self::MonotonicTimerOpen
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
             | Self::MonotonicTimerTake
@@ -390,10 +390,7 @@ impl HostOpV1 {
             HostOpAvailabilityV1::NativeTested => true,
             HostOpAvailabilityV1::RepresentedUnavailable => matches!(
                 self,
-                Self::EventCounterOpen
-                    | Self::EventCounterAdd
-                    | Self::EventCounterTake
-                    | Self::MonotonicTimerOpen
+                Self::MonotonicTimerOpen
                     | Self::MonotonicTimerArm
                     | Self::MonotonicTimerDisarm
                     | Self::MonotonicTimerTake
@@ -497,7 +494,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 63] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 66] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -558,6 +555,9 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 63] = [
     HostOpV1::ReadinessDeregister,
     HostOpV1::ReadinessWait,
     HostOpV1::ReadinessRearm,
+    HostOpV1::EventCounterOpen,
+    HostOpV1::EventCounterAdd,
+    HostOpV1::EventCounterTake,
     HostOpV1::SignalClaimOpen,
     HostOpV1::SignalClaimTake,
     HostOpV1::BufferThaw,
@@ -635,6 +635,7 @@ pub struct HostEffectWireLayoutV1 {
     pub reply_readiness_tag: u64,
     pub reply_would_block_tag: u64,
     pub reply_signal_tag: u64,
+    pub reply_event_count_tag: u64,
     pub reply_datagram_received_offset: u32,
     pub reply_datagram_span_start_offset: u32,
     pub reply_datagram_fit_offset: u32,
@@ -1094,6 +1095,7 @@ pub fn host_effect_wire_layout_v1(
         reply_readiness_tag: generated_binding("tag", "reply.readiness")?,
         reply_would_block_tag: generated_binding("tag", "reply.would_block")?,
         reply_signal_tag: generated_binding("tag", "reply.signal")?,
+        reply_event_count_tag: generated_binding("tag", "reply.event_count")?,
         reply_datagram_received_offset: checked_u32(reply_datagram + datagram_field("received")?)?,
         reply_datagram_span_start_offset: checked_u32(reply_datagram + datagram_field("span_start")?)?,
         reply_datagram_fit_offset: checked_u32(reply_datagram + datagram_field("fit")?)?,
@@ -7337,7 +7339,7 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// the nonblocking socket, event counter, and monotonic timer operations.
+    /// the nonblocking socket and monotonic timer operations.
     /// CLAIMED: no other native-unavailable operation gains
     /// executor admission. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
@@ -7351,9 +7353,6 @@ mod tests {
             HostOpV1::NetSendNonblocking,
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
-            HostOpV1::EventCounterOpen,
-            HostOpV1::EventCounterAdd,
-            HostOpV1::EventCounterTake,
             HostOpV1::MonotonicTimerOpen,
             HostOpV1::MonotonicTimerArm,
             HostOpV1::MonotonicTimerDisarm,

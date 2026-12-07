@@ -30,6 +30,7 @@ tag|reply.socket_addresses|12
 tag|reply.readiness|13
 tag|reply.would_block|14
 tag|reply.signal|15
+tag|reply.event_count|16
 tag|signal.Hangup|0
 tag|signal.Interrupt|1
 tag|signal.User1|2
@@ -165,9 +166,9 @@ operation|NetSendNonblocking|0711|unavailable|NetSendRequestV1|5|HostReplyV1|1
 operation|NetDatagramSendToNonblocking|0712|unavailable|NetDatagramSendToRequestV1|6|HostReplyV1|1
 operation|NetDatagramReceiveFromNonblocking|0713|unavailable|NetDatagramReceiveFromRequestV1|4|HostReplyV1|1
 operation|ReadinessRearm|0905|native|ReadinessDeregisterRequestV1|2|HostReplyV1|1
-operation|EventCounterOpen|0906|unavailable|UnitRequestV1|0|HostReplyV1|1
-operation|EventCounterAdd|0907|unavailable|EventCounterAddRequestV1|2|HostReplyV1|1
-operation|EventCounterTake|0908|unavailable|EventCounterTakeRequestV1|1|HostReplyV1|1
+operation|EventCounterOpen|0906|native|UnitRequestV1|0|HostReplyV1|1
+operation|EventCounterAdd|0907|native|EventCounterAddRequestV1|2|HostReplyV1|1
+operation|EventCounterTake|0908|native|EventCounterTakeRequestV1|1|HostReplyV1|1
 operation|MonotonicTimerOpen|0909|unavailable|UnitRequestV1|0|HostReplyV1|1
 operation|MonotonicTimerArm|090A|unavailable|MonotonicTimerArmRequestV1|3|HostReplyV1|1
 operation|MonotonicTimerDisarm|090B|unavailable|MonotonicTimerRequestV1|1|HostReplyV1|1

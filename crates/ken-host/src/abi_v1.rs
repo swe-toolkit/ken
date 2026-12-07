@@ -486,14 +486,12 @@ struct ReadinessWaitRequestV1 {
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct EventCounterAddRequestV1 {
     counter: u64,
     amount: u64,
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct EventCounterTakeRequestV1 {
     counter: u64,
 }
@@ -600,6 +598,7 @@ const REPLY_SOCKET_ADDRESSES: u64 = 12;
 const REPLY_READINESS: u64 = 13;
 const REPLY_WOULD_BLOCK: u64 = 14;
 const REPLY_SIGNAL: u64 = 15;
+const REPLY_EVENT_COUNT: u64 = 16;
 
 struct ProcessContext {
     _posture: ProcessPostureV1,
@@ -1780,10 +1779,9 @@ fn set_reply(reply: &mut HostReplyV1, outcome: CanonicalOutcomeV1, context: &mut
             reply.tag = REPLY_SIGNAL;
             reply.detail = u64::from(signal.index());
         }
-        CanonicalOutcomeV1::Success(CanonicalReplyV1::EventCount(_)) => {
-            // Event-counter operations still have no native reply tag.
-            reply.tag = REPLY_ERROR;
-            reply.detail = io_error_tag(crate::IoErrorIdentityV1::Unsupported);
+        CanonicalOutcomeV1::Success(CanonicalReplyV1::EventCount(n)) => {
+            reply.tag = REPLY_EVENT_COUNT;
+            reply.detail = n;
         }
         CanonicalOutcomeV1::Error(crate::SemanticErrorV1::Resource(error)) => {
             reply.tag = REPLY_RESOURCE_ERROR;
@@ -2734,6 +2732,28 @@ unsafe fn decode_native_request_v1(
             }
             (None, crate::ResourceInputsV1::None, CanonicalRequestV1::ReadinessOpen)
         }
+        HostOpV1::EventCounterOpen if request_size == std::mem::size_of::<UnitRequestV1>() => {
+            if !request.cast::<UnitRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            (None, crate::ResourceInputsV1::None, CanonicalRequestV1::EventCounterOpen)
+        }
+        HostOpV1::EventCounterAdd if request_size == std::mem::size_of::<EventCounterAddRequestV1>() => {
+            if !request.cast::<EventCounterAddRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<EventCounterAddRequestV1>() };
+            let token = crate::ResourceTokenV1::from_erased_identity(wire.counter);
+            (None, crate::ResourceInputsV1::Target(token), CanonicalRequestV1::EventCounterAdd { amount: wire.amount })
+        }
+        HostOpV1::EventCounterTake if request_size == std::mem::size_of::<EventCounterTakeRequestV1>() => {
+            if !request.cast::<EventCounterTakeRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<EventCounterTakeRequestV1>() };
+            let token = crate::ResourceTokenV1::from_erased_identity(wire.counter);
+            (None, crate::ResourceInputsV1::Target(token), CanonicalRequestV1::EventCounterTake)
+        }
         HostOpV1::ReadinessRegister if request_size == std::mem::size_of::<ReadinessRegisterRequestV1>() => {
             if !request.cast::<ReadinessRegisterRequestV1>().is_aligned() {
                 return Err(-1);
@@ -3557,6 +3577,7 @@ mod tests {
         assert_eq!(effect_binding("tag", "reply.error"), REPLY_ERROR);
         assert_eq!(effect_binding("tag", "reply.resource"), REPLY_RESOURCE);
         assert_eq!(effect_binding("tag", "reply.metadata"), REPLY_METADATA);
+        assert_eq!(effect_binding("tag", "reply.event_count"), REPLY_EVENT_COUNT);
         assert_eq!(
             effect_binding("tag", "metadata_present.mode"),
             METADATA_PRESENT_MODE

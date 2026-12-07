@@ -6364,9 +6364,6 @@ fn console_read_rejects_a_response_referent_misclassified_as_a_scalar() {
 fn represented_unavailable_and_non_consumer_host_operations_match_the_px11_boundary() {
     use std::collections::BTreeSet;
     let interpreter_only = [
-        ken_host::HostOpV1::EventCounterOpen,
-        ken_host::HostOpV1::EventCounterAdd,
-        ken_host::HostOpV1::EventCounterTake,
         ken_host::HostOpV1::MonotonicTimerOpen,
         ken_host::HostOpV1::MonotonicTimerArm,
         ken_host::HostOpV1::MonotonicTimerDisarm,

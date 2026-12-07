@@ -4144,6 +4144,15 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         N::nullary(R::NonblockingWouldBlock),
     ]));
 
+    const NONBLOCKING_UNIT: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::Fixed { role: R::NonblockingCompleted, children: &[UNIT] },
+        N::nullary(R::NonblockingWouldBlock),
+    ]));
+    const NONBLOCKING_U64: SynthesizedAggregateNode = N::Dynamic(SynthesizedDynamicSet::Alternatives(&[
+        N::Fixed { role: R::NonblockingCompleted, children: &[N::native_int()] },
+        N::nullary(R::NonblockingWouldBlock),
+    ]));
+
     let (error, ok) = match operation {
         // Returns a `Bool` before any synthesized producer runs, so neither arm
         // exists. Not a gap: the early return is above the synthesis entirely.
@@ -4197,16 +4206,17 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::NetDatagramSendTo => (RESOURCE_SURFACE, UNIT),
         Op::NetDatagramReceiveFrom => (RESOURCE_SURFACE, DATAGRAM_RECEIPT),
         Op::ResolveName => (RESOURCE_SURFACE, ADDRESS_LIST),
-        Op::ReadinessOpen | Op::SignalClaimOpen => (RESOURCE_SURFACE, N::Absent),
+        Op::ReadinessOpen | Op::SignalClaimOpen | Op::EventCounterOpen => (RESOURCE_SURFACE, N::Absent),
         Op::SignalClaimTake => (RESOURCE_SURFACE, NONBLOCKING_SIGNAL),
+        Op::EventCounterAdd => (RESOURCE_SURFACE, NONBLOCKING_UNIT),
+        Op::EventCounterTake => (RESOURCE_SURFACE, NONBLOCKING_U64),
         Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm
         | Op::BufferThaw => (RESOURCE_SURFACE, UNIT),
         Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
         // Not admitted consumers; `lower_process_host_effect` refuses them
         // before any synthesized producer runs. Listed rather than `_`, so a
         // newly admitted consumer with no tree is a compile error here.
-        Op::EventCounterOpen | Op::EventCounterAdd | Op::EventCounterTake
-        | Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
+        Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
         | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
         | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };
