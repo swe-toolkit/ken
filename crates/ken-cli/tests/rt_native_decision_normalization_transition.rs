@@ -2,11 +2,17 @@
 
 const SOURCE: &str = include_str!("fixtures/rt_native_decision_normalization_singleton.ken");
 
-/// Promise class: durable invariant. MEASURED: both executors return 12
+/// Promise class: durable invariant. Source:
+/// `spec/40-runtime/47-erasure-runtime-ir.md` §1 and §5,
+/// `spec/40-runtime/45-native-backend.md` §4, and
+/// `spec/40-runtime/42-evaluation.md` §5. MEASURED: both executors return 12
 /// without a terminal error. CLAIMED: the non-normal singleton membership
 /// proof does not affect the process observation through a recursive call.
 /// THE GAP: parity alone does not establish that normalization skipped the
 /// proof; the A2 changed-body comparison measures that separately.
+/// Maintenance: remain green across normalization/backend strategies that
+/// preserve observations; fail if the native and interpreter observations
+/// diverge.
 #[test]
 fn singleton_decision_non_normal_proof_matches_native_and_interpreter() {
     let roots =
