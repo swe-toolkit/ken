@@ -9398,6 +9398,45 @@ pub(in crate::cranelift_backend) enum CandidateDisposition {
     StaticallyUnselected,
 }
 
+/// One `ContextTransfer` disposition inserted by the candidate ledger.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextTransferSettlementObservation {
+    pub producer_construct: u32,
+    pub producer_result: u32,
+    pub target_specialization: u32,
+    pub predeclared_owner: Option<u32>,
+    pub recursive_position: u32,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static CONTEXT_TRANSFER_SETTLEMENTS:
+        std::cell::RefCell<Option<Vec<ContextTransferSettlementObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_context_transfer_settlement_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<ContextTransferSettlementObservation>) {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        assert!(slot.is_none(), "context transfer observations cannot nest");
+        *slot = Some(Vec::new());
+    });
+    let _restore = Restore;
+    let result = operation();
+    let observations = CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| slot.borrow_mut().take().unwrap());
+    (result, observations)
+}
+
 /// **`RT-CONTINUATION-EDGE-DISPOSITION` `D1` — the binding-candidate ledger, a
 /// SIBLING of the claim ledger on the same artifact lifetime.**
 ///
@@ -9500,6 +9539,24 @@ impl ContinuationCandidateLedger {
             return Ok(());
         }
         self.settled.insert(identity.clone(), disposition);
+        #[cfg(feature = "px8-ds-test-support")]
+        if disposition == CandidateDisposition::ContextTransfer {
+            CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| {
+                if let Some(observations) = slot.borrow_mut().as_mut() {
+                    let predeclared_owner = match identity.emission_owner() {
+                        ContinuationEmissionOwner::Predeclared(owner) => Some(owner.observation_ordinal()),
+                        _ => None,
+                    };
+                    observations.push(ContextTransferSettlementObservation {
+                        producer_construct: identity.producer_construct_origin().ticket_body_ordinal(),
+                        producer_result: identity.producer_result_origin().ticket_body_ordinal(),
+                        target_specialization: identity.target().observation_ordinal(),
+                        predeclared_owner,
+                        recursive_position: identity.test_recursive_position(),
+                    });
+                }
+            });
+        }
         Ok(())
     }
 

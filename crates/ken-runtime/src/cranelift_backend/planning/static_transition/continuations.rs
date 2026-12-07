@@ -1560,6 +1560,14 @@ impl ContinuationCallIdentity {
         foreign.recursive_position = position;
         foreign
     }
+
+    /// Test-support read of the recursive position that participates in this
+    /// identity. Read-only: it constructs nothing, and the call-site sequence
+    /// stays opaque.
+    #[cfg(feature = "px8-ds-test-support")]
+    pub(in crate::cranelift_backend) fn test_recursive_position(&self) -> u32 {
+        self.recursive_position
+    }
 }
 
 /// The direct callee selected by the response-owner resolver, shared by

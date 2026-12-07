@@ -277,7 +277,24 @@ fn public_one_level_bracket_finishes_and_releases() {
     // Residual: a source-parameter slot swap cannot be instrumented here:
     // Deferred producer deforestation selects no owner-frame slot or Load.
     // LIFO therefore does not claim to test source-parameter slot identity.
-    assert_depth_finishes_and_releases_lifo(1);
+    let ((), transfers) = ken_runtime::with_context_transfer_settlement_observations(|| {
+        assert_depth_finishes_and_releases_lifo(1);
+    });
+    // Transition sentinel: MEASURED: the candidate ledger inserts one
+    // ContextTransfer on this exact fixture projection. CLAIMED: this K call
+    // settles as ContextTransfer, not DirectCall. GAP: these ordinals are
+    // local to this fixture's plan; the assertion says nothing about others.
+    assert_eq!(
+        transfers,
+        [ken_runtime::ContextTransferSettlementObservation {
+            producer_construct: 867,
+            producer_result: 874,
+            target_specialization: 0,
+            predeclared_owner: Some(2),
+            recursive_position: 1,
+        }],
+        "depth 1 must settle exactly the planned K edge as ContextTransfer",
+    );
 }
 
 #[cfg(target_os = "linux")]
