@@ -779,29 +779,35 @@ impl PerformedScrutinee<'_> {
         peel_convoy_proof_method(body, view.convoy_erased_proof_binder, self.root, &ctor.symbol).map(|(body, _)| body)
     }
 
-    fn direct(&self, term: &CheckedCoreBodyTerm) -> Result<bool, ErasureError> {
+    /// D0 classification. `performed` is set only by a performing-member call
+    /// leaf on an accepted path; a static Vis operation is not a witness.
+    fn direct(&self, term: &CheckedCoreBodyTerm, performed: &mut bool) -> Result<bool, ErasureError> {
         match term {
-            CheckedCoreBodyTerm::Let { body, .. } => self.direct(body),
+            CheckedCoreBodyTerm::Let { body, .. } => self.direct(body, performed),
             CheckedCoreBodyTerm::Match(view) => {
                 let computational = match_uses_computational_recursive_hypothesis(view, self.root)?;
                 if computational {
                     let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
-                    Ok((self.static_vis_operation(&view.scrutinee).is_some() || self.direct(&view.scrutinee)?)
-                        && self.direct(self.branch_body(view, &view.branches[ret])?)?)
+                    Ok((self.static_vis_operation(&view.scrutinee).is_some() || self.direct(&view.scrutinee, performed)?)
+                        && self.direct(self.branch_body(view, &view.branches[ret])?, performed)?)
                 } else {
                     if view.branches.is_empty() {
                         return Ok(false);
                     }
                     for branch in &view.branches {
                         let arm = self.branch_body(view, branch)?;
-                        if !self.pure_ret(arm) && !self.direct(arm)? {
+                        if !self.pure_ret(arm) && !self.direct(arm, performed)? {
                             return Ok(false);
                         }
                     }
                     Ok(true)
                 }
             }
-            _ => self.performing_call(term),
+            _ => {
+                let call = self.performing_call(term)?;
+                *performed |= call;
+                Ok(call)
+            }
         }
     }
 }
@@ -4383,7 +4389,11 @@ fn lower_body_term_with_plans(
                         declarations, semantic, plans: native_plans, spine, owner: &owner, root,
                     };
                     if let Some(ret) = checked_bind_ret_case(view, &spine.ret) {
-                        if !route.bracket_head(&view.scrutinee) && route.direct(&view.scrutinee)? {
+                        let mut performed = false;
+                        if !route.bracket_head(&view.scrutinee)
+                            && route.direct(&view.scrutinee, &mut performed)?
+                            && performed
+                        {
                             Some((spine, ret))
                         } else {
                             None

@@ -360,13 +360,13 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel for RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT.
-/// MEASURED: native build first refuses run_actions at formal 7, with no
-/// artifacts. CLAIMED: the callback guard rejects the pure path through the
-/// unconsumed bracket scrutinee. GAP: the diagnostic names the callee, not the
-/// scrutinee producer; this does not pin claim/readiness or native planning.
+/// Transition sentinel for RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE.
+/// MEASURED: native build first refuses at the ClosureArgument guard (a
+/// closure capturing a static closure argument), with no artifacts.
+/// CLAIMED: the run_actions bind scrutinee now lowers direct-style under D0.
+/// GAP: this does not pin native parity or which closure is captured.
 #[test]
-fn supervisor_native_build_refuses_uncertified_run_actions() {
+fn supervisor_native_build_refuses_static_closure_argument_capture() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -387,9 +387,9 @@ fn supervisor_native_build_refuses_uncertified_run_actions() {
     assert_eq!(
         first_error,
         concat!(
-            "error[E0079]: ken native-build: unsupported checked-core expression lowering for ",
-            "decl:native-program::main [host_answer_member_not_performed]: ",
-            "decl:native-program::run_actions requires a host-lowered closure at formal parameter 7"
+            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
+            "unsupported runtime-IR lowering: ClosureArgument: ",
+            "a closure capturing a static closure argument is not admitted"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
