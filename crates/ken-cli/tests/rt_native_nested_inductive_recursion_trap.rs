@@ -102,6 +102,11 @@ fn t2e_eta_control_still_refuses_at_leftmost() {
 }
 
 #[test]
+fn tl_graft_argument_still_refuses_at_leftmost() {
+    assert_lifted_ih_refusal("tl.ken", "leftmost");
+}
+
+#[test]
 fn tg_executes_with_interpreter_exit_twelve() {
     assert_native_parity("tg.ken", 12);
 }
