@@ -6593,9 +6593,6 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
     Ok(records)
 }
 
-/// Whether an occurrence is reachable from one emitted body without entering
-/// a nested closure or an ordinary Match arm the closed producer analysis
-/// eliminated.
 /// An initial scrutinee fact excludes cases only on first entry. Re-entry
 /// through a reachable recursive case or a planned continuation supplies a
 /// different scrutinee. Keep the initial value fact itself unchanged.
@@ -6621,6 +6618,9 @@ pub(super) fn computational_match_can_reenter(
     Ok(continuation_origins.as_ref().is_some_and(|origins| origins.contains(&origin)))
 }
 
+/// Whether an occurrence is reachable from one emitted body without entering
+/// a nested closure or an ordinary Match arm the closed producer analysis
+/// eliminated.
 fn checked_ih_escape_subtree_contains(
     plan: &StaticTransitionPlan<'_>,
     root: StaticOriginId,

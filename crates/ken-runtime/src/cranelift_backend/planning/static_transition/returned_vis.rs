@@ -493,6 +493,26 @@ impl StaticTransitionPlan<'_> {
         Ok((!constructors.is_empty()).then_some(constructors))
     }
 
+    /// Case selection shared by the returned-Vis and unit-answer walks.
+    fn returned_vis_reachable_cases(
+        &self,
+        origin: StaticOriginId,
+        cases: &[crate::RuntimeComputationalMatchCase],
+        continuation_origins: &mut Option<BTreeSet<StaticOriginId>>,
+    ) -> Result<Vec<usize>, CraneliftBackendError> {
+        let scrutinee = self.child_static_origin(origin, 0)?;
+        let possible = self.returned_vis_scrutinee_constructors(scrutinee)?;
+        let initially_reachable = cases.iter().map(|case| possible
+            .as_ref().is_none_or(|names| names.contains(case.constructor.as_str())))
+            .collect::<Vec<_>>();
+        let reentry = computational_match_can_reenter(
+            self, origin, cases, &initially_reachable, continuation_origins,
+        )?;
+        Ok(initially_reachable.into_iter().enumerate()
+            .filter_map(|(index, reachable)| (reachable || reentry).then_some(index))
+            .collect())
+    }
+
     /// A monotone walk of terminal source occurrences and forwarded generated
     /// results. Vis origins are minted at their actual Construct occurrence,
     /// never recovered from a merged ResultWord or its constructor tag.
@@ -570,17 +590,10 @@ impl StaticTransitionPlan<'_> {
                     }
                 }
                 RuntimeExpr::ComputationalMatch { cases, .. } => {
-                    let possible = self.returned_vis_scrutinee_constructors(child(0)?)?;
-                    let initially_reachable = cases.iter().map(|case| possible
-                        .as_ref().is_none_or(|names| names.contains(case.constructor.as_str())))
-                        .collect::<Vec<_>>();
-                    let reentry = computational_match_can_reenter(
-                        self, origin, cases, &initially_reachable, &mut continuation_origins,
-                    )?;
-                    for (index, reachable) in initially_reachable.into_iter().enumerate() {
-                        if reachable || reentry {
-                            pending.push(child(1 + index)?);
-                        }
+                    for index in self.returned_vis_reachable_cases(
+                        origin, cases, &mut continuation_origins,
+                    )? {
+                        pending.push(child(1 + index)?);
                     }
                 }
                 RuntimeExpr::Construct { constructor, .. }
@@ -708,6 +721,7 @@ impl StaticTransitionPlan<'_> {
         let mut pending = vec![body];
         let mut seen = BTreeSet::new();
         let mut calls = BTreeSet::new();
+        let mut continuation_origins = None;
         while let Some(origin) = pending.pop() {
             if !seen.insert(origin) {
                 continue;
@@ -756,14 +770,10 @@ impl StaticTransitionPlan<'_> {
                     }
                 }
                 RuntimeExpr::ComputationalMatch { cases, .. } => {
-                    let possible = self.returned_vis_scrutinee_constructors(child(0)?)?;
-                    for (index, case) in cases.iter().enumerate() {
-                        if possible
-                            .as_ref()
-                            .is_none_or(|names| names.contains(case.constructor.as_str()))
-                        {
-                            pending.push(child(1 + index)?);
-                        }
+                    for index in self.returned_vis_reachable_cases(
+                        origin, cases, &mut continuation_origins,
+                    )? {
+                        pending.push(child(1 + index)?);
                     }
                 }
                 RuntimeExpr::Call { .. } => {
