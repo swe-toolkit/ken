@@ -2235,6 +2235,12 @@ impl ComputationalIHTemplateCollector<'_> {
                 };
                 self.visit(owner, base, &view.base, context, bindings, false)?;
             }
+            (Term::Proj1(raw_base), CheckedCoreBodyTerm::StructuralFirstProjection(checked_base)) => {
+                self.visit(owner, raw_base, checked_base, context, bindings, false)?;
+            }
+            (Term::Proj2(raw_base), CheckedCoreBodyTerm::StructuralSecondProjection(checked_base)) => {
+                self.visit(owner, raw_base, checked_base, context, bindings, false)?;
+            }
             (
                 _,
                 CheckedCoreBodyTerm::Variable { .. }
