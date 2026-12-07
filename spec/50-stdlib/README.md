@@ -1019,6 +1019,12 @@ selector is specified in §1.4, not §2.
   [Numeric's rendering law](59-parsing-syntax-diagnostics.md#10-decimal-rendering).
   No path-text round-trip law is exported. `display_path` and
   `unescape_path` are specified only by their behavior.
+- [HTTP/1.1 message framing](75-http1-message-framing.md) specifies
+  `Protocol.Http1.Message` over structural octets for `kv_service`.
+  Its completion laws cover exact request remainders, strict prefixes
+  with sufficient allowance, early allowance refusal, and the length
+  declared in a serialized response. There is no transfer coding or
+  connection policy in this package.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
