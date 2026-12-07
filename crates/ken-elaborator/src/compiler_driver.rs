@@ -7778,6 +7778,125 @@ proc main
         assert_eq!(node.lowerability, LowerabilityStatus::Supported);
     }
 
+    /// Transition sentinel (`spec/10-kernel/14-inductive.md` §3.2): erasure admits
+    /// the Nat motive and refuses the function motive over the same open
+    /// nested Sigma family. This does not claim native execution of Sigma
+    /// lifts. Retire the refusal when function-valued lifted IHs are supported.
+    #[test]
+    fn open_parameterized_lifted_ih_distinguishes_nat_and_function_motives() {
+        use crate::erasure::{erase_checked_core_package_for_target, ErasureError};
+        use ken_kernel::{declare_def, inductive::method_type, Level};
+
+        let pkg = "open_lifted_ih";
+        let mut env = ElabEnv::new().expect("prelude");
+        let rose = env
+            .elaborate_decl(
+                "data Rose (a : Type) (b : Type) : Type where {
+                    Leaf : a -> Rose a b;
+                    Branch : ((label : b) × Rose a b) -> Rose a b
+                }",
+            )
+            .expect("checked nested Sigma family");
+        let rose_type = |a, b| Term::app(Term::app(Term::indformer(rose, vec![]), a), b);
+        let type0 = Term::ty(Level::zero());
+        let nat = Term::indformer(env.globals["Nat"], vec![]);
+        let zero = Term::Constructor {
+            id: env.globals["Zero"],
+            level_args: vec![],
+        };
+        let params = [Term::var(2), Term::var(1)]; // Γ = [a, b, r]
+        let instance = rose_type(params[0].clone(), params[1].clone());
+        for function_result in [false, true] {
+            let result = if function_result {
+                Term::pi(nat.clone(), nat.clone())
+            } else {
+                nat.clone()
+            };
+            let motive = Term::Ascript(
+                Box::new(Term::lam(instance.clone(), result.clone())),
+                Box::new(Term::pi(instance.clone(), type0.clone())),
+            );
+            let family = env.env.inductive(rose).expect("kernel Rose");
+            let Term::Pi(leaf_field, _) =
+                method_type(&env.env, family, 0, &motive, &params, &[]).expect("Leaf method")
+            else {
+                panic!("Leaf binds a field of type a")
+            };
+            let Term::Pi(branch_field, ih_pi) =
+                method_type(&env.env, family, 1, &motive, &params, &[]).expect("Branch method")
+            else {
+                panic!("Branch binds the nested Sigma field")
+            };
+            let Term::Pi(ih, _) = *ih_pi else {
+                panic!("Branch binds a lifted IH")
+            };
+            assert_eq!(*leaf_field, Term::var(2)); // a in [a, b, r]
+            assert_eq!(
+                *branch_field,
+                Term::sigma(Term::var(1), rose_type(Term::var(3), Term::var(2))),
+            ); // b and Rose a b under the Sigma binder
+            let leaf_body = if function_result {
+                Term::lam(nat.clone(), Term::var(0))
+            } else {
+                zero.clone()
+            };
+            // Same live IH reference and open constructor field on both sides.
+            let elimination = Term::Elim {
+                fam: rose,
+                level_args: vec![],
+                params: params.to_vec(),
+                motive: Box::new(motive),
+                methods: vec![
+                    Term::lam(*leaf_field, leaf_body),
+                    Term::lam(*branch_field, Term::lam(*ih, Term::var(0))),
+                ],
+                indices: vec![],
+                scrut: Box::new(Term::var(0)),
+            };
+            let wrap = |binder: fn(Term, Term) -> Term, inner| {
+                binder(
+                    type0.clone(),
+                    binder(
+                        type0.clone(),
+                        binder(rose_type(Term::var(1), Term::var(0)), inner),
+                    ),
+                )
+            };
+            let id = declare_def(
+                &mut env.env,
+                vec![],
+                wrap(Term::pi, result),
+                wrap(Term::lam, elimination),
+            )
+            .expect("kernel checks the open eliminator under both type parameters");
+            let name = if function_result {
+                "fold_function"
+            } else {
+                "fold_nat"
+            };
+            env.globals.insert(name.into(), id);
+            let target = declaration_symbol(pkg, name);
+            let manifest = CompilerManifest::new(pkg, vec![ManifestTarget::executable(target.clone())]);
+            let package =
+                emit_package_from_env(&manifest, &[], &env, &[id], &[], &BTreeSet::new(), None)
+                    .expect("emit checked generic target and data metadata");
+            let data = &package.artifact.semantic.data_metadata[&declaration_symbol(pkg, "Rose")];
+            let branch = &data.constructors[1];
+            assert_eq!(data.parameter_count, 2);
+            assert_eq!(branch.lifted_ih_positions, [0]);
+            assert!(branch.recursive_positions.is_empty());
+
+            let outcome = erase_checked_core_package_for_target(&package, [&target]);
+            if function_result {
+                assert!(matches!(outcome, Err(ErasureError::ExpressionLowering {
+                    symbol, lane: "nested_lifted_ih_use", ..
+                }) if symbol == target));
+            } else {
+                outcome.expect("checked erasure admits the Nat-motive lifted reference");
+            }
+        }
+    }
+
     #[test]
     fn native_literal_metadata_uses_only_live_checked_provenance_after_rollback() {
         let mut env = ElabEnv::new().expect("prelude");
