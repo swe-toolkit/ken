@@ -1013,6 +1013,12 @@ selector is specified in §1.4, not §2.
   laws are checked in the catalog package. Length-prefixed framing for
   the `kv_service` record log and the lawless bridge to host bytes are
   deferred.
+- [Mirror verification](74-mirror-verification.md) specifies a chunkable
+  checksum fold and a manifest line codec for `tree_verify`. The codec's
+  decimal-field premise is supplied by
+  [Numeric's rendering law](59-parsing-syntax-diagnostics.md#10-decimal-rendering).
+  No path-text round-trip law is exported. `display_path` and
+  `unescape_path` are specified only by their behavior.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
