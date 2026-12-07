@@ -173,7 +173,6 @@ pub(in crate::cranelift_backend) enum BracketSettlementMode {
 #[derive(Clone, Debug)]
 pub(in crate::cranelift_backend) struct BracketSettlement {
     id: BracketSettlementId,
-    parent: Option<BracketSettlementId>,
     settlement: StaticOriginId,
     clause_origin: Option<StaticOriginId>,
     clause_scrutinee: BTreeSet<StaticOriginId>,
@@ -311,41 +310,40 @@ impl BracketSettlementControlView {
                 (Some(row), Some(emitter @ ContinuationEmissionOwner::Predeclared(_)))
                     if mode == BracketSettlementMode::Deferred && region.parent.is_none() =>
                 {
-                    let context = plan.continuation_contexts()?.into_iter()
-                        .find(|context| context.id() == row.k_context())
-                        .ok_or_else(|| planner_error("a bracket K has no generated context"))?;
                     let body = row.k_body_origin();
-                    if context.worker_body_origin() != body
+                    let contexts = plan.continuation_contexts()?;
+                    let mut matching = contexts.iter().filter(|context|
+                        context.worker_body_origin() == body);
+                    let context = matching.next().ok_or_else(||
+                        planner_error("a root bracket K has no generated context"))?;
+                    if matching.next().is_some() || context.id() != row.k_context()
                         || context.enclosing_specialization() != row.k_specialization()
                         || !plan.template_only_worker_bodies()?.contains(&body)
                     {
                         return Err(planner_error("a root bracket K has no unique context emission"));
                     }
                     plan.continuation_context_parameter_members(row.k_context())?;
-                    eprintln!("ROOT_K emitter={emitter:?} acquire={:?} S={:?} K={body:?} target={:?} context={:?} acquire_selectors={:?} source_owner={:?} K_contexts={:?}",
-                        region.acquire, region.settlement, row.k_specialization(), row.k_context(),
-                        plan.continuation_units()?.iter().filter(|unit| unit.producer_construct_origin() == region.acquire)
-                            .map(|unit| unit.id()).collect::<Vec<_>>(),
-                        plan.semantic.function_owner(region.acquire)?,
-                        plan.continuation_contexts()?.iter().filter(|context| context.worker_body_origin() == body)
-                            .map(|context| context.id()).collect::<Vec<_>>());
-                    let mut missing = Vec::new();
-                    let mut found = Vec::new();
-                    for capture in context.captures()? {
-                        match plan.entry_frame_claim_in(emitter, capture.coordinate)? {
-                            Some(claim) => found.push(claim),
-                            None => missing.push((capture.ordinal, capture.coordinate)),
-                        }
+                    let units = &plan.continuation_specializations;
+                    let unit = units.get(row.k_specialization().0 as usize)
+                        .ok_or_else(|| planner_error("a bracket K has no selecting specialization"))?;
+                    let frame = super::continuations::emitter_frame_for_owner(units, emitter)?;
+                    let captures = context.captures()?;
+                    if captures.len() != context.header().captures as usize {
+                        return Err(planner_error("a bracket K has an incomplete Capture run"));
                     }
-                    if !missing.is_empty() {
-                        return Err(planner_error(format!("a root bracket K capture is not in S's emitting frame: {missing:?}; {} present", found.len())));
-                    }
-                    Some(found)
+                    Some(captures.iter().map(|capture| {
+                        super::per_emitter_availability::point_claim(
+                            plan, unit, &capture.requested_source_slot(), region.settlement, &frame,
+                        )?.map_err(|reason| planner_error(format!(
+                            "a root bracket K capture {} is unavailable at S: {reason:?}",
+                            capture.ordinal,
+                        )))
+                    }).collect::<Result<Vec<_>, _>>()?)
                 }
                 _ => None,
             };
             if view.regions.insert(region.id, BracketSettlement {
-                id: region.id, parent: region.parent,
+                id: region.id,
                 settlement: region.settlement, clause_origin, clause_scrutinee,
                 body_exit: region.body_exit, outcome_merge: region.outcome_merge,
                 resume: region.resume, mode, row, k_placement, k_transfer_claims,

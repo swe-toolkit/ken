@@ -7628,7 +7628,7 @@ impl<'a> Lowering<'a> {
                     };
                     let (body, env) =
                         self.settle_bracket_at_source(builder, &region, &lowered_args)?;
-                    if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env)? {
+                    if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env, producer_env)? {
                         let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
                         return Ok(ProducerTrampolineStep::ordinary(value));
                     }
@@ -11031,7 +11031,7 @@ impl<'a> Lowering<'a> {
     ///
     /// ⛔ **Root provenance is not consulted.** Both root arms are lawful here;
     /// what must hold is that the claim names *this* seat or *this* frame.
-    fn resolve_direct_emission_claim(
+    pub(super) fn resolve_direct_emission_claim(
         &self,
         requested: &ContinuationSourceSlotAuthority,
         views: ContinuationAvailabilityViews,
@@ -13493,9 +13493,12 @@ impl<'a> Lowering<'a> {
         else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ContinuationSpecialization",
-                "a projected causal call reached the detached-result seat with a unit result that \
+                format!("a projected causal call reached the detached-result seat with a unit result that \
                  is not a specialized constructor, so the planned producer constructor it must \
-                 replace is not present",
+                 replace is not present; owner={:?}; function={:?}; edge={:?}/{:?}/{:?}; operand={}",
+                    self.defining_emission_owner, self.defining_function_id,
+                    edge.producer_construct_origin, edge.producer_result_origin, edge.identity.target(),
+                    match &lowered { LoweringOperand::Carried(_) => "Carried", LoweringOperand::Residual(_) => "Residual", _ => "Specialized-nonconstructor" }),
             ));
         };
         let planned_identity = self
@@ -17642,7 +17645,7 @@ impl<'a> Lowering<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let (body, k_env) =
                     self.settle_bracket_at_source(builder, &region, &lowered_args)?;
-                if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env)? {
+                if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env, env)? {
                     return Ok(value);
                 }
                 let k_body = self.retained_body_occurrence(body)?;
@@ -19304,9 +19307,9 @@ enum ContinuationImmediateRoot {
 /// at another, so the consumer carries its own seat and refuses a claim keyed
 /// elsewhere.
 #[derive(Clone, Copy, Debug)]
-struct ContinuationDirectEmissionSeat {
-    producer_result_origin: StaticOriginId,
-    emission_origin: StaticOriginId,
+pub(super) struct ContinuationDirectEmissionSeat {
+    pub(super) producer_result_origin: StaticOriginId,
+    pub(super) emission_origin: StaticOriginId,
 }
 
 /// The index a claim carries, whichever environment it names. **Mutation

@@ -32,7 +32,9 @@
 
 use crate::cranelift_backend::surface::LoweringCause;
 use super::*;
+use super::core::ContinuationDirectEmissionSeat;
 use super::source::SelectedCheckedIhTransportExit;
+use super::units::DeclaredUnitCall;
 
 #[cfg(feature = "px8-ds-test-support")]
 thread_local! {
@@ -1310,19 +1312,7 @@ impl<'a> Lowering<'a> {
                         "StaticResponseDeferred", "a planned resumption's response or K-capture parameters disagree with the declared context call"));
                 }
             }
-            let target = self
-                .function_local
-                .context_calls
-                .get(&context)
-                .cloned()
-                .ok_or_else(|| {
-                    unsupported(LoweringCause::PlannerInvariant,
-                        "ContinuationSpecialization",
-                        format!(
-                            "the generated execution context bound to body {body_origin:?} was not                          declared into this function"
-                        ),
-                    )
-                })?;
+            let target = self.declared_context_call_target(context, body_origin)?;
             // `D5a` checkpoint 4 step 1b — THE EXACT CAPTURE SUFFIX.
             //
             // The context declares a frame of `parameters + captures`; the carried
@@ -1484,10 +1474,107 @@ impl<'a> Lowering<'a> {
             if inputs.len() != (header.parameters as usize + header.captures as usize) {
                 return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "the context call did not consume its exact declared Capture run"));
             }
+            self.emit_declared_context_call(builder, target, &inputs)
+        }
+
+        /// The checked bracket owns the live lexical environment at S. Keep
+        /// this operand assembly separate from the ABI-only capture reader.
+        pub(super) fn call_declared_context_at_seat(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            context: ContinuationContextId,
+            body_origin: StaticOriginId,
+            params: &[LoweringOperand],
+            seat: ContinuationDirectEmissionSeat,
+            placement: Option<ContinuationEmissionOwner>,
+            claims: &[ContinuationEnvironmentClaim],
+            env: &[LoweringEnvironmentBinding],
+        ) -> Result<LoweringOperand, CraneliftBackendError> {
+            let refuse = |message| unsupported(
+                LoweringCause::PlannerInvariant, "BracketKTransfer", message,
+            );
+            let Some(owner @ ContinuationEmissionOwner::Predeclared(_)) = placement else {
+                return Err(refuse("a bracket K transfer has no predeclared S placement"));
+            };
+            if self.defining_emission_owner != Some(owner) {
+                return Err(refuse("a bracket K transfer is outside its checked S placement"));
+            }
+            let target = self.declared_context_call_target(context, body_origin)?;
+            let view = self.static_transition_plan.continuation_contexts()?.into_iter()
+                .find(|candidate| candidate.id() == context)
+                .ok_or_else(|| refuse("a bracket K context has no projected view"))?;
+            let captures = view.captures()?;
+            let header = view.header();
+            if view.worker_body_origin() != body_origin
+                || params.len() != header.parameters as usize
+                || claims.len() != header.captures as usize
+                || captures.len() != claims.len()
+            {
+                return Err(refuse("a bracket K transfer disagrees with its checked context ABI"));
+            }
+            let mut inputs = params.to_vec();
+            let mut slots = BTreeMap::new();
+            for (index, (capture, &claim)) in captures.iter().zip(claims).enumerate() {
+                if capture.ordinal as usize != index {
+                    return Err(refuse("a bracket K capture is out of declared order"));
+                }
+                let slot = self.resolve_direct_emission_claim(
+                    &capture.requested_source_slot(),
+                    ContinuationAvailabilityViews {
+                        direct_emission: Some(claim), context_capture: None,
+                    },
+                    owner,
+                    seat,
+                )?;
+                let lexical = matches!(claim, ContinuationEnvironmentClaim::CurrentLexical { .. });
+                if slots.insert((lexical, slot), capture.coordinate)
+                    .is_some_and(|seen| seen != capture.coordinate)
+                {
+                    return Err(refuse("two bracket K coordinates claim one slot in the same environment"));
+                }
+                let operand = if lexical {
+                    env.get(slot as usize)
+                        .ok_or_else(|| refuse("a bracket K capture lies outside S's lexical environment"))?
+                        .value_at("a bracket settlement K capture")?
+                } else {
+                    self.function_local.defining_abi_operands.get(slot as usize)
+                        .ok_or_else(|| refuse("a bracket K capture lies outside S's entry frame"))?
+                };
+                inputs.push(operand.clone());
+            }
+            self.emit_declared_context_call(builder, target, &inputs)
+        }
+
+        fn declared_context_call_target(
+            &self,
+            context: ContinuationContextId,
+            body_origin: StaticOriginId,
+        ) -> Result<DeclaredUnitCall, CraneliftBackendError> {
+            self
+                .function_local
+                .context_calls
+                .get(&context)
+                .cloned()
+                .ok_or_else(|| {
+                    unsupported(LoweringCause::PlannerInvariant,
+                        "ContinuationSpecialization",
+                        format!(
+                            "the generated execution context bound to body {body_origin:?} was not                          declared into this function"
+                        ),
+                    )
+                })
+        }
+
+        fn emit_declared_context_call(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            target: DeclaredUnitCall,
+            inputs: &[LoweringOperand],
+        ) -> Result<LoweringOperand, CraneliftBackendError> {
             self.call_declared_unit_target(
                 builder,
                 target,
-                &inputs,
+                inputs,
                 None,
                 #[cfg(test)]
                 None,

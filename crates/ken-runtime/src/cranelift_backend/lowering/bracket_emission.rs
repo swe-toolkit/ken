@@ -8,6 +8,7 @@
 use cranelift_frontend::FunctionBuilder;
 
 use super::super::planning::StaticOriginId;
+use super::core::ContinuationDirectEmissionSeat;
 use super::{
     BracketSettlement, Lowering, LoweringEnvironmentBinding, LoweringOperand,
 };
@@ -117,18 +118,25 @@ impl Lowering<'_> {
         builder: &mut FunctionBuilder<'_>,
         region: &BracketSettlement,
         body: StaticOriginId,
-        env: &[LoweringEnvironmentBinding],
+        k_env: &[LoweringEnvironmentBinding],
+        settlement_env: &[LoweringEnvironmentBinding],
     ) -> Result<Option<LoweringOperand>, CraneliftBackendError> {
         let Some(claims) = region.k_transfer_claims() else { return Ok(None) };
         let row = region.row().filter(|row| row.k_body_origin() == body)
             .ok_or_else(|| Self::bracket_error("a bracket transfer does not name its exact K body"))?;
-        let inputs = env.iter().map(|binding| match binding {
+        let inputs = k_env.iter().map(|binding| match binding {
             LoweringEnvironmentBinding::Value(value) => Ok(value.clone()),
             LoweringEnvironmentBinding::StaticWorker(_) => Err(Self::bracket_error(
                 "a bracket K transfer contains a non-value binding")),
         }).collect::<Result<Vec<_>, _>>()?;
-        self.call_declared_context(builder, row.k_context(), body, &inputs, None, Some(claims), None)
-            .map(Some)
+        self.call_declared_context_at_seat(
+            builder, row.k_context(), body, &inputs,
+            ContinuationDirectEmissionSeat {
+                producer_result_origin: row.k_identity().producer_result_origin(),
+                emission_origin: region.settlement(),
+            },
+            region.k_placement(), claims, settlement_env,
+        ).map(Some)
     }
 
     fn bracket_error(message: &str) -> CraneliftBackendError {
