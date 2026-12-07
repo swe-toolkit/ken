@@ -173,6 +173,7 @@ pub(in crate::cranelift_backend) enum BracketSettlementMode {
 #[derive(Clone, Debug)]
 pub(in crate::cranelift_backend) struct BracketSettlement {
     id: BracketSettlementId,
+    parent: Option<BracketSettlementId>,
     settlement: StaticOriginId,
     clause_origin: Option<StaticOriginId>,
     clause_scrutinee: BTreeSet<StaticOriginId>,
@@ -194,6 +195,7 @@ pub(in crate::cranelift_backend) struct BracketSettlement {
 
 impl BracketSettlement {
     pub(in crate::cranelift_backend) fn id(&self) -> BracketSettlementId { self.id }
+    pub(in crate::cranelift_backend) fn is_nested(&self) -> bool { self.parent.is_some() }
     pub(in crate::cranelift_backend) fn k_transfer_claims(&self)
         -> Option<&[super::continuations::ContinuationEnvironmentClaim]> {
         self.k_transfer_claims.as_deref()
@@ -349,7 +351,7 @@ impl BracketSettlementControlView {
                 _ => None,
             };
             if view.regions.insert(region.id, BracketSettlement {
-                id: region.id,
+                id: region.id, parent: region.parent,
                 settlement: region.settlement, clause_origin, clause_scrutinee,
                 body_exit: region.body_exit, outcome_merge: region.outcome_merge,
                 resume: region.resume, mode, row, k_placement, k_transfer_claims,

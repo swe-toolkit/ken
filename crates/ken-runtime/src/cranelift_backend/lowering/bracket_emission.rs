@@ -10,7 +10,7 @@ use cranelift_frontend::FunctionBuilder;
 use super::super::planning::StaticOriginId;
 use super::core::ContinuationDirectEmissionSeat;
 use super::{
-    BracketSettlement, Lowering, LoweringEnvironmentBinding, LoweringOperand,
+    BracketSettlement, BracketSettlementMode, Lowering, LoweringEnvironmentBinding, LoweringOperand,
 };
 use crate::cranelift_backend::surface::{backend_module, CraneliftBackendError, LoweringCause};
 use crate::RuntimeExpr;
@@ -40,7 +40,10 @@ impl Lowering<'_> {
         let row = region.row().cloned().ok_or_else(|| {
             Self::bracket_error("an InPlace bracket settlement has no validated response row")
         })?;
-        if row.vis_origin() != region.settlement() || lowered_args.len() != 2 {
+        let local_settlement = region.mode() == BracketSettlementMode::InPlace
+            || (region.mode() == BracketSettlementMode::Deferred && region.is_nested())
+            || region.k_transfer_pair().is_some();
+        if !local_settlement || row.vis_origin() != region.settlement() || lowered_args.len() != 2 {
             return Err(Self::bracket_error(
                 "a bracket settlement has no exact binary Construct and row",
             ));
@@ -199,6 +202,17 @@ impl Lowering<'_> {
         }
         if !calls.is_empty() {
             return Err(Self::bracket_error("a finished bracket K context call has no recorded discharge"));
+        }
+        for (inst, identity) in &verified {
+            self.record_checked_call_token_inst(
+                func, super::frame_validation::FrameEventKind::Activation, identity, *inst,
+            )?;
+            self.record_checked_call_token_inst(
+                func, super::frame_validation::FrameEventKind::Receipt, identity, *inst,
+            )?;
+            if let Some(ledger) = self.continuation_candidates.as_mut() {
+                ledger.settle(identity, super::units::CandidateDisposition::ContextTransfer)?;
+            }
         }
         self.function_local.k_transfer_discharges = verified;
         Ok(())

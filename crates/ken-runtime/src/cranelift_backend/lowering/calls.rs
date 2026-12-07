@@ -1505,6 +1505,11 @@ impl<'a> Lowering<'a> {
                 .find(|candidate| candidate.id() == context)
                 .ok_or_else(|| refuse("a bracket K context has no projected view"))?;
             let enclosing = view.enclosing_specialization();
+            if identity.emission_owner() != owner || identity.target() != enclosing
+                || identity.producer_construct_origin() != seat.emission_origin
+            {
+                return Err(refuse("a bracket K transfer disagrees with its checked causal edge"));
+            }
             let captures = view.captures()?;
             let header = view.header();
             if view.worker_body_origin() != body_origin
@@ -1552,11 +1557,6 @@ impl<'a> Lowering<'a> {
             self.function_local.pending_k_transfer_discharges.push(PendingKTransferDischarge {
                 identity: identity.clone(), context, inst,
             });
-            if identity.emission_owner() != owner || identity.target() != enclosing
-                || identity.producer_construct_origin() != seat.emission_origin
-            {
-                return Err(refuse("a bracket K transfer disagrees with its checked causal edge"));
-            }
             Ok(answer)
         }
 
