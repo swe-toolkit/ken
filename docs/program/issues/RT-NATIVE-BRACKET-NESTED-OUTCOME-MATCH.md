@@ -6,7 +6,7 @@ owner: runtime
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-BRACKET-ACQUIRE-CONTINUATION-ROUTE]
+depends_on: []
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "Recut of RT-NATIVE-DIRECTORY-BRACKET-EXIT-TRAP (N1). Its AC-0 D0 (Architect evt_3f1zxzq6y8g66) fired the frame's family stop: the trap is positional and bracket-wide, not directory-specific. Steward-filed per COORDINATION section 2."
@@ -119,3 +119,14 @@ spec change.
 - AC-0 finds the defect outside native lowering and planning (for
   example in elaboration or the interpreter's semantics). It returns to
   the Steward with that line.
+
+## Adopted rulings (binding over the text above)
+
+- **Re-scope after ACQUIRE closed** (Steward `evt_6qr34pfat89vs`).
+  ACQUIRE closed with no product change, so this WP no longer depends on
+  it. The ledger and discharge walls on WIP `d8e9d1405` are not
+  mixed-route artifacts. They go to the Architect as design questions on
+  this WP. (3') stays rejected, and §1a stays at the Architect's count.
+  The Architect's depth-1 closure ruling `evt_3qncmsykb5k38` governs the
+  next step: measure instruction provenance first, then partition per
+  instruction. No implementation before that measurement returns.

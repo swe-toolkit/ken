@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-ACQUIRE-CONTINUATION-ROUTE
 title: "A bracket region whose continuation is a checked continuation lowers its acquire on the static host-Effect arm (vnest 919) instead of the binary Vis Construct route its K takes (vproc 952), so the nested-position outcome match traps natively. Lower the acquire on the same route as its K, in erasure, so vnest runs with exec = run and root or row-less regions are byte-identical"
-status: ready
+status: closed
 owner: language
 size: M
 tier: T1
@@ -124,9 +124,31 @@ Each returns to the Architect:
   Inline-context plus Construct-acquire combination is a named residual,
   unwitnessed, not a claim. e1, e3 in parity form, M1 and AC-2 are
   unchanged; the vnest spec, owner and mode fields stay measured.
+- **s2 guard withdrawn** (Architect `evt_5mvrfe0hep8x9`; supersedes the
+  s2 recut bullet above). The generic Construct acquire at the head of a
+  top-level host computation has no executor: K lowers as data and the
+  route table empties. The marker-role guard is withdrawn pending probe
+  P3 on vnest and vproc, which locates what executes vproc's acquire and
+  where vnest's acquire sits relative to its finalizer's enclosure. The
+  Part 1 refusal arm lands only with the eventual route fix. The
+  Architect supplies frame text after P3.
+- **P3 closure** (Architect `evt_2s3ja36b2pave`, adopted and closed
+  `evt_6qr34pfat89vs`; supersedes every route bullet above). P3 found
+  vnest's acquire and its K already on the host route. The finalizer
+  settlement sits inside interpreted ITree values, and checked structure
+  fixes that split, so the objective is infeasible as framed. The WP
+  closes with no product change. `3523f9df6` is diagnostic only and does
+  not land. The Part 1 refusal arm is dropped. The Settled inputs
+  classification of NESTED-OUTCOME's `d8e9d1405` walls as artifacts of
+  the mixed route is withdrawn; those walls go to the Architect as
+  design questions on NESTED-OUTCOME.
 
 ## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
 
 1. route guard keyed on Continuation vs Inline region context — keyed on
    a planner response context bound per settlement S (absent from
    erasure; one acquire may carry several contexts)
+2. generic Construct acquire at the head of an owner's top-level host
+   computation is executed by nothing (K lowered as data, no dispatch
+   leaf, empty route table) — keyed on the acquire's lexical enclosure
+   (top-level host computation versus an interpreted value)

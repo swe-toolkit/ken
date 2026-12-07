@@ -54,3 +54,14 @@ change.
 
 - The route needs a kernel, surface or runtime representation change.
   Return to the Architect.
+
+## Adopted rulings (binding over the text above)
+
+- **Acceptance extended** (Architect `evt_z73tz6nyse9c`, Steward
+  `evt_52x3t43pwsrt2`). NESTED-INDUCTIVE withdrew its lifted-IH lane and
+  refuses every use. This WP owns realization:
+  - r3in and r3in-swap run native at 17 and 99 with exec = run;
+  - C2 (`r3_c2_source_mixed_branch.rs`) is executed, not only prepared;
+  - an input-dependent R2 row runs.
+  The named input is the N0001 closure-crossing refusal: a
+  constant-motive match whose result type is a function.
