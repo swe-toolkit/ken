@@ -6404,7 +6404,8 @@ mod tests {
     /// domain does not capture it under a Sigma binder, and level arguments
     /// instantiate the head's universe parameters.
     /// Source: `spec/10-kernel/11-syntax.md` §§2, 5 (de Bruijn indices and
-    /// capture-avoiding substitution); D1 ruling `evt_2x6t3994tvkka`.
+    /// capture-avoiding substitution), `spec/10-kernel/12-universes.md` §4
+    /// (explicit level arguments); D1 ruling `evt_2x6t3994tvkka`.
     #[test]
     fn canonical_next_pi_domain_lifts_open_argument_under_sigma() {
         let table = StableSymbolTable::new();
