@@ -2937,7 +2937,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 ..
             } => {
                 let instance =
-                    self.enter_checked_recursive_invocation(call_template_id, &body)?;
+                    self.enter_checked_recursive_invocation(builder, call_template_id, &body)?;
                 control.continuation =
                     SourceContinuation::CheckedRecursiveInvocationReturn {
                         instance,

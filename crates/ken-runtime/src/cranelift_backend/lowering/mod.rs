@@ -3497,7 +3497,7 @@ struct Lowering<'a> {
     checked_frame_events: Option<FrameEvents>,
     checked_call_token_events: Option<FrameEvents<ContinuationCallIdentity>>,
     active_subcontinuation_frame: Option<u64>,
-    consumed_recursive_call_templates: BTreeSet<(PredeclaredFunctionId, u64)>,
+    recursive_call_markers: RecursiveCallMarkers,
     pending_recursive_call: Option<CheckedRecursiveInvocationInstance>,
     pending_computational_ih_call: Option<PendingCheckedIhCall>,
     active_recursive_invocations: Vec<CheckedRecursiveInvocationInstance>,
@@ -3627,6 +3627,195 @@ enum InvocationTemplateRef {
     SameSccCall(u64),
     ComputationalIHCall(u64),
 }
+type RecursiveCallKey = (PredeclaredFunctionId, u64);
+
+/// Keep the planned/consumed key set across the whole lowering. Only keys
+/// with repeated emissions need a finished-function CFG proof.
+#[derive(Default)]
+struct RecursiveCallMarkers {
+    first: BTreeMap<RecursiveCallKey, Option<(FuncId, Block)>>,
+    pending: BTreeMap<FuncId, BTreeMap<RecursiveCallKey, RepeatedRecursiveCallSites>>,
+}
+
+struct RepeatedRecursiveCallSites {
+    blocks: Vec<Block>,
+    // A repeat admission belongs to exactly one ledger record in this body.
+    unclaimed: bool,
+}
+
+fn recursive_marker_reaches(cfg: &ControlFlowGraph, from: Block, to: Block) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut work = vec![from];
+    while let Some(block) = work.pop() {
+        if block == to {
+            return true;
+        }
+        if seen.insert(block) {
+            work.extend(cfg.succ_iter(block));
+        }
+    }
+    false
+}
+
+fn repeated_recursive_marker() -> CraneliftBackendError {
+    unsupported(
+        LoweringCause::PlannerInvariant,
+        "OrientedSubcontinuationPlanV1",
+        "recursive invocation occurrence marker was consumed twice",
+    )
+}
+
+impl RecursiveCallMarkers {
+    fn record(
+        &mut self,
+        key: RecursiveCallKey,
+        site: Option<(FuncId, Block)>,
+        func: &Function,
+    ) -> Result<(), CraneliftBackendError> {
+        let prior = match self.first.entry(key) {
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(site);
+                return Ok(());
+            }
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+        };
+        let (Some((function, block)), Some((first_function, first_block))) = (site, prior) else {
+            return Err(repeated_recursive_marker());
+        };
+        if function != first_function {
+            return Err(repeated_recursive_marker());
+        }
+        let sites = self.pending.entry(function).or_default().entry(key).or_insert_with(|| {
+            RepeatedRecursiveCallSites { blocks: vec![first_block], unclaimed: false }
+        });
+        if sites.unclaimed || sites.blocks.contains(&block) {
+            return Err(repeated_recursive_marker());
+        }
+        // A path already in the partial CFG cannot be undone by finishing the
+        // body. Refuse it before emitting a second declaration-unit call.
+        let cfg = ControlFlowGraph::with_function(func);
+        if sites.blocks.iter().any(|&prior| {
+            recursive_marker_reaches(&cfg, prior, block) || recursive_marker_reaches(&cfg, block, prior)
+        }) {
+            return Err(repeated_recursive_marker());
+        }
+        sites.blocks.push(block);
+        sites.unclaimed = true;
+        Ok(())
+    }
+
+    fn take_repeat_admission(&mut self, id: Option<FuncId>, key: RecursiveCallKey) -> bool {
+        id.and_then(|id| self.pending.get_mut(&id))
+            .and_then(|sites| sites.get_mut(&key))
+            .is_some_and(|sites| std::mem::take(&mut sites.unclaimed))
+    }
+
+    /// Builder-time reachability cannot prove exclusivity: a later jump
+    /// (including a back edge) may connect two entries. Recheck after all
+    /// edges have been emitted, before handing the function to Cranelift.
+    fn finish_function(&mut self, id: FuncId, func: &Function) -> Result<(), CraneliftBackendError> {
+        let Some(repeated) = self.pending.get(&id) else {
+            return Ok(());
+        };
+        let cfg = ControlFlowGraph::with_function(func);
+        for entries in repeated.values() {
+            let sites = entries.blocks.iter().copied().collect::<BTreeSet<_>>();
+            if entries.unclaimed || sites.len() != entries.blocks.len()
+                || sites.iter().any(|&b| !func.layout.is_block_inserted(b))
+            {
+                return Err(repeated_recursive_marker());
+            }
+            for &from in &sites {
+                let mut seen = BTreeSet::from([from]);
+                let mut work = vec![from];
+                while let Some(block) = work.pop() {
+                    for next in cfg.succ_iter(block) {
+                        if next != from && sites.contains(&next) {
+                            return Err(repeated_recursive_marker());
+                        }
+                        if seen.insert(next) {
+                            work.push(next);
+                        }
+                    }
+                }
+            }
+        }
+        self.pending.remove(&id);
+        Ok(())
+    }
+
+    fn close(&self) -> Result<(), CraneliftBackendError> {
+        if !self.pending.is_empty() {
+            return Err(repeated_recursive_marker());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod recursive_call_marker_tests {
+    use super::*;
+
+    fn key() -> RecursiveCallKey {
+        (PredeclaredFunctionId::for_test(0), 5)
+    }
+
+    fn finishes_with_two_sites(connect: bool) -> Result<(), CraneliftBackendError> {
+        let id = FuncId::from_u32(0);
+        let mut function = Function::new();
+        let mut context = FunctionBuilderContext::new();
+        let mut builder = FunctionBuilder::new(&mut function, &mut context);
+        let entry = builder.create_block();
+        let left = builder.create_block();
+        let middle = builder.create_block();
+        let right = builder.create_block();
+        let mut markers = RecursiveCallMarkers::default();
+        builder.switch_to_block(entry);
+        let branch = builder.ins().iconst(types::I8, 0);
+        builder.ins().brif(branch, left, &[], right, &[]);
+        builder.switch_to_block(left);
+        markers.record(key(), Some((id, left)), builder.func)?;
+        builder.ins().jump(middle, &[]);
+        builder.switch_to_block(right);
+        markers.record(key(), Some((id, right)), builder.func)?;
+        assert!(markers.take_repeat_admission(Some(id), key()));
+        assert!(!markers.take_repeat_admission(Some(id), key()));
+        builder.ins().return_(&[]);
+        // Only this later edge can make the entries reachable from each other.
+        builder.switch_to_block(middle);
+        if connect {
+            builder.ins().jump(right, &[]);
+        } else {
+            builder.ins().return_(&[]);
+        }
+        builder.seal_all_blocks();
+        builder.finalize();
+        markers.finish_function(id, &function)?;
+        markers.close()
+    }
+
+    #[test]
+    fn finished_function_allows_exclusive_recursive_marker_sites() {
+        finishes_with_two_sites(false).expect("neither entry reaches the other");
+    }
+
+    #[test]
+    fn finished_function_refuses_a_late_path_between_recursive_marker_sites() {
+        let actual = finishes_with_two_sites(true).expect_err("first entry reaches the second");
+        assert!(actual.to_string().ends_with("recursive invocation occurrence marker was consumed twice"));
+    }
+
+    #[test]
+    fn recursive_marker_repeat_across_functions_refuses() {
+        let mut func = Function::new();
+        let block = func.dfg.make_block();
+        let mut markers = RecursiveCallMarkers::default();
+        markers.record(key(), Some((FuncId::from_u32(0), block)), &func).unwrap();
+        let error = markers.record(key(), Some((FuncId::from_u32(1), block)), &func).unwrap_err();
+        assert!(error.to_string().ends_with("recursive invocation occurrence marker was consumed twice"));
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CheckedRecursiveInvocationInstance {
     source: InvocationTemplateRef,
@@ -13035,6 +13224,7 @@ impl<'a> Lowering<'a> {
 
     fn enter_checked_recursive_invocation(
         &mut self,
+        builder: &FunctionBuilder<'_>,
         call_template_id: u64,
         body: &RuntimeExpr,
     ) -> Result<CheckedRecursiveInvocationInstance, CraneliftBackendError> {
@@ -13072,15 +13262,11 @@ impl<'a> Lowering<'a> {
             LoweringCause::PlannerInvariant, "OrientedSubcontinuationPlanV1",
             "checked recursive invocation has no defining unit",
         ))?;
-        if !self
-            .consumed_recursive_call_templates
-            .insert((owner, call_template_id))
-        {
-            return Err(unsupported(LoweringCause::PlannerInvariant,
-                "OrientedSubcontinuationPlanV1",
-                "recursive invocation occurrence marker was consumed twice",
-            ));
-        }
+        self.recursive_call_markers.record(
+            (owner, call_template_id),
+            self.defining_function_id.zip(builder.current_block()),
+            builder.func,
+        )?;
         let instance = CheckedRecursiveInvocationInstance {
             source: InvocationTemplateRef::SameSccCall(call_template_id),
             invocation_instance_id: self.next_recursive_invocation_instance,

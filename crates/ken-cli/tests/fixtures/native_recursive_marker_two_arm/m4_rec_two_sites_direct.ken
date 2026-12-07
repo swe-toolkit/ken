@@ -1,0 +1,23 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+proc step (n : Nat) : HostIO AFull Bool visits [FS] =
+  host_pure AFull Bool True
+
+proc loop (n : Nat) (acc : UInt8) : HostIO AFull UInt8 visits [FS] =
+  match n {
+    Zero ↦ host_pure AFull UInt8 acc;
+    Suc m ↦
+      host_bind AFull Bool UInt8
+        (host_pure AFull Bool True)
+        (λb.
+          match b {
+            True ↦ loop m (40 : UInt8);
+            False ↦ loop m (41 : UInt8)
+          })
+  }
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  host_bind AFull UInt8 ExitCode (loop (Suc (Suc (Suc Zero))) (7 : UInt8))
+    (λv. host_pure AFull ExitCode (ExitCode.Failure v))
