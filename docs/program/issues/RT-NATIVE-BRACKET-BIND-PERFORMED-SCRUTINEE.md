@@ -86,3 +86,9 @@ rows. No kernel, surface, spec, catalog or example change.
   change, or a durable closure lane across a Vis suspension.
 - AC-0 measures the supervisor stopping at a producer other than
   SELF-RECURSIVE's.
+
+## Adopted rulings (binding over the text above)
+
+- **Scope as revised by the Architect.** D0 classification, D1
+  JoinedProducerResult, the parity rows and the revised m1 and m2 pins.
+  D3 and D4 are dropped.

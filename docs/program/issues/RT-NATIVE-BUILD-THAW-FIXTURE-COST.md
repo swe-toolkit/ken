@@ -103,3 +103,13 @@ Checks: 4 fired. The watchdog wraps `native_build` (`:52-62`), and the
 failing assertion is `build_artifact`'s `assert_success` (`:65`), read on
 `ff6f0a4ba`. 8 fired. Base and both compositions take the same time
 locally, so a candidate-only cause would show as a difference; none did.
+
+## Adopted rulings (binding over the text above)
+
+- **AC-1 thaw-row bound relaxed** (Steward, section 4c): the thaw row
+  native-builds in about 105 s or less, with base measured in the same
+  session. The objective is a small fraction of the 360 s watchdog; QA
+  measured 101.3 to 104.8 s against base 215 to 245 s. The rest of AC-1
+  stands.
+- **Struck.** Removing the CI-PCOPY-ROW-THREAD-BUDGET nextest override is
+  not in this WP and is not carried as follow-on work.

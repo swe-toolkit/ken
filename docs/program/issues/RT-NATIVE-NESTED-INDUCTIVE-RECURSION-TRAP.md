@@ -73,3 +73,19 @@ with rows. No kernel, runtime, surface or catalog change.
   in catalog/, examples/, conformance/ or a CLI fixture (s2); canonical
   or golden churn on a family without nested positions (s3); any
   ken-runtime source change (s4); a row still traps after the peel (s5).
+
+## Adopted rulings (binding over the text above)
+
+- **AC-1 final** (Architect O2 `evt_57jm659428117`, adopted; supersedes
+  the AC-1 rows above and the s1 recut). Run rows, exec = run and native
+  equal to the interpreter: tg 12 and th 14. Named-refusal rows: t0 (decl
+  deepen) and ta, t2e and tl (decl leftmost). Each fails native-build
+  with E0074 `nested_lifted_ih_use` naming the decl, emits no artifact,
+  and the interpreter stays at 12. tl is ta with `graft` added, and
+  leftmost's recursive call is `leftmost f (graft k)`.
+- **Unchanged.** Controls td, te and tf at 12; M1 (guard removed: tg and
+  th trap again, and the four refusal rows lose E0074); M2; the Node
+  metadata pin; non-nested canonical-byte identity; touched targets by
+  name. No census and no new pins.
+- **Follow-on.** Runtime use of a lifted IH is
+  `LANG-NESTED-LIFTED-IH-NATIVE-USE`, with tl as its witness.

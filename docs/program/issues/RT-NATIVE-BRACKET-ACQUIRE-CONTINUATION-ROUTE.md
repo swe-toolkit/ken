@@ -29,7 +29,10 @@ does.
   (erasure.rs near :3961; vproc 952 goes here) and the static HostIO arm
   inside `lower_checked_host_computation` (fn near :4423; mark near
   :5125-5135, placed on `RuntimeExpr::Effect { bracket_acquire }` near
-  :5209; vnest 919 goes here). That function has nine call sites.
+  :5209; vnest 919 goes here). At `b6e1cc1bf` that
+  function has 8 production call sites in erasure.rs plus 2 test-only
+  (corrected `evt_2r6118k6vex4x`); the 8 production calls are the
+  population any AC or stop refers to.
 - **The target.** The vproc control: Construct 952, spec 7, owner 1,
   InPlace, rc 0 on both engines.
 - **Why.** (3') was rejected: it takes the outcome match off the
