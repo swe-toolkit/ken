@@ -2,7 +2,7 @@
 id: RT-NATIVE-BUILD-THAW-FIXTURE-COST
 title: "ken native-build of the 245-line buffer_thaw.ken fixture spends about 210 CPU seconds in the elaboration worker. Its test's 360 s deadlock watchdog wraps the build, so the build exceeds it on loaded CI runners and reds unrelated candidates (runs 47313253497, 47321464877). Cut the native-build cost of that program to a small fraction of the watchdog, without changing the watchdog or the rows"
 status: ready
-owner: language
+owner: verify
 size: M
 tier: T1
 gate: architect
@@ -39,6 +39,12 @@ change.
 - **Siblings.** The same file's other rows native-build `buffer_thaw_only`,
   `buffer_thaw_send`, `stream_early_close` and `stream_repeat_close`
   under the same watchdog.
+- **Second witness (P-copy).** `buffered_copy_reaches_pending_alternative_refusal`
+  (`crates/ken-cli/tests/rt_native_dynamic_match_nonscalar_arms.rs:103`)
+  native-builds `P-copy.ken` under the same 360 s watchdog. It timed out
+  at 360.05 s in runs 47737973039 and 47743256381 and takes about 262 s
+  isolated on a developer host. `CI-PCOPY-ROW-THREAD-BUDGET` gave it the
+  full test-thread budget in `.config/nextest.toml` as a stopgap.
 
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
@@ -47,20 +53,26 @@ base, stop and report the mismatch; do not build around it.
 
 The native-build pipeline's cost on this program (elaboration, checked
 core, erasure, planning or codegen, wherever AC-0 finds it), with
-timing rows. No change to the watchdog, the fixtures, the rows'
-assertions, or any program's native or interpreted output.
+timing rows. Remove the `CI-PCOPY-ROW-THREAD-BUDGET` override in
+`.config/nextest.toml` once P-copy meets the target. No change to the
+watchdog, the fixtures, the rows' assertions, or any program's native or
+interpreted output.
 
 The AC-0 ruling (evt_bs9qy8ft87xm) sets two increments, each its own
 candidate and each cost-only on its own:
 
-- **Increment A (Kernel and Language).** A Kernel child adds
+- **Increment A (kernel and driver).** A kernel child adds
   `normalize_folding` to `ken-kernel` with pins k1 to k5, and `normalize`
-  stays unchanged. A Language child switches the driver's executable-body
-  call to it, with the fold-set pin and the 249-fixture identity A/B.
-  Language assembles; Kernel QA, Language QA and the Architect review.
-- **Increment B (Runtime).** The pass-scoped candidate-row cells in the
-  static transition planner, with the same identity A/B. Runtime QA and
-  the Architect review.
+  stays unchanged. A driver child switches the driver's executable-body
+  call to it, with the fold-set pin. Verify assembles. The kernel child
+  needs the kernel ring, which is down: at release the Steward reseats
+  kernel-implementer and kernel-qa for it, or the Architect reroutes it.
+  Kernel QA, Verify QA and the Architect review.
+- **Increment B (planner).** The pass-scoped candidate-row cells in the
+  static transition planner. Verify QA and the Architect review.
+
+Regression evidence is the touched targets by name and Full CI. No corpus
+or identity census (operator, 2026-12-07).
 
 The 100 s target is measured on whichever increment lands second, with
 both in place.
@@ -72,7 +84,8 @@ both in place.
   build time. It sweeps the repair's other consumers.
 - **AC-1.** On the candidate, the thaw row's native build meets AC-0's
   target on a developer host, measured over at least three runs with
-  base runs in the same session. The five rows in the file pass by name.
+  base runs in the same session, and so does P-copy's. The five rows in
+  the file and the P-copy row pass by name.
 - **AC-2.** A mutation that reverts the repair restores the base cost;
   restore it byte-identically.
 - **AC-3.** Each touched package test target passes on the exact

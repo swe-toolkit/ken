@@ -38,8 +38,7 @@ direct recursive bind.
   only at the bracket K-capture producer, say so.
 - **AC-1.** b2 passes erasure and reaches its next measured line, named
   by AC-0. A mutation reverting the commute returns b2 to E0079.
-- **AC-2.** The host_bind corpus identity sweep shows base-building
-  artifacts unchanged; touched targets pass by name; Full CI green.
+- **AC-2.** Touched targets pass by name; Full CI green.
 
 ## Stop conditions
 

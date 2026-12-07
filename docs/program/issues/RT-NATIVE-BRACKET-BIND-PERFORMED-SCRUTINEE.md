@@ -63,8 +63,7 @@ rows. No kernel, surface, spec, catalog or example change.
   the planner change returns each to its N0003; restore it
   byte-identically.
 - **AC-2.** The px10 rows SCRUTINEE-DIRECT keeps refusing still refuse
-  with their current reason. The `host_bind` corpus identity sweep shows
-  every base-building program's artifacts unchanged.
+  with their current reason.
 - **AC-3.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 

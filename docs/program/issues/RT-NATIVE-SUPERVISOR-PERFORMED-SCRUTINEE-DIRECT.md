@@ -1,6 +1,6 @@
 ---
 id: RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT
-title: "A performing member call with a closure argument, lowered on the value route beneath the host fallback scrutinee of a bracket, refuses R4 because the host spine is not carried there. Carry the host spine through the fallback scrutinee (Architect AC-0 rule 1), so v2, v3 and v0 build with exec equal to run and every base-building host_bind program keeps byte-identical artifacts"
+title: "A performing member call with a closure argument, lowered on the value route beneath the host fallback scrutinee of a bracket, refuses R4 because the host spine is not carried there. Carry the host spine through the fallback scrutinee (Architect AC-0 rule 1), so v2, v3 and v0 build with exec equal to run"
 status: draft
 owner: verify
 size: M
@@ -19,7 +19,6 @@ origin: "Architect SUPERVISOR AC-0 ruling evt_7dhm1z5wwhs4x sections 5 and 7(B):
 Erasure carries the host spine while the host fallback lowers a
 computational match's scrutinee on the value route (AC-0 ruling
 evt_6w9gnyqnfm4x4, rule 1). v2, v3 and v0 build with exec equal to run.
-Every program that built before keeps byte-identical artifacts.
 
 ## Settled inputs (main `c194ab23c`; anchors re-checked at release)
 
@@ -63,17 +62,10 @@ the px10 rows keep refusing.
   `host_scrutinee_spine` as it was.
 - **AC-M.** Reverting (b) alone, and (d) alone, each returns v2, v3 and
   v0 to R4. Restore each byte-identically.
-- **AC-I (corpus identity).** Build all 206 `host_bind` programs
-  (`.scratch/arch-scrut-run/sweep-all.txt`, runner `sweep.sh` in rule-1
-  mode), base against candidate, one build at a time under the build
-  lock. Every base-building program has an identical artifact hash, and
-  every change is a base refusal that now builds, listed with its exec
-  equal to run result.
 - **AC-3.** Each touched package test target passes on the exact
   candidate by name. Full-workspace CI is green on the exact candidate.
 
 ## Stop conditions
 
-- AC-I finds a base-building program whose artifact changes.
 - A row needs rule 2, a planner change, or a change to which
   self-recursive shapes refuse.

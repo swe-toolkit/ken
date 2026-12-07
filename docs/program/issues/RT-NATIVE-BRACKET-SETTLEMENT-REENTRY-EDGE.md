@@ -58,8 +58,7 @@ representation change.
   px11_option_readback refuses typed, never the ICE. Mutations: reverting
   the rule restores px10's seat N0003 and px11's ICE; reverting the
   settlement change makes P-copy refuse or trap. Restore each
-  byte-identically. The host_bind corpus identity census shows every
-  base-building program's artifacts unchanged.
+  byte-identically.
 - **AC-2.** R3 rows that now build become run rows. Touched package
   targets pass by name and Full CI is green on the exact candidate.
 
@@ -67,4 +66,3 @@ representation change.
 
 - The change needs a runtime value representation change.
 - AC-0 measures P-copy stopping at a further producer.
-- The corpus census shows a base-building program's artifact changed.

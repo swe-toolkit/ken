@@ -37,9 +37,8 @@ origin: "Architect SELF-RECURSIVE AC-0 (evt_7w7hhbcefn17z) section 4: the two-ar
 - **AC-1.** m5 and f17 build with exec = run; m4, m6 and f20 keep
   parity. A mutation reverting the change returns m5 to the N0003 line;
   restore it byte-identically.
-- **AC-2.** The host_bind corpus identity sweep shows every base-building
-  program's artifacts unchanged. Touched targets pass by name; Full CI is
-  green on the exact candidate.
+- **AC-2.** Touched targets pass by name; Full CI is green on the exact
+  candidate.
 
 ## Stop conditions
 
