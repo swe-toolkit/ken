@@ -25,7 +25,7 @@ import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_eq, bool_not, bool_or,
 
 import Core.Logic.Compare (list_eq)
 
-import Core.Logic.Transport (cong)
+import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append)
 
@@ -279,7 +279,9 @@ fn has_octet (o : Octet) (xs : List Octet) : Bool =
 
 fn is_target (o : Octet) : Bool = within n33 n126 (octet_code o)
 
-fn is_value_edge (o : Octet) : Bool =
+fn is_value_edge (o : Octet) : Bool = bool_and (bool_not (is_ows o)) (value_visible o)
+
+fn value_visible (o : Octet) : Bool =
   match o {
     MkOctet a b c d e f g h ↦ bool_or h (is_target o)
   }
@@ -343,14 +345,16 @@ fn same_name (lower : List Octet) (xs : List Octet) : Bool =
       }
   }
 
+fn trim_if (ows : Bool) (keep : List Octet) (drop : Bool → List Octet) : List Octet =
+  match ows {
+    True ↦ drop True;
+    False ↦ keep
+  }
+
 fn trim_front (xs : List Octet) : List Octet =
   match xs {
     Nil ↦ Nil Octet;
-    Cons o rest ↦
-      match is_ows o {
-        True ↦ trim_front rest;
-        False ↦ Cons Octet o rest
-      }
+    Cons o rest ↦ trim_if (is_ows o) (Cons Octet o rest) (λignored. trim_front rest)
   }
 
 fn trim_back (xs : List Octet) : List Octet =
@@ -361,11 +365,7 @@ fn trim_back (xs : List Octet) : List Octet =
 
 fn trim_back_step (o : Octet) (rest : List Octet) : List Octet =
   match rest {
-    Nil ↦
-      match is_ows o {
-        True ↦ Nil Octet;
-        False ↦ Cons Octet o (Nil Octet)
-      };
+    Nil ↦ trim_if (is_ows o) (Cons Octet o (Nil Octet)) (λignored. Nil Octet);
     Cons x tail ↦ Cons Octet o (Cons Octet x tail)
   }
 
@@ -572,7 +572,17 @@ theorem split_body_append
 fn read_body
       (m : List Octet) (t : List Octet) (fs : List Field) (limit : Nat) (rest : List Octet)
     : ReadOutcome =
-  match classify_lengths False NoLength fs {
+  read_framed m t fs limit rest (classify_lengths False NoLength fs)
+
+fn read_framed
+      (m : List Octet)
+      (t : List Octet)
+      (fs : List Field)
+      (limit : Nat)
+      (rest : List Octet)
+      (framing : Framing)
+    : ReadOutcome =
+  match framing {
     BadLength ↦ ReadRefused RefusedMalformed;
     NoLength ↦ ReadRequest (MkRequest m t fs (Nil Octet)) rest;
     DecimalLength digits ↦
@@ -702,61 +712,47 @@ fn advance_reason (reason : List Octet) (o : Octet) : Advance =
       }
   }
 
-fn advance_field (tag : HeadTag) (fs : List Field) (o : Octet) : Advance =
-  match octet_eq o cr {
-    True ↦ ContinueHead (HeadEnd tag fs);
-    False ↦
-      match is_tchar o {
-        True ↦ ContinueHead (NameWord tag fs (Cons Octet o (Nil Octet)));
-        False ↦ BadHead
-      }
+fn advance_if (ok : Bool) (next : Phase) (otherwise : Bool → Advance) : Advance =
+  match ok {
+    True ↦ ContinueHead next;
+    False ↦ otherwise False
   }
+
+fn advance_field (tag : HeadTag) (fs : List Field) (o : Octet) : Advance =
+  advance_if
+    (is_tchar o)
+    (NameWord tag fs (Cons Octet o (Nil Octet)))
+    (λignored. expect_octet o cr (HeadEnd tag fs))
 
 fn advance_value
       (tag : HeadTag) (fs : List Field) (name : List Octet) (value : List Octet) (o : Octet)
     : Advance =
-  match octet_eq o cr {
-    True ↦
-      ContinueHead
+  advance_if
+    (is_value o)
+    (ValueWord tag fs name (snoc Octet value o))
+    (λignored.
+      expect_octet
+        o
+        cr
         (AwaitLf
-          (FieldStart tag (snoc Field fs (MkField name (trim_back (trim_front value))))));
-    False ↦
-      match is_value o {
-        True ↦ ContinueHead (ValueWord tag fs name (snoc Octet value o));
-        False ↦ BadHead
-      }
-  }
+          (FieldStart tag (snoc Field fs (MkField name (trim_back (trim_front value)))))))
 
 fn advance (ph : Phase) (o : Octet) : Advance =
   match ph {
     MethodStart ↦
-      match is_tchar o {
-        True ↦ ContinueHead (MethodWord (Cons Octet o (Nil Octet)));
-        False ↦ BadHead
-      };
+      advance_if (is_tchar o) (MethodWord (Cons Octet o (Nil Octet))) (λignored. BadHead);
     MethodWord m ↦
-      match octet_eq o sp {
-        True ↦ ContinueHead (TargetStart m);
-        False ↦
-          match is_tchar o {
-            True ↦ ContinueHead (MethodWord (snoc Octet m o));
-            False ↦ BadHead
-          }
-      };
+      advance_if
+        (is_tchar o)
+        (MethodWord (snoc Octet m o))
+        (λignored. expect_octet o sp (TargetStart m));
     TargetStart m ↦
-      match is_target o {
-        True ↦ ContinueHead (TargetWord m (Cons Octet o (Nil Octet)));
-        False ↦ BadHead
-      };
+      advance_if (is_target o) (TargetWord m (Cons Octet o (Nil Octet))) (λignored. BadHead);
     TargetWord m t ↦
-      match octet_eq o sp {
-        True ↦ ContinueHead (Version (RequestHead m t) http11);
-        False ↦
-          match is_target o {
-            True ↦ ContinueHead (TargetWord m (snoc Octet t o));
-            False ↦ BadHead
-          }
-      };
+      advance_if
+        (is_target o)
+        (TargetWord m (snoc Octet t o))
+        (λignored. expect_octet o sp (Version (RequestHead m t) http11));
     Version tag pending ↦
       match pending {
         Nil ↦ after_version tag o;
@@ -767,14 +763,10 @@ fn advance (ph : Phase) (o : Octet) : Advance =
     AwaitLf next ↦ expect_octet o lf next;
     FieldStart tag fs ↦ advance_field tag fs o;
     NameWord tag fs n ↦
-      match octet_eq o colon {
-        True ↦ ContinueHead (ValueWord tag fs n (Nil Octet));
-        False ↦
-          match is_tchar o {
-            True ↦ ContinueHead (NameWord tag fs (snoc Octet n o));
-            False ↦ BadHead
-          }
-      };
+      advance_if
+        (is_tchar o)
+        (NameWord tag fs (snoc Octet n o))
+        (λignored. expect_octet o colon (ValueWord tag fs n (Nil Octet)));
     ValueWord tag fs n v ↦ advance_value tag fs n v o;
     HeadEnd tag fs ↦
       match octet_eq o lf {
@@ -1190,6 +1182,637 @@ fn digit_octet_9 (d : Nat) : Octet =
     Zero ↦ MkOctet True False False True True True False False;
     Suc rest ↦ digit_zero
   }
+
+fn scan_exact (s : Nat) (ph : Phase) (head : List Octet) (rest : List Octet) : HeadScan =
+  scan (LimitedHead (add s (length Octet head))) ph (list_append Octet head rest)
+
+theorem append_nil
+      (xs : List Octet)
+    : Equal (List Octet) (list_append Octet xs (Nil Octet)) xs =
+  match xs {
+    Nil ↦ Proved;
+    Cons o rest ↦
+      cong
+        (List Octet)
+        (List Octet)
+        (list_append Octet rest (Nil Octet))
+        rest
+        (λtail. Cons Octet o tail)
+        (append_nil rest)
+  }
+
+theorem snoc_append
+      (acc : List Octet) (o : Octet) (tail : List Octet)
+    : Equal
+        (List Octet)
+        (list_append Octet (snoc Octet acc o) tail)
+        (list_append Octet acc (Cons Octet o tail)) =
+  match acc {
+    Nil ↦ Refl;
+    Cons x rest ↦
+      cong
+        (List Octet)
+        (List Octet)
+        (list_append Octet (snoc Octet rest o) tail)
+        (list_append Octet rest (Cons Octet o tail))
+        (λr. Cons Octet x r)
+        (snoc_append rest o tail)
+  }
+
+theorem scan_one
+      (s : Nat)
+      (ph : Phase)
+      (next : Phase)
+      (o : Octet)
+      (head : List Octet)
+      (rest : List Octet)
+      (keeps : Equal Advance (advance ph o) (ContinueHead next))
+    : Equal HeadScan (scan_exact s ph (Cons Octet o head) rest) (scan_exact s next head rest) =
+  let
+    input = list_append Octet head rest;
+    budget = LimitedHead (add s (length Octet head))
+  in
+    cong
+      Advance
+      HeadScan
+      (advance ph o)
+      (ContinueHead next)
+      (λa. dispatch_head a input (λp. scan budget p input))
+      keeps
+
+fn allowed_octets (p : Octet → Bool) (xs : List Octet) : Prop =
+  match xs {
+    Nil ↦ Top;
+    Cons o rest ↦ (p_o : IsTrue (p o)) × allowed_octets p rest
+  }
+
+theorem scan_word
+      (mk : List Octet → Phase)
+      (p : Octet → Bool)
+      (keeps : (acc : List Octet)
+        → (o : Octet)
+        → IsTrue
+        (p o)
+        → Equal
+        Advance
+        (advance (mk acc) o)
+        (ContinueHead (mk (snoc Octet acc o))))
+      (s : Nat)
+      (head : List Octet)
+      (rest : List Octet)
+      (xs : List Octet)
+    : (acc : List Octet)
+      → allowed_octets p xs
+      → Equal HeadScan
+        (scan_exact s (mk acc) (list_append Octet xs head) rest)
+        (scan_exact s (mk (list_append Octet acc xs)) head rest) =
+  match xs {
+    Nil ↦
+      λacc.
+        λevidence.
+          cong
+            (List Octet)
+            HeadScan
+            acc
+            (list_append Octet acc (Nil Octet))
+            (λa. scan_exact s (mk a) head rest)
+            (sym (List Octet) (list_append Octet acc (Nil Octet)) acc (append_nil acc));
+    Cons o more ↦
+      λacc.
+        λevidence.
+          let
+            next_acc = snoc Octet acc o;
+            next_head = list_append Octet more head;
+            stepped = scan_exact s (mk next_acc) next_head rest;
+            walked = scan_exact s (mk (list_append Octet next_acc more)) head rest;
+            done = scan_exact s (mk (list_append Octet acc (Cons Octet o more))) head rest
+          in
+            trans
+              HeadScan
+              (scan_exact s (mk acc) (Cons Octet o next_head) rest)
+              stepped
+              done
+              (scan_one s (mk acc) (mk next_acc) o next_head rest (keeps acc o evidence.1))
+              (trans
+                HeadScan
+                stepped
+                walked
+                done
+                (scan_word mk p keeps s head rest more next_acc evidence.2)
+                (cong
+                  (List Octet)
+                  HeadScan
+                  (list_append Octet next_acc more)
+                  (list_append Octet acc (Cons Octet o more))
+                  (λa. scan_exact s (mk a) head rest)
+                  (snoc_append acc o more)))
+  }
+
+theorem checked_octets
+      (p : Octet → Bool) (xs : List Octet)
+    : IsTrue (all_octets p xs) → allowed_octets p xs =
+  match xs {
+    Nil ↦ λh. Proved;
+    Cons o tail ↦
+      λh.
+        ((proof left for bool_and) (p o) (all_octets p tail) h,
+          checked_octets p tail ((proof right for bool_and) (p o) (all_octets p tail) h))
+  }
+
+theorem accepted_advance
+      (ok : Bool)
+    : (next : Phase)
+      → (otherwise : Bool → Advance)
+      → IsTrue ok
+      → Equal Advance (advance_if ok next otherwise) (ContinueHead next) =
+  match ok {
+    True ↦ λnext. λotherwise. λh. Refl;
+    False ↦ λnext. λotherwise. λh. absurd h
+  }
+
+theorem scan_nonempty
+      (start : Phase)
+      (mk : List Octet → Phase)
+      (p : Octet → Bool)
+      (first : (o : Octet)
+        → IsTrue
+        (p o)
+        → Equal
+        Advance
+        (advance start o)
+        (ContinueHead (mk (Cons Octet o (Nil Octet)))))
+      (keeps : (acc : List Octet)
+        → (o : Octet)
+        → IsTrue
+        (p o)
+        → Equal
+        Advance
+        (advance (mk acc) o)
+        (ContinueHead (mk (snoc Octet acc o))))
+      (s : Nat)
+      (head : List Octet)
+      (rest : List Octet)
+      (xs : List Octet)
+    : IsTrue (word_ok p xs)
+      → Equal HeadScan
+        (scan_exact s start (list_append Octet xs head) rest)
+        (scan_exact s (mk xs) head rest) =
+  match xs {
+    Nil ↦ λh. absurd h;
+    Cons o more ↦
+      λh.
+        let
+          next_acc = Cons Octet o (Nil Octet);
+          next_head = list_append Octet more head;
+          head_is_valid = (proof left for bool_and) (p o) (all_octets p more) h;
+          tail_is_valid = (proof right for bool_and) (p o) (all_octets p more) h
+        in
+          trans
+            HeadScan
+            (scan_exact s start (Cons Octet o next_head) rest)
+            (scan_exact s (mk next_acc) next_head rest)
+            (scan_exact s (mk (Cons Octet o more)) head rest)
+            (scan_one s start (mk next_acc) o next_head rest (first o head_is_valid))
+            (scan_word
+              mk
+              p
+              keeps
+              s
+              head
+              rest
+              more
+              next_acc
+              (checked_octets p more tail_is_valid))
+  }
+
+theorem first_method
+      (o : Octet) (h : IsTrue (is_tchar o))
+    : Equal Advance
+        (advance MethodStart o)
+        (ContinueHead (MethodWord (Cons Octet o (Nil Octet)))) =
+  accepted_advance (is_tchar o) (MethodWord (Cons Octet o (Nil Octet))) (λignored. BadHead) h
+
+theorem keep_method
+      (xs : List Octet) (o : Octet) (h : IsTrue (is_tchar o))
+    : Equal Advance (advance (MethodWord xs) o) (ContinueHead (MethodWord (snoc Octet xs o))) =
+  accepted_advance
+    (is_tchar o)
+    (MethodWord (snoc Octet xs o))
+    (λignored. expect_octet o sp (TargetStart xs))
+    h
+
+theorem first_target
+      (m : List Octet) (o : Octet) (h : IsTrue (is_target o))
+    : Equal Advance
+        (advance (TargetStart m) o)
+        (ContinueHead (TargetWord m (Cons Octet o (Nil Octet)))) =
+  accepted_advance (is_target o) (TargetWord m (Cons Octet o (Nil Octet))) (λignored. BadHead) h
+
+theorem keep_target
+      (m : List Octet) (xs : List Octet) (o : Octet) (h : IsTrue (is_target o))
+    : Equal Advance
+        (advance (TargetWord m xs) o)
+        (ContinueHead (TargetWord m (snoc Octet xs o))) =
+  accepted_advance
+    (is_target o)
+    (TargetWord m (snoc Octet xs o))
+    (λignored. expect_octet o sp (Version (RequestHead m xs) http11))
+    h
+
+theorem first_name
+      (tag : HeadTag) (fs : List Field) (o : Octet) (h : IsTrue (is_tchar o))
+    : Equal Advance
+        (advance (FieldStart tag fs) o)
+        (ContinueHead (NameWord tag fs (Cons Octet o (Nil Octet)))) =
+  accepted_advance
+    (is_tchar o)
+    (NameWord tag fs (Cons Octet o (Nil Octet)))
+    (λignored. expect_octet o cr (HeadEnd tag fs))
+    h
+
+theorem keep_name
+      (tag : HeadTag) (fs : List Field) (xs : List Octet) (o : Octet) (h : IsTrue (is_tchar o))
+    : Equal Advance
+        (advance (NameWord tag fs xs) o)
+        (ContinueHead (NameWord tag fs (snoc Octet xs o))) =
+  accepted_advance
+    (is_tchar o)
+    (NameWord tag fs (snoc Octet xs o))
+    (λignored. expect_octet o colon (ValueWord tag fs xs (Nil Octet)))
+    h
+
+theorem keep_value
+      (tag : HeadTag)
+      (fs : List Field)
+      (name : List Octet)
+      (xs : List Octet)
+      (o : Octet)
+      (h : IsTrue (is_value o))
+    : Equal Advance
+        (advance (ValueWord tag fs name xs) o)
+        (ContinueHead (ValueWord tag fs name (snoc Octet xs o))) =
+  accepted_advance
+    (is_value o)
+    (ValueWord tag fs name (snoc Octet xs o))
+    (λignored.
+      expect_octet
+        o
+        cr
+        (AwaitLf (FieldStart tag (snoc Field fs (MkField name (trim_back (trim_front xs)))))))
+    h
+
+theorem scan_request_line
+      (s : Nat)
+      (m : List Octet)
+      (t : List Octet)
+      (fields_wire : List Octet)
+      (rest : List Octet)
+      (pm : token m)
+      (pt : target_ok t)
+    : Equal HeadScan
+        (scan_exact
+          s
+          MethodStart
+          (list_append
+            Octet
+            m
+            (Cons
+              Octet
+              sp
+              (list_append
+                Octet
+                t
+                (Cons
+                  Octet
+                  sp
+                  (list_append Octet http11 (Cons Octet cr (Cons Octet lf fields_wire)))))))
+          rest)
+        (scan_exact s (FieldStart (RequestHead m t) (Nil Field)) fields_wire rest) =
+  let
+    after_target =
+      Cons Octet sp (list_append Octet http11 (Cons Octet cr (Cons Octet lf fields_wire)));
+    after_method = Cons Octet sp (list_append Octet t after_target);
+    start = scan_exact s MethodStart (list_append Octet m after_method) rest;
+    target_start = scan_exact s (TargetStart m) (list_append Octet t after_target) rest;
+    fields_start = scan_exact s (FieldStart (RequestHead m t) (Nil Field)) fields_wire rest
+  in
+    trans
+      HeadScan
+      start
+      target_start
+      fields_start
+      (scan_nonempty
+        MethodStart
+        MethodWord
+        is_tchar
+        first_method
+        keep_method
+        s
+        after_method
+        rest
+        m
+        pm)
+      (scan_nonempty
+        (TargetStart m)
+        (TargetWord m)
+        is_target
+        (first_target m)
+        (keep_target m)
+        s
+        after_target
+        rest
+        t
+        pt)
+
+theorem false_of_not (b : Bool) : IsTrue (bool_not b) → Equal Bool b False =
+  match b {
+    True ↦ λh. absurd h;
+    False ↦ λh. Proved
+  }
+
+theorem edge_not_ows (o : Octet) (h : IsTrue (is_value_edge o)) : Equal Bool (is_ows o) False =
+  false_of_not (is_ows o) ((proof left for bool_and) (bool_not (is_ows o)) (value_visible o) h)
+
+theorem or_from_left (a : Bool) : (b : Bool) → IsTrue a → IsTrue (bool_or a b) =
+  match a {
+    True ↦ λb. λh. Proved;
+    False ↦ λb. λh. absurd h
+  }
+
+theorem canonical_value_octets (xs : List Octet) : value_ok xs → allowed_octets is_value xs =
+  match xs {
+    Nil ↦ λh. Proved;
+    Cons o rest ↦
+      λh.
+        let
+          tail_ok = bool_and (all_octets is_value rest) (last_value_edge o rest);
+          edge = (proof left for bool_and) (is_value_edge o) tail_ok h;
+          tail = (proof right for bool_and) (is_value_edge o) tail_ok h
+        in
+          (or_from_left (is_value_edge o) (is_ows o) edge,
+            checked_octets is_value rest ((proof left for bool_and)
+              (all_octets is_value rest)
+              (last_value_edge o rest)
+              tail))
+  }
+
+theorem trim_front_canonical
+      (xs : List Octet)
+    : value_ok xs → Equal (List Octet) (trim_front xs) xs =
+  match xs {
+    Nil ↦ λh. Proved;
+    Cons o rest ↦
+      λh.
+        let
+          keep = Cons Octet o rest;
+          tail_ok = bool_and (all_octets is_value rest) (last_value_edge o rest);
+          edge = (proof left for bool_and) (is_value_edge o) tail_ok h
+        in
+          cong
+            Bool
+            (List Octet)
+            (is_ows o)
+            False
+            (λows. trim_if ows keep (λignored. trim_front rest))
+            (edge_not_ows o edge)
+  }
+
+theorem trim_back_canonical_tail
+      (xs : List Octet)
+    : (o : Octet)
+      → IsTrue (last_value_edge o xs)
+      → Equal (List Octet) (trim_back (Cons Octet o xs)) (Cons Octet o xs) =
+  match xs {
+    Nil ↦
+      λo.
+        λedge.
+          cong
+            Bool
+            (List Octet)
+            (is_ows o)
+            False
+            (λows. trim_if ows (Cons Octet o (Nil Octet)) (λignored. Nil Octet))
+            (edge_not_ows o edge);
+    Cons p more ↦
+      λo.
+        λedge.
+          cong
+            (List Octet)
+            (List Octet)
+            (trim_back (Cons Octet p more))
+            (Cons Octet p more)
+            (trim_back_step o)
+            (trim_back_canonical_tail more p edge)
+  }
+
+theorem trim_back_canonical
+      (xs : List Octet)
+    : value_ok xs → Equal (List Octet) (trim_back xs) xs =
+  match xs {
+    Nil ↦ λh. Proved;
+    Cons o rest ↦
+      λh.
+        let both =
+          (proof right for bool_and)
+            (is_value_edge o)
+            (bool_and (all_octets is_value rest) (last_value_edge o rest))
+            h
+        in
+          trim_back_canonical_tail
+            rest
+            o
+            ((proof right for bool_and)
+              (all_octets is_value rest)
+              (last_value_edge o rest)
+              both)
+  }
+
+theorem trim_canonical
+      (xs : List Octet) (h : value_ok xs)
+    : Equal (List Octet) (trim_back (trim_front xs)) xs =
+  trans
+    (List Octet)
+    (trim_back (trim_front xs))
+    (trim_back xs)
+    xs
+    (cong (List Octet) (List Octet) (trim_front xs) xs trim_back (trim_front_canonical xs h))
+    (trim_back_canonical xs h)
+
+theorem scan_field
+      (s : Nat)
+      (tag : HeadTag)
+      (fs : List Field)
+      (name : List Octet)
+      (value : List Octet)
+      (tail : List Octet)
+      (rest : List Octet)
+      (pn : token name)
+      (pv : value_ok value)
+    : Equal HeadScan
+        (scan_exact s (FieldStart tag fs) (render_field (MkField name value) tail) rest)
+        (scan_exact s (FieldStart tag (snoc Field fs (MkField name value))) tail rest) =
+  let
+    after_val = Cons Octet cr (Cons Octet lf tail);
+    val_wire = list_append Octet value after_val;
+    after_name = Cons Octet colon (Cons Octet sp val_wire);
+    value_scan = ValueWord tag fs name;
+    before = scan_exact s (FieldStart tag fs) (list_append Octet name after_name) rest;
+    after_n = scan_exact s (NameWord tag fs name) after_name rest;
+    after_v = scan_exact s (value_scan (Cons Octet sp value)) after_val rest;
+    done = scan_exact s (FieldStart tag (snoc Field fs (MkField name value))) tail rest
+  in
+    trans
+      HeadScan
+      before
+      after_n
+      done
+      (scan_nonempty
+        (FieldStart tag fs)
+        (NameWord tag fs)
+        is_tchar
+        (first_name tag fs)
+        (keep_name tag fs)
+        s
+        after_name
+        rest
+        name
+        pn)
+      (trans
+        HeadScan
+        after_n
+        after_v
+        done
+        (scan_word
+          value_scan
+          is_value
+          (keep_value tag fs name)
+          s
+          after_val
+          rest
+          value
+          (Cons Octet sp (Nil Octet))
+          (canonical_value_octets value pv))
+        (cong
+          (List Octet)
+          HeadScan
+          (trim_back (trim_front value))
+          value
+          (λv. scan_exact s (FieldStart tag (snoc Field fs (MkField name v))) tail rest)
+          (trim_canonical value pv)))
+
+theorem scan_one_field_head
+      (s : Nat)
+      (m : List Octet)
+      (t : List Octet)
+      (name : List Octet)
+      (value : List Octet)
+      (rest : List Octet)
+      (pm : token m)
+      (pt : target_ok t)
+      (pn : token name)
+      (pv : value_ok value)
+    : Equal HeadScan
+        (scan_exact
+          s
+          MethodStart
+          (render_head
+            (MkRequest m t (Cons Field (MkField name value) (Nil Field)) (Nil Octet)))
+          rest)
+        (ScannedHead (RequestHead m t) (Cons Field (MkField name value) (Nil Field)) rest) =
+  let
+    tag = RequestHead m t;
+    fs = Cons Field (MkField name value) (Nil Field);
+    end = Cons Octet cr (Cons Octet lf (Nil Octet));
+    fields_wire = render_fields fs (Nil Octet);
+    start = scan_exact s MethodStart (render_head (MkRequest m t fs (Nil Octet))) rest;
+    fields_start = scan_exact s (FieldStart tag (Nil Field)) fields_wire rest;
+    done = ScannedHead tag fs rest
+  in
+    trans
+      HeadScan
+      start
+      fields_start
+      done
+      (scan_request_line s m t fields_wire rest pm pt)
+      (scan_field s tag (Nil Field) name value end rest pn pv)
+
+theorem absent_framing
+      (framing : Framing)
+    : Equal LengthDecl (observe_length framing) LengthNone → Equal Framing framing NoLength =
+  match framing {
+    NoLength ↦ λh. Proved;
+    DecimalLength ds ↦ λh. absurd h;
+    BadLength ↦ λh. absurd h
+  }
+
+pub theorem read_render_one_field
+      (s : Nat)
+      (bb : Nat)
+      (method : List Octet)
+      (target : List Octet)
+      (name : List Octet)
+      (value : List Octet)
+      (rest : List Octet)
+      (pm : token method)
+      (pt : target_ok target)
+      (pn : token name)
+      (pv : value_ok value)
+      (pl : Equal
+        LengthDecl
+        (declared_length (Cons Field (MkField name value) (Nil Field)))
+        LengthNone)
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance
+            (add
+              s
+              (length
+                Octet
+                (render_head
+                  (MkRequest
+                    method
+                    target
+                    (Cons Field (MkField name value) (Nil Field))
+                    (Nil Octet)))))
+            bb)
+          (list_append
+            Octet
+            (render_request
+              (MkRequest
+                method
+                target
+                (Cons Field (MkField name value) (Nil Field))
+                (Nil Octet)))
+            rest))
+        (ReadRequest
+          (MkRequest method target (Cons Field (MkField name value) (Nil Field)) (Nil Octet))
+          rest) =
+  let
+    fs = Cons Field (MkField name value) (Nil Field);
+    req = MkRequest method target fs (Nil Octet);
+    head = render_head req;
+    framing = classify_lengths False NoLength fs;
+    done = ScannedHead (RequestHead method target) fs rest
+  in
+    trans
+      ReadOutcome
+      (finish_request bb (scan_exact s MethodStart head rest))
+      (read_framed method target fs bb rest framing)
+      (ReadRequest req rest)
+      (cong
+        HeadScan
+        ReadOutcome
+        (scan_exact s MethodStart head rest)
+        done
+        (finish_request bb)
+        (scan_one_field_head s method target name value rest pm pt pn pv))
+      (cong
+        Framing
+        ReadOutcome
+        framing
+        NoLength
+        (read_framed method target fs bb rest)
+        (absent_framing framing pl))
 ```
 
 ## 3. Using it
@@ -1201,7 +1824,10 @@ length from the body rather than trusting fields supplied by the caller.
 
 ## 4. Laws & proofs
 
-The open completion laws are not yet checked in this work-in-progress entry.
+`read_render_one_field` composes the request-line walk, the field walk,
+and a no-length finish. The field walk handles both an empty value and
+nonempty canonical values via the same trimming lemmas. The other open
+completion laws are not yet checked in this work-in-progress entry.
 
 ## 5. Design notes
 

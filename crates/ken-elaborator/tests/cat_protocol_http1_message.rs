@@ -27,9 +27,33 @@ import Protocol.Http1.Message
    LengthDecl, LengthNone, LengthIs, LengthBad, Response, MkResponse,
    read_request, render_request, render_head, declared_length,
    token, target_ok, value_ok, request_ok, response_ok, render_response,
-   declared_response_length)
+   declared_response_length, read_render_one_field)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 import Data.Numeric.Nat.Arithmetic (add)
+import Data.Collections.Derived (list_append)
+import Data.Collections.List (length)
+"#;
+
+const ONE_FIELD_CLIENT: &str = r#"
+theorem open_one_field
+      (s : Nat) (bb : Nat)
+      (method : List Octet) (target : List Octet)
+      (name : List Octet) (value : List Octet) (rest : List Octet)
+      (pm : token method) (pt : target_ok target)
+      (pn : token name) (pv : value_ok value)
+      (pl : Equal LengthDecl
+              (declared_length (Cons Field (MkField name value) (Nil Field)))
+              LengthNone)
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance
+            (add s (length Octet (render_head (MkRequest method target (Cons Field (MkField name value) (Nil Field)) (Nil Octet)))))
+            bb)
+          (list_append Octet
+            (render_request (MkRequest method target (Cons Field (MkField name value) (Nil Field)) (Nil Octet)))
+            rest))
+        (ReadRequest (MkRequest method target (Cons Field (MkField name value) (Nil Field)) (Nil Octet)) rest) =
+    read_render_one_field s bb method target name value rest pm pt pn pv pl
 "#;
 
 fn roots() -> Vec<PathBuf> {
@@ -173,6 +197,8 @@ fn expect_read(env: &mut ElabEnv, name: &str, h: usize, b: usize, input: &[u8], 
 #[test]
 fn exact_body_and_head_allowances_leave_the_pipeline_suffix() {
     check_rows(|env| {
+        env.elaborate_file(ONE_FIELD_CLIENT)
+            .expect("open one-field round trip");
         let head = b"PUT /x HTTP/1.1\r\ncontent-length: 5\r\n\r\n";
         let next = b"GET / HTTP/1.1\r\n\r\n";
         let input = [head.as_slice(), b"hello", next].concat();
