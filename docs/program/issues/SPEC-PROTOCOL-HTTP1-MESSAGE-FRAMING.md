@@ -1,12 +1,12 @@
 ---
 id: SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING
-title: "kv_service cannot answer a request: the only connection framing in the catalog is LineService's newline tokens, and no package reads an HTTP/1.1 request or writes a response. Deliver a pure HTTP/1.1 request reader and response writer over List UInt8 with its completion laws, as the first kv_service slice's protocol dependency"
+title: "kv_service cannot answer a request: the only connection framing in the catalog is LineService's newline tokens, and no package reads an HTTP/1.1 request or writes a response. Deliver a pure HTTP/1.1 request reader and response writer over List Octet with its completion laws, as the first kv_service slice's protocol dependency"
 status: ready
 owner: spec
 size: L
 tier: T1
 gate: architect
-depends_on: []
+depends_on: [SPEC-ENCODING-VARINT-FRAMING]
 blocks: []
 github: null
 origin: "Operator 2026-12-06: practical catalog briefing (docs/PRACTICAL-CATALOG-STEWARD-BRIEFING.md); layered roadmap row 'HTTP/1.1 request framing and responses', driven by the kv_service endpoint (docs/program/06-catalog-campaign.md, Practical software program). L3b (Ergo) takes it so the endpoint does not wait behind Foundation's record-log chain. Steward-filed per COORDINATION section 2."
@@ -34,11 +34,22 @@ is a later slice.
 - **The service contract** is `06-catalog-campaign.md`, "Client pair",
   item 2: versioned writes, stale writes refused and changing nothing,
   on a Unix stream socket.
-- **The byte plane is `List UInt8`.** `Capability.Net.LineService`
-  frames `List UInt8` in a pure transition with a per-slot byte
-  allowance, and `examples/line_service` feeds it with
-  `bytes_to_list payload` (`line_service.ken` line 374). This package
-  follows the same plane and stays pure; it opens no socket.
+- **The byte plane is `List Octet`** (Architect AC-0
+  `evt_4vaptqadnbtgg` section 1, revising this frame's original
+  `List UInt8`): the structural `Octet` imported from
+  `Protocol.Encoding.Varint`, because `UInt8` comparisons do not reduce
+  at zero trust. The package stays pure and opens no socket. The
+  `UInt8`-to-`Octet` bridge is unproved glue in the `kv_service`
+  client next to `bytes_to_list payload` (`line_service.ken` line
+  374); it adds no trusted fact, and the client frame names it as a
+  trust boundary.
+- **Home and public types** are ruled at AC-0: `Protocol.Http1.Message`,
+  with `read_request : Allowance -> List Octet -> ReadOutcome` and the
+  section 2 signatures there.
+- **Request work is bounded** (Architect `evt_71kddk2c61z9j` R1): the
+  reader never builds a declared length larger than the body allowance
+  plus one, so an oversized `Content-Length` costs work bounded by the
+  head.
 - **No HTTP code exists** in `catalog/`, `spec/50-stdlib/`,
   `examples/` or `conformance/` (grep at `dfbe266b8`).
 - **The catalog child goes to the Ergo ring** (L3b). The Spec author
@@ -93,7 +104,7 @@ the Architect may revise in AC-0:
 - The service slice needs a transfer coding or a `LineService` change
   to use the reader. Stop and report; do not widen scope.
 
-Checks: 4 fired: the plane is the one line_service already feeds
-(`bytes_to_list` into `List UInt8`, line 374); no new adapter is
-assumed. 3 fired: grepped catalog/, spec/50-stdlib/, examples/,
+Checks: 4 fired: the plane was revised at AC-0 to `List Octet`
+from Varint, which landed at `754b5482a`; the D0 re-check passed on
+that main (`evt_6msp708456hea`). 3 fired: grepped catalog/, spec/50-stdlib/, examples/,
 conformance/ for HTTP and Content-Length; none.

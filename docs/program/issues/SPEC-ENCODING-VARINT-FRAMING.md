@@ -1,7 +1,7 @@
 ---
 id: SPEC-ENCODING-VARINT-FRAMING
 title: "No catalog package can put a number or a message on a byte stream and read it back, so every log, queue, store and wire protocol would invent its own framing. Open the Protocol Section with Protocol.Encoding.Varint: contract it with its Completion laws list and deliver unsigned varint encode and decode with the self-delimiting round trip, canonicality and incomplete-prefix laws"
-status: in-review
+status: merged
 owner: spec
 size: M
 tier: T1

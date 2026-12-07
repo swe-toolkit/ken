@@ -1,7 +1,7 @@
 ---
 id: SPEC-ENCODING-LENGTH-FRAMING
 title: "The kv_service record log cannot split a byte stream into records: Varint reads one length, but no catalog package frames a payload by its length and reads it back. Deliver length-prefixed framing over Protocol.Encoding.Varint with the round trip, canonicality and incomplete-prefix laws, and state the Octet-to-Bytes boundary the log inherits"
-status: ready
+status: active
 owner: spec
 size: M
 tier: T1
