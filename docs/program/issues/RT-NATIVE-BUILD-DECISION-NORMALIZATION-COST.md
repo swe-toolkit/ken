@@ -72,3 +72,29 @@ that holds its native arm, LINUX-ABI-EXIT-SERVICE-SUPERVISOR.
 - The repair needs a kernel trust change or changes which terms convert.
 - AC-0 measures the witness stopping at a further producer before any
   refusal. It returns to the Steward with that line.
+
+## Adopted rulings (binding over the text above)
+
+AC-1 is the Architect's A1 to A3 (`evt_26zrkx1nvt05p`), with A2 amended by
+`evt_2y669837werqp` (adopted `evt_4jnhnq00qxjba`):
+
+- **A1.** decision_min returns under the cap and refuses exactly at the
+  stage-4 `unsupported_dependent_motive` body view. The datagram witness
+  passes norm:end for decide_member, and the handoff reports the stage it
+  reaches.
+- **A2.** Rows: the six named `rt_native_erased_omega_call_argument` rows
+  plus the singleton sentinel. Canonical join_plan and
+  oriented_subcontinuation_plan bytes are identical between base and
+  repair. On every A2 row, the field-wise structural rendering of the
+  planned and final `RuntimeProgram` is identical between base and
+  repair. The one exception: the planned `core_semantic_hash` and
+  `artifact_hash` may differ, only on rows where a skip changed a checked
+  body. Report every differing (row, tag, field). The renderer is the
+  Architect's temporary seven-field probe, applied verbatim at both SHAs
+  and removed afterwards (restoration checked by cmp). No PartialEq, byte
+  encoder or Debug-dump substitute is committed. Report the rows with
+  body_changed_by_skip=true (expected 1/7).
+- **A3.** m1 to m4. m2 must either refuse the build or produce a
+  difference in planned or final `declarations` on some A2 row.
+- **Moved out.** rc 12 and the stage-4 body view are
+  `LANG-CONVOY-DEPENDENT-MOTIVE-BODY-VIEW`.

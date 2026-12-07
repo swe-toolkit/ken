@@ -71,3 +71,21 @@ change.
 - The repair needs a runtime representation or kernel change.
 - AC-0 measures tree_mirror stopping at a further producer. It returns to
   the Steward with that line.
+
+## Adopted rulings (binding over the text above)
+
+- **D1b** (`evt_5jh4p7pr70zh8`). The `(Term::Pair, StructuralPair)`
+  collector arm is admitted in the narrow form: both children visited in
+  source order with `false`, no binder push. Mutation (c) guards it.
+- **D2** (`evt_3ef7d98j9bfxy`, re-delivered `evt_2tvgtb1q2wgw0`). The N0001
+  on l1 to l3 is the specialized `RuntimeExpr::Project` arm in
+  ken-runtime lowering/core.rs. Probe P1 decides the outcome.
+- **D3** (`evt_2w1ffw9h6jkt0`). A Project on a `BorrowedNativeValue` is a
+  dead ingress leaf, because borrowed ingress never holds a Pair. It fails
+  closed in place, in frame, with no new variant. Stop s1 is withdrawn.
+- **D4** (`evt_2zb3ypy5p3xdq`). Keep D3's abort, but the dead block hands
+  onward a Carried word, not a Trap: same file, same arm, no new variant.
+  The D4 ruling's controls apply as written there; the pass is l1 to l3
+  with exec = run at 12, 12 and 10.
+- **Base.** Rebased onto PARTIAL-RECURSIVE `478508dbf`
+  (`evt_tge9gk9b7edy`).

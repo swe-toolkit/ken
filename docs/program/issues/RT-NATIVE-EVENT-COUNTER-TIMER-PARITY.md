@@ -73,3 +73,31 @@ code.
 
 - A row needs timing finer than the deadline contract.
 - The lowering needs a runtime representation change or a new operation.
+
+## Adopted rulings (binding over the text above)
+
+- **AC-0** (Architect `evt_62tcbtq7edt3c`, adopted). The C reply tag
+  `reply.event_count` is 16. The Arm request is one replaced five-field
+  `MonotonicTimerArmRequestV1` record (timer, first, first_in_domain,
+  period, period_kind) with no second size form. Precedence: the ABI
+  refuses only malformed discriminants, and the executor decides domain
+  errors after admission. There is no native clock code: the shared
+  executor does the deadline translation. The AC-0 lists the rows: A is
+  a1 to a3, B is b1 to b4 (b4 asserts count >= 2 and exits with a stable
+  status), and each increment flips its own catalog rows, roster entries,
+  executor exceptions and sentinels.
+- **Spec child.** The spec 38 sections 1.16.4 to 1.16.6 status turns,
+  C tag 16, the Arm record and the seed rows are a Spec child
+  (`a10d086d6`), not Runtime edits.
+- **In-WP enabler.** The `uint64_to_int` native primitive-inventory
+  entry in `lowering/core/primitive.rs` is in scope, limited to that
+  entry and its route, with one unit pin. a3's count above i64::MAX is
+  the big-value witness.
+- **Increment C** (`evt_5tffrbbwg81rm`) closes AC-1's periodic row. It
+  stacks on B-r2 and carries the carried ClockSleepUntil deadline reader
+  (exact MkDeadline and MkMonotonicInstant identity, then the existing
+  u64 narrowing), the bare Sleep matcher and the AC-0a owner-planted
+  endpoint. Controls: m-b4, MB1 and m-a0a. The c1 probe (a sleep inside a
+  counter bracket) is not an acceptance row. It is
+  `RT-NATIVE-BRACKETED-CLOCK-SLEEP-PARITY`.
+- **Routing order.** A and the Spec child, then B-r2, then C.
