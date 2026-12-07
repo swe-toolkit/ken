@@ -115,6 +115,9 @@ parity! {
     v1_nobracket: 0, b"action\n";
     v2_onebracket: 0, b"action\n";
     v3_onebinder: 0, b"action\n";
+    v4_matchbody: 0, b"piped\n";
+    v5_onecall: 0, b"terminal\n";
+    v6_register: 0, b"action\n";
     v0_wrap3: 0, b"action\n";
     multileaf0: 84, b"";
     t2_carry: 7, b"";
@@ -123,26 +126,6 @@ parity! {
 #[test]
 fn bracket_body_recursion_after_bind_keeps_parity() {
     row("line-wrap-control", 0, b"action\n", None);
-}
-
-// Transition sentinels: the carried spine does not certify a direct
-// application outside the host fallback scrutinee. These are rule-2 shapes.
-macro_rules! outside_fallback_refusal {
-    ($($name:ident: $stdout:literal;)*) => {$ (
-        #[test]
-        fn $name() {
-            row(stringify!($name), 0, $stdout, Some(concat!(
-                "decl:native-program::main [host_answer_member_not_performed]: ",
-                "decl:native-program::run_actions requires a host-lowered closure at formal parameter 6"
-            )));
-        }
-    )*};
-}
-
-outside_fallback_refusal! {
-    v4_matchbody: b"piped\n";
-    v5_onecall: b"terminal\n";
-    v6_register: b"action\n";
 }
 
 // Refusal sentinel. MEASURED: native build refuses at go's fourth formal,
