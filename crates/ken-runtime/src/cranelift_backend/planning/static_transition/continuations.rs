@@ -3242,6 +3242,9 @@ enum ProducerLocalKind {
     /// `CheckedRecursiveInvocation` marker. The `Call`, not the marker, owns
     /// the identity, carrier seed, and referent lifetime.
     DeclarationCallResult,
+    /// A Let-bound Match, If, or Let with a producer result on at least one
+    /// result path, and a producer result or pure data on every path.
+    JoinedProducerResult,
 }
 
 /// `RT-CONTSRC-PRODUCER-LOCAL` `D2` — the planner contract for one
@@ -3286,13 +3289,13 @@ fn producer_local_source(
             abi::result_carrier(SemanticSourceKind::Expression(RuntimeExprShape::Effect))?,
             occurrence_authority(plan, binding.binding_origin)?.lifetime,
         ),
-        ProducerLocalKind::DeclarationCallResult => {
+        ProducerLocalKind::DeclarationCallResult | ProducerLocalKind::JoinedProducerResult => {
             let seed = plan
                 .semantic_sources
                 .iter()
                 .find(|seed| seed.origin == binding.binding_origin)
                 .ok_or_else(|| {
-                    planner_error("a let-bound declaration call has no semantic seed")
+                    planner_error("a let-bound producer result has no semantic seed")
                 })?;
             let carrier = abi::result_carrier(seed.source)?;
             slot_referent_affinity(carrier)?;
@@ -3414,6 +3417,145 @@ pub(super) fn walk_continuation_value_environment(
     walk_continuation_value_environment_impl(plan, origin, target, &lexical_entry)
 }
 
+/// Keep direct and joined admission on the same producer-leaf vocabulary.
+fn producer_result_leaf(
+    plan: &StaticTransitionPlan<'_>,
+    origin: StaticOriginId,
+) -> Result<Option<(ProducerLocalKind, StaticOriginId)>, CraneliftBackendError> {
+    let expr = plan.planned_occurrence_expr(origin)?;
+    let (call, call_origin) = match expr {
+        RuntimeExpr::Effect { .. } => return Ok(Some((ProducerLocalKind::HostEffectResult, origin))),
+        RuntimeExpr::CheckedRecursiveInvocation { .. } => {
+            let child = plan.semantic.child_origin(origin, 0)?;
+            (plan.planned_occurrence_expr(child)?, child)
+        }
+        _ => (expr, origin),
+    };
+    Ok(matches!(call, RuntimeExpr::Call { callee, .. }
+        if matches!(callee.as_ref(), RuntimeExpr::DeclarationRef { .. }))
+        .then_some((ProducerLocalKind::DeclarationCallResult, call_origin)))
+}
+
+fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) -> bool {
+    match expr {
+        RuntimeExpr::Construct { args, .. } => args.iter().all(|arg| pure_data_leaf(arg, env)),
+        RuntimeExpr::Var(index) => matches!(
+            env.get(*index as usize), Some(ContinuationValueSourceAuthority::Closed(_))
+        ),
+        RuntimeExpr::CheckedBracketFinalizer { .. }
+        | RuntimeExpr::CheckedJoinSite { .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { .. }
+        | RuntimeExpr::CheckedRecursiveInvocation { .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { .. }
+        | RuntimeExpr::CheckedComputationalIHInvocation { .. }
+        | RuntimeExpr::Value(_)
+        | RuntimeExpr::Let { .. }
+        | RuntimeExpr::If { .. }
+        | RuntimeExpr::PrimitiveCall { .. }
+        | RuntimeExpr::Match { .. }
+        | RuntimeExpr::ComputationalMatch { .. }
+        | RuntimeExpr::Record { .. }
+        | RuntimeExpr::Project { .. }
+        | RuntimeExpr::Closure { .. }
+        | RuntimeExpr::LexicalClosure { .. }
+        | RuntimeExpr::DeclarationRef { .. }
+        | RuntimeExpr::ImportedDeclarationRef { .. }
+        | RuntimeExpr::Call { .. }
+        | RuntimeExpr::Effect { .. }
+        | RuntimeExpr::Trap(_) => false,
+    }
+}
+
+fn match_case_environment(
+    plan: &StaticTransitionPlan<'_>,
+    origin: StaticOriginId,
+    case_body: StaticOriginId,
+    binders: usize,
+    env: &[ContinuationValueSourceAuthority],
+) -> Result<Vec<ContinuationValueSourceAuthority>, CraneliftBackendError> {
+    let mut nested = Vec::with_capacity(binders + env.len());
+    for binder in 0..binders {
+        let binder = u32::try_from(binder).map_err(|_| {
+            planner_capacity_error("continuation case binder ordinal exhausted")
+        })?;
+        nested.push(producer_local_value(
+            plan, ProducerLocalKind::CaseArgumentBinder { match_origin: origin },
+            case_body, binder, case_body, binder,
+        )?);
+    }
+    nested.extend_from_slice(env);
+    Ok(nested)
+}
+
+/// None: inadmissible result; Some(false): only data; Some(true): at least
+/// one producer and every result path admitted. Match binders and Let
+/// bindings use the same environments as the source-coordinate walk.
+fn joined_result_paths(
+    plan: &StaticTransitionPlan<'_>,
+    origin: StaticOriginId,
+    env: &[ContinuationValueSourceAuthority],
+) -> Result<Option<bool>, CraneliftBackendError> {
+    let child = |position| plan.semantic.child_origin(origin, position);
+    let paths = match plan.planned_occurrence_expr(origin)? {
+        RuntimeExpr::Let { .. } => {
+            let bound = child(0)?;
+            let body = child(1)?;
+            let (value, _) = walk_continuation_value_environment_impl(plan, bound, origin, env)?;
+            let nested = let_body_environment(plan, bound, body, env, value)?;
+            return joined_result_paths(plan, body, &nested);
+        }
+        RuntimeExpr::If { .. } => {
+            let Some(then_producer) = joined_result_paths(plan, child(1)?, env)? else {
+                return Ok(None);
+            };
+            joined_result_paths(plan, child(2)?, env)?.map(|other| then_producer || other)
+        }
+        RuntimeExpr::Match { cases, .. } => {
+            if cases.is_empty() {
+                return Ok(None);
+            }
+            let mut has_producer = false;
+            for (index, case) in cases.iter().enumerate() {
+                let body = child(index + 1)?;
+                let nested = match_case_environment(plan, origin, body, case.binders, env)?;
+                let Some(producer) = joined_result_paths(plan, body, &nested)? else {
+                    return Ok(None);
+                };
+                has_producer |= producer;
+            }
+            Some(has_producer)
+        }
+        leaf if producer_result_leaf(plan, origin)?.is_some() => Some(true),
+        leaf => pure_data_leaf(leaf, env).then_some(false),
+    };
+    Ok(paths)
+}
+
+fn let_body_environment(
+    plan: &StaticTransitionPlan<'_>,
+    bound: StaticOriginId,
+    body: StaticOriginId,
+    env: &[ContinuationValueSourceAuthority],
+    value: ContinuationValueSourceAuthority,
+) -> Result<Vec<ContinuationValueSourceAuthority>, CraneliftBackendError> {
+    let value = if let Some((kind, result_origin)) = producer_result_leaf(plan, bound)? {
+        producer_local_value(plan, kind, result_origin, 0, body, 0)?
+    } else if matches!(plan.planned_occurrence_expr(bound)?,
+        RuntimeExpr::Match { .. } | RuntimeExpr::If { .. } | RuntimeExpr::Let { .. })
+        && joined_result_paths(plan, bound, env)? == Some(true)
+    {
+        producer_local_value(plan, ProducerLocalKind::JoinedProducerResult, bound, 0, body, 0)?
+    } else {
+        // Preserve existing authority. No new binding coordinate for an
+        // all-data join or a join with an inadmissible result.
+        value
+    };
+    let mut nested = Vec::with_capacity(env.len() + 1);
+    nested.push(value);
+    nested.extend_from_slice(env);
+    Ok(nested)
+}
+
 fn walk_continuation_value_environment_impl(
     plan: &StaticTransitionPlan<'_>,
     origin: StaticOriginId,
@@ -3472,51 +3614,7 @@ fn walk_continuation_value_environment_impl(
             // the same terms (B1a direct-style bind), including under one
             // `CheckedRecursiveInvocation`. The call owns the binding even
             // when marked; the marker does not change the locator.
-            let bound_origin = child(0)?;
-            let value = match plan.planned_occurrence_expr(bound_origin)? {
-                RuntimeExpr::Effect { .. } => producer_local_value(
-                    plan,
-                    ProducerLocalKind::HostEffectResult,
-                    bound_origin,
-                    0,
-                    child(1)?,
-                    0,
-                )?,
-                RuntimeExpr::Call { callee, .. }
-                    if matches!(callee.as_ref(), RuntimeExpr::DeclarationRef { .. }) =>
-                {
-                    producer_local_value(
-                        plan,
-                        ProducerLocalKind::DeclarationCallResult,
-                        bound_origin,
-                        0,
-                        child(1)?,
-                        0,
-                    )?
-                }
-                RuntimeExpr::CheckedRecursiveInvocation { .. } => {
-                    let call_origin = plan.semantic.child_origin(bound_origin, 0)?;
-                    match plan.planned_occurrence_expr(call_origin)? {
-                        RuntimeExpr::Call { callee, .. }
-                            if matches!(callee.as_ref(), RuntimeExpr::DeclarationRef { .. }) =>
-                        {
-                            producer_local_value(
-                                plan,
-                                ProducerLocalKind::DeclarationCallResult,
-                                call_origin,
-                                0,
-                                child(1)?,
-                                0,
-                            )?
-                        }
-                        _ => value,
-                    }
-                }
-                _ => value,
-            };
-            let mut nested = Vec::with_capacity(environment.len() + 1);
-            nested.push(value);
-            nested.extend_from_slice(environment);
+            let nested = let_body_environment(plan, child(0)?, child(1)?, environment, value)?;
             walk(1, &nested)?
         }
         RuntimeExpr::If { .. } => {
@@ -3549,24 +3647,7 @@ fn walk_continuation_value_environment_impl(
                 // case body is already the exact static identity of that
                 // binder's scope.
                 let case_body = child(1 + index)?;
-                let mut nested = Vec::with_capacity(case.binders + environment.len());
-                for binder in 0..case.binders {
-                    nested.push(producer_local_value(
-                        plan,
-                        ProducerLocalKind::CaseArgumentBinder {
-                            match_origin: origin,
-                        },
-                        case_body,
-                        u32::try_from(binder).map_err(|_| {
-                            planner_capacity_error("continuation case binder ordinal exhausted")
-                        })?,
-                        case_body,
-                        u32::try_from(binder).map_err(|_| {
-                            planner_capacity_error("continuation case binder ordinal exhausted")
-                        })?,
-                    )?);
-                }
-                nested.extend_from_slice(environment);
+                let nested = match_case_environment(plan, origin, case_body, case.binders, environment)?;
                 let (case_value, found) = walk(1 + index, &nested)?;
                 if found.is_some() {
                     return Ok((ContinuationValueSourceAuthority::Open, found));
