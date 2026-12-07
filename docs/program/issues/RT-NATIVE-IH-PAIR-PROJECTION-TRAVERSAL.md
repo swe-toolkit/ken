@@ -1,9 +1,9 @@
 ---
 id: RT-NATIVE-IH-PAIR-PROJECTION-TRAVERSAL
 title: "A recursive function over a list of pairs whose arm projects the element with pair_fst or pair_snd runs on the interpreter but refuses native-build with E0074 (missing checked computational IH runtime occurrence traversal metadata). tree_mirror's directory_edge is this shape. Supply the traversal metadata, so the l1-l3 rows and tree_mirror build past it with exec = run"
-status: ready
+status: active
 owner: language
-size: M
+size: L
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-PARTIAL-RECURSIVE-INVOCATION]
@@ -40,6 +40,13 @@ tree_mirror's `directory_edge` builds past this refusal.
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
+- **AC-0 ruled, widened (Architect `evt_2ehp69hhk0c51`, adopted
+  `evt_5yxae0ebb0kyb`; D1b `evt_5jh4p7pr70zh8`).** The repair is the two
+  projection arms plus decoding an application-argument pair against the
+  head's Pi parameter, and a `StructuralPair` arm at the collector's
+  catch-all (the sweep found it is the only missing variant). A new
+  head-Pi field, or a further E0074, returns to the Architect.
+
 ## Scope
 
 Collector, erasure and lowering for pair projections inside a
@@ -50,8 +57,10 @@ change.
 
 - **AC-0 (D0, Architect).** Rule which projection forms the traversal
   admits, and whether tree_mirror then stops at a further producer.
-- **AC-1.** l1, l2 and l3 as rows with exec = run. A mutation reverting
-  the repair returns E0074; restore it byte-identically. The tree_mirror
+- **AC-1.** l1, l2 and l3 as rows with exec = run. Mutations, each
+  restored byte-identically: (a) removing the projection arms returns
+  E0074; (b) dropping the argument's expected type returns E0075; (c)
+  removing the `StructuralPair` arm returns E0074. The tree_mirror
   sentinel retargets to the measured next first error, or is retired if
   tree_mirror builds.
 - **AC-2.** Each touched package target passes by name, and Full CI is

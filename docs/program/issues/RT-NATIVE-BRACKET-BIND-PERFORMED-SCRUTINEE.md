@@ -44,6 +44,18 @@ producer.
   E0079 `performed_call_scrutinee_not_direct` at `run_actions`, which
   RT-NATIVE-SELF-RECURSIVE-PERFORMED-BRACKET-BODY owns.
 
+- **AC-0 ruled (Architect `evt_5dtt1eb9f8wqy`, adopted
+  `evt_7kmcs4tw3yazt`).** Builds atop BRACKET-RELEASE `bb7e27f79`; AC-1
+  pins per the ruling's section 7. D1 (`evt_7g4vxdv1c7g48`, adopted
+  `evt_6e5g3kh8f4bp3`): the v5 True leaf lowers as a pure data leaf. D2
+  (`evt_6h7h8h65s2sw`): the v6 no-schema refusal is a population mismatch
+  in the recursive-residual planner; the classifier stays. D3
+  (`evt_2kn85dfabp9n5`): in-frame context population closure; the
+  generated-context population adds units whose selected case body stores
+  their own checked IH, appended after call-derived contexts so existing
+  ids do not move. Inert on main's building population; the
+  non-bracket twins (`nested-console-pure-tail`) are its inertness pins.
+
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
@@ -63,7 +75,8 @@ rows. No kernel, surface, spec, catalog or example change.
   the planner change returns each to its N0003; restore it
   byte-identically.
 - **AC-2.** The px10 rows SCRUTINEE-DIRECT keeps refusing still refuse
-  with their current reason.
+  with their current reason, by name. No identity sweep (operator,
+  2026-12-07).
 - **AC-3.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 

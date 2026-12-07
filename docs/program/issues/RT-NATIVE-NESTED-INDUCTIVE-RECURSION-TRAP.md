@@ -2,7 +2,7 @@
 id: RT-NATIVE-NESTED-INDUCTIVE-RECURSION-TRAP
 title: "A recursive member over a program-declared nested inductive (data Tree = Node : Nat -> List Tree -> Tree) native-builds, then the binary traps with a planned runtime trap token (rc 1) where ken run exits 12. Build success with a wrong run is the worst native failure. Lower the recursion correctly, so the t-rows run with exec = run"
 status: ready
-owner: runtime
+owner: language
 size: M
 tier: T1
 gate: architect
@@ -30,6 +30,16 @@ build.
 - **Controls.** td and te (non-recursive Tree access) and tf (fuel
   recursion over `List Nat`) run with exec = run. The fault needs both
   recursion and the nested inductive.
+- **AC-0 ruled (Architect `evt_596rky0c5ktm9`, adopted
+  `evt_6ry4nmmw87qp9`; re-homed to Language as one slice).** The cause is
+  in ken-elaborator: `is_recursive_constructor_arg` (compiler_driver.rs
+  near :5744) counts `List Tree` as non-recursive, while the kernel's
+  `recursive_shapes` gives it an IH binder, so one lambda stays unpeeled
+  and native correctly traps. The interpreter is right (th runs 14).
+  Repair: `lifted_ih_positions` on `ConstructorMetadata` and the checked
+  constructor view, one `ih_binder_count` at the peelers, and a named
+  `nested_lifted_ih_use` refusal for any use of a lifted IH.
+  `recursive_positions` is unchanged.
 - **Why CI is green.** No native row recurses over a program-declared
   nested inductive.
 
@@ -38,21 +48,28 @@ base, stop and report the mismatch; do not build around it.
 
 ## Scope
 
-The native planning or lowering path that plans the trap token for this
-shape, with rows. No kernel, surface or catalog change.
+ken-elaborator `checked_core.rs`, `erasure.rs` and `compiler_driver.rs`,
+with rows. No kernel, runtime, surface or catalog change.
 
 ## Acceptance
 
 - **AC-0 (D0, Architect).** Locate which match plans the trap and why
   the nested position reaches it; rule the repair.
-- **AC-1.** t0, ta, tg and th as rows with exec = run, and td, te, tf
-  kept as controls. A mutation reverting the repair returns the trap;
-  restore it byte-identically.
+- **AC-1.** t0, ta, tg and t2e as rows with exec = run at 12, th at 14;
+  td, te, tf kept as controls. Mutations, each restored byte-identically:
+  M1 (`ih_binder_count` returns `recursive_positions.len()`) returns the
+  trap; M2 (removing the `enter_match_branch` guard) lets a synthetic Node
+  view with `lifted_ih_positions = [1]` lower instead of refusing
+  `nested_lifted_ih_use`. A unit pin gives `Node : Nat -> List Tree ->
+  Tree` recursive_positions [] and lifted_ih_positions [1]; one existing
+  non-nested family keeps canonical-byte identical metadata.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 
 ## Stop conditions
 
-- The repair needs a runtime representation, kernel or interpreter
-  change.
-- AC-0 finds the interpreter, not native, is wrong.
+- Each returns to the Architect: the `nested_lifted_ih_use` refusal
+  fires on a row (s1); the shape/position disagreement fires for a family
+  in catalog/, examples/, conformance/ or a CLI fixture (s2); canonical
+  or golden churn on a family without nested positions (s3); any
+  ken-runtime source change (s4); a row still traps after the peel (s5).

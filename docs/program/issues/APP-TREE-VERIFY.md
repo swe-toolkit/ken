@@ -1,7 +1,7 @@
 ---
 id: APP-TREE-VERIFY
 title: "A second filesystem tool cannot reuse tree_mirror's generic pieces, because its checksum, manifest-line text and decimal rendering are example-local copies. Build tree_verify, which checks a finished mirror against WORK/MANIFEST with read-only authority, from catalog imports, moving each piece it needs into an owning package with its law"
-status: in-review
+status: merged
 owner: ergo
 size: M
 tier: T1
