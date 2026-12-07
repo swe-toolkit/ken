@@ -142,10 +142,12 @@ repeated fields. The result is:
   a comma-separated list, or any other nondigit. There is no machine-word
   overflow case in the decimal fold.
 
-This operation checks framing declarations, not the general syntax of an
-arbitrary `Field`; `read_request` separately checks every field's grammar.
-The `LengthBad` rule for transfer coding also keeps such a field out of
-`read_render_one_field` without changing its `LengthNone` premise.
+This specification observer checks framing declarations, not the general
+syntax of an arbitrary `Field`. It may construct the full declared `Nat`.
+`read_request` checks every field's grammar and uses the bounded decision
+in §1.3 instead of calling this observer. The `LengthBad` rule for transfer
+coding keeps such a field out of `read_render_one_field` without changing
+its `LengthNone` premise.
 
 [tchar]: https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2
 
@@ -162,15 +164,30 @@ looking at the next octet or noticing that input is empty:
    `ReadRefused RefusedMalformed`. Otherwise consume the octet and charge
    it to the head allowance.
 3. Processing the LF that completes the head exits the head phase, even
-   when it uses the last allowed octet. Classify the completed fields.
-   `LengthBad` gives `ReadRefused RefusedMalformed`. `LengthNone` selects
-   a zero-octet body; `LengthIs n` selects exactly `n` octets.
-4. Without inspecting body contents, compare the selected length to `b`.
-   If it exceeds `b`, return `ReadRefused RefusedBodyTooLarge` even when
-   no body octet is yet present. Otherwise return `ReadIncomplete` if the
-   input ends short of that length, or `ReadRequest request rest` once
-   exactly that many body octets are available. Leave every remaining
-   octet in `rest`, with no lookahead or validation of it.
+   when it uses the last allowed octet. Classify framing as in §1.2, but
+   do not evaluate `declared_length`. Check every decimal for syntax and
+   compare repeated declarations structurally after removing leading
+   zeros (all-zero values have the same normalized spelling). A malformed
+   or conflicting declaration, or any transfer-coding declaration, gives
+   `ReadRefused RefusedMalformed`, even if a valid declaration exceeds
+   `b`. No declaration selects a zero-octet body.
+4. For an agreed decimal, fold with the accumulator capped at `Suc b`.
+   Each multiply-add must saturate without first constructing a larger
+   `Nat`, including intermediate arithmetic. At the cap, remaining
+   digits do not increase it; they still participate in syntax checks
+   and declaration agreement. Equal capped results are not evidence of
+   agreement. A capped result of `Suc b` gives
+   `ReadRefused RefusedBodyTooLarge` without reading a body octet.
+   Otherwise return `ReadIncomplete` if fewer than the selected number
+   of octets are present, or `ReadRequest request rest` with exactly that
+   many body octets. Leave all of `rest` untouched.
+
+The framing decision must take work and space bounded by the head length
+and `b`, independent of the number denoted by the declaration. In
+particular no intermediate `Nat` for the declared body length exceeds
+`Suc b`. The cap does not constrain unrelated quantities such as the head
+allowance. The laws use `declared_length` extensionally; an equal result
+alone does not establish this resource bound.
 
 `render_head` writes the method, SP, target, SP, literal `HTTP/1.1` and
 CRLF, then each field as name, `:`, SP, value, CRLF, then the blank CRLF.
@@ -214,20 +231,23 @@ unchanged. The caller supplies no authoritative length. Use structural
 conversion.
 
 `declared_response_length` observes the **serialized** head, not a
-`Response` record or the renderer's intended fields. It checks the
-status line's version, separators, three-digit supported status, reason
-and CRLF, then reads the field grammar of §1.2. It stops at the blank
-CRLF, ignoring all bytes after it. Neither the field order nor their
-capitalization affects the length verdict. An incomplete or malformed
-head, transfer coding, or more than one length declaration gives
-`LengthBad`.
-A complete supported head without a length gives `LengthNone`; a single
-valid decimal length gives `LengthIs n`. For the observation, use the
-scalar decimal grammar of §1.2; the writer itself always uses canonical
-spelling. This operation neither parses a response body nor checks
-whether it is present. Law 4 ties this wire observation to the body
-passed to the writer; it must not calculate the observation from that
-body.
+`Response` record or the renderer's intended fields. The status line is
+exactly `HTTP/1.1`, SP, three ASCII decimal status digits, one SP, a
+reason, and CRLF. Supported statuses are 200 through 599 except 204, 205
+and 304, as in `response_ok`. The reason must satisfy `value_ok` with no
+high octets. It can be empty after the required SP; extra leading or
+trailing whitespace is not admitted. Then read the field grammar of
+§1.2 and stop at the blank CRLF, ignoring all bytes after it. Neither
+field order nor capitalization affects the length verdict.
+
+An incomplete or malformed head, transfer coding, or more than one
+length declaration gives `LengthBad`. A complete supported head without
+a length gives `LengthNone`; a single valid decimal length gives
+`LengthIs n`. Use the scalar decimal grammar of §1.2; the writer always
+uses canonical spelling. This observer builds the declared `Nat` in full
+and is not for untrusted peer input. On rendered output the number is the
+actual body length: law 4 ties it to the body passed to the writer. The
+observer neither reads the body nor checks whether it is present.
 
 ### 1.5 Completion laws
 
@@ -358,6 +378,11 @@ With one head octet still needed and no head allowance left it refuses;
 with one head octet still needed and allowance left it is incomplete. A
 complete head declaring five octets at body allowance four refuses before
 body input; at allowance five with only three body octets it is incomplete.
+A valid decimal declaration far above body allowance 1024 must give
+`ReadRefused RefusedBodyTooLarge` while respecting the §1.3 cap. A
+nondigit after saturation or a different oversize duplicate must still
+give `ReadRefused RefusedMalformed`. Check the bound as well as the
+result: an uncapped fold can compute the same result eventually.
 A field `X-Tag:` is admissible and its read value is empty; the otherwise
 identical `X(Tag:` is malformed. For the response writer, an admitted
 response with twelve body octets emits `Content-Length: 12`, including
