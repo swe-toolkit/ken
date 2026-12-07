@@ -995,17 +995,15 @@ selector is specified in §1.4, not §2.
 - Effect interfaces (`../30-surface/36`):
   `IO`/`FS`/`Net`/`Clock`/`Console`/`Rand` — the **boundary primitive** is
   built-in (`30 §3`); the typed effect surface over it is package Ken.
-- Serialization (`../30-surface/38 §1`): **`71-serialization.md`** §1
-  (SPEC-SERIALIZATION-ROUND-TRIP-CONTRACT) pins a pure
-  `Data.Serialization.JsonCodec` over the full existing six-constructor
-  `Json` carrier. Opaque `String`/`Int` payload tokens and a structural
-  decoder support four theorems checked in Architect D0: decode
-  after encode, trailing-input refusal, empty-input refusal and
-  stray-array-close refusal. Objects preserve member order and duplicate
-  keys; duplicate-key rejection is deferred. The JSON character/byte
-  and UTF-8 layer, generic `Encode`/`Decode` derivation and Merkle hashing
-  remain separate. §1 specifies a prospective package, not landed
-  catalog code, a shipped conformance seed, CI or a trusted-base delta.
+- [Serialization](71-serialization.md): §1 specifies the landed
+  `Data.Serialization.JsonCodec` over the existing `Json` carrier with
+  opaque `String` and `Int` leaves. §2 specifies the separate integral
+  `Data.Serialization.JsonText` codec over octet leaves. Both preserve
+  array and member order and duplicate keys. The text reader returns a
+  value and exact remainder or a typed refusal. Its completion laws
+  require checked catalog bodies; AC-0 checked only a reduced witness.
+  UTF-8 validation, fractional and exponent numbers, and a bridge to
+  `Json` are deferred.
 - Protocol encoding: [§73](73-protocol-encoding.md) specifies
   `Protocol.Encoding.Varint`, a pure unsigned base-128 codec over
   structural octets. Its completion laws cover round trip with an exact
