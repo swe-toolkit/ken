@@ -10669,6 +10669,43 @@ mod px7l_tests {
         }
     }
 
+    // Transition sentinel: retire when native erasure supports lifted IHs.
+    // Exercises the branch-entry guard directly, without the classifier.
+    #[test]
+    fn match_branch_rejects_runtime_use_of_lifted_ih() {
+        let family = StableSymbol::declaration("nested_ih", &[], "Tree");
+        let root = StableSymbol::declaration("nested_ih", &[], "main");
+        let constructor = checked_core::CheckedCoreConstructorView {
+            lifted_ih_positions: vec![1],
+            ..constructor_view(&family, "Node", 0, 2)
+        };
+        let method = |de_bruijn_index| {
+            arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(
+                CheckedCoreBodyTerm::Variable { de_bruijn_index },
+            )))
+        };
+        let field = method(1);
+        let (body, peeled, _) =
+            enter_match_branch(&field, &constructor, false, Vec::new(), false, None, &root)
+                .expect("a field reference does not use the IH");
+        assert_eq!(peeled, 3);
+        assert!(matches!(
+            body,
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 }
+        ));
+
+        let ih = method(0);
+        let result = enter_match_branch(&ih, &constructor, false, Vec::new(), false, None, &root);
+        match result {
+            Err(ErasureError::ExpressionLowering { symbol, lane, .. }) => {
+                assert_eq!(symbol, root);
+                assert_eq!(lane, "nested_lifted_ih_use");
+            }
+            Ok(_) => panic!("lifted IH was admitted at branch entry"),
+            Err(other) => panic!("unexpected branch-entry error: {other:?}"),
+        }
+    }
+
     fn arch_nest_match_on(index: usize, family: &StableSymbol) -> CheckedCoreBodyTerm {
         CheckedCoreBodyTerm::Match(checked_core::CheckedCoreMatchView {
             family_symbol: family.clone(),

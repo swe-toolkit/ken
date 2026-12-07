@@ -7754,6 +7754,30 @@ proc main
         }
     }
 
+    // Durable invariant: read the actual emitted record for a checked Node.
+    // This does not exercise erasure or claim a runtime representation for its IH.
+    #[test]
+    fn node_metadata_separates_lifted_ih_from_direct_recursion() {
+        let mut env = ElabEnv::new().expect("prelude");
+        let tree_id = env
+            .elaborate_decl("data Tree : Type where { Node : Nat -> List Tree -> Tree }")
+            .expect("checked Tree declaration");
+        let (symbols, _) = stable_symbols_for_env("nested_ih_metadata", &env, false).unwrap();
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        add_data_metadata(&env, &symbols, &BTreeSet::new(), &mut semantic);
+        let [node] = semantic.data_metadata[&symbols[&tree_id]].constructors.as_slice() else {
+            panic!("Tree should have the declared Node constructor");
+        };
+        assert_eq!(
+            node.symbol,
+            StableSymbol::constructor(&symbols[&tree_id], "Node")
+        );
+        assert_eq!(node.argument_count, 2);
+        assert!(node.recursive_positions.is_empty());
+        assert_eq!(node.lifted_ih_positions, [1]);
+        assert_eq!(node.lowerability, LowerabilityStatus::Supported);
+    }
+
     #[test]
     fn native_literal_metadata_uses_only_live_checked_provenance_after_rollback() {
         let mut env = ElabEnv::new().expect("prelude");
