@@ -186,6 +186,8 @@ const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 /// Transition sentinel: retire or retarget when native erasure binds the
 /// checked recursive invocation in `walk_complete_batches`. A different
 /// first refusal is not evidence of this boundary.
+/// Source: this WP's AC-1 and Architect D4 ruling `evt_2zb3ypy5p3xdq`; this
+/// is a diagnostic transition sentinel, not a normative behavior vector.
 #[test]
 fn tree_mirror_native_refuses_recursive_invocation_mismatch() {
     use ken_elaborator::checked_core::StableSymbol;
