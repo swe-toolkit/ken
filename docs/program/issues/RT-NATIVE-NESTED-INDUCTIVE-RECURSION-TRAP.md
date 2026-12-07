@@ -130,6 +130,27 @@ with rows. No kernel, runtime, surface or catalog change.
   is rejected. Lifted-IH native realization is the separate WP
   `LANG-NESTED-LIFTED-IH-NATIVE-USE`. a8 is located on the candidate with
   the lane removed. §1a stays at 4.
+- **AC-1 disposition** (Architect `evt_2k55hwecqjkss`, Steward
+  `evt_2t3rfwmk2wev3`, tl restored `evt_2jne85pqqpcfx`). tg (12) and th
+  (14) are exec = run rows. a8, ta, t2e and tl pin the E0074
+  `nested_lifted_ih_use` refusal at leftmost with no artifact and the
+  interpreter at 12, and t0 pins it at deepen. td, te and tf are controls. M1, M2 and the unit
+  pin are unchanged. There is no scrutinee-only special case. The
+  positive forms of a8, t0, ta and t2e move to
+  `LANG-NESTED-LIFTED-IH-NATIVE-USE`.
+- **nc14 rows** (Architect `evt_6nmff3hqp38y2`, Steward
+  `evt_1f8s7w0n08da2`). The four `nc14_data_match_lowering` rows that call
+  `assert_nested_checked_pipeline_nat` (bag rose 3, join residual 3,
+  dropped join 1, liftrose) split on two paths. Native preparation (P) is
+  preparation or emission without execution, so each row pins the exact
+  `MissingClosureMetadata { section: "nested_lifted_ih_use" }` refusal
+  naming liftSize. The interpreter result (I) is a real execution and is
+  kept: each row asserts its interpreter value first, through
+  `assert_nested_refused_native_keeps_interpreter_nat`, and the shared
+  helper is unchanged for other callers. Before QA, the four-test filter
+  confirms every interpreter value equals main's. Any difference is an
+  interpreter regression: stop and return. The removed native assertions
+  move to the successor. §1a stays at 4.
 
 ## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
 
