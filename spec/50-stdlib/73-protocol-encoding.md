@@ -1,9 +1,9 @@
-# Protocol encoding: unsigned varints
+# Protocol encoding: unsigned varints and frames
 
-> **Status: DRAFT v0 (SPEC-ENCODING-VARINT-FRAMING §1).** The catalog
-> package checks all three completion laws, including `incomplete_prefix`.
-> The exact trusted `GlobalId` set was unchanged across the Varint load
-> (§1.4). Length-prefixed framing is a separate follow-on.
+> **Status: DRAFT v0.** The Varint catalog package checks all three §1
+> completion laws with unchanged trusted `GlobalId` identities (§1.4).
+> §2 specifies the separate Frame package. Its AC-0 scratch development
+> checks `unframe_frame` only; the remaining catalog proofs are required.
 
 ## 1. Unsigned varints
 
@@ -13,7 +13,7 @@ Encoding domain. Its catalog home is
 proof vocabulary and Data types and operations; it adds no reverse
 Protocol dependency. It works on `List Octet`, not a host byte stream.
 The intended client is the `kv_service` record log, which will use this
-codec for lengths through the next length-prefixed framing package.
+codec for lengths through the separate framing package in §2.
 
 ### 1.1 Public types and operations
 
@@ -183,30 +183,127 @@ under `Refl`; the accepted `decode_zero_with_trailing_octet` control uses
 `Refl` on a non-nullary `VarintValue` goal. This is package-test evidence,
 not official conformance execution.
 
-## 2. Deferred byte bridge and length-prefixed framing
+## 2. Length-prefixed frames and the host-byte boundary
 
-The primitive interfaces `bytes_to_list` and `list_to_bytes` expose
-`List UInt8`, not `List Octet` (see the
+`Protocol.Encoding.Frame` is a separate package at
+`catalog/packages/Protocol/Encoding/Frame.ken.md`. The `kv_service` record
+log uses it to split one record from following input and distinguish a
+torn tail from a malformed length. Frame uses Varint's structural
+`Octet`, operations and laws without changing that package's exports.
+
+### 2.1 Public types and operations
+
+```ken
+pub data FrameResult : Type where {
+  FrameValue : (payload : List Octet) → (rest : List Octet) → FrameResult;
+  FrameIncomplete : FrameResult;
+  FrameMalformed : FrameResult
+}
+
+export FrameValue, FrameIncomplete, FrameMalformed
+
+pub fn frame (payload : List Octet) : List Octet
+pub fn unframe (input : List Octet) : FrameResult
+```
+
+`frame payload` is `list_append Octet (encode (length Octet payload))
+payload`: the canonical Varint length followed by the payload unchanged.
+The length counts octets, not characters or records. The empty payload
+still has a length prefix: the one-octet encoding of zero.
+
+`unframe` decodes one length at the head. Its entire outcome mapping is:
+
+- `VarintIncomplete` becomes `FrameIncomplete`, including empty input.
+- `VarintMalformed` becomes `FrameMalformed`. The reader does not try to
+  resynchronize or reinterpret the input as a payload.
+- `VarintValue n mid` requests exactly the first `n` octets of `mid`. If
+  fewer are present, return `FrameIncomplete`. Otherwise return
+  `FrameValue payload rest` with exactly those octets in `payload` and
+  every later octet unchanged in `rest`. For `n = 0`, `payload` is empty
+  and `rest` is all of `mid`. Neither the payload nor the remainder is
+  interpreted. Only a malformed length can produce `FrameMalformed`.
+
+### 2.2 Completion laws
+
+All three laws require checked public bodies in Frame without changing
+its providers' exact trusted identity set. `length` and `list_append`
+are the existing operations from `Data.Collections.List` and
+`Data.Collections.Derived`, respectively. The numbering continues §1;
+these are Frame laws, not additional Varint laws.
+
+4. `unframe_frame` lets a log reader recover the record just written
+   without consuming any of the next record.
+
+```ken
+pub theorem unframe_frame
+      (payload : List Octet) (rest : List Octet)
+    : Equal FrameResult
+        (unframe (list_append Octet (frame payload) rest))
+        (FrameValue payload rest)
+```
+
+5. `frame_canonical` identifies the exact consumed spelling on a
+   successful read, so a log reader can reconstruct its input from the
+   returned record and suffix.
+
+```ken
+pub theorem frame_canonical
+      (input : List Octet) (payload : List Octet) (rest : List Octet)
+    : Equal FrameResult (unframe input) (FrameValue payload rest)
+      → Equal (List Octet) input (list_append Octet (frame payload) rest)
+```
+
+6. `frame_incomplete_prefix` lets the reader wait on a torn record
+   rather than report a malformed length. The nonempty suffix witnesses
+   strictness. The cut may be before the first length octet, within the
+   length, at its end when the payload is nonempty, or inside the payload.
+   This is not a law about extending arbitrary malformed input.
+
+```ken
+pub theorem frame_incomplete_prefix
+      (payload : List Octet) (pre : List Octet) (o : Octet) (post : List Octet)
+    : Equal (List Octet) (list_append Octet pre (Cons Octet o post)) (frame payload)
+      → Equal FrameResult (unframe pre) FrameIncomplete
+```
+
+For law 4, reassociate with the public `list_append::assoc`, use
+`decode_encode`, and induct on the payload to show that taking that
+many octets recovers it without taking any of the suffix. For law 5, a
+successful split of `mid` gives `mid = payload ++ rest` and
+`n = length Octet payload`;
+`encode_decode` then recovers the original input. For law 6, a strict cut
+before the length ends uses Varint's `incomplete_prefix`. A cut at or
+beyond the end of the length uses `decode_encode` to expose a strict
+payload prefix, which is shorter than the declared length. An empty
+payload has no strict cut at the end of its length.
+
+### 2.3 Evidence and limits
+
+Architect AC-0 (`evt_1t8gm89zxrtn6`) checked law 4 in scratch on
+`754b5482aa185e53b773304f3548319103616d16` (`ken check`, rc 0). The
+scoped `arch_frame_d0` harness found the law package-owned, Transparent
+and outside the trusted base. The scratch package added no `Axiom`.
+The exact trusted `GlobalId` set stayed at the same 114 identities
+across the Frame load and the client rows.
+Laws 5 and 6 were not checked as open theorems in AC-0.
+
+Closed scratch rows used payload lengths zero, one and 128, leaving one
+trailing octet untouched in each case. A cut in the two-octet length
+and cuts in the payload gave `FrameIncomplete`; a non-minimal length
+spelling gave `FrameMalformed`. Wrong remainder, malformed-on-cut and
+accept-the-non-minimal claims were refused in the scratch harness.
+These are not catalog acceptance, official conformance or CI results.
+
+The laws are about values, not resource use. Varint's `decode` produces a
+structural `Nat`. An input-length limit alone does not cap that allocation
+at the caller's payload budget. This package is not a bounded reader for
+untrusted or damaged input. Such a client needs a separate bounded-reader
+contract; it must not infer one from laws 4–6.
+
+The laws apply only to `List Octet`. `bytes_to_list` and `list_to_bytes`
+expose `List UInt8`, not `List Octet` (see the
 [primitive registry](../10-kernel/18a-primitive-registry.md)). Their
-existing inverse facts say nothing about individual bits. No new trusted
-`UInt8` or `Bytes` fact, bridge export, or bridge Completion law belongs
-here. An adapter between `Octet` and `UInt8`, and hence `Bytes`, is
-unproved glue deferred to the first actual byte-stream client. A
-request to give it a law that requires a new trusted fact goes to the
-operator, not into this package's proof inventory.
-
-The next length-prefixed framing work package carries the `kv_service`
-record-log witness forward. Its writer prefixes a payload with the
-canonical encoding of its octet length; its reader decodes that length,
-then separates the payload from any following input. The follow-on
-must settle the framing operations' public signatures and its own
-Completion laws. The carried obligations are:
-
-4. `unframe_frame`: read the payload just framed and leave the suffix.
-5. `frame_canonical`: a successful read identifies the exact canonical
-   frame followed by the reported suffix.
-6. `frame_incomplete_prefix`: a strict prefix of a canonical frame is
-   incomplete, whether the split cuts the length or the payload.
-
-These are not Varint exports or proved laws of this package. The framing
-work does not inherit any claim of a proved bridge to host bytes.
+inverse facts do not relate individual bits across the two octet types.
+A client reading host `Bytes` relies on an unproved `UInt8`-to-`Octet`
+adapter. The reverse adapter is likewise unproved client glue. Frame
+adds no bridge export, trusted fact, or proof about host bytes.
