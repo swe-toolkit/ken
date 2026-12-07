@@ -7,9 +7,11 @@ Architect AC-0: `evt_7qge9qddm64f8`, exact base
 `fffe42d9f6a530573ec131d62b4ca9b67f10dfea`.
 Architect AC-4 clarification: `evt_3dwqq0vn96h9z`.
 
-Timer wire identities, reply admission and C ABI records are covered in
-`seed-readiness-wait.md`. Lifetime-plan and registration-binding rows are
-in `conformance/behavioral/resource-lifetime/seed-resource-lifetime.md`
+Timer wire identities and reply admission are covered in
+`seed-readiness-wait.md`. Native C ABI and parity rows below follow
+Architect AC-0 `evt_62tcbtq7edt3c` (increment B). Lifetime-plan and
+registration-binding rows are in
+`conformance/behavioral/resource-lifetime/seed-resource-lifetime.md`
 (RL-H and RL-I).
 
 ## Timing discipline
@@ -235,7 +237,7 @@ boundary.
 - why: OneShot suppresses another report until re-armed, even though the
   timer's unread count continues to accumulate.
 
-## Admission, invalid inputs, release, and native refusal
+## Admission, invalid inputs, and release
 
 ### `surface/ffi-io/monotonic-timer-admits-only-readable-interest`
 
@@ -287,37 +289,140 @@ boundary.
 - why: ordinary resource admission precedes timer operations and
   readiness registration.
 
-### `surface/ffi-io/monotonic-timer-native-build-refuses-by-typed-cause`
+## Timer C ABI (increment B)
+
+### `surface/ffi-io/monotonic-timer-native-c-abi`
 
 - promise class: normative compatibility vector.
-- spec: §1.16.6 native lane; Architect AC-4 clarification
-  `evt_3dwqq0vn96h9z`.
-- given: use a checked timer-only source program. Open a timer with
-  `with_monotonic_timer`, arm it with `period = None` and `first` equal to
-  the expression below, take and require `WouldBlock`, disarm, then return
-  process status `0`. Do not use a readiness set, `ReadinessWait`, or any
-  other represented-unavailable operation. Native-build this source and run
-  the same source in the interpreter. Also build and run the existing
-  stream-only native control from `seed-stream-socket.md`.
+- spec: `38 §1.16.5–6`.
+- given: check the C catalog and probe, gate and request decoder for Open
+  (`0x0909`, `UnitRequestV1`), Arm (`0x090A`,
+  `MonotonicTimerArmRequestV1`), Disarm (`0x090B`) and Take (`0x090C`),
+  the last two using `MonotonicTimerRequestV1 { timer }`. Use records
+  suited to each operation, including a nonzero timer field where used.
+- expect: all four catalog entries are `native` and the gate admits each.
+  The decoder binds `Target(timer)` for Arm, Disarm and Take, with no
+  resource input for Open. The Arm record has five `uint64_t` fields in
+  this order: `timer`, `first`, `first_in_domain`, `period`, `period_kind`.
+  Check probe size (40 bytes), `uint64_t` alignment, and byte offsets
+  `0, 8, 16, 24, 32` respectively. Disarm and Take retain their single
+  `uint64_t timer` field. Open has no fields.
+- expect: Open admits its resource reply as the checked timer kind.
+  Arm and Disarm admit Unit as `Ok MkUnit`, not C WouldBlock or EventCount.
+  Take admits C count tag 16 with the exact unsigned `detail`, or C
+  WouldBlock tag 14; it does not admit Unit. Count tag 16 is malformed
+  for Open as well as Arm and Disarm. Inspect the selected checked reply:
+  `Completed` with the unsigned child, or nullary `WouldBlock`.
+- why: separate request and reply observations keep a lane-status check
+  from passing without the ABI and operation-local reply checks.
 
-  ```ken
-  Deadline.MkDeadline
-    (MonotonicInstant.MkMonotonicInstant 1000000000000000000)
-  ```
-- expect: the interpreter's Take returns
-  `Ok (Nonblocking.WouldBlock UInt64)` and the client exits `0`. The native
-  build exits `1` with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`), naming a timer `FSOp` code in `2313..=2316`
-  and a reason ending in `::FSOp.<code> is a represented unavailable lane`;
-  it produces no executable artifact. Which timer operation is refused
-  first is not pinned. The stream-only control builds and exchanges bytes.
-- control: the interpreter run proves the timer-only source is a valid
-  executable client; the stream-only native client rules out blanket native
-  refusal. Excluding readiness operations prevents an unrelated `N0001` from
-  satisfying the timer refusal.
-- why: the four timer operations are represented but unavailable on the native
-  lane. A successful native timer route, or any refusal outside the timer-code
-  range, fails this case.
+### `surface/ffi-io/monotonic-timer-native-arm-domain-layout`
+
+- promise class: normative compatibility vector.
+- spec: `38 §1.16.6`, Arm C-record decoder and executor ordering.
+- given: at the ABI decoder, hold `timer` fixed and vary the remaining
+  four fields independently as below. Each field is a `uint64_t`.
+
+| `first` | `first_in_domain` | `period` | `period_kind` | Expected canonical `(first, period)` |
+|---|---|---|---|---|
+| 123 | 1 | 0 | 0 | `(Some(123), None)` |
+| 0 | 0 | 0 | 0 | `(None, None)` |
+| 0 | 1 | 0 | 0 | `(Some(0), None)` |
+| 123 | 1 | 0 | 1 | `(Some(123), Some(None))` |
+| 123 | 1 | 0 | 2 | `(Some(123), Some(Some(0)))` |
+| 123 | 1 | 10 | 2 | `(Some(123), Some(Some(10)))` |
+| `2^64-1` | 1 | `2^64-1` | 2 | `(Some(2^64-1), Some(Some(2^64-1)))` |
+
+- expect: each decodes as written, including out-of-domain or zero
+  operands that the executor will reject on a held timer. Test the
+  malformed neighbors below, keeping all other fields valid; each
+  returns ABI `Err(-1)` without reaching the executor.
+
+| Malformed variant | Accepted control |
+|---|---|
+| `first_in_domain = 2` | `first_in_domain = 1` with the same `first = 123` |
+| `first = 123`, `first_in_domain = 0` | `first = 0` at the same discriminant |
+| `period_kind = 3` | `period_kind = 2` with the same `period = 0` |
+| `period = 10`, `period_kind = 0` | `period = 0` at the same discriminant |
+| `period = 10`, `period_kind = 1` | `period = 0` at the same discriminant |
+| Old 24-byte Arm record, or a wrong-size record | Complete five-field Arm record |
+
+- why: each discriminant and each required-zero position has a control.
+  The valid zero-period and absent-period encodings decode differently;
+  neither may be refused or collapsed by the ABI.
+
+## Native timer parity (increment B)
+
+For b1–b5, compare stdout, stderr and exit status from paired native and
+interpreter runs of the same checked program with the same arguments.
+Require each run to satisfy the named observations, not merely to match
+the other run. The interpreter control keeps its existing name:
+`checked_monotonic_timer_expiry_counts_and_invalid_operands`. Use the
+shared executor's timer results; do not resample a clock or count
+readiness reports in lowering.
+
+### `surface/ffi-io/monotonic-timer-native-one-shot` (b1)
+
+- promise class: durable lane parity.
+- spec: §1.16.6.
+- given: on a fresh timer, arm a due one-shot (`period = None`). Use
+  readiness to establish the expiry, then Take twice.
+- expect: the first Take is `Completed 1`; the second is `WouldBlock`.
+  A readiness report alone does not establish either count observation.
+
+### `surface/ffi-io/monotonic-timer-native-disarm-before-expiry` (b2)
+
+- promise class: durable lane parity.
+- spec: §1.16.6.
+- given: arm a fresh timer for a far-future first instant, disarm, then
+  sample the same-process clock and Take.
+- expect: Arm and Disarm succeed; the post-Disarm sample is still before
+  the armed first instant and Take returns `WouldBlock`. A short delay
+  is not evidence that Disarm happened before expiry.
+
+### `surface/ffi-io/monotonic-timer-native-replaces-unread-schedule` (b3)
+
+- promise class: durable lane parity.
+- spec: §1.16.6.
+- given: arm a due one-shot and observe its readiness without taking.
+  Arm a new future one-shot. Before the new deadline, attempt Take;
+  then wait for the new schedule and Take again. Use same-process
+  deadlines and a clock witness that the first Take was pre-expiry.
+- expect: the pre-expiry Take is `WouldBlock`, proving the old unread
+  expiry was discarded; the new schedule reports readiness and Take
+  returns `Completed 1`. A Disarm alone cannot pass the second check.
+  This is timer Arm replacement, not `ReadinessRearm`.
+
+### `surface/ffi-io/monotonic-timer-native-periodic-lower-bound` (b4)
+
+- promise class: durable lane parity.
+- spec: §1.16.6.
+- given: arm a due periodic start with the interpreter fixture's 10 ms
+  period. Sample the same-process clock after Arm and use a `sleep_until`
+  barrier at that reading plus the existing 50 ms wait budget. Then Take.
+- expect: `Completed k` with `k >= 2`. Assert the predicate before
+  returning a stable success status; do not print or compare raw counts
+  across runs. Do not widen the existing lower-bound margin to get a
+  pass; a wider margin is a stop under AC-0.
+- control: mutation MB1 substitutes `1` for a successful native count.
+  It must fail the predicate. Restore the emitter byte-identically.
+
+### `surface/ffi-io/monotonic-timer-native-domain-after-admission` (b5)
+
+- promise class: durable lane parity.
+- spec: §1.16.6, admission before operand validation.
+- given: on a held timer, try an out-of-domain first instant, `Some 0`
+  with a valid first instant, and an out-of-domain period with a valid
+  first instant in separate Arm calls. Then use a released timer with
+  invalid operands to check the same order at the resource boundary.
+- expect: each held attempt produces `ResourceHostIO IOError.InvalidInput`
+  and no timer syscall; the released case produces `ResourceError.Closed`,
+  not `InvalidInput` or an ABI failure. Use the ABI rows above to check
+  that the corresponding well-formed C records reach that boundary.
+- control: a valid first instant and absent period on a held timer return
+  `Ok MkUnit`. Mutation MB2 maps only supplied `Some 0` to `period_kind = 0`;
+  that native attempt incorrectly succeeds and must fail this row.
+  Restore the emitter byte-identically.
 
 ## Residual and evidence boundary
 
@@ -326,8 +431,7 @@ A `ReadinessExpired` result between reports does not assert that the timer's
 count is zero. The seed does not promise an upper bound on timer lateness
 or an exact periodic count. The exact one-shot count is one.
 
-These are authored expectations from Architect AC-0 and the Ken
-specification. The assigned base does not yet contain the timer
-implementation or §1.16.6 child. No seed was run, and no official
-conformance execution, test, CI, publication, or landing is claimed.
-No external reference was consulted or copied.
+These are authored expectations from the Ken specification and the
+adopted AC-0, not measurements of either native increment. No seed was
+run, and no official conformance execution, test, CI, publication, or
+landing is claimed. No external reference was consulted or copied.

@@ -2974,21 +2974,21 @@ admission of either its own grant or another live member's grant.
 
 #### 1.16.4 Lane refusal, integration and successors
 
-`ReadinessRearm` and the event-counter, timer and signal-claim operations
-are nonambient and remain `RepresentedUnavailable`. The shared executor
-admits them through `executor_admits` on the interpreter lane. They are
-not in `CRANELIFT_HOST_EFFECT_CONSUMERS_V1` and have no native emitters.
 The `represented_unavailable_lane` check in returned-`Vis` planning and
-effect lowering refuses a native build that uses them with `N0001`
-(`native.fragment`, `LoweringCause::Fragment`):
+effect lowering refuses a native build that uses an unavailable lane with
+`N0001` (`native.fragment`, `LoweringCause::Fragment`):
 `effect <owner>::FSOp.<code> is a represented unavailable lane`.
-The decimal code is 2309 for rearm, 2310–2312 for event counters
-(§1.16.5), 2313–2316 for timers (§1.16.6), and 2317–2318 for signal
-claims (§1.16.7). In the C ABI catalog, `ReadinessRearm` (`0x0905`) is
-`unavailable` and uses the same record shape as `ReadinessDeregister`.
 The `require_native_operation_v1` gate refuses unavailable operations
 with `OperationUnavailable`; the native request decoder refuses them
-with `Err(-3)`. The stream-only native control remains admitted.
+with `Err(-3)`. See §1.16.7 for the separate signal-claim contract.
+
+`ReadinessRearm` (decimal 2309, `0x0905`) is `NativeTested` and uses the
+same C ABI request record as `ReadinessDeregister`. The event-counter
+and timer native promotions are separate: increment A adds the three
+counter operations of §1.16.5; increment B adds the four timer
+operations and replaces the Arm request record as in §1.16.6. Each
+increment updates its own native operation roster, interpreter exception
+entries and refusal controls. Do not add a literal roster-count pin.
 
 **Native parity.** `ReadinessOpen`, `ReadinessRegister`,
 `ReadinessDeregister` and `ReadinessWait` (codes `0x0901`–`0x0904` in
@@ -3003,13 +3003,11 @@ shared executor admits the set before returning `InvalidInput` for an
 out-of-domain deadline, as required by §1.16.3 step 1.
 
 `LevelTriggered`, `EdgeTriggered` and `OneShot` all pass through native
-registration to the same host fit checks. For `EdgeTriggered` and
-`OneShot`, this parity contract covers registration and the first
-readiness report for an otherwise native-eligible program. It does not
-extend to a cycle that uses `ReadinessRearm` or nonblocking socket drain
-(§1.13.4); both remain `RepresentedUnavailable`. The `MODES` fixture uses
-rearm and no nonblocking drain, so its native build still refuses with
-`N0001` at `FSOp.2309`, not at a registration mode. No new kernel rule,
+registration to the same host fit checks. Registration and the first
+readiness report have parity in an otherwise native-eligible program.
+`ReadinessRearm` also uses the same one-shot re-arm contract on both lanes;
+its native use does not imply support for any other operation used by the
+program or amend the socket-drain contract (§1.13.4). No new kernel rule,
 trusted postulate or host facility is authorized.
 
 Inc A introduces the host operations and Ken surface together, not in
@@ -3219,13 +3217,11 @@ or descriptor. Wrap a `ResourceHostIO` cause with `MkSystemError` using
 original `IOError` and `NoSafeContext`. No `IOError` case is added;
 other `ResourceError` cases remain resource errors.
 
-**Lane and C ABI.** All three operations are nonambient,
-`RepresentedUnavailable` and admitted by `executor_admits` on the
-interpreter lane only. They require no capability grant and use the
-`Fs` effect family (`[FS]`). They have no Cranelift consumers or native
-emitters. The §1.16.4 native diagnostic applies to each, with its
-corresponding decimal code 2310, 2311 or 2312. The C ABI catalog appends
-these `unavailable` rows after `ReadinessRearm`:
+**Lane and C ABI (increment A).** All three operations are nonambient
+and `NativeTested` with C ABI availability `native`. The shared executor
+admits them on both lanes. They require no capability grant and use the
+`Fs` effect family (`[FS]`). The C ABI catalog entries after
+`ReadinessRearm` use these request records:
 
 | Operation | Code | Request record | Fields |
 |---|---|---|---|
@@ -3233,13 +3229,28 @@ these `unavailable` rows after `ReadinessRearm`:
 | `EventCounterAdd` | `0907` | `EventCounterAddRequestV1` | `uint64_t counter; uint64_t amount;` |
 | `EventCounterTake` | `0908` | `EventCounterTakeRequestV1` | `uint64_t counter;` |
 
-The C ABI gate refuses these operations with `OperationUnavailable`,
-and the native request decoder refuses them with `Err(-3)`. Add only
-the exhaustive unavailable arms and the resource-kind role for native
-planning; no native-tested or consumer rows are added. The §1.16.4
-consumer census applies to the appended kind, operations and reply.
-This contract adds no second thread, signal handler, kernel rule or
-trusted postulate.
+The Add record carries the full `u64` amount range. The shared executor
+checks the invalid endpoints after resource admission, not in the ABI
+request decoder.
+
+The C discriminator `reply.event_count = 16` encodes `EventCount(n)`
+with the exact unsigned `u64` in `HostReplyV1.detail`. This is not
+canonical wire tag 22. The native reply decoder admits C tag 16 only for
+`EventCounterTake` and `MonotonicTimerTake`; for other operations it is
+malformed. C `reply.would_block = 14` is likewise distinct from wire
+tag 21. Open's resource reply becomes `Ok` of a token of the checked
+`EventCounter` kind. Add's unit reply becomes
+`Ok (Nonblocking.Completed Unit MkUnit)`; its WouldBlock reply becomes
+`Ok (Nonblocking.WouldBlock Unit)`. Take's count reply becomes
+`Ok (Nonblocking.Completed UInt64 n)`, lowering the count as unsigned,
+never through a signed cast; its WouldBlock reply becomes
+`Ok (Nonblocking.WouldBlock UInt64)`.
+
+In native lowering, build only the selected alternative: the interned
+`NonblockingCompleted` has one child, and `NonblockingWouldBlock` is
+nullary. Keep the existing resource-error route and operation-local
+reply checks. This contract adds no second thread, signal handler,
+kernel rule or trusted postulate.
 
 #### 1.16.6 Monotonic timers
 
@@ -3421,30 +3432,52 @@ it contains no token or descriptor. Wrap `ResourceHostIO` with
 Other `ResourceError` cases remain resource errors; no `IOError` case
 is added.
 
-**Lane and C ABI.** All four operations are nonambient, require no
-grant, use the `Fs` family and are `RepresentedUnavailable`. The shared
-executor admits them on the interpreter lane, with no native emitters
-or Cranelift consumers. The `N0001` refusal in §1.16.4 applies to each
-with its corresponding decimal code 2313–2316. The C ABI catalog
-appends these `unavailable` rows after `EventCounterTake`:
+**Lane and C ABI (increment B).** All four operations are nonambient,
+require no grant and use the `Fs` family (`[FS]`). They are
+`NativeTested`, with C ABI availability `native`, on the same shared
+executor as the interpreter. The C ABI catalog entries after
+`EventCounterTake` use these request records:
 
 | Operation | Code | Request record | Fields |
 |---|---|---|---|
 | `MonotonicTimerOpen` | `0909` | `UnitRequestV1` | none |
-| `MonotonicTimerArm` | `090A` | `MonotonicTimerArmRequestV1` | `uint64_t timer; uint64_t first; uint64_t period;` |
+| `MonotonicTimerArm` | `090A` | `MonotonicTimerArmRequestV1` | `uint64_t timer; uint64_t first; uint64_t first_in_domain; uint64_t period; uint64_t period_kind;` |
 | `MonotonicTimerDisarm` | `090B` | `MonotonicTimerRequestV1` | `uint64_t timer;` |
 | `MonotonicTimerTake` | `090C` | `MonotonicTimerRequestV1` | `uint64_t timer;` |
 
-These records carry plain unsigned 64-bit operands. In the C record
-only, period zero denotes no period; native operand-domain encoding is
-left to a future native slice. The C ABI gate refuses these operations
-with `OperationUnavailable`; the native request decoder refuses them
-with `Err(-3)`. Add only exhaustive unavailable arms and the kind role
-for native planning. The §1.16.4 consumer census applies to the appended
-kind and operations, without new native-tested or consumer rows.
-No existing kind's interests, report masks, events or wire encodings
-change. No §1.15 clock operation changes, and no second thread, signal
-handler, wall clock, kernel rule or trusted postulate is introduced.
+The five-field Arm record replaces the old record. There is no second
+size-selected form. The C catalog and probe attest the record's size,
+alignment and each field offset in the given order. Decode `timer` as
+`Target(timer)` and the other fields as the existing canonical operands:
+
+| Discriminant | Required payload | Canonical operand |
+|---|---|---|
+| `first_in_domain = 1` | any `first` | `first = Some(first)` |
+| `first_in_domain = 0` | `first = 0` | `first = None` |
+| `period_kind = 0` | `period = 0` | `period = None` |
+| `period_kind = 1` | `period = 0` | `period = Some(None)` |
+| `period_kind = 2` | any `period`, including zero | `period = Some(Some(period))` |
+
+A wrong record layout, any other discriminant, or a nonzero payload where
+zero is required is malformed at the ABI (`Err(-1)`). Valid records with
+`first = None`, `period = Some(None)` or `period = Some(Some(0))` are
+not ABI errors. Pass those operands to the shared executor: it admits
+the resource first, so a released timer returns `Closed` before an
+operand could produce `ResourceHostIO IOError.InvalidInput`. An admitted
+timer with those operands returns `InvalidInput` before any syscall.
+
+Open's resource reply becomes `Ok` of a token of the checked
+`MonotonicTimer` kind. Arm and Disarm accept the unit reply as
+`Ok MkUnit` and do not admit WouldBlock. Take uses the C count and
+WouldBlock mappings of §1.16.5, with the same unsigned count lowering,
+selected alternative and resource-error route. Native code marshals
+the request and decodes the reply; the executor alone performs the
+§1.16.6 clock translation and returns the kernel's eight-byte count.
+There is no native clock resampling, count reconstruction, or counting
+of readiness reports. No existing kind's interests, report masks,
+events or wire encodings change. No §1.15 clock operation changes, and
+no second thread, signal handler, wall clock, kernel rule or trusted
+postulate is introduced.
 
 #### 1.16.7 Signal claims
 

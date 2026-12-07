@@ -23,17 +23,16 @@ modes and one-shot re-arm; the separate `seed-readiness-wait-child.md`
 covers Inc B child members. `PX12-EVENTFD` adds `EventCounter`, and
 `PX12-TIMERFD` adds `MonotonicTimer`; both admit `ReadableInterest` in all
 three modes. `PX12-SIGNALFD` adds `SignalClaim` with the same fit and modes;
-its signal-specific cases are in `seed-signal-claim.md`. The counter's Level,
-Edge, OneShot, release, refusal, overflow, and native-refusal cases follow.
-Timer expiry-count behavior and its distinct Edge/OneShot report delivery are
-in `seed-monotonic-timer.md`. `PipeRead` admits `ReadableInterest` and
-`PeerClosedInterest`; `PipeWrite` admits `WritableInterest`. Both pipe
-kinds remain `LevelTriggered`-only. Pipes, `EventCounter`, `MonotonicTimer`
-and `SignalClaim` use the host and interpreter lanes. The four original
-readiness-set operations are `NativeTested`; `ReadinessRearm`,
-`EventCounter`, `MonotonicTimer` and `SignalClaim` operations retain their
-typed native refusal. The EdgeTriggered/OneShot first-event case is in
-`seed-readiness-native-first-event.md`.
+its signal-specific cases are in `seed-signal-claim.md`. The counter's
+readiness, release, invalid-input, overflow and native-parity cases follow.
+Timer behavior and parity are in `seed-monotonic-timer.md`. `PipeRead`
+admits `ReadableInterest` and `PeerClosedInterest`; `PipeWrite` admits
+`WritableInterest`. Both pipes remain `LevelTriggered`-only. The five
+readiness-set operations, including `ReadinessRearm`, are `NativeTested`.
+`RT-NATIVE-EVENT-COUNTER-TIMER-PARITY` adds native Counter in increment A
+and Timer in increment B (Architect AC-0 `evt_62tcbtq7edt3c`). This does
+not promote other operations. The EdgeTriggered/OneShot first-event
+case is in `seed-readiness-native-first-event.md`.
 
 These are authored conformance expectations, not seed or official
 conformance-runner results. AC-0 is a reading ruling, not implementation
@@ -301,29 +300,6 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
   read is meaningful only for Take, and a typed signal reply is never aliased
   to another operation.
 
-### `surface/ffi-io/monotonic-timer-c-abi-unavailability`
-
-- promise class: normative compatibility vector.
-- spec: `38 §1.16.4` and `§1.16.6`.
-- given: at the C ABI operation boundary, prepare a valid record for each
-  timer operation. Use `UnitRequestV1` for Open;
-  `MonotonicTimerArmRequestV1 { timer, first, period }` for Arm, with
-  fields in that order; and `MonotonicTimerRequestV1 { timer }` for
-  Disarm and Take. Query each C
-  ABI catalog/probe entry, `require_native_operation_v1` and the native
-  request decoder.
-- expect: Open is code `0x0909`, Arm `0x090A`, Disarm `0x090B` and
-  Take `0x090C`; all are `unavailable`. Open uses `UnitRequestV1` with
-  no fields. Arm has `MonotonicTimerArmRequestV1` with `uint64_t` fields
-  `timer`, `first` and `period` in that order. Disarm and Take use
-  `MonotonicTimerRequestV1` with one `uint64_t timer`. In this C record
-  only, period zero means no period. Each gate call returns
-  `OperationUnavailable` and each decoder call returns `Err(-3)`.
-- control: the stream-only native client from `seed-stream-socket.md`
-  builds and exchanges bytes.
-- why: each well-formed record reaches its own unavailable row, gate and
-  decoder without introducing native lowering.
-
 ### `surface/ffi-io/signal-claim-c-abi-unavailability`
 
 - promise class: normative compatibility vector.
@@ -346,30 +322,32 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - why: each appended operation reaches its own C ABI catalog row, gate and
   decoder; the host request's `u8` mask is not the C record's `uint64_t` field.
 
-### `surface/ffi-io/event-counter-c-abi-unavailability`
+### `surface/ffi-io/event-counter-native-c-abi`
 
-- promise class: normative compatibility vector.
-- spec: `38 §1.16.4–5`.
-- given: at the C ABI operation boundary, prepare a well-formed request for
-  each operation: `EventCounterOpen` (`0x0906`) with `UnitRequestV1`;
-  `EventCounterAdd` (`0x0907`) with
-  `EventCounterAddRequestV1 { counter, amount }`; and `EventCounterTake`
-  (`0x0908`) with `EventCounterTakeRequestV1 { counter }`. Use a nonzero
-  counter field and amount `1`. For each operation, query the C ABI
-  catalog/probe entry, call `require_native_operation_v1`, and call the
-  native request decoder separately with that valid record.
-- control: the existing stream-only native client from
-  `seed-stream-socket.md` builds and exchanges bytes.
-- expect: Open is code `0x0906`, `unavailable`, and uses
-  `UnitRequestV1` with no fields. Add is code `0x0907`, `unavailable`,
-  and uses `EventCounterAddRequestV1` with `uint64_t counter` followed by
-  `uint64_t amount`. Take is code `0x0908`, `unavailable`, and uses
-  `EventCounterTakeRequestV1` with `uint64_t counter`. The gate returns
-  `OperationUnavailable` and the decoder returns `Err(-3)` for each
-  request. The stream-only control builds and exchanges bytes.
-- why: valid records reach each operation's catalog row, gate and decoder
-  independently. One operation cannot stand in for another, and malformed
-  payload handling cannot mask the unavailable result.
+- promise class: normative compatibility vector (increment A).
+- spec: `38 §1.16.5`.
+- given: check C catalog/probe layout, operation admission and canonical
+  decoding independently for Open (`0x0906`, `UnitRequestV1`), Add
+  (`0x0907`, `EventCounterAddRequestV1 { counter, amount }`) and Take
+  (`0x0908`, `EventCounterTakeRequestV1 { counter }`). Use a nonzero
+  counter and test Add with `0`, `1`, and `2^64-1` at the decoder.
+- expect: all are `native`; each request has the named `uint64_t` fields
+  in order, with `Target(counter)` for Add and Take and no resource input
+  for Open. Add preserves each full-width amount in the canonical
+  request. Admission and endpoint rejection belong to the executor.
+- expect: reifying `EventCount(n)` produces `HostReplyV1` tag 16 and
+  detail equal to `n`, including for a value above `i64::MAX`. Take
+  decodes it into the checked `Completed` with the unsigned child;
+  C WouldBlock tag 14 selects the nullary `WouldBlock`. With the same
+  valid count reply, Open and Add refuse it as malformed. C tag 22
+  substituted for 16 also refuses for Take. The wire row above separately
+  retains tag 22 for canonical EventCount.
+- control: Open accepts the resource reply of the checked kind; Add
+  accepts Unit as `Completed MkUnit` and C tag 14 as `WouldBlock`.
+  WouldBlock is not admitted for Open.
+- why: these vectors distinguish the C and wire namespaces, keep reply
+  admission operation-local, and exercise unsigned rather than signed
+  count lowering.
 
 ### `surface/ffi-io/readiness-edge-triggered-reports-transitions`
 
@@ -923,141 +901,53 @@ reclassify a typed refusal as expiry. Unless a case says otherwise, use
 - why: closing the registered counter removes its descriptor, and the
   live set retires that released member after reporting it once.
 
-## Native refusal
+## Native counter parity (increment A)
 
-### `surface/ffi-io/readiness-native-build-refuses-by-typed-cause`
+For a1–a3, use independent fresh counters and paired native/interpreter runs
+of the same checked source with the same arguments. Compare stdout, stderr
+and exit status, and require each run to satisfy its named outcome checks.
+Retain `checked_event_counter_level_and_overflow_outcomes` by name as the
+interpreter control.
 
-- promise class: normative compatibility vector.
-- spec: §1.16.4.
-- given: native-build a one-shot readiness client that opens a set,
-  registers a stream, waits, and calls `readiness_rearm`. In the same
-  suite, build and run the existing stream-only control from
-  `seed-stream-socket.md`.
-- expect: the readiness program refuses with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2309 is a represented unavailable lane`. The stream-only
-  control builds and runs.
-- why: `ReadinessRearm` is the remaining represented-unavailable
-  readiness-set operation in this client. Neither the four original
-  readiness operations nor their EdgeTriggered and OneShot registration
-  modes cause the refusal; the stream-only control rules out blanket
-  refusal of sockets.
+### `surface/ffi-io/event-counter-native-add-take` (a1)
 
-### `surface/ffi-io/event-counter-mixed-native-refusal-is-typed`
-
-- promise class: normative compatibility vector.
-- spec: `38 §1.16.4–5`.
-- given: native-build the checked mixed AC-1 client from
-  `event-counter-level-readiness-follows-count`, which uses the readiness set
-  and `with_event_counter`, `event_counter_add`, and `event_counter_take`.
-  In the same suite, build and run the existing stream-only control from
-  `seed-stream-socket.md`.
-- expect: the build exits 1 with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.<code> is a represented unavailable lane`, where `<code>` is in
-  `2310..=2312`. The stream-only control builds and exchanges bytes.
-- why: the four original readiness operations are `NativeTested`, and this
-  mixed client uses no `ReadinessRearm`. Only its `EventCounter` operations
-  can supply the represented-unavailable refusal.
-
-### `surface/ffi-io/event-counter-native-build-refuses-by-typed-cause`
-
-- promise class: normative compatibility vector.
+- promise class: durable lane parity.
 - spec: `38 §1.16.5`.
-- given: use an isolated checked client with the public
-  `with_event_counter` bracket, at least one `event_counter_add` and one
-  `event_counter_take`, and no `ReadinessSet` or other readiness operation.
-  Native-build it and run the same source under the interpreter.
-- expect: the native build exits 1 with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.<code> is a represented unavailable lane`, where `<code>` is in
-  `2310..=2312`. The interpreter run exits 0.
-- why: this combined source exercises the EventCounter unavailable lane;
-  the following cases isolate each operation code.
+- given: on a fresh counter add `3`, add `4`, take twice.
+- expect: both adds complete with `MkUnit`; the first take returns
+  `Completed 7`; the second returns `WouldBlock`. The success status
+  requires the exact checked count `7`, not just the `Completed` shape.
+- control: the same lowered take operation yields both the one-child
+  and the nullary alternatives. Mutation MA changes only the native
+  successful take count to `1`; the `7` assertion must fail. Restore
+  the mutated emitter byte-identically.
 
-### `surface/ffi-io/event-counter-open-native-refuses-alone`
+### `surface/ffi-io/event-counter-native-readiness-and-drain` (a2)
 
-- promise class: normative compatibility vector.
-- spec: `38 §1.16.4–5`.
-- given: use `with_event_counter` with a normally returning body and no
-  `event_counter_add`, `event_counter_take`, or readiness operation. Open
-  is the only EventCounter operation in the client. Native-build it and run
-  the same client in the interpreter.
-- control: the existing stream-only native client from
-  `seed-stream-socket.md` builds and exchanges bytes.
-- expect: the native build exits 1 with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2310 is a represented unavailable lane`. The interpreter run
-  exits 0; the stream-only control builds and exchanges bytes.
-- why: this client contains EventCounterOpen but neither Add nor Take, so
-  refusal at code 2310 cannot be caused by another EventCounter operation.
+- promise class: durable lane parity.
+- spec: `38 §1.16.2–5`.
+- given: register a fresh counter in a live `LevelTriggered` set with
+  `ReadableInterest` and tag `1`; add `3`, wait to a bounded deadline
+  from the same process, and independently call Take.
+- expect: the wait reports `MemberReady 1 ReadableInterest`; Take
+  returns `Completed 3`. Require both observations in both lanes.
+- why: the tag and the counter value are separate outputs. Neither the
+  tag nor the number of readiness reports serves as the drained count.
 
-### `surface/ffi-io/event-counter-add-native-refuses-alone`
+### `surface/ffi-io/event-counter-native-add-would-block` (a3)
 
-- promise class: normative compatibility vector.
-- spec: `38 §1.16.4–5`.
-- given: through `Capability.System.Readiness`, import
-  `event_counter_add` and `Nonblocking`. Define and native-build this
-  selected checked procedure:
-
-  ```ken
-  proc event_counter_add_only (a : Auth)
-      (counter : Resource ResourceKind.EventCounter)
-    : HostIO a (Result ResourceError (Nonblocking Unit)) visits [FS] =
-      event_counter_add a counter 1
-  ```
-
-  Do not wrap it in `with_event_counter`; its target has no Open, Take or
-  readiness operation.
-- control: the existing stream-only native client from
-  `seed-stream-socket.md` builds and exchanges bytes.
-- expect: the native build exits 1 with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2311 is a represented unavailable lane`. The stream-only control
-  builds and exchanges bytes.
-- why: no EventCounterOpen occurs in the selected target, so Open's
-  refusal cannot mask whether EventCounterAdd is unavailable.
-
-### `surface/ffi-io/event-counter-take-native-refuses-alone`
-
-- promise class: normative compatibility vector.
-- spec: `38 §1.16.4–5`.
-- given: through `Capability.System.Readiness`, import
-  `event_counter_take` and `Nonblocking`. Define and native-build this
-  selected checked procedure:
-
-  ```ken
-  proc event_counter_take_only (a : Auth)
-      (counter : Resource ResourceKind.EventCounter)
-    : HostIO a (Result ResourceError (Nonblocking UInt64)) visits [FS] =
-      event_counter_take a counter
-  ```
-
-  Do not wrap it in `with_event_counter`; its target has no Open, Add or
-  readiness operation.
-- control: the existing stream-only native client from
-  `seed-stream-socket.md` builds and exchanges bytes.
-- expect: the native build exits 1 with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2312 is a represented unavailable lane`. The stream-only control
-  builds and exchanges bytes.
-- why: no EventCounterOpen occurs in the selected target, so Open's
-  refusal cannot mask whether EventCounterTake is unavailable.
-
-### `surface/ffi-io/readiness-rearm-native-build-refuses-by-typed-cause`
-
-- promise class: normative compatibility vector.
-- spec: §1.16.4.
-- given: native-build a checked program whose only readiness operation
-  is `readiness_rearm` on a `ReadinessSet` parameter and tag parameter;
-  it declares `[FS]` and does not open, register or wait. Build and run
-  the existing stream-only control in the same suite.
-- expect: the readiness program refuses with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and reason
-  `effect <owner>::FSOp.2309 is a represented unavailable lane`. The
-  stream-only control builds and runs.
-- why: this isolates the new re-arm operation's native refusal from the
-  earlier readiness-operation codes.
+- promise class: durable lane parity.
+- spec: `38 §1.16.5`.
+- given: use the admitted sequence in
+  `event-counter-overflow-is-would-block`: from zero, add
+  `0xffff_ffff_ffff_fffe`, add `1`, then take.
+- expect: the first add is `Completed MkUnit`, the second is
+  `WouldBlock`, and Take is `Completed` with the original full-width
+  unsigned amount. Check the exact amount at the reply boundary as
+  well as the checked outcome constructors in the paired client; do
+  not require large fixed-width Ken arithmetic in the interpreter.
+- why: an Add emitter that only implements the completed alternative
+  fails this row; overflow cannot silently change the count.
 
 ## Evidence boundary
 
@@ -1070,11 +960,12 @@ Architect AC-0 refresh `evt_432fk9wq6jk7r` and reviewed Spec child
 `0a9a3b6eb2c7c59f9d4530a00419949d46f1d3c7`. The separate child seed
 covers Inc B child-member behavior. The `EventCounter` cases follow Architect
 AC-0 `evt_xxtdvmd7w3sq` and AC-4 restatement `evt_4gtca9hssf5gq`
-on exact base `1b9e29428e82068bba9b8f8b4568590cec13b887`. The Timer wire and C ABI
+on exact base `1b9e29428e82068bba9b8f8b4568590cec13b887`. The Timer wire
 rows follow PX12-TIMERFD Architect AC-0 `evt_7qge9qddm64f8` on exact base
-`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`; its runtime rows are in
-`seed-monotonic-timer.md`. The no-Cap declared-tree interpretation follows
-Spec Leader clarification
+`fffe42d9f6a530573ec131d62b4ca9b67f10dfea`. The native Counter and Timer
+rows follow the adopted AC-0 `evt_62tcbtq7edt3c`. Timer C ABI and runtime
+rows are in `seed-monotonic-timer.md`. The no-Cap declared-tree
+interpretation follows Spec Leader clarification
 `evt_4zfx21hef8pd8`. The released-A/revoked-B
 wait order and single initial zero-timeout poll follow clarification
 `evt_3dp1jsk39tkcg`, which supersedes the corresponding earlier AC-0
