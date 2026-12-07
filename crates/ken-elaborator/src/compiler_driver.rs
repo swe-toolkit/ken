@@ -2226,6 +2226,13 @@ impl ComputationalIHTemplateCollector<'_> {
                     }
                 }
             }
+            (
+                Term::Pair(raw_first, raw_second),
+                CheckedCoreBodyTerm::StructuralPair { first, second },
+            ) => {
+                self.visit(owner, raw_first, first, context, bindings, false)?;
+                self.visit(owner, raw_second, second, context, bindings, false)?;
+            }
             (Term::Proj1(_), CheckedCoreBodyTerm::RecordSigmaProjection(view)) => {
                 let Some(base) = raw_projection_base(term, view.skipped_fields.len()) else {
                     return Err(Self::runtime_shape_mismatch(
