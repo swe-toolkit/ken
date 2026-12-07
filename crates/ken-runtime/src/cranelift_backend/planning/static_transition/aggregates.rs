@@ -4206,18 +4206,18 @@ pub(in crate::cranelift_backend::planning::static_transition) fn host_effect_rec
         Op::NetDatagramSendTo => (RESOURCE_SURFACE, UNIT),
         Op::NetDatagramReceiveFrom => (RESOURCE_SURFACE, DATAGRAM_RECEIPT),
         Op::ResolveName => (RESOURCE_SURFACE, ADDRESS_LIST),
-        Op::ReadinessOpen | Op::SignalClaimOpen | Op::EventCounterOpen => (RESOURCE_SURFACE, N::Absent),
+        Op::ReadinessOpen | Op::SignalClaimOpen | Op::EventCounterOpen | Op::MonotonicTimerOpen => (RESOURCE_SURFACE, N::Absent),
         Op::SignalClaimTake => (RESOURCE_SURFACE, NONBLOCKING_SIGNAL),
         Op::EventCounterAdd => (RESOURCE_SURFACE, NONBLOCKING_UNIT),
-        Op::EventCounterTake => (RESOURCE_SURFACE, NONBLOCKING_U64),
+        Op::EventCounterTake | Op::MonotonicTimerTake => (RESOURCE_SURFACE, NONBLOCKING_U64),
+        Op::MonotonicTimerArm | Op::MonotonicTimerDisarm => (RESOURCE_SURFACE, UNIT),
         Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessRearm
         | Op::BufferThaw => (RESOURCE_SURFACE, UNIT),
         Op::ReadinessWait => (RESOURCE_SURFACE, READINESS_OUTCOME),
         // Not admitted consumers; `lower_process_host_effect` refuses them
         // before any synthesized producer runs. Listed rather than `_`, so a
         // newly admitted consumer with no tree is a compile error here.
-        Op::MonotonicTimerOpen | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake
-        | Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
+        Op::NetAcceptNonblocking | Op::NetReceiveNonblocking | Op::NetSendNonblocking
         | Op::NetDatagramSendToNonblocking | Op::NetDatagramReceiveFromNonblocking => (N::Absent, N::Absent),
     };
     SynthesizedHostResultTree { error, ok }

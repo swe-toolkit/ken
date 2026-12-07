@@ -1,0 +1,86 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+import Capability.System.Readiness (with_monotonic_timer, monotonic_timer_arm)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr,
+    ResourceBracketResult, ResourceBracketOk, ResourceBracketBodyError)
+
+const Timer : Type = Resource ResourceKind.MonotonicTimer
+const Body : Type = ResourceBodyResult UInt8 Timer
+const Bracket : Type = ResourceBracketResult UInt8 Timer
+
+fn deadline (n : Int) : Deadline = Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant n)
+
+fn invalid_io (cause : IOError) : Bool =
+  match cause {
+    IOError.NotFound ↦ False;
+    IOError.PermissionDenied ↦ False;
+    IOError.CapabilityDenied ↦ False;
+    IOError.BrokenPipe ↦ False;
+    IOError.Interrupted ↦ False;
+    IOError.AlreadyExists ↦ False;
+    IOError.InvalidInput ↦ True;
+    IOError.IsDirectory ↦ False;
+    IOError.NotDirectory ↦ False;
+    IOError.NotEmpty ↦ False;
+    IOError.Unsupported ↦ False;
+    IOError.Revoked ↦ False;
+    IOError.Other _ ↦ False
+  }
+
+fn invalid_input (reason : ResourceError) : Bool =
+  match reason {
+    ResourceError.ResourceHostIO cause ↦ invalid_io cause;
+    ResourceError.Closed ↦ False;
+    ResourceError.MalformedResource ↦ False;
+    ResourceError.RightNotHeld _ _ ↦ False;
+    ResourceError.ReleaseFailed _ _ _ ↦ False;
+    ResourceError.ResourceKindMismatch _ _ ↦ False;
+    ResourceError.BufferLimit ↦ False;
+    ResourceError.AllocationFailed ↦ False;
+    ResourceError.InvalidOffset ↦ False;
+    ResourceError.InvalidBounds ↦ False;
+    ResourceError.NoProgress ↦ False;
+    ResourceError.MappingLimit ↦ False
+  }
+
+proc expect_invalid
+      (timer : Timer) (first : Deadline) (period : Option Int) (code : UInt8)
+      (next : HostIO AFull Body) : HostIO AFull Body visits [FS] =
+  host_bind AFull (Result ResourceError Unit) Body
+    (monotonic_timer_arm AFull timer first period)
+    (λanswer. match answer {
+      Err reason ↦
+        match invalid_input reason {
+          True ↦ next;
+          False ↦ host_pure AFull Body (ResourceBodyErr UInt8 Timer code)
+        };
+      Ok _ ↦ host_pure AFull Body (ResourceBodyErr UInt8 Timer 81)
+    })
+
+proc held (timer : Timer) : HostIO AFull Body visits [FS] =
+  expect_invalid timer (deadline (sub_int 0 1)) (None Int) 70
+    (expect_invalid timer (deadline 0) (Some Int 0) 71
+      (expect_invalid timer (deadline 0) (Some Int (sub_int 0 1)) 72
+        (host_pure AFull Body (ResourceBodyOk UInt8 Timer timer))))
+
+proc released (timer : Timer) : HostIO AFull ExitCode visits [FS] =
+  host_bind AFull (Result ResourceError Unit) ExitCode
+    (monotonic_timer_arm AFull timer (deadline (sub_int 0 1)) (Some Int 0))
+    (λanswer. host_pure AFull ExitCode
+      (match answer {
+        Err ResourceError.Closed ↦ ExitCode.Success;
+        Err _ ↦ ExitCode.Failure 73;
+        Ok _ ↦ ExitCode.Failure 74
+      }))
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  host_bind AFull (Result ResourceError Bracket) ExitCode
+    (with_monotonic_timer AFull UInt8 Timer held)
+    (λanswer. match answer {
+      Ok (ResourceBracketOk timer) ↦ released timer;
+      Ok (ResourceBracketBodyError code) ↦ host_pure AFull ExitCode (ExitCode.Failure code);
+      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 75);
+      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 76)
+    })

@@ -1,0 +1,110 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+import Capability.System.Readiness
+  (Nonblocking, with_monotonic_timer, monotonic_timer_arm,
+    monotonic_timer_disarm, monotonic_timer_take)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBodyErr,
+    ResourceBracketResult, ResourceBracketOk, ResourceBracketBodyError,
+    ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError)
+import Capability.Time.Monotonic (monotonic_now)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+
+const Timer : Type = Resource ResourceKind.MonotonicTimer
+
+fn fail (code : UInt8) : HostIO AFull Body =
+  host_pure AFull Body (ResourceBodyErr UInt8 Unit code)
+
+const pass : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit)
+
+proc on_ok
+      (a : Type)
+      (action : HostIO AFull (Result ResourceError a))
+      (code : UInt8)
+      (next : a → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError a)
+    Body
+    action
+    (λobserved.
+      match observed {
+        Ok value ↦ next value;
+        Err _ ↦ fail code
+      })
+
+fn deadline (now : MonotonicInstant) (delay : Int) : Deadline =
+  match now {
+    MonotonicInstant.MkMonotonicInstant n ↦
+      Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int n delay))
+  }
+
+proc read_clock
+      (next : MonotonicInstant → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  host_bind AFull MonotonicInstant Body (host_clock AFull MonotonicInstant monotonic_now) next
+
+proc expect_empty
+      (timer : Timer) (code : UInt8) (next : HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Clock] =
+  on_ok
+    (Nonblocking UInt64)
+    (monotonic_timer_take AFull timer)
+    code
+    (λtaken.
+      match taken {
+        Nonblocking.WouldBlock ↦ next;
+        Nonblocking.Completed _ ↦ fail code
+      })
+
+proc after_disarm (timer : Timer) (first : Deadline) : HostIO AFull Body visits [FS, Clock] =
+  read_clock (λnow.
+    match first {
+      Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant target) ↦
+        match now {
+          MonotonicInstant.MkMonotonicInstant observed ↦
+            match leq_int (add_int observed 1) target {
+              True ↦ expect_empty timer 43 pass;
+              False ↦ fail 42
+            }
+        }
+    })
+
+proc check_timer (timer : Timer) : HostIO AFull Body visits [FS, Clock] =
+  read_clock (λnow.
+    let first = deadline now 60000000000 in
+    on_ok Unit (monotonic_timer_arm AFull timer first (None Int)) 40
+      (λ_. on_ok Unit (monotonic_timer_disarm AFull timer) 41
+        (λ_. after_disarm timer first)))
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Clock] =
+  host_bind
+    AFull
+    (Result ResourceError Bracket)
+    ExitCode
+    (with_monotonic_timer AFull UInt8 Unit check_timer)
+    (λobserved.
+      host_pure
+        AFull
+        ExitCode
+        (match observed {
+          Ok bracket ↦
+            match bracket {
+              ResourceBracketOk _ ↦ ExitCode.Success;
+              ResourceBracketBodyError code ↦ ExitCode.Failure code;
+              ResourceBracketReleaseError _ ↦ ExitCode.Failure 22;
+              ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 22
+            };
+          Err _ ↦ ExitCode.Failure 23
+        }))

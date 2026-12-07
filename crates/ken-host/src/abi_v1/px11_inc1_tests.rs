@@ -916,27 +916,55 @@ fn counter_native_request_and_reply_known_answers() {
     assert_eq!((reply.tag, reply.detail, reply.bytes.len), (14, 0, 0));
 }
 
+/// Normative compatibility vector: one C Arm record and its domain encoding.
 #[test]
-fn timer_records_attest_layout_but_refuse_native_requests() {
+fn timer_native_request_records_match_c_and_decode_exactly() {
     use HostOpV1 as Op;
-    fn refuse<T>(op: Op, code: u16, request: &T, offsets: &[u32]) {
-        assert_eq!(op as u16, code);
-        let layout = crate::host_effect_wire_layout_v1(op).unwrap();
-        assert_eq!(layout.request_offsets, offsets);
-        assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
-        assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
+    for (op, code) in [(Op::MonotonicTimerOpen, 0x0909), (Op::MonotonicTimerArm, 0x090A),
+        (Op::MonotonicTimerDisarm, 0x090B), (Op::MonotonicTimerTake, 0x090C)] {
+        assert_eq!(Op::try_from(code), Ok(op));
+        assert_eq!(require_native_operation_v1(op), Ok(()));
     }
-    refuse(Op::MonotonicTimerOpen, 0x0909, &UnitRequestV1 { reserved: 0 }, &[]);
-    refuse(Op::MonotonicTimerArm, 0x090A, &MonotonicTimerArmRequestV1 { timer: 1, first: 100, period: 0 }, &[
-        std::mem::offset_of!(MonotonicTimerArmRequestV1, timer) as u32,
-        std::mem::offset_of!(MonotonicTimerArmRequestV1, first) as u32,
-        std::mem::offset_of!(MonotonicTimerArmRequestV1, period) as u32,
-    ]);
-    for (op, code) in [(Op::MonotonicTimerDisarm, 0x090B), (Op::MonotonicTimerTake, 0x090C)] {
-        refuse(op, code, &MonotonicTimerRequestV1 { timer: 1 }, &[
-            std::mem::offset_of!(MonotonicTimerRequestV1, timer) as u32,
-        ]);
+    let layout = crate::host_effect_wire_layout_v1(Op::MonotonicTimerArm).unwrap();
+    assert_eq!(u64::from(layout.request_size), fact("SIZE_MonotonicTimerArmRequestV1"));
+    assert_eq!(layout.request_size as usize, std::mem::size_of::<MonotonicTimerArmRequestV1>());
+    assert_eq!(1u64 << layout.request_align_shift, fact("ALIGN_MonotonicTimerArmRequestV1"));
+    assert_eq!(1usize << layout.request_align_shift, std::mem::align_of::<MonotonicTimerArmRequestV1>());
+    macro_rules! offset {
+        ($field:ident) => {{
+            let rust = std::mem::offset_of!(MonotonicTimerArmRequestV1, $field);
+            assert_eq!(rust as u64, fact(concat!("OFFSET_MonotonicTimerArmRequestV1_", stringify!($field))));
+            rust as u32
+        }};
     }
+    assert_eq!(layout.request_offsets, [offset!(timer), offset!(first), offset!(first_in_domain),
+        offset!(period), offset!(period_kind)]);
+    assert_eq!(unsafe { decode(Op::MonotonicTimerOpen, &UnitRequestV1 { reserved: 0 }) },
+        Ok((None, ResourceInputsV1::None, CanonicalRequestV1::MonotonicTimerOpen)));
+    for (op, expected) in [(Op::MonotonicTimerDisarm, CanonicalRequestV1::MonotonicTimerDisarm),
+        (Op::MonotonicTimerTake, CanonicalRequestV1::MonotonicTimerTake)] {
+        assert_eq!(unsafe { decode(op, &MonotonicTimerRequestV1 { timer: 17 }) },
+            Ok((None, ResourceInputsV1::Target(token(17)), expected)));
+    }
+    for (first, first_in_domain, period, period_kind, expected_first, expected_period) in [
+        (0, 0, 0, 0, None, None),
+        (u64::MAX, 1, 0, 1, Some(u64::MAX), Some(None)),
+        (0, 1, 0, 2, Some(0), Some(Some(0))),
+        (100, 1, u64::MAX, 2, Some(100), Some(Some(u64::MAX))),
+    ] {
+        let record = MonotonicTimerArmRequestV1 { timer: 17, first, first_in_domain, period, period_kind };
+        assert_eq!(unsafe { decode(Op::MonotonicTimerArm, &record) },
+            Ok((None, ResourceInputsV1::Target(token(17)), CanonicalRequestV1::MonotonicTimerArm {
+                first: expected_first, period: expected_period,
+            })));
+    }
+    for (first, first_in_domain, period, period_kind) in [
+        (0, 2, 0, 0), (1, 0, 0, 0), (0, 1, 0, 3), (0, 1, 1, 0), (0, 1, 1, 1),
+    ] {
+        let record = MonotonicTimerArmRequestV1 { timer: 17, first, first_in_domain, period, period_kind };
+        assert_eq!(unsafe { decode(Op::MonotonicTimerArm, &record) }, Err(-1));
+    }
+    assert_eq!(unsafe { decode(Op::MonotonicTimerArm, &[17u64, 100, 0]) }, Err(-1));
 }
 
 /// Normative compatibility vector: pin signal request records and reply

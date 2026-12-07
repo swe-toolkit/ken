@@ -497,15 +497,15 @@ struct EventCounterTakeRequestV1 {
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct MonotonicTimerArmRequestV1 {
     timer: u64,
     first: u64,
+    first_in_domain: u64,
     period: u64,
+    period_kind: u64,
 }
 
 #[repr(C)]
-#[cfg(test)]
 struct MonotonicTimerRequestV1 {
     timer: u64,
 }
@@ -2731,6 +2731,44 @@ unsafe fn decode_native_request_v1(
                 return Err(-1);
             }
             (None, crate::ResourceInputsV1::None, CanonicalRequestV1::ReadinessOpen)
+        }
+        HostOpV1::MonotonicTimerOpen => {
+            if request_size != std::mem::size_of::<UnitRequestV1>() || !request.cast::<UnitRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            (None, crate::ResourceInputsV1::None, CanonicalRequestV1::MonotonicTimerOpen)
+        }
+        HostOpV1::MonotonicTimerArm => {
+            if request_size != std::mem::size_of::<MonotonicTimerArmRequestV1>() || !request.cast::<MonotonicTimerArmRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<MonotonicTimerArmRequestV1>() };
+            let first = match wire.first_in_domain {
+                1 => Some(wire.first),
+                0 if wire.first == 0 => None,
+                _ => return Err(-1),
+            };
+            let period = match wire.period_kind {
+                0 if wire.period == 0 => None,
+                1 if wire.period == 0 => Some(None),
+                2 => Some(Some(wire.period)),
+                _ => return Err(-1),
+            };
+            let target = crate::ResourceTokenV1::from_erased_identity(wire.timer);
+            (None, crate::ResourceInputsV1::Target(target), CanonicalRequestV1::MonotonicTimerArm { first, period })
+        }
+        HostOpV1::MonotonicTimerDisarm | HostOpV1::MonotonicTimerTake => {
+            if request_size != std::mem::size_of::<MonotonicTimerRequestV1>() || !request.cast::<MonotonicTimerRequestV1>().is_aligned() {
+                return Err(-1);
+            }
+            let wire = unsafe { &*request.cast::<MonotonicTimerRequestV1>() };
+            let target = crate::ResourceTokenV1::from_erased_identity(wire.timer);
+            let request = if op == HostOpV1::MonotonicTimerDisarm {
+                CanonicalRequestV1::MonotonicTimerDisarm
+            } else {
+                CanonicalRequestV1::MonotonicTimerTake
+            };
+            (None, crate::ResourceInputsV1::Target(target), request)
         }
         HostOpV1::EventCounterOpen if request_size == std::mem::size_of::<UnitRequestV1>() => {
             if !request.cast::<UnitRequestV1>().is_aligned() {

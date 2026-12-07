@@ -1823,7 +1823,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
     {
         let (seat, operand) = seats.operand(EffectSeatSlot::Argument(index))?;
-        if seat.operation == ken_host::HostOpV1::ReadinessWait {
+        if matches!(seat.operation, ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::MonotonicTimerArm) {
             if let LoweringOperand::Carried(word) = operand {
                 // ARCH-D0: a carried Deadline is MkDeadline (MkMonotonicInstant n).
                 use crate::cranelift_backend::planning::{
@@ -1845,7 +1845,7 @@ impl<'a> Lowering<'a> {
                 return self.narrow_carried_int_u64(builder, nanoseconds);
             }
         }
-        if matches!(seat.operation, ken_host::HostOpV1::ClockSleepUntil | ken_host::HostOpV1::ReadinessWait) {
+        if matches!(seat.operation, ken_host::HostOpV1::ClockSleepUntil | ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::MonotonicTimerArm) {
             let deadline = seats.specialized(EffectSeatSlot::Argument(index))?;
             let reading = self.checked_unary_effect_field(deadline, &self.process_symbols.mk_deadline)?;
             let nanoseconds = self.checked_unary_effect_field(reading, &self.process_symbols.mk_monotonic_instant)?.clone();
@@ -3329,6 +3329,69 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// Marshal Option Int without conflating absence, out-of-domain Some,
+    /// and in-domain Some (including zero). Only the executor rejects domains.
+    fn lower_timer_period(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        operand: &LoweringOperand,
+    ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let zero = builder.ins().iconst(types::I64, 0);
+        let supplied = |builder: &mut FunctionBuilder<'_>, period, valid| {
+            let period = builder.ins().select(valid, period, zero);
+            let valid = builder.ins().uextend(types::I64, valid);
+            let kind = builder.ins().iadd_imm(valid, 1);
+            (period, kind)
+        };
+        let malformed = || unsupported(LoweringCause::PlannerInvariant,
+            "MonotonicTimerArm", "expected an exact checked Option Int");
+        match operand {
+            LoweringOperand::Specialized(Lowered::Constructor { constructor, args, .. }) => {
+                match args.as_slice() {
+                    [] if *constructor == self.process_symbols.option_none => Ok((zero, zero)),
+                    [payload] if *constructor == self.process_symbols.option_some => {
+                        let (period, valid) = self.narrow_native_int_u64(
+                            builder, payload.specialized_at("timer period payload")?,
+                        )?;
+                        Ok(supplied(builder, period, valid))
+                    }
+                    _ => Err(malformed()),
+                }
+            }
+            LoweringOperand::Carried(word) => {
+                self.refuse_private_recursive_residual(builder, *word)?;
+                let tag = self.emit_carrier_tag(builder, *word)?;
+                let arity = self.emit_carrier_field_count(builder, *word)?;
+                let none = self.synthesized_fixed_identity(SynthesizedFixedConstructorRole::OptionNone)?.tag_abi_word()?;
+                let some = self.synthesized_fixed_identity(SynthesizedFixedConstructorRole::OptionSome)?.tag_abi_word()?;
+                let is_none = builder.ins().icmp_imm(IntCC::Equal, tag, none as i64);
+                let empty = builder.create_block();
+                let present = builder.create_block();
+                let merge = builder.create_block();
+                builder.append_block_param(merge, types::I64);
+                builder.append_block_param(merge, types::I64);
+                builder.ins().brif(is_none, empty, &[], present, &[]);
+                builder.switch_to_block(empty);
+                Self::require_i64(builder, arity, 0);
+                builder.ins().jump(merge, &[zero.into(), zero.into()]);
+                builder.switch_to_block(present);
+                Self::require_i64(builder, tag, some as i64);
+                Self::require_i64(builder, arity, 1);
+                let payload = self.emit_carrier_field(builder, *word, 0)?;
+                let (period, valid) = self.narrow_carried_int_u64(builder, payload)?;
+                let (period, kind) = supplied(builder, period, valid);
+                builder.ins().jump(merge, &[period.into(), kind.into()]);
+                builder.switch_to_block(merge);
+                Ok((builder.block_params(merge)[0], builder.block_params(merge)[1]))
+            }
+            LoweringOperand::Residual(_) => Err(CraneliftBackendError::ResidualRepresentationRequired {
+                site: "a checked timer period operand",
+            }),
+            _ => Err(malformed()),
+        }
+    }
+
     fn lower_event_count_payload(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -4644,7 +4707,25 @@ impl<'a> Lowering<'a> {
                 builder.switch_to_block(dispatch);
                 builder.ins().stack_store(deadline, request, request_offset(0));
             }
-            ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::EventCounterOpen => {}
+            ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::EventCounterOpen
+            | ken_host::HostOpV1::MonotonicTimerOpen => {}
+            ken_host::HostOpV1::MonotonicTimerArm | ken_host::HostOpV1::MonotonicTimerDisarm
+            | ken_host::HostOpV1::MonotonicTimerTake => {
+                let timer = self.lower_resource_token_seat(
+                    builder, seats.operand(SEAT_0)?.1, "monotonic timer", "timer",
+                )?;
+                builder.ins().stack_store(timer, request, request_offset(0));
+                if operation == ken_host::HostOpV1::MonotonicTimerArm {
+                    let (first, in_domain) = self.narrow_positioned_int_seat(builder, &seats, 1, "timer first")?;
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let first = builder.ins().select(in_domain, first, zero);
+                    let in_domain = builder.ins().uextend(types::I64, in_domain);
+                    let (period, kind) = self.lower_timer_period(builder, seats.operand(EffectSeatSlot::Argument(2))?.1)?;
+                    for (index, value) in [(1, first), (2, in_domain), (3, period), (4, kind)] {
+                        builder.ins().stack_store(value, request, request_offset(index));
+                    }
+                }
+            }
             ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake => {
                 let counter = self.lower_resource_token_seat(
                     builder, seats.operand(SEAT_0)?.1, "event counter", "counter",
@@ -5800,9 +5881,9 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::ResolveName => wire.reply_socket_addresses_tag,
                 ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
                 ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen
-                | ken_host::HostOpV1::EventCounterOpen => wire.reply_resource_tag,
+                | ken_host::HostOpV1::EventCounterOpen | ken_host::HostOpV1::MonotonicTimerOpen => wire.reply_resource_tag,
                 ken_host::HostOpV1::SignalClaimTake => wire.reply_signal_tag,
-                ken_host::HostOpV1::EventCounterTake => wire.reply_event_count_tag,
+                ken_host::HostOpV1::EventCounterTake | ken_host::HostOpV1::MonotonicTimerTake => wire.reply_event_count_tag,
                 ken_host::HostOpV1::NetStreamOptionGet => wire.reply_bool_tag,
                 _ => wire.reply_unit_tag,
             } as i64;
@@ -5820,7 +5901,8 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::ResourceRelease => {
                     vec![success_tag, wire.reply_resource_error_tag as i64]
                 }
-                ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake => vec![
+                ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake
+                | ken_host::HostOpV1::MonotonicTimerTake => vec![
                     success_tag,
                     wire.reply_would_block_tag as i64,
                     wire.reply_error_tag as i64,
@@ -5865,6 +5947,9 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ReadinessRearm
                 | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::EventCounterOpen
+                | ken_host::HostOpV1::MonotonicTimerOpen
+                | ken_host::HostOpV1::MonotonicTimerArm
+                | ken_host::HostOpV1::MonotonicTimerDisarm
                 | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                 | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                 | ken_host::HostOpV1::MappingAllocate
@@ -6170,6 +6255,10 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::EventCounterOpen
                 | ken_host::HostOpV1::EventCounterAdd
                 | ken_host::HostOpV1::EventCounterTake
+                | ken_host::HostOpV1::MonotonicTimerOpen
+                | ken_host::HostOpV1::MonotonicTimerArm
+                | ken_host::HostOpV1::MonotonicTimerDisarm
+                | ken_host::HostOpV1::MonotonicTimerTake
                     | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                     | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                     | ken_host::HostOpV1::ProcessPlanOpen
@@ -6413,7 +6502,8 @@ impl<'a> Lowering<'a> {
                     tag,
                     wire.reply_error_tag as i64,
                 )
-            } else if matches!(operation, ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake) {
+            } else if matches!(operation, ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake
+                | ken_host::HostOpV1::MonotonicTimerTake) {
                 let completed = builder.ins().icmp_imm(IntCC::Equal, tag, success_tag);
                 let would_block = builder.ins().icmp_imm(IntCC::Equal, tag, wire.reply_would_block_tag as i64);
                 builder.ins().bor(completed, would_block)
@@ -6664,9 +6754,11 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::ReadinessOpen
                     | ken_host::HostOpV1::SignalClaimOpen
                     | ken_host::HostOpV1::EventCounterOpen
+                    | ken_host::HostOpV1::MonotonicTimerOpen
             ) {
                 Lowered::ResourceToken { value: detail }
-            } else if matches!(operation, ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake) {
+            } else if matches!(operation, ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake
+                | ken_host::HostOpV1::MonotonicTimerTake) {
                 let completed = builder.ins().icmp_imm(IntCC::Equal, tag, success_tag);
                 let would_block = builder.ins().icmp_imm(IntCC::Equal, tag, wire.reply_would_block_tag as i64);
                 let payload = if operation == ken_host::HostOpV1::EventCounterAdd {

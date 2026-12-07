@@ -514,7 +514,7 @@ pub(in crate::cranelift_backend) fn represented_unavailable_lane(
 /// operation is admitted, and the disagreement would show up as a seat with no
 /// planned record rather than as a contradiction anyone stated.
 pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
-    [ken_host::HostOpV1; 66] = [
+    [ken_host::HostOpV1; 70] = [
     ken_host::HostOpV1::ProcessPlanOpen,
     ken_host::HostOpV1::ProcessPlanPush,
     ken_host::HostOpV1::ProcessSpawn,
@@ -581,6 +581,10 @@ pub(in crate::cranelift_backend) const CRANELIFT_HOST_EFFECT_CONSUMERS_V1:
     ken_host::HostOpV1::EventCounterOpen,
     ken_host::HostOpV1::EventCounterAdd,
     ken_host::HostOpV1::EventCounterTake,
+    ken_host::HostOpV1::MonotonicTimerOpen,
+    ken_host::HostOpV1::MonotonicTimerArm,
+    ken_host::HostOpV1::MonotonicTimerDisarm,
+    ken_host::HostOpV1::MonotonicTimerTake,
 ];
 
 /// The seat contract of one admitted operation at one semantic ordinal.
@@ -724,11 +728,13 @@ fn host_effect_seat_contract(
     let carried_bool = (Semantic::ObserveBool, Need::BoolScalar, Avail::EITHER_PHASE);
     match (operation, ordinal) {
         (Op::ReadinessRegister | Op::ReadinessDeregister | Op::ReadinessWait
-            | Op::ReadinessRearm | Op::SignalClaimTake | Op::EventCounterAdd | Op::EventCounterTake, 0)
+            | Op::ReadinessRearm | Op::SignalClaimTake | Op::EventCounterAdd | Op::EventCounterTake
+            | Op::MonotonicTimerArm | Op::MonotonicTimerDisarm | Op::MonotonicTimerTake, 0)
         | (Op::ReadinessRegister, 2) => Some(phase_bearing_resource),
         (Op::ReadinessRegister, 1 | 3 | 4) => Some(tag),
         // ARCH-D0: the deadline is read field by field in either phase.
-        (Op::ReadinessWait, 1) => Some((tag.0, tag.1, Avail::EITHER_PHASE)),
+        (Op::ReadinessWait | Op::MonotonicTimerArm, 1) | (Op::MonotonicTimerArm, 2) =>
+            Some((tag.0, tag.1, Avail::EITHER_PHASE)),
         // Open folds the checked list in either phase.
         (Op::SignalClaimOpen, 0) => Some((tag.0, tag.1, Avail::EITHER_PHASE)),
         (Op::ReadinessRegister, 5) | (Op::ReadinessDeregister | Op::ReadinessRearm | Op::EventCounterAdd, 1) => Some(carried_exact_int),
