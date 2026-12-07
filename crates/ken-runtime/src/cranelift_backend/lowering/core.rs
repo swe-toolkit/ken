@@ -18229,10 +18229,13 @@ impl<'a> Lowering<'a> {
                             self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
                             let unreachable = builder.create_block();
                             builder.switch_to_block(unreachable);
-                            return Ok(LoweringOperand::Specialized(Lowered::Trap(RuntimeTrap {
-                                code: RuntimeTrapCode::ExplicitTrap,
-                                message: "borrowed ingress has no record to project".to_string(),
-                            })));
+                            // Hand on what the Carried route of this arm yields
+                            // for a projected field, so the rest of this dead
+                            // leaf lowers like the live carried leaf. A Trap here
+                            // is Opaque to every scrutinee classifier and has no
+                            // planner identity. The word never executes.
+                            let dead = builder.ins().iconst(types::I64, 0);
+                            return Ok(LoweringOperand::Carried(CarriedBoundaryWord { word: dead }));
                         }
                         let Lowered::Record { fields, .. } = lowered else {
                             return Err(unsupported(LoweringCause::Fragment,
