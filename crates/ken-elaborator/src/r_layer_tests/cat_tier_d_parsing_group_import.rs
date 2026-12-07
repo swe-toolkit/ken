@@ -310,13 +310,15 @@ fn assert_private(surface: &str) {
 ///
 /// MEASURED: every publishable Numeric declaration and constructor is queried
 /// through the roots loader, and the successful set equals the package's exact
-/// declared public API. CLAIMED: the first Parsing-group partial publishes only
-/// Numeric's reader-facing contract. THE GAP: future additive API changes must
-/// deliberately update this compatibility vector.
+/// declared public API. CLAIMED: Numeric publishes exactly its parsing and
+/// decimal rendering contract. THE GAP: this pin covers published names, not
+/// their types or behavior; additive API changes must update the vector.
 #[test]
 fn parsing_numeric_loader_visible_inventory_is_exact() {
     let expected = names(&[
+        "all_decimal",
         "char_to_digit",
+        "is_decimal",
         "negate_parsed",
         "numeric_argument_origin",
         "numeric_decimal_base",
@@ -339,6 +341,8 @@ fn parsing_numeric_loader_visible_inventory_is_exact() {
         "parse_nat_chars",
         "parse_nat_chars::empty",
         "parse_nat_chars::nonempty",
+        "render_decimal",
+        "render_decimal_digits",
     ]);
     assert_eq!(
         catalog_publication::published_module_surfaces(&*NUMERIC_SOURCE, NUMERIC, "parsing_numeric"),
