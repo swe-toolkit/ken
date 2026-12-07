@@ -174,7 +174,10 @@ re-touching every operation added in between.
 | **PX10** | Processes: spawn/exec/wait with explicit argv and environment bytes, pipe and descriptor-map construction, close-on-exec and **deny-by-default inheritance**, `pidfd` identity and signalling where available, typed child-exit and signal observation. Surface is a **declarative spawn plan** — a raw post-`fork` Ken callback is not acceptable, because it exposes a restricted process state in which runtime invariants are unstateable. Plan must be extensible to later attach namespaces, credentials, cgroups, and sandbox policy before the Ken runtime starts. | Runtime + Foundation | L |
 | **PX11** | Sockets: typed IPv4/IPv6/Unix addresses, stream and datagram kinds, bounded send/receive, accept/connect/listen/shutdown, socket-error context, explicit socket **option families** rather than integer pairs, and an **injected resolver capability** whose trust source and policy are visible. DNS is a service boundary, not a syscall. | Runtime + Foundation | L |
 | **PX12** | Readiness: nonblocking-mode transitions, `epoll`/`eventfd`/`timerfd`/`signalfd` resources, explicit one-shot/level/edge registration, **cancellation and timeout in the operation type rather than in prose**, normalized event observations for differential tests. | Runtime + Foundation | L |
-| **LINUX-ABI-EXIT-SERVICE-SUPERVISOR** | The §6 exit itself: the network service and the process supervisor, built natively and proved. Framed when PX12 nears landing. | Runtime + Foundation | L |
+| **LINUX-ABI-EXIT-SERVICE-SUPERVISOR** | The §6 exit itself: the four exit programs (§6), built natively and proved. | Runtime + Foundation | L |
+| **LINUX-ABI-EXIT-TREE-MIRROR** | The filesystem and mapping exit program, proved, interpreter then native. | Foundation | L |
+| **LINUX-ABI-EXIT-DATAGRAM-PROBE** | The datagram, resolver, option, clock, entropy, counter and timer exit program, proved, interpreter then native. | Foundation | L |
+| **RT-NATIVE-EVENT-COUNTER-TIMER-PARITY** | Native lowering of the three event-counter and four timer operations. | Runtime | L |
 
 ## 4.1 ⛔ ABI-R2 WITHDRAWN — the rename premise was false
 
@@ -302,8 +305,27 @@ Plus, from the reconciliation and floor work:
 - lifetime claims say `runtime-enforced` and `tested`, never `proved`, per
   the charter's PX7 honesty rule.
 
-`LINUX-ABI-EXIT-SERVICE-SUPERVISOR` delivers the two programs. Linux ABI II
-(L2-4 … L2-8) starts from there.
+**The exit programs (operator, 2026-12-04).** Asked for coverage of every
+Linux ABI capability the compiler supports, the operator ruled: "yes, frame
+both test programs, include them in campaign scope; their satisfaction will
+be the program exit." The exit is four programs, each proved, run on the
+interpreter, and run native with identical observations:
+
+| Program | Node | Families exercised |
+|---|---|---|
+| `examples/line_service` | LINUX-ABI-EXIT-NETWORK-SERVICE | stream sockets, readiness, signal claims, buffers, console |
+| `examples/supervisor` | LINUX-ABI-EXIT-SUPERVISOR | process plans, spawn, pipes, wait, signal, readiness |
+| `examples/tree_mirror` | LINUX-ABI-EXIT-TREE-MIRROR | filesystem paths, descriptors, directories, mappings, buffers, console |
+| `examples/datagram_probe` | LINUX-ABI-EXIT-DATAGRAM-PROBE | datagrams, resolver, options, nonblocking sockets, clocks, entropy, event counters, timers, rearm |
+
+`LINUX-ABI-EXIT-SERVICE-SUPERVISOR` closes the exit when all four run
+native. The native prerequisites not yet landed are
+RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT,
+RT-NATIVE-SELF-RECURSIVE-PERFORMED-BRACKET-BODY,
+RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE,
+PX12-NATIVE-REARM-NONBLOCKING-PARITY and
+RT-NATIVE-EVENT-COUNTER-TIMER-PARITY. Linux ABI II (L2-4 … L2-8) starts
+from there.
 
 ## 7. Token efficiency — the Steward's concern
 

@@ -1,0 +1,76 @@
+---
+id: RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE
+title: "Inside a bracket body, a value-route bind whose scrutinee is a performing call refuses native at R4 (the supervisor's main, run_actions formal 7), and a trial host-route lowering of that scrutinee passes erasure but fails the static transition planner with N0003. Lower a performed call in a bind scrutinee within a bracket body, in erasure and the planner, so the supervisor's main skeleton builds with exec = run"
+status: ready
+owner: verify
+size: L
+tier: T1
+gate: architect
+depends_on: [RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT]
+blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+github: null
+origin: "Architect SCRUTINEE-DIRECT AC-0 (evt_6w9gnyqnfm4x4) sections 4 and 6: the supervisor needs rule 2 plus Runtime planner support as well as RT-NATIVE-SELF-RECURSIVE-PERFORMED-BRACKET-BODY. Framed early, ahead of SELF-RECURSIVE's landing, so both AC-0s can be ruled together (operator 2026-12-04 asked for the exit ETA). Steward-filed per COORDINATION section 2."
+---
+
+# A performed call in a bracket-body bind scrutinee
+
+## Objective
+
+The supervisor's main skeleton (`claim { set { register; match { Err ->
+passed; Ok -> run_actions .. } } }`) builds natively, and its reductions
+v4, v5 and v6 run with exec = run. With SELF-RECURSIVE also landed,
+`examples/supervisor/supervisor.ken` has no first error from this
+producer.
+
+## Settled inputs (main `c194ab23c`; anchors re-checked at release)
+
+- **Rule 2 as a D0.** At a value-route bind under the carried spine,
+  when `performed_bind_call` does not apply, the D0 trial-lowers the
+  scrutinee on the host route and emits `Let(host scrutinee, value Ret
+  branch)`. It passes erasure, then fails the planner:
+  - v6_register: N0003 "a checked-IH slot store has no original
+    specialization schema";
+  - v5_onecall and v4_matchbody: N0003 "bracket rows are not resolved
+    before synthesized seat ownership".
+  D0 and fixtures:
+  `.scratch/architect-rulings/scrutinee-direct-d0/erasure-d0-final.diff`
+  (gate `ARCH_SC2`), v4-v6 beside it. The Architect judged rule 2 as
+  drafted "not the shape to ship": its trials hit
+  `checked_bracket_marker_wrong_route` on inner release-bind scrutinees.
+- **The planner.** `cranelift_backend/planning/static_transition/`
+  (`brackets.rs` settles a bracket release as a returned, marked data
+  Vis).
+- **Next producer.** Under rule 1 plus rule 2 the supervisor stops at
+  E0079 `performed_call_scrutinee_not_direct` at `run_actions`, which
+  RT-NATIVE-SELF-RECURSIVE-PERFORMED-BRACKET-BODY owns.
+
+Treat anchors as perishable. If a settled input is false on the landed
+base, stop and report the mismatch; do not build around it.
+
+## Scope
+
+Erasure and static transition planner lowering for this shape, with
+rows. No kernel, surface, spec, catalog or example change.
+
+## Acceptance
+
+- **AC-0 (D0, Architect, on the SCRUTINEE-DIRECT landed base).** Rule
+  the erasure shape (rule 2 or its replacement), the planner change for
+  both N0003 causes, which shapes keep refusing, and how this composes
+  with SELF-RECURSIVE's lowering. Rule both AC-0s together where they
+  touch the same bracket-body path.
+- **AC-1.** v4, v5 and v6 build with exec = run. A mutation that reverts
+  the planner change returns each to its N0003; restore it
+  byte-identically.
+- **AC-2.** The px10 rows SCRUTINEE-DIRECT keeps refusing still refuse
+  with their current reason. The `host_bind` corpus identity sweep shows
+  every base-building program's artifacts unchanged.
+- **AC-3.** Each touched package target passes by name, and Full CI is
+  green on the exact candidate.
+
+## Stop conditions
+
+- The design needs a kernel or surface change, a runtime representation
+  change, or a durable closure lane across a Vis suspension.
+- AC-0 measures the supervisor stopping at a producer other than
+  SELF-RECURSIVE's.

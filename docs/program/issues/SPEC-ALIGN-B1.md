@@ -47,7 +47,7 @@ reconstructed from memory months later.
 | family | spec anchors |
 |---|---|
 | Ward export + trace schemas | `spec/70-behavioral/71-assumption-boundary.md §2`–`§3`; `73-conformance.md §2` |
-| checked package + executable envelopes | `spec/40-runtime/46-checked-core-package.md`; `48-executable-artifact-contract.md` |
+| checked package + executable envelopes | carved out to [`SPEC-ENVELOPE-VERSIONED-PROFILES`](SPEC-ENVELOPE-VERSIONED-PROFILES.md), released ahead of the campaign exit (operator 2026-12-05). Remains here as a named deferral: an independently hashed runtime identity for §48's `runtime.artifact_hash` (a major bump under §48 §8; Architect evt_x2k09xh07ty3) |
 | named supply-chain products | `spec/60-security/63-supply-chain.md §5` |
 | FFI + buffer protocol as an ABI profile | `spec/30-surface/38-ffi-io.md` — ⚠ intersects the live Linux ABI campaign, which is *why* this node's gate is the right clock |
 | durable canonical value encoding | `spec/40-runtime/41-values.md §3a` — the durable half of the content-store item; the in-process half is `SPEC-ALIGN-A1` / fork C7 |

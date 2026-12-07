@@ -1,0 +1,72 @@
+---
+id: RT-NATIVE-PARTIAL-RECURSIVE-INVOCATION
+title: "A recursive function passed partially applied as a higher-order argument, such as update_directory_edge segment (insert_directory rest) edges in Capability.Filesystem.TreeMirror, runs on the interpreter but refuses native-build with E0074 (missing complete checked recursive invocation arity metadata). Lower an unsaturated recursive invocation natively, so tree_mirror builds past it and exec = run"
+status: ready
+owner: language
+size: M
+tier: T1
+gate: architect
+depends_on: []
+blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+github: null
+origin: "Measured on the LINUX-ABI-EXIT-TREE-MIRROR candidate (foundation-implementer evt_5h2ryhzn0ycg6): the final app/catalog bytes refuse native-build at this cause for insert_directory after 344 s. N5 of the tree_mirror native path. Steward-filed per COORDINATION section 2."
+---
+
+# Unsaturated recursive invocations lower natively
+
+## Objective
+
+A self-recursive function applied to fewer arguments than its arity and
+passed as a closure argument native-builds, and its exec equals
+`ken run`. tree_mirror's `insert_directory` is the consumer.
+
+## Settled inputs (main `c194ab23c`; anchors re-checked at release)
+
+- **The refusal.** `RecursiveInvocationTemplateCollector::visit`
+  (`compiler_driver.rs`, the `section: "complete checked recursive
+  invocation arity"` arm near :1529) counts the callee's normalized Pi
+  arity and refuses any in-group call whose spine length differs. An
+  unsaturated call is refused before erasure.
+- **The consumer.** `insert_directory (path) (index)` in
+  `catalog/packages/Capability/Filesystem/TreeMirror.ken.md` (on the
+  TREE-MIRROR candidate, not yet on main) recurses as
+  `update_directory_edge segment (insert_directory rest) edges`: one
+  argument of two, passed as a function. The function is pure. The
+  TREE-MIRROR candidate carries a typed AC-3 sentinel at this cause.
+- **The existing pin.** `rt_native_nonroot_hostio_effect_answer.rs`
+  pins the same cause for the over-applied `o1_overapplied_*` rows
+  (`walko`). Its header lists partial application as unpinned.
+
+Treat anchors as perishable. If a settled input is false on the landed
+base, stop and report the mismatch; do not build around it.
+
+## Scope
+
+Native admission of an unsaturated self-recursive invocation in the
+checked recursive-invocation templates, erasure and lowering, with rows.
+No kernel, surface or catalog change. Rewriting the catalog source to
+dodge the refusal is not this WP: native admission must not depend on
+spelling.
+
+## Acceptance
+
+- **AC-0 (D0, Architect).** Rule how an unsaturated in-group call is
+  represented (eta-expansion at template collection, a closure over the
+  recursive entry, or another form), whether over-application is
+  admitted in the same change or keeps refusing, and which shapes keep
+  refusing. Sweep the consumers of the template seam, and state whether
+  tree_mirror then stops at a further producer.
+- **AC-1.** A minimal pure row (a self-recursive function passed
+  partially applied to a higher-order helper) and a nested-inductive row
+  shaped like `insert_directory` build with exec = run. A mutation
+  restoring the arity refusal returns E0074; restore it byte-identically.
+  The artifacts of programs that build on base are unchanged, and the
+  `o1_overapplied_*` rows keep their AC-0 ruled outcome.
+- **AC-2.** Each touched package target passes by name, and Full CI is
+  green on the exact candidate.
+
+## Stop conditions
+
+- The representation needs a runtime support or kernel change.
+- AC-0 measures tree_mirror stopping at a further producer. It returns
+  to the Steward with that line.
