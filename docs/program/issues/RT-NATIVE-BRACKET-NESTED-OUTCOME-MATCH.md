@@ -1,12 +1,12 @@
 ---
 id: RT-NATIVE-BRACKET-NESTED-OUTCOME-MATCH
 title: "A checked resource bracket whose bind is the left operand of an enclosing ordinary bind traps natively (planned PatternMatchFailure, no runtime match case selected for Result) at the match on its outcome after a successful acquire and release; the interpreter continues. Lower the nested position so it runs natively as it does in tail position"
-status: active
+status: ready
 owner: runtime
 size: M
 tier: T1
 gate: architect
-depends_on: []
+depends_on: [RT-NATIVE-BRACKET-ACQUIRE-CONTINUATION-ROUTE]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "Recut of RT-NATIVE-DIRECTORY-BRACKET-EXIT-TRAP (N1). Its AC-0 D0 (Architect evt_3f1zxzq6y8g66) fired the frame's family stop: the trap is positional and bracket-wide, not directory-specific. Steward-filed per COORDINATION section 2."
@@ -64,6 +64,19 @@ the whole-program consumers.
   including the two forced-Deferred tests in
   `px8ta_oriented_subcontinuation.rs`. No artifact census (operator,
   2026-12-07).
+- **Route b corrected and parked (Architect `evt_4ce4he1ann4es`,
+  `evt_6c9p44xt3tszj`; Steward `evt_5ge9wfmwb7jkv`, `evt_1p7yd5r2b71rs`).**
+  Route b (K capture via `point_claim` at S, then a
+  `PendingKTransferDischarge` verify relation) passed D1 and the guard
+  mutation, then hit ruled stop (b) at
+  `ContinuationBindingDispositionLedger::close`. Route a stopped with no
+  response owner for a direct `Let` acquire. WIP `d8e9d1405` is parked.
+  The Architect ruled the predicate a mixed route (`evt_6ftkt3tkj62v7`),
+  then chose option 2 (`evt_2qs991r73dvfw`): the acquire takes the route
+  of its K, in the Language enabler
+  `RT-NATIVE-BRACKET-ACQUIRE-CONTINUATION-ROUTE`. Route b's relations do
+  not land. After the enabler lands this WP releases on Runtime as AC-1
+  only (below), with no further AC-0.
 - **The original reproducers.** `/workspaces/ken/tmp/
   architect-tree-mirror-probes/` (`P-bare.ken`, `P-dir.ken`, `mktree.sh`,
   `nbuild.sh`). tree_mirror's walk nests brackets in this shape.
@@ -84,10 +97,17 @@ spec change.
   D0), then rule the repair and whether it needs a runtime
   representation change. Sweep the consumers of the touched seam and
   state whether the unmeasured families share the trap.
-- **AC-1.** For each of the four measured families, a nested row against
-  the interpreter and its tail-position control; `P-bare` and `P-dir` as
-  whole-program parity rows. A mutation reverting the repair returns the
-  trap; restore it byte-identically.
+- **AC-1 (recut, `evt_2qs991r73dvfw` section 3).** On main plus the
+  enabler: per family, the nested (N), ignored-outcome (I) and tail (T)
+  rows against the interpreter for withDirectory (Ok and Err bodies),
+  withResource Read, withBuffer, withMapping Anonymous and socket;
+  process N and T as controls; `P-bare` and `P-dir` as whole-program
+  parity rows. Counter and timer belong to EVENT-COUNTER-TIMER-PARITY. A
+  family row still failing on main plus the enabler is a stop to the
+  Architect. A mutation reverting the repair returns the
+  trap; restore it byte-identically. The capture guard mutation
+  (`nearest_alias_index + 1`) reddens. The two forced-Deferred `px8ta`
+  depth-2/3 tests are named with their measured base result. No census.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 

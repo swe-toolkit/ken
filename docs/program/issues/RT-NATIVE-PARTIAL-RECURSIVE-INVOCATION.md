@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PARTIAL-RECURSIVE-INVOCATION
 title: "A recursive function passed partially applied as a higher-order argument, such as update_directory_edge segment (insert_directory rest) edges in Capability.Filesystem.TreeMirror, runs on the interpreter but refuses native-build with E0074 (missing complete checked recursive invocation arity metadata). Lower an unsaturated recursive invocation natively, so tree_mirror builds past it and exec = run"
-status: active
+status: in-review
 owner: language
 size: M
 tier: T1
@@ -61,11 +61,18 @@ spelling.
   `evt_dkx11xzempcz`).** Eta-expansion to the callee's normalized Pi
   arity at the collector and erasure seams. Over-application, the :1550
   arm and the computational-IH arity arm keep refusing.
+- **Seam ruled (Architect `evt_74aqgfqzdnfee`, adopted
+  `evt_2tvqdxgjdmpz4`; D1 `evt_1vqx65884rnzk`).** The eta seam also
+  covers the unplanned recursive-call arm in `lower_body_term_inner`
+  (the `direct_application_spine` copies). The o1 rows never reach the
+  host arm: they pin the measured N0001 "callee is not a closure" as the
+  named residual; o1e stays N0003.
 - **AC-1.** A pure row with the partial argument flowing into a recursive
   higher-order helper (the p2 shape; a non-recursive helper builds on base
   and proves nothing) builds with exec = run. Reverting the eta-wrap
-  returns E0074; restore it byte-identically. The `o1_overapplied_*` rows
-  retarget to the N0003 emission-arity reason with corrected row docs. The
+  returns E0074; restore it byte-identically. A bare `Call` mutation in
+  the unplanned arm returns ClosureArgument N0001. The `o1_overapplied_*`
+  rows pin N0001 with corrected row docs; p2e and o1e are the controls. The
   tree_mirror sentinel retargets to the measured next first error
   (RT-NATIVE-IH-PAIR-PROJECTION-TRAVERSAL). The nested-inductive row is
   out of scope (RT-NATIVE-NESTED-INDUCTIVE-RECURSION-TRAP).

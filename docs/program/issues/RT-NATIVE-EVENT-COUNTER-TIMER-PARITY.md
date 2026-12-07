@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-EVENT-COUNTER-TIMER-PARITY
 title: "The three event-counter and four monotonic-timer operations stay RepresentedUnavailable, so a native build of any program that opens a counter or arms a timer refuses N0001 while it runs on the interpreter, and the datagram probe exit program cannot run native. Lower the seven operations natively, so a counter-and-timer readiness loop built natively reports exactly what the interpreter reports"
-status: ready
+status: active
 owner: runtime
 size: L
 tier: T1
@@ -37,7 +37,11 @@ become `NativeTested`.
 - **The pattern.** PX12-NATIVE-READINESS-PARITY and
   PX12-NATIVE-REARM-NONBLOCKING-PARITY: native emitters, ABI catalog
   rows turned available, and paired rows with
-  `assert_native_parity_with_args`.
+  `assert_native_parity_with_args`. Measured at D0 on `c94dab249`
+  (`evt_4vw3vwpkqeq35`): the landed precedent is ReadinessRearm and its
+  paired-row harness only. The five nonblocking socket operations
+  (0x070F-0x0713) remain unavailable despite that commit's message; do
+  not rely on them. Spec 38 §1.16.4's Rearm status text is stale.
 
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
