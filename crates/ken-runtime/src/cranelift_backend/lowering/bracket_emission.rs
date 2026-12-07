@@ -31,6 +31,26 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// Main's root-Deferred pending-Vis refusal, applied on the local route.
+    /// A root Deferred bracket that settles locally through its verified K
+    /// sits in the same refusal domain as the driver return: no local
+    /// transfer is established inside a pending-Vis frame.
+    pub(super) fn require_root_deferred_local_settlement(
+        &self,
+        region: &BracketSettlement,
+    ) -> Result<(), CraneliftBackendError> {
+        if matches!(region.mode(), BracketSettlementMode::Deferred)
+            && !region.is_nested()
+            && self.function_local.pending_vis_frame.is_some()
+        {
+            return Err(backend_module(
+                LoweringCause::Fragment,
+                "a root Deferred bracket settlement cannot settle locally inside a pending-Vis frame".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn settle_bracket_at_source(
         &mut self,
         builder: &mut FunctionBuilder<'_>,

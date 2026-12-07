@@ -7622,6 +7622,7 @@ impl<'a> Lowering<'a> {
                     HandlerOwnedDeferredResponseMutation::SuppressBracketInPlaceContinuation,
                 ) => {}
                 BracketSettlementMode::InPlace | BracketSettlementMode::Deferred if region.row().is_some() => {
+                    self.require_root_deferred_local_settlement(&region)?;
                     let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
                         std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
                         std::ops::ControlFlow::Continue(args) => args,
@@ -17642,6 +17643,7 @@ impl<'a> Lowering<'a> {
                 HandlerOwnedDeferredResponseMutation::SuppressBracketInPlaceContinuation,
             ) => ConstructBracketEntry::Unmarked,
             BracketSettlementMode::InPlace | BracketSettlementMode::Deferred if region.row().is_some() => ConstructBracketEntry::Done(Box::new((|| {
+                self.require_root_deferred_local_settlement(&region)?;
                 let lowered_args = args.iter().enumerate()
                     .map(|(position, arg)| {
                         let arg = self.child_occurrence(static_origin, position, arg)?;
