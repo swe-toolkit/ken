@@ -1247,17 +1247,26 @@ impl<'a> Lowering<'a> {
                     None => "raw target".to_string(),
                 }
             ));
-            let result = match context {
-                Some(context) => self.call_declared_context(
-                    builder,
-                    context,
-                    body_origin,
-                    inputs,
-                    carried_base,
-                    None,
-                    None,
-                )?,
-                None => self.call_declared_unit(
+            let result = match (context, coordinates) {
+                (Some(context), Some(coordinates)) => {
+                    let (operand, inst) = self.call_declared_context(
+                        builder, context, body_origin, inputs, carried_base, None, None,
+                    )?;
+                    self.function_local.carried_invocation_emissions.push((
+                        CarriedInvocationEmission {
+                            continuation_origin: coordinates.continuation_origin,
+                            recursive_position: coordinates.recursive_position,
+                            body_origin,
+                            context,
+                        },
+                        inst,
+                    ));
+                    operand
+                }
+                (Some(_), None) => return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "ContinuationSpecialization",
+                    "a carried context resolved without retained coordinates")),
+                (None, _) => self.call_declared_unit(
                     builder,
                     body_origin,
                     inputs,
@@ -1288,7 +1297,7 @@ impl<'a> Lowering<'a> {
             carried_base: Option<CarriedResidualWord>,
             caller_claims: Option<&[ContinuationEnvironmentClaim]>,
             resumption: Option<&crate::cranelift_backend::planning::PlannedHandlerResumptionCall>,
-        ) -> Result<LoweringOperand, CraneliftBackendError> {
+        ) -> Result<(LoweringOperand, cranelift_codegen::ir::Inst), CraneliftBackendError> {
             if let Some(record) = resumption {
                 let members = self.static_transition_plan
                     .continuation_context_parameter_members(context)?;
@@ -1585,7 +1594,7 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             target: DeclaredUnitCall,
             inputs: &[LoweringOperand],
-        ) -> Result<LoweringOperand, CraneliftBackendError> {
+        ) -> Result<(LoweringOperand, cranelift_codegen::ir::Inst), CraneliftBackendError> {
             self.call_declared_unit_target(
                 builder,
                 target,
@@ -1594,7 +1603,6 @@ impl<'a> Lowering<'a> {
                 #[cfg(test)]
                 None,
             )
-            .map(|(operand, _inst)| operand)
         }
 }
 

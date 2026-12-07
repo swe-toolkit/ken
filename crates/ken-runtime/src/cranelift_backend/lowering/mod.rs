@@ -1245,6 +1245,7 @@ impl ArtifactHelpers<'_> {
             checked_ih_transport_emissions: Vec::new(),
             pending_composed_discharges: Vec::new(),
             pending_k_transfer_discharges: Vec::new(),
+            carried_invocation_emissions: Vec::new(),
             k_transfer_discharges: BTreeMap::new(),
             composed_discharges: BTreeMap::new(),
             declaration_calls: BTreeMap::new(),
@@ -1624,6 +1625,7 @@ struct FunctionLocalRefs {
     /// read this as a discharge.
     pending_composed_discharges: Vec<PendingComposedDischarge>,
     pending_k_transfer_discharges: Vec<PendingKTransferDischarge>,
+    carried_invocation_emissions: Vec<(CarriedInvocationEmission, cranelift_codegen::ir::Inst)>,
     k_transfer_discharges: BTreeMap<cranelift_codegen::ir::Inst, ContinuationCallIdentity>,
     /// **`D8j` — the verified composed-discharge relation for this function.**
     ///
@@ -5398,6 +5400,14 @@ struct D2fDeferredPostFieldDirectCall {
     consuming_call: StaticOriginId,
     target: units::DeclaredUnitCall,
     operands: Vec<LoweringOperand>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CarriedInvocationEmission {
+    pub(super) continuation_origin: StaticOriginId,
+    pub(super) recursive_position: u32,
+    pub(super) body_origin: StaticOriginId,
+    pub(super) context: ContinuationContextId,
 }
 
 struct PendingKTransferDischarge {

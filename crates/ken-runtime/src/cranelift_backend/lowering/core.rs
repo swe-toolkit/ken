@@ -6542,7 +6542,7 @@ impl<'a> Lowering<'a> {
         let resumed = self.call_declared_context(
             builder, route.context, body, &k_inputs, None, Some(&route.capture_claims),
             Some(&record),
-        )?;
+        )?.0;
         self.lower_computational_match_value_composed(
             builder, RoutedAnswer::direct(resumed), eliminators,
         )

@@ -160,13 +160,30 @@ impl Lowering<'_> {
         let pairs: Vec<_> = self.bracket_view.regions()
             .filter_map(BracketSettlement::k_transfer_pair).collect();
         let pending = std::mem::take(&mut self.function_local.pending_k_transfer_discharges);
-        if pairs.is_empty() && pending.is_empty() {
+        let carried = std::mem::take(&mut self.function_local.carried_invocation_emissions);
+        if pairs.is_empty() && pending.is_empty() && carried.is_empty() {
             return Ok(());
         }
         let targets = pairs.iter().map(|(_, context)| {
             bundle.context(*context).ok_or_else(||
                 Self::bracket_error("a checked bracket K context was not declared"))
         }).collect::<Result<BTreeSet<_>, _>>()?;
+        let mut carried_insts = BTreeSet::new();
+        for (record, inst) in &carried {
+            if self.static_transition_plan.carried_invocation_context(
+                record.continuation_origin, record.recursive_position, record.body_origin,
+            )? != Some(record.context) {
+                return Err(Self::bracket_error("a carried-invocation context call does not resolve to its planner binding"));
+            }
+            let callee = bundle.context(record.context).ok_or_else(||
+                Self::bracket_error("a carried-invocation context was not declared"))?;
+            if func.layout.inst_block(*inst).is_none()
+                || Self::decode_direct_callee(func, *inst)? != callee
+            {
+                return Err(Self::bracket_error("a carried-invocation record does not name its finished context call"));
+            }
+            carried_insts.insert(*inst);
+        }
         let mut calls = BTreeMap::new();
         for block in func.layout.blocks() {
             for inst in func.layout.block_insts(block) {
@@ -178,13 +195,16 @@ impl Lowering<'_> {
                     continue;
                 }
                 let callee = Self::decode_direct_callee(func, inst)?;
-                if targets.contains(&callee) {
+                if targets.contains(&callee) && !carried_insts.contains(&inst) {
                     calls.insert(inst, callee);
                 }
             }
         }
         let mut verified = BTreeMap::new();
         for record in pending {
+            if carried_insts.contains(&record.inst) {
+                return Err(Self::bracket_error("a bracket K context call is claimed by two relations"));
+            }
             if pairs.iter().filter(|(identity, context)|
                 *identity == &record.identity && *context == record.context).count() != 1
             {
