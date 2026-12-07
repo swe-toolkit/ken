@@ -1813,6 +1813,56 @@ pub theorem read_render_one_field
         NoLength
         (read_framed method target fs bb rest)
         (absent_framing framing pl))
+
+theorem scan_fields
+      (s : Nat) (tag : HeadTag) (rest : List Octet) (fs : List Field)
+    : (seen : List Field) → IsTrue (fields_ok fs)
+      → Equal HeadScan
+          (scan_exact s (FieldStart tag seen) (render_fields fs (Nil Octet)) rest)
+          (ScannedHead tag (list_append Field seen fs) rest) =
+  match fs {
+    Nil ↦ λseen. λok.
+      cong (List Field) HeadScan seen (list_append Field seen (Nil Field))
+        (λfields. ScannedHead tag fields rest)
+        (sym (List Field) (list_append Field seen (Nil Field)) seen ((proof right_unit for list_append) Field seen));
+    Cons f tail ↦ λseen. match f {
+      MkField name value ↦ λok.
+        let field = MkField name value;
+            name_good = word_ok is_tchar name;
+            value_good = value_allowed value;
+            tail_good = fields_ok tail;
+            pn = (proof left for bool_and) name_good (bool_and value_good tail_good) ok;
+            pv_pt = (proof right for bool_and) name_good (bool_and value_good tail_good) ok;
+            pv = (proof left for bool_and) value_good tail_good pv_pt;
+            pt = (proof right for bool_and) value_good tail_good pv_pt;
+            seen_with = snoc Field seen field;
+            remaining_wire = render_fields tail (Nil Octet);
+            start = scan_exact s (FieldStart tag seen) (render_field field remaining_wire) rest;
+            advanced = scan_exact s (FieldStart tag seen_with) remaining_wire rest;
+            scanned = ScannedHead tag (list_append Field seen_with tail) rest;
+            done = ScannedHead tag (list_append Field seen (Cons Field field tail)) rest in
+          trans HeadScan start advanced done
+            (scan_field s tag seen name value remaining_wire rest pn pv)
+            (trans HeadScan advanced scanned done
+              (scan_fields s tag rest tail seen_with pt)
+              (cong (List Field) HeadScan (list_append Field seen_with tail)
+                (list_append Field seen (Cons Field field tail)) (λfields. ScannedHead tag fields rest)
+                ((proof assoc for list_append) Field seen (Cons Field field (Nil Field)) tail)))
+    }
+  }
+
+theorem scan_canonical_head
+      (s : Nat) (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet) (rest : List Octet)
+      (pm : token m) (pt : target_ok t) (pf : IsTrue (fields_ok fs))
+    : Equal HeadScan
+        (scan_exact s MethodStart (render_head (MkRequest m t fs body)) rest)
+        (ScannedHead (RequestHead m t) fs rest) =
+  let tag = RequestHead m t;
+      fields_wire = render_fields fs (Nil Octet) in
+    trans HeadScan (scan_exact s MethodStart (render_head (MkRequest m t fs body)) rest)
+      (scan_exact s (FieldStart tag (Nil Field)) fields_wire rest) (ScannedHead tag fs rest)
+      (scan_request_line s m t fields_wire rest pm pt)
+      (scan_fields s tag rest fs (Nil Field) pf)
 ```
 
 ## 3. Using it
