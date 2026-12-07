@@ -4284,6 +4284,7 @@ fn lower_body_term_with_plans(
                     nested_parent,
                 )?,
             });
+            let lifted_ih_motive_admitted = checked_core::lifted_ih_motive_admitted(view);
             let mut cases = Vec::with_capacity(view.branches.len());
             for (branch_index, branch) in view.branches.iter().enumerate() {
                 let constructor = &branch.constructor;
@@ -4320,6 +4321,7 @@ fn lower_body_term_with_plans(
                     computational,
                     slot_templates.clone(),
                     view.convoy_erased_proof_binder,
+                    lifted_ih_motive_admitted,
                     branch_remap,
                     root,
                 )?;
@@ -4701,6 +4703,7 @@ fn lower_checked_host_computation(
                 branch_remap,
             )?
         };
+        let lifted_ih_motive_admitted = checked_core::lifted_ih_motive_admitted(view);
         let mut cases = Vec::with_capacity(view.branches.len());
         for (branch_index, branch) in view.branches.iter().enumerate() {
             let constructor = &branch.constructor;
@@ -4737,6 +4740,7 @@ fn lower_checked_host_computation(
                 computational,
                 slot_templates.clone(),
                 view.convoy_erased_proof_binder,
+                lifted_ih_motive_admitted,
                 branch_remap,
                 root,
             )?;
@@ -8127,6 +8131,7 @@ fn lower_match_view(
         branch_remap,
     )?);
     let computational = match_uses_computational_recursive_hypothesis(view, root_symbol)?;
+    let lifted_ih_motive_admitted = checked_core::lifted_ih_motive_admitted(view);
     let mut cases = Vec::with_capacity(view.branches.len());
     for branch in &view.branches {
         let constructor = &branch.constructor;
@@ -8154,6 +8159,7 @@ fn lower_match_view(
             computational,
             Vec::new(),
             view.convoy_erased_proof_binder,
+            lifted_ih_motive_admitted,
             branch_remap,
             root_symbol,
         )?;
@@ -8295,13 +8301,30 @@ fn enter_match_branch<'a>(
     computational: bool,
     recursive_slot_templates: Vec<u64>,
     convoy: bool,
+    lifted_ih_motive_admitted: bool,
     branch_remap: Option<&BranchBinderRemap>,
     root_symbol: &StableSymbol,
 ) -> Result<(&'a CheckedCoreBodyTerm, usize, BranchBinderRemap), ErasureError> {
+    use checked_core::LiftedIHBranchTreatment;
+
     let base = branch_remap.cloned().unwrap_or_default();
     let inherited = base.deferred_tail.clone();
     let argument_count = constructor.argument_count;
-    let recursive_count = constructor.ih_binder_count();
+    let treatment = checked_core::lifted_ih_branch_treatment(
+        method,
+        constructor,
+        inherited.len(),
+        lifted_ih_motive_admitted,
+    );
+    if treatment == LiftedIHBranchTreatment::Refuse {
+        return Err(nested_lifted_ih_use(root_symbol, &constructor.symbol));
+    }
+    let landed_lane = treatment == LiftedIHBranchTreatment::LandedLane;
+    let recursive_count = if landed_lane {
+        constructor.recursive_positions.len()
+    } else {
+        constructor.ih_binder_count()
+    };
     let binders = argument_count + recursive_count + inherited.len();
     let mut body = method;
     let mut peeled = 0;
@@ -8341,16 +8364,12 @@ fn enter_match_branch<'a>(
             ),
         ));
     }
-    if !constructor.lifted_ih_positions.is_empty()
-        && checked_core::runtime_body_references_outer_binder_range(body, 0, recursive_count, 0)
-    {
-        return Err(nested_lifted_ih_use(root_symbol, &constructor.symbol));
-    }
-    let (computational, recursive_slot_templates) = if constructor.lifted_ih_positions.is_empty() {
-        (computational, recursive_slot_templates)
-    } else {
-        (false, Vec::new())
-    };
+    let (computational, recursive_slot_templates) =
+        if constructor.lifted_ih_positions.is_empty() || landed_lane {
+            (computational, recursive_slot_templates)
+        } else {
+            (false, Vec::new())
+        };
     let source_fields = peeled.min(argument_count);
     let remap = base.enter_match_fields(
         if peeled < binders { source_fields } else { argument_count },
@@ -10686,7 +10705,7 @@ mod px7l_tests {
         };
         let field = method(1);
         let (body, peeled, _) =
-            enter_match_branch(&field, &constructor, false, Vec::new(), false, None, &root)
+            enter_match_branch(&field, &constructor, false, Vec::new(), false, false, None, &root)
                 .expect("a field reference does not use the IH");
         assert_eq!(peeled, 3);
         assert!(matches!(
@@ -10695,7 +10714,7 @@ mod px7l_tests {
         ));
 
         let ih = method(0);
-        let result = enter_match_branch(&ih, &constructor, false, Vec::new(), false, None, &root);
+        let result = enter_match_branch(&ih, &constructor, false, Vec::new(), false, false, None, &root);
         match result {
             Err(ErasureError::ExpressionLowering { symbol, lane, .. }) => {
                 assert_eq!(symbol, root);
@@ -10704,6 +10723,48 @@ mod px7l_tests {
             Ok(_) => panic!("lifted IH was admitted at branch entry"),
             Err(other) => panic!("unexpected branch-entry error: {other:?}"),
         }
+    }
+
+    // The landed lane retains the lifted lambda; only pure-lifted branches
+    // with an admitted motive may take that route.
+    #[test]
+    fn match_branch_lifted_ih_landed_lane_admission() {
+        let family = StableSymbol::declaration("nested_ih", &[], "LiftRose");
+        let root = StableSymbol::declaration("nested_ih", &[], "liftSize");
+        let pure_lifted = checked_core::CheckedCoreConstructorView {
+            lifted_ih_positions: vec![0],
+            ..constructor_view(&family, "LiftNode", 0, 1)
+        };
+        let uses_ih = arch_nest_lambda(arch_nest_lambda(CheckedCoreBodyTerm::Variable {
+            de_bruijn_index: 0,
+        }));
+        let (body, peeled, _) = enter_match_branch(
+            &uses_ih, &pure_lifted, false, Vec::new(), false, true, None, &root,
+        )
+        .expect("admitted motive leaves the lifted IH to the landed lane");
+        assert_eq!(peeled, 1);
+        assert!(matches!(body, CheckedCoreBodyTerm::Lambda { .. }));
+
+        let refused = enter_match_branch(
+            &uses_ih, &pure_lifted, false, Vec::new(), false, false, None, &root,
+        );
+        assert!(matches!(refused,
+            Err(ErasureError::ExpressionLowering { lane: "nested_lifted_ih_use", .. })));
+
+        let mixed = checked_core::CheckedCoreConstructorView {
+            recursive_positions: vec![0],
+            lifted_ih_positions: vec![1],
+            ..constructor_view(&family, "LiftNode", 0, 2)
+        };
+        // Two fields, then the direct and lifted IHs.
+        let mixed_use = arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
+        ))));
+        let mixed_result = enter_match_branch(
+            &mixed_use, &mixed, false, Vec::new(), false, true, None, &root,
+        );
+        assert!(matches!(mixed_result,
+            Err(ErasureError::ExpressionLowering { lane: "nested_lifted_ih_use", .. })));
     }
 
     fn arch_nest_match_on(index: usize, family: &StableSymbol) -> CheckedCoreBodyTerm {
@@ -10734,7 +10795,7 @@ mod px7l_tests {
             arch_nest_match_on(0, &fit_family),
         )));
         let (body, peeled, outer) =
-            enter_match_branch(&outer_method, &rec, false, Vec::new(), false, None, &root)
+            enter_match_branch(&outer_method, &rec, false, Vec::new(), false, false, None, &root)
                 .unwrap();
         assert!(matches!(body, CheckedCoreBodyTerm::Match(_)));
         assert_eq!(peeled, 3);
@@ -10746,6 +10807,7 @@ mod px7l_tests {
             &whole,
             false,
             Vec::new(),
+            false,
             false,
             Some(&outer),
             &root,
@@ -10779,7 +10841,7 @@ mod px7l_tests {
         ];
         for method in &malformed {
             let error =
-                enter_match_branch(method, &rec, false, Vec::new(), false, None, &root).err().expect("the short method refuses");
+                enter_match_branch(method, &rec, false, Vec::new(), false, false, None, &root).err().expect("the short method refuses");
             assert_eq!(lane(error), "match_branch_arity_mismatch");
         }
         let mut recursive = rec.clone();
@@ -10789,6 +10851,7 @@ mod px7l_tests {
             &recursive,
             false,
             Vec::new(),
+            false,
             false,
             None,
             &root,
@@ -10801,6 +10864,7 @@ mod px7l_tests {
             false,
             Vec::new(),
             true,
+            false,
             None,
             &root,
         )

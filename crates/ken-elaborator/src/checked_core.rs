@@ -1621,14 +1621,88 @@ pub(crate) enum CheckedComputationalIHClassificationError {
     NestedLiftedIHUse { constructor: StableSymbol },
 }
 
+/// Shared branch treatment for the checked-IH classifier and erasure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiftedIHBranchTreatment {
+    /// No lifted IH is referenced, or the caller must diagnose method arity.
+    PeelAll,
+    /// Leave the lifted binders to RT-NESTED-IH-NATIVE-REALIZATION, as on base.
+    LandedLane,
+    /// A referenced lifted IH outside that lane.
+    Refuse,
+}
+
+/// Admit only a constant motive with an inductive-former-headed result.
+/// A dependent motive, Pi, const (possibly an alias), or unreadable motive
+/// fails closed.
+pub(crate) fn lifted_ih_motive_admitted(view: &CheckedCoreMatchView) -> bool {
+    let Ok(Some(result)) =
+        checked_constant_motive_result_type(&view.motive, view.indices.len() + 1)
+    else {
+        return false;
+    };
+    let mut cursor = CanonicalCursor::new(&result);
+    loop {
+        match cursor.read_tag().as_deref() {
+            Ok("app") => continue,
+            Ok("ind_former") => return true,
+            _ => return false,
+        }
+    }
+}
+
+pub(crate) fn lifted_ih_branch_treatment(
+    method: &CheckedCoreBodyTerm,
+    constructor: &CheckedCoreConstructorView,
+    inherited_binders: usize,
+    motive_admitted: bool,
+) -> LiftedIHBranchTreatment {
+    if constructor.lifted_ih_positions.is_empty() {
+        return LiftedIHBranchTreatment::PeelAll;
+    }
+    let ih_count = constructor.ih_binder_count();
+    let binders = constructor.argument_count + ih_count + inherited_binders;
+    let mut body = method;
+    for _ in 0..binders {
+        let CheckedCoreBodyTerm::Lambda { body: next, .. } = body else {
+            return LiftedIHBranchTreatment::PeelAll;
+        };
+        body = next.as_ref();
+    }
+    // Deferred tail binders are innermost, after the constructor's telescope.
+    if !runtime_body_references_outer_binder_range(
+        body,
+        inherited_binders,
+        inherited_binders + ih_count,
+        0,
+    ) {
+        return LiftedIHBranchTreatment::PeelAll;
+    }
+    if constructor.recursive_positions.is_empty() && motive_admitted {
+        LiftedIHBranchTreatment::LandedLane
+    } else {
+        LiftedIHBranchTreatment::Refuse
+    }
+}
+
 pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
     view: &CheckedCoreMatchView,
 ) -> Result<bool, CheckedComputationalIHClassificationError> {
     if !view.computational_recursive_hypotheses {
         return Ok(false);
     }
+    let motive_admitted = lifted_ih_motive_admitted(view);
     let mut uses_computational_ih = false;
     for branch in &view.branches {
+        match lifted_ih_branch_treatment(&branch.method, &branch.constructor, 0, motive_admitted) {
+            LiftedIHBranchTreatment::Refuse => {
+                return Err(CheckedComputationalIHClassificationError::NestedLiftedIHUse {
+                    constructor: branch.constructor.symbol.clone(),
+                });
+            }
+            LiftedIHBranchTreatment::LandedLane => continue,
+            LiftedIHBranchTreatment::PeelAll => {}
+        }
         let recursive_count = branch.constructor.ih_binder_count();
         if recursive_count == 0 {
             continue;
@@ -1646,11 +1720,6 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
             body = next.as_ref();
         }
         if runtime_body_references_outer_binder_range(body, 0, recursive_count, 0) {
-            if !branch.constructor.lifted_ih_positions.is_empty() {
-                return Err(CheckedComputationalIHClassificationError::NestedLiftedIHUse {
-                    constructor: branch.constructor.symbol.clone(),
-                });
-            }
             uses_computational_ih = true;
         }
     }
