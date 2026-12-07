@@ -6332,7 +6332,7 @@ impl<'a> Lowering<'a> {
             effect.static_origin,
             &effect_env,
         )?;
-        if !super::units::static_response_shape_matches(*effect_operation, &response) {
+        if !super::units::static_response_shape_matches(self, *effect_operation, &response)? {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "StaticResponseDeferred",
                 "a unit-less response effect did not produce its operation's response shape",

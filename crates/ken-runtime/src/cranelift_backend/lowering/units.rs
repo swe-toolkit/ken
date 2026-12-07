@@ -3565,14 +3565,16 @@ pub(super) fn lower_continuation_selected_case_body(
 
 /// The response shape `lower_process_host_effect` materializes for one
 /// operation. ConsoleIsTerminal is infallible and answers a bare Bool.
-/// ClockWallNow answers an Instant constructor and stays refused here until a
-/// fixture measures its owner path. Every other operation answers a
-/// specialized HostResult.
+/// ClockSleepUntil is infallible and answers the bare nullary Unit the planner
+/// recipe names, `(Absent, UNIT)`. ClockWallNow answers an Instant constructor
+/// and stays refused here until a fixture measures its owner path. Every other
+/// operation answers a specialized HostResult.
 pub(super) fn static_response_shape_matches(
+    compiler: &Lowering<'_>,
     operation: ken_host::HostOpV1,
     response: &LoweringOperand,
-) -> bool {
-    match operation {
+) -> Result<bool, CraneliftBackendError> {
+    Ok(match operation {
         ken_host::HostOpV1::ConsoleIsTerminal => {
             matches!(response, LoweringOperand::Specialized(Lowered::Bool { .. }))
         }
@@ -3583,11 +3585,26 @@ pub(super) fn static_response_shape_matches(
         ken_host::HostOpV1::ClockMonotonicNow => {
             matches!(response, LoweringOperand::Specialized(Lowered::Constructor { .. }))
         }
+        // The exact planner-identified nullary Unit, keyed on the checked
+        // constructor identity of the fixed Unit role -- never its name, and
+        // never an arbitrary constructor.
+        ken_host::HostOpV1::ClockSleepUntil => match response {
+            LoweringOperand::Specialized(Lowered::Constructor {
+                synthesized_identity: Some(identity),
+                args,
+                ..
+            }) if args.is_empty() => {
+                *identity
+                    == compiler
+                        .synthesized_fixed_identity(SynthesizedFixedConstructorRole::Unit)?
+            }
+            _ => false,
+        },
         _ => matches!(
             response,
             LoweringOperand::Specialized(Lowered::HostResult { .. })
         ),
-    }
+    })
 }
 
 /// Emit one validated response effect from an existing response row. Initial
@@ -3669,7 +3686,7 @@ pub(super) fn lower_static_response_effect(
         },
         &effect_environment,
     )?;
-    if !static_response_shape_matches(row.operation(), &response) {
+    if !static_response_shape_matches(compiler, row.operation(), &response)? {
         return Err(backend_module(
             LoweringCause::PlannerInvariant,
             format!(
@@ -3684,16 +3701,21 @@ pub(super) fn lower_static_response_effect(
             "host response validation left no active response-owner block".to_string(),
         )
     })?;
-    let host_validation_end = builder
+    if builder
         .func
         .layout
         .last_inst(host_validation_block)
-        .ok_or_else(|| {
-            backend_module(
-                LoweringCause::FinishedCode,
-                "host response validation emitted no finished instruction".to_string(),
-            )
-        })?;
+        .is_some_and(|inst| builder.func.dfg.insts[inst].opcode().is_terminator())
+    {
+        return Err(backend_module(
+            LoweringCause::FinishedCode,
+            "host response validation terminated its response-owner block".to_string(),
+        ));
+    }
+    // The owner, not the emitter arm, plants the validation endpoint. Every
+    // instruction the emitter produced, its final brif included, precedes it.
+    let endpoint = builder.ins().iconst(types::I64, 0);
+    let host_validation_end = builder.func.dfg.value_def(endpoint).unwrap_inst();
     Ok((response, host_validation_end))
 }
 
@@ -4308,15 +4330,20 @@ fn emit_pending_vis_owner_loop(
                         return Err(backend_module(LoweringCause::PlannerInvariant,
                             "a provably dead relay arm did not produce its planned trap".to_string()));
                     }
-                    if !static_response_shape_matches(arm.arm.route.operation, &response) {
+                    if !static_response_shape_matches(compiler, arm.arm.route.operation, &response)? {
                         return Err(backend_module(LoweringCause::PlannerInvariant,
                             format!("a relay handler arm did not materialize its own operation response: {:?} {:?} {}", arm.arm.constructor, arm.arm.route.operation, match &response { LoweringOperand::Specialized(Lowered::Trap(trap)) => &trap.message, LoweringOperand::Specialized(value) => lowered_value_kind(value), LoweringOperand::Carried(_) => "carried", LoweringOperand::Residual(_) => "residual" })));
                     }
                     let host_block = builder.current_block().ok_or_else(|| backend_module(
                         LoweringCause::PlannerInvariant, "relay host validation has no block".to_string()))?;
-                    let host_validation_end = builder.func.layout.last_inst(host_block)
-                        .ok_or_else(|| backend_module(LoweringCause::FinishedCode,
-                            "relay host validation emitted no instruction".to_string()))?;
+                    if builder.func.layout.last_inst(host_block)
+                        .is_some_and(|inst| builder.func.dfg.insts[inst].opcode().is_terminator()) {
+                        return Err(backend_module(LoweringCause::FinishedCode,
+                            "relay host validation terminated its block".to_string()));
+                    }
+                    // Owner-planted endpoint, as in lower_static_response_effect.
+                    let endpoint = builder.ins().iconst(types::I64, 0);
+                    let host_validation_end = builder.func.dfg.value_def(endpoint).unwrap_inst();
                     let mut call_inputs = Vec::with_capacity(1 + entry_count);
                     call_inputs.push(response);
                     for (index, capture) in row.captures().iter().enumerate() {
