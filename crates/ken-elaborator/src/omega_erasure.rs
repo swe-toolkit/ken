@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ken_kernel::subst::{subst0, subst_levels, subst_outer, subst_tel, weaken};
-use ken_kernel::{infer, whnf, Context, GlobalEnv, InductiveDecl, KernelError, Level, Term};
+use ken_kernel::{infer, whnf, Context, GlobalEnv, GlobalId, InductiveDecl, KernelError, Level, Term};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
 /// ascriptions the elaborator places on motives, while the kernel infers
@@ -264,6 +264,139 @@ impl ClassifyMemo {
         self.scoped.pop();
         ctx.pop();
         result
+    }
+}
+
+/// Runtime-build normalization of a checked executable body. This uses the
+/// kernel's folding normal form, but returns a subterm whose kernel-inferred
+/// type is Ω-classified (the predicate `visit` erases on) as written before
+/// weak-head reduction. An unclassified subterm is not skipped. After whnf,
+/// selected noncanonical applications keep their heads folded; their arguments
+/// still go through both gates. Each gate only declines kernel reductions,
+/// so the result is a reduct of `t`, convertible at the same type (`16 §8.2`).
+/// J subtrees keep the kernel's folding treatment, including recorded endpoints.
+pub(crate) fn normalize_runtime_body(
+    env: &GlobalEnv,
+    ctx: &mut Context,
+    t: &Term,
+    folds: &BTreeSet<GlobalId>,
+    memo: &mut ClassifyMemo,
+) -> Term {
+    let is_proof = infer_node(env, ctx, t)
+        .and_then(|ty| memo.classify(env, ctx, &ty))
+        .unwrap_or(false);
+    if is_proof {
+        return t.clone();
+    }
+    let h = whnf(env, ctx, t);
+    if let Some((head, args)) = ken_kernel::folded_application(t, &h, folds) {
+        return args.into_iter().fold(head.clone(), |f, a| {
+            Term::app(f, normalize_runtime_body(env, ctx, a, folds, memo))
+        });
+    }
+    let n = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
+        normalize_runtime_body(env, ctx, s, folds, memo)
+    };
+    fn under(
+        env: &GlobalEnv,
+        ctx: &mut Context,
+        folds: &BTreeSet<GlobalId>,
+        memo: &mut ClassifyMemo,
+        domain: &Term,
+        body: &Term,
+    ) -> Term {
+        match memo.under_binding(ctx, domain.clone(), |ctx, memo| {
+            Ok(normalize_runtime_body(env, ctx, body, folds, memo))
+        }) {
+            Ok(term) => term,
+            Err(_) => unreachable!("the binding body is infallible"),
+        }
+    }
+    match &h {
+        Term::Pi(a, b) => {
+            let a_n = n(ctx, memo, a);
+            Term::pi(a_n, under(env, ctx, folds, memo, a, b))
+        }
+        Term::Lam(a, body) => {
+            let a_n = n(ctx, memo, a);
+            Term::lam(a_n, under(env, ctx, folds, memo, a, body))
+        }
+        Term::Sigma(a, b) => {
+            let a_n = n(ctx, memo, a);
+            Term::sigma(a_n, under(env, ctx, folds, memo, a, b))
+        }
+        Term::Pair(a, b) => {
+            let a_n = n(ctx, memo, a);
+            Term::pair(a_n, n(ctx, memo, b))
+        }
+        Term::App(f, a) => {
+            let f_n = n(ctx, memo, f);
+            Term::app(f_n, n(ctx, memo, a))
+        }
+        Term::Proj1(p) => Term::proj1(n(ctx, memo, p)),
+        Term::Proj2(p) => Term::proj2(n(ctx, memo, p)),
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } => Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.iter().map(|p| n(ctx, memo, p)).collect(),
+            motive: Box::new(n(ctx, memo, motive)),
+            methods: methods.iter().map(|m| n(ctx, memo, m)).collect(),
+            indices: indices.iter().map(|i| n(ctx, memo, i)).collect(),
+            scrut: Box::new(n(ctx, memo, scrut)),
+        },
+        Term::Eq(a, x, y) => Term::Eq(
+            Box::new(n(ctx, memo, a)),
+            Box::new(n(ctx, memo, x)),
+            Box::new(n(ctx, memo, y)),
+        ),
+        Term::Cast(a, b, e, x) => Term::Cast(
+            Box::new(n(ctx, memo, a)),
+            Box::new(n(ctx, memo, b)),
+            Box::new(n(ctx, memo, e)),
+            Box::new(n(ctx, memo, x)),
+        ),
+        Term::J(..) => ken_kernel::normalize_folding(env, ctx, &h, folds),
+        Term::Quot(a, r, e) => Term::Quot(
+            Box::new(n(ctx, memo, a)),
+            Box::new(n(ctx, memo, r)),
+            Box::new(n(ctx, memo, e)),
+        ),
+        Term::QuotClass(x) => Term::QuotClass(Box::new(n(ctx, memo, x))),
+        Term::Trunc(a) => Term::Trunc(Box::new(n(ctx, memo, a))),
+        Term::TruncProj(x) => Term::TruncProj(Box::new(n(ctx, memo, x))),
+        Term::Refl(x) => Term::Refl(Box::new(n(ctx, memo, x))),
+        Term::QuotElim {
+            motive,
+            method,
+            respect,
+            scrut,
+        } => Term::QuotElim {
+            motive: Box::new(n(ctx, memo, motive)),
+            method: Box::new(n(ctx, memo, method)),
+            respect: Box::new(n(ctx, memo, respect)),
+            scrut: Box::new(n(ctx, memo, scrut)),
+        },
+        Term::Let { ty: _, val, body } => n(ctx, memo, &subst0(body, val)),
+        Term::Ascript(x, _) => n(ctx, memo, x),
+        Term::Absurd(motive, proof) => Term::Absurd(
+            Box::new(n(ctx, memo, motive)),
+            Box::new(n(ctx, memo, proof)),
+        ),
+        Term::Type(_)
+        | Term::Omega(_)
+        | Term::Var(_)
+        | Term::Const { .. }
+        | Term::IndFormer { .. }
+        | Term::Constructor { .. }
+        | Term::IntLit(_) => h,
     }
 }
 
@@ -613,11 +746,33 @@ fn visit(
                 }
                 #[cfg(test)]
                 record_visit_infer(head);
-                let mut ty = infer_node(env, ctx, head).map_err(|error| {
-                    KernelError::Msg(format!(
-                        "Ω erasure application head at node {here}: {error}"
-                    ))
-                })?;
+                // A checked eliminator head has the kernel's result type
+                // `M ī s` (`14 §3`; `infer_elim` step 6). Read it off the node
+                // instead of re-inferring: re-inference re-checks every method,
+                // including Ω-classified proof methods, which `visit` erases
+                // and need not be typable under the recursion-barrier
+                // environment (a folded Ω-valued recursive definition such as
+                // `list_elem` no longer unfolds there). The Elim node itself is
+                // still visited below with its method types passed down.
+                let mut ty = match head {
+                    Term::Elim {
+                        motive,
+                        indices,
+                        scrut,
+                        ..
+                    } => {
+                        let mut result = (**motive).clone();
+                        for index in indices {
+                            result = Term::app(result, index.clone());
+                        }
+                        Term::app(result, (**scrut).clone())
+                    }
+                    _ => infer_node(env, ctx, head).map_err(|error| {
+                        KernelError::Msg(format!(
+                            "Ω erasure application head at node {here}: {error}"
+                        ))
+                    })?,
+                };
                 for (app, argument) in nodes.into_iter().rev() {
                     let Term::Pi(domain, codomain) = whnf(env, ctx, &ty) else {
                         return Err(KernelError::Msg(

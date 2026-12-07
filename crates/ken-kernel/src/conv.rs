@@ -527,6 +527,43 @@ fn application_head(mut t: &Term) -> &Term {
     t
 }
 
+/// The folded spine `normalize_folding` keeps for `t` with weak-head form `h`:
+/// `Some((head, args))`, args in application order, exactly when `t` is headed
+/// by a selected constant whose unfolding `h` is not canonical.
+pub fn folded_application<'t>(
+    t: &'t Term,
+    h: &Term,
+    folds: &BTreeSet<GlobalId>,
+) -> Option<(&'t Term, Vec<&'t Term>)> {
+    let head = application_head(t);
+    if !matches!(head, Term::Const { id, .. } if folds.contains(id))
+        || matches!(
+            h,
+            Term::Pi(..)
+                | Term::Sigma(..)
+                | Term::Type(_)
+                | Term::Omega(_)
+                | Term::Eq(..)
+                | Term::Trunc(_)
+                | Term::Quot(..)
+        )
+        || matches!(
+            application_head(h),
+            Term::IndFormer { .. } | Term::Constructor { .. } | Term::Const { .. }
+        )
+    {
+        return None;
+    }
+    let mut args = Vec::new();
+    let mut prefix = t;
+    while let Term::App(f, a) = prefix {
+        args.push(a.as_ref());
+        prefix = f;
+    }
+    args.reverse();
+    Some((head, args))
+}
+
 fn normalize_with(
     env: &GlobalEnv,
     ctx: &Context,
@@ -535,30 +572,8 @@ fn normalize_with(
 ) -> Term {
     let h = whnf(env, ctx, t);
     if let Some(folds) = folds {
-        let head = application_head(t);
-        if matches!(head, Term::Const { id, .. } if folds.contains(id))
-            && !matches!(
-                &h,
-                Term::Pi(..)
-                    | Term::Sigma(..)
-                    | Term::Type(_)
-                    | Term::Omega(_)
-                    | Term::Eq(..)
-                    | Term::Trunc(_)
-                    | Term::Quot(..)
-            )
-            && !matches!(
-                application_head(&h),
-                Term::IndFormer { .. } | Term::Constructor { .. } | Term::Const { .. }
-            )
-        {
-            let mut args = Vec::new();
-            let mut prefix = t;
-            while let Term::App(f, a) = prefix {
-                args.push(a.as_ref());
-                prefix = f;
-            }
-            return args.into_iter().rev().fold(head.clone(), |f, a| {
+        if let Some((head, args)) = folded_application(t, &h, folds) {
+            return args.into_iter().fold(head.clone(), |f, a| {
                 Term::app(f, normalize_with(env, ctx, a, Some(folds)))
             });
         }
