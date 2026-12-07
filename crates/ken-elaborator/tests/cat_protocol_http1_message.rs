@@ -1,5 +1,5 @@
-//! Chapter 75 §§1.2–1.4: compare the checked codec with independent byte inputs
-//! and exact outcomes. These rows do not stand in for the open completion laws.
+//! Chapter 75: kernel-check open clients of the public laws and compare the
+//! evaluated codec with independent wire bytes and exact outcomes.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -27,9 +27,13 @@ import Protocol.Http1.Message
    LengthDecl, LengthNone, LengthIs, LengthBad, Response, MkResponse,
    read_request, render_request, render_head, declared_length,
    token, target_ok, value_ok, request_ok, response_ok, render_response,
-   declared_response_length, read_render_one_field)
+   declared_response_length, read_render_one_field, read_render_request,
+   read_render_incomplete_prefix, read_head_over_allowance,
+   read_body_over_allowance, render_response_content_length)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 import Data.Numeric.Nat.Arithmetic (add)
+import Data.Numeric.Nat.Order (lt_nat)
+import Core.Classes.LawfulClasses (leq_nat)
 import Data.Collections.Derived (list_append)
 import Data.Collections.List (length)
 "#;
@@ -54,6 +58,72 @@ theorem open_one_field
             rest))
         (ReadRequest (MkRequest method target (Cons Field (MkField name value) (Nil Field)) (Nil Octet)) rest) =
     read_render_one_field s bb method target name value rest pm pt pn pv pl
+"#;
+
+// Durable invariant: these clients depend on the open types, not proof bodies.
+const COMPLETION_CLIENTS: &str = r#"
+theorem client_read_render_request
+      (s : Nat) (bb : Nat)
+      (m : List Octet) (t : List Octet) (fs : List Field)
+      (body : List Octet) (rest : List Octet)
+      (ok : request_ok (MkRequest m t fs body))
+      (fits : Equal Bool (leq_nat (length Octet body) bb) True)
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance (add s (length Octet (render_head (MkRequest m t fs body)))) bb)
+          (list_append Octet (render_request (MkRequest m t fs body)) rest))
+        (ReadRequest (MkRequest m t fs body) rest) =
+  read_render_request s bb m t fs body rest ok fits
+
+theorem client_read_render_incomplete_prefix
+      (s : Nat) (bb : Nat)
+      (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+      (pre : List Octet) (o : Octet) (post : List Octet)
+      (ok : request_ok (MkRequest m t fs body))
+      (fits : Equal Bool (leq_nat (length Octet body) bb) True)
+      (split : Equal (List Octet)
+        (list_append Octet pre (Cons Octet o post))
+        (render_request (MkRequest m t fs body)))
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance (add s (length Octet (render_head (MkRequest m t fs body)))) bb)
+          pre)
+        ReadIncomplete =
+  read_render_incomplete_prefix s bb m t fs body pre o post ok fits split
+
+theorem client_read_head_over_allowance
+      (bb : Nat) (r : Request)
+      (pre : List Octet) (o : Octet) (post : List Octet) (rest : List Octet)
+      (ok : request_ok r)
+      (split : Equal (List Octet)
+        (list_append Octet pre (Cons Octet o post)) (render_head r))
+    : Equal ReadOutcome
+        (read_request (MkAllowance (length Octet pre) bb)
+          (list_append Octet pre rest))
+        (ReadRefused RefusedHeadTooLarge) =
+  read_head_over_allowance bb r pre o post rest ok split
+
+theorem client_read_body_over_allowance
+      (s : Nat) (bb : Nat)
+      (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+      (rest : List Octet)
+      (ok : request_ok (MkRequest m t fs body))
+      (too_large : Equal Bool (lt_nat bb (length Octet body)) True)
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance (add s (length Octet (render_head (MkRequest m t fs body)))) bb)
+          (list_append Octet (render_head (MkRequest m t fs body)) rest))
+        (ReadRefused RefusedBodyTooLarge) =
+  read_body_over_allowance s bb m t fs body rest ok too_large
+
+theorem client_render_response_content_length
+      (status : Nat) (reason : List Octet) (fields : List Field)
+      (body : List Octet) (ok : response_ok (MkResponse status reason fields body))
+    : Equal LengthDecl
+        (declared_response_length
+          (render_response (MkResponse status reason fields body) ok))
+        (LengthIs (length Octet body)) =
+  render_response_content_length status reason fields body ok
 "#;
 
 fn roots() -> Vec<PathBuf> {
@@ -199,18 +269,34 @@ fn exact_body_and_head_allowances_leave_the_pipeline_suffix() {
     check_rows(|env| {
         env.elaborate_file(ONE_FIELD_CLIENT)
             .expect("open one-field round trip");
+        env.elaborate_file(COMPLETION_CLIENTS)
+            .expect("open completion laws with the chapter signatures");
         let head = b"PUT /x HTTP/1.1\r\ncontent-length: 5\r\n\r\n";
         let next = b"GET / HTTP/1.1\r\n\r\n";
         let input = [head.as_slice(), b"hello", next].concat();
-        let good = format!(
-            "ReadRequest (MkRequest {} {} {} {}) {}",
+        let request = format!(
+            "(MkRequest {} {} {} {})",
             wire(b"PUT"),
             wire(b"/x"),
             fields(&[(b"content-length", b"5")]),
-            wire(b"hello"),
-            wire(next)
+            wire(b"hello")
         );
+        let good = format!("ReadRequest {request} {}", wire(next));
         expect_read(env, "exact_budget", head.len(), 5, &input, &good);
+        row(
+            env,
+            "head_excludes_body",
+            "List Octet",
+            &format!("render_head {request}"),
+            &wire(head),
+        );
+        row(
+            env,
+            "request_appends_body",
+            "List Octet",
+            &format!("render_request {request}"),
+            &wire(&[head.as_slice(), b"hello"].concat()),
+        );
         let cut = &head[..head.len() - 1];
         expect_read(
             env,
@@ -370,6 +456,16 @@ fn response_length_depends_on_the_serialized_body_octet_count() {
             "LengthDecl",
             "declared_response_length (render_response sample sample_ok)",
             &format!("LengthIs {}", nat(12)),
+        );
+        row(
+            env,
+            "zero_response_length",
+            "LengthDecl",
+            &format!(
+                "declared_response_length {}",
+                wire(b"HTTP/1.1 599 Reason\r\nContent-Length: 0\r\n\r\nignored suffix")
+            ),
+            "LengthIs Zero",
         );
         row(
             env,
