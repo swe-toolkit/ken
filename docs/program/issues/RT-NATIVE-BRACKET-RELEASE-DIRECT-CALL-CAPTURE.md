@@ -39,8 +39,7 @@ interpreter's observations.
   `walk_continuation_value_environment`, and which shapes keep refusing.
 - **AC-1.** b1 builds with exec = run. A mutation reverting the authority
   returns b1 to the typed refusal.
-- **AC-2.** Base-building programs' artifacts unchanged; touched targets
-  pass by name; Full CI green.
+- **AC-2.** Touched targets pass by name; Full CI green.
 
 ## Stop conditions
 

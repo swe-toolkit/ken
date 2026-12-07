@@ -48,32 +48,32 @@ Current state only; the operator owns lanes, order and objectives. Hard limit
   these were left it is expected that at least some of the underlying issues
   are difficult ... and this difficulty could be indicative of fundamental
   weakness in the implementation and lead to restructuring."
+- **2026-12-07, no census:** "yes, drop the census. This is not worth the
+  effort. Rely on CI. stopping them now stops the waste. stop them now and
+  don't do this again."
 
-**Restructuring is admissible; difficulty is the signal.** A minimal correct
-repair still wins when the structure says so; the Steward sizes a
-restructuring as its own node, never a separate report node.
+**Restructuring is admissible; difficulty is the signal.** Size it as a node.
 
 ## Authorized roster
 
-**L1 Runtime, L1b Language (+ Verify), L3 Foundation, L3b Ergo.**
-**2026-12-05, L3b:** "Once the CI changes have landed, let's open a second
-lane for catalog work." **2026-11-22, L1b:** "Approved. Use the language
-ring." **2026-11-27, L1b:** "Use L1b to handle any and all nodes in the linux
-ABI campaign nodes that can run alongside L1." **2026-09-27, CI:** "keep the
-20-job cap; fit CI under it." **2026-10-22:** bracket chain "keep separate"
-(land link by link). **2026-11-15, CI:** "sounds good. you have permission to
-change ci.yml as above, or to delegate as you deem fit". Completed-sequencing
-rulings are in git history of this file.
+**L1 Runtime, L1b Language (+ Verify), L3 Foundation, L3b Ergo.** **2026-12-05,
+L3b:** "Once the CI changes have landed, let's open a second lane for catalog
+work." **2026-11-22, L1b:** "Approved. Use the language ring." **2026-11-27,
+L1b:** "Use L1b to handle any and all nodes in the linux ABI campaign nodes
+that can run alongside L1." **2026-09-27, CI:** "keep the 20-job cap; fit CI
+under it." **2026-10-22:** bracket chain "keep separate" (land link by link).
+**2026-11-15, CI:** "sounds good. you have permission to change ci.yml as
+above, or to delegate as you deem fit".
 
 ## Current state
 
 | Lane | Ring | Objective | Active WP | Next WP | Blocker / next action |
 |---|---|---|---|---|---|
-| L1 | runtime | Linux ABI program to its §6 exit (`docs/program/10-linux-abi-completion.md` §6: four exit programs run native) | `RT-NATIVE-BRACKET-RELEASE-DIRECT-CALL-CAPTURE` (census, re-kick `evt_8v4hwwszqpvv`) | THAW `9d98229e5` Runtime QA after the census | Runtime leader drives the census |
-| L1b | language | Linux ABI nodes that run alongside L1 (operator 2026-11-27) | `RT-NATIVE-BRACKET-SETTLEMENT-REENTRY-EDGE` (L, T1; re-kick `evt_7604qkwk4re05`) | Language QA handoff | host_bind census, then QA |
-| L1b | verify | Native-build exit prerequisites on the Verify ring | `RT-NATIVE-RECURSIVE-MARKER-TWO-ARM` (M; re-kick `evt_6gjzkz8g1ccv6`) | Native-build time repair, not framed | AC-2 corpus in progress |
-| L3 | foundation | Practical client pair components in dependency order (`docs/program/06-catalog-campaign.md`): varint and length framing, CRC-32, record log, HTTP/1.1, JSON text codec, JSON floats | `SPEC-ENCODING-LENGTH-FRAMING` (M, T1; anchor `evt_6snmqg2mb5hzm`) | `SPEC-ENCODING-BOUNDED-DECODE` (M, T1; Architect residual `evt_1t8gm89zxrtn6`), then CRC-32 | AC-0 passed `evt_1t8gm89zxrtn6`; Spec AC-1 next; Foundation holds for the catalog child |
-| L3b | ergo | Practical client pair workloads (`tree_verify`, then `kv_service` slices) with reuse and authoring findings | `APP-TREE-VERIFY` respin union onto `754b5482a` (`evt_6wqmnp45q7qpf`) | `SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING` (L, T1; AC-0 passed on main; AC-1 revision in review `thr_371wpys4wscgq`); then `kv_service` slice 1, in memory, over HTTP and the JSON text codec | Ergo resolves the union, then QA, Architect and Decision; Librarian notification owed on landing (seat down) |
+| L1 | runtime | Linux ABI program to its §6 exit (`docs/program/10-linux-abi-completion.md` §6: four exit programs run native) | `RT-NATIVE-BRACKET-NESTED-OUTCOME-MATCH` (M, T1; AC-0 adopted; kick `evt_1mksyqb4hw842`); `BRACKET-RELEASE` `bb7e27f79` routed | `RT-NATIVE-NESTED-INDUCTIVE-RECURSION-TRAP`, then `RT-NATIVE-EVENT-COUNTER-TIMER-PARITY` | Runtime implementing |
+| L1b | language | Linux ABI nodes that run alongside L1 (operator 2026-11-27) | `RT-NATIVE-PARTIAL-RECURSIVE-INVOCATION` (M, T1; AC-0 adopted `evt_dkx11xzempcz`); `SETTLEMENT-REENTRY` `c17a37cae` routed | `RT-NATIVE-IH-PAIR-PROJECTION-TRAVERSAL`, then `RT-NATIVE-BUILD-DECISION-NORMALIZATION-COST` | Language implementing |
+| L1b | verify | Native-build exit prerequisites on the Verify ring | `RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE` (L, T1; kick `evt_56rn3ee517d8m`); `MARKER-TWO-ARM` `46d73d09a` routed | `RT-NATIVE-CASE-SPLIT-FRAME-COMMUTE` | Verify QA on THAW `9d98229e5` first, then Architect AC-0 |
+| L3 | foundation | Practical client pair components in dependency order (`docs/program/06-catalog-campaign.md`): varint and length framing, CRC-32, record log, HTTP/1.1, JSON text codec, JSON floats | `SPEC-ENCODING-LENGTH-FRAMING` (M, T1; spec slice `f4c5047fd` routed `evt_4ppbw6v0jp3gm`) | `SPEC-ENCODING-BOUNDED-DECODE` (M, T1), then CRC-32 | Catalog child `d5c0e888` QA'd pre-rebase; rebases when the spec slice lands |
+| L3b | ergo | Practical client pair workloads (`tree_verify`, then `kv_service` slices) with reuse and authoring findings | `APP-TREE-VERIFY` `0de4b93bf` routed `evt_6tq0vnyn9tqqs`, PR #5767 held | `SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING` (L, T1; AC-1 revision in review `thr_371wpys4wscgq`); then `kv_service` slice 1 | Retry #5767 after `CI-PCOPY-ROW-THREAD-BUDGET` `a58f32eee` lands; Librarian notification owed (seat down) |
 | Spec | spec enclave | Native libraries Stage 1 landed; serves L3 and L3b specs | none | Stage 2 (`RT-NATIVE-LIBRARY-EMIT`, `LANG-NATIVE-LIBRARY-CHECKED-IMPORT`) after the Linux ABI exit | Spec-author shared by L3, L3b, Spec |
 
 Seats down by operator direction (2026-12-06): kernel ring, doc ring,

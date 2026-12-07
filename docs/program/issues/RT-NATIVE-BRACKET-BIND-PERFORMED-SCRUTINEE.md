@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE
 title: "Inside a bracket body, a value-route bind whose scrutinee is a performing call refuses native at R4 (the supervisor's main, run_actions formal 7), and a trial host-route lowering of that scrutinee passes erasure but fails the static transition planner with N0003. Lower a performed call in a bind scrutinee within a bracket body, in erasure and the planner, so the supervisor's main skeleton builds with exec = run"
-status: ready
+status: active
 owner: verify
 size: L
 tier: T1
@@ -63,8 +63,7 @@ rows. No kernel, surface, spec, catalog or example change.
   the planner change returns each to its N0003; restore it
   byte-identically.
 - **AC-2.** The px10 rows SCRUTINEE-DIRECT keeps refusing still refuse
-  with their current reason. The `host_bind` corpus identity sweep shows
-  every base-building program's artifacts unchanged.
+  with their current reason.
 - **AC-3.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 

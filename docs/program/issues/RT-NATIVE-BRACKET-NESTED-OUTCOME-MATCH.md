@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-NESTED-OUTCOME-MATCH
 title: "A checked resource bracket whose bind is the left operand of an enclosing ordinary bind traps natively (planned PatternMatchFailure, no runtime match case selected for Result) at the match on its outcome after a successful acquire and release; the interpreter continues. Lower the nested position so it runs natively as it does in tail position"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
@@ -38,7 +38,7 @@ the whole-program consumers.
   code and message, so the prelude's release-response match and the
   program's outcome match share the identity; which one fires is
   unresolved.
-- **The census.** Trap: withDirectory (body Ok and Err), withResource
+- **The measured families.** Trap: withDirectory (body Ok and Err), withResource
   Read, withBuffer, withMapping Anonymous, in nested position. Clean: a
   failed acquire (`vabsent`), a continuation ignoring the outcome
   (`vignore`), and tail position (`vexit`, `vexitsay`, `vprocexit`).
@@ -62,7 +62,8 @@ the whole-program consumers.
   counter and timer refuse N0001 earlier. The AC-0 lists the rows (N, I,
   T per family; process N and T only), the consumers of the seam
   including the two forced-Deferred tests in
-  `px8ta_oriented_subcontinuation.rs`, and the artifact census.
+  `px8ta_oriented_subcontinuation.rs`. No artifact census (operator,
+  2026-12-07).
 - **The original reproducers.** `/workspaces/ken/tmp/
   architect-tree-mirror-probes/` (`P-bare.ken`, `P-dir.ken`, `mktree.sh`,
   `nbuild.sh`). tree_mirror's walk nests brackets in this shape.
@@ -86,8 +87,7 @@ spec change.
 - **AC-1.** For each of the four measured families, a nested row against
   the interpreter and its tail-position control; `P-bare` and `P-dir` as
   whole-program parity rows. A mutation reverting the repair returns the
-  trap; restore it byte-identically. The artifacts of programs that build
-  on base are unchanged except where AC-0 names the change.
+  trap; restore it byte-identically.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 
