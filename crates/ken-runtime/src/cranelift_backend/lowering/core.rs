@@ -7568,6 +7568,7 @@ impl<'a> Lowering<'a> {
                     )));
                 }
                 BracketSettlementMode::Deferred => {
+                    self.require_deferred_settlement_driver()?;
                     self.bracket_ledger.consume_settlement(region.id(), region.mode(),
                         region.body_exit(), static_origin)?;
                     self.bracket_ledger.consume_outcome_merge(region.id(), region.outcome_merge())?;
@@ -17492,12 +17493,17 @@ impl<'a> Lowering<'a> {
                     let k_body = self.retained_body_occurrence(body)?;
                     self.lower_expr(builder, k_body, &k_env)
                 })())),
-            BracketSettlementMode::Deferred => match self.bracket_ledger.consume_settlement(
-                region.id(), region.mode(), region.body_exit(), static_origin,
-            ) {
-                Ok(()) => ConstructBracketEntry::Claimed(region.id()),
-                Err(error) => ConstructBracketEntry::Done(Box::new(Err(error))),
-            },
+            BracketSettlementMode::Deferred => {
+                let claim = self.require_deferred_settlement_driver().and_then(|()| {
+                    self.bracket_ledger.consume_settlement(
+                        region.id(), region.mode(), region.body_exit(), static_origin,
+                    )
+                });
+                match claim {
+                    Ok(()) => ConstructBracketEntry::Claimed(region.id()),
+                    Err(error) => ConstructBracketEntry::Done(Box::new(Err(error))),
+                }
+            }
         }
     }
 

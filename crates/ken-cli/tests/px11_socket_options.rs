@@ -12,8 +12,8 @@
 //! `enabled` from a host response, so it reaches the seat carried. The
 //! option-chain and stream-only InvocationReturn fixtures exercise a carried
 //! `HostIO` continuation selected by a match on a computed value.
-//! The original `px11_option_readback.ken` still meets the distinct
-//! producer-alternative-set refusal pinned below.
+//! The original `px11_option_readback.ken` still meets the distinct typed
+//! refusal for disagreeing recursive body units pinned below.
 
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -659,18 +659,14 @@ fn px11_option_reusable_listener_lane_rows_share_one_native_build() {
     ]);
 }
 
-/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2; the R3 pending-call guard.
-/// Promise class: transition sentinel for R3. Retire or replace this exact
-/// refusal pin when RT-NATIVE-CLOSED-PRODUCER-STATIC-UNSELECTED changes the
-/// boundary; the fixture must still refuse by a typed cause, not an internal
-/// invariant failure. MEASURED: native-building `px11_option_readback.ken`,
-/// whose procs take a `next : HostIO` continuation and call it from match
-/// arms, exits 1 with the typed N0001 `PendingCallAdmission` refusal
-/// `ProducerHasAlternativeSet`, empty stdout and no artifact. CLAIMED: the
-/// native lane refuses this shape at build time by a typed cause and never
-/// miscompiles it. THE GAP: the producer named is incidental and not pinned.
+/// SOURCE: spec/30-surface/38-ffi-io.md §1.13.2; native re-entry boundary.
+/// Promise class: transition sentinel; replace with a run row when native
+/// lowering can reconcile these different recursive body units. MEASURED:
+/// the readback build exits 1 with typed N0003, empty stdout and no artifact.
+/// CLAIMED: re-entry retains the supported-fragment boundary instead of an
+/// invariant failure. THE GAP: the diagnostic's origin ordinals are incidental.
 #[test]
-fn px11_option_readback_native_build_refuses_producer_alternative_set() {
+fn px11_option_readback_refuses_disagreeing_recursive_body_units() {
     let work = tempfile::tempdir().unwrap();
     let (output, build_dir) = native_build("px11_option_readback.ken", work.path());
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -680,10 +676,12 @@ fn px11_option_readback_native_build_refuses_producer_alternative_set() {
         .find(|line| line.starts_with("error["))
         .unwrap_or_else(|| panic!("no diagnostic: {stderr}"));
     assert!(
-        refusal.starts_with("error[N0001]")
-            && refusal.contains("PendingCallAdmission")
-            && refusal.ends_with("ProducerHasAlternativeSet"),
-        "the typed producer-alternative-set refusal: {refusal}"
+        refusal.starts_with(concat!(
+            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
+            "unsupported runtime-IR lowering: ComputationalMatch: plain Match branches ",
+            "declare different recursive body units: "
+        )),
+        "expected the typed recursive-body refusal: {refusal}"
     );
     assert!(output.stdout.is_empty(), "{}", describe(&output));
     let produced = std::fs::read_dir(&build_dir)

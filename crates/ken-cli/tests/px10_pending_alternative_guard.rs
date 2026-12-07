@@ -1,75 +1,70 @@
 #![cfg(target_os = "linux")]
 
-use ken_elaborator::compiler_driver::NativeProgramBuildError;
-use ken_runtime::{
-    LoweringCause, ObjectLinkerPackagingStage, PendingRefusal,
-    SelectedPendingCallOutcomeObservation,
-};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
-const SOURCE: &str = include_str!("fixtures/px10_native_tested_pending_overlap.ken");
+const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
+const KEN: &str = env!("CARGO_BIN_EXE_ken");
 
-/// Promise class: durable invariant while R3 makes an issued set the only
-/// authority for its result. MEASURED: an actual NativeTested build reaches
-/// pending admission and refuses at its own producer with a typed cause.
-/// CLAIMED: the second pending-owner route cannot silently override the set.
-/// THE GAP: no executable labelled parity follows from an object refusal.
-#[test]
-fn issued_set_refuses_second_pending_route_authority() {
-    std::thread::Builder::new()
-        .name("px10-pending-alternative-guard".to_owned())
-        // Existing PX10 census measured 3292 KiB; 16 MiB includes 12 MiB headroom.
-        .stack_size(16 * 1024 * 1024)
-        .spawn(|| {
-            let dir = tempfile::tempdir().expect("guard output directory");
-            let (result, rows) = ken_runtime::with_selected_pending_call_admissions(|| {
-                ken_cli::build_native_program_with_roots(
-                    SOURCE,
-                    ken_cli::SourceFormat::Ken,
-                    &checked_catalog_roots(),
-                    "px10_native_tested_pending_overlap",
-                    dir.path(),
-                    ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-                )
-            });
-            let producers = rows
-                .iter()
-                .filter_map(|row| {
-                    matches!(
-                        &row.outcome,
-                        SelectedPendingCallOutcomeObservation::Refused(
-                            PendingRefusal::ProducerHasAlternativeSet
-                        )
-                    )
-                    .then_some(row.producer)
-                })
-                .collect::<Vec<_>>();
-            let [producer] = producers.as_slice() else {
-                panic!("exactly one issued-set producer must refuse a second route: {rows:#?}");
-            };
-            let error = match result.expect_err("pending-owner route must not compete with R3") {
-                NativeProgramBuildError::Packaging(error) => error,
-                other => panic!("expected an object-emission refusal, got {other:?}"),
-            };
-            assert_eq!(error.stage, ObjectLinkerPackagingStage::ObjectEmission);
-            assert_eq!(error.source_cause, Some(LoweringCause::Fragment));
-            assert!(error.reason.contains("PendingCallAdmission"), "{error:?}");
-            assert!(
-                error.reason.contains("ProducerHasAlternativeSet"),
-                "{error:?}"
-            );
-            assert!(
-                error
-                    .reason
-                    .contains(&format!("producer StaticOriginId({producer})")),
-                "the refusal must name its observed source producer: {error:?}"
-            );
-        })
-        .expect("guard worker")
-        .join()
-        .expect("guard worker completed");
+fn timed(executable: impl AsRef<Path>) -> Command {
+    let mut command = Command::new("timeout");
+    command
+        .args(["--kill-after=5s", "360s"])
+        .arg(executable.as_ref())
+        .env_remove("RUST_MIN_STACK");
+    command
 }
 
-fn checked_catalog_roots() -> [std::path::PathBuf; 1] {
-    [std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../catalog/packages")]
+/// Durable invariant. MEASURED: the same native artifact agrees with the
+/// interpreter on both branches of the effectful producer inside the bracket.
+/// CLAIMED: deferring to the issued set preserves branch selection and the
+/// bracket's exit. THE GAP: stdout and status do not count releases.
+#[test]
+fn issued_set_preserves_both_pending_overlap_branches() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/px10_native_tested_pending_overlap.ken");
+    let work = tempfile::tempdir().unwrap();
+    let artifacts = tempfile::tempdir_in(work.path()).unwrap();
+    let profile = work.path().join("profile.json");
+    fs::write(&profile, PROFILE).unwrap();
+    let built = timed(KEN)
+        .current_dir(work.path())
+        .arg("native-build")
+        .arg(&fixture)
+        .arg(artifacts.path())
+        .arg(profile)
+        .output()
+        .expect("px10 native build");
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let starter = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
+    assert!(starter.starts_with(artifacts.path()) && starter.is_file());
+
+    for (switch, expected) in [(false, b"label-left".as_slice()), (true, b"label-right")] {
+        let run_root = tempfile::tempdir_in(work.path()).unwrap();
+        let exec_root = tempfile::tempdir_in(work.path()).unwrap();
+        for root in [&run_root, &exec_root] {
+            fs::write(root.path().join("held.bin"), b"x").unwrap();
+            if switch {
+                fs::write(root.path().join("switch.bin"), b"x").unwrap();
+            }
+        }
+        let run = timed(KEN)
+            .current_dir(run_root.path())
+            .arg("run")
+            .arg(&fixture)
+            .output()
+            .expect("px10 interpreter");
+        assert_eq!(run.status.code(), Some(0), "{run:?}");
+        assert_eq!(run.stdout, expected);
+        assert!(run.stderr.is_empty(), "{run:?}");
+        let exec = timed(&starter)
+            .current_dir(exec_root.path())
+            .output()
+            .expect("px10 native starter");
+        assert_eq!(
+            (exec.status, &exec.stdout, &exec.stderr),
+            (run.status, &run.stdout, &run.stderr)
+        );
+    }
 }

@@ -370,19 +370,22 @@ fn plan_selected_pending_calls(
             by_producer.insert(producer, admission);
             continue;
         }
-        // R3: an issued alternative set is this result's only transport
-        // authority, so the pending-owner route proof does not run for it.
-        if member_identities
-            .iter()
+        // R3: the issued set alone owns this result. Defer only when it
+        // accounts for the complete candidate population; neither shape
+        // reaches the pending-owner route proof.
+        let issued_sets = member_identities.iter()
             .map(|identity| plan.producer_alternative_set_of(identity))
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .any(|set| set.is_some())
-        {
-            by_producer.insert(
-                producer,
-                PendingCallAdmission::Refused(PendingRefusal::ProducerHasAlternativeSet),
-            );
+            .collect::<Result<Vec<_>, _>>()?;
+        if let Some(set) = issued_sets.iter().find_map(|set| *set) {
+            let complete = issued_sets.iter().all(|candidate| *candidate == Some(set))
+                && set.members.len() == member_identities.len()
+                && set.members.iter().all(|member| member_identities.contains(member));
+            let admission = if complete {
+                PendingCallAdmission::NotApplicable
+            } else {
+                PendingCallAdmission::Refused(PendingRefusal::ProducerHasAlternativeSet)
+            };
+            by_producer.insert(producer, admission);
             continue;
         }
         let owner = occurrence_authority(plan, producer)?.owner;

@@ -6593,6 +6593,31 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
     Ok(records)
 }
 
+/// An initial scrutinee fact excludes cases only on first entry. Re-entry
+/// through a reachable recursive case or a planned continuation supplies a
+/// different scrutinee. Keep the initial value fact itself unchanged.
+pub(super) fn computational_match_can_reenter(
+    plan: &StaticTransitionPlan<'_>,
+    origin: StaticOriginId,
+    cases: &[crate::RuntimeComputationalMatchCase],
+    initially_reachable: &[bool],
+    continuation_origins: &mut Option<BTreeSet<StaticOriginId>>,
+) -> Result<bool, CraneliftBackendError> {
+    if initially_reachable.iter().all(|reachable| *reachable) {
+        return Ok(false);
+    }
+    if cases.iter().zip(initially_reachable).any(|(case, reachable)| {
+        *reachable && !case.recursive_positions.is_empty()
+    }) {
+        return Ok(true);
+    }
+    if continuation_origins.is_none() {
+        *continuation_origins = Some(plan.continuation_calls()?.iter()
+            .map(|call| call.continuation_origin()).collect());
+    }
+    Ok(continuation_origins.as_ref().is_some_and(|origins| origins.contains(&origin)))
+}
+
 /// Whether an occurrence is reachable from one emitted body without entering
 /// a nested closure or an ordinary Match arm the closed producer analysis
 /// eliminated.
@@ -6601,6 +6626,7 @@ fn checked_ih_escape_subtree_contains(
     root: StaticOriginId,
     needle: StaticOriginId,
 ) -> Result<bool, CraneliftBackendError> {
+    let mut continuation_origins = None;
     let mut seen = BTreeSet::new();
     let mut pending = vec![root];
     while let Some(origin) = pending.pop() {
@@ -6637,14 +6663,20 @@ fn checked_ih_escape_subtree_contains(
                     &[],
                     &mut match_scrutinees,
                 )?;
+                let mut initially_reachable = Vec::with_capacity(cases.len());
                 for ordinal in 0..cases.len() {
-                    let reachable = match &fact.producers {
+                    initially_reachable.push(match &fact.producers {
                         CaseProducerSet::Open => true,
                         CaseProducerSet::Closed(producers) => producers.contains(
                             &plan.case_constructor_identity(origin, ordinal)?,
                         ),
-                    };
-                    if reachable {
+                    });
+                }
+                let reentry = computational_match_can_reenter(
+                    plan, origin, cases, &initially_reachable, &mut continuation_origins,
+                )?;
+                for (ordinal, reachable) in initially_reachable.into_iter().enumerate() {
+                    if reachable || reentry {
                         pending.push(plan.semantic.child_origin(origin, 1 + ordinal)?);
                     }
                 }
