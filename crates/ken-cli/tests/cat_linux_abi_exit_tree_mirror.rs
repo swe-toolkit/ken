@@ -183,11 +183,12 @@ impl HostHandler for ScriptedHost {
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// TREE-MIRROR AC-3 (transition sentinel). Retire at native parity: the
-/// interpreter rows must then also run on the native artifact. A different
-/// build refusal is not evidence of the measured arity-metadata boundary.
+/// Transition sentinel: retire or retarget when checked computational IH
+/// traversal admits the pair projection in `directory_edge`. A different
+/// first refusal is not evidence of this boundary.
 #[test]
-fn tree_mirror_native_refuses_missing_recursive_invocation_arity() {
+fn tree_mirror_native_refuses_missing_computational_ih_traversal() {
+    use ken_elaborator::checked_core::StableSymbol;
     use ken_elaborator::compiler_driver::{CompilerDriverError, NativeProgramBuildError};
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
@@ -231,12 +232,14 @@ fn tree_mirror_native_refuses_missing_recursive_invocation_arity() {
                 .expect_err("native build now succeeds; replace this sentinel with parity rows");
                 assert!(
                     matches!(
-                        error,
+                        &error,
                         NativeProgramBuildError::Driver(
                             CompilerDriverError::MissingClosureMetadata {
-                                section: "complete checked recursive invocation arity",
-                                ..
+                                section: "checked computational IH runtime occurrence traversal",
+                                symbol,
                             }
+                        ) if symbol == &StableSymbol::declaration(
+                            "native-program", &["Capability", "Filesystem", "TreeMirror"], "directory_edge",
                         )
                     ),
                     "first native build refusal changed: {error:?}"

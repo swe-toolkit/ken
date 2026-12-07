@@ -1524,7 +1524,7 @@ impl RecursiveInvocationTemplateCollector<'_> {
                             arity += 1;
                             cursor = *codomain;
                         }
-                        if arguments.len() != arity {
+                        if arguments.len() > arity {
                             return Err(CompilerDriverError::MissingClosureMetadata {
                                 section: "complete checked recursive invocation arity",
                                 symbol: owner.clone(),
@@ -1544,14 +1544,43 @@ impl RecursiveInvocationTemplateCollector<'_> {
                                 symbol: owner.clone(),
                             }
                         })?;
-                        let result = ken_kernel::normalize(self.env, context, &result);
+                        // After substituting the supplied prefix, the remaining Pi
+                        // domains already live under the preceding missing binders.
+                        // Peel those domains into the eta body's context: the final
+                        // codomain is then the saturated result, with no index shift.
+                        let mut result = result;
+                        let mut eta_erased_parameters = Vec::new();
+                        let mut eta_context = None;
+                        if arguments.len() < arity {
+                            let extended = eta_context.insert(context.clone());
+                            for _ in arguments.len()..arity {
+                                let Term::Pi(domain, codomain) = result else {
+                                    return Err(CompilerDriverError::MissingClosureMetadata {
+                                        section: "checked recursive invocation result type",
+                                        symbol: owner.clone(),
+                                    });
+                                };
+                                let erased = crate::omega_erasure::is_omega_classified(
+                                    self.env, extended, &domain,
+                                )
+                                .map_err(|_| CompilerDriverError::MissingClosureMetadata {
+                                    section: "checked recursive invocation eta parameter type",
+                                    symbol: owner.clone(),
+                                })?;
+                                eta_erased_parameters.push(erased);
+                                extended.push(*domain);
+                                result = *codomain;
+                            }
+                        }
+                        let call_context = eta_context.as_ref().unwrap_or(context);
+                        let result = ken_kernel::normalize(self.env, call_context, &result);
                         if matches!(result, Term::Pi(_, _)) {
                             return Err(CompilerDriverError::MissingClosureMetadata {
                                 section: "partial checked recursive invocation result",
                                 symbol: owner.clone(),
                             });
                         }
-                        let local_telescope = context
+                        let local_telescope = call_context
                             .types
                             .iter()
                             .map(|entry| {
@@ -1591,6 +1620,7 @@ impl RecursiveInvocationTemplateCollector<'_> {
                                 }
                             },
                             arity,
+                            eta_erased_parameters,
                             local_telescope,
                             result_interface,
                         };

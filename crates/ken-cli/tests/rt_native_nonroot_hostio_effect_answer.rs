@@ -29,7 +29,11 @@
 //!   non-recursive effectful proc, a root-level `host_bind`, and `host_bind`
 //!   inspecting an effectful (`be`) or `ITree.Ret`-wrapped (`bw`) helper
 //!   answer. `j5` ignores a pure HostIO argument; `i1` uses its tree twice.
-//! - **Refusal rows**: `o1` keeps the existing E0074 arity cause. `h1`–`h3`,
+//! - **Partial application**: `recursive_hof_accepts_partial_recursive_argument`
+//!   exercises a pure recursive closure passed to a recursive higher-order helper.
+//! - **Refusal rows**: `o1` pins N0001 for the residual where the recursive
+//!   callee's emission arity is smaller than its checked arity. Hand-eta `o1e`
+//!   reaches N0003 for the two-argument call to a unary emission. `h1`–`h3`,
 //!   `j1`, and `l1` pin E0079 `[host_computation_argument]`; `h6` pins E0079
 //!   `[host_answer_member_not_performed]` without an argument that performs.
 //!
@@ -37,10 +41,10 @@
 //! successful native run; refusal rows also check build exit status, code,
 //! cause, empty stdout and absence of artifacts. CLAIMED: parity or the
 //! specified typed refusal for these shapes, not complete HostIO lowering.
-//! THE GAP: 38 programs (9 fixed rows, 21 controls, 8 refusals), covering
-//! literal and computed fuel, arity one and two, an effect in either arm,
-//! root and non-root callers, and `host_bind` consumers. Partial application,
-//! closure-valued answers and mutually recursive groups remain unpinned.
+//! THE GAP: these rows cover literal and computed fuel, arity one and two,
+//! an effect in either arm, root and non-root callers, and `host_bind`
+//! consumers. The partial-application row covers a pure unary residual
+//! closure; closure-valued answers and mutually recursive groups are unpinned.
 //! R1 has witnesses for emitted-member arguments and recursive invocation
 //! (S1/S2), not computational-IH calls or nonrecursive inline routing
 //! (S3/S4). The erasure unit test covers application directly, through a
@@ -66,8 +70,8 @@ const FIRST_ARGUMENT: &str = "abcd";
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const ARITY_REFUSAL: &str = "target closure is missing required complete checked recursive \
-                             invocation arity metadata for decl:native-program::walko";
+const EMISSION_ARITY_REFUSAL: &str = "ObjectEmission/checked_process_object: unsupported \
+    runtime-IR lowering: Call: closure expects 1 args but call provides 2";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -135,12 +139,6 @@ fn assert_parity(name: &str, expected: i32, stdout: &str) {
         "{name}: interpreter stderr={}",
         String::from_utf8_lossy(&interp.stderr)
     );
-}
-
-/// The native build refuses with E0074 and the arity cause and writes no
-/// artifact, while the interpreter runs the same program to 3 and `w`.
-fn assert_refuses(name: &str) {
-    assert_build_refuses(name, "E0074", ARITY_REFUSAL, 3, "w");
 }
 
 fn assert_build_refuses(name: &str, code: &str, cause: &str, status: i32, stdout: &str) {
@@ -285,17 +283,41 @@ hostio_refusal_rows! {
     h6_rep_suc_pure => ("host_answer_member_not_performed", 7, "r");
 }
 
-/// Promise class: normative compatibility vector for the E0074 cause text.
-/// `walko` takes one leading lambda and is applied to two arguments, so the
-/// routing does not admit it and the existing arity refusal stands.
+/// Promise class: durable invariant. The recursive helper keeps the partial
+/// application in the normalized checked body; a nonrecursive helper can
+/// unfold it away before native lowering. Both lanes must answer 14.
 #[test]
-fn o1_overapplied_zero() {
-    assert_refuses("o1_overapplied_zero");
+fn recursive_hof_accepts_partial_recursive_argument() {
+    assert_parity("recursive_hof_accepts_partial_recursive_argument", 14, "");
 }
 
-/// Promise class: normative compatibility vector for the E0074 cause text.
-/// As `o1_overapplied_zero`, at `Suc` fuel.
+/// Promise class: durable invariant. Explicit eta spelling of the p2 row
+/// gives the same interpreter and native exit status, 14.
+#[test]
+fn p2e_hand_eta_control() {
+    assert_parity("p2e_hand_eta_control", 14, "");
+}
+
+/// Promise class: transition sentinel, retired when native lowering supports
+/// the residual where the callee emits fewer parameters than its checked type
+/// declares. Ordinary erasure sees `walko smaller` as emission-saturated; it
+/// does not eta-expand the missing type-level argument.
+#[test]
+fn o1_overapplied_zero() {
+    assert_build_refuses("o1_overapplied_zero", "N0001", "Call: callee is not a closure", 3, "w");
+}
+
+/// Promise class: transition sentinel, with the same residual as
+/// `o1_overapplied_zero` at `Suc` fuel.
 #[test]
 fn o1_overapplied_suc() {
-    assert_refuses("o1_overapplied_suc");
+    assert_build_refuses("o1_overapplied_suc", "N0001", "Call: callee is not a closure", 3, "w");
+}
+
+/// Promise class: transition sentinel, retired by native emission-arity
+/// over-application. Writing the eta lambda explicitly exposes a two-argument
+/// call to the unary emission; native lowering still refuses that call.
+#[test]
+fn o1e_hand_eta_control() {
+    assert_build_refuses("o1e_hand_eta_control", "N0003", EMISSION_ARITY_REFUSAL, 3, "w");
 }
