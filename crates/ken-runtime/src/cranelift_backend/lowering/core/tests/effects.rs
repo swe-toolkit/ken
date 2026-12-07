@@ -168,6 +168,8 @@ fn run_checked_bounded_nat_fixture(
             continuation_emissions: BTreeMap::new(),
             checked_ih_transport_emissions: Vec::new(),
             pending_composed_discharges: Vec::new(),
+            pending_k_transfer_discharges: Vec::new(),
+            k_transfer_discharges: BTreeMap::new(),
             composed_discharges: BTreeMap::new(),
             declaration_calls: BTreeMap::new(),
             trap_exit: None,

@@ -7951,6 +7951,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         // never inside it: the two answer different questions about different
         // callees.
         compiler.verify_recorded_composed_discharges(&func, bundle)?;
+        compiler.verify_recorded_k_transfer_discharges(&func, bundle, emission_owner)?;
         #[cfg(test)]
         crate::cranelift_backend::lowering::record_d8j_discharged(
             compiler.function_local.composed_discharges.keys().cloned(),
@@ -8627,6 +8628,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         frame_scope.close(compiler, &func)?;
         compiler.verify_emitted_continuation_calls(&func, bundle)?;
         compiler.verify_recorded_composed_discharges(&func, bundle)?;
+        compiler.verify_recorded_k_transfer_discharges(&func, bundle, causal_owner)?;
         #[cfg(test)]
         crate::cranelift_backend::lowering::record_d8j_discharged(
             compiler.function_local.composed_discharges.keys().cloned(),
@@ -12012,6 +12014,7 @@ fn define_unit_body<M: Module>(
     // `D8j` — same placement in the ordinary unit-body pass. ⛔ Both passes
     // gate, because a composed discharge can be claimed in either.
     compiler.verify_recorded_composed_discharges(&func, bundle)?;
+    compiler.verify_recorded_k_transfer_discharges(&func, bundle, ContinuationEmissionOwner::Predeclared(unit.function))?;
     #[cfg(test)]
     crate::cranelift_backend::lowering::record_d8j_discharged(
         compiler.function_local.composed_discharges.keys().cloned(),

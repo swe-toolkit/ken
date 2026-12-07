@@ -13338,6 +13338,11 @@ impl<'a> Lowering<'a> {
                         .composed_discharges
                         .contains_key(&edge.identity)
                     && !claimed
+                    // Like the composed claim above, this suppresses a residual
+                    // before verification only because publication subsequently
+                    // verifies the actual K transfer instruction, or refuses.
+                    && !self.function_local.pending_k_transfer_discharges.iter()
+                        .any(|record| record.identity == edge.identity)
                     && !self.function_local.statically_unselected_calls.contains(&edge.identity)
             })
             .collect::<Vec<_>>();

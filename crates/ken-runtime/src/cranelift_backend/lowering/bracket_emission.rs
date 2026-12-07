@@ -122,21 +122,86 @@ impl Lowering<'_> {
         settlement_env: &[LoweringEnvironmentBinding],
     ) -> Result<Option<LoweringOperand>, CraneliftBackendError> {
         let Some(claims) = region.k_transfer_claims() else { return Ok(None) };
-        let row = region.row().filter(|row| row.k_body_origin() == body)
-            .ok_or_else(|| Self::bracket_error("a bracket transfer does not name its exact K body"))?;
+        if !region.row().is_some_and(|row| row.k_body_origin() == body) {
+            return Err(Self::bracket_error("a bracket transfer does not name its exact K body"));
+        }
         let inputs = k_env.iter().map(|binding| match binding {
             LoweringEnvironmentBinding::Value(value) => Ok(value.clone()),
             LoweringEnvironmentBinding::StaticWorker(_) => Err(Self::bracket_error(
                 "a bracket K transfer contains a non-value binding")),
         }).collect::<Result<Vec<_>, _>>()?;
+        let pair = region.k_transfer_pair().ok_or_else(||
+            Self::bracket_error("a bracket K transfer has no checked causal identity"))?;
         self.call_declared_context_at_seat(
-            builder, row.k_context(), body, &inputs,
+            builder, pair, body, &inputs,
             ContinuationDirectEmissionSeat {
-                producer_result_origin: row.k_identity().producer_result_origin(),
+                producer_result_origin: pair.0.producer_result_origin(),
                 emission_origin: region.settlement(),
             },
             region.k_placement(), claims, settlement_env,
         ).map(Some)
+    }
+
+    /// Reconcile the finished call stream with S's checked transfer pairs.
+    /// Until this gate succeeds, the pending records can only suppress a
+    /// detached residual locally; they cannot authorize a published function.
+    pub(super) fn verify_recorded_k_transfer_discharges(
+        &mut self,
+        func: &cranelift_codegen::ir::Function,
+        bundle: &super::units::UnitBundle,
+        emission_owner: super::ContinuationEmissionOwner,
+    ) -> Result<(), CraneliftBackendError> {
+        use cranelift_codegen::ir::{ExternalName, InstructionData};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let pairs: Vec<_> = self.bracket_view.regions()
+            .filter_map(BracketSettlement::k_transfer_pair).collect();
+        let pending = std::mem::take(&mut self.function_local.pending_k_transfer_discharges);
+        if pairs.is_empty() && pending.is_empty() {
+            return Ok(());
+        }
+        let targets = pairs.iter().map(|(_, context)| {
+            bundle.context(*context).ok_or_else(||
+                Self::bracket_error("a checked bracket K context was not declared"))
+        }).collect::<Result<BTreeSet<_>, _>>()?;
+        let mut calls = BTreeMap::new();
+        for block in func.layout.blocks() {
+            for inst in func.layout.block_insts(block) {
+                let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] else { continue };
+                let ExternalName::User(name) = func.dfg.ext_funcs[func_ref].name else { continue };
+                // Imported helpers can be in another namespace. Only module
+                // function names can name a generated context.
+                if func.params.user_named_funcs()[name].namespace != 0 {
+                    continue;
+                }
+                let callee = Self::decode_direct_callee(func, inst)?;
+                if targets.contains(&callee) {
+                    calls.insert(inst, callee);
+                }
+            }
+        }
+        let mut verified = BTreeMap::new();
+        for record in pending {
+            if pairs.iter().filter(|(identity, context)|
+                *identity == &record.identity && *context == record.context).count() != 1
+            {
+                return Err(Self::bracket_error("a recorded bracket K discharge has no unique planner transfer pair"));
+            }
+            let callee = bundle.context(record.context).ok_or_else(||
+                Self::bracket_error("a recorded bracket K context was not declared"))?;
+            if calls.remove(&record.inst) != Some(callee) {
+                return Err(Self::bracket_error("a recorded bracket K discharge does not name its finished context call"));
+            }
+            if emission_owner != record.identity.emission_owner() {
+                return Err(Self::bracket_error("a recorded bracket K discharge belongs to another emitter"));
+            }
+            verified.insert(record.inst, record.identity);
+        }
+        if !calls.is_empty() {
+            return Err(Self::bracket_error("a finished bracket K context call has no recorded discharge"));
+        }
+        self.function_local.k_transfer_discharges = verified;
+        Ok(())
     }
 
     fn bracket_error(message: &str) -> CraneliftBackendError {

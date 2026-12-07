@@ -1244,6 +1244,8 @@ impl ArtifactHelpers<'_> {
             continuation_emissions: BTreeMap::new(),
             checked_ih_transport_emissions: Vec::new(),
             pending_composed_discharges: Vec::new(),
+            pending_k_transfer_discharges: Vec::new(),
+            k_transfer_discharges: BTreeMap::new(),
             composed_discharges: BTreeMap::new(),
             declaration_calls: BTreeMap::new(),
             trap_exit,
@@ -1621,6 +1623,8 @@ struct FunctionLocalRefs {
     /// consulted. Nothing outside `verify_recorded_composed_discharges` may
     /// read this as a discharge.
     pending_composed_discharges: Vec<PendingComposedDischarge>,
+    pending_k_transfer_discharges: Vec<PendingKTransferDischarge>,
+    k_transfer_discharges: BTreeMap<cranelift_codegen::ir::Inst, ContinuationCallIdentity>,
     /// **`D8j` — the verified composed-discharge relation for this function.**
     ///
     /// ⛔⛔ **Deliberately NOT `continuation_emissions`.** That map's gate
@@ -5394,6 +5398,12 @@ struct D2fDeferredPostFieldDirectCall {
     consuming_call: StaticOriginId,
     target: units::DeclaredUnitCall,
     operands: Vec<LoweringOperand>,
+}
+
+struct PendingKTransferDischarge {
+    identity: ContinuationCallIdentity,
+    context: ContinuationContextId,
+    inst: cranelift_codegen::ir::Inst,
 }
 
 /// **`D8j` — one CLAIMED composed discharge, awaiting the finished CLIF.**

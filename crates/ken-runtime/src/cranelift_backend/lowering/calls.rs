@@ -1482,7 +1482,7 @@ impl<'a> Lowering<'a> {
         pub(super) fn call_declared_context_at_seat(
             &mut self,
             builder: &mut FunctionBuilder<'_>,
-            context: ContinuationContextId,
+            pair: (&ContinuationCallIdentity, ContinuationContextId),
             body_origin: StaticOriginId,
             params: &[LoweringOperand],
             seat: ContinuationDirectEmissionSeat,
@@ -1499,10 +1499,12 @@ impl<'a> Lowering<'a> {
             if self.defining_emission_owner != Some(owner) {
                 return Err(refuse("a bracket K transfer is outside its checked S placement"));
             }
+            let (identity, context) = pair;
             let target = self.declared_context_call_target(context, body_origin)?;
             let view = self.static_transition_plan.continuation_contexts()?.into_iter()
                 .find(|candidate| candidate.id() == context)
                 .ok_or_else(|| refuse("a bracket K context has no projected view"))?;
+            let enclosing = view.enclosing_specialization();
             let captures = view.captures()?;
             let header = view.header();
             if view.worker_body_origin() != body_origin
@@ -1542,7 +1544,20 @@ impl<'a> Lowering<'a> {
                 };
                 inputs.push(operand.clone());
             }
-            self.emit_declared_context_call(builder, target, &inputs)
+            let (answer, inst) = self.call_declared_unit_target(
+                builder, target, &inputs, None,
+                #[cfg(test)]
+                None,
+            )?;
+            self.function_local.pending_k_transfer_discharges.push(PendingKTransferDischarge {
+                identity: identity.clone(), context, inst,
+            });
+            if identity.emission_owner() != owner || identity.target() != enclosing
+                || identity.producer_construct_origin() != seat.emission_origin
+            {
+                return Err(refuse("a bracket K transfer disagrees with its checked causal edge"));
+            }
+            Ok(answer)
         }
 
         fn declared_context_call_target(

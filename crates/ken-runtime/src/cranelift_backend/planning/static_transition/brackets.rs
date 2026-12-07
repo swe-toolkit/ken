@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::closure::CaseEmissionStatus;
-use super::continuations::ContinuationEmissionOwner;
+use super::continuations::{ContinuationCallIdentity, ContinuationEmissionOwner};
 use super::{planner_capacity_error, planner_error, CraneliftBackendError, StaticOriginId,
     StaticTransitionPlan};
 use crate::{CheckedBracketMarkRole, CheckedBracketRegionMarker,
@@ -197,6 +197,12 @@ impl BracketSettlement {
     pub(in crate::cranelift_backend) fn k_transfer_claims(&self)
         -> Option<&[super::continuations::ContinuationEnvironmentClaim]> {
         self.k_transfer_claims.as_deref()
+    }
+    pub(in crate::cranelift_backend) fn k_transfer_pair(&self)
+        -> Option<(&ContinuationCallIdentity, super::continuations::ContinuationContextId)> {
+        let row = self.row.as_ref()?;
+        self.k_transfer_claims.as_ref()?;
+        Some((row.k_identity(), row.k_context()))
     }
     pub(in crate::cranelift_backend) fn settlement(&self) -> StaticOriginId { self.settlement }
     pub(in crate::cranelift_backend) fn k_placement(&self) -> Option<ContinuationEmissionOwner> { self.k_placement }
