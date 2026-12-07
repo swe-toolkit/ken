@@ -678,6 +678,134 @@ fn performed_bind_discards_only_reemission(term: &CheckedCoreBodyTerm) -> bool {
     }
 }
 
+/// Identify a bind whose other arms do no work beyond checked re-emission.
+fn checked_bind_ret_case(view: &checked_core::CheckedCoreMatchView, ret: &StableSymbol) -> Option<usize> {
+    let mut found = None;
+    for (index, branch) in view.branches.iter().enumerate() {
+        if &branch.constructor.symbol == ret {
+            if branch.constructor.argument_count != 1
+                || !branch.constructor.recursive_positions.is_empty()
+                || found.replace(index).is_some()
+            {
+                return None;
+            }
+        } else if !performed_bind_discards_only_reemission(&branch.method) {
+            return None;
+        }
+    }
+    found
+}
+
+/// Read-only routing for a value bind's HostIO scrutinee. This does not
+/// allocate plan ordinals or borrow a mutable lowering collector.
+struct PerformedScrutinee<'a> {
+    declarations: &'a BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
+    semantic: &'a checked_core::CheckedCoreSemanticInputs,
+    plans: &'a NativeLoweringPlanCollector,
+    spine: &'a CheckedHostSpineV1,
+    owner: &'a StableSymbol,
+    root: &'a StableSymbol,
+}
+
+impl PerformedScrutinee<'_> {
+    fn performing_call(&self, term: &CheckedCoreBodyTerm) -> Result<bool, ErasureError> {
+        let (symbol, arity) = if let Some((call, args)) = recursive_application_spine(term) {
+            (&call.symbol, args.len())
+        } else if let Some((symbol, _, args)) = direct_application_spine(term) {
+            (symbol, args.len())
+        } else {
+            return Ok(false);
+        };
+        if let Some(authority) = &self.plans.performed_members {
+            return Ok(authority.members.contains(symbol));
+        }
+        // The discovery pass has not emitted the member yet. Route only a
+        // checked HostIO call to an admitted member; the real pass must use
+        // the discovered performing authority, never this provisional shape.
+        if !admitted_recursive_member(self.semantic, symbol) {
+            return Ok(false);
+        }
+        let Some(decl) = self.declarations.get(symbol) else {
+            return Ok(false);
+        };
+        let type_error = |reason| expression_lowering_error(self.root, "host_answer_member_type", reason);
+        let Some(answer) = checked_core::checked_pi_codomain(&decl.checked_type, arity).map_err(type_error)? else {
+            return Ok(false);
+        };
+        Ok(checked_core::checked_type_head_symbol(&answer).map_err(type_error)?.as_ref() == Some(&self.spine.host_io))
+    }
+
+    fn bracket_node(&self, constructor: &checked_core::CheckedCoreConstructorView) -> bool {
+        constructor.checked_node_id.is_some_and(|id| {
+            let key = (self.owner.clone(), id);
+            self.plans.pending_brackets.contains_key(&key) || self.plans.consumed_brackets.contains_key(&key)
+        })
+    }
+
+    fn static_vis_operation<'a>(&self, term: &'a CheckedCoreBodyTerm) -> Option<DecodedCheckedHostOperation<'a>> {
+        let (constructor, args) = constructor_application_spine(term)?;
+        if constructor.symbol != self.spine.vis || args.len() < 2 {
+            return None;
+        }
+        decode_checked_host_operation(args[args.len() - 2], self.spine, self.root).ok()
+    }
+
+    fn bracket_head(&self, mut term: &CheckedCoreBodyTerm) -> bool {
+        loop {
+            match term {
+                CheckedCoreBodyTerm::Let { body, .. } => term = body,
+                CheckedCoreBodyTerm::Match(view)
+                    if checked_bind_ret_case(view, &self.spine.ret).is_some() => term = &view.scrutinee,
+                _ => break,
+            }
+        }
+        constructor_application_spine(term).is_some_and(|(ctor, _)| self.bracket_node(ctor))
+            || self.static_vis_operation(term).is_some_and(|op| self.bracket_node(op.constructor))
+    }
+
+    fn pure_ret(&self, term: &CheckedCoreBodyTerm) -> bool {
+        constructor_application_spine(term).is_some_and(|(ctor, args)| {
+            ctor.symbol == self.spine.ret && args.len() == ctor.family_parameter_count + ctor.argument_count
+        })
+    }
+
+    fn branch_body<'a>(
+        &self,
+        view: &checked_core::CheckedCoreMatchView,
+        branch: &'a checked_core::CheckedCoreMatchBranchView,
+    ) -> Result<&'a CheckedCoreBodyTerm, ErasureError> {
+        let ctor = &branch.constructor;
+        let body = peel_match_branch_method(&branch.method, ctor.argument_count + ctor.recursive_positions.len(), self.root, &ctor.symbol)?;
+        peel_convoy_proof_method(body, view.convoy_erased_proof_binder, self.root, &ctor.symbol).map(|(body, _)| body)
+    }
+
+    fn direct(&self, term: &CheckedCoreBodyTerm) -> Result<bool, ErasureError> {
+        match term {
+            CheckedCoreBodyTerm::Let { body, .. } => self.direct(body),
+            CheckedCoreBodyTerm::Match(view) => {
+                let computational = match_uses_computational_recursive_hypothesis(view, self.root)?;
+                if computational {
+                    let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
+                    Ok((self.static_vis_operation(&view.scrutinee).is_some() || self.direct(&view.scrutinee)?)
+                        && self.direct(self.branch_body(view, &view.branches[ret])?)?)
+                } else {
+                    if view.branches.is_empty() {
+                        return Ok(false);
+                    }
+                    for branch in &view.branches {
+                        let arm = self.branch_body(view, branch)?;
+                        if !self.pure_ret(arm) && !self.direct(arm)? {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                }
+            }
+            _ => self.performing_call(term),
+        }
+    }
+}
+
 /// Bind a performed member's bare payload through the checked Ret case without
 /// planning the erased tree match or its discarded Vis re-emission cases.
 #[allow(clippy::too_many_arguments)]
@@ -4235,7 +4363,7 @@ fn lower_body_term_with_plans(
             let mut direct_path = path.to_vec();
             direct_path.push(19);
             let host_spine = native_plans.host_scrutinee_spine.clone();
-            if let Some((call, ret_branch)) = performed_bind_call(
+            let rule_one = performed_bind_call(
                 view,
                 computational,
                 declarations,
@@ -4248,7 +4376,42 @@ fn lower_body_term_with_plans(
                 native_plans,
                 parent_oriented_frame,
                 host_spine.as_ref(),
-            )? {
+            )?;
+            let rule_two = if rule_one.is_none() && computational && view.computational_recursive_hypotheses {
+                if let Some(spine) = host_spine.as_ref() {
+                    let route = PerformedScrutinee {
+                        declarations, semantic, plans: native_plans, spine, owner: &owner, root,
+                    };
+                    if let Some(ret) = checked_bind_ret_case(view, &spine.ret) {
+                        if !route.bracket_head(&view.scrutinee) && route.direct(&view.scrutinee)? {
+                            Some((spine, ret))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if computational && view.computational_recursive_hypotheses && std::env::var_os("KEN_VERIFY_BIND_PATH").is_some() {
+                let route = if rule_one.is_some() { "rule-1" } else if rule_two.is_some() { "rule-2" } else { "value" };
+                eprintln!("VERIFY_BIND owner={owner} path={path:?} discovery={} route={route}", native_plans.performed_members.is_none());
+            }
+            let direct = if let Some((spine, ret)) = rule_two {
+                native_plans.retire_performed_bind_match(&owner, view)?;
+                let value = lower_checked_host_computation(
+                    &view.scrutinee, declarations, semantic, stack, root, context_depth,
+                    spine, branch_remap, &direct_path, Some(native_plans), parent_oriented_frame,
+                )?;
+                Some((value, ret))
+            } else {
+                rule_one
+            };
+            if let Some((call, ret_branch)) = direct {
                 let branch = &view.branches[ret_branch];
                 let method =
                     peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
