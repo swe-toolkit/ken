@@ -7621,13 +7621,17 @@ impl<'a> Lowering<'a> {
                 BracketSettlementMode::InPlace if handler_owned_deferred_response_mutation_applies(
                     HandlerOwnedDeferredResponseMutation::SuppressBracketInPlaceContinuation,
                 ) => {}
-                BracketSettlementMode::InPlace => {
+                BracketSettlementMode::InPlace | BracketSettlementMode::Deferred if region.row().is_some() => {
                     let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
                         std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
                         std::ops::ControlFlow::Continue(args) => args,
                     };
                     let (body, env) =
                         self.settle_bracket_at_source(builder, &region, &lowered_args)?;
+                    if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env)? {
+                        let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
+                        return Ok(ProducerTrampolineStep::ordinary(value));
+                    }
                     return Ok(ProducerTrampolineStep::Continue(Box::new(
                         ProducerTrampolineWork::LexicalK {
                             body,
@@ -7636,19 +7640,10 @@ impl<'a> Lowering<'a> {
                         },
                     )));
                 }
-                BracketSettlementMode::Deferred if region.is_nested() => {
-                    let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
-                        std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
-                        std::ops::ControlFlow::Continue(args) => args,
-                    };
-                    let (body, env) =
-                        self.settle_bracket_at_source(builder, &region, &lowered_args)?;
-                    return Ok(ProducerTrampolineStep::Continue(Box::new(
-                        ProducerTrampolineWork::LexicalK {
-                            body, env, eliminators: eliminators.to_vec(),
-                        },
-                    )));
-                }
+                BracketSettlementMode::InPlace => return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "an InPlace bracket has no response row".to_string(),
+                )),
                 BracketSettlementMode::Deferred => {
                     self.require_deferred_settlement_driver()?;
                     self.bracket_ledger.consume_settlement(region.id(), region.mode(),
@@ -17638,7 +17633,7 @@ impl<'a> Lowering<'a> {
             BracketSettlementMode::InPlace if handler_owned_deferred_response_mutation_applies(
                 HandlerOwnedDeferredResponseMutation::SuppressBracketInPlaceContinuation,
             ) => ConstructBracketEntry::Unmarked,
-            BracketSettlementMode::InPlace => ConstructBracketEntry::Done(Box::new((|| {
+            BracketSettlementMode::InPlace | BracketSettlementMode::Deferred if region.row().is_some() => ConstructBracketEntry::Done(Box::new((|| {
                 let lowered_args = args.iter().enumerate()
                     .map(|(position, arg)| {
                         let arg = self.child_occurrence(static_origin, position, arg)?;
@@ -17647,22 +17642,16 @@ impl<'a> Lowering<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let (body, k_env) =
                     self.settle_bracket_at_source(builder, &region, &lowered_args)?;
+                if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env)? {
+                    return Ok(value);
+                }
                 let k_body = self.retained_body_occurrence(body)?;
                 self.lower_expr(builder, k_body, &k_env)
             })())),
-            BracketSettlementMode::Deferred if region.is_nested() =>
-                ConstructBracketEntry::Done(Box::new((|| {
-                    let lowered_args = args.iter().enumerate()
-                        .map(|(position, arg)| {
-                            let arg = self.child_occurrence(static_origin, position, arg)?;
-                            self.lower_expr(builder, arg, env)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let (body, k_env) =
-                        self.settle_bracket_at_source(builder, &region, &lowered_args)?;
-                    let k_body = self.retained_body_occurrence(body)?;
-                    self.lower_expr(builder, k_body, &k_env)
-                })())),
+            BracketSettlementMode::InPlace => ConstructBracketEntry::Done(Box::new(Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                "an InPlace bracket has no response row".to_string(),
+            )))),
             BracketSettlementMode::Deferred => {
                 let claim = self.require_deferred_settlement_driver().and_then(|()| {
                     self.bracket_ledger.consume_settlement(

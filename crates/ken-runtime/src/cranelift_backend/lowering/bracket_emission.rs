@@ -9,7 +9,7 @@ use cranelift_frontend::FunctionBuilder;
 
 use super::super::planning::StaticOriginId;
 use super::{
-    BracketSettlement, BracketSettlementMode, Lowering, LoweringEnvironmentBinding, LoweringOperand,
+    BracketSettlement, Lowering, LoweringEnvironmentBinding, LoweringOperand,
 };
 use crate::cranelift_backend::surface::{backend_module, CraneliftBackendError, LoweringCause};
 use crate::RuntimeExpr;
@@ -39,11 +39,7 @@ impl Lowering<'_> {
         let row = region.row().cloned().ok_or_else(|| {
             Self::bracket_error("an InPlace bracket settlement has no validated response row")
         })?;
-        let local_settlement = region.mode() == BracketSettlementMode::InPlace
-            || (region.mode() == BracketSettlementMode::Deferred && region.is_nested());
-        if !local_settlement || row.vis_origin() != region.settlement()
-            || lowered_args.len() != 2
-        {
+        if row.vis_origin() != region.settlement() || lowered_args.len() != 2 {
             return Err(Self::bracket_error(
                 "a bracket settlement has no exact binary Construct and row",
             ));
@@ -114,6 +110,25 @@ impl Lowering<'_> {
         self.bracket_ledger
             .consume_resume(region.id(), region.resume())?;
         Ok(settled)
+    }
+
+    pub(super) fn transfer_bracket_k(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        region: &BracketSettlement,
+        body: StaticOriginId,
+        env: &[LoweringEnvironmentBinding],
+    ) -> Result<Option<LoweringOperand>, CraneliftBackendError> {
+        let Some(claims) = region.k_transfer_claims() else { return Ok(None) };
+        let row = region.row().filter(|row| row.k_body_origin() == body)
+            .ok_or_else(|| Self::bracket_error("a bracket transfer does not name its exact K body"))?;
+        let inputs = env.iter().map(|binding| match binding {
+            LoweringEnvironmentBinding::Value(value) => Ok(value.clone()),
+            LoweringEnvironmentBinding::StaticWorker(_) => Err(Self::bracket_error(
+                "a bracket K transfer contains a non-value binding")),
+        }).collect::<Result<Vec<_>, _>>()?;
+        self.call_declared_context(builder, row.k_context(), body, &inputs, None, Some(claims), None)
+            .map(Some)
     }
 
     fn bracket_error(message: &str) -> CraneliftBackendError {
