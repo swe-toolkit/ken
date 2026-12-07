@@ -1010,9 +1010,11 @@ selector is specified in §1.4, not §2.
   `Protocol.Encoding.Varint`, a pure unsigned base-128 codec over
   structural octets. Its completion laws cover round trip with an exact
   remainder, canonical spelling and incomplete strict prefixes. All three
-  laws are checked in the catalog package. Length-prefixed framing for
-  the `kv_service` record log and the lawless bridge to host bytes are
-  deferred.
+  laws are checked in the catalog package. Section 2 specifies the
+  separate `Protocol.Encoding.Frame` package for the
+  `kv_service` record log: exact payload and remainder, canonical frames,
+  and incomplete strict prefixes. Its laws do not cover the host-byte
+  adapter or bound resource use.
 - [Mirror verification](74-mirror-verification.md) specifies a chunkable
   checksum fold and a manifest line codec for `tree_verify`. The codec's
   decimal-field premise is supplied by
