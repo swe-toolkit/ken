@@ -1,7 +1,7 @@
 ---
 id: SPEC-ENCODING-BOUNDED-DECODE
 title: "A torn or corrupt length prefix makes the kv_service record log hang: Varint's decode builds its value as a unary Nat, so a ten-octet length declaring about 2^63 allocates that many cells before framing can refuse it. Deliver a capped decode and a capped unframe whose work is bounded by the cap and the input, with the agreement and refusal laws"
-status: draft
+status: ready
 owner: spec
 size: M
 tier: T1
