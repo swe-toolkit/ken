@@ -1,0 +1,910 @@
+# Unsigned varints
+
+Unsigned base-128 varints put a natural number on an octet stream in a
+self-delimiting form. `encode` writes the canonical spelling; `decode` reads
+one varint at the head of its input and reports a value with the untouched
+remainder, incomplete input, or a malformed spelling. Three checked laws
+cover the round trip, canonicality and strict prefixes.
+
+## Contents
+
+1. [Motivation](#1-motivation)
+2. [Definition](#2-definition)
+3. [Using it](#3-using-it)
+4. [Laws & proofs](#4-laws--proofs)
+5. [Design notes](#5-design-notes)
+6. [References](#6-references)
+7. [Trust & derivation](#7-trust--derivation)
+
+## 1. Motivation
+
+Logs, queues, stores and wire protocols all need to write a length and
+read it back from the front of a stream without knowing where the number
+ends. A varint answers that with a continuation flag in every octet, so the
+reader stops after the first final octet and leaves the rest of the input
+alone. This is the Protocol Section's first package; its intended client
+is the `kv_service` record log, through the length-prefixed framing that
+follows it. It is pure: it works on `List Octet`, not on a host byte
+stream.
+
+## 2. Definition
+
+An `Octet` is eight structural `Bool` fields. `bit0` is the least
+significant bit, bits 0 through 6 carry one base-128 digit, and `bit7` is
+the continuation flag: `True` means another digit follows and `False`
+marks the final octet. `encode` writes digits least significant first,
+sets the flag on every octet except the last, and omits redundant high
+zero digits; zero is one all-`False` octet. There is no octet-count cap,
+because `Nat` is unbounded.
+
+`decode` returns `VarintIncomplete` on empty input. A final head octet
+gives its digit and the untouched tail. A continuation octet decodes the
+tail recursively: an incomplete or malformed result propagates, a tail
+value of zero is a redundant high group and gives `VarintMalformed`, and
+any other value is shifted under the head digit. The result constructors
+carry the `Varint` prefix so they do not collide with other decoders'
+exports.
+
+The public declarations lead the source: `Octet`, `VarintResult`,
+`encode`, `decode`, then `decode_encode`, `encode_decode` and
+`incomplete_prefix`. The private codec follows: a canonical binary carrier
+(`BinPos`, `BinNat`) with no leading zero bits, the reader result `Step`,
+the seven-bit accumulator `Partial`, and the reader and writer functions.
+The proof lemmas come last, ending with the strict-prefix predicate
+`final_last` and its three lemmas. The package imports only
+`Core.Logic.Transport` and `Data.Collections.Derived`'s `list_append`.
+
+```ken
+import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Collections.Derived (list_append)
+
+pub data Octet : Type where {
+  MkOctet :
+    (bit0 : Bool)
+    → (bit1 : Bool)
+    → (bit2 : Bool)
+    → (bit3 : Bool)
+    → (bit4 : Bool)
+    → (bit5 : Bool)
+    → (bit6 : Bool)
+    → (bit7 : Bool)
+    → Octet
+}
+
+export MkOctet
+
+pub data VarintResult : Type where {
+  VarintValue : (value : Nat) → (rest : List Octet) → VarintResult;
+  VarintIncomplete : VarintResult;
+  VarintMalformed : VarintResult
+}
+
+export VarintValue, VarintIncomplete, VarintMalformed
+
+pub fn encode (n : Nat) : List Octet = octets_of P0 (bin_of_nat n)
+
+pub fn decode (input : List Octet) : VarintResult = publish (read input)
+
+pub theorem decode_encode
+      (n : Nat) (rest : List Octet)
+    : Equal VarintResult (decode (list_append Octet (encode n) rest)) (VarintValue n rest) =
+  trans
+    VarintResult
+    (decode (list_append Octet (encode n) rest))
+    (publish (StepValue (bin_of_nat n) rest))
+    (VarintValue n rest)
+    (cong
+      Step
+      VarintResult
+      (read (list_append Octet (octets_of P0 (bin_of_nat n)) rest))
+      (StepValue (bin_of_nat n) rest)
+      publish
+      (read_octets (bin_of_nat n) rest))
+    (cong
+      Nat
+      VarintResult
+      (nat_of_bin (bin_of_nat n))
+      n
+      (λm. VarintValue m rest)
+      (nat_bin_nat n))
+
+pub theorem encode_decode
+      (input : List Octet) (n : Nat) (rest : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n rest)
+      → Equal (List Octet) input (list_append Octet (encode n) rest) =
+  publish_spelled input (read input) n rest (read_spelled input)
+
+pub theorem incomplete_prefix
+      (n : Nat) (pre : List Octet) (o : Octet) (post : List Octet)
+    : Equal (List Octet) (list_append Octet pre (Cons Octet o post)) (encode n)
+      → Equal VarintResult (decode pre) VarintIncomplete =
+  λsplit.
+    cong
+      Step
+      VarintResult
+      (read pre)
+      StepIncomplete
+      publish
+      (prefix_incomplete
+        pre
+        o
+        post
+        (J
+          (λl _. final_last l)
+          (octets_final_last P0 (bin_of_nat n))
+          (sym (List Octet) (list_append Octet pre (Cons Octet o post)) (encode n) split)))
+
+data BinPos : Type where {
+  PosOne : BinPos;
+  PosBit : (low : Bool) → (high : BinPos) → BinPos
+}
+
+data BinNat : Type where {
+  BinZero : BinNat;
+  BinOf : (p : BinPos) → BinNat
+}
+
+data Step : Type where {
+  StepValue : (value : BinNat) → (rest : List Octet) → Step;
+  StepIncomplete : Step;
+  StepMalformed : Step
+}
+
+data Partial : Type where {
+  P0 : Partial;
+  P1 : (c0 : Bool) → Partial;
+  P2 : (c0 : Bool) → (c1 : Bool) → Partial;
+  P3 : (c0 : Bool) → (c1 : Bool) → (c2 : Bool) → Partial;
+  P4 : (c0 : Bool) → (c1 : Bool) → (c2 : Bool) → (c3 : Bool) → Partial;
+  P5 : (c0 : Bool) → (c1 : Bool) → (c2 : Bool) → (c3 : Bool) → (c4 : Bool) → Partial;
+  P6 :
+    (c0 : Bool) → (c1 : Bool) → (c2 : Bool) → (c3 : Bool) → (c4 : Bool) → (c5 : Bool) → Partial
+}
+
+fn publish (step : Step) : VarintResult =
+  match step {
+    StepValue v rest ↦ VarintValue (nat_of_bin v) rest;
+    StepIncomplete ↦ VarintIncomplete;
+    StepMalformed ↦ VarintMalformed
+  }
+
+fn read (input : List Octet) : Step =
+  match input {
+    Nil ↦ StepIncomplete;
+    Cons o rest ↦
+      match o {
+        MkOctet b0 b1 b2 b3 b4 b5 b6 more ↦
+          match more {
+            False ↦ StepValue (group b0 b1 b2 b3 b4 b5 b6 BinZero) rest;
+            True ↦ read_more b0 b1 b2 b3 b4 b5 b6 (read rest)
+          }
+      }
+  }
+
+fn read_more
+      (b0 : Bool)
+      (b1 : Bool)
+      (b2 : Bool)
+      (b3 : Bool)
+      (b4 : Bool)
+      (b5 : Bool)
+      (b6 : Bool)
+      (tail : Step)
+    : Step =
+  match tail {
+    StepValue v rest ↦
+      match v {
+        BinZero ↦ StepMalformed;
+        BinOf p ↦ StepValue (group b0 b1 b2 b3 b4 b5 b6 (BinOf p)) rest
+      };
+    StepIncomplete ↦ StepIncomplete;
+    StepMalformed ↦ StepMalformed
+  }
+
+fn group
+      (b0 : Bool)
+      (b1 : Bool)
+      (b2 : Bool)
+      (b3 : Bool)
+      (b4 : Bool)
+      (b5 : Bool)
+      (b6 : Bool)
+      (high : BinNat)
+    : BinNat =
+  shift b0 (shift b1 (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 high))))))
+
+fn shift (b : Bool) (v : BinNat) : BinNat =
+  match v {
+    BinZero ↦
+      match b {
+        True ↦ BinOf PosOne;
+        False ↦ BinZero
+      };
+    BinOf p ↦ BinOf (PosBit b p)
+  }
+
+fn octets_of (acc : Partial) (v : BinNat) : List Octet =
+  match v {
+    BinZero ↦ Cons Octet (flush acc) (Nil Octet);
+    BinOf p ↦ pos_octets acc p
+  }
+
+fn flush (acc : Partial) : Octet =
+  match acc {
+    P0 ↦ MkOctet False False False False False False False False;
+    P1 c0 ↦ MkOctet c0 False False False False False False False;
+    P2 c0 c1 ↦ MkOctet c0 c1 False False False False False False;
+    P3 c0 c1 c2 ↦ MkOctet c0 c1 c2 False False False False False;
+    P4 c0 c1 c2 c3 ↦ MkOctet c0 c1 c2 c3 False False False False;
+    P5 c0 c1 c2 c3 c4 ↦ MkOctet c0 c1 c2 c3 c4 False False False;
+    P6 c0 c1 c2 c3 c4 c5 ↦ MkOctet c0 c1 c2 c3 c4 c5 False False
+  }
+
+fn top (acc : Partial) : Octet =
+  match acc {
+    P0 ↦ MkOctet True False False False False False False False;
+    P1 c0 ↦ MkOctet c0 True False False False False False False;
+    P2 c0 c1 ↦ MkOctet c0 c1 True False False False False False;
+    P3 c0 c1 c2 ↦ MkOctet c0 c1 c2 True False False False False;
+    P4 c0 c1 c2 c3 ↦ MkOctet c0 c1 c2 c3 True False False False;
+    P5 c0 c1 c2 c3 c4 ↦ MkOctet c0 c1 c2 c3 c4 True False False;
+    P6 c0 c1 c2 c3 c4 c5 ↦ MkOctet c0 c1 c2 c3 c4 c5 True False
+  }
+
+fn pos_octets (acc : Partial) (p : BinPos) : List Octet =
+  match p {
+    PosOne ↦ Cons Octet (top acc) (Nil Octet);
+    PosBit b q ↦
+      match acc {
+        P0 ↦ pos_octets (P1 b) q;
+        P1 c0 ↦ pos_octets (P2 c0 b) q;
+        P2 c0 c1 ↦ pos_octets (P3 c0 c1 b) q;
+        P3 c0 c1 c2 ↦ pos_octets (P4 c0 c1 c2 b) q;
+        P4 c0 c1 c2 c3 ↦ pos_octets (P5 c0 c1 c2 c3 b) q;
+        P5 c0 c1 c2 c3 c4 ↦ pos_octets (P6 c0 c1 c2 c3 c4 b) q;
+        P6 c0 c1 c2 c3 c4 c5 ↦ Cons Octet (MkOctet c0 c1 c2 c3 c4 c5 b True) (pos_octets P0 q)
+      }
+  }
+
+fn prefix (acc : Partial) (v : BinNat) : BinNat =
+  match acc {
+    P0 ↦ v;
+    P1 c0 ↦ shift c0 v;
+    P2 c0 c1 ↦ shift c0 (shift c1 v);
+    P3 c0 c1 c2 ↦ shift c0 (shift c1 (shift c2 v));
+    P4 c0 c1 c2 c3 ↦ shift c0 (shift c1 (shift c2 (shift c3 v)));
+    P5 c0 c1 c2 c3 c4 ↦ shift c0 (shift c1 (shift c2 (shift c3 (shift c4 v))));
+    P6 c0 c1 c2 c3 c4 c5 ↦ shift c0 (shift c1 (shift c2 (shift c3 (shift c4 (shift c5 v)))))
+  }
+
+fn push_octets (acc : Partial) (b : Bool) (v : BinNat) : List Octet =
+  match acc {
+    P0 ↦ octets_of (P1 b) v;
+    P1 c0 ↦ octets_of (P2 c0 b) v;
+    P2 c0 c1 ↦ octets_of (P3 c0 c1 b) v;
+    P3 c0 c1 c2 ↦ octets_of (P4 c0 c1 c2 b) v;
+    P4 c0 c1 c2 c3 ↦ octets_of (P5 c0 c1 c2 c3 b) v;
+    P5 c0 c1 c2 c3 c4 ↦ octets_of (P6 c0 c1 c2 c3 c4 b) v;
+    P6 c0 c1 c2 c3 c4 c5 ↦ last_octets c0 c1 c2 c3 c4 c5 b v
+  }
+
+fn last_octets
+      (c0 : Bool)
+      (c1 : Bool)
+      (c2 : Bool)
+      (c3 : Bool)
+      (c4 : Bool)
+      (c5 : Bool)
+      (b : Bool)
+      (v : BinNat)
+    : List Octet =
+  match v {
+    BinZero ↦ Cons Octet (MkOctet c0 c1 c2 c3 c4 c5 b False) (Nil Octet);
+    BinOf p ↦ Cons Octet (MkOctet c0 c1 c2 c3 c4 c5 b True) (pos_octets P0 p)
+  }
+
+fn bin_of_nat (n : Nat) : BinNat =
+  match n {
+    Zero ↦ BinZero;
+    Suc m ↦ BinOf (pos_of_pred m)
+  }
+
+fn pos_of_pred (m : Nat) : BinPos =
+  match m {
+    Zero ↦ PosOne;
+    Suc k ↦ pos_succ (pos_of_pred k)
+  }
+
+fn pos_succ (p : BinPos) : BinPos =
+  match p {
+    PosOne ↦ PosBit False PosOne;
+    PosBit b q ↦
+      match b {
+        False ↦ PosBit True q;
+        True ↦ PosBit False (pos_succ q)
+      }
+  }
+
+fn nat_of_bin (v : BinNat) : Nat =
+  match v {
+    BinZero ↦ Zero;
+    BinOf p ↦ Suc (pos_pred p)
+  }
+
+fn pos_pred (p : BinPos) : Nat =
+  match p {
+    PosOne ↦ Zero;
+    PosBit b q ↦
+      match b {
+        False ↦ Suc (double (pos_pred q));
+        True ↦ double (Suc (pos_pred q))
+      }
+  }
+
+fn double (n : Nat) : Nat =
+  match n {
+    Zero ↦ Zero;
+    Suc m ↦ Suc (Suc (double m))
+  }
+
+theorem read_octets
+      (v : BinNat) (rest : List Octet)
+    : Equal Step (read (list_append Octet (octets_of P0 v) rest)) (StepValue v rest) =
+  match v {
+    BinZero ↦ Refl;
+    BinOf p ↦ read_pos_octets P0 p rest
+  }
+
+theorem read_pos_octets
+      (acc : Partial) (p : BinPos) (rest : List Octet)
+    : Equal Step
+        (read (list_append Octet (pos_octets acc p) rest))
+        (StepValue (prefix acc (BinOf p)) rest) =
+  match p {
+    PosOne ↦
+      match acc {
+        P0 ↦ Refl;
+        P1 c0 ↦ Refl;
+        P2 c0 c1 ↦ Refl;
+        P3 c0 c1 c2 ↦ Refl;
+        P4 c0 c1 c2 c3 ↦ Refl;
+        P5 c0 c1 c2 c3 c4 ↦ Refl;
+        P6 c0 c1 c2 c3 c4 c5 ↦ Refl
+      };
+    PosBit b q ↦
+      match acc {
+        P0 ↦ read_pos_octets (P1 b) q rest;
+        P1 c0 ↦ read_pos_octets (P2 c0 b) q rest;
+        P2 c0 c1 ↦ read_pos_octets (P3 c0 c1 b) q rest;
+        P3 c0 c1 c2 ↦ read_pos_octets (P4 c0 c1 c2 b) q rest;
+        P4 c0 c1 c2 c3 ↦ read_pos_octets (P5 c0 c1 c2 c3 b) q rest;
+        P5 c0 c1 c2 c3 c4 ↦ read_pos_octets (P6 c0 c1 c2 c3 c4 b) q rest;
+        P6 c0 c1 c2 c3 c4 c5 ↦
+          cong
+            Step
+            Step
+            (read (list_append Octet (pos_octets P0 q) rest))
+            (StepValue (BinOf q) rest)
+            (read_more c0 c1 c2 c3 c4 c5 b)
+            (read_pos_octets P0 q rest)
+      }
+  }
+
+theorem pred_succ (p : BinPos) : Equal Nat (pos_pred (pos_succ p)) (Suc (pos_pred p)) =
+  match p {
+    PosOne ↦ Proved;
+    PosBit b q ↦
+      match b {
+        False ↦ Refl;
+        True ↦
+          cong
+            Nat
+            Nat
+            (pos_pred (pos_succ q))
+            (Suc (pos_pred q))
+            (λk. Suc (double k))
+            (pred_succ q)
+      }
+  }
+
+theorem pred_of_pos (m : Nat) : Equal Nat (pos_pred (pos_of_pred m)) m =
+  match m {
+    Zero ↦ Proved;
+    Suc k ↦
+      trans
+        Nat
+        (pos_pred (pos_succ (pos_of_pred k)))
+        (Suc (pos_pred (pos_of_pred k)))
+        (Suc k)
+        (pred_succ (pos_of_pred k))
+        (cong Nat Nat (pos_pred (pos_of_pred k)) k (λj. Suc j) (pred_of_pos k))
+  }
+
+theorem nat_bin_nat (n : Nat) : Equal Nat (nat_of_bin (bin_of_nat n)) n =
+  match n {
+    Zero ↦ Proved;
+    Suc m ↦ cong Nat Nat (pos_pred (pos_of_pred m)) m (λj. Suc j) (pred_of_pos m)
+  }
+
+theorem pos_of_odd
+      (k : Nat)
+    : Equal BinPos (pos_of_pred (Suc (double k))) (PosBit False (pos_of_pred k)) =
+  match k {
+    Zero ↦ Refl;
+    Suc j ↦
+      cong
+        BinPos
+        BinPos
+        (pos_of_pred (Suc (double j)))
+        (PosBit False (pos_of_pred j))
+        (λq. pos_succ (pos_succ q))
+        (pos_of_odd j)
+  }
+
+theorem pos_of_even
+      (k : Nat)
+    : Equal BinPos (pos_of_pred (double (Suc k))) (PosBit True (pos_of_pred k)) =
+  cong
+    BinPos
+    BinPos
+    (pos_of_pred (Suc (double k)))
+    (PosBit False (pos_of_pred k))
+    (λq. pos_succ q)
+    (pos_of_odd k)
+
+theorem pos_round (p : BinPos) : Equal BinPos (pos_of_pred (pos_pred p)) p =
+  match p {
+    PosOne ↦ Proved;
+    PosBit b q ↦
+      match b {
+        False ↦
+          trans
+            BinPos
+            (pos_of_pred (Suc (double (pos_pred q))))
+            (PosBit False (pos_of_pred (pos_pred q)))
+            (PosBit False q)
+            (pos_of_odd (pos_pred q))
+            (cong
+              BinPos
+              BinPos
+              (pos_of_pred (pos_pred q))
+              q
+              (λr. PosBit False r)
+              (pos_round q));
+        True ↦
+          trans
+            BinPos
+            (pos_of_pred (double (Suc (pos_pred q))))
+            (PosBit True (pos_of_pred (pos_pred q)))
+            (PosBit True q)
+            (pos_of_even (pos_pred q))
+            (cong BinPos BinPos (pos_of_pred (pos_pred q)) q (λr. PosBit True r) (pos_round q))
+      }
+  }
+
+theorem bin_nat_bin (v : BinNat) : Equal BinNat (bin_of_nat (nat_of_bin v)) v =
+  match v {
+    BinZero ↦ Proved;
+    BinOf p ↦ cong BinPos BinNat (pos_of_pred (pos_pred p)) p (λq. BinOf q) (pos_round p)
+  }
+
+fn spelled (input : List Octet) (step : Step) : Prop =
+  match step {
+    StepValue v rest ↦ Equal (List Octet) input (list_append Octet (octets_of P0 v) rest);
+    StepIncomplete ↦ Top;
+    StepMalformed ↦ Top
+  }
+
+fn result_value (r : VarintResult) : Nat =
+  match r {
+    VarintValue v rest ↦ v;
+    VarintIncomplete ↦ Zero;
+    VarintMalformed ↦ Zero
+  }
+
+fn result_rest (r : VarintResult) : List Octet =
+  match r {
+    VarintValue v rest ↦ rest;
+    VarintIncomplete ↦ Nil Octet;
+    VarintMalformed ↦ Nil Octet
+  }
+
+theorem publish_spelled
+      (input : List Octet) (step : Step) (n : Nat) (rest : List Octet)
+    : spelled input step
+      → Equal VarintResult (publish step) (VarintValue n rest)
+      → Equal (List Octet) input (list_append Octet (encode n) rest) =
+  match step {
+    StepValue v r ↦
+      λsp.
+        λdecoded.
+          J
+            (λres _.
+              Equal
+                (List Octet)
+                input
+                (list_append Octet (encode (result_value res)) (result_rest res)))
+            (trans
+              (List Octet)
+              input
+              (list_append Octet (octets_of P0 v) r)
+              (list_append Octet (octets_of P0 (bin_of_nat (nat_of_bin v))) r)
+              sp
+              (cong
+                BinNat
+                (List Octet)
+                v
+                (bin_of_nat (nat_of_bin v))
+                (λw. list_append Octet (octets_of P0 w) r)
+                (sym BinNat (bin_of_nat (nat_of_bin v)) v (bin_nat_bin v))))
+            decoded;
+    StepIncomplete ↦ λsp. λdecoded. absurd decoded;
+    StepMalformed ↦ λsp. λdecoded. absurd decoded
+  }
+
+theorem read_spelled (input : List Octet) : spelled input (read input) =
+  match input {
+    Nil ↦ Proved;
+    Cons o rest ↦
+      match o {
+        MkOctet b0 b1 b2 b3 b4 b5 b6 more ↦
+          match more {
+            False ↦
+              sym
+                (List Octet)
+                (list_append Octet (octets_of P0 (group b0 b1 b2 b3 b4 b5 b6 BinZero)) rest)
+                (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) rest)
+                (cong
+                  (List Octet)
+                  (List Octet)
+                  (octets_of P0 (group b0 b1 b2 b3 b4 b5 b6 BinZero))
+                  (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet))
+                  (λl. list_append Octet l rest)
+                  (final_octet b0 b1 b2 b3 b4 b5 b6));
+            True ↦ more_spelled b0 b1 b2 b3 b4 b5 b6 rest (read rest) (read_spelled rest)
+          }
+      }
+  }
+
+theorem more_spelled
+      (b0 : Bool)
+      (b1 : Bool)
+      (b2 : Bool)
+      (b3 : Bool)
+      (b4 : Bool)
+      (b5 : Bool)
+      (b6 : Bool)
+      (rest : List Octet)
+      (step : Step)
+    : spelled rest step
+      → spelled
+        (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 True) rest)
+        (read_more b0 b1 b2 b3 b4 b5 b6 step) =
+  match step {
+    StepValue v r ↦
+      match v {
+        BinZero ↦ λsp. Proved;
+        BinOf p ↦
+          λsp.
+            cong
+              (List Octet)
+              (List Octet)
+              rest
+              (list_append Octet (pos_octets P0 p) r)
+              (λl. Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 True) l)
+              sp
+      };
+    StepIncomplete ↦ λsp. Proved;
+    StepMalformed ↦ λsp. Proved
+  }
+
+theorem octets_shift
+      (acc : Partial) (b : Bool) (v : BinNat)
+    : Equal (List Octet) (octets_of acc (shift b v)) (push_octets acc b v) =
+  match acc {
+    P0 ↦
+      match v {
+        BinZero ↦
+          match b {
+            True ↦ Refl;
+            False ↦ Refl
+          };
+        BinOf p ↦ Refl
+      };
+    P1 c0 ↦
+      match v {
+        BinZero ↦
+          match b {
+            True ↦ Refl;
+            False ↦ Refl
+          };
+        BinOf p ↦ Refl
+      };
+    P2 c0 c1 ↦
+      match v {
+        BinZero ↦
+          match b {
+            True ↦ Refl;
+            False ↦ Refl
+          };
+        BinOf p ↦ Refl
+      };
+    P3 c0 c1 c2 ↦
+      match v {
+        BinZero ↦
+          match b {
+            True ↦ Refl;
+            False ↦ Refl
+          };
+        BinOf p ↦ Refl
+      };
+    P4 c0 c1 c2 c3 ↦
+      match v {
+        BinZero ↦
+          match b {
+            True ↦ Refl;
+            False ↦ Refl
+          };
+        BinOf p ↦ Refl
+      };
+    P5 c0 c1 c2 c3 c4 ↦
+      match v {
+        BinZero ↦
+          match b {
+            True ↦ Refl;
+            False ↦ Refl
+          };
+        BinOf p ↦ Refl
+      };
+    P6 c0 c1 c2 c3 c4 c5 ↦
+      match v {
+        BinZero ↦
+          match b {
+            True ↦ Refl;
+            False ↦ Refl
+          };
+        BinOf p ↦ Refl
+      }
+  }
+
+theorem final_octet
+      (b0 : Bool) (b1 : Bool) (b2 : Bool) (b3 : Bool) (b4 : Bool) (b5 : Bool) (b6 : Bool)
+    : Equal
+        (List Octet)
+        (octets_of P0 (group b0 b1 b2 b3 b4 b5 b6 BinZero))
+        (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet)) =
+  (trans
+    (List Octet)
+    (octets_of
+      P0
+      (shift b0 (shift b1 (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero))))))))
+    (octets_of
+      (P1 b0)
+      (shift b1 (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero)))))))
+    (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet))
+    (octets_shift
+      P0
+      b0
+      (shift b1 (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero)))))))
+    (trans
+      (List Octet)
+      (octets_of
+        (P1 b0)
+        (shift b1 (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero)))))))
+      (octets_of (P2 b0 b1) (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero))))))
+      (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet))
+      (octets_shift (P1 b0) b1 (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero))))))
+      (trans
+        (List Octet)
+        (octets_of (P2 b0 b1) (shift b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero))))))
+        (octets_of (P3 b0 b1 b2) (shift b3 (shift b4 (shift b5 (shift b6 BinZero)))))
+        (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet))
+        (octets_shift (P2 b0 b1) b2 (shift b3 (shift b4 (shift b5 (shift b6 BinZero)))))
+        (trans
+          (List Octet)
+          (octets_of (P3 b0 b1 b2) (shift b3 (shift b4 (shift b5 (shift b6 BinZero)))))
+          (octets_of (P4 b0 b1 b2 b3) (shift b4 (shift b5 (shift b6 BinZero))))
+          (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet))
+          (octets_shift (P3 b0 b1 b2) b3 (shift b4 (shift b5 (shift b6 BinZero))))
+          (trans
+            (List Octet)
+            (octets_of (P4 b0 b1 b2 b3) (shift b4 (shift b5 (shift b6 BinZero))))
+            (octets_of (P5 b0 b1 b2 b3 b4) (shift b5 (shift b6 BinZero)))
+            (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet))
+            (octets_shift (P4 b0 b1 b2 b3) b4 (shift b5 (shift b6 BinZero)))
+            (trans
+              (List Octet)
+              (octets_of (P5 b0 b1 b2 b3 b4) (shift b5 (shift b6 BinZero)))
+              (octets_of (P6 b0 b1 b2 b3 b4 b5) (shift b6 BinZero))
+              (Cons Octet (MkOctet b0 b1 b2 b3 b4 b5 b6 False) (Nil Octet))
+              (octets_shift (P5 b0 b1 b2 b3 b4) b5 (shift b6 BinZero))
+              (octets_shift (P6 b0 b1 b2 b3 b4 b5) b6 BinZero)))))))
+
+fn final_last (input : List Octet) : Prop =
+  match input {
+    Nil ↦ Top;
+    Cons o rest ↦
+      match o {
+        MkOctet b0 b1 b2 b3 b4 b5 b6 more ↦
+          match more {
+            True ↦ final_last rest;
+            False ↦
+              match rest {
+                Nil ↦ Top;
+                Cons next later ↦ Equal Bool True False
+              }
+          }
+      }
+  }
+
+theorem prefix_incomplete
+      (pre : List Octet) (o : Octet) (post : List Octet)
+    : final_last (list_append Octet pre (Cons Octet o post))
+      → Equal Step (read pre) StepIncomplete =
+  match pre {
+    Nil ↦ λlast. Proved;
+    Cons x rest ↦
+      match x {
+        MkOctet b0 b1 b2 b3 b4 b5 b6 more ↦
+          match more {
+            True ↦
+              λlast.
+                cong
+                  Step
+                  Step
+                  (read rest)
+                  StepIncomplete
+                  (read_more b0 b1 b2 b3 b4 b5 b6)
+                  (prefix_incomplete rest o post last);
+            False ↦
+              match rest {
+                Nil ↦ λlast. absurd last;
+                Cons r rs ↦ λlast. absurd last
+              }
+          }
+      }
+  }
+
+theorem octets_final_last (acc : Partial) (v : BinNat) : final_last (octets_of acc v) =
+  match v {
+    BinZero ↦
+      match acc {
+        P0 ↦ Proved;
+        P1 c0 ↦ Proved;
+        P2 c0 c1 ↦ Proved;
+        P3 c0 c1 c2 ↦ Proved;
+        P4 c0 c1 c2 c3 ↦ Proved;
+        P5 c0 c1 c2 c3 c4 ↦ Proved;
+        P6 c0 c1 c2 c3 c4 c5 ↦ Proved
+      };
+    BinOf p ↦ pos_final_last acc p
+  }
+
+theorem pos_final_last (acc : Partial) (p : BinPos) : final_last (pos_octets acc p) =
+  match p {
+    PosOne ↦
+      match acc {
+        P0 ↦ Proved;
+        P1 c0 ↦ Proved;
+        P2 c0 c1 ↦ Proved;
+        P3 c0 c1 c2 ↦ Proved;
+        P4 c0 c1 c2 c3 ↦ Proved;
+        P5 c0 c1 c2 c3 c4 ↦ Proved;
+        P6 c0 c1 c2 c3 c4 c5 ↦ Proved
+      };
+    PosBit b q ↦
+      match acc {
+        P0 ↦ pos_final_last (P1 b) q;
+        P1 c0 ↦ pos_final_last (P2 c0 b) q;
+        P2 c0 c1 ↦ pos_final_last (P3 c0 c1 b) q;
+        P3 c0 c1 c2 ↦ pos_final_last (P4 c0 c1 c2 b) q;
+        P4 c0 c1 c2 c3 ↦ pos_final_last (P5 c0 c1 c2 c3 b) q;
+        P5 c0 c1 c2 c3 c4 ↦ pos_final_last (P6 c0 c1 c2 c3 c4 b) q;
+        P6 c0 c1 c2 c3 c4 c5 ↦ pos_final_last P0 q
+      }
+  }
+```
+
+## 3. Using it
+
+A reader takes a length from the front of its input and keeps the payload
+that follows. For any value and remainder, `decode_encode` gives both back:
+
+```ken example
+import Protocol.Encoding.Varint
+  (Octet, VarintResult, VarintValue, encode, decode, decode_encode)
+
+import Data.Collections.Derived (list_append)
+
+theorem read_length_keeps_payload
+      (n : Nat) (payload : List Octet)
+    : Equal VarintResult
+        (decode (list_append Octet (encode n) payload))
+        (VarintValue n payload) =
+  decode_encode n payload
+```
+
+A streaming reader that has received only part of an encoding applies
+`incomplete_prefix` and waits for more input instead of reporting an
+error.
+
+## 4. Laws & proofs
+
+Internally a value travels as a canonical binary number. `BinPos` is
+`PosOne` or a low bit above a smaller positive number, and `BinNat` adds a
+distinct zero, so leading zero bits cannot be written and the binary form
+of a number is unique. `bin_of_nat` and `nat_of_bin` are mutually inverse
+(`nat_bin_nat`, `bin_nat_bin`) by structural induction, with no arithmetic
+import. The reader refuses a continuation octet whose tail reads as
+`BinZero`, so every value it accepts is one `encode` produces; that single
+refusal is the whole canonicality argument.
+
+`decode_encode` reads the octet chunking of a binary value back to the
+same value and remainder (`read_octets`, by induction on the chunking),
+then converts back to `Nat` with `nat_bin_nat`. `encode_decode` uses the
+private predicate `spelled`, which says that a successful read's input is
+the encoding of its value followed by its remainder. `read_spelled` proves
+it for every input by induction on the input; `publish_spelled` carries the
+decoded equation through `J` to the public value and remainder, and the
+incomplete and malformed arms are absurd.
+
+`incomplete_prefix` uses the private predicate `final_last`: every octet
+before the last of a list has its continuation flag set.
+`octets_final_last` and `pos_final_last` prove it for every encoding by
+induction on the binary value and the accumulator. The premise transports
+it, by `J` over the reversed equation, to `pre` followed by a nonempty
+suffix. `prefix_incomplete` then inducts on `pre`: a continuation octet
+passes the tail's incomplete result through, and a final octet inside the
+prefix would have a later octet after it, which `final_last` makes absurd.
+The empty prefix reads as incomplete directly.
+
+## 5. Design notes
+
+The structural octet keeps the digit and the continuation flag visible to
+pattern matching, so the decoder needs no division and canonicality is a
+structural fact. A bounded `Nat` digit or a finite index would carry a
+range premise and division facts the catalog does not prove, and the
+primitive `UInt8` has no bit the kernel can compute. The adapter between
+`Octet` and `UInt8`, and so `Bytes`, is deferred to the first byte-stream
+client as unproved glue; it carries no law here, and a law about it would
+need a new trusted fact.
+
+A fixed-width range such as a 64-bit limit, or a budget on input length,
+is client policy rather than a decoding rule of this package.
+
+## 6. References
+
+- **Ken specification** —
+  [Protocol encoding: unsigned varints](../../../../spec/50-stdlib/73-protocol-encoding.md)
+  — the octet representation, decoding cases and the three Completion laws.
+- **Collections provider** —
+  [Derived collections](../../Data/Collections/Derived.ken.md)
+  — `list_append`, the spelling of an encoding followed by its remainder.
+- **Transport provider** —
+  [Transport](../../Core/Logic/Transport.ken.md)
+  — `cong`, `sym` and `trans` over equality.
+
+## 7. Trust & derivation
+
+1. **Public API.** `Octet` with `MkOctet`, `VarintResult` with
+   `VarintValue`, `VarintIncomplete` and `VarintMalformed`, the two
+   operations `encode` and `decode`, and three checked laws:
+   `decode_encode`, `encode_decode` and `incomplete_prefix`.
+2. **Derivation.** `Bool`, `Nat` and `List` are existing carriers. The
+   private binary carrier, reader and writer are structural recursion;
+   the proofs use `cong`, `sym`, `trans`, `J` and `absurd` only.
+3. **Trusted-base delta.** Zero: all three laws have checked proof bodies,
+   and the package adds no `Axiom`, postulate, primitive or foreign
+   operation. Inherited trust from the prelude and the two providers stays
+   distinct from local trust.
+4. **Validation.** The
+   [varint seed](../../../../conformance/stdlib/protocol-encoding/seed-varint.md)
+   states the four vectors, the two nullary outcomes and their refused
+   twins. The `cat_protocol_encoding_varint` package test compares exact
+   trusted identity sets across the package load and its client, checks
+   the three laws' owned Transparent bodies and open applications, the
+   seed's closed rows, and each refused twin on its own fresh accepted
+   prefix. It also applies `incomplete_prefix` to the split of the
+   128 encoding after its first octet. The package test is not official
+   conformance-runner execution or CI.

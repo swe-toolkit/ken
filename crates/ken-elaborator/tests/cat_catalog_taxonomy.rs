@@ -52,6 +52,7 @@ fn catalog_package_roots_use_only_the_controlled_sections() {
             "Capability",
             "Core",
             "Data",
+            "Protocol",
             "Tooling",
         ],
         "reserved Sections stay absent until their first package lands"
