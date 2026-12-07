@@ -7,9 +7,11 @@
 # Agents MUST build/test through this wrapper, never raw `cargo build` (see
 # COORDINATION.md §12 and docs/ops/compute-budget.md).
 #
-# Concurrency: KEN_BUILD_SLOTS (default 1) = how many cargo invocations may run
-# at once machine-wide. 1 is correct for an 8-core / 16 GB laptop (one build at a
-# time, with -j from .cargo/config.toml). Raise it as hardware grows.
+# Concurrency: KEN_BUILD_SLOTS (default 2) = how many cargo invocations may run
+# at once machine-wide. 2 is correct for the 8-thread / 26 GB dev VM (two builds
+# at a time, each with -j4 from .cargo/config.toml; operator, 2026-12-06). Slots
+# above 1 need GNU `sem` (package `parallel`, installed by ken-setup.sh); without
+# it this falls back to the single flock below.
 set -euo pipefail
 
 # Refuse workspace-wide runs (COORDINATION §12): one crate at a time locally;
@@ -25,7 +27,7 @@ for arg in "$@"; do
   fi
 done
 
-slots="${KEN_BUILD_SLOTS:-1}"
+slots="${KEN_BUILD_SLOTS:-2}"
 
 # Build scratch goes on the repo volume, not the container's /tmp.
 #
