@@ -55,3 +55,10 @@ priority = 100
 [[profile.default.overrides]]
 filter = 'package(=ken-cli) & binary(=linux_abi_buffer_thaw_stream_release) & test(=thaw_ranges_and_resource_outcomes_match_in_both_lanes)'
 threads-required = "num-test-threads"
+
+# Runs 47737973039 and 47743256381 timed out this row at 360.05s. Give it
+# the runner's full test-thread budget;
+# remove after RT-NATIVE-BUILD-THAW-FIXTURE-COST lands.
+[[profile.default.overrides]]
+filter = 'package(=ken-cli) & binary(=rt_native_dynamic_match_nonscalar_arms) & test(=buffered_copy_reaches_pending_alternative_refusal)'
+threads-required = "num-test-threads"
