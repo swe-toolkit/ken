@@ -2322,8 +2322,11 @@ fn checked_computational_ih_templates(
                     error,
                 })?;
         let census = crate::checked_core::checked_runtime_match_census(&runtime_body.body)
-            .map_err(|_| CompilerDriverError::MissingClosureMetadata {
-                section: "checked computational IH authoritative runtime match census",
+            .map_err(|error| CompilerDriverError::MissingClosureMetadata {
+                section: match error {
+                    crate::checked_core::CheckedComputationalIHClassificationError::NestedLiftedIHUse { .. } => "nested_lifted_ih_use",
+                    crate::checked_core::CheckedComputationalIHClassificationError::MissingBinder { .. } => "checked computational IH authoritative runtime match census",
+                },
                 symbol: owner.clone(),
             })?;
         collector.runtime_match_census.insert(owner.clone(), census);
@@ -5732,23 +5735,46 @@ fn add_data_metadata(
             .iter()
             .filter_map(|constructor| {
                 let symbol = symbols.get(&constructor.id).cloned()?;
+                let recursive_positions: Vec<usize> = constructor
+                    .args
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, arg)| {
+                        is_recursive_constructor_arg(arg, ind.id).then_some(position)
+                    })
+                    .collect();
+                let shape_positions: Option<Vec<usize>> = ken_kernel::inductive::recursive_shapes(
+                    &env.env, constructor, ind.id, ind.params.len(),
+                )
+                .ok()
+                .map(|shapes| shapes.into_iter().map(|shape| shape.position).collect());
+                let (lifted_ih_positions, lowerability) = match shape_positions {
+                    Some(shape_positions)
+                        if recursive_positions.iter().all(|p| shape_positions.contains(p)) =>
+                    {
+                        (
+                            shape_positions.into_iter().filter(|p| !recursive_positions.contains(p)).collect(),
+                            LowerabilityStatus::Supported,
+                        )
+                    }
+                    _ => (
+                        Vec::new(),
+                        LowerabilityStatus::Unsupported {
+                            reason: "kernel recursive shapes disagree with direct recursive positions".to_string(),
+                        },
+                    ),
+                };
                 semantic
                     .lowerability
                     .entry(symbol.clone())
-                    .or_insert(LowerabilityStatus::Supported);
+                    .or_insert_with(|| lowerability.clone());
                 Some(ConstructorMetadata {
                     symbol,
                     argument_count: constructor.args.len(),
                     target_index_count: constructor.target_indices.len(),
-                    recursive_positions: constructor
-                        .args
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(position, arg)| {
-                            is_recursive_constructor_arg(arg, ind.id).then_some(position)
-                        })
-                        .collect(),
-                    lowerability: LowerabilityStatus::Supported,
+                    recursive_positions,
+                    lifted_ih_positions,
+                    lowerability,
                 })
             })
             .collect();
@@ -7954,6 +7980,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             argument_count: 1,
             target_index_count: 0,
             recursive_positions: vec![0],
+            lifted_ih_positions: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };
@@ -8101,6 +8128,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 argument_count,
                 target_index_count: 0,
                 recursive_positions,
+                lifted_ih_positions: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8334,6 +8362,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 argument_count,
                 target_index_count: 1,
                 recursive_positions,
+                lifted_ih_positions: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8382,6 +8411,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 argument_count: 0,
                 target_index_count: 0,
                 recursive_positions: vec![],
+                lifted_ih_positions: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             },
@@ -8479,6 +8509,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             argument_count: 1,
             target_index_count: 0,
             recursive_positions: Vec::new(),
+            lifted_ih_positions: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };

@@ -54,6 +54,7 @@ fn constructor(
         argument_count: 3,
         target_index_count: 0,
         recursive_positions: Vec::new(),
+        lifted_ih_positions: Vec::new(),
         constructor_lowerability: LowerabilityStatus::Supported,
         family_lowerability: LowerabilityStatus::Supported,
     }

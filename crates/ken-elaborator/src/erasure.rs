@@ -8301,7 +8301,7 @@ fn enter_match_branch<'a>(
     let base = branch_remap.cloned().unwrap_or_default();
     let inherited = base.deferred_tail.clone();
     let argument_count = constructor.argument_count;
-    let recursive_count = constructor.recursive_positions.len();
+    let recursive_count = constructor.ih_binder_count();
     let binders = argument_count + recursive_count + inherited.len();
     let mut body = method;
     let mut peeled = 0;
@@ -8341,6 +8341,16 @@ fn enter_match_branch<'a>(
             ),
         ));
     }
+    if !constructor.lifted_ih_positions.is_empty()
+        && checked_core::runtime_body_references_outer_binder_range(body, 0, recursive_count, 0)
+    {
+        return Err(nested_lifted_ih_use(root_symbol, &constructor.symbol));
+    }
+    let (computational, recursive_slot_templates) = if constructor.lifted_ih_positions.is_empty() {
+        (computational, recursive_slot_templates)
+    } else {
+        (false, Vec::new())
+    };
     let source_fields = peeled.min(argument_count);
     let remap = base.enter_match_fields(
         if peeled < binders { source_fields } else { argument_count },
@@ -8374,16 +8384,27 @@ fn match_uses_computational_recursive_hypothesis(
     view: &checked_core::CheckedCoreMatchView,
     root_symbol: &StableSymbol,
 ) -> Result<bool, ErasureError> {
+    use checked_core::CheckedComputationalIHClassificationError;
     checked_core::checked_match_uses_computational_recursive_hypothesis(view).map_err(|error| {
-        expression_lowering_error(
-            root_symbol,
-            "match_branch_arity_mismatch",
-            format!(
-                "branch for constructor {} is missing binder {} of {}",
-                error.constructor, error.position, error.binders
+        match error {
+            CheckedComputationalIHClassificationError::MissingBinder { constructor, position, binders } => expression_lowering_error(
+                root_symbol,
+                "match_branch_arity_mismatch",
+                format!("branch for constructor {constructor} is missing binder {position} of {binders}"),
             ),
-        )
+            CheckedComputationalIHClassificationError::NestedLiftedIHUse { constructor } => {
+                nested_lifted_ih_use(root_symbol, &constructor)
+            }
+        }
     })
+}
+
+fn nested_lifted_ih_use(root: &StableSymbol, constructor: &StableSymbol) -> ErasureError {
+    expression_lowering_error(
+        root,
+        "nested_lifted_ih_use",
+        format!("branch for constructor {constructor} uses an IH in a lifted method telescope"),
+    )
 }
 
 fn require_expression_supported(
@@ -10405,6 +10426,7 @@ mod px7l_tests {
             argument_count,
             target_index_count: 0,
             recursive_positions: Vec::new(),
+            lifted_ih_positions: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         }
