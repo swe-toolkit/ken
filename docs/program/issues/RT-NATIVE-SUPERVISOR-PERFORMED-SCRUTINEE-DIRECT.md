@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SUPERVISOR-PERFORMED-SCRUTINEE-DIRECT
 title: "A performing member call with a closure argument, lowered on the value route beneath the host fallback scrutinee of a bracket, refuses R4 because the host spine is not carried there. Carry the host spine through the fallback scrutinee (Architect AC-0 rule 1), so v2, v3 and v0 build with exec equal to run"
-status: draft
+status: merged
 owner: verify
 size: M
 tier: T2

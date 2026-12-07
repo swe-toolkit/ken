@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PARTIAL-RECURSIVE-INVOCATION
 title: "A recursive function passed partially applied as a higher-order argument, such as update_directory_edge segment (insert_directory rest) edges in Capability.Filesystem.TreeMirror, runs on the interpreter but refuses native-build with E0074 (missing complete checked recursive invocation arity metadata). Lower an unsaturated recursive invocation natively, so tree_mirror builds past it and exec = run"
-status: ready
+status: active
 owner: language
 size: M
 tier: T1
@@ -28,11 +28,12 @@ passed as a closure argument native-builds, and its exec equals
   arity and refuses any in-group call whose spine length differs. An
   unsaturated call is refused before erasure.
 - **The consumer.** `insert_directory (path) (index)` in
-  `catalog/packages/Capability/Filesystem/TreeMirror.ken.md` (on the
-  TREE-MIRROR candidate, not yet on main) recurses as
+  `catalog/packages/Capability/Filesystem/TreeMirror.ken.md` (landed with
+  TREE-MIRROR, `61801cd34`) recurses as
   `update_directory_edge segment (insert_directory rest) edges`: one
-  argument of two, passed as a function. The function is pure. The
-  TREE-MIRROR candidate carries a typed AC-3 sentinel at this cause.
+  argument of two, passed as a function. The function is pure. The landed
+  sentinel `tree_mirror_native_refuses_missing_recursive_invocation_arity`
+  pins this cause.
 - **The existing pin.** `rt_native_nonroot_hostio_effect_answer.rs`
   pins the same cause for the over-applied `o1_overapplied_*` rows
   (`walko`). Its header lists partial application as unpinned.
@@ -56,12 +57,18 @@ spelling.
   admitted in the same change or keeps refusing, and which shapes keep
   refusing. Sweep the consumers of the template seam, and state whether
   tree_mirror then stops at a further producer.
-- **AC-1.** A minimal pure row (a self-recursive function passed
-  partially applied to a higher-order helper) and a nested-inductive row
-  shaped like `insert_directory` build with exec = run. A mutation
-  restoring the arity refusal returns E0074; restore it byte-identically.
-  The artifacts of programs that build on base are unchanged, and the
-  `o1_overapplied_*` rows keep their AC-0 ruled outcome.
+- **AC-0 ruled (Architect `evt_5e2553k7nktst`, adopted
+  `evt_dkx11xzempcz`).** Eta-expansion to the callee's normalized Pi
+  arity at the collector and erasure seams. Over-application, the :1550
+  arm and the computational-IH arity arm keep refusing.
+- **AC-1.** A pure row with the partial argument flowing into a recursive
+  higher-order helper (the p2 shape; a non-recursive helper builds on base
+  and proves nothing) builds with exec = run. Reverting the eta-wrap
+  returns E0074; restore it byte-identically. The `o1_overapplied_*` rows
+  retarget to the N0003 emission-arity reason with corrected row docs. The
+  tree_mirror sentinel retargets to the measured next first error
+  (RT-NATIVE-IH-PAIR-PROJECTION-TRAVERSAL). The nested-inductive row is
+  out of scope (RT-NATIVE-NESTED-INDUCTIVE-RECURSION-TRAP).
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 

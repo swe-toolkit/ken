@@ -64,10 +64,9 @@ candidate and each cost-only on its own:
 - **Increment A (kernel and driver).** A kernel child adds
   `normalize_folding` to `ken-kernel` with pins k1 to k5, and `normalize`
   stays unchanged. A driver child switches the driver's executable-body
-  call to it, with the fold-set pin. Verify assembles. The kernel child
-  needs the kernel ring, which is down: at release the Steward reseats
-  kernel-implementer and kernel-qa for it, or the Architect reroutes it.
-  Kernel QA, Verify QA and the Architect review.
+  call to it, with the fold-set pin. Verify assembles. Built with
+  Increment B as `9d98229e5`; Kernel QA approved. Verify QA and the
+  Architect review.
 - **Increment B (planner).** The pass-scoped candidate-row cells in the
   static transition planner. Verify QA and the Architect review.
 
