@@ -57,10 +57,11 @@ base, stop and report the mismatch; do not build around it.
 
 Native lowering of the four original operations, the set's native
 release obligation, the `ReadinessOutcome` reply layout, paired rows, and
-the §1.16.4 and §1.16 status turns. `ReadinessRearm`, the nonblocking
-socket operations, and `EdgeTriggered` and `OneShot` registration stay
-interpreter-only; a native build that uses them still refuses by typed
-cause. The members admitted are those whose own operations are already
+the §1.16.4 and §1.16 status turns. `EdgeTriggered` and `OneShot`
+registration report their first readiness natively. `ReadinessRearm` and
+the nonblocking socket operations, and so rearm and nonblocking drain,
+stay interpreter-only; a native build that uses them still refuses by
+typed cause. The members admitted are those whose own operations are already
 native; AC-0 lists them. No new operation, interest, mode, `IOError`
 constructor or wire code.
 
@@ -84,6 +85,9 @@ constructor or wire code.
   reported; a registration on a released member refuses with the
   interpreter's `ResourceError`. `MODES` still refuses natively, now
   naming only the rearm or nonblocking codes.
+  The EXPIRY native exec row moves to RT-NATIVE-RELAY-IH-RESUME-ENTRY
+  (Architect `evt_709pma26zmktm`): its relay resume needs a callable
+  post-K entry. This node lands without it, and no row pins its -1.
 - **AC-2, mutation.** Make the native wait return the first registered
   tag instead of the ready one: a row with two members where only the
   second is ready reddens on the native lane only, and the expiry row does
@@ -111,3 +115,11 @@ rules them. 8 fired. The first-registered-tag mutant answers the
 two-member row wrongly and the expiry row rightly, so it separates a
 native wait that reads readiness from one that answers by registration
 order.
+
+## Hard-stop inventory (§1b)
+
+1. A bracket body mixing host-operation families and a carried readiness
+   reply. The one-leaf relay guard, the specialized-only deadline seat,
+   the Specialized-only response-shape gate, the missing response endpoint
+   and the unadmitted MonotonicNow owner each had to be widened. Keyed on
+   host-op family and response phase (Architect evt_42yd6556hf261).

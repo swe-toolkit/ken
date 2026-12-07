@@ -1,7 +1,7 @@
 ---
 id: LINUX-ABI-EXIT-SUPERVISOR
 title: "The Linux ABI exit names a Ken process supervisor, and with PX12-SIGNALFD the interpreter lane has every operation it needs (spawn plans, wait, child signals, child-exit readiness, signal claims), but no Ken program supervises anything. Build the supervisor on the checked interpreter with a checked proof of its restart and shutdown state machine and of its spawn-path policy; native rows follow PX12 native parity"
-status: ready
+status: merged
 owner: language
 size: L
 tier: T1
@@ -25,8 +25,9 @@ single-threaded on one readiness set, holds no unsafe pointer, and:
   `SignalTerminate` to every live child, waits for each, and exits 0.
 
 A checked proof states its restart and shutdown state machine and its
-spawn-path policy. The interpreter lane runs it end to end; a native build
-refuses with the existing typed cause until PX12 native parity lands.
+spawn-path policy. The interpreter lane runs it end to end. A native build
+refuses before effect lowering, and a transition sentinel pins that until
+native lowering admits the program.
 
 ## Settled inputs (main `0b4c434d7` plus routed SIGNALFD Spec+CV `369dd1ddf`)
 
@@ -77,9 +78,17 @@ tests. No host, runtime, kernel or surface change, and no new operation.
     and the supervisor exits 0 with no child left running.
   Each row has a twin that fails: a bound of one less, a missing claim, or
   a policy that respawns after shutdown must change the observed result.
-- **AC-3.** A native build of the program refuses with the typed N0001
-  cause, and the test pins that. Full-workspace CI is green on the exact
-  candidate.
+- **AC-3 (recut on AC-0 evt_7n3p9h5b40eaa §6, evt_23krrk7cp91a1).** A
+  transition sentinel in the `px12_readiness_wait.rs` style, with a
+  MEASURED/CLAIMED/GAP doc comment. `ken native-build` of the example exits
+  1, writes zero artifacts, and its first error line starts with
+  `error[E0075]`. It pins only those three observations, not the
+  declaration name or lane text. Its comment names its retirement: when
+  native lowering admits a polymorphic application at an inductive type
+  argument, it becomes the N0001 claim/readiness refusal row. Both native
+  gaps (E0075 `ind_former`, and the closure-lane UInt8 reference through
+  `bytes_deceq_eq`) are residuals carried to L1. Full-workspace CI is
+  green on the exact candidate.
 
 ## Stop conditions
 

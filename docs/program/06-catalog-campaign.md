@@ -364,12 +364,10 @@ maps/sets/relations, parsing, lawful classes, the purity-keyword surface split,
 and named-proof claims. The reframe above changes the catalog's *purpose,
 format, home, and layout* for the phase now beginning.
 
-**Near-term: the data-structures enrichment program.** The first program of the
-reframed phase drives the catalog deliberately through the **Core Section**
-(essential toolkit) and **Data Section** (standard datatypes + operations) under
-the demand-pull discipline — detailed in its own program doc
-(`docs/program/wp/catalog-data-structures-program.md`). Beyond the Data Section,
-the remaining Sections/layers sequence as ready:
+**Near-term: the practical software program** (below). The core and data
+tranches have landed; further growth follows named client applications. The
+mathematical layers already present are kept and reused, and grow only when a
+practical client pulls them in. The remaining Sections/layers, as ready:
 
 parse/syntax/diagnostics · automata/formal-languages · graphs/dependency
 structures · statistics/probability (exact/empirical/approximate tiers) · linear
@@ -408,24 +406,80 @@ default Z3 unless catalog-scale measurement shows a clear benefit.
   LLVM/ABI/runtime). Scaffold in `local/compiler/`. Ward's CT-preserving codegen
   obligation folds in here.
 
-## Sequenced next actions
+## Practical software program
 
-The reframe itself has **landed**: charter (`06`) + standard entry format
-(`07`), the `packages/` → `catalog/packages/` migration, and the checked
-literate fence roles (`ken reject`/`ken example`) are all on `main`. The phase
-now beginning:
+Operator direction, 2026-12-06: `../PRACTICAL-CATALOG-STEWARD-BRIEFING.md`.
+The catalog stays organized by the Section layers above, and every package is
+driven by a concrete application: a tool, a service, or another program that
+imports it (operator, 2026-12-06). Work is top-informed and bottom-proven. A
+client states what it imports and relies on; the first missing dependency is
+built and proved in its owning package before the layer above. A package with
+no driving application is not framed.
 
-1. **Initial WP — Ken reference materials + writing skill** (before the campaign
-   proper). Stand up the first version of `catalog/guide/` and the `write-ken`
-   skill, so every later catalog WP is authored against a real guide and its
-   retros have somewhere to fold improvements back into. Frame in
-   `docs/program/wp/ken-authoring-guide.md`. This is the keystone: the campaign
-   both *uses* it (to write well) and *feeds* it (via the retro discipline).
-2. **Foundation catalog-authoring overlay** — the literate-`.ken.md` pedagogy +
-   Findings-filing skill attached to Foundation; the precondition for authoring
-   the first batch to guide quality (may bundle with the initial WP).
-3. **Data-structures enrichment program** — the near-term program of WPs driving
-   the catalog through the Core and Data Sections under demand-pull; sequence and
-   rationale in `docs/program/wp/catalog-data-structures-program.md`. Its first
-   WP (`DS-1`, `Empty`+`Dec`) doubles as the **`.ken.md` format pilot** — no
-   literate entry exists yet.
+### Client pair
+
+1. **System tool: `tree_mirror`, then `tree_verify`.** `examples/tree_mirror`,
+   a Linux ABI exit program, already stages, syncs and verifies copies, and
+   leaves the destination untouched after an incomplete scan. The second tool,
+   `tree_verify`, checks a finished mirror against `WORK/MANIFEST` with
+   read-only authority, reusing the first tool's generic pieces.
+2. **Stateful service: `kv_service`.** A versioned key-value API over HTTP/1.1
+   with JSON bodies on a Unix stream socket, grown from `examples/line_service`.
+   Its domain invariant: a write names the version it replaces, and a stale
+   write is refused and changes nothing. Its persistence policy: a write is
+   acknowledged only after its log record is synced, and a restart replays
+   exactly the acknowledged writes, discarding a torn final record. This
+   answers the question every storage driver faces, what an acknowledged write
+   promises, without a foreign service. A database client follows when native
+   libraries and foreign linkage reach it (`08-compiler-continuation.md` §6).
+
+### Imports and gaps (main `93570cfe8`)
+
+| Need | Provider today | Gap and owner |
+|---|---|---|
+| arguments, exit, console | `ArgParse`, `Process.Exit`, `Console.Text` | none |
+| path safety, walk plan, authority | `Path.Posix`, `TreeMirror`, `Filesystem.Authority` | none |
+| positioned I/O, sync, mapping | `System.IO`, `System.Mapping` | none |
+| decimal and hex text, checksum, manifest lines | copied into each example (`decimal` three times, `hex_digit` twice) | catalog, with `tree_verify` |
+| stream transport, readiness, deadlines | `Net.Stream`, `System.Readiness`, `Time.Monotonic` | none on the interpreter; native readiness parity is L1's |
+| connection lifecycle | `LineService` pattern, lines only | catalog: HTTP/1.1 request framing and responses |
+| byte framing and checksums | none | catalog: varint and length-prefixed frames, CRC-32 |
+| durable log with recovery | none | catalog: checksummed record log |
+| JSON on the wire | token codec, integral numbers only | catalog: JSON text codec; Language and Runtime: float text primitives |
+| keyed state | `Map`, an unbalanced tree | catalog, when the service measures the need |
+| database driver | none | foreign service and native linking, later |
+
+### Layered roadmap
+
+Packages in Section order, each with the application that drives it. Homes
+are provisional; the Architect rules each one in the package's AC-0.
+
+| Section | Package (provisional home) | Driving application | Status |
+|---|---|---|---|
+| Data | checksum, then CRC-32 (`Data.Binary`) | `tree_verify`; `kv_service` log | with `APP-TREE-VERIFY` |
+| Data | decimal and hex text rendering (`Data.Text`) | `tree_verify`; the exit examples after the exit | with `APP-TREE-VERIFY` |
+| Data | JSON text codec, then floating-point numbers (`Data.Serialization`) | `kv_service` bodies | next |
+| Data | balanced ordered map (`Data.Collections`) | `kv_service`, when it measures the need | later |
+| Algorithm | merge sort (`Algorithm.Sorting.MergeSort`) | none yet; a `sort` or listing tool would drive it | parked |
+| Capability | manifest copy-line codec (`Capability.Filesystem`) | `tree_verify`, `tree_mirror` | with `APP-TREE-VERIFY` |
+| Protocol | varint and length-prefixed frames (`Protocol.Encoding.Varint`) | `kv_service` log | active |
+| Protocol | checksummed record log with torn-tail recovery | `kv_service` persistence | next |
+| Protocol | HTTP/1.1 request framing and responses | `kv_service` endpoint | next |
+| Application | request lifecycle and routing | `kv_service` and a second endpoint | after the first composition |
+
+A new driving application adds rows; it does not reorder the Sections.
+
+### Ring roles and order
+
+- **Foundation (L3)** builds the roadmap's packages in dependency order, each
+  with a client witness from its driving application.
+- **Ergo (L3b)** assembles the workloads and owns their reuse and authoring
+  findings: `tree_verify` first, then `kv_service` slices as components land.
+  It works on duplicate glue, discoverability of public contracts, and
+  repeated elaboration or diagnostic friction, and routes semantic and runtime
+  changes to their owners (Home and Findings routing, above). The four exit
+  examples keep their local helpers until the Linux ABI exit lands, then move
+  to the shared packages.
+- **After the first composition,** record which generic code the application
+  still owns and which dependencies were assumed. A second endpoint tests any
+  proposed shared interface.

@@ -1,0 +1,71 @@
+---
+id: RT-NATIVE-EVENT-COUNTER-TIMER-PARITY
+title: "The three event-counter and four monotonic-timer operations stay RepresentedUnavailable, so a native build of any program that opens a counter or arms a timer refuses N0001 while it runs on the interpreter, and the datagram probe exit program cannot run native. Lower the seven operations natively, so a counter-and-timer readiness loop built natively reports exactly what the interpreter reports"
+status: ready
+owner: runtime
+size: L
+tier: T1
+gate: architect
+depends_on: [PX12-NATIVE-REARM-NONBLOCKING-PARITY]
+blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+github: null
+origin: "Operator 2026-12-04: the tree-mirror and datagram-probe programs join the Linux ABI exit (\"their satisfaction will be the program exit\"). docs/program/10-linux-abi-completion.md §6 also forbids an operation that is unavailable only because nobody promoted it. Steward-filed per COORDINATION section 2."
+---
+
+# Event counters and monotonic timers run natively
+
+## Objective
+
+A natively built program that opens an event counter and a monotonic
+timer, registers both in a readiness set, adds to the counter, arms,
+disarms and rearms the timer, waits and takes from each, builds, runs and
+reports what the interpreter reports. `EventCounterOpen`,
+`EventCounterAdd`, `EventCounterTake`, `MonotonicTimerOpen`,
+`MonotonicTimerArm`, `MonotonicTimerDisarm` and `MonotonicTimerTake`
+become `NativeTested`.
+
+## Settled inputs (main `c194ab23c`; anchors re-checked at release)
+
+- **The refusal today.** Spec 38 §1.16.4 keeps the counter (FSOp
+  2310-2312) and timer (2313-2316) operations `RepresentedUnavailable`;
+  a native build refuses `N0001` "represented unavailable lane". They
+  are admitted on the interpreter through `executor_admits`
+  (`ken-host/src/effect_v1.rs:369-380`, `:386`).
+- **The contracts.** §1.16.5 (event counters) and §1.16.6 (monotonic
+  timers); the kinds are `ResourceKind.EventCounter` (tag 11) and
+  `ResourceKind.MonotonicTimer` (tag 12).
+- **The pattern.** PX12-NATIVE-READINESS-PARITY and
+  PX12-NATIVE-REARM-NONBLOCKING-PARITY: native emitters, ABI catalog
+  rows turned available, and paired rows with
+  `assert_native_parity_with_args`.
+
+Treat anchors as perishable. If a settled input is false on the landed
+base, stop and report the mismatch; do not build around it.
+
+## Scope
+
+Native lowering of the seven operations, their reply layouts, paired
+rows, the retirement of any sentinel pinning their refusal, and the
+§1.16.4 to §1.16.6 status turns. No new operation, interest, mode or wire
+code.
+
+## Acceptance
+
+- **AC-0 (D0, then Architect, before code).** Rule the reply layouts,
+  timer expiry counting under the deadline contract, one or two
+  increments by measured size, and the consumer census (native
+  host-effect roster, ABI catalog, executor roster, sentinels and every
+  count-bearing sentence).
+- **AC-1.** Paired rows, exec = run with identical stdout, stderr and
+  exit status: counter add-then-take, counter readiness wake, timer
+  one-shot expiry, disarm before expiry, rearm, and a periodic timer's
+  expiry count read through take. A mutation in one emitter reddens its
+  row; restore it byte-identically.
+- **AC-2.** The interpreter counter and timer rows still pass by name.
+- **AC-3.** Each touched package target passes by name, and Full CI is
+  green on the exact candidate.
+
+## Stop conditions
+
+- A row needs timing finer than the deadline contract.
+- The lowering needs a runtime representation change or a new operation.
