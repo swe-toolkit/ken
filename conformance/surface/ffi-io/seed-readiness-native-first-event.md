@@ -41,23 +41,26 @@ first-event client.
   not repeat an unchanged Edge event or report a fired OneShot registration
   before re-arm.
 
-### `surface/ffi-io/readiness-native-rearm-remains-unavailable`
+### `surface/ffi-io/readiness-native-one-shot-rearm-parity`
 
-- promise class: normative compatibility vector.
+- promise class: durable invariant.
 - spec: `38 §1.15` and `§1.16.2–4`.
-- given: use the same client and observations as
-  `readiness-native-first-event-modes`, then append one
-  `readiness_rearm` for tag `1` after the second OneShot wait and wait once
-  more with the same zero deadline.
-- expect: the interpreter returns `Ok Unit` from re-arm and the final wait
-  returns `Ok (ReadinessReady (MemberReady 1 WritableInterest) [])`. The
-  native build refuses with `N0001` (`native.fragment`,
-  `LoweringCause::Fragment`) and a reason ending in
-  `::FSOp.2309 is a represented unavailable lane`.
-- control: the first-event-only source builds and runs on both lanes. The
-  twin adds only the re-arm operation and its resulting wait.
-- why: the typed refusal is caused by `ReadinessRearm`, not by registering
-  EdgeTriggered or OneShot or reporting their first readiness.
+- given: extend the shared client after its second OneShot wait. Rearm
+  the same tag `1` without changing the socket or registration, then wait
+  once more with the same zero deadline. Run the same checked source
+  with the same arguments in the interpreter and as a native executable.
+  Give each run a fresh socket bind at the same path.
+- expect: native build succeeds. Both runs observe the first-event
+  sequence, `Ok Unit` from re-arm and exactly
+  `Ok (ReadinessReady (MemberReady 1 WritableInterest) [])` from the
+  final wait. Require every observation for exit `0`, and compare stdout,
+  stderr and exit status across lanes.
+- control: keep the final wait but omit only re-arm. It returns
+  `Ok ReadinessExpired` on both lanes, since the registration has already
+  fired. The fixture does not use nonblocking socket drain.
+- why: a no-op re-arm could return `Ok Unit` but cannot make the fired
+  registration report again. Re-arming restores that report without an
+  intervening I/O event.
 
 Provenance: first-party Ken Spec and conformance inputs plus the settled PX12
 Spec correction. No external references, `local/refs`, or copyleft material

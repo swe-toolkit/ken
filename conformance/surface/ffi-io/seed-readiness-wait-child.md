@@ -14,8 +14,9 @@ PX12-SIGNALFD Architect AC-0: `evt_3rtqj6cb0hpae` on exact base
 Reviewed Spec child: `b15902e210af1a050c6dfeb558b8f0538d56b254`,
 Spec Leader approval `evt_4r87enpyvd1aj`. These describe authored
 conformance expectations, not official runner results. The four original
-readiness-set operations are `NativeTested`; `ReadinessRearm` remains
-represented-unavailable on the native lane.
+readiness-set operations and `ReadinessRearm` are `NativeTested`
+(§1.16.4). The one-shot native re-arm case is in
+`seed-readiness-native-first-event.md`.
 
 ## Cases
 
