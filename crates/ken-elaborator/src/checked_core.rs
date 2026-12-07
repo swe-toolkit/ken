@@ -6400,6 +6400,52 @@ mod tests {
 
     use super::*;
 
+    /// Durable invariant: substituting an open type in the next parameter
+    /// domain does not capture it under a Sigma binder, and level arguments
+    /// instantiate the head's universe parameters.
+    #[test]
+    fn canonical_next_pi_domain_lifts_open_argument_under_sigma() {
+        let table = StableSymbolTable::new();
+        let bytes = |term: &Term| canonical_term_bytes(term, &table).unwrap();
+        let level_param = LevelVar(7);
+        let level_arg = LevelVar(11);
+        let head_sort = Term::ty(Level::Var(level_param));
+        // After applying the head to caller variable 1, its occurrence under
+        // the Sigma must be index 2, not the unsubstituted or unlifted index 1.
+        let domain = Term::sigma(head_sort.clone(), Term::var(1));
+        let ty = bytes(&Term::pi(
+            head_sort.clone(),
+            Term::pi(domain, head_sort),
+        ));
+        let argument = bytes(&Term::var(1));
+        let mut level = CanonicalSink::new();
+        encode_level(&Level::Var(level_arg), &mut level);
+        let level = level.finish();
+        let levels = BTreeMap::from([(7, level.as_slice())]);
+        let expected = bytes(&Term::sigma(Term::ty(Level::Var(level_arg)), Term::var(2)));
+        assert_eq!(
+            canonical_next_pi_domain(&ty, &levels, &[&argument]).unwrap(),
+            Some(expected),
+        );
+    }
+
+    /// Durable invariant: only a syntactic next Pi supplies an expected type.
+    #[test]
+    fn canonical_next_pi_domain_returns_none_without_next_pi() {
+        let table = StableSymbolTable::new();
+        let bytes = |term: &Term| canonical_term_bytes(term, &table).unwrap();
+        let levels = BTreeMap::new();
+        let sort = Term::ty(Level::zero());
+        let argument = bytes(&Term::var(0));
+        let non_pi = bytes(&sort);
+        assert_eq!(canonical_next_pi_domain(&non_pi, &levels, &[]).unwrap(), None);
+        let saturated = bytes(&Term::pi(sort, Term::var(0)));
+        assert_eq!(
+            canonical_next_pi_domain(&saturated, &levels, &[&argument]).unwrap(),
+            None,
+        );
+    }
+
     #[test]
     fn quotient_encoding_consumes_and_scans_its_equivalence_child() {
         let table = StableSymbolTable::new();
