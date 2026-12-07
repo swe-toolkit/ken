@@ -3466,6 +3466,36 @@ fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) 
     }
 }
 
+#[test]
+fn pure_data_leaf_requires_pure_constructor_fields() {
+    let unit = RuntimeExpr::Construct {
+        constructor: "MkUnit".into(),
+        args: vec![],
+    };
+    assert!(pure_data_leaf(&unit, &[]), "MkUnit is pure data");
+
+    let construct = |field| RuntimeExpr::Construct {
+        constructor: "C".into(),
+        args: vec![field],
+    };
+    let closure = RuntimeExpr::LexicalClosure {
+        params: vec!["argument".into()],
+        captures: vec![],
+        body: Box::new(RuntimeExpr::Var(0)),
+    };
+    assert!(
+        !pure_data_leaf(&construct(closure), &[]),
+        "a lexical closure makes its enclosing constructor impure"
+    );
+    assert!(
+        !pure_data_leaf(
+            &construct(RuntimeExpr::Var(0)),
+            &[ContinuationValueSourceAuthority::Open],
+        ),
+        "an open variable makes its enclosing constructor impure"
+    );
+}
+
 fn match_case_environment(
     plan: &StaticTransitionPlan<'_>,
     origin: StaticOriginId,
