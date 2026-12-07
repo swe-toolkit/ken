@@ -3633,6 +3633,7 @@ fn decode_supported_body_term_after_tag(
             })
         }
         "app" => {
+            let function_start = cursor.pos;
             let function = Box::new(decode_supported_body_term(
                 cursor,
                 semantic,
@@ -3653,13 +3654,20 @@ fn decode_supported_body_term_after_tag(
             {
                 Box::new(CheckedCoreBodyTerm::CarriedTypeArgument { term })
             } else {
+                let mut peek = *cursor;
+                let expected = if peek.read_tag_ref().map_err(|e| malformed_body(owner, e))? == "pair" {
+                    pair_argument_expected_type(semantic, &cursor.bytes[function_start..cursor.pos])
+                        .map_err(|e| malformed_body(owner, e))?
+                } else {
+                    None
+                };
                 Box::new(decode_supported_body_term(
                     cursor,
                     semantic,
                     selection,
                     owner,
                     type_context,
-                    None,
+                    expected.as_deref(),
                     plan,
                 )?)
             };
@@ -5292,6 +5300,15 @@ fn delivered_declaration_type(
     semantic: &CheckedCoreSemanticInputs,
     symbol: &StableSymbol,
 ) -> Result<Option<Vec<u8>>, String> {
+    Ok(delivered_declaration_signature(semantic, symbol)?.map(|(_, ty)| ty))
+}
+
+type CanonicalHeadSignature = (Vec<u64>, Vec<u8>);
+
+fn delivered_declaration_signature(
+    semantic: &CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+) -> Result<Option<CanonicalHeadSignature>, String> {
     let Some(bytes) = semantic.declarations.get(symbol) else {
         return Ok(None);
     };
@@ -5309,13 +5326,279 @@ fn delivered_declaration_type(
     if kind == "opaque" {
         cursor.read_str()?;
     }
-    decode_level_params(&mut cursor)?;
+    let levels = decode_level_params(&mut cursor)?;
     if kind == "inductive" {
         skip_terms(&mut cursor)?; // parameters
         skip_terms(&mut cursor)?; // indices
         skip_level(&mut cursor)?;
     }
+    Ok(Some((levels, capture_canonical_term(&mut cursor)?)))
+}
+
+fn delivered_constructor_signature(
+    semantic: &CheckedCoreSemanticInputs,
+    symbol: &StableSymbol,
+) -> Result<Option<CanonicalHeadSignature>, String> {
+    let Some((family, _)) = semantic.data_metadata.iter().find(|(family, data)| {
+        constructor_parent_matches_family(symbol, family)
+            && data.constructors.iter().any(|ctor| &ctor.symbol == symbol)
+    }) else {
+        return Ok(None);
+    };
+    let Some(bytes) = semantic.declarations.get(family) else {
+        return Ok(None);
+    };
+    let mut cursor = CanonicalCursor::new(bytes);
+    cursor.expect_tag("inductive")?;
+    if decode_stable_symbol(&mut cursor)? != *family {
+        return Err(format!("constructor {symbol} has mismatched family bytes"));
+    }
+    let levels = decode_level_params(&mut cursor)?;
+    skip_terms(&mut cursor)?; // parameters
+    skip_terms(&mut cursor)?; // indices
+    skip_level(&mut cursor)?;
+    skip_term(&mut cursor)?; // former type
+    cursor.expect_tag("constructors")?;
+    let mut signature = None;
+    for _ in 0..cursor.read_len()? {
+        cursor.expect_tag("constructor")?;
+        let constructor = decode_stable_symbol(&mut cursor)?;
+        skip_terms(&mut cursor)?; // fields
+        skip_terms(&mut cursor)?; // target indices
+        if &constructor == symbol {
+            if signature.is_some() {
+                return Err(format!("duplicate constructor {symbol} in family bytes"));
+            }
+            // Kernel `recompute_types` includes the family parameters as the
+            // leading Pis of ctor.type_, before the constructor's own fields.
+            signature = Some(capture_canonical_term(&mut cursor)?);
+        } else {
+            skip_term(&mut cursor)?;
+        }
+        cursor.expect_tag("recursive_positions")?;
+        for _ in 0..cursor.read_len()? {
+            cursor.read_u64()?;
+        }
+    }
+    if cursor.remaining() != 0 {
+        return Err("inductive declaration has trailing bytes".into());
+    }
+    Ok(signature.map(|ty| (levels, ty)))
+}
+
+/// In `app(f, pair)`, consume every preceding argument of `f`, including
+/// type arguments, before taking the domain of its next checked Pi.
+fn pair_argument_expected_type(
+    semantic: &CheckedCoreSemanticInputs,
+    function: &[u8],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut cursor = CanonicalCursor::new(function);
+    let mut arity = 0;
+    let head = loop {
+        match cursor.read_tag_ref()? {
+            "app" => arity += 1,
+            head => break head,
+        }
+    };
+    if !matches!(head, "const" | "constructor_ref") {
+        return Ok(None);
+    }
+    let symbol = decode_stable_symbol(&mut cursor)?;
+    let levels = capture_level_arguments(&mut cursor)?;
+    let signature = match (head, &symbol.namespace) {
+        ("const", SymbolNamespace::Declaration) => delivered_declaration_signature(semantic, &symbol)?,
+        ("constructor_ref", SymbolNamespace::Constructor) => {
+            delivered_constructor_signature(semantic, &symbol)?
+        }
+        _ => None,
+    };
+    let Some((level_params, ty)) = signature else {
+        return Ok(None);
+    };
+    if level_params.len() != levels.len() {
+        return Err(format!("checked head {symbol} has mismatched level arity"));
+    }
+    let levels = level_params.into_iter().zip(levels).collect();
+    let mut args = Vec::with_capacity(arity);
+    for _ in 0..arity {
+        let start = cursor.pos;
+        skip_term(&mut cursor)?;
+        args.push(&function[start..cursor.pos]);
+    }
+    if cursor.remaining() != 0 {
+        return Err("application spine has trailing bytes".into());
+    }
+    canonical_next_pi_domain(&ty, &levels, &args)
+}
+
+fn capture_level_arguments<'a>(cursor: &mut CanonicalCursor<'a>) -> Result<Vec<&'a [u8]>, String> {
+    let mut levels = Vec::new();
+    for _ in 0..cursor.read_len()? {
+        let start = cursor.pos;
+        skip_level(cursor)?;
+        levels.push(&cursor.bytes[start..cursor.pos]);
+    }
+    Ok(levels)
+}
+
+fn canonical_next_pi_domain(
+    ty: &[u8],
+    levels: &BTreeMap<u64, &[u8]>,
+    preceding_args: &[&[u8]],
+) -> Result<Option<Vec<u8>>, String> {
+    let mut ty = rewrite_canonical_term(ty, CanonicalTypeEdit::Levels(levels))?;
+    for arg in preceding_args {
+        let mut cursor = CanonicalCursor::new(&ty);
+        if cursor.read_tag_ref()? != "pi" {
+            return Ok(None);
+        }
+        skip_term(&mut cursor)?;
+        ty = rewrite_canonical_term(&ty[cursor.pos..], CanonicalTypeEdit::Substitute(arg))?;
+    }
+    let mut cursor = CanonicalCursor::new(&ty);
+    if cursor.read_tag_ref()? != "pi" {
+        return Ok(None);
+    }
     Ok(Some(capture_canonical_term(&mut cursor)?))
+}
+
+#[derive(Clone, Copy)]
+enum CanonicalTypeEdit<'a> {
+    Levels(&'a BTreeMap<u64, &'a [u8]>),
+    Substitute(&'a [u8]),
+    Lift(u64),
+}
+
+/// Rewrite the decoder-local bytes without changing the canonical encoding.
+/// `depth` is the number of inner binders. Substitution removes one outer
+/// binder, lifting the inserted argument to keep its free variables free.
+fn rewrite_canonical_term(bytes: &[u8], edit: CanonicalTypeEdit<'_>) -> Result<Vec<u8>, String> {
+    fn level(
+        cursor: &mut CanonicalCursor<'_>,
+        out: &mut CanonicalSink,
+        levels: &BTreeMap<u64, &[u8]>,
+    ) -> Result<(), String> {
+        let tag = cursor.read_tag_ref()?;
+        match tag {
+            "level_zero" => out.str(tag),
+            "level_var" => {
+                let id = cursor.read_u64()?;
+                if let Some(value) = levels.get(&id) {
+                    out.bytes.extend_from_slice(value);
+                } else {
+                    out.str(tag);
+                    out.u64(id);
+                }
+            }
+            "level_suc" | "level_max" => {
+                out.str(tag);
+                level(cursor, out, levels)?;
+                if tag == "level_max" {
+                    level(cursor, out, levels)?;
+                }
+            }
+            _ => return Err(format!("unsupported level tag {tag:?}")),
+        }
+        Ok(())
+    }
+
+    fn term(
+        cursor: &mut CanonicalCursor<'_>,
+        out: &mut CanonicalSink,
+        edit: CanonicalTypeEdit<'_>,
+        depth: u64,
+    ) -> Result<(), String> {
+        let tag = cursor.read_tag_ref()?;
+        if tag == "var" {
+            let mut index = cursor.read_u64()?;
+            match edit {
+                CanonicalTypeEdit::Substitute(arg) if index == depth => {
+                    let lifted = rewrite_canonical_term(arg, CanonicalTypeEdit::Lift(depth))?;
+                    out.bytes.extend_from_slice(&lifted);
+                    return Ok(());
+                }
+                CanonicalTypeEdit::Substitute(_) if index > depth => index -= 1,
+                CanonicalTypeEdit::Lift(amount) if index >= depth => {
+                    index = index.checked_add(amount).ok_or("lifted index overflow")?;
+                }
+                _ => {}
+            }
+            out.str(tag);
+            out.u64(index);
+            return Ok(());
+        }
+        out.str(tag);
+        let read_level = |cursor: &mut CanonicalCursor<'_>, out: &mut CanonicalSink| {
+            if let CanonicalTypeEdit::Levels(levels) = edit {
+                level(cursor, out, levels)
+            } else {
+                let start = cursor.pos;
+                skip_level(cursor)?;
+                out.bytes.extend_from_slice(&cursor.bytes[start..cursor.pos]);
+                Ok(())
+            }
+        };
+        let terms = |cursor: &mut CanonicalCursor<'_>, out: &mut CanonicalSink| {
+            let len = cursor.read_len()?;
+            out.seq_len(len);
+            for _ in 0..len {
+                term(cursor, out, edit, depth)?;
+            }
+            Ok::<_, String>(())
+        };
+        match tag {
+            "type" | "omega" => read_level(cursor, out)?,
+            "int_lit" => {
+                let len = cursor.read_len()?;
+                out.bytes(cursor.read_exact(len)?);
+            }
+            "const" | "ind_former" | "constructor_ref" | "elim" => {
+                let start = cursor.pos;
+                skip_stable_symbol(cursor)?;
+                out.bytes.extend_from_slice(&cursor.bytes[start..cursor.pos]);
+                let len = cursor.read_len()?;
+                out.seq_len(len);
+                for _ in 0..len {
+                    read_level(cursor, out)?;
+                }
+                if tag == "elim" {
+                    terms(cursor, out)?; // params
+                    term(cursor, out, edit, depth)?; // motive
+                    terms(cursor, out)?; // methods
+                    terms(cursor, out)?; // indices
+                    term(cursor, out, edit, depth)?; // scrutinee
+                }
+            }
+            "pi" | "lam" | "sigma" | "let" => {
+                term(cursor, out, edit, depth)?;
+                if tag == "let" {
+                    term(cursor, out, edit, depth)?; // value is outside the binder
+                }
+                term(cursor, out, edit, depth + 1)?;
+            }
+            _ => {
+                let children = match tag {
+                    "proj1" | "proj2" | "refl" | "quot_class" | "trunc" | "trunc_proj" => 1,
+                    "app" | "pair" | "ascript" | "absurd" => 2,
+                    "eq" | "j" | "quot" => 3,
+                    "cast" | "quot_elim" => 4,
+                    _ => return Err(format!("unsupported term tag {tag:?}")),
+                };
+                for _ in 0..children {
+                    term(cursor, out, edit, depth)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    let mut cursor = CanonicalCursor::new(bytes);
+    let mut out = CanonicalSink::new();
+    term(&mut cursor, &mut out, edit, 0)?;
+    if cursor.remaining() != 0 {
+        return Err("canonical term has trailing bytes".into());
+    }
+    Ok(out.finish())
 }
 
 /// A term in sort position: a literal sort, or a transparent constant whose
