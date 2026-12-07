@@ -713,10 +713,10 @@ fn expect_octet (o : Octet) (expected : Octet) (next : Phase) : Advance =
     False ↦ BadHead
   }
 
-fn check_status (n : Nat) : Bool =
-  bool_and
-    (within n200 n599 n)
-    (bool_not (bool_or (same_nat n n204) (bool_or (same_nat n n205) (same_nat n n304))))
+fn status_has_body (n : Nat) : Bool =
+  bool_not (bool_or (same_nat n n204) (bool_or (same_nat n n205) (same_nat n n304)))
+
+fn check_status (n : Nat) : Bool = bool_and (within n200 n599 n) (status_has_body n)
 
 fn same_nat (x : Nat) (y : Nat) : Bool = bool_and (leq_nat x y) (leq_nat y x)
 
@@ -4297,53 +4297,70 @@ theorem decimal_width
       (write_digits_length ds (Nil Octet))
       ((proof zero_l for add) size)
 
-theorem status_decimal_width
+theorem status_digits_positive
       (n : Nat)
-    : IsTrue (check_status n) → Equal Nat (length Octet (render_decimal n)) n3 =
+    : IsTrue (leq_nat n200 n) → IsTrue (positive_rev (decimal_rev n)) =
   match n {
-    Zero ↦ λok. absurd ok;
-    Suc k ↦
-      λok.
-        let
-          value = Suc k;
-          ds = decimal_rev value;
-          number = decimal_number ds;
-          lo = leq_nat n200 value;
-          hi = leq_nat value n599;
-          admitted =
-            (proof left for bool_and)
-              (bool_and lo hi)
-              (bool_not
-                (bool_or
-                  (same_nat value n204)
-                  (bool_or (same_nat value n205) (same_nat value n304))))
-              ok;
-          eq = decimal_rev_value value
-        in
-          trans
-            Nat
-            (length Octet (render_decimal value))
-            (length Digit ds)
-            n3
-            (decimal_width value)
-            (status_rev_width
-              ds
-              (decimal_rev_positive k)
-              (trans
-                Bool
-                (leq_nat n200 number)
-                lo
-                True
-                (cong Nat Bool number value (leq_nat n200) eq)
-                ((proof left for bool_and) lo hi admitted))
-              (trans
-                Bool
-                (leq_nat number n599)
-                hi
-                True
-                (cong Nat Bool number value (λx. leq_nat x n599) eq)
-                ((proof right for bool_and) lo hi admitted)))
+    Zero ↦ λlo. absurd lo;
+    Suc k ↦ λlo. decimal_rev_positive k
   }
+
+theorem reflect_decimal_bounds
+      (low : Nat)
+      (high : Nat)
+      (n : Nat)
+      (ds : List Digit)
+      (value : Equal Nat (decimal_number ds) n)
+      (bound : IsTrue (within low high n))
+    : IsTrue (within low high (decimal_number ds)) =
+  let number =
+    decimal_number ds
+  in
+    trans
+      Bool
+      (within low high number)
+      (within low high n)
+      True
+      (cong Nat Bool number n (within low high) value)
+      bound
+
+theorem status_width_for_digits
+      (ds : List Digit)
+      (positive : IsTrue (positive_rev ds))
+      (bound : IsTrue (within n200 n599 (decimal_number ds)))
+    : Equal Nat (length Digit ds) n3 =
+  let
+    lo = leq_nat n200 (decimal_number ds);
+    hi = leq_nat (decimal_number ds) n599
+  in
+    status_rev_width
+      ds
+      positive
+      ((proof left for bool_and) lo hi bound)
+      ((proof right for bool_and) lo hi bound)
+
+theorem status_width_in_range
+      (n : Nat) (bound : IsTrue (within n200 n599 n))
+    : Equal Nat (length Digit (decimal_rev n)) n3 =
+  status_width_for_digits
+    (decimal_rev n)
+    (status_digits_positive
+      n
+      ((proof left for bool_and) (leq_nat n200 n) (leq_nat n n599) bound))
+    (reflect_decimal_bounds n200 n599 n (decimal_rev n) (decimal_rev_value n) bound)
+
+theorem status_decimal_width
+      (n : Nat) (ok : IsTrue (check_status n))
+    : Equal Nat (length Octet (render_decimal n)) n3 =
+  trans
+    Nat
+    (length Octet (render_decimal n))
+    (length Digit (decimal_rev n))
+    n3
+    (decimal_width n)
+    (status_width_in_range
+      n
+      ((proof left for bool_and) (within n200 n599 n) (status_has_body n) ok))
 
 theorem keep_status_digit
       (k : Nat) (a : Nat) (o : Octet) (ok : IsTrue (is_decimal o))
