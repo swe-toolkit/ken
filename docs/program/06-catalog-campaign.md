@@ -464,7 +464,7 @@ are provisional; the Architect rules each one in the package's AC-0.
 | Capability | manifest copy-line codec (`Capability.Filesystem`) | `tree_verify`, `tree_mirror` | with `APP-TREE-VERIFY` |
 | Protocol | varint and length-prefixed frames (`Protocol.Encoding.Varint`) | `kv_service` log | active |
 | Protocol | checksummed record log with torn-tail recovery | `kv_service` persistence | next |
-| Protocol | HTTP/1.1 request framing and responses | `kv_service` endpoint | next |
+| Protocol | HTTP/1.1 request framing and responses | `kv_service` endpoint | ready, L3b (`SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING`) |
 | Application | request lifecycle and routing | `kv_service` and a second endpoint | after the first composition |
 
 A new driving application adds rows; it does not reorder the Sections.
@@ -475,6 +475,8 @@ A new driving application adds rows; it does not reorder the Sections.
   with a client witness from its driving application.
 - **Ergo (L3b)** assembles the workloads and owns their reuse and authoring
   findings: `tree_verify` first, then `kv_service` slices as components land.
+  The first slice is in memory over HTTP/1.1 and the JSON text codec, so it
+  does not wait for the record log; Ergo builds the HTTP package itself.
   It works on duplicate glue, discoverability of public contracts, and
   repeated elaboration or diagnostic friction, and routes semantic and runtime
   changes to their owners (Home and Findings routing, above). The four exit
