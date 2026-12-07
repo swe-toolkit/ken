@@ -280,7 +280,7 @@ fn public_one_level_bracket_finishes_and_releases() {
     let ((), transfers) = ken_runtime::with_context_transfer_settlement_observations(|| {
         assert_depth_finishes_and_releases_lifo(1);
     });
-    // Transition sentinel: MEASURED: the candidate ledger inserts one
+    // Permanent category pin (not a transition sentinel): MEASURED: the candidate ledger inserts one
     // ContextTransfer on this exact fixture projection. CLAIMED: this K call
     // settles as ContextTransfer, not DirectCall. GAP: these ordinals are
     // local to this fixture's plan; the assertion says nothing about others.
