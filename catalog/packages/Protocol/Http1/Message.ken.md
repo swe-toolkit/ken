@@ -2202,6 +2202,251 @@ pub theorem read_body_over_allowance
       (read_observed m t fs bb rest (declared_length fs)) (ReadRefused RefusedBodyTooLarge)
       (headed_request s bb m t fs body rest ok)
       (read_observed_oversize m t fs body rest bb too_large (declared_length fs) ok.2.2.2)
+
+data CutKind : Type where {
+  CutInput : CutKind;
+  CutAllowance : CutKind
+}
+
+fn cut_budget (kind : CutKind) (room : Nat) (pre : List Octet) : HeadBudget =
+  match kind {
+    CutInput ↦ LimitedHead room;
+    CutAllowance ↦ LimitedHead (length Octet pre)
+  }
+
+fn cut_input (kind : CutKind) (pre : List Octet) (rest : List Octet) : List Octet =
+  match kind { CutInput ↦ pre; CutAllowance ↦ list_append Octet pre rest }
+
+fn cut_stop (kind : CutKind) : HeadScan =
+  match kind { CutInput ↦ ShortHead; CutAllowance ↦ RefusedHead RefusedHeadTooLarge }
+
+fn cut_scan (kind : CutKind) (room : Nat) (pre : List Octet)
+    (ph : Phase) (rest : List Octet) : HeadScan =
+  scan (cut_budget kind room pre) ph (cut_input kind pre rest)
+
+fn cut_advance (kind : CutKind) (room : Nat) (pre : List Octet)
+    (rest : List Octet) (a : Advance) : HeadScan =
+  dispatch_head a (cut_input kind pre rest) (λnext. cut_scan kind room pre next rest)
+
+theorem cut_nil (kind : CutKind) (room : Nat) (ph : Phase) (rest : List Octet)
+    : Equal HeadScan (cut_scan kind (Suc room) (Nil Octet) ph rest) (cut_stop kind) =
+  match kind { CutInput ↦ Proved; CutAllowance ↦ Proved }
+
+theorem cut_cons (kind : CutKind) (room : Nat) (x : Octet) (pre : List Octet)
+    (ph : Phase) (rest : List Octet)
+    : Equal HeadScan (cut_scan kind (Suc room) (Cons Octet x pre) ph rest)
+        (cut_advance kind room pre rest (advance ph x)) =
+  match kind { CutInput ↦ Refl; CutAllowance ↦ Refl }
+
+fn full_cut_scan (room : Nat) (pre : List Octet) (o : Octet) (post : List Octet) (ph : Phase) : HeadScan =
+  scan (LimitedHead room) ph (list_append Octet pre (Cons Octet o post))
+
+theorem cut_dispatch
+      (room : Nat) (kind : CutKind) (pre : List Octet) (o : Octet) (post : List Octet) (rest : List Octet)
+      (tag : HeadTag) (fs : List Field) (body : List Octet) (goal : ReadOutcome) (bb : Nat)
+      (on_finish : (h : HeadTag) → (fields : List Field)
+        → Equal HeadScan (ScannedHead h fields (list_append Octet pre (Cons Octet o post))) (ScannedHead tag fs body)
+        → Equal ReadOutcome (finish_request bb (ScannedHead h fields (cut_input kind pre rest))) goal)
+      (on_continue : (next : Phase) → Equal HeadScan (full_cut_scan room pre o post next) (ScannedHead tag fs body)
+        → Equal ReadOutcome (finish_request bb (cut_scan kind room pre next rest)) goal)
+      (a : Advance)
+    : Equal HeadScan
+        (dispatch_head a (list_append Octet pre (Cons Octet o post)) (full_cut_scan room pre o post)) (ScannedHead tag fs body)
+      → Equal ReadOutcome
+        (finish_request bb (cut_advance kind room pre rest a)) goal =
+  match a {
+    BadHead ↦ λh. absurd h;
+    FinishHead h fields ↦ on_finish h fields;
+    ContinueHead next ↦ on_continue next
+  }
+
+theorem cut_from_complete (pre : List Octet)
+    : (kind : CutKind) → (o : Octet) → (post : List Octet) → (rest : List Octet)
+      → (tag : HeadTag) → (fs : List Field) → (body : List Octet) → (goal : ReadOutcome) → (bb : Nat)
+      → Equal ReadOutcome (finish_request bb (cut_stop kind)) goal
+      → ((tail : List Octet) → (h : HeadTag) → (fields : List Field)
+        → Equal HeadScan (ScannedHead h fields (list_append Octet tail (Cons Octet o post))) (ScannedHead tag fs body)
+        → Equal ReadOutcome (finish_request bb (ScannedHead h fields (cut_input kind tail rest))) goal)
+      → (ph : Phase) → (room : Nat) → Equal HeadScan (full_cut_scan room pre o post ph) (ScannedHead tag fs body)
+      → Equal ReadOutcome (finish_request bb (cut_scan kind room pre ph rest)) goal =
+  match pre {
+    Nil ↦ λkind. λo. λpost. λrest. λtag. λfs. λbody. λgoal. λbb. λon_stop. λon_finish. λph. λroom.
+      match room {
+        Zero ↦ λknown. absurd known;
+        Suc r ↦ λknown.
+          let stopped = cut_scan kind (Suc r) (Nil Octet) ph rest in
+            trans ReadOutcome (finish_request bb stopped) (finish_request bb (cut_stop kind)) goal
+              (cong HeadScan ReadOutcome stopped (cut_stop kind) (finish_request bb) (cut_nil kind r ph rest)) on_stop
+      };
+    Cons x tail ↦ λkind. λo. λpost. λrest. λtag. λfs. λbody. λgoal. λbb. λon_stop. λon_finish. λph. λroom.
+      match room {
+        Zero ↦ λknown. absurd known;
+        Suc r ↦ λknown.
+          let first = cut_scan kind (Suc r) (Cons Octet x tail) ph rest;
+              advanced = cut_advance kind r tail rest (advance ph x) in
+            trans ReadOutcome (finish_request bb first) (finish_request bb advanced) goal
+              (cong HeadScan ReadOutcome first advanced (finish_request bb) (cut_cons kind r x tail ph rest))
+              (cut_dispatch r kind tail o post rest tag fs body goal bb (on_finish tail)
+                (λphase. cut_from_complete tail kind o post rest tag fs body goal bb on_stop on_finish phase r)
+                (advance ph x) known)
+      }
+  }
+
+fn head_rest (h : HeadScan) : List Octet =
+  match h { ScannedHead tag fs rest ↦ rest; ShortHead ↦ Nil Octet; RefusedHead why ↦ Nil Octet }
+
+theorem strict_append_not_empty (pre : List Octet) (o : Octet) (post : List Octet)
+    : Equal (List Octet) (list_append Octet pre (Cons Octet o post)) (Nil Octet) → Bottom =
+  match pre { Nil ↦ λh. h; Cons x xs ↦ λh. h }
+
+theorem no_early_head_end (o : Octet) (post : List Octet) (tag : HeadTag) (fs : List Field) (bb : Nat) (rest : List Octet)
+    (tail : List Octet) (h : HeadTag) (fields : List Field)
+    (known : Equal HeadScan (ScannedHead h fields (list_append Octet tail (Cons Octet o post))) (ScannedHead tag fs (Nil Octet)))
+    : Equal ReadOutcome (finish_request bb (ScannedHead h fields (list_append Octet tail rest))) (ReadRefused RefusedHeadTooLarge) =
+  let suffix = list_append Octet tail (Cons Octet o post) in
+    absurd (strict_append_not_empty tail o post
+      (cong HeadScan (List Octet) (ScannedHead h fields suffix) (ScannedHead tag fs (Nil Octet)) head_rest known))
+
+fn probe_full (s : Nat) (xs : List Octet) : HeadScan =
+  scan (LimitedHead (add s (length Octet xs))) MethodStart xs
+
+theorem cut_complete (s : Nat) (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+    (pre : List Octet) (o : Octet) (post : List Octet)
+    (ok : request_ok (MkRequest m t fs body))
+    (split : Equal (List Octet) (list_append Octet pre (Cons Octet o post)) (render_head (MkRequest m t fs body)))
+    : Equal HeadScan (full_cut_scan (add s (length Octet (list_append Octet pre (Cons Octet o post)))) pre o post MethodStart) (ScannedHead (RequestHead m t) fs (Nil Octet)) =
+  let wire = list_append Octet pre (Cons Octet o post);
+      head = render_head (MkRequest m t fs body);
+      empty = Nil Octet;
+      probe = probe_full s;
+      done = ScannedHead (RequestHead m t) fs empty in
+    trans HeadScan (probe wire) (probe head) done (cong (List Octet) HeadScan wire head probe split)
+      (trans HeadScan (probe head) (scan_exact s MethodStart head empty) done
+        (cong (List Octet) HeadScan head (list_append Octet head empty)
+          (scan (LimitedHead (add s (length Octet head))) MethodStart)
+          (sym (List Octet) (list_append Octet head empty) head (append_nil head)))
+        (scan_canonical_head s m t fs body empty ok.1 ok.2.1 ok.2.2.1))
+
+fn with_remainder (rest : List Octet) (head : HeadScan) : HeadScan =
+  match head {
+    ScannedHead tag fs original ↦ ScannedHead tag fs rest;
+    ShortHead ↦ ShortHead;
+    RefusedHead why ↦ RefusedHead why
+  }
+
+theorem split_strict (pre : List Octet) (o : Octet) (post : List Octet)
+    : Equal Split (split_exact (length Octet (list_append Octet pre (Cons Octet o post))) pre) SplitShort =
+  match pre {
+    Nil ↦ Proved;
+    Cons x tail ↦
+      let n = length Octet (list_append Octet tail (Cons Octet o post)) in
+        cong Split Split (split_exact n tail) SplitShort (split_cons x) (split_strict tail o post)
+  }
+
+theorem read_partial_body (bb : Nat) (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+    (pre : List Octet) (o : Octet) (post : List Octet)
+    (fits : IsTrue (leq_nat (length Octet body) bb))
+    (split : Equal (List Octet) (list_append Octet pre (Cons Octet o post)) body)
+    (decl : LengthDecl)
+    : body_agrees decl body → Equal ReadOutcome (read_observed m t fs bb pre decl) ReadIncomplete =
+  match decl {
+    LengthBad ↦ λp. absurd p;
+    LengthNone ↦ λp.
+      absurd (strict_append_not_empty pre o post
+        (trans (List Octet) (list_append Octet pre (Cons Octet o post)) body (Nil Octet) split p));
+    LengthIs n ↦ λp.
+      let size = length Octet body;
+          wire = list_append Octet pre (Cons Octet o post);
+          total = length Octet wire;
+          f = finish_split m t fs in
+        trans ReadOutcome (read_count m t fs bb pre n) (read_count m t fs bb pre size) ReadIncomplete
+          (cong Nat ReadOutcome n size (read_count m t fs bb pre) (sym Nat size n p))
+          (trans ReadOutcome (read_count m t fs bb pre size) (f (split_exact size pre)) ReadIncomplete
+            (read_count_fits m t fs bb pre size fits)
+            (cong Split ReadOutcome (split_exact size pre) SplitShort f
+              (trans Split (split_exact size pre) (split_exact total pre) SplitShort
+                (cong (List Octet) Split body wire (λxs. split_exact (length Octet xs) pre)
+                  (sym (List Octet) wire body split))
+                (split_strict pre o post))))
+  }
+
+theorem partial_at_body (bb : Nat) (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+    (o : Octet) (post : List Octet) (ok : request_ok (MkRequest m t fs body))
+    (fits : IsTrue (leq_nat (length Octet body) bb)) (pre : List Octet) (tag : HeadTag) (fields : List Field)
+    (known : Equal HeadScan (ScannedHead tag fields (list_append Octet pre (Cons Octet o post))) (ScannedHead (RequestHead m t) fs body))
+    : Equal ReadOutcome (finish_request bb (ScannedHead tag fields pre)) ReadIncomplete =
+  let wire = list_append Octet pre (Cons Octet o post);
+      first = ScannedHead tag fields wire;
+      done = ScannedHead (RequestHead m t) fs body;
+      current = read_framed m t fs bb pre (classify_lengths False NoLength fs);
+      observed = read_observed m t fs bb pre (declared_length fs) in
+    trans ReadOutcome (finish_request bb (ScannedHead tag fields pre)) current ReadIncomplete
+      (cong HeadScan ReadOutcome first done (λhead. finish_request bb (with_remainder pre head)) known)
+      (trans ReadOutcome current observed ReadIncomplete
+        (read_framed_exact m t fs bb pre (classify_lengths False NoLength fs))
+        (read_partial_body bb m t fs body pre o post fits (cong HeadScan (List Octet) first done head_rest known)
+          (declared_length fs) ok.2.2.2))
+
+theorem scan_whole_request (s : Nat) (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+    (ok : request_ok (MkRequest m t fs body)) (pre : List Octet) (o : Octet) (post : List Octet)
+    (split : Equal (List Octet) (list_append Octet pre (Cons Octet o post)) (render_request (MkRequest m t fs body)))
+    : Equal HeadScan (full_cut_scan (add s (length Octet (render_head (MkRequest m t fs body)))) pre o post MethodStart) (ScannedHead (RequestHead m t) fs body) =
+  let req = MkRequest m t fs body;
+      wire = list_append Octet pre (Cons Octet o post);
+      joined = list_append Octet (render_head req) body;
+      run = scan (LimitedHead (add s (length Octet (render_head req)))) MethodStart;
+      done = ScannedHead (RequestHead m t) fs body in
+    trans HeadScan (run wire) (run joined) done
+      (cong (List Octet) HeadScan wire joined run
+        (trans (List Octet) wire (render_request req) joined split
+          (sym (List Octet) joined (render_request req) (append_request_wire m t fs (Nil Octet) body))))
+      (scan_canonical_head s m t fs body body ok.1 ok.2.1 ok.2.2.1)
+
+pub theorem read_render_incomplete_prefix
+      (s : Nat) (bb : Nat)
+      (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+      (pre : List Octet) (o : Octet) (post : List Octet)
+      (ok : request_ok (MkRequest m t fs body))
+      (fits : Equal Bool (leq_nat (length Octet body) bb) True)
+      (split : Equal (List Octet)
+        (list_append Octet pre (Cons Octet o post))
+        (render_request (MkRequest m t fs body)))
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance (add s (length Octet (render_head (MkRequest m t fs body)))) bb)
+          pre)
+        ReadIncomplete =
+  let tag = RequestHead m t;
+      room = add s (length Octet (render_head (MkRequest m t fs body))) in
+    cut_from_complete pre CutInput o post (Nil Octet) tag fs body ReadIncomplete bb
+      (outcome_refl ReadIncomplete) (partial_at_body bb m t fs body o post ok fits) MethodStart room
+      (scan_whole_request s m t fs body ok pre o post split)
+
+theorem read_head_cut
+      (bb : Nat) (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+      (pre : List Octet) (o : Octet) (post : List Octet) (rest : List Octet)
+      (ok : request_ok (MkRequest m t fs body))
+      (split : Equal (List Octet) (list_append Octet pre (Cons Octet o post)) (render_head (MkRequest m t fs body)))
+    : Equal ReadOutcome (read_request (MkAllowance (length Octet pre) bb) (list_append Octet pre rest))
+        (ReadRefused RefusedHeadTooLarge) =
+  let tag = RequestHead m t;
+      room = add Zero (length Octet (list_append Octet pre (Cons Octet o post)));
+      refuse = ReadRefused RefusedHeadTooLarge in
+    cut_from_complete pre CutAllowance o post rest tag fs (Nil Octet) refuse bb
+      (outcome_refl refuse) (no_early_head_end o post tag fs bb rest) MethodStart room
+      (cut_complete Zero m t fs body pre o post ok split)
+
+pub theorem read_head_over_allowance
+      (bb : Nat) (r : Request)
+    : (pre : List Octet) → (o : Octet) → (post : List Octet) → (rest : List Octet)
+      → request_ok r
+      → Equal (List Octet) (list_append Octet pre (Cons Octet o post)) (render_head r)
+      → Equal ReadOutcome
+          (read_request (MkAllowance (length Octet pre) bb) (list_append Octet pre rest))
+          (ReadRefused RefusedHeadTooLarge) =
+  match r {
+    MkRequest m t fs body ↦ read_head_cut bb m t fs body
+  }
 ```
 
 ## 3. Using it
