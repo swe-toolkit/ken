@@ -1392,8 +1392,58 @@ pub(crate) struct CheckedRecursiveInvocationSeed {
     pub scc_index: u64,
     pub admission: u8,
     pub arity: usize,
+    /// Outer to inner: which fresh eta binders have no runtime operand.
+    pub eta_erased_parameters: Vec<bool>,
     pub local_telescope: Vec<ken_runtime::CheckedAnswerInterfaceV1>,
     pub result_interface: ken_runtime::CheckedAnswerInterfaceV1,
+}
+
+struct RecursiveInvocationOccurrence {
+    call_template_id: u64,
+    path: Vec<u64>,
+    eta_erased_parameters: Vec<bool>,
+}
+
+impl RecursiveInvocationOccurrence {
+    fn lower(self, callee: RuntimeExpr, args: Vec<RuntimeExpr>, runtime_depth: usize) -> RuntimeExpr {
+        let runtime_arity = self
+            .eta_erased_parameters
+            .iter()
+            .filter(|&&erased| !erased)
+            .count();
+        let args = if runtime_arity == 0 {
+            args
+        } else {
+            args.into_iter()
+                .map(|arg| shift_runtime_vars(arg, runtime_arity as u32, 0))
+                .chain((0..runtime_arity).rev().map(|index| RuntimeExpr::Var(index as u32)))
+                .collect()
+        };
+        let mut body = RuntimeExpr::CheckedRecursiveInvocation {
+            call_template_id: self.call_template_id,
+            checked_occurrence_path: self.path,
+            body: Box::new(RuntimeExpr::Call {
+                callee: Box::new(callee),
+                args,
+            }),
+        };
+        // Ordinary lambdas bind one parameter at a time. Build inside-out so
+        // each wrapper captures the surrounding variables and outer parameters.
+        let mut depth = runtime_depth + runtime_arity;
+        for erased in self.eta_erased_parameters.into_iter().rev() {
+            depth -= usize::from(!erased);
+            body = RuntimeExpr::LexicalClosure {
+                captures: (0..depth).map(|index| RuntimeExpr::Var(index as u32)).collect(),
+                params: if erased {
+                    Vec::new()
+                } else {
+                    vec!["arg0".to_string()]
+                },
+                body: Box::new(body),
+            };
+        }
+        body
+    }
 }
 
 #[derive(Clone)]
@@ -1906,7 +1956,7 @@ impl NativeLoweringPlanCollector {
         arity: usize,
         occurrence_path: &[u64],
         parent_frame: Option<u64>,
-    ) -> Result<u64, ErasureError> {
+    ) -> Result<RecursiveInvocationOccurrence, ErasureError> {
         let ordinal = self
             .next_recursive_ordinal
             .entry(owner.clone())
@@ -1931,7 +1981,7 @@ impl NativeLoweringPlanCollector {
         if seed.callee != view.symbol
             || seed.recursion_group != view.group_symbol
             || seed.scc_index != view.scc_index as u64
-            || seed.arity != arity
+            || seed.arity.checked_sub(seed.eta_erased_parameters.len()) != Some(arity)
         {
             return Err(expression_lowering_error(
                 owner,
@@ -1949,9 +1999,17 @@ impl NativeLoweringPlanCollector {
                 "recursive application template was consumed more than once",
             ));
         }
+        let mut path = occurrence_path.to_vec();
+        // The marker lives inside the synthetic lambdas, not at the partial
+        // application occurrence itself. Use ordinary lambda body paths.
+        path.resize(path.len() + seed.eta_erased_parameters.len(), 14);
         self.pending_recursive_calls
-            .push((seed.clone(), occurrence_path.to_vec(), parent_frame));
-        Ok(seed.call_template_id)
+            .push((seed.clone(), path.clone(), parent_frame));
+        Ok(RecursiveInvocationOccurrence {
+            call_template_id: seed.call_template_id,
+            path,
+            eta_erased_parameters: seed.eta_erased_parameters,
+        })
     }
 
     /// A direct-style bind emits no match. Retire that match's checked seeds
@@ -3731,7 +3789,7 @@ fn lower_body_term_with_plans(
         )?.first_key_value() {
             return Err(refuse_uncertified_host_argument(root, &view.symbol, position));
         }
-        let call_template_id = native_plans.consume_recursive_invocation(
+        let occurrence = native_plans.consume_recursive_invocation(
             &owner,
             view,
             arguments.len(),
@@ -3742,7 +3800,7 @@ fn lower_body_term_with_plans(
         let arguments = recursive_runtime_arguments(view, arguments, declarations, root)?;
         let mut args = Vec::with_capacity(arguments.len());
         for (index, argument) in arguments {
-            let mut child_path = path.to_vec();
+            let mut child_path = occurrence.path.clone();
             child_path.extend([10, index as u64]);
             args.push(lower_body_term_with_plans(
                 argument,
@@ -3757,14 +3815,10 @@ fn lower_body_term_with_plans(
                 parent_oriented_frame,
             )?);
         }
-        return Ok(RuntimeExpr::CheckedRecursiveInvocation {
-            call_template_id,
-            checked_occurrence_path: path.to_vec(),
-            body: Box::new(RuntimeExpr::Call {
-                callee: Box::new(callee),
-                args,
-            }),
-        });
+        let runtime_depth = branch_remap
+            .map(|remap| remap.runtime_depth(context_depth))
+            .unwrap_or(context_depth);
+        return Ok(occurrence.lower(callee, args, runtime_depth));
     }
     if let Some((symbol, level_args, arguments)) = direct_application_spine(term) {
         if let Some((&position, _)) = member_host_arguments(
@@ -5213,7 +5267,7 @@ fn lower_checked_host_computation(
         }
     }
     if let Some((view, arguments)) = recursive_application_spine(term) {
-        let call_template_id = native_plans
+        let occurrence = native_plans
             .as_deref_mut()
             .map(|plans| {
                 plans.consume_recursive_invocation(
@@ -5230,7 +5284,9 @@ fn lower_checked_host_computation(
         let args = recursive_runtime_arguments(view, arguments, declarations, root)?
             .into_iter()
             .map(|(argument_index, argument)| {
-                let mut argument_path = path.to_vec();
+                let mut argument_path = occurrence
+                    .as_ref()
+                    .map_or_else(|| path.to_vec(), |call| call.path.clone());
                 argument_path.extend([5, argument_index as u64]);
                 let argument = lower_checked_host_value(
                     argument,
@@ -5249,17 +5305,18 @@ fn lower_checked_host_computation(
                 Ok(argument)
             })
             .collect::<Result<Vec<_>, ErasureError>>()?;
-        let call = RuntimeExpr::Call {
-            callee: Box::new(callee),
-            args,
-        };
-        return Ok(call_template_id.map_or(call.clone(), |call_template_id| {
-            RuntimeExpr::CheckedRecursiveInvocation {
-                call_template_id,
-                checked_occurrence_path: path.to_vec(),
-                body: Box::new(call),
+        return Ok(match occurrence {
+            Some(occurrence) => {
+                let runtime_depth = branch_remap
+                    .map(|remap| remap.runtime_depth(context_depth))
+                    .unwrap_or(context_depth);
+                occurrence.lower(callee, args, runtime_depth)
             }
-        }));
+            None => RuntimeExpr::Call {
+                callee: Box::new(callee),
+                args,
+            },
+        });
     }
     if native_plans.is_some() {
         if let (Some((index, arguments)), Some(declaration)) =
@@ -6407,6 +6464,7 @@ fn lower_body_term_inner(
         if arguments.is_empty() {
             return Ok(callee);
         }
+        let supplied = arguments.len();
         let args = recursive_runtime_arguments(view, arguments, declarations, root_symbol)?
             .into_iter()
             .map(|(_, argument)| {
@@ -6421,10 +6479,45 @@ fn lower_body_term_inner(
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        return Ok(RuntimeExpr::Call {
-            callee: Box::new(callee),
-            args,
-        });
+        // This route has no occurrence template. Saturate only the callee's
+        // visible emission binders, just like an ordinary source lambda.
+        let mut missing = Vec::new();
+        if let Some(declaration) = declarations.get(&view.symbol) {
+            let mut body = &declaration.body;
+            let mut index = 0;
+            while let CheckedCoreBodyTerm::Lambda {
+                body: inner, erased_parameter, ..
+            } = body {
+                if index >= supplied {
+                    missing.push(*erased_parameter);
+                }
+                index += 1;
+                body = inner;
+            }
+        }
+        let runtime_arity = missing.iter().filter(|&&erased| !erased).count();
+        let args = if runtime_arity == 0 {
+            args
+        } else {
+            args.into_iter()
+                .map(|arg| shift_runtime_vars(arg, runtime_arity as u32, 0))
+                .chain((0..runtime_arity).rev().map(|index| RuntimeExpr::Var(index as u32)))
+                .collect()
+        };
+        let mut body = RuntimeExpr::Call { callee: Box::new(callee), args };
+        let runtime_depth = branch_remap
+            .map(|remap| remap.runtime_depth(context_depth))
+            .unwrap_or(context_depth);
+        let mut depth = runtime_depth + runtime_arity;
+        for erased in missing.into_iter().rev() {
+            depth -= usize::from(!erased);
+            body = RuntimeExpr::LexicalClosure {
+                captures: (0..depth).map(|index| RuntimeExpr::Var(index as u32)).collect(),
+                params: if erased { Vec::new() } else { vec!["arg0".to_string()] },
+                body: Box::new(body),
+            };
+        }
+        return Ok(body);
     }
     if let Some((symbol, level_args, arguments)) = direct_application_spine(term) {
         reject_level_args(root_symbol, level_args)?;
