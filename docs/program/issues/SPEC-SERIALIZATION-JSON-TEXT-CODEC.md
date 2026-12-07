@@ -23,6 +23,27 @@ Octet`. It goes through the landed token codec rather than beside it.
 Client witness: the first `kv_service` slice, whose request and
 response bodies are JSON carried by `Protocol.Http1.Message`.
 
+**Amended** (Architect AC-0 `evt_7yjh1s32yf11q`, route (a) adopted
+`evt_63ve5ykg9t01w`; binding over the paragraph above). Law 1 on the
+`Json` carrier needs `string_to_list_char_retraction` and Int arithmetic
+facts the catalog lacks, so the package is a text view with octet
+leaves. `Data.Serialization.JsonText` carries `JsonText = TextNumber
+(List Octet) | TextString (List Octet) | TextArray (List JsonText) |
+TextObject (List (Pair (List Octet) JsonText))`. The reader is `read :
+List Octet → Result TextError (Pair JsonText (List Octet))`, with
+`TextError = TextIncomplete | TextUnexpected Octet | TextFraction |
+TextExponent`; the writer is `render : JsonText → List Octet`. It does
+not go through `JsonCodec`. `Json` is unchanged.
+
+- Zero trust: `trusted_base()` 114 → 114, and no proof uses
+  `string_to_list_char_retraction` or `ord_int_*`.
+- AC-1 also rules whitespace, null, true and false, the minus sign,
+  leading-zero refusal and the mandated escapes. Fraction and exponent
+  are refused. UTF-8 validation is out of scope: a string leaf is octets.
+- The Octet → Char bridge to `Json`, and any `Json`-level law, is a
+  follow-on node when `kv_service` needs it. Laws over that bridge need
+  new trusted facts and go to the operator.
+
 ## Fixed inputs (main `885a52777`)
 
 - **The carrier and token codec are landed.** `Data.Serialization.Json`

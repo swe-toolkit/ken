@@ -89,3 +89,34 @@ with rows. No kernel, runtime, surface or catalog change.
   name. No census and no new pins.
 - **Follow-on.** Runtime use of a lifted IH is
   `LANG-NESTED-LIFTED-IH-NATIVE-USE`, with tl as its witness.
+- **C2 red** (Architect `evt_4cb7kmf6f2ajr`, adopted). Verdict (a): C2
+  is not a soundness finding on main. The C2 refusal is keyed on the
+  motive's encoding, which depends on the preparation path. Admitting the
+  bare motive form is unsound: Tree rows t0, ta, t2e, tl, a7 and a8 flip
+  to LandedLane and miscompile (native exit 1, `ken run` 12). No
+  motive-form or constructor-shape widening. Next is the non-advancing
+  locate probe: (P-a) where the landed nested-IH lane builds the lifted
+  IH, with the declaration and arguments it invokes for a8 and C2's
+  liftSize; (P-b) whether that invocation equals the source's recursive
+  call at the IH use site. The Architect rules the criterion on that
+  return. Intended form: LandedLane iff direct [] and the realized
+  invocation is the match owner's own structural recursion on this
+  scrutinee, every other argument passed through unchanged; everything
+  else refuses. The repaired candidate's QA runs every
+  crates/ken-elaborator/tests r3_* and native-preparation target, plus
+  a7 and a8 as refused rows.
+
+## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
+
+1. Refusal fired at plan-bearing preparation and refused programs the
+   interpreter and the landed lane already ran. Keyed on which
+   preparation path reaches the guard.
+2. Guard narrowed by a motive allowlist (constant motive, ind_former
+   head), measured on one path. Keyed on the motive's canonical encoding
+   as that path delivers it.
+3. C2: same liftSize, same lane shape, refused because the motive
+   arrives un-ascripted on the C2 preparation path. Keyed on the motive's
+   canonical encoding form.
+4. bare-form motive admission flips t0/ta/t2e/tl/a7/a8 to LandedLane,
+   native 1 vs run 12. Keyed on motive constancy, a property the lane's
+   correctness does not depend on.
