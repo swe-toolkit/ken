@@ -60,5 +60,5 @@ threads-required = "num-test-threads"
 # the runner's full test-thread budget;
 # remove after RT-NATIVE-BUILD-THAW-FIXTURE-COST lands.
 [[profile.default.overrides]]
-filter = 'package(=ken-cli) & binary(=rt_native_dynamic_match_nonscalar_arms) & test(=buffered_copy_reaches_pending_alternative_refusal)'
+filter = 'package(=ken-cli) & binary(=rt_native_dynamic_match_nonscalar_arms) & test(=buffered_copy_resumes_after_outer_bracket_settlement)'
 threads-required = "num-test-threads"
