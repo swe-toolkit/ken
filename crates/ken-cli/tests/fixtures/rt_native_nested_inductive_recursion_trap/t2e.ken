@@ -1,0 +1,47 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+fn code (n : Nat) : UInt8 =
+  match n {
+    Zero |-> (10 : UInt8);
+    Suc a |-> match a {
+      Zero |-> (11 : UInt8);
+      Suc b |-> match b {
+        Zero |-> (12 : UInt8);
+        Suc c |-> match c {
+          Zero |-> (13 : UInt8);
+          Suc d |-> match d { Zero |-> (14 : UInt8); Suc _e |-> (15 : UInt8) }
+        }
+      }
+    }
+  }
+data Tree : Type where {
+  Node : Nat -> List Tree -> Tree
+}
+fn bump (update : Tree -> Tree) (kids : List Tree) : List Tree =
+  match kids {
+    Nil |-> Cons Tree (update (Node Zero (Nil Tree))) (Nil Tree);
+    Cons k rest |-> match rest {
+      Nil |-> Cons Tree (update k) (Nil Tree);
+      Cons _j _more |-> Cons Tree k (bump update rest)
+    }
+  }
+fn deepen (depth : Nat) (t : Tree) : Tree =
+  match t {
+    Node c kids |-> match depth {
+      Zero |-> Node (Suc c) kids;
+      Suc d |-> Node c (bump (\x. deepen d x) kids)
+    }
+  }
+fn leftmost (fuel : Nat) (t : Tree) : Nat =
+  match fuel {
+    Zero |-> Zero;
+    Suc f |-> match t {
+      Node c kids |-> match kids {
+        Nil |-> c;
+        Cons k _rest |-> leftmost f k
+      }
+    }
+  }
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code (leftmost (Suc (Suc (Suc (Suc (Suc Zero))))) (deepen (Suc (Suc Zero)) (deepen (Suc (Suc Zero)) (Node Zero (Nil Tree)))))))

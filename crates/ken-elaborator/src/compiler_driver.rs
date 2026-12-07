@@ -7778,12 +7778,11 @@ proc main
         assert_eq!(node.lowerability, LowerabilityStatus::Supported);
     }
 
-    /// Transition sentinel (`spec/10-kernel/14-inductive.md` §3.2): erasure admits
-    /// the Nat motive and refuses the function motive over the same open
-    /// nested Sigma family. This does not claim native execution of Sigma
-    /// lifts. Retire the refusal when function-valued lifted IHs are supported.
+    /// Transition sentinel (`spec/10-kernel/14-inductive.md` §3.2):
+    /// both motives refuse live lifted IH use over the same open nested Sigma
+    /// family. Retire the refusal when native realization supports these lifts.
     #[test]
-    fn open_parameterized_lifted_ih_distinguishes_nat_and_function_motives() {
+    fn open_parameterized_lifted_ih_refuses_nat_and_function_motives() {
         use crate::erasure::{erase_checked_core_package_for_target, ErasureError};
         use ken_kernel::{declare_def, inductive::method_type, Level};
 
@@ -7887,13 +7886,9 @@ proc main
             assert!(branch.recursive_positions.is_empty());
 
             let outcome = erase_checked_core_package_for_target(&package, [&target]);
-            if function_result {
-                assert!(matches!(outcome, Err(ErasureError::ExpressionLowering {
-                    symbol, lane: "nested_lifted_ih_use", ..
-                }) if symbol == target));
-            } else {
-                outcome.expect("checked erasure admits the Nat-motive lifted reference");
-            }
+            assert!(matches!(outcome, Err(ErasureError::ExpressionLowering {
+                symbol, lane: "nested_lifted_ih_use", ..
+            }) if symbol == target));
         }
     }
 

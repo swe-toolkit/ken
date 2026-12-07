@@ -1626,36 +1626,14 @@ pub(crate) enum CheckedComputationalIHClassificationError {
 pub(crate) enum LiftedIHBranchTreatment {
     /// No lifted IH is referenced, or the caller must diagnose method arity.
     PeelAll,
-    /// Leave the lifted binders to RT-NESTED-IH-NATIVE-REALIZATION, as on base.
-    LandedLane,
-    /// A referenced lifted IH outside that lane.
+    /// A referenced lifted IH, which native erasure cannot realize.
     Refuse,
-}
-
-/// Admit only a constant motive with an inductive-former-headed result.
-/// A dependent motive, Pi, const (possibly an alias), or unreadable motive
-/// fails closed.
-pub(crate) fn lifted_ih_motive_admitted(view: &CheckedCoreMatchView) -> bool {
-    let Ok(Some(result)) =
-        checked_constant_motive_result_type(&view.motive, view.indices.len() + 1)
-    else {
-        return false;
-    };
-    let mut cursor = CanonicalCursor::new(&result);
-    loop {
-        match cursor.read_tag().as_deref() {
-            Ok("app") => continue,
-            Ok("ind_former") => return true,
-            _ => return false,
-        }
-    }
 }
 
 pub(crate) fn lifted_ih_branch_treatment(
     method: &CheckedCoreBodyTerm,
     constructor: &CheckedCoreConstructorView,
     inherited_binders: usize,
-    motive_admitted: bool,
 ) -> LiftedIHBranchTreatment {
     if constructor.lifted_ih_positions.is_empty() {
         return LiftedIHBranchTreatment::PeelAll;
@@ -1678,11 +1656,7 @@ pub(crate) fn lifted_ih_branch_treatment(
     ) {
         return LiftedIHBranchTreatment::PeelAll;
     }
-    if constructor.recursive_positions.is_empty() && motive_admitted {
-        LiftedIHBranchTreatment::LandedLane
-    } else {
-        LiftedIHBranchTreatment::Refuse
-    }
+    LiftedIHBranchTreatment::Refuse
 }
 
 pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
@@ -1691,16 +1665,14 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
     if !view.computational_recursive_hypotheses {
         return Ok(false);
     }
-    let motive_admitted = lifted_ih_motive_admitted(view);
     let mut uses_computational_ih = false;
     for branch in &view.branches {
-        match lifted_ih_branch_treatment(&branch.method, &branch.constructor, 0, motive_admitted) {
+        match lifted_ih_branch_treatment(&branch.method, &branch.constructor, 0) {
             LiftedIHBranchTreatment::Refuse => {
                 return Err(CheckedComputationalIHClassificationError::NestedLiftedIHUse {
                     constructor: branch.constructor.symbol.clone(),
                 });
             }
-            LiftedIHBranchTreatment::LandedLane => continue,
             LiftedIHBranchTreatment::PeelAll => {}
         }
         let recursive_count = branch.constructor.ih_binder_count();
