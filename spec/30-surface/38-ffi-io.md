@@ -2650,9 +2650,12 @@ or a broader cryptographic guarantee.
 > `PX12-NATIVE-READINESS-PARITY` makes `ReadinessOpen`,
 > `ReadinessRegister`, `ReadinessDeregister` and `ReadinessWait`
 > `NativeTested` on the checked interpreter and native lanes.
-> `ReadinessRearm` and the event-counter, timer, signal-claim and
-> nonblocking socket operations remain interpreter-only. This operation
-> roster does not establish the candidate's parity acceptance results.
+> `ReadinessRearm` is also `NativeTested` (§1.16.4).
+> `RT-NATIVE-EVENT-COUNTER-TIMER-PARITY` specifies `NativeTested` counter
+> operations in increment A (§1.16.5) and timer operations in increment B
+> (§1.16.6). See §1.16.7 for signal claims and §1.13.4 for nonblocking
+> socket operations. This roster does not establish either increment's
+> parity acceptance results.
 
 Inc A covers `SocketStream`, `SocketListener` and `SocketDatagram` on
 the host and checked interpreter. The types already include the child
