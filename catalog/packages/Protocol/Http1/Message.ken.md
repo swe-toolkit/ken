@@ -33,7 +33,7 @@ import Data.Collections.List (length)
 
 import Data.Numeric.Nat.Arithmetic (add, mul)
 
-import Data.Numeric.Nat.Order (sub, leq_nat_weaken_right)
+import Data.Numeric.Nat.Order (sub, lt_nat, leq_nat_weaken_right, leq_nat_add_right_bound, leq_nat_add_left_bound)
 
 import Protocol.Encoding.Varint (Octet, MkOctet)
 
@@ -434,7 +434,7 @@ fn digit_nat (o : Octet) : Nat = sub (octet_code o) n48
 fn full_decimal (acc : Nat) (digits : List Octet) : Nat =
   match digits {
     Nil ↦ acc;
-    Cons o rest ↦ full_decimal (add (mul acc n10) (digit_nat o)) rest
+    Cons o rest ↦ full_decimal (decimal_step acc o) rest
   }
 
 fn observe_length (decl : Framing) : LengthDecl =
@@ -585,15 +585,7 @@ fn read_framed
   match framing {
     BadLength ↦ ReadRefused RefusedMalformed;
     NoLength ↦ ReadRequest (MkRequest m t fs (Nil Octet)) rest;
-    DecimalLength digits ↦
-      match capped_decimal (Suc limit) (Suc limit) digits {
-        Zero ↦ ReadRefused RefusedBodyTooLarge;
-        Suc room ↦
-          match split_exact (sub limit room) rest {
-            SplitShort ↦ ReadIncomplete;
-            SplitDone body after ↦ ReadRequest (MkRequest m t fs body) after
-          }
-      }
+    DecimalLength digits ↦ read_sized m t fs limit rest (capped_decimal (Suc limit) (Suc limit) digits)
   }
 
 fn render_fields (fields : List Field) (tail : List Octet) : List Octet =
@@ -1863,6 +1855,353 @@ theorem scan_canonical_head
       (scan_exact s (FieldStart tag (Nil Field)) fields_wire rest) (ScannedHead tag fs rest)
       (scan_request_line s m t fields_wire rest pm pt)
       (scan_fields s tag rest fs (Nil Field) pf)
+
+theorem sub_twice (a : Nat)
+    : (cap : Nat) → (b : Nat) → Equal Nat (sub (sub cap a) b) (sub cap (add b a)) =
+  match a {
+    Zero ↦ λcap. λb. Refl;
+    Suc k ↦ λcap. λb. match cap {
+      Zero ↦ (proof zero_left for sub) b;
+      Suc c ↦ sub_twice k c b
+    }
+  }
+
+theorem sub_zero_implies_leq (cap : Nat)
+    : (a : Nat) → Equal Nat (sub cap a) Zero → IsTrue (leq_nat cap a) =
+  match cap {
+    Zero ↦ λa. λh. Proved;
+    Suc c ↦ λa. match a {
+      Zero ↦ λh. absurd h;
+      Suc k ↦ λh. sub_zero_implies_leq c k h
+    }
+  }
+
+theorem sub_strip_suffix (a : Nat) (r : Nat) : Equal Nat (sub (add r a) a) r =
+  match a { Zero ↦ Refl; Suc k ↦ sub_strip_suffix k r }
+
+theorem sub_nonzero_leq (cap : Nat)
+    : (a : Nat) → (r : Nat) → Equal Nat (sub cap a) (Suc r) → IsTrue (leq_nat a cap) =
+  match cap {
+    Zero ↦ λa. λr. λh. absurd (trans Nat Zero (sub Zero a) (Suc r)
+      (sym Nat (sub Zero a) Zero ((proof zero_left for sub) a)) h);
+    Suc c ↦ λa. match a {
+      Zero ↦ λr. λh. Proved;
+      Suc k ↦ λr. λh. sub_nonzero_leq c k r h
+    }
+  }
+
+theorem sub_mirror_positive (cap : Nat) (a : Nat) (r : Nat)
+    (h : Equal Nat (sub cap a) (Suc r)) : Equal Nat (sub cap (Suc r)) a =
+  let without = sub cap a;
+      sum = add (Suc r) a;
+      eq = trans Nat sum (add without a) cap
+        (cong Nat Nat (Suc r) without (λx. add x a) (sym Nat without (Suc r) h))
+        ((proof add_cancel for sub) a cap (sub_nonzero_leq cap a r h)) in
+    trans Nat (sub cap (Suc r)) (sub (add a (Suc r)) (Suc r)) a
+      (cong Nat Nat cap (add a (Suc r)) (λx. sub x (Suc r))
+        (trans Nat cap sum (add a (Suc r)) (sym Nat sum cap eq) ((proof comm for add) (Suc r) a)))
+      (sub_strip_suffix (Suc r) a)
+
+theorem spend_nines_exact (a : Nat) : (room : Nat) → Equal Nat (spend_nines room a) (sub room (mul n9 a)) =
+  match a {
+    Zero ↦ λroom. Refl;
+    Suc k ↦ λroom. match room {
+      Zero ↦ sym Nat (sub Zero (mul n9 (Suc k))) Zero ((proof zero_left for sub) (mul n9 (Suc k)));
+      Suc r ↦ trans Nat (spend_nines (sub r n8) k) (sub (sub (Suc r) n9) (mul n9 k))
+        (sub (Suc r) (mul n9 (Suc k)))
+        (spend_nines_exact k (sub r n8)) (sub_twice n9 (Suc r) (mul n9 k))
+    }
+  }
+
+fn decimal_step (acc : Nat) (o : Octet) : Nat = add (add (mul n9 acc) acc) (digit_nat o)
+
+theorem decimal_step_grows (acc : Nat) (o : Octet) : IsTrue (leq_nat acc (decimal_step acc o)) =
+  let tens = add (mul n9 acc) acc in
+    (proof trans for leq_nat) acc tens (decimal_step acc o)
+      (leq_nat_add_right_bound (mul n9 acc) acc) (leq_nat_add_left_bound tens (digit_nat o))
+
+theorem cap_step_exact (cap : Nat) (a : Nat) (o : Octet) (r : Nat)
+    (h : Equal Nat (sub cap a) (Suc r)) : Equal Nat (capped_step cap (Suc r) o) (sub cap (decimal_step a o)) =
+  let room = Suc r;
+      digit = digit_nat o;
+      shift = mul n9 a;
+      estimate = sub cap room;
+      mid = sub (spend_nines room a) digit;
+      spent = sub (sub room shift) digit;
+      unshifted = sub (sub cap (add shift a)) digit in
+    trans Nat (capped_step cap room o) mid (sub cap (decimal_step a o))
+      (cong Nat Nat estimate a (λx. sub (spend_nines room x) digit) (sub_mirror_positive cap a r h))
+      (trans Nat mid spent (sub cap (decimal_step a o))
+        (cong Nat Nat (spend_nines room a) (sub room shift) (λx. sub x digit) (spend_nines_exact a room))
+        (trans Nat spent unshifted (sub cap (decimal_step a o))
+          (trans Nat spent (sub (sub (sub cap a) shift) digit) unshifted
+            (cong Nat Nat room (sub cap a) (λx. sub (sub x shift) digit) (sym Nat (sub cap a) room h))
+            (cong Nat Nat (sub (sub cap a) shift) (sub cap (add shift a)) (λx. sub x digit) (sub_twice a cap shift)))
+          (trans Nat unshifted (sub cap (add digit (add shift a))) (sub cap (decimal_step a o))
+            (sub_twice (add shift a) cap digit)
+            (cong Nat Nat (add digit (add shift a)) (decimal_step a o) (sub cap)
+              ((proof comm for add) digit (add shift a))))))
+
+theorem capped_empty (room : Nat) (cap : Nat) : Equal Nat (capped_decimal cap room (Nil Octet)) room =
+  match room { Zero ↦ Proved; Suc r ↦ Refl }
+
+theorem capped_cons_exact (cap : Nat) (a : Nat) (o : Octet) (rest : List Octet)
+    (ih : Equal Nat (capped_decimal cap (sub cap (decimal_step a o)) rest)
+                   (sub cap (full_decimal (decimal_step a o) rest)))
+    (room : Nat)
+    : Equal Nat (sub cap a) room
+      → Equal Nat (capped_decimal cap room (Cons Octet o rest)) (sub cap (full_decimal a (Cons Octet o rest))) =
+  match room {
+    Zero ↦ λh.
+      let b = decimal_step a o;
+          vanishes = (proof saturates for sub) cap b
+            ((proof trans for leq_nat) cap a b (sub_zero_implies_leq cap a h) (decimal_step_grows a o));
+          cap_b = sub cap b in
+        trans Nat Zero (capped_decimal cap cap_b rest) (sub cap (full_decimal b rest))
+          (cong Nat Nat Zero cap_b (λx. capped_decimal cap x rest) (sym Nat cap_b Zero vanishes)) ih;
+    Suc r ↦ λh.
+      let b = decimal_step a o;
+          initial = capped_step cap (Suc r) o;
+          cap_b = sub cap b in
+        trans Nat (capped_decimal cap initial rest) (capped_decimal cap cap_b rest) (sub cap (full_decimal b rest))
+          (cong Nat Nat initial cap_b (λx. capped_decimal cap x rest) (cap_step_exact cap a o r h)) ih
+  }
+
+theorem capped_decimal_exact (digits : List Octet)
+    : (cap : Nat) → (a : Nat)
+      → Equal Nat (capped_decimal cap (sub cap a) digits) (sub cap (full_decimal a digits)) =
+  match digits {
+    Nil ↦ λcap. λa. capped_empty (sub cap a) cap;
+    Cons o rest ↦ λcap. λa.
+      capped_cons_exact cap a o rest (capped_decimal_exact rest cap (decimal_step a o)) (sub cap a) Refl
+  }
+
+fn finish_split (m : List Octet) (t : List Octet) (fs : List Field) (p : Split) : ReadOutcome =
+  match p {
+    SplitShort ↦ ReadIncomplete;
+    SplitDone body after ↦ ReadRequest (MkRequest m t fs body) after
+  }
+
+fn read_sized (m : List Octet) (t : List Octet) (fs : List Field) (limit : Nat) (rest : List Octet) (room : Nat) : ReadOutcome =
+  match room {
+    Zero ↦ ReadRefused RefusedBodyTooLarge;
+    Suc r ↦ finish_split m t fs (split_exact (sub limit r) rest)
+  }
+
+fn read_count (m : List Octet) (t : List Octet) (fs : List Field) (limit : Nat) (rest : List Octet) (n : Nat) : ReadOutcome =
+  read_sized m t fs limit rest (sub (Suc limit) n)
+
+theorem sub_positive (cap : Nat)
+    : (n : Nat) → IsTrue (leq_nat n cap) → Equal Nat (sub (Suc cap) n) (Suc (sub cap n)) =
+  match cap {
+    Zero ↦ λn. match n { Zero ↦ λh. Proved; Suc k ↦ λh. absurd h };
+    Suc b ↦ λn. match n { Zero ↦ λh. Refl; Suc k ↦ λh. sub_positive b k h }
+  }
+
+theorem read_count_fits (m : List Octet) (t : List Octet) (fs : List Field) (limit : Nat) (rest : List Octet) (n : Nat)
+    (fits : IsTrue (leq_nat n limit))
+    : Equal ReadOutcome (read_count m t fs limit rest n) (finish_split m t fs (split_exact n rest)) =
+  let room = Suc (sub limit n);
+      f = read_sized m t fs limit rest;
+      count = sub limit (sub limit n) in
+    trans ReadOutcome (read_count m t fs limit rest n) (f room) (finish_split m t fs (split_exact n rest))
+      (cong Nat ReadOutcome (sub (Suc limit) n) room f (sub_positive limit n fits))
+      (cong Nat ReadOutcome count n (λx. finish_split m t fs (split_exact x rest))
+        (sub_mirror_positive (Suc limit) n (sub limit n) (sub_positive limit n fits)))
+
+fn read_observed (m : List Octet) (t : List Octet) (fs : List Field) (limit : Nat) (rest : List Octet) (decl : LengthDecl) : ReadOutcome =
+  match decl {
+    LengthBad ↦ ReadRefused RefusedMalformed;
+    LengthNone ↦ ReadRequest (MkRequest m t fs (Nil Octet)) rest;
+    LengthIs n ↦ read_count m t fs limit rest n
+  }
+
+theorem outcome_refl (x : ReadOutcome) : Equal ReadOutcome x x = Refl
+
+theorem read_framed_exact (m : List Octet) (t : List Octet) (fs : List Field) (limit : Nat) (rest : List Octet) (framing : Framing)
+    : Equal ReadOutcome (read_framed m t fs limit rest framing) (read_observed m t fs limit rest (observe_length framing)) =
+  match framing {
+    NoLength ↦ outcome_refl (ReadRequest (MkRequest m t fs (Nil Octet)) rest);
+    BadLength ↦ outcome_refl (ReadRefused RefusedMalformed);
+    DecimalLength digits ↦
+      cong Nat ReadOutcome (capped_decimal (Suc limit) (Suc limit) digits)
+        (sub (Suc limit) (full_decimal Zero digits)) (read_sized m t fs limit rest)
+        (capped_decimal_exact digits (Suc limit) Zero)
+  }
+
+theorem append_cons_wire (o : Octet) (left : List Octet) (right : List Octet) (rest : List Octet)
+    (h : Equal (List Octet) (list_append Octet left rest) right)
+    : Equal (List Octet) (list_append Octet (Cons Octet o left) rest) (Cons Octet o right) =
+  cong (List Octet) (List Octet) (list_append Octet left rest) right (Cons Octet o) h
+
+theorem append_list_wire (xs : List Octet) (left : List Octet) (right : List Octet) (rest : List Octet)
+    (h : Equal (List Octet) (list_append Octet left rest) right)
+    : Equal (List Octet) (list_append Octet (list_append Octet xs left) rest) (list_append Octet xs right) =
+  trans (List Octet) (list_append Octet (list_append Octet xs left) rest)
+    (list_append Octet xs (list_append Octet left rest)) (list_append Octet xs right)
+    ((proof assoc for list_append) Octet xs left rest)
+    (cong (List Octet) (List Octet) (list_append Octet left rest) right (list_append Octet xs) h)
+
+theorem append_field_wire (f : Field) (left : List Octet) (right : List Octet) (rest : List Octet)
+    (h : Equal (List Octet) (list_append Octet left rest) right)
+    : Equal (List Octet) (list_append Octet (render_field f left) rest) (render_field f right) =
+  match f { MkField n v ↦
+    let end_left = Cons Octet cr (Cons Octet lf left);
+        end_right = Cons Octet cr (Cons Octet lf right);
+        val_left = list_append Octet v end_left;
+        val_right = list_append Octet v end_right;
+        padded_left = Cons Octet sp val_left;
+        padded_right = Cons Octet sp val_right in
+      append_list_wire n (Cons Octet colon padded_left) (Cons Octet colon padded_right) rest
+        (append_cons_wire colon padded_left padded_right rest
+          (append_cons_wire sp val_left val_right rest
+            (append_list_wire v end_left end_right rest
+              (append_cons_wire cr (Cons Octet lf left) (Cons Octet lf right) rest
+                (append_cons_wire lf left right rest h)))))
+  }
+
+theorem append_fields_wire (fs : List Field) (tail : List Octet) (rest : List Octet)
+    : Equal (List Octet) (list_append Octet (render_fields fs tail) rest)
+      (render_fields fs (list_append Octet tail rest)) =
+  match fs {
+    Nil ↦ Refl;
+    Cons f later ↦ append_field_wire f (render_fields later tail) (render_fields later (list_append Octet tail rest)) rest
+      (append_fields_wire later tail rest)
+  }
+
+theorem append_request_wire (m : List Octet) (t : List Octet) (fs : List Field) (tail : List Octet) (rest : List Octet)
+    : Equal (List Octet) (list_append Octet (render_through m t fs tail) rest)
+      (render_through m t fs (list_append Octet tail rest)) =
+  let p = render_fields fs tail;
+      q = render_fields fs (list_append Octet tail rest);
+      crlf_p = Cons Octet cr (Cons Octet lf p);
+      crlf_q = Cons Octet cr (Cons Octet lf q);
+      ver_p = list_append Octet http11 crlf_p;
+      ver_q = list_append Octet http11 crlf_q;
+      tar_p = list_append Octet t (Cons Octet sp ver_p);
+      tar_q = list_append Octet t (Cons Octet sp ver_q) in
+    append_list_wire m (Cons Octet sp tar_p) (Cons Octet sp tar_q) rest
+      (append_cons_wire sp tar_p tar_q rest
+        (append_list_wire t (Cons Octet sp ver_p) (Cons Octet sp ver_q) rest
+          (append_cons_wire sp ver_p ver_q rest
+            (append_list_wire http11 crlf_p crlf_q rest
+              (append_cons_wire cr (Cons Octet lf p) (Cons Octet lf q) rest
+                (append_cons_wire lf p q rest (append_fields_wire fs tail rest)))))))
+
+theorem request_wire_parts (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet) (rest : List Octet)
+    : Equal (List Octet) (list_append Octet (render_request (MkRequest m t fs body)) rest)
+      (list_append Octet (render_head (MkRequest m t fs body)) (list_append Octet body rest)) =
+  let after = list_append Octet body rest;
+      head = render_head (MkRequest m t fs body) in
+    trans (List Octet) (list_append Octet (render_through m t fs body) rest)
+      (render_through m t fs after) (list_append Octet head after)
+      (append_request_wire m t fs body rest)
+      (sym (List Octet) (list_append Octet head after) (render_through m t fs after)
+        (append_request_wire m t fs (Nil Octet) after))
+
+theorem headed_request (s : Nat) (bb : Nat) (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet) (rest : List Octet)
+    (ok : request_ok (MkRequest m t fs body))
+    : Equal ReadOutcome
+        (read_request (MkAllowance (add s (length Octet (render_head (MkRequest m t fs body)))) bb)
+          (list_append Octet (render_head (MkRequest m t fs body)) rest))
+        (read_observed m t fs bb rest (declared_length fs)) =
+  let head = render_head (MkRequest m t fs body);
+      raw = classify_lengths False NoLength fs;
+      scanned = ScannedHead (RequestHead m t) fs rest in
+    trans ReadOutcome (finish_request bb (scan_exact s MethodStart head rest))
+      (read_framed m t fs bb rest raw) (read_observed m t fs bb rest (observe_length raw))
+      (cong HeadScan ReadOutcome (scan_exact s MethodStart head rest) scanned (finish_request bb)
+        (scan_canonical_head s m t fs body rest ok.1 ok.2.1 ok.2.2.1))
+      (read_framed_exact m t fs bb rest raw)
+
+theorem read_observed_roundtrip (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet) (rest : List Octet) (bb : Nat)
+    (fits : IsTrue (leq_nat (length Octet body) bb)) (decl : LengthDecl)
+    : body_agrees decl body → Equal ReadOutcome (read_observed m t fs bb (list_append Octet body rest) decl)
+      (ReadRequest (MkRequest m t fs body) rest) =
+  match decl {
+    LengthBad ↦ λp. absurd p;
+    LengthNone ↦ λp.
+      let after = list_append Octet body rest;
+          empty = Nil Octet;
+          req = MkRequest m t fs empty in
+        trans ReadOutcome (ReadRequest req after) (ReadRequest req rest) (ReadRequest (MkRequest m t fs body) rest)
+          (cong (List Octet) ReadOutcome body empty (λxs. ReadRequest req (list_append Octet xs rest)) p)
+          (cong (List Octet) ReadOutcome empty body (λxs. ReadRequest (MkRequest m t fs xs) rest)
+            (sym (List Octet) body empty p));
+    LengthIs n ↦ λp.
+      let after = list_append Octet body rest;
+          size = length Octet body;
+          f = finish_split m t fs;
+          done = ReadRequest (MkRequest m t fs body) rest in
+        trans ReadOutcome (read_count m t fs bb after n) (read_count m t fs bb after size) done
+          (cong Nat ReadOutcome n size (read_count m t fs bb after) (sym Nat size n p))
+          (trans ReadOutcome (read_count m t fs bb after size) (f (split_exact size after)) done
+            (read_count_fits m t fs bb after size fits)
+            (cong Split ReadOutcome (split_exact size after) (SplitDone body rest) f (split_body_append body rest)))
+  }
+
+theorem read_observed_oversize (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet) (rest : List Octet) (bb : Nat)
+    (too_large : IsTrue (lt_nat bb (length Octet body))) (decl : LengthDecl)
+    : body_agrees decl body → Equal ReadOutcome (read_observed m t fs bb rest decl) (ReadRefused RefusedBodyTooLarge) =
+  match decl {
+    LengthBad ↦ λp. absurd p;
+    LengthNone ↦ λp.
+      let size = length Octet body in
+        absurd ((proof zero_right_absurd for lt_nat) bb (trans Bool (lt_nat bb Zero) (lt_nat bb size) True
+          (cong Nat Bool Zero size (lt_nat bb)
+            (cong (List Octet) Nat (Nil Octet) body (length Octet) (sym (List Octet) body (Nil Octet) p))) too_large));
+    LengthIs n ↦ λp.
+      let size = length Octet body;
+          f = read_sized m t fs bb rest;
+          cap = Suc bb;
+          too_large_bound = (proof to_leq_suc for lt_nat) bb size too_large in
+        trans ReadOutcome (read_count m t fs bb rest n) (read_count m t fs bb rest size) (ReadRefused RefusedBodyTooLarge)
+          (cong Nat ReadOutcome n size (read_count m t fs bb rest) (sym Nat size n p))
+          (cong Nat ReadOutcome (sub cap size) Zero f ((proof saturates for sub) cap size too_large_bound))
+  }
+
+pub theorem read_render_request
+      (s : Nat) (bb : Nat)
+      (m : List Octet) (t : List Octet) (fs : List Field)
+      (body : List Octet) (rest : List Octet)
+      (ok : request_ok (MkRequest m t fs body))
+      (fits : Equal Bool (leq_nat (length Octet body) bb) True)
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance (add s (length Octet (render_head (MkRequest m t fs body)))) bb)
+          (list_append Octet (render_request (MkRequest m t fs body)) rest))
+        (ReadRequest (MkRequest m t fs body) rest) =
+  let r = MkRequest m t fs body;
+      head = render_head r;
+      allowance = MkAllowance (add s (length Octet head)) bb;
+      after = list_append Octet body rest;
+      joined = list_append Octet head after;
+      end = ReadRequest r rest in
+    trans ReadOutcome (read_request allowance (list_append Octet (render_request r) rest))
+      (read_request allowance joined) end
+      (cong (List Octet) ReadOutcome (list_append Octet (render_request r) rest) joined (read_request allowance)
+        (request_wire_parts m t fs body rest))
+      (trans ReadOutcome (read_request allowance joined) (read_observed m t fs bb after (declared_length fs)) end
+        (headed_request s bb m t fs body after ok)
+        (read_observed_roundtrip m t fs body rest bb fits (declared_length fs) ok.2.2.2))
+
+pub theorem read_body_over_allowance
+      (s : Nat) (bb : Nat)
+      (m : List Octet) (t : List Octet) (fs : List Field) (body : List Octet)
+      (rest : List Octet)
+      (ok : request_ok (MkRequest m t fs body))
+      (too_large : Equal Bool (lt_nat bb (length Octet body)) True)
+    : Equal ReadOutcome
+        (read_request
+          (MkAllowance (add s (length Octet (render_head (MkRequest m t fs body)))) bb)
+          (list_append Octet (render_head (MkRequest m t fs body)) rest))
+        (ReadRefused RefusedBodyTooLarge) =
+  let head = render_head (MkRequest m t fs body);
+      allowance = MkAllowance (add s (length Octet head)) bb in
+    trans ReadOutcome (read_request allowance (list_append Octet head rest))
+      (read_observed m t fs bb rest (declared_length fs)) (ReadRefused RefusedBodyTooLarge)
+      (headed_request s bb m t fs body rest ok)
+      (read_observed_oversize m t fs body rest bb too_large (declared_length fs) ok.2.2.2)
 ```
 
 ## 3. Using it
