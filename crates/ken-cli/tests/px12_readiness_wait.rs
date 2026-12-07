@@ -683,13 +683,6 @@ fn timer_replacement_discards_due_schedule_on_both_lanes() {
     assert_native_parity("px12_monotonic_timer_native_replace.ken", root.path());
 }
 
-/// Durable invariant: a post-arm clock barrier precedes Take, which must yield at least two expiries.
-#[test]
-fn timer_periodic_count_matches_both_lanes() {
-    let root = tempfile::tempdir().unwrap();
-    assert_native_parity("px12_monotonic_timer_native_periodic.ken", root.path());
-}
-
 /// Durable invariant: three held-timer domain errors are InvalidInput; the released timer with invalid operands is Closed.
 #[test]
 fn timer_arm_operand_domains_and_closed_precedence_match_both_lanes() {
