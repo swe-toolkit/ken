@@ -195,33 +195,43 @@ fn without_length (fields : List Field) (canonical : Field) : List Field =
     Cons f rest ↦
       match f {
         MkField name v ↦
-          match same_name content_length name {
-            True ↦ without_length rest canonical;
-            False ↦ Cons Field f (without_length rest canonical)
-          }
+          keep_field (same_name content_length name) f (without_length rest canonical)
       }
   }
 
-fn succ_decimal (digits : List Nat) : List Nat =
+data Digit : Type where { D0 : Digit; D1 : Digit; D2 : Digit; D3 : Digit; D4 : Digit; D5 : Digit; D6 : Digit; D7 : Digit; D8 : Digit; D9 : Digit }
+
+fn digit_value (d : Digit) : Nat =
+  match d { D0 ↦ Zero; D1 ↦ n1; D2 ↦ n2; D3 ↦ n3; D4 ↦ n4; D5 ↦ n5; D6 ↦ n6; D7 ↦ n7; D8 ↦ n8; D9 ↦ n9 }
+
+fn digit_byte (d : Digit) : Octet =
+  match d { D0 ↦ MkOctet False False False False True True False False; D1 ↦ MkOctet True False False False True True False False; D2 ↦ MkOctet False True False False True True False False; D3 ↦ MkOctet True True False False True True False False; D4 ↦ MkOctet False False True False True True False False; D5 ↦ MkOctet True False True False True True False False; D6 ↦ MkOctet False True True False True True False False; D7 ↦ MkOctet True True True False True True False False; D8 ↦ MkOctet False False False True True True False False; D9 ↦ MkOctet True False False True True True False False }
+
+fn next_digit (d : Digit) : Digit =
+  match d { D0 ↦ D1; D1 ↦ D2; D2 ↦ D3; D3 ↦ D4; D4 ↦ D5; D5 ↦ D6; D6 ↦ D7; D7 ↦ D8; D8 ↦ D9; D9 ↦ D0 }
+
+fn digit_wrap (d : Digit) : Bool =
+  match d { D0 ↦ False; D1 ↦ False; D2 ↦ False; D3 ↦ False; D4 ↦ False; D5 ↦ False; D6 ↦ False; D7 ↦ False; D8 ↦ False; D9 ↦ True }
+
+fn succ_decimal (digits : List Digit) : List Digit =
   match digits {
-    Nil ↦ Cons Nat (Suc Zero) (Nil Nat);
-    Cons d rest ↦
-      match same_nat d n9 {
-        True ↦ Cons Nat Zero (succ_decimal rest);
-        False ↦ Cons Nat (Suc d) rest
-      }
+    Nil ↦ Cons Digit D1 (Nil Digit);
+    Cons d rest ↦ match digit_wrap d {
+      True ↦ Cons Digit D0 (succ_decimal rest);
+      False ↦ Cons Digit (next_digit d) rest
+    }
   }
 
-fn decimal_rev (n : Nat) : List Nat =
+fn decimal_rev (n : Nat) : List Digit =
   match n {
-    Zero ↦ Cons Nat Zero (Nil Nat);
+    Zero ↦ Cons Digit D0 (Nil Digit);
     Suc k ↦ succ_decimal (decimal_rev k)
   }
 
-fn write_digits (digits : List Nat) (acc : List Octet) : List Octet =
+fn write_digits (digits : List Digit) (acc : List Octet) : List Octet =
   match digits {
     Nil ↦ acc;
-    Cons d rest ↦ write_digits rest (Cons Octet (digit_octet d) acc)
+    Cons d rest ↦ write_digits rest (Cons Octet (digit_byte d) acc)
   }
 
 fn render_decimal (n : Nat) : List Octet = write_digits (decimal_rev n) (Nil Octet)
@@ -398,14 +408,7 @@ fn classify_lengths (single : Bool) (acc : Framing) (fields : List Field) : Fram
 fn classify_field (single : Bool) (acc : Framing) (f : Field) : Framing =
   match f {
     MkField name value ↦
-      match same_name transfer_encoding name {
-        True ↦ BadLength;
-        False ↦
-          match same_name content_length name {
-            False ↦ acc;
-            True ↦ add_length single acc (trim_back (trim_front value))
-          }
-      }
+      classify_by_flags (same_name transfer_encoding name) (same_name content_length name) single acc value
   }
 
 fn add_length (single : Bool) (acc : Framing) (value : List Octet) : Framing =
@@ -680,7 +683,7 @@ fn advance_status (pending : Nat) (status : Nat) (o : Octet) : Advance =
   match pending {
     Suc k ↦
       match is_decimal o {
-        True ↦ ContinueHead (StatusDigit k (add (mul status n10) (digit_nat o)));
+        True ↦ ContinueHead (StatusDigit k (decimal_step status o));
         False ↦ BadHead
       };
     Zero ↦
@@ -1114,66 +1117,6 @@ const content_length_title : List Octet =
                               Octet
                               (MkOctet False False False True False True True False)
                               (Nil Octet))))))))))))))
-
-fn digit_octet (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet False False False False True True False False;
-    Suc rest ↦ digit_octet_1 rest
-  }
-
-fn digit_octet_1 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet True False False False True True False False;
-    Suc rest ↦ digit_octet_2 rest
-  }
-
-fn digit_octet_2 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet False True False False True True False False;
-    Suc rest ↦ digit_octet_3 rest
-  }
-
-fn digit_octet_3 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet True True False False True True False False;
-    Suc rest ↦ digit_octet_4 rest
-  }
-
-fn digit_octet_4 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet False False True False True True False False;
-    Suc rest ↦ digit_octet_5 rest
-  }
-
-fn digit_octet_5 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet True False True False True True False False;
-    Suc rest ↦ digit_octet_6 rest
-  }
-
-fn digit_octet_6 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet False True True False True True False False;
-    Suc rest ↦ digit_octet_7 rest
-  }
-
-fn digit_octet_7 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet True True True False True True False False;
-    Suc rest ↦ digit_octet_8 rest
-  }
-
-fn digit_octet_8 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet False False False True True True False False;
-    Suc rest ↦ digit_octet_9 rest
-  }
-
-fn digit_octet_9 (d : Nat) : Octet =
-  match d {
-    Zero ↦ MkOctet True False False True True True False False;
-    Suc rest ↦ digit_zero
-  }
 
 fn scan_exact (s : Nat) (ph : Phase) (head : List Octet) (rest : List Octet) : HeadScan =
   scan (LimitedHead (add s (length Octet head))) ph (list_append Octet head rest)
@@ -1913,7 +1856,9 @@ theorem spend_nines_exact (a : Nat) : (room : Nat) → Equal Nat (spend_nines ro
     }
   }
 
-fn decimal_step (acc : Nat) (o : Octet) : Nat = add (add (mul n9 acc) acc) (digit_nat o)
+fn decimal_shift (n : Nat) : Nat = add (mul n9 n) n
+
+fn decimal_step (acc : Nat) (o : Octet) : Nat = add (decimal_shift acc) (digit_nat o)
 
 theorem decimal_step_grows (acc : Nat) (o : Octet) : IsTrue (leq_nat acc (decimal_step acc o)) =
   let tens = add (mul n9 acc) acc in
@@ -2447,6 +2392,219 @@ pub theorem read_head_over_allowance
   match r {
     MkRequest m t fs body ↦ read_head_cut bb m t fs body
   }
+
+fn unlimited_after (input : List Octet) (a : Advance) : HeadScan =
+  dispatch_head a input (λnext. scan UnlimitedHead next input)
+
+fn limited_after (room : Nat) (input : List Octet) (a : Advance) : HeadScan =
+  dispatch_head a input (λnext. scan (LimitedHead room) next input)
+
+theorem lift_advance (room : Nat) (input : List Octet) (tag : HeadTag) (fs : List Field) (rest : List Octet)
+    (lift : (next : Phase) → Equal HeadScan (scan (LimitedHead room) next input) (ScannedHead tag fs rest)
+      → Equal HeadScan (scan UnlimitedHead next input) (ScannedHead tag fs rest)) (a : Advance)
+    : Equal HeadScan (limited_after room input a) (ScannedHead tag fs rest)
+      → Equal HeadScan (unlimited_after input a) (ScannedHead tag fs rest) =
+  match a { ContinueHead next ↦ lift next; BadHead ↦ λh. h; FinishHead h fields ↦ λp. p }
+
+theorem lift_complete (room : Nat)
+    : (input : List Octet) → (phase : Phase) → (tag : HeadTag) → (fs : List Field) → (rest : List Octet)
+      → Equal HeadScan (scan (LimitedHead room) phase input) (ScannedHead tag fs rest)
+      → Equal HeadScan (scan UnlimitedHead phase input) (ScannedHead tag fs rest) =
+  match room {
+    Zero ↦ λinput. λphase. λtag. λfs. λrest. λh. absurd h;
+    Suc r ↦ λinput. match input {
+      Nil ↦ λphase. λtag. λfs. λrest. λh. h;
+      Cons x tail ↦ λphase. λtag. λfs. λrest.
+        lift_advance r tail tag fs rest (λnext. lift_complete r tail next tag fs rest) (advance phase x)
+    }
+  }
+
+theorem scan_response_fields (fs : List Field) (body : List Octet) (ok : IsTrue (fields_ok fs))
+    : Equal HeadScan (scan UnlimitedHead (FieldStart ResponseHead (Nil Field)) (render_fields fs body))
+        (ScannedHead ResponseHead fs body) =
+  let head = render_fields fs (Nil Octet);
+      wire = list_append Octet head body;
+      p = FieldStart ResponseHead (Nil Field);
+      done = ScannedHead ResponseHead fs body in
+    trans HeadScan (scan UnlimitedHead p (render_fields fs body)) (scan UnlimitedHead p wire) done
+      (cong (List Octet) HeadScan (render_fields fs body) wire (scan UnlimitedHead p)
+        (sym (List Octet) wire (render_fields fs body) (append_fields_wire fs (Nil Octet) body)))
+      (lift_complete (add Zero (length Octet head)) wire p ResponseHead fs body
+        (scan_fields Zero ResponseHead body fs (Nil Field) ok))
+
+theorem is_true_eq (b : Bool) : IsTrue b → Equal Bool b True =
+  match b { True ↦ λh. Proved; False ↦ λh. absurd h }
+
+theorem without_length_ok (fs : List Field)
+    : (last : Field) → IsTrue (fields_ok fs) → IsTrue (fields_ok (Cons Field last (Nil Field)))
+      → IsTrue (fields_ok (without_length fs last)) =
+  match fs {
+    Nil ↦ λlast. λok. λfinal. final;
+    Cons f tail ↦ λlast. match f {
+      MkField name value ↦ λok. λfinal.
+        let n = word_ok is_tchar name;
+            v = value_allowed value;
+            rest_ok = fields_ok tail;
+            pair = (proof right for bool_and) n (bool_and v rest_ok) ok;
+            h = without_length_ok tail last ((proof right for bool_and) v rest_ok pair) final in
+          filter_field_ok (same_name content_length name) name value (without_length tail last)
+            ((proof left for bool_and) n (bool_and v rest_ok) ok) ((proof left for bool_and) v rest_ok pair) h
+    }
+  }
+
+fn keep_field (drop : Bool) (f : Field) (fs : List Field) : List Field =
+  match drop { True ↦ fs; False ↦ Cons Field f fs }
+
+theorem filter_field_ok (drop : Bool) (name : List Octet) (value : List Octet) (fs : List Field)
+    (pn : token name) (pv : value_ok value) (pf : IsTrue (fields_ok fs))
+    : IsTrue (fields_ok (keep_field drop (MkField name value) fs)) =
+  match drop {
+    True ↦ pf;
+    False ↦ (proof intro for bool_and) (word_ok is_tchar name) (bool_and (value_allowed value) (fields_ok fs)) pn
+      ((proof intro for bool_and) (value_allowed value) (fields_ok fs) pv pf)
+  }
+
+theorem ordinary_field_keeps (name : List Octet) (value : List Octet)
+    (not_transfer : Equal Bool (same_name transfer_encoding name) False)
+    (not_length : Equal Bool (same_name content_length name) False)
+    : Equal Framing (classify_field True NoLength (MkField name value)) NoLength =
+  classify_field_flags (same_name transfer_encoding name) (same_name content_length name) value not_transfer not_length
+
+fn classify_by_flags (transfer : Bool) (length_name : Bool) (single : Bool) (acc : Framing) (value : List Octet) : Framing =
+  match transfer {
+    True ↦ BadLength;
+    False ↦ match length_name {
+      False ↦ acc;
+      True ↦ add_length single acc (trim_back (trim_front value))
+    }
+  }
+
+theorem classify_field_flags (transfer : Bool) (length_name : Bool) (value : List Octet)
+    : Equal Bool transfer False → Equal Bool length_name False
+      → Equal Framing (classify_by_flags transfer length_name True NoLength value) NoLength =
+  match transfer {
+    True ↦ λpt. λpl. absurd pt;
+    False ↦ match length_name { True ↦ λpt. λpl. absurd pl; False ↦ λpt. λpl. Proved }
+  }
+
+theorem classify_retained (drop : Bool) (name : List Octet) (value : List Octet) (fs : List Field)
+    (pt : Equal Bool (same_name transfer_encoding name) False)
+    : Equal Bool (same_name content_length name) drop
+      → Equal Framing (classify_lengths True NoLength (keep_field drop (MkField name value) fs))
+        (classify_lengths True NoLength fs) =
+  match drop {
+    True ↦ λh. framing_refl (classify_lengths True NoLength fs);
+    False ↦ λh.
+      cong Framing Framing (classify_field True NoLength (MkField name value)) NoLength
+        (λacc. classify_lengths True acc fs) (ordinary_field_keeps name value pt h)
+  }
+
+theorem framing_refl (f : Framing) : Equal Framing f f = Refl
+
+theorem bool_refl (b : Bool) : Equal Bool b b = Refl
+
+theorem classify_filtered (fs : List Field)
+    : (last : Field) → IsTrue (no_transfer fs)
+      → Equal Framing (classify_lengths True NoLength (without_length fs last)) (classify_field True NoLength last) =
+  match fs {
+    Nil ↦ λlast. λh. framing_refl (classify_field True NoLength last);
+    Cons f tail ↦ λlast. match f {
+      MkField name value ↦ λh.
+        let transfer = same_name transfer_encoding name;
+            drop = same_name content_length name;
+            next = without_length tail last;
+            not_transfer = false_of_not transfer ((proof left for bool_and) (bool_not transfer) (no_transfer tail) h) in
+          trans Framing (classify_lengths True NoLength (without_length (Cons Field (MkField name value) tail) last))
+            (classify_lengths True NoLength next) (classify_field True NoLength last)
+            (classify_retained drop name value next not_transfer (bool_refl drop))
+            (classify_filtered tail last ((proof right for bool_and) (bool_not transfer) (no_transfer tail) h))
+    }
+  }
+
+theorem digit_read (d : Digit) : Equal Nat (digit_nat (digit_byte d)) (digit_value d) =
+  match d { D0 ↦ Proved; D1 ↦ Proved; D2 ↦ Proved; D3 ↦ Proved; D4 ↦ Proved; D5 ↦ Proved; D6 ↦ Proved; D7 ↦ Proved; D8 ↦ Proved; D9 ↦ Proved }
+
+theorem digit_grammar (d : Digit) : IsTrue (is_decimal (digit_byte d)) =
+  match d { D0 ↦ Proved; D1 ↦ Proved; D2 ↦ Proved; D3 ↦ Proved; D4 ↦ Proved; D5 ↦ Proved; D6 ↦ Proved; D7 ↦ Proved; D8 ↦ Proved; D9 ↦ Proved }
+
+theorem digit_edge (d : Digit) : IsTrue (is_value_edge (digit_byte d)) =
+  match d { D0 ↦ Proved; D1 ↦ Proved; D2 ↦ Proved; D3 ↦ Proved; D4 ↦ Proved; D5 ↦ Proved; D6 ↦ Proved; D7 ↦ Proved; D8 ↦ Proved; D9 ↦ Proved }
+
+theorem nat_refl (n : Nat) : Equal Nat n n = Refl
+
+fn decimal_number (ds : List Digit) : Nat =
+  match ds {
+    Nil ↦ Zero;
+    Cons d rest ↦ add (decimal_shift (decimal_number rest)) (digit_value d)
+  }
+
+theorem shift_suc (a : Nat) : Equal Nat (decimal_shift (Suc a)) (add (decimal_shift a) n10) =
+  let x = mul n9 a;
+      u = add (add x n9) a;
+      v = add (add x a) n9 in
+    trans Nat (decimal_shift (Suc a)) (Suc u) (add (decimal_shift a) n10)
+      (nat_refl (Suc u))
+      (cong Nat Nat u v Suc
+        (trans Nat u (add x (add n9 a)) v
+          (sym Nat (add x (add n9 a)) u ((proof assoc for add) x n9 a))
+          (trans Nat (add x (add n9 a)) (add x (add a n9)) v
+            (cong Nat Nat (add n9 a) (add a n9) (add x) ((proof comm for add) n9 a))
+            ((proof assoc for add) x a n9))))
+
+theorem carry_value (a : Nat) (b : Nat) (h : Equal Nat b (Suc a))
+    : Equal Nat (decimal_shift b) (Suc (add (decimal_shift a) n9)) =
+  trans Nat (decimal_shift b) (decimal_shift (Suc a)) (add (decimal_shift a) n10)
+    (cong Nat Nat b (Suc a) decimal_shift h) (shift_suc a)
+
+theorem digit_suc_value (d : Digit) (rest : List Digit)
+    (ih : Equal Nat (decimal_number (succ_decimal rest)) (Suc (decimal_number rest)))
+    : Equal Nat (decimal_number (succ_decimal (Cons Digit d rest)))
+        (Suc (decimal_number (Cons Digit d rest))) =
+  match d {
+    D0 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) Zero));
+    D1 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n1));
+    D2 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n2));
+    D3 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n3));
+    D4 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n4));
+    D5 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n5));
+    D6 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n6));
+    D7 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n7));
+    D8 ↦ nat_refl (Suc (add (decimal_shift (decimal_number rest)) n8));
+    D9 ↦ carry_value (decimal_number rest) (decimal_number (succ_decimal rest)) ih
+  }
+
+theorem succ_decimal_value (ds : List Digit)
+    : Equal Nat (decimal_number (succ_decimal ds)) (Suc (decimal_number ds)) =
+  match ds {
+    Nil ↦ Proved;
+    Cons d rest ↦ digit_suc_value d rest (succ_decimal_value rest)
+  }
+
+theorem decimal_rev_value (n : Nat) : Equal Nat (decimal_number (decimal_rev n)) n =
+  match n {
+    Zero ↦ Proved;
+    Suc k ↦ trans Nat (decimal_number (succ_decimal (decimal_rev k))) (Suc (decimal_number (decimal_rev k))) (Suc k)
+      (succ_decimal_value (decimal_rev k)) (cong Nat Nat (decimal_number (decimal_rev k)) k Suc (decimal_rev_value k))
+  }
+
+theorem write_decimal_value (ds : List Digit)
+    : (acc : List Octet) → Equal Nat (full_decimal Zero (write_digits ds acc)) (full_decimal (decimal_number ds) acc) =
+  match ds {
+    Nil ↦ λacc. nat_refl (full_decimal Zero acc);
+    Cons d rest ↦ λacc.
+      let prior = decimal_number rest;
+          decoded = digit_nat (digit_byte d);
+          value = digit_value d;
+          wire = Cons Octet (digit_byte d) acc in
+        trans Nat (full_decimal Zero (write_digits rest wire)) (full_decimal prior wire)
+          (full_decimal (add (decimal_shift prior) value) acc)
+          (write_decimal_value rest wire)
+          (cong Nat Nat decoded value (λx. full_decimal (add (decimal_shift prior) x) acc) (digit_read d))
+  }
+
+theorem render_decimal_value (n : Nat) : Equal Nat (full_decimal Zero (render_decimal n)) n =
+  trans Nat (full_decimal Zero (render_decimal n)) (decimal_number (decimal_rev n)) n
+    (write_decimal_value (decimal_rev n) (Nil Octet)) (decimal_rev_value n)
 ```
 
 ## 3. Using it
