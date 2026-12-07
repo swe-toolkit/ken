@@ -173,6 +173,22 @@ name the public constructors from §1.1.
 - why: saturation does not end syntax validation; every remaining value
   octet must still be checked as a decimal digit.
 
+### stdlib/protocol-http1/equal-oversize-duplicate-refuses-by-allowance
+
+- spec: §1.2–§1.3 and §1.6.
+- promise class: durable invariant.
+- given: the ASCII octets
+  `GET / HTTP/1.1\r\nContent-Length: 99999999999999999999\r\n`
+  followed by `content-length: 99999999999999999999\r\n\r\n`, with
+  `MkAllowance 128 1024` and no body bytes.
+- expect: `ReadRefused RefusedBodyTooLarge`, not
+  `ReadRefused RefusedMalformed`.
+- control: the otherwise identical unequal-oversize case changes only
+  the final digit of the second declaration from `9` to `8` and returns
+  `ReadRefused RefusedMalformed`.
+- why: the declarations agree after normalization, so the reader reaches
+  the body-allowance check even though their common value exceeds `1024`.
+
 ### stdlib/protocol-http1/oversize-duplicate-remains-malformed
 
 - spec: §1.2–§1.3 and §1.6.
@@ -183,8 +199,11 @@ name the public constructors from §1.1.
   `MkAllowance 128 1024` and no body bytes.
 - expect: `ReadRefused RefusedMalformed`, not
   `ReadRefused RefusedBodyTooLarge`.
-- controls: the accepted PUT has equal repeated lengths; the valid
-  oversized single declaration above is refused as body-too-large.
+- controls: the otherwise identical equal-oversize case changes only
+  the final digit of the second declaration from `8` to `9` and returns
+  `ReadRefused RefusedBodyTooLarge`. The accepted PUT has equal repeated
+  lengths; the valid oversized single declaration above is refused as
+  body-too-large.
 - why: both declarations exceed the allowance, but their normalized
   digit sequences differ. Equal capped values do not make them agree.
 
