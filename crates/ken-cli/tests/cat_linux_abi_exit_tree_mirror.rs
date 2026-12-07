@@ -183,13 +183,14 @@ impl HostHandler for ScriptedHost {
 
 const REPO: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// Transition sentinel: retire or retarget when checked computational IH
-/// traversal admits the pair projection in `directory_edge`. A different
+/// Transition sentinel: retire or retarget when native erasure binds the
+/// checked recursive invocation in `walk_complete_batches`. A different
 /// first refusal is not evidence of this boundary.
 #[test]
-fn tree_mirror_native_refuses_missing_computational_ih_traversal() {
+fn tree_mirror_native_refuses_recursive_invocation_mismatch() {
     use ken_elaborator::checked_core::StableSymbol;
-    use ken_elaborator::compiler_driver::{CompilerDriverError, NativeProgramBuildError};
+    use ken_elaborator::compiler_driver::NativeProgramBuildError;
+    use ken_elaborator::erasure::ErasureError;
     use ken_runtime::boundary_resource_profile::{
         BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
         RuntimeResourceLimitsV2,
@@ -233,13 +234,12 @@ fn tree_mirror_native_refuses_missing_computational_ih_traversal() {
                 assert!(
                     matches!(
                         &error,
-                        NativeProgramBuildError::Driver(
-                            CompilerDriverError::MissingClosureMetadata {
-                                section: "checked computational IH runtime occurrence traversal",
-                                symbol,
-                            }
-                        ) if symbol == &StableSymbol::declaration(
-                            "native-program", &["Capability", "Filesystem", "TreeMirror"], "directory_edge",
+                        NativeProgramBuildError::Erasure(ErasureError::ExpressionLowering {
+                            symbol,
+                            lane: "checked_recursive_invocation_mismatch",
+                            ..
+                        }) if symbol == &StableSymbol::declaration(
+                            "native-program", &[], "walk_complete_batches",
                         )
                     ),
                     "first native build refusal changed: {error:?}"
