@@ -25,8 +25,8 @@ fragment suffixes are not accepted. For example, `/kv/a` names key `a`.
   These application errors do not close the connection.
 
 The program uses `Protocol.Http1.Message` for HTTP framing and responses and
-`Data.Serialization.JsonText` for JSON. Head and body allowances are 128
-bytes each (`head_allowance` and `body_allowance`). An HTTP framing refusal
+`Data.Serialization.JsonText` for JSON. The head allowance is 128 bytes and
+the body allowance is 1024 bytes. An HTTP framing refusal
 returns 400 for malformed input, 431 for an oversized head, or 413 for an
 oversized body; then it closes only that client connection. Complete requests
 on the same stream are answered in order, including when pipelined. Reply
@@ -35,7 +35,8 @@ length is emitted by `render_response`, not supplied by the service.
 As in [line_service](../line_service/README.md), a shared host buffer is used
 for frozen reads and short-write-complete replies. Each read takes up to 128
 bytes; an incomplete HTTP request stays with its own peer. The backing buffer
-is 1024 bytes. The service stops on SIGTERM, SIGINT, or after 128 readiness
+is 2048 bytes so a read-back reply has room for the version and HTTP headers.
+The service stops on SIGTERM, SIGINT, or after 128 readiness
 iterations. Use a short run; there is no idle timeout. State lives in that
 process only. This is not a persistence or load benchmark.
 

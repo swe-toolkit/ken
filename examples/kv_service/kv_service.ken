@@ -265,7 +265,9 @@ const n256 : Nat = add n128 n128
 
 const head_allowance : Nat = n128
 
-const body_allowance : Nat = n128
+const n512 : Nat = add n256 n256
+
+const body_allowance : Nat = add n512 n512
 
 const allowance : Allowance = MkAllowance head_allowance body_allowance
 
@@ -1080,7 +1082,7 @@ proc serve_set
             AFull
             (Result ResourceError (ResourceBracketResult Unit Unit))
             Body
-            (withBuffer AFull Unit Unit (1024 : Int) (serve_buffer cap address set claim))
+            (withBuffer AFull Unit Unit (2048 : Int) (serve_buffer cap address set claim))
             (λanswer.
               match settled answer {
                 True ↦ passed;

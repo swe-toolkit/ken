@@ -299,6 +299,35 @@ fn versioned_round_trip() {
     run.stop(libc::SIGTERM);
 }
 
+/// MEASURED: a 1024-octet PUT body and the exact JSON read back over the socket.
+/// CLAIMED: the service stores and returns a 1000-octet string at the body cap.
+/// GAP: this covers one ASCII value and the initial version, not every encoding.
+#[test]
+fn put_one_kib_body_and_read_back() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    let prefix = r#"{"replace":0,"value":""#;
+    let suffix = r#""}"#;
+    let value: String = ('0'..='9')
+        .cycle()
+        .take(1024 - prefix.len() - suffix.len())
+        .collect();
+    let body = format!("{prefix}{value}{suffix}");
+    // This debug PUT took 65 s from send to reply locally. Round twice that
+    // up to a full minute; keep the ordinary watchdog for the GET and EOF.
+    let put_reply_budget = Duration::from_secs(180);
+    peer.0
+        .get_ref()
+        .set_read_timeout(Some(put_reply_budget))
+        .unwrap();
+    peer.ask(&put(body.as_bytes()), 200, V1);
+    peer.0.get_ref().set_read_timeout(Some(IO)).unwrap();
+    let expected = format!(r#"{{"version":1,"value":"{value}"}}"#);
+    peer.ask(GET_A, 200, expected.as_bytes());
+    peer.finish();
+    run.stop(libc::SIGTERM);
+}
+
 /// MEASURED: exact stale/trailing/wrong-shape refusals and unchanged GET wire.
 /// CLAIMED: these refusals do not replace the entry or increment its version.
 /// GAP: a GET observes externally visible state for the exercised key only.
