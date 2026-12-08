@@ -1678,9 +1678,8 @@ impl<'a> Lowering<'a> {
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             // ⛔⛔ **The pending checked-recursion marker is CONSUMED here.**
             //
-            // ⚠ Every consumer this route diverts from reached
-            // `lower_recursive_declaration_call`, which consumes the marker on
-            // entry. A branch that returns before it would leave the marker set —
+            // `call_declaration_closure_unit` is the only consumer. A branch
+            // that returns before consuming the marker would leave it set —
             // to be picked up by whatever call came next, which
             // `consume_checked_recursive_invocation_call` would then report as a
             // marker "transplanted to another callee". That is a silent
