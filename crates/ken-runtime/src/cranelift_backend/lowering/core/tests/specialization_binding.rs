@@ -2975,6 +2975,7 @@ fn d4a_shifted_lowerable_fixture() -> RuntimeExpr {
                 body: d4a_parameter_match(RuntimeExpr::Var(3)),
             }],
             default: d4a_trap("d4a shifted lowerable"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
     }
 }
@@ -4430,6 +4431,7 @@ fn d8d_the_composed_binding_site_tracks_the_narrowed_intersection_route() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8d composed site".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let (result, _trace) =
         px8j_capture_source_trace(&deferred, false, "ken_d8d_composed_site");

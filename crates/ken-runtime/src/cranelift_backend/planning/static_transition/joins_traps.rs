@@ -1244,6 +1244,7 @@ mod tests {
                 },
             }],
             default: trap("inner match default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let expr = RuntimeExpr::Match {
             scrutinee: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(true))),
@@ -1253,6 +1254,7 @@ mod tests {
                 body: inner,
             }],
             default: trap("outer match default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let symbols = crate::NativeProcessSymbols::legacy_prelude();
         let plan = |forced: &BTreeSet<StaticOriginId>| {
@@ -1318,6 +1320,7 @@ mod tests {
                 vec![carried, specialized]
             },
             default: trap("D8 mixed join default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     }
 
@@ -1364,6 +1367,7 @@ mod tests {
                     vec![carried, specialized]
                 },
                 default: trap("D8 environment join default"),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }
     }
@@ -1417,6 +1421,7 @@ mod tests {
                     vec![carried_call, specialized]
                 },
                 default: trap("D8 bound callable join default"),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }
     }
@@ -1465,6 +1470,7 @@ mod tests {
                         vec![carried, specialized]
                     },
                     default: trap("D8 ABI parameter join default"),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }),
             }),
             args: vec![RuntimeExpr::Value(RuntimeValue::Int(11.into()))],
@@ -1657,6 +1663,7 @@ mod tests {
                 })
                 .collect(),
             default: trap("D8 all-trap default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let all_trap_plan = d8_functionized_plan(&all_trap).expect("all-trap plans");
         let all_trap_token = all_trap_plan

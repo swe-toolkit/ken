@@ -1,0 +1,17 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+fn total (xs : List Bytes) : Int = match xs {
+  Nil |-> (0 : Int);
+  Cons x rest |-> add_int (bytes_length x) (total rest)
+}
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  match input {
+    MkProcessInput arguments environment _ |->
+      host_pure AFull ExitCode (match eq_int (total arguments) (5 : Int) {
+        True |-> ExitCode.Success;
+        False |-> ExitCode.Failure 11
+      })
+  }

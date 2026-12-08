@@ -90,6 +90,7 @@ pub(super) enum SourceContinuation<'a> {
     /// undetectable here. One parent origin cannot.
     MatchScrutinee {
         cases: Vec<crate::RuntimeMatchCase>,
+        borrowed_lane: crate::BorrowedLaneAdmission,
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
@@ -288,6 +289,7 @@ enum SourceMatchStep<'a> {
 struct SourceMatchInput<'a> {
     selection: SourceMatchSelection,
     cases: Vec<crate::RuntimeMatchCase>,
+    borrowed_lane: crate::BorrowedLaneAdmission,
     default: RuntimeTrap,
     env: Vec<LoweringEnvironmentBinding>,
     static_origin: StaticOriginId,
@@ -1701,6 +1703,7 @@ impl<'a> Lowering<'a> {
             }
             SourceContinuation::MatchScrutinee {
                 cases,
+                borrowed_lane,
                 default,
                 env,
                 static_origin,
@@ -1708,7 +1711,7 @@ impl<'a> Lowering<'a> {
             } => {
                 control.continuation = *next;
                 match self.prepare_source_match(
-                    builder, value, incoming_route, incoming_role, cases,
+                    builder, value, incoming_route, incoming_role, cases, borrowed_lane,
                     default, env, static_origin, control,
                 )? {
                     SourceMatchStep::Continue(state) => state,
@@ -2915,6 +2918,7 @@ eliminated_origin: frame.static_origin,
         incoming_route: SourceComputationalAnswerRoute,
         incoming_role: EliminatorRole,
         cases: Vec<crate::RuntimeMatchCase>,
+        borrowed_lane: crate::BorrowedLaneAdmission,
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
@@ -3148,6 +3152,7 @@ eliminated_origin: static_origin,
         Ok(SourceMatchStep::Lower(Box::new(SourceMatchInput {
             selection,
             cases,
+            borrowed_lane,
             default,
             env,
             static_origin,
@@ -3160,7 +3165,7 @@ eliminated_origin: static_origin,
         builder: &mut FunctionBuilder<'_>,
         input: Box<SourceMatchInput<'b>>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let SourceMatchInput { selection, cases, default, env, static_origin, control } = *input;
+        let SourceMatchInput { selection, cases, borrowed_lane, default, env, static_origin, control } = *input;
         match selection {
             SourceMatchSelection::Nat { nat, structural } => self.lower_source_bounded_nat_match(
                 builder, nat, structural, &cases, &default, static_origin, &env, control,
@@ -3182,7 +3187,7 @@ eliminated_origin: static_origin,
                 builder, dynamic, &cases, &default, static_origin, &env, control,
             ),
             SourceMatchSelection::Carried(word) => self.lower_source_carried_match(
-                builder, word, &cases, &default, static_origin, &env, control,
+                builder, word, &cases, borrowed_lane, &default, static_origin, &env, control,
             ),
         }
     }
@@ -3460,10 +3465,12 @@ eliminated_origin: static_origin,
             RuntimeExpr::Match {
                 scrutinee,
                 cases,
+                borrowed_lane,
                 default,
             } => {
                 control.continuation = SourceContinuation::MatchScrutinee {
                     cases,
+                    borrowed_lane,
                     default,
                     env: env.clone(),
                     static_origin,
@@ -4322,6 +4329,7 @@ eliminated_origin: static_origin,
         builder: &mut FunctionBuilder<'_>,
         scrutinee: CarriedBoundaryWord,
         cases: &[crate::RuntimeMatchCase],
+        borrowed_lane: crate::BorrowedLaneAdmission,
         default: &RuntimeTrap,
         static_origin: StaticOriginId,
         env: &[LoweringEnvironmentBinding],
@@ -4338,6 +4346,7 @@ eliminated_origin: static_origin,
             builder,
             scrutinee,
             cases,
+            borrowed_lane,
             static_origin,
             suffix_control.continuation,
             &suffix_control.selected,
@@ -4486,6 +4495,7 @@ eliminated_origin: static_origin,
         builder: &mut FunctionBuilder<'_>,
         scrutinee: CarriedBoundaryWord,
         cases: &[crate::RuntimeMatchCase],
+        borrowed_lane: crate::BorrowedLaneAdmission,
         static_origin: StaticOriginId,
         continuation: SourceContinuation<'b>,
         selected: &'b SourceSelectedContinuation<'b>,
@@ -4531,6 +4541,7 @@ eliminated_origin: static_origin,
         // alone would wrongly demand borrowed identities of unrelated source
         // constructors, which is why this is decided from the cases.
         let admits_borrowed = self.process_object
+            && borrowed_lane == crate::BorrowedLaneAdmission::ByCaseFamily
             && descriptors
                 .iter()
                 .all(|descriptor| descriptor.borrowed.is_some());
@@ -6270,12 +6281,14 @@ impl<'a> Lowering<'a> {
             },
             SourceContinuation::MatchScrutinee {
                 cases,
+                borrowed_lane,
                 default,
                 env,
                 static_origin,
                 next,
             } => SourceContinuation::MatchScrutinee {
                 cases,
+                borrowed_lane,
                 default,
                 env,
                 static_origin,
@@ -6591,6 +6604,7 @@ impl<'a> Lowering<'a> {
             }
             SourceContinuation::MatchScrutinee {
                 cases,
+                borrowed_lane,
                 default,
                 env,
                 static_origin,
@@ -6600,6 +6614,7 @@ impl<'a> Lowering<'a> {
                 (
                     SourcePrefixTemplate::MatchScrutinee {
                         cases,
+                        borrowed_lane,
                         default,
                         env,
                         static_origin,
@@ -6757,12 +6772,14 @@ impl<'a> Lowering<'a> {
             },
             SourcePrefixTemplate::MatchScrutinee {
                 cases,
+                borrowed_lane,
                 default,
                 env,
                 static_origin,
                 next,
             } => SourceContinuation::MatchScrutinee {
                 cases: cases.clone(),
+                borrowed_lane: *borrowed_lane,
                 default: default.clone(),
                 env: env.clone(),
                 // D4: the template clone carries the origin with the cases. A

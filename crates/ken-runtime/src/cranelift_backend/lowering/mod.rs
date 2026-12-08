@@ -10578,6 +10578,7 @@ impl CarriedInvocationCoordinates {
 #[derive(Clone, Copy)]
 struct OrdinaryEliminatorFrame<'a> {
     cases: &'a [crate::RuntimeMatchCase],
+    borrowed_lane: crate::BorrowedLaneAdmission,
     default: &'a RuntimeTrap,
     env: &'a [LoweringEnvironmentBinding],
     /// The origin of the **match occurrence these cases belong to**. Case *i*'s
@@ -12660,6 +12661,7 @@ enum SourcePrefixTemplate {
     },
     MatchScrutinee {
         cases: Vec<crate::RuntimeMatchCase>,
+        borrowed_lane: crate::BorrowedLaneAdmission,
         default: RuntimeTrap,
         env: Vec<LoweringEnvironmentBinding>,
         static_origin: StaticOriginId,
@@ -12869,6 +12871,7 @@ enum ImmediateBinderEliminator<'a> {
     },
     Ordinary {
         cases: &'a [crate::RuntimeMatchCase],
+        borrowed_lane: crate::BorrowedLaneAdmission,
         default: &'a RuntimeTrap,
     },
     /// The wrapped form. ⛔ The match's own occurrence is **child 0 of the
@@ -12921,9 +12924,10 @@ fn immediate_binder_eliminator(
             scrutinee,
             cases,
             default,
+            borrowed_lane,
         } => (
             scrutinee.as_ref(),
-            ImmediateBinderEliminator::Ordinary { cases, default },
+            ImmediateBinderEliminator::Ordinary { cases, default, borrowed_lane: *borrowed_lane },
         ),
         _ => return None,
     };

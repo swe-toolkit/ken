@@ -254,6 +254,7 @@ fn run_checked_bounded_nat_fixture(
                                     },
                                 ],
                                 default: default.clone(),
+                                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                             },
                         },
                     ];
@@ -270,6 +271,7 @@ fn run_checked_bounded_nat_fixture(
                             scrutinee: Box::new(RuntimeExpr::Var(0)),
                             cases: cases.clone(),
                             default: default.clone(),
+                            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                         }));
                     let (plan, match_origin) = planned_root_occurrence(source_match);
                     compiler.static_transition_plan = plan;
@@ -332,10 +334,12 @@ fn run_checked_bounded_nat_fixture(
                                                 },
                                             ],
                                             default: default.clone(),
+                                            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                                         },
                                     },
                                 ],
                                 default: default.clone(),
+                                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                             },
                         },
                     ];
@@ -809,6 +813,7 @@ fn b2f_process_pair_fixture() -> RuntimeExpr {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "B2F process-pair capture default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }),
         args: Vec::new(),
@@ -859,6 +864,7 @@ fn b2f_carried_site_operand_fixture() -> RuntimeExpr {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "B2F carried site-operand default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }),
         args: Vec::new(),
@@ -1034,6 +1040,7 @@ fn directory_reply_fixture(symbols: &crate::NativeProcessSymbols) -> RuntimeExpr
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "directory probe must acquire a resource".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -1390,6 +1397,7 @@ fn borrowed_ingress_malformed_metadata_fails_closed() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "malformed process root".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     assert_eq!(run_borrowed_fixture(&expr, &malformed), -1);
     let null_fields = BorrowedFixtureValue {
@@ -1492,6 +1500,7 @@ fn borrowed_ingress_bytes_at_preserves_safe_none_bounds() {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "invalid bytes_at option".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }],
             },
         }],
@@ -1499,6 +1508,7 @@ fn borrowed_ingress_bytes_at_preserves_safe_none_bounds() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "invalid process input".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     assert_eq!(run_borrowed_fixture(&expr, &root), 7);
 }
@@ -1714,6 +1724,7 @@ fn abi_s6_mapping_limit_fixture(symbols: &crate::NativeProcessSymbols) -> Runtim
                         ),
                     }],
                     default: trap(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             crate::RuntimeMatchCase {
@@ -1723,6 +1734,7 @@ fn abi_s6_mapping_limit_fixture(symbols: &crate::NativeProcessSymbols) -> Runtim
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -1747,9 +1759,11 @@ fn abi_s6_mapping_kind_fixture(symbols: &crate::NativeProcessSymbols) -> Runtime
                     ),
                 }],
                 default: trap(),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -1782,12 +1796,15 @@ fn px11_release_kind_fixture(symbols: &crate::NativeProcessSymbols) -> RuntimeEx
                             }
                         }).collect(),
                         default: trap(),
+                        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                     },
                 }],
                 default: trap(),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -1951,6 +1968,7 @@ fn abi_s6_mapping_view_sequence(symbols: &crate::NativeProcessSymbols) -> Runtim
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let write = RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Effect {
@@ -1978,6 +1996,7 @@ fn abi_s6_mapping_view_sequence(symbols: &crate::NativeProcessSymbols) -> Runtim
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Effect {
@@ -2006,6 +2025,7 @@ fn abi_s6_mapping_view_sequence(symbols: &crate::NativeProcessSymbols) -> Runtim
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -2181,6 +2201,7 @@ fn px8_dynamic_read_residual_fixture(symbols: &crate::NativeProcessSymbols) -> R
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let body = RuntimeExpr::Match {
         scrutinee: Box::new(allocate()),
@@ -2200,6 +2221,7 @@ fn px8_dynamic_read_residual_fixture(symbols: &crate::NativeProcessSymbols) -> R
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Call {
         callee: Box::new(RuntimeExpr::LexicalClosure {
@@ -2439,6 +2461,7 @@ fn match_selected_call_returned_host_result_keeps_established_dynamic_lane() {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "static Bool default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }),
         args: vec![RuntimeExpr::Value(RuntimeValue::Int((0).into()))],
@@ -2643,6 +2666,7 @@ fn px8_resource_error_projection_fixture(
                         ),
                     }],
                     default: trap(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             crate::RuntimeMatchCase {
@@ -2652,6 +2676,7 @@ fn px8_resource_error_projection_fixture(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -2709,12 +2734,15 @@ fn px9_resource_origin_revoked_projection_fixture(
                             ),
                         }],
                         default: trap(),
+                        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                     },
                 }],
                 default: trap(),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Effect {
@@ -2730,6 +2758,7 @@ fn px9_resource_origin_revoked_projection_fixture(
             body: metadata,
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -2778,10 +2807,12 @@ fn wide_metadata_handle_expr(
                         RuntimeMatchCase { constructor: symbols.option_none.clone(), binders: 0, body: status(98) },
                     ],
                     default: trap(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let handle_result = RuntimeExpr::Effect {
         bracket_acquire: None,
@@ -2797,6 +2828,7 @@ fn wide_metadata_handle_expr(
             RuntimeMatchCase { constructor: symbols.result_err.clone(), binders: 1, body: status(97) },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let observe = if crossing {
         RuntimeExpr::Call {
@@ -2824,6 +2856,7 @@ fn wide_metadata_handle_expr(
             body,
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     allocate(observe)
 }
@@ -2939,10 +2972,12 @@ fn px8i_metadata_big_fixture(symbols: &crate::NativeProcessSymbols) -> RuntimeEx
                         ),
                     }],
                     default: trap(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Effect {
@@ -2965,6 +3000,7 @@ fn px8i_metadata_big_fixture(symbols: &crate::NativeProcessSymbols) -> RuntimeEx
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 fn run_px8n_read_arm_fixture(scenario: u64) -> (i64, Px8nHostReplyFixture) {
@@ -3001,6 +3037,7 @@ fn px8i_invalid_allocate(
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "PX8-I expected InvalidBounds".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             crate::RuntimeMatchCase {
@@ -3013,6 +3050,7 @@ fn px8i_invalid_allocate(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "PX8-I expected Result".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 fn px8n_read_arm_fixture(symbols: &crate::NativeProcessSymbols) -> RuntimeExpr {
@@ -3077,6 +3115,7 @@ fn px8n_read_arm_fixture_with_start(
             body: px8n_exact_nat(symbols, RuntimeExpr::Var(2), 1, exact),
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let read_some = px8n_failure(symbols, read_some);
     let progress = RuntimeExpr::Match {
@@ -3094,6 +3133,7 @@ fn px8n_read_arm_fixture_with_start(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let read_result = RuntimeExpr::Match {
         scrutinee: Box::new(read),
@@ -3110,6 +3150,7 @@ fn px8n_read_arm_fixture_with_start(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let second = RuntimeExpr::Match {
         scrutinee: Box::new(allocate()),
@@ -3126,6 +3167,7 @@ fn px8n_read_arm_fixture_with_start(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Match {
         scrutinee: Box::new(allocate()),
@@ -3142,6 +3184,7 @@ fn px8n_read_arm_fixture_with_start(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -3532,9 +3575,11 @@ fn px8n_write_arm_fixture_with_start(
                     body: px8n_failure(symbols, transfer_observation),
                 }],
                 default: trap(),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let error = RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Var(0)),
@@ -3547,6 +3592,7 @@ fn px8n_write_arm_fixture_with_start(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "PX8-N expected exact NoProgress".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let write_result = RuntimeExpr::Match {
         scrutinee: Box::new(write),
@@ -3563,6 +3609,7 @@ fn px8n_write_arm_fixture_with_start(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let second = RuntimeExpr::Match {
         scrutinee: Box::new(allocate()),
@@ -3579,6 +3626,7 @@ fn px8n_write_arm_fixture_with_start(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Match {
         scrutinee: Box::new(allocate()),
@@ -3595,6 +3643,7 @@ fn px8n_write_arm_fixture_with_start(
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -3652,6 +3701,7 @@ fn px8n_exact_nat(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: format!("PX8-N expected exact structural Nat depth {depth}"),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -3766,6 +3816,7 @@ fn d7_fs_write_at_carrier_fixture(symbols: &crate::NativeProcessSymbols) -> Runt
             },
         ],
         default: trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     bind(bind(host_result_closure_match(write)))
 }
@@ -4166,6 +4217,7 @@ fn buffer_freeze_pair_fixture(
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "freeze error is not InvalidBounds".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             crate::RuntimeMatchCase {
@@ -4178,6 +4230,7 @@ fn buffer_freeze_pair_fixture(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "freeze result default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Effect {
@@ -4210,6 +4263,7 @@ fn buffer_freeze_pair_fixture(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "allocate result default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -4919,6 +4973,7 @@ fn capacity_outcome_fixture(
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "capacity error was not InvalidBounds".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             crate::RuntimeMatchCase {
@@ -4934,6 +4989,7 @@ fn capacity_outcome_fixture(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "capacity result default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -5646,6 +5702,7 @@ fn ac1_sibling_declaration() -> RuntimeDeclaration {
                         body: RuntimeExpr::Var(0),
                     }],
                     default: ac1_sibling_default(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }),
             },
         },
@@ -6010,6 +6067,7 @@ fn console_outcome_fixture_for_stream(
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "console error was not IOError::Other".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             crate::RuntimeMatchCase {
@@ -6022,6 +6080,7 @@ fn console_outcome_fixture_for_stream(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "console result default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 

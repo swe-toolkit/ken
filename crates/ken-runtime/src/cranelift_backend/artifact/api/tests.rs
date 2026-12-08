@@ -193,6 +193,7 @@ fn nc22_cranelift_agrees_with_runtime_ir_report_for_broad_starter_shapes() {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "unexpected constructor".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }),
             }),
             args: vec![RuntimeExpr::Var(0)],
@@ -780,6 +781,7 @@ fn nc8_certificate_rejects_add_int_var_bound_to_bool_payload() {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "unused default".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         },
         observation: RuntimeObservation::Returned(RuntimeGroundValue::Int((2).into())),
     }];

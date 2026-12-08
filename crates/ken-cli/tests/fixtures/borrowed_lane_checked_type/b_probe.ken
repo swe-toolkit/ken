@@ -1,0 +1,17 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+data P = MkP Int
+
+fn total (ps : List P) : Int =
+  match ps {
+    Nil |-> (0 : Int);
+    Cons p rest |-> match p { MkP n |-> add_int n (total rest) }
+  }
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (match eq_int (total (Cons P (P.MkP 12) (Cons P (P.MkP 25) (Nil P)))) (37 : Int) {
+    True |-> ExitCode.Success;
+    False |-> ExitCode.Failure 11
+  })

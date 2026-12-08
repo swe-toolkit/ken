@@ -1,0 +1,11 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+import Protocol.Encoding.Crc32 (crc32, crc32_value)
+import Protocol.Encoding.Varint (Octet, MkOctet)
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (match eq_int (crc32_value (crc32 (Cons Octet (MkOctet True False False False True True False False) (Cons Octet (MkOctet False True False False True True False False) (Cons Octet (MkOctet True True False False True True False False) (Cons Octet (MkOctet False False True False True True False False) (Cons Octet (MkOctet True False True False True True False False) (Cons Octet (MkOctet False True True False True True False False) (Cons Octet (MkOctet True True True False True True False False) (Cons Octet (MkOctet False False False True True True False False) (Cons Octet (MkOctet True False False True True True False False) (Nil Octet)))))))))))) (3421780262 : Int) {
+    True |-> ExitCode.Failure 12;
+    False |-> ExitCode.Failure 11
+  })

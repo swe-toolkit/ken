@@ -4920,6 +4920,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
                 },
             ],
             default: trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         // Depth bookkeeping, stated because a wrong index is a silently different
         // fixture rather than an error: inside `bind(bind(_))` the inner buffer is

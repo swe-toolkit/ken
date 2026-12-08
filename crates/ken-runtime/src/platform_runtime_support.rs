@@ -697,6 +697,7 @@ fn collect_runtime_support_for_expr(
             scrutinee,
             cases,
             default,
+            ..
         } => {
             shapes.insert(PlatformRuntimeShape::PatternMatch);
             collect_runtime_support_for_expr(program, scrutinee, shapes, visiting)?;
@@ -1272,6 +1273,7 @@ mod tests {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "no Some case selected".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }),
             }),
             args: vec![RuntimeExpr::Value(RuntimeValue::Int((4).into()))],

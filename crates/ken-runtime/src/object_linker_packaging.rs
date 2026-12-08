@@ -4054,6 +4054,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "PX8-I exact comparison must return Bool".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let executable = build_process_starter_executable_artifact(&entry, &output_dir)
             .expect("PX8-I process starter links its private exact-Int support");
@@ -4114,6 +4115,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "invalid borrowed bytes_at result".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let argv_byte = RuntimeExpr::Match {
             scrutinee: Box::new(RuntimeExpr::Var(0)),
@@ -4126,6 +4128,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "missing process argument".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let environment_byte = |field: u32| RuntimeExpr::Match {
             scrutinee: Box::new(RuntimeExpr::Var(1)),
@@ -4143,12 +4146,14 @@ mod tests {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "environment head is not Prod".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             }],
             default: RuntimeTrap {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "environment is empty".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let equals = |value: RuntimeExpr, expected: i64| RuntimeExpr::PrimitiveCall {
             primitive: RuntimePrimitive {
@@ -4207,6 +4212,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "entry argument is not ProcessInput".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let executable = build_process_starter_executable_artifact(&entry, &output_dir)
             .expect("process starter links");
@@ -4388,6 +4394,7 @@ mod tests {
                     code: RuntimeTrapCode::ExplicitTrap,
                     message: "retained process root trap".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         );
         assert_eq!(retained_root_trap.status.code(), Some(1));
@@ -4788,6 +4795,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "resource stale-use result".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let release = RuntimeExpr::Match {
             scrutinee: Box::new(RuntimeExpr::Effect {
@@ -4813,6 +4821,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "resource release result".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let metadata = RuntimeExpr::Match {
             scrutinee: Box::new(RuntimeExpr::Effect {
@@ -4838,6 +4847,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "resource metadata result".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let entry = RuntimeExpr::Match {
             scrutinee: Box::new(RuntimeExpr::Effect {
@@ -4872,6 +4882,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "resource open result".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let output_dir = temp_output_dir("px7r-linked-resource");
         let executable = build_process_starter_executable_artifact(&entry, &output_dir)

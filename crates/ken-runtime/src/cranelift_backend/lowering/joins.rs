@@ -563,6 +563,7 @@ impl<'a> Lowering<'a> {
             builder: &mut FunctionBuilder<'_>,
             scrutinee: CarriedBoundaryWord,
             cases: &[crate::RuntimeMatchCase],
+            borrowed_lane: crate::BorrowedLaneAdmission,
             default: &RuntimeTrap,
             static_origin: StaticOriginId,
             env: &[LoweringEnvironmentBinding],
@@ -573,7 +574,7 @@ impl<'a> Lowering<'a> {
             // non-ordinary suffix lowers in this frame, as before.
             if let Some(after_join) = after_join {
                 return self.lower_carried_match_then_continue(
-                    builder, scrutinee, cases, default, static_origin, env, after_join,
+                    builder, scrutinee, cases, borrowed_lane, default, static_origin, env, after_join,
                 );
             }
             let composed_suffix = (!arm_suffix.is_empty()).then_some(arm_suffix);
@@ -799,6 +800,7 @@ impl<'a> Lowering<'a> {
             // runtime class test alone would incorrectly require borrowed
             // identities for unrelated source constructors.
             let admits_borrowed_input = self.process_object
+                && borrowed_lane == crate::BorrowedLaneAdmission::ByCaseFamily
                 && cases.iter().all(|case| {
                     borrowed_constructor_identity(&self.process_symbols, &case.constructor).is_some()
                 });
@@ -2427,13 +2429,14 @@ impl<'a> Lowering<'a> {
         builder: &mut FunctionBuilder<'_>,
         scrutinee: CarriedBoundaryWord,
         cases: &[crate::RuntimeMatchCase],
+        borrowed_lane: crate::BorrowedLaneAdmission,
         default: &RuntimeTrap,
         static_origin: StaticOriginId,
         env: &[LoweringEnvironmentBinding],
         after_join: &[EliminatorFrame<'_>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let joined =
-            self.lower_carried_match(builder, scrutinee, cases, default, static_origin, env, None)?;
+            self.lower_carried_match(builder, scrutinee, cases, borrowed_lane, default, static_origin, env, None)?;
         self.continue_joined_operand(builder, joined, Some(after_join))
     }
 

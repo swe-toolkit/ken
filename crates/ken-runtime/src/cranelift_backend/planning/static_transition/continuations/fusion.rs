@@ -2921,6 +2921,7 @@ mod tests {
                                 },
                             }],
                             default: trap(),
+                            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                         }),
                     },
                 },

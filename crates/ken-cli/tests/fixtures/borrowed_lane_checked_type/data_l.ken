@@ -1,0 +1,18 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+
+data L = LNil | LCons Bool L
+
+fn r (os : L) : Int =
+  match os {
+    LNil |-> (0 : Int);
+    LCons o rest |->
+      add_int (match o { True |-> (1 : Int); False |-> (0 : Int) }) (r rest)
+  }
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (match eq_int (r (L.LCons True L.LNil)) (1 : Int) {
+    True |-> ExitCode.Failure 12;
+    False |-> ExitCode.Failure 11
+  })

@@ -6110,6 +6110,7 @@ mod tests {
                 },
             ],
             default: trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let plan = super::super::plan_static_transition_graph(&root, &BTreeMap::new())
             .expect("two distinct result cases plan");
@@ -6270,6 +6271,7 @@ mod tests {
             scrutinee: Box::new(RuntimeExpr::Var(1)),
             cases: vec![host_response_case(constructor)],
             default: trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     }
 
@@ -6280,6 +6282,7 @@ mod tests {
             scrutinee: Box::new(RuntimeExpr::Var(1)),
             cases: vec![host_response_case(constructor), host_response_case(constructor)],
             default: trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let error = match super::super::plan_static_transition_graph(&root, &BTreeMap::new()) {
             Err(error) => error,
@@ -6301,6 +6304,7 @@ mod tests {
                 body: host_response_root("ctor:fixture::FSOp::Allocate"),
             }],
             default: trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let plan = super::super::plan_static_transition_graph(&root, &BTreeMap::new())
             .expect("the source-match wrapper is a representable planned expression");
@@ -6326,6 +6330,7 @@ mod tests {
             scrutinee: Box::new(RuntimeExpr::Var(binder)),
             cases: vec![host_response_case(constructor)],
             default: trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let dispatch = RuntimeExpr::If {
             scrutinee: Box::new(RuntimeExpr::Var(0)),
@@ -6341,6 +6346,7 @@ mod tests {
                     body: dispatch,
                 }],
                 default: trap(),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }
         } else {
             dispatch
@@ -6618,6 +6624,7 @@ mod tests {
                 },
             }],
             default: trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let declaration =
             super::super::tests::b2o_transparent_declaration(response_route);

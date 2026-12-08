@@ -291,6 +291,7 @@ fn run_dynamic_constructor_dispatch_fixture(
         scrutinee: Box::new(RuntimeExpr::Var(0)),
         cases: cases.clone(),
         default: default.clone(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let mut compiler = Lowering {
         scalar_operand_refused: false,
@@ -556,6 +557,7 @@ fn heterogeneous_later_ordinary_missing_selects_exact_default() {
     };
     let trap = select_ordinary_case(
         OrdinaryEliminatorFrame {
+            borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
             cases: &later_cases,
             default: &later_default,
             env: &[],
@@ -635,6 +637,7 @@ fn heterogeneous_first_ordinary_missing_selects_exact_default() {
     };
     let trap = select_ordinary_case(
         OrdinaryEliminatorFrame {
+            borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
             cases: &first_cases,
             default: &first_default,
             env: &[],
@@ -1098,6 +1101,7 @@ fn constructor_field_composes_through_computational_consumer() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "px7p computational field default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let expr = RuntimeExpr::ComputationalMatch {
         scrutinee: Box::new(RuntimeExpr::Construct {
@@ -1164,6 +1168,7 @@ fn constructor_field_recursive_ih_offset_selects_argument_binder() {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "px7p recursive selected-field default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: RuntimeTrap {
@@ -1196,6 +1201,7 @@ fn constructor_field_middle_binder_preserves_trailing_environment_order() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "px7p middle producer default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let expr = RuntimeExpr::ComputationalMatch {
         scrutinee: Box::new(RuntimeExpr::Construct {
@@ -1227,6 +1233,7 @@ fn constructor_field_middle_binder_preserves_trailing_environment_order() {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "px7p middle consumer default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: RuntimeTrap {
@@ -1425,6 +1432,7 @@ fn constructor_field_aggregate_unconsumed_sibling_refuses_nonexit_projection() {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "px7p prefix default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: RuntimeTrap {
@@ -1472,6 +1480,7 @@ fn constructor_field_host_result_stays_on_ordinary_dynamic_match() {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "px7p HostResult default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: RuntimeTrap {
@@ -1590,6 +1599,7 @@ fn heterogeneous_frame_environment_and_binder_order_are_preserved() {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "px7o binder-order inner default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }),
         args: vec![RuntimeExpr::Construct {
@@ -1667,6 +1677,7 @@ fn heterogeneous_final_kind_fixture(exit_code_filler: bool) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "px7o kind producer default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let inner_call = RuntimeExpr::Call {
         callee: Box::new(ordinary_match_closure(
@@ -1796,6 +1807,7 @@ fn pattern_default_trap_is_observation_not_backend_error() {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "no case selected".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         },
         observation: RuntimeObservation::Trapped(RuntimeTrap {
             code: RuntimeTrapCode::PatternMatchFailure,
@@ -1882,6 +1894,7 @@ fn nested_computational_fixture(
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "inner producer default".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }),
                 cases: inner_cases,
                 default: RuntimeTrap {
@@ -1968,6 +1981,7 @@ pub(in crate::cranelift_backend::lowering) fn heterogeneous_eliminator_fixture(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "px7o producer default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let inner_call = RuntimeExpr::Call {
         callee: Box::new(ordinary_match_closure(
@@ -2047,6 +2061,7 @@ fn constructor_field_selected_case_fixture(
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "px7p selected field default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: RuntimeTrap {
@@ -2117,6 +2132,7 @@ fn dynamic_io_error_match(producer: bool, ordinary_bool: bool) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "dynamic constructor producer default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let io_cases = symbols
         .io_errors
@@ -2157,12 +2173,14 @@ fn dynamic_io_error_match(producer: bool, ordinary_bool: bool) -> RuntimeExpr {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "dynamic IOError match default".to_string(),
                 },
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         }],
         default: RuntimeTrap {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "dynamic FileError match default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let result = RuntimeExpr::Match {
         scrutinee: Box::new(fs_read_effect()),
@@ -2194,6 +2212,7 @@ fn dynamic_io_error_match(producer: bool, ordinary_bool: bool) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "dynamic Result match default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     if producer {
         RuntimeExpr::ComputationalMatch {
@@ -2236,6 +2255,7 @@ fn dynamic_io_error_match(producer: bool, ordinary_bool: bool) -> RuntimeExpr {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "dynamic Bool consumer default".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     } else {
         result
@@ -3248,6 +3268,7 @@ fn d1_match_expr(cases: Vec<RuntimeMatchCase>) -> RuntimeExpr {
         scrutinee: Box::new(RuntimeExpr::Var(0)),
         cases,
         default: d1_carried_match_default(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -3287,6 +3308,7 @@ fn d1_compile_carried_match_consumer<'src>(
                 builder,
                 CarriedBoundaryWord { word: operands[0] },
                 cases,
+                crate::BorrowedLaneAdmission::ByCaseFamily,
                 default,
                 match_origin,
                 &[],
@@ -4027,6 +4049,7 @@ fn c2_ac4_runtime_host_result_selects_a_separately_generated_nested_payload() {
                         body: RuntimeExpr::Var(0),
                     }],
                     default: nested_default(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             RuntimeMatchCase {
@@ -4040,6 +4063,7 @@ fn c2_ac4_runtime_host_result_selects_a_separately_generated_nested_payload() {
                         body: RuntimeExpr::Var(0),
                     }],
                     default: nested_default(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
         ],
@@ -4047,6 +4071,7 @@ fn c2_ac4_runtime_host_result_selects_a_separately_generated_nested_payload() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "C2 HostResult default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let ordinary_producer_expr = RuntimeExpr::Construct {
         constructor: symbols.result_ok.clone(),
@@ -4445,6 +4470,7 @@ fn c2_ac4_runtime_host_result_selects_a_separately_generated_nested_payload() {
                     RuntimeExpr::Match { ref cases, .. } => cases,
                     _ => unreachable!("fixture is a Match"),
                 },
+                crate::BorrowedLaneAdmission::ByCaseFamily,
                 &RuntimeTrap {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "C2 HostResult default".to_string(),
@@ -5130,6 +5156,7 @@ fn ac_c7_match_edge(scrutinee: &str, inner: &str) -> (i64, u64, u64) {
                 },
             ],
             default: ac_c7_trap(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
     };
     let RuntimeExpr::Let {
@@ -5766,6 +5793,7 @@ fn ac1_source_machine_carried_match(cases: Vec<crate::RuntimeMatchCase>) -> Runt
         scrutinee: Box::new(RuntimeExpr::Var(1)),
         cases,
         default: ac_c7_trap(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -7188,6 +7216,7 @@ fn checked_transport_mixed_invocation_return_fixture() -> RuntimeExpr {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "mixed checked-IH Bool producer".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
         cases: vec![
             RuntimeMatchCase {
@@ -7211,6 +7240,7 @@ fn checked_transport_mixed_invocation_return_fixture() -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "mixed checked-IH Option consumer".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     fixture
 }
@@ -8150,6 +8180,7 @@ fn static_worker_fails_closed_as_match_scrutinee() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "worker scrutinee control".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let error = expect_lowering_rejection(lower_against_static_worker(
         &subject,
@@ -10284,6 +10315,7 @@ fn composed_borrowed_option_result(present: bool, has_suffix: bool) -> i64 {
             case(some, 1, if has_suffix { construct("fixture::Found", vec![RuntimeExpr::Var(0)]) } else { RuntimeExpr::Var(0) }),
         ],
         default: default.clone(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let fixture = if has_suffix {
         RuntimeExpr::Match {
@@ -10293,12 +10325,13 @@ fn composed_borrowed_option_result(present: bool, has_suffix: bool) -> i64 {
                 case("fixture::Found", 1, RuntimeExpr::Var(0)),
             ],
             default: default.clone(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     } else {
         inner
     };
     let (plan, root) = planned_root_occurrence(&fixture);
-    let RuntimeExpr::Match { cases, default, scrutinee } = &fixture else { unreachable!() };
+    let RuntimeExpr::Match { cases, default, scrutinee, .. } = &fixture else { unreachable!() };
     let (head_cases, head_default, head_origin) = if has_suffix {
         let RuntimeExpr::Match { cases, default, .. } = scrutinee.as_ref() else { unreachable!() };
         (cases, default, plan.child_static_origin(root, 0).expect("planned inner match"))
@@ -10322,10 +10355,12 @@ fn composed_borrowed_option_result(present: bool, has_suffix: bool) -> i64 {
         });
         let frames = [
             EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
+                borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
                 cases: head_cases, default: head_default, env: &[], static_origin: head_origin,
                 retained_scrutinee_index: None, deferred_constructor_case: None,
             }),
             EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
+                borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
                 cases, default, env: &[], static_origin: root,
                 retained_scrutinee_index: None, deferred_constructor_case: None,
             }),

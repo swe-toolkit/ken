@@ -1285,6 +1285,7 @@ impl<'a> RuntimeIrEvaluatorState<'a> {
                 scrutinee,
                 cases,
                 default,
+                ..
             } => {
                 let scrutinee = match value_or_trap(self.eval_expr(scrutinee, env)?)? {
                     Ok(value) => value,

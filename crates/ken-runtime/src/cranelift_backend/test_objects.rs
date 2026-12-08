@@ -164,6 +164,7 @@ fn px8tr_nested_post_effect_fixture() -> (
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "PX8-TR Result default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let terminal_body = RuntimeExpr::Let {
         value: Box::new(RuntimeExpr::Effect {

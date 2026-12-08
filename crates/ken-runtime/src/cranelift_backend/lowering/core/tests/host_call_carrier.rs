@@ -65,6 +65,7 @@ fn a_trap_arm_and_its_trap_free_twin_both_functionize() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "trap-twin default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let without_trap = fixture(false);
     let with_trap = fixture(true);
@@ -176,6 +177,7 @@ fn trap_exit_fixture(trapping: bool) -> RuntimeExample {
                             code: RuntimeTrapCode::PatternMatchFailure,
                             message: "functionized trap-exit default".to_string(),
                         },
+                        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                     }),
                 }),
                 args: Vec::new(),
@@ -363,6 +365,7 @@ fn the_generated_root_translates_a_runtime_reached_trap_exactly() {
             }),
             cases: Vec::new(),
             default: trap.clone(),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         },
         observation: RuntimeObservation::Trapped(trap),
     };
@@ -1767,6 +1770,7 @@ fn d8_mixed_host_result_join_fixture(swapped: bool) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8 mixed HostResult default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -1948,6 +1952,7 @@ fn d8_known_bool_match_with_dead_join_case(selected: bool) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8 known Bool match default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -1977,6 +1982,7 @@ fn d8_known_constructor_match_with_dead_join_case(matching: bool) -> RuntimeExpr
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8 known constructor match default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -2036,6 +2042,7 @@ fn d8_producer_match_with_dead_join_case(constructor_scrutinee: bool) -> Runtime
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "D8 producer match default".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
         cases: vec![RuntimeMatchCase {
             constructor: "ctor:fixture::D8::Wrap".to_string(),
@@ -2046,6 +2053,7 @@ fn d8_producer_match_with_dead_join_case(constructor_scrutinee: bool) -> Runtime
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8 producer consumer default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -2075,6 +2083,7 @@ fn d8_producer_no_match_with_dead_join_case() -> RuntimeExpr {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "D8 producer no-match default".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
         cases: vec![RuntimeMatchCase {
             constructor: "ctor:fixture::D8::Wrap".to_string(),
@@ -2085,6 +2094,7 @@ fn d8_producer_no_match_with_dead_join_case() -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8 producer no-match consumer default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -3363,6 +3373,7 @@ fn rt_match_scrutinee_recursor_executable() -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "rt match scrutinee recursor".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -4082,6 +4093,7 @@ fn recursive_closure_argument_preserves_a_literal_capture() {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "literal capture fuel is a Bool".to_owned(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }),
             },
         },
