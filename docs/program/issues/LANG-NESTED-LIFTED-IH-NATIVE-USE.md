@@ -78,3 +78,15 @@ change.
   the auxiliary family with the lifted binder as scrutinee (a8,
   `Tree::Node` lifted=[0]); and t0's deepen locate (`Node` direct=[]
   lifted=[1], `Match(List#1, Var(2))`).
+- **Rows moved by the six-row disposition** (Architect
+  `evt_42z3f6haqcgc3`, adopted by the Steward). NESTED-INDUCTIVE's CI
+  repair pins these as refusals or partial controls; this WP completes
+  them:
+  - d1b role-b on the liftSize target, with the executable set exactly
+    {liftAdd, liftSize}, plus its halves 2 and 3;
+  - the D5 package's single StructuralNat carried-arm arrival;
+  - the D4 ABI vector [(1,2,true),(1,2,true)], with the D5
+    SourceMachineSelector / ComputationalRecursorClosure refusal and
+    the Match "scrutinee is not a constructor value" emission refusal
+    turned into runs or ruled boundaries;
+  - C1 relation 6 and the IH-marker sentinel, under both selections.
