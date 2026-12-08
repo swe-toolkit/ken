@@ -3,7 +3,7 @@
 //!
 //! **Three things asserted together, and only one of them is new.**
 //!
-//! 1. the executable declaration set is still exactly `liftAdd` and `liftSize`;
+//! 1. the executable declaration set is exactly `liftAdd`;
 //! 2. `checked_core.data_metadata` still carries the exact Nat family and pair
 //!    with their audit facts;
 //! 3. the **typed** `checked_core.runtime_symbols` record decodes to exactly
@@ -67,9 +67,11 @@ fn decl_symbol(package: &str, name: &str) -> StableSymbol {
     StableSymbol::declaration(package, &[], name)
 }
 
-/// Erase the real `D5` package for its `liftSize` target.
+/// Erase the real `D5` package for its `liftAdd` target.
 fn erased_d5_program() -> RuntimeProgram {
-    let target = decl_symbol(PACKAGE, "liftSize");
+    // liftSize's One arm uses a lifted IH, which erasure refuses with
+    // nested_lifted_ih_use. liftAdd tests role decoding on the same package.
+    let target = decl_symbol(PACKAGE, "liftAdd");
     let out = compile_ken_package_sources(
         &CompilerManifest::new(PACKAGE, Vec::new()),
         vec![CompilerSource::new(
@@ -104,15 +106,11 @@ fn d1b_role_b_erasure_carries_the_exact_nat_role_identity_without_widening_the_c
         .map(|declaration| declaration.symbol.as_str())
         .collect();
     let expected_add = decl_symbol(PACKAGE, "liftAdd").to_string();
-    let expected_size = decl_symbol(PACKAGE, "liftSize").to_string();
-    let mut sorted = executable.clone();
-    sorted.sort_unstable();
-    let mut expected = vec![expected_add.as_str(), expected_size.as_str()];
-    expected.sort_unstable();
     assert_eq!(
-        sorted, expected,
-        "the executable declaration set must remain exactly liftAdd and liftSize -- carrying the \
-         role record must not add Data declarations to the executable closure"
+        executable,
+        vec![expected_add.as_str()],
+        "the executable declaration set must be exactly liftAdd -- carrying the role record \
+         must not add Data declarations to the executable closure"
     );
 
     // ── HALF 2: checked-core data metadata still carries the Nat facts ───────

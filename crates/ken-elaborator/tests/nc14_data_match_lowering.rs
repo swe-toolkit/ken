@@ -201,30 +201,6 @@ fn nested_checked_runtime_program_for_source(
     .clone()
 }
 
-fn nested_unplanned_runtime_program_for_source(
-    package_name: &str,
-    target_name: &str,
-    source: &str,
-) -> RuntimeProgram {
-    let target = decl_symbol(package_name, target_name);
-    let out = compile_ken_package_sources(
-        &CompilerManifest::new(package_name, Vec::new()),
-        vec![CompilerSource::new("src/main.ken", source)],
-        TargetSelector::StableSymbol {
-            package_identity: StableSymbol::new(
-                SymbolNamespace::Module,
-                vec![package_name.to_string()],
-            ),
-            symbol: target,
-            kind: CompilerTargetKind::Executable,
-        },
-    )
-    .expect("recursive source emits checked core");
-    let closure = out.closures.first().expect("selected target closure");
-    erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter())
-        .expect("the unplanned control erases")
-}
-
 fn assert_nested_checked_pipeline_nat(
     package_name: &str,
     target_name: &str,
@@ -314,92 +290,35 @@ fn liftrose_synthetic_witness_closes_owner_two_required_joins() {
 
 #[test]
 fn checked_ih_abi_and_match_refusal_site_are_discriminated_before_authority() {
-    // Promise class: normative compatibility vector. The selected static case
-    // contributes one matched field followed by two captures; their positions
-    // are the declared unit-call ABI, not an incidental vector length.
-    //
-    // The unplanned twin is deliberate: D4's vector is constructed before the
-    // authority stop, and the same-seat negative keeps the source-machine
-    // refusal live after the planned twin forwards its RecursiveBackedge.
+    // Transition sentinel: the D4 ABI and D5 selector/emission refusals move
+    // to LANG-NESTED-LIFTED-IH-NATIVE-USE. Here we observe only the earlier
+    // plain-erasure refusal, not ABI construction or object emission.
     let package_name = "nested_inductive_native_unplanned_control_pkg";
-    let target_name = "liftSizeResult";
-    let expected = 3;
-    let mut program = nested_unplanned_runtime_program_for_source(
-        package_name,
-        target_name,
-        NESTED_LIFT_NAT_THREE_SOURCE,
-    );
-    let target = decl_symbol(package_name, target_name);
-    let example = ken_runtime::RuntimeExample {
-        name: "checked-ih-unplanned-abi-control".to_string(),
-        checked_core_shape: "unplanned nested-inductive control".to_string(),
-        ir: lowered_body(&program, &target),
-        observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
-            constructor: StableSymbol::constructor(
-                &decl_symbol(package_name, "Nat"),
-                if expected == 0 { "Zero" } else { "Suc" },
-            )
-            .to_string(),
-            args: Vec::new(),
-        }),
-    };
-    program.examples = vec![example.clone()];
-    let runtime = runtime_ir_report_for_example(&program, &example, "checked-IH D4/D5 control");
-    let scope = ken_runtime::checked_ih_realization_observation_scope();
-    let native = ken_runtime::emit_runtime_ir_object_with_cranelift(
-        &program,
-        &runtime,
-        &ken_runtime::NativeSeedEnvironment::empty(
-            ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-        ),
-        "ken_checked_ih_unplanned_control",
-    );
-    let observations = scope.finish();
-    let abi = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::StaticMatchCaseCallAbi {
-                matched_field_count,
-                capture_count,
-                matched_field_prefix_in_source_order,
-            } => Some((
-                *matched_field_count,
-                *capture_count,
-                *matched_field_prefix_in_source_order,
-            )),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        abi,
-        vec![(1, 2, true), (1, 2, true)],
-        "D4 observes both non-degenerate constructions and pins matched fields before captures: \
-         {observations:#?}"
-    );
-    let refusals = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::MatchRefusal { site, operand_kind } => {
-                Some((*site, *operand_kind))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        refusals,
-        vec![(
-            ken_runtime::CheckedIhMatchRefusalSite::SourceMachineSelector,
-            "ComputationalRecursorClosure",
-        )],
-        "D5 must identify the source-machine emitter and its unrealized capsule: \
-         {observations:#?}"
-    );
-    assert!(matches!(
-        native,
-        Err(ken_runtime::CraneliftBackendError::Unsupported(refusal))
-            if refusal.construct == "Match"
-                && refusal.reason == "scrutinee is not a constructor value"
-    ));
+    let out = compile_ken_package_sources(
+        &CompilerManifest::new(package_name, Vec::new()),
+        vec![CompilerSource::new("src/main.ken", NESTED_LIFT_NAT_THREE_SOURCE)],
+        TargetSelector::StableSymbol {
+            package_identity: StableSymbol::new(
+                SymbolNamespace::Module,
+                vec![package_name.to_string()],
+            ),
+            symbol: decl_symbol(package_name, "liftSizeResult"),
+            kind: CompilerTargetKind::Executable,
+        },
+    )
+    .expect("recursive source emits checked core");
+    let closure = out.closures.first().expect("selected target closure");
+    match erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter()) {
+        Err(ErasureError::ExpressionLowering { symbol, lane, reason }) => {
+            assert_eq!(symbol, decl_symbol(package_name, "liftSize"));
+            assert_eq!(lane, "nested_lifted_ih_use");
+            assert_eq!(reason, format!(
+                "branch for constructor ctor:{package_name}::LiftRose::LiftNode uses an IH in a lifted method telescope"
+            ));
+        }
+        Err(other) => panic!("unplanned control: unexpected erasure error: {other:?}"),
+        Ok(_) => panic!("unplanned control: plain erasure admitted a live lifted IH"),
+    }
 }
 
 #[test]
@@ -504,15 +423,7 @@ fn runtime_ir_report_for_example(
     }
 }
 
-#[test]
-fn d5_native_scalar_merge_admits_checked_structural_nat() {
-    // Promise class: durable invariant. The package-backed D5 source has one
-    // Nat-valued carried Match arm. Its exact checked constructor authority
-    // must fold that operand to StructuralNat before the scalar merge; later
-    // native stages are deliberately outside this assertion.
-    let package = "nested_inductive_pkg";
-    let target_name = "liftSize";
-    let source = "data Bag (a : Type) : Type where { \
+const NESTED_D5_SOURCE: &str = "data Bag (a : Type) : Type where { \
           Empty : Bag a ; One : a -> Bag a ; Join : a -> a -> Bag a \
         }\n\
         data LiftRose = LiftLeaf | LiftNode (Bag LiftRose)\n\
@@ -529,73 +440,87 @@ fn d5_native_scalar_merge_admits_checked_structural_nat() {
         }\n\
         const liftSizeResult : Nat = liftSize \
           (LiftNode (Join LiftRose LiftLeaf (LiftNode (Empty LiftRose))))";
-    let mut program = nested_checked_runtime_program_for_source(package, target_name, source);
-    let rose = decl_symbol(package, "LiftRose");
-    let bag = decl_symbol(package, "Bag");
-    let leaf = RuntimeExpr::Construct {
-        constructor: StableSymbol::constructor(&rose, "LiftLeaf").to_string(),
-        args: Vec::new(),
-    };
-    let empty = RuntimeExpr::Construct {
-        constructor: StableSymbol::constructor(&bag, "Empty").to_string(),
-        args: Vec::new(),
-    };
-    let sample = RuntimeExpr::Construct {
-        constructor: StableSymbol::constructor(&rose, "LiftNode").to_string(),
-        args: vec![RuntimeExpr::Construct {
-            constructor: StableSymbol::constructor(&bag, "Join").to_string(),
-            args: vec![
-                leaf,
-                RuntimeExpr::Construct {
-                    constructor: StableSymbol::constructor(&rose, "LiftNode").to_string(),
-                    args: vec![empty],
-                },
-            ],
-        }],
-    };
-    let ir = RuntimeExpr::Call {
-        callee: Box::new(RuntimeExpr::DeclarationRef {
-            symbol: decl_symbol(package, target_name).to_string(),
-        }),
-        args: vec![sample],
-    };
-    program.declarations.retain(|declaration| {
-        declaration.symbol == decl_symbol(package, "liftAdd").to_string()
-            || declaration.symbol == decl_symbol(package, "liftSize").to_string()
-    });
+
+#[test]
+fn d5_native_scalar_merge_admits_checked_structural_nat() {
+    // Transition sentinel: this D5 fixture refuses before scalar merge.
+    // Its arrival obligation moves to LANG-NESTED-LIFTED-IH-NATIVE-USE;
+    // checked_nat_carried_arm_admits_structural_nat pins admission here.
+    let package = "nested_inductive_pkg";
+    match prepare_native_target_sources(
+        &CompilerManifest::new(package, Vec::new()),
+        vec![CompilerSource::new("src/main.ken", NESTED_D5_SOURCE)],
+        TargetSelector::StableSymbol {
+            package_identity: StableSymbol::new(
+                SymbolNamespace::Module,
+                vec![package.to_string()],
+            ),
+            symbol: decl_symbol(package, "liftSize"),
+            kind: CompilerTargetKind::Executable,
+        },
+    ) {
+        Err(NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
+            section,
+            symbol,
+        })) => {
+            assert_eq!(section, "nested_lifted_ih_use");
+            assert_eq!(symbol, decl_symbol(package, "liftSize"));
+        }
+        Err(other) => panic!("d5: unexpected preparation refusal: {other:?}"),
+        Ok(_) => panic!("d5: native preparation accepted a lifted IH use"),
+    }
+}
+
+#[test]
+fn checked_nat_carried_arm_admits_structural_nat() {
+    // Promise class: durable invariant. Together with the Peanoish twin,
+    // this pins checked Nat identity, not constructor shape, as authority.
+    let package = "dasm_c2_nat_pkg";
+    let source = "data Switch = Hit | Miss\n\
+        fn target (switch : Switch) : Nat = match switch { \
+          Hit |-> Suc Zero ; Miss |-> Zero \
+        }";
+    let mut program = nested_checked_runtime_program_for_source(package, "target", source);
+    program
+        .declarations
+        .retain(|declaration| declaration.symbol == decl_symbol(package, "target").to_string());
+    let switch = decl_symbol(package, "Switch");
+    let nat = decl_symbol(package, "Nat");
+    let nat_zero = StableSymbol::constructor(&nat, "Zero").to_string();
+    let nat_suc = StableSymbol::constructor(&nat, "Suc").to_string();
     let example = ken_runtime::RuntimeExample {
-        name: "dasm-c2-structural-nat".to_string(),
-        checked_core_shape: "nested-inductive-nat-three".to_string(),
-        ir,
+        name: "dasm-c2-checked-nat".to_string(),
+        checked_core_shape: "checked Nat in a carried Match arm".to_string(),
+        ir: RuntimeExpr::Call {
+            callee: Box::new(RuntimeExpr::DeclarationRef {
+                symbol: decl_symbol(package, "target").to_string(),
+            }),
+            args: vec![RuntimeExpr::Construct {
+                constructor: StableSymbol::constructor(&switch, "Hit").to_string(),
+                args: Vec::new(),
+            }],
+        },
         observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
-            constructor: format!("ctor:{package}::Nat::Suc"),
-            args: vec![],
+            constructor: nat_suc.clone(),
+            args: Vec::new(),
         }),
     };
     let observations =
-        scalar_merge_observations_for_program(&mut program, example, "ken_dasm_c2_structural_nat");
-    let d5_arrivals = observations
+        scalar_merge_observations_for_program(&mut program, example, "ken_dasm_c2_checked_nat");
+    let arrivals = observations
         .iter()
         .filter(|observation| {
             observation.construct == "a carried `Match` arm"
                 && observation.operand_kind == "StructuralNat"
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        d5_arrivals.len(),
-        1,
-        "the real D5 fixture has one Nat-valued carried Match arm: {observations:#?}"
-    );
+    // Both arms, Hit -> Suc Zero and Miss -> Zero, reach this merge once.
+    assert_eq!(arrivals.len(), 2, "checked Nat carried arms: {observations:#?}");
     assert!(
-        d5_arrivals[0].admitted,
-        "the exact StructuralNat operand must be admitted at the scalar merge"
+        arrivals.iter().all(|arrival| arrival.admitted && arrival.constructor.is_none()),
+        "every checked-Nat carried arm must be admitted as StructuralNat without a retained \
+         constructor identity: {observations:#?}"
     );
-    assert_eq!(
-        d5_arrivals[0].constructor, None,
-        "StructuralNat must not retain an unfolded constructor identity"
-    );
-    let nat_zero = StableSymbol::constructor(&decl_symbol(package, "Nat"), "Zero").to_string();
-    let nat_suc = StableSymbol::constructor(&decl_symbol(package, "Nat"), "Suc").to_string();
     assert!(
         observations.iter().all(|observation| {
             observation.constructor.as_deref() != Some(nat_zero.as_str())
