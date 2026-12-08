@@ -6825,18 +6825,18 @@ impl<'a> Lowering<'a> {
                 body,
             }) => {
                 // `RT-DECL-CLOSURE-PORT` `D4`, consumer 2 of 3.
-                let args = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, argument)| {
-                                let argument = self.child_occurrence(
-                                    static_origin,
-                                    1 + position,
-                                    argument,
-                                )?;
-                        self.lower_declaration_argument(builder, reference, position, argument, producer_env)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut call_args = Vec::with_capacity(args.len());
+                for (position, argument) in args.iter().enumerate() {
+                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.lower_declaration_argument(builder, reference, position, argument, producer_env)?;
+                    if let LoweringEnvironmentBinding::Value(value) = &argument {
+                        if let Some(dead) = protocol_only_child(value) {
+                            return Ok(dead);
+                        }
+                    }
+                    call_args.push(argument);
+                }
+                let args = call_args;
                 // `RT-DECL-CLOSURE-PORT` `D4`, consumer 2 of 3. The declared
                 // unit returns its tree; the pending eliminators still receive
                 // it, exactly as the `Closure` arm composes its invocation.
@@ -6867,21 +6867,22 @@ impl<'a> Lowering<'a> {
                         ),
                     ));
                 }
-                let mut call_inputs = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, arg)| {
-                        let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
-                        let lowered = self.lower_expr(builder, arg, producer_env)?;
-                        Ok(match lowered {
-                            LoweringOperand::Carried(word) => LoweringOperand::Carried(word),
-                            LoweringOperand::Residual(residual) => LoweringOperand::Residual(residual),
-                            LoweringOperand::Specialized(value) => LoweringOperand::Carried(
-                                self.transfer_into_carrier(builder, arg.static_origin, &value)?,
-                            ),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut call_inputs = Vec::with_capacity(args.len());
+                for (position, arg) in args.iter().enumerate() {
+                    let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
+                    let lowered = self.lower_expr(builder, arg, producer_env)?;
+                    if let Some(dead) = protocol_only_child(&lowered) {
+                        return Ok(dead);
+                    }
+                    let carried = match lowered {
+                        LoweringOperand::Carried(word) => LoweringOperand::Carried(word),
+                        LoweringOperand::Residual(residual) => LoweringOperand::Residual(residual),
+                        LoweringOperand::Specialized(value) => LoweringOperand::Carried(
+                            self.transfer_into_carrier(builder, arg.static_origin, &value)?,
+                        ),
+                    };
+                    call_inputs.push(carried);
+                }
                 // These operands serve two different roles below: a
                 // unit call's ordered inputs, and the prefix of a
                 // lexical environment. They stay operands here, and
@@ -7157,21 +7158,22 @@ impl<'a> Lowering<'a> {
                         ),
                     ));
                 }
-                let mut call_inputs = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, arg)| {
-                        let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
-                        let lowered = self.lower_expr(builder, arg, producer_env)?;
-                        Ok(match lowered {
-                            LoweringOperand::Carried(word) => LoweringOperand::Carried(word),
-                            LoweringOperand::Residual(residual) => LoweringOperand::Residual(residual),
-                            LoweringOperand::Specialized(value) => LoweringOperand::Carried(
-                                self.transfer_into_carrier(builder, arg.static_origin, &value)?,
-                            ),
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut call_inputs = Vec::with_capacity(args.len());
+                for (position, arg) in args.iter().enumerate() {
+                    let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
+                    let lowered = self.lower_expr(builder, arg, producer_env)?;
+                    if let Some(dead) = protocol_only_child(&lowered) {
+                        return Ok(dead);
+                    }
+                    let carried = match lowered {
+                        LoweringOperand::Carried(word) => LoweringOperand::Carried(word),
+                        LoweringOperand::Residual(residual) => LoweringOperand::Residual(residual),
+                        LoweringOperand::Specialized(value) => LoweringOperand::Carried(
+                            self.transfer_into_carrier(builder, arg.static_origin, &value)?,
+                        ),
+                    };
+                    call_inputs.push(carried);
+                }
                 // Two roles, as above: ordered unit-call inputs, or the
                 // prefix of a lexical environment. Only the second
                 // crosses the binding authority.
@@ -7582,12 +7584,10 @@ impl<'a> Lowering<'a> {
                     HandlerOwnedDeferredResponseMutation::SuppressBracketInPlaceContinuation,
                 ) => {}
                 BracketSettlementMode::InPlace => {
-                    let lowered_args = args.iter().enumerate()
-                        .map(|(position, arg)| {
-                            let arg = self.child_occurrence(static_origin, position, arg)?;
-                            self.lower_expr(builder, arg, producer_env)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+                        std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
+                        std::ops::ControlFlow::Continue(args) => args,
+                    };
                     let (body, env) =
                         self.settle_bracket_at_source(builder, &region, &lowered_args)?;
                     return Ok(ProducerTrampolineStep::Continue(Box::new(
@@ -7599,12 +7599,10 @@ impl<'a> Lowering<'a> {
                     )));
                 }
                 BracketSettlementMode::Deferred if region.is_nested() => {
-                    let lowered_args = args.iter().enumerate()
-                        .map(|(position, arg)| {
-                            let arg = self.child_occurrence(static_origin, position, arg)?;
-                            self.lower_expr(builder, arg, producer_env)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
+                    let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+                        std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
+                        std::ops::ControlFlow::Continue(args) => args,
+                    };
                     let (body, env) =
                         self.settle_bracket_at_source(builder, &region, &lowered_args)?;
                     return Ok(ProducerTrampolineStep::Continue(Box::new(
@@ -7650,14 +7648,10 @@ impl<'a> Lowering<'a> {
                     HandlerOwnedDeferredResponseMutation::SuppressLocalContinuationDrive,
                 )
             {
-                let lowered_args = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, arg)| {
-                        let arg = self.child_occurrence(static_origin, position, arg)?;
-                        self.lower_expr(builder, arg, producer_env)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+                    std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
+                    std::ops::ControlFlow::Continue(args) => args,
+                };
                 let resumed = self.drive_handler_owned_deferred_response(
                     builder,
                     static_origin,
@@ -7818,14 +7812,10 @@ impl<'a> Lowering<'a> {
             );
         }
 
-        let lowered_args = args
-            .iter()
-            .enumerate()
-            .map(|(position, arg)| {
-                let arg = self.child_occurrence(static_origin, position, arg)?;
-                self.lower_expr(builder, arg, producer_env)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+            std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
+            std::ops::ControlFlow::Continue(args) => args,
+        };
 
         // `RT-CONTSPEC-ACTIVATE` `D3` — THE PRODUCER OCCURRENCE.
         //
@@ -8344,14 +8334,10 @@ impl<'a> Lowering<'a> {
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
-        let lowered_args = args
-            .iter()
-            .enumerate()
-            .map(|(position, arg)| {
-                let arg = self.child_occurrence(static_origin, position, arg)?;
-                self.lower_expr(builder, arg, producer_env)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+            std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
+            std::ops::ControlFlow::Continue(args) => args,
+        };
         Ok(ProducerTrampolineStep::ordinary(
             LoweringOperand::Specialized(Lowered::Constructor {
                 constructor: constructor.clone(),
@@ -8383,14 +8369,10 @@ impl<'a> Lowering<'a> {
         args: &[RuntimeExpr],
         producer_env: &[LoweringEnvironmentBinding],
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
-        let lowered_args = args
-            .iter()
-            .enumerate()
-            .map(|(position, arg)| {
-                let arg = self.child_occurrence(static_origin, position, arg)?;
-                self.lower_expr(builder, arg, producer_env)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+            std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
+            std::ops::ControlFlow::Continue(args) => args,
+        };
         self.record_pending_vis_construct(
             builder, static_origin, constructor, &lowered_args,
         )?;
@@ -8483,14 +8465,10 @@ impl<'a> Lowering<'a> {
         producer_env: &[LoweringEnvironmentBinding],
         active: ActiveContinuationFrame<'b>,
     ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
-        let lowered_args = args
-            .iter()
-            .enumerate()
-            .map(|(position, arg)| {
-                let arg = self.child_occurrence(static_origin, position, arg)?;
-                self.lower_expr(builder, arg, producer_env)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
+            std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
+            std::ops::ControlFlow::Continue(args) => args,
+        };
         let destination_owner = self.defining_emission_owner.ok_or_else(|| {
             unsupported(LoweringCause::PlannerInvariant,
                 "CheckedIhEnvironmentTransport",
@@ -17642,14 +17620,18 @@ impl<'a> Lowering<'a> {
         static_origin: StaticOriginId,
         args: &[RuntimeExpr],
         env: &[LoweringEnvironmentBinding],
-    ) -> Result<Vec<LoweringOperand>, CraneliftBackendError> {
-        args.iter()
-            .enumerate()
-            .map(|(position, arg)| {
-                let arg = self.child_occurrence(static_origin, position, arg)?;
-                self.lower_expr(builder, arg, env)
-            })
-            .collect()
+    ) -> Result<std::ops::ControlFlow<LoweringOperand, Vec<LoweringOperand>>, CraneliftBackendError> {
+        use std::ops::ControlFlow;
+        let mut lowered_args = Vec::with_capacity(args.len());
+        for (position, arg) in args.iter().enumerate() {
+            let arg = self.child_occurrence(static_origin, position, arg)?;
+            let lowered = self.lower_expr(builder, arg, env)?;
+            if let Some(dead) = protocol_only_child(&lowered) {
+                return Ok(ControlFlow::Break(dead));
+            }
+            lowered_args.push(lowered);
+        }
+        Ok(ControlFlow::Continue(lowered_args))
     }
 
     /// Keep the record field collection out of the recursive dispatcher.
@@ -18448,27 +18430,24 @@ impl<'a> Lowering<'a> {
                 #[cfg(test)]
                 let callee_body_origin =
                     self.generated_unit_call_body_callee(closure_origin);
-                let mut inputs = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, argument)| {
-                        let argument = self.child_occurrence(
-                            static_origin,
-                            1 + position,
-                            argument,
-                        )?;
-                        let lowered = self.lower_expr(builder, argument, env)?;
-                        self.carry_call_input(
-                            builder,
-                            argument.static_origin,
-                            lowered,
-                            #[cfg(test)]
-                            GeneratedUnitCallInputCaller::SourceClosureArgument,
-                            #[cfg(test)]
-                            callee_body_origin,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut inputs = Vec::with_capacity(args.len());
+                for (position, argument) in args.iter().enumerate() {
+                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let lowered = self.lower_expr(builder, argument, env)?;
+                    if let Some(dead) = protocol_only_child(&lowered) {
+                        return Ok(dead);
+                    }
+                    let carried = self.carry_call_input(
+                        builder,
+                        argument.static_origin,
+                        lowered,
+                        #[cfg(test)]
+                        GeneratedUnitCallInputCaller::SourceClosureArgument,
+                        #[cfg(test)]
+                        callee_body_origin,
+                    )?;
+                    inputs.push(carried);
+                }
                 // Capture SOURCE order, appended after the full
                 // parameter run: the callee unit's ABI inputs are
                 // `Parameter ++ Capture`, and the two runs are not
@@ -18545,27 +18524,24 @@ impl<'a> Lowering<'a> {
                 // scheduling entry. Nothing new is derived here and no
                 // body is searched; the answer the planner already gave
                 // is simply carried through to the transfer.
-                let mut inputs = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, argument)| {
-                        let argument = self.child_occurrence(
-                            static_origin,
-                            1 + position,
-                            argument,
-                        )?;
-                        let lowered = self.lower_expr(builder, argument, env)?;
-                        self.carry_call_input(
-                            builder,
-                            argument.static_origin,
-                            lowered,
-                            #[cfg(test)]
-                            GeneratedUnitCallInputCaller::SourceLexicalClosureArgument,
-                            #[cfg(test)]
-                            callee_body_origin,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut inputs = Vec::with_capacity(args.len());
+                for (position, argument) in args.iter().enumerate() {
+                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let lowered = self.lower_expr(builder, argument, env)?;
+                    if let Some(dead) = protocol_only_child(&lowered) {
+                        return Ok(dead);
+                    }
+                    let carried = self.carry_call_input(
+                        builder,
+                        argument.static_origin,
+                        lowered,
+                        #[cfg(test)]
+                        GeneratedUnitCallInputCaller::SourceLexicalClosureArgument,
+                        #[cfg(test)]
+                        callee_body_origin,
+                    )?;
+                    inputs.push(carried);
+                }
                 inputs.extend(
                     captures
                         .iter()
@@ -18614,18 +18590,18 @@ impl<'a> Lowering<'a> {
             }) => {
                 // `RT-DECL-CLOSURE-PORT` `D4`, consumer 1 of 3 -- the
                 // ordinary lowering route.
-                let args = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, argument)| {
-                        let argument = self.child_occurrence(
-                            static_origin,
-                            1 + position,
-                            argument,
-                        )?;
-                        self.lower_declaration_argument(builder, reference, position, argument, env)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut call_args = Vec::with_capacity(args.len());
+                for (position, argument) in args.iter().enumerate() {
+                    let argument = self.child_occurrence(static_origin, 1 + position, argument)?;
+                    let argument = self.lower_declaration_argument(builder, reference, position, argument, env)?;
+                    if let LoweringEnvironmentBinding::Value(value) = &argument {
+                        if let Some(dead) = protocol_only_child(value) {
+                            return Ok(dead);
+                        }
+                    }
+                    call_args.push(argument);
+                }
+                let args = call_args;
                 self.with_grafted_spine_call_source(static_origin, |this| {
                     this.call_declaration_closure_unit(
                         builder, reference, &symbol, &params, captures, args,
@@ -18638,26 +18614,26 @@ impl<'a> Lowering<'a> {
                 body,
                 boundary_environment,
             }) => {
-                let mut call_inputs = args
-                    .iter()
-                    .enumerate()
-                    .map(|(position, arg)| {
-                        let arg =
-                            self.child_occurrence(static_origin, 1 + position, arg)?;
-                        let lowered = self.lower_expr(builder, arg, env)?;
-                        Ok(match lowered {
-                            LoweringOperand::Carried(word) => LoweringOperand::Carried(word),
-                            LoweringOperand::Residual(residual) => LoweringOperand::Residual(residual),
-                            LoweringOperand::Specialized(value) => {
-                                LoweringOperand::Carried(self.transfer_into_carrier(
-                                    builder,
-                                    arg.static_origin,
-                                    &value,
-                                )?)
-                            }
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
+                let mut call_inputs = Vec::with_capacity(args.len());
+                for (position, arg) in args.iter().enumerate() {
+                    let arg = self.child_occurrence(static_origin, 1 + position, arg)?;
+                    let lowered = self.lower_expr(builder, arg, env)?;
+                    if let Some(dead) = protocol_only_child(&lowered) {
+                        return Ok(dead);
+                    }
+                    let carried = match lowered {
+                        LoweringOperand::Carried(word) => LoweringOperand::Carried(word),
+                        LoweringOperand::Residual(residual) => LoweringOperand::Residual(residual),
+                        LoweringOperand::Specialized(value) => {
+                            LoweringOperand::Carried(self.transfer_into_carrier(
+                                builder,
+                                arg.static_origin,
+                                &value,
+                            )?)
+                        }
+                    };
+                    call_inputs.push(carried);
+                }
                 if params.len() != call_inputs.len() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "Call",
@@ -18952,18 +18928,10 @@ impl<'a> Lowering<'a> {
             return self.close_construct_bracket(
                 bracket, LoweringOperand::Specialized(constructed));
         }
-        let lowered_args =
-            self.lower_construct_arguments(builder, static_origin, args, env)?;
-        if lowered_args
-            .iter()
-            .any(|arg| match &arg {
-                LoweringOperand::Specialized(Lowered::RecursiveBackedge) => true,
-                LoweringOperand::Residual(_) => false,
-                LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => false,
-            })
-        {
-            return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
-        }
+        let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, env)? {
+            std::ops::ControlFlow::Break(dead) => return Ok(dead),
+            std::ops::ControlFlow::Continue(args) => args,
+        };
         if let Some(row) = self
             .static_transition_plan
             .deferred_response_at_vis(static_origin)?
