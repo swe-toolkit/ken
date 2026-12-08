@@ -484,6 +484,18 @@ mod nfc_construction_tests {
                 "Ok",
                 EvalVal::Str("a".into()),
             ),
+            (
+                "string_to_float",
+                vec![EvalVal::Str("2.5".into())],
+                "Some",
+                EvalVal::Float(2.5),
+            ),
+            (
+                "float_to_string",
+                vec![EvalVal::Float(2.5)],
+                "Some",
+                EvalVal::Str("2.5".into()),
+            ),
         ] {
             let mut env = ken_elaborator::ElabEnv::new().expect("base env");
             let original_id = env.globals[symbol];
@@ -3166,7 +3178,7 @@ pub fn apply(f: EvalVal, u: EvalVal, globals: &GlobalEnv, store: &mut EvalStore)
                                 }
                             }
                         }
-                        if matches!(*symbol, "bytes_at" | "bytes_slice" | "bytes_decode") {
+                        if is_safe_constructor_primitive(symbol) {
                             return reduce_safe_bytes_primitive(id, symbol, &args, globals, store);
                         }
                         return prim_reduce(symbol, &args);
@@ -3357,6 +3369,16 @@ fn type_application(term: &Term) -> Option<(GlobalId, Vec<&Term>)> {
     Some((*id, args))
 }
 
+/// Registered primitives whose result is a prelude `Option`/`Result` value.
+/// Their reduction needs the checked result type to name the constructors,
+/// so they go through `reduce_safe_bytes_primitive`, never `prim_reduce`.
+fn is_safe_constructor_primitive(symbol: &str) -> bool {
+    matches!(
+        symbol,
+        "bytes_at" | "bytes_slice" | "bytes_decode" | "string_to_float" | "float_to_string"
+    )
+}
+
 fn reduce_safe_bytes_primitive(
     primitive_id: GlobalId,
     symbol: &str,
@@ -3456,6 +3478,37 @@ fn reduce_safe_bytes_primitive(
                 }
             }
         }
+        // `18a §5.7.1`: total into `Option`; `None` is constructor 0.
+        ("string_to_float", [EvalVal::Str(text)]) => {
+            let (Some(none), Some(some)) =
+                (result_decl.constructors.first(), result_decl.constructors.get(1))
+            else {
+                return EvalVal::Neutral;
+            };
+            match crate::binary64_text::string_to_float(text.as_str()) {
+                Some(value) => {
+                    let mut ctor_args = type_args();
+                    ctor_args.push(EvalVal::Float(value));
+                    make_ctor(some.id, ctor_args, store)
+                }
+                None => make_ctor(none.id, type_args(), store),
+            }
+        }
+        ("float_to_string", [EvalVal::Float(value)]) => {
+            let (Some(none), Some(some)) =
+                (result_decl.constructors.first(), result_decl.constructors.get(1))
+            else {
+                return EvalVal::Neutral;
+            };
+            match crate::binary64_text::float_to_string(*value) {
+                Some(text) => {
+                    let mut ctor_args = type_args();
+                    ctor_args.push(EvalVal::Str(ken_elaborator::NfcString::new(&text)));
+                    make_ctor(some.id, ctor_args, store)
+                }
+                None => make_ctor(none.id, type_args(), store),
+            }
+        }
         _ => EvalVal::Neutral,
     }
 }
@@ -3470,7 +3523,7 @@ pub fn prim_reduce_elaborated(
     elab: &ken_elaborator::ElabEnv,
     store: &mut EvalStore,
 ) -> EvalVal {
-    if matches!(symbol, "bytes_at" | "bytes_slice" | "bytes_decode") {
+    if is_safe_constructor_primitive(symbol) {
         // A same-spelled source declaration can replace `elab.globals[symbol]`.
         // The checked kernel primitive retains its registry identity instead.
         let mut ids = elab.env.decls().filter_map(|decl| match decl {
@@ -8390,6 +8443,8 @@ fn prim_arity(symbol: &str) -> usize {
         s if s.starts_with("wrapping_") => 2,
         // ── Bytes ops (`38 §1.2`, `38 §1.4`) ─────────────────────────────
         "bytes_length" | "bytes_encode" | "bytes_decode" => 1,
+        // ── binary64 text conversions (`18a §5.7.1`) ─────────────────────
+        "string_to_float" | "float_to_string" => 1,
         "bytes_at" | "bytes_concat" => 2,
         "bytes_slice" => 3,
         // ── L3a String surface ops (`37 §2`) ──────────────────────────────

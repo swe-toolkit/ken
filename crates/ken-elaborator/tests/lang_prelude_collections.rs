@@ -353,7 +353,7 @@ fn trusted_base_labels(env: &ElabEnv) -> Vec<String> {
 /// block delta above are not redundant, and neither retires the other: the
 /// block delta is `GlobalId`-keyed and covers only zip's contribution,
 /// while this enumeration is label-keyed and covers the
-/// *whole* 109-entry trusted base, carrying census value the block delta
+/// *whole* 111-entry trusted base, carrying census value the block delta
 /// does not (the shape-of-the-trusted-base finding two paragraphs up is a
 /// property of this list specifically). Seeing an id-keyed delta land next
 /// to this label-keyed census is not a reason to retire the census.
@@ -430,6 +430,9 @@ fn d5b_trusted_base_full_enumeration_from_bare_env() {
         "Primitive(eq_float)",
         "Primitive(eq_float32)",
         "Primitive(eq_int)",
+        // SPEC-JSON-FLOAT-NUMBERS A: the registry's `Float.toString` and
+        // `String.toFloat` (18a §5.7.1), realized as ambient primitives.
+        "Primitive(float_to_string)",
         "Primitive(int16_to_int)",
         "Primitive(int32_to_int)",
         "Primitive(int64_to_int)",
@@ -455,6 +458,7 @@ fn d5b_trusted_base_full_enumeration_from_bare_env() {
         "Primitive(neg_int8)",
         "Primitive(not_bool)",
         "Primitive(or_bool)",
+        "Primitive(string_to_float)",
         "Primitive(string_to_list_char)",
         "Primitive(sub_float)",
         "Primitive(sub_int)",

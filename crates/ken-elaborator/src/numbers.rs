@@ -145,6 +145,16 @@ pub struct NumericEnv {
     /// The exact trusted-base delta observed while installing the six native
     /// conversion floors and three retract postulates.
     pub abi_scalar_conversion_trusted_delta: Vec<GlobalId>,
+    /// `string_to_float : String → Option Float`, the realization of the
+    /// registry's `String.toFloat` (`18a §5.7.1`). Filled by
+    /// `register_binary64_text_conversions` once `Option` exists.
+    pub string_to_float_id: GlobalId,
+    /// `float_to_string : Float → Option String`, the realization of the
+    /// registry's `Float.toString` (`18a §5.7.1`).
+    pub float_to_string_id: GlobalId,
+    /// The exact trusted-base delta observed while installing the pair.
+    /// Registration refuses any delta other than exactly the two ids.
+    pub binary64_text_trusted_delta: Vec<GlobalId>,
 
     fixed_int_literal_descriptors: Vec<FixedIntLiteralDescriptor>,
     /// Non-numeric literal roles captured from their pre-source registrars.
@@ -811,6 +821,9 @@ pub fn register_numeric_env(
         abi_scalar_type_trusted_delta,
         abi_scalar_retract_ids: Vec::new(),
         abi_scalar_conversion_trusted_delta: Vec::new(),
+        string_to_float_id: GlobalId(0),
+        float_to_string_id: GlobalId(0),
+        binary64_text_trusted_delta: Vec::new(),
         fixed_int_literal_descriptors,
         literal_plan_ids: None,
         effect_sequencing_ids: None,
@@ -823,6 +836,68 @@ pub fn register_numeric_env(
         mul_table,
         div_table,
     })
+}
+
+// ── binary64 text conversions (`18a §5.7.1`) ────────────────────────────────
+
+/// Register the ambient primitives `string_to_float` and `float_to_string`,
+/// which realize the registry design names `String.toFloat` and
+/// `Float.toString` (`SPEC-JSON-FLOAT-NUMBERS` increment A; Architect
+/// spelling ruling: a dotted name has no 33 §3.3 resolution arm, and a
+/// primitive has no explicit-import home, so it is compiler vocabulary like
+/// `bytes_to_list`). Both are total into the prelude's `Option` (face (c)), so
+/// this runs after `Option` exists; it must still run before the pre-source
+/// trusted-base capture in `ElabEnv::empty`.
+///
+/// The operator ruling authorizes exactly these two trusted entries. No
+/// round-trip fact, conversion rule or float-equality principle is declared
+/// here, and the registration refuses any `trusted_base()` delta other than
+/// exactly the two primitive identities.
+pub fn register_binary64_text_conversions(
+    env: &mut GlobalEnv,
+    globals: &mut HashMap<String, GlobalId>,
+    numeric_env: &mut NumericEnv,
+    string_id: GlobalId,
+    option_id: GlobalId,
+) -> Result<(), ElabError> {
+    let trusted_before: std::collections::BTreeSet<_> = env.trusted_base().into_iter().collect();
+    let string_t = Term::const_(string_id, vec![]);
+    let float_t = Term::const_(numeric_env.float_id, vec![]);
+    let option = Term::indformer(option_id, vec![]);
+
+    // The source spelling and the registry symbol coincide, as for every
+    // sibling ambient primitive.
+    let mut register = |symbol: &'static str, ty: Term| {
+        let id = declare_primitive(env, vec![], ty, PrimReduction::Op { symbol })
+            .map_err(|e| ElabError::Internal(format!("prim {symbol} failed: {e}")))?;
+        if globals.insert(symbol.to_string(), id).is_some() {
+            return Err(ElabError::Internal(format!("prim {symbol} spelling already bound")));
+        }
+        Ok::<_, ElabError>(id)
+    };
+    let string_to_float_id = register(
+        "string_to_float",
+        Term::pi(string_t.clone(), Term::app(option.clone(), float_t.clone())),
+    )?;
+    let float_to_string_id = register(
+        "float_to_string",
+        Term::pi(float_t, Term::app(option, string_t)),
+    )?;
+
+    let trusted_after: std::collections::BTreeSet<_> = env.trusted_base().into_iter().collect();
+    let delta: Vec<_> = trusted_after.difference(&trusted_before).copied().collect();
+    let removed = trusted_before.difference(&trusted_after).next().is_some();
+    let expected = std::collections::BTreeSet::from([string_to_float_id, float_to_string_id]);
+    if removed || delta.iter().copied().collect::<std::collections::BTreeSet<_>>() != expected {
+        return Err(ElabError::Internal(format!(
+            "binary64 text trusted-base delta must be exactly the two conversions: \
+             expected {expected:?}, got {delta:?} (removed: {removed})"
+        )));
+    }
+    numeric_env.string_to_float_id = string_to_float_id;
+    numeric_env.float_to_string_id = float_to_string_id;
+    numeric_env.binary64_text_trusted_delta = delta;
+    Ok(())
 }
 
 // ── literal value construction ─────────────────────────────────────────────
