@@ -1,0 +1,27 @@
+program capabilities FS APartial
+import Capability.Process.Exit (host_pure)
+
+fn choose (arguments : List Bytes) : (Bool -> ExitCode) =
+  match arguments {
+    Nil |-> \flag. match flag {
+      False |-> ExitCode.Failure 71;
+      True |-> ExitCode.Failure 72
+    };
+    Cons _ _ |-> \flag. match flag {
+      False |-> ExitCode.Failure 74;
+      True |-> ExitCode.Failure 73
+    }
+  }
+
+fn has_argument (arguments : List Bytes) : Bool =
+  match arguments {
+    Nil |-> False;
+    Cons _ _ |-> True
+  }
+
+fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode =
+  match input {
+    MkProcessInput arguments _environment _cwd |->
+      host_pure APartial ExitCode (choose arguments (has_argument arguments))
+  }
