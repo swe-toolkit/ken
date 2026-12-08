@@ -124,7 +124,10 @@ pub(super) enum SourceContinuation<'a> {
     },
 }
 
-fn carried_self_resumption_class(next: &SourceContinuation<'_>) -> CarriedSelfResumption {
+fn carried_self_resumption_class(
+    next: &SourceContinuation<'_>,
+    binder_ih_fields: &crate::CheckedBinderIhFields,
+) -> CarriedSelfResumption {
     let mut cursor = next;
     loop {
         match cursor {
@@ -137,8 +140,12 @@ fn carried_self_resumption_class(next: &SourceContinuation<'_>) -> CarriedSelfRe
             // own pending eliminators, so JumpToJoin is ResumeOuter split
             // around a merge. Live work is a pending SOURCE frame, caught below.
             SourceContinuation::Terminal(_) => return CarriedSelfResumption::TailAdmitted,
-            SourceContinuation::ConstructArgument { .. } => {
-                return CarriedSelfResumption::LiveSuffix { frame: "ConstructArgument" }
+            SourceContinuation::ConstructArgument { constructor, static_origin, lowered, .. } => {
+                let field = lowered.len();
+                if binder_ih_fields.contains(constructor, field) {
+                    return CarriedSelfResumption::BinderField { origin: *static_origin, field };
+                }
+                return CarriedSelfResumption::LiveSuffix { frame: "ConstructArgument" };
             }
             SourceContinuation::LetBody { .. } => {
                 return CarriedSelfResumption::LiveSuffix { frame: "LetBody" }
@@ -1744,7 +1751,7 @@ impl<'a> Lowering<'a> {
                 );
                 self.step_source_construct_argument(
                     builder, constructor, static_origin, remaining, lowered, env, next,
-                    value, control,
+                    value, incoming_route, incoming_role, control,
                 )?
             }
             SourceContinuation::MatchScrutinee {
@@ -2209,7 +2216,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     answer_route: route,
                 };
                 let next = &control.continuation;
-                let self_resumption = carried_self_resumption_class(next);
+                let self_resumption = carried_self_resumption_class(next, &self.binder_ih_fields);
                 let eliminated = self.lower_carried_computational_match(
                     builder, word, frame, &[], self_resumption,
                 )?;
@@ -2402,6 +2409,8 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         env: Vec<LoweringEnvironmentBinding>,
         next: Box<SourceContinuation<'b>>,
         value: LoweringOperand,
+        incoming_route: SourceComputationalAnswerRoute,
+        incoming_role: EliminatorRole,
         mut control: SourceControl<'b>,
     ) -> Result<SourceMachineState<'b>, CraneliftBackendError> {
         if match &value {
@@ -2409,10 +2418,29 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
             LoweringOperand::Residual(_) => false,
             LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => false,
         } {
-            return Err(unsupported(LoweringCause::PlannerInvariant,
-                "OrientedSubcontinuationPlanV1",
-                "a recursive backedge reached a constructor argument: a non-tail call was emitted as a tail jump",
-            ));
+            let sealed = self.sealed_binder_field_trap.take();
+            let admitted = match (sealed, builder.current_block()) {
+                (Some(sealed), Some(current)) => {
+                    sealed.origin == static_origin
+                        && sealed.field == lowered.len()
+                        && sealed.sealed_block == current
+                        && builder.func.layout.last_inst(current).is_none()
+                }
+                _ => false,
+            };
+            if !admitted {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "OrientedSubcontinuationPlanV1",
+                    "a recursive backedge reached a constructor argument: a non-tail call was emitted as a tail jump",
+                ));
+            }
+            // This field ended in a trap, not a jump. Propagate the terminal
+            // marker without emitting a constructor on the sealed path.
+            control.continuation = *next;
+            return Ok(SourceMachineState::Value {
+                value: RoutedAnswer { value, route: incoming_route, role: incoming_role },
+                control,
+            });
         }
         // A source constructor may receive the transported
         // checked-IH environment as a carried word. Preserve
@@ -7028,6 +7056,65 @@ mod tests {
     use crate::cranelift_backend::lowering::core::tests::source_frame_bridge::{
         d8f_compile, d8n_compile,
     };
+
+    /// Durable invariant: classification follows the exact checked field and
+    /// carries the occurrence origin. This does not exercise trap emission.
+    #[test]
+    fn carried_binder_field_requires_exact_checked_constructor_and_index() {
+        use crate::{ErasedExecutableCore, RuntimeConstructorAuditMetadata,
+            RuntimeDataAuditMetadata, RuntimeLowerabilityStatus, RuntimeMetadata, RuntimeProgram};
+
+        let family = "decl:classifier::Tree";
+        let symbol = "ctor:classifier::Tree::Branch";
+        let origin = inert_test_static_origin();
+        let next = SourceContinuation::ConstructArgument {
+            constructor: symbol.to_owned(),
+            static_origin: origin,
+            remaining: vec![],
+            lowered: vec![LoweringOperand::Specialized(Lowered::RecursiveBackedge)],
+            env: vec![],
+            next: Box::new(SourceContinuation::Terminal(SourceContinuationTerminal::ReturnValue)),
+        };
+        let ctor = |symbol: &str, positions| RuntimeConstructorAuditMetadata {
+            symbol: symbol.to_owned(),
+            argument_count: 2,
+            target_index_count: 0,
+            recursive_positions: vec![0, 1],
+            binder_ih_positions: positions,
+            lowerability: RuntimeLowerabilityStatus::Supported,
+        };
+        let fact = |constructors| {
+            let mut metadata = RuntimeMetadata::default();
+            metadata.checked_core.data_metadata.insert(family.to_owned(), RuntimeDataAuditMetadata {
+                parameter_count: 0,
+                index_count: 0,
+                constructors,
+                eliminator: RuntimeLowerabilityStatus::Supported,
+                lowerability: RuntimeLowerabilityStatus::Supported,
+            });
+            crate::CheckedBinderIhFields::for_program(&RuntimeProgram {
+                package_identity: "classifier".to_owned(),
+                core_semantic_hash: 0,
+                artifact_hash: 0,
+                erased_core: ErasedExecutableCore { symbols: BTreeSet::new(), metadata },
+                declarations: vec![],
+                examples: vec![],
+            })
+        };
+        assert_eq!(
+            carried_self_resumption_class(&next, &fact(vec![ctor(symbol, vec![1])])),
+            CarriedSelfResumption::BinderField { origin, field: 1 },
+        );
+        for fields in [
+            crate::CheckedBinderIhFields::default(),
+            fact(vec![ctor(symbol, vec![0])]),
+            fact(vec![ctor("ctor:other::Tree::Branch", vec![1])]),
+            fact(vec![ctor(symbol, vec![1]), ctor(symbol, vec![])]),
+        ] {
+            assert_eq!(carried_self_resumption_class(&next, &fields),
+                CarriedSelfResumption::LiveSuffix { frame: "ConstructArgument" });
+        }
+    }
 
     #[test]
     fn ordinary_match_backedge_forward_preserves_both_routing_axes() {

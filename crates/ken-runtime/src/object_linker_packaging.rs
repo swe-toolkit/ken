@@ -4405,6 +4405,34 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn classified_carried_header_edges(
+        provenance: &[crate::cranelift_backend::Px8trTrapProvenanceEvent],
+    ) -> Vec<(Option<u64>, crate::cranelift_backend::CarriedComputationalLoopEdge, i64, i64)> {
+        use crate::cranelift_backend::{
+            CarriedComputationalLoopEdge as Edge, CarriedLoopEdgeClassification as Class,
+            Px8trTrapProvenanceEvent as Event,
+        };
+        provenance.iter().filter_map(|event| match event {
+            Event::CarriedLoopHeaderEdgeEmitted {
+                checked_frame_id, edge, classification,
+                authored_control_word, emitted_control_word,
+            } => {
+                match (edge, classification) {
+                    (Edge::Initial, Class::Initial)
+                    | (Edge::ActiveSelfResumption, Class::TailAdmitted | Class::Composed) => {}
+                    _ => panic!("carried header edge lacks a proceeding classification: {event:?}"),
+                }
+                Some((*checked_frame_id, *edge, *authored_control_word, *emitted_control_word))
+            }
+            Event::CarriedLoopBinderFieldSealed { checked_frame_id, origin, field } => panic!(
+                "this proceeding-route fixture reached a classified binder-field seal: \
+                 frame {checked_frame_id:?}, origin {origin:?}, field {field}"
+            ),
+            _ => None,
+        }).collect()
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn nested_post_effect_checked_recursor_reaches_success_and_retains_exact_trap_provenance() {
         let run = |name: &str, disable_repair: bool| {
@@ -4458,25 +4486,7 @@ mod tests {
         // control. CLAIMED: no unlabeled predecessor reaches the two-parameter
         // header. THE GAP: the fixture closes the shared emitter's edge enum;
         // review closes a future raw jump that bypasses the private emitter.
-        let header_edges = success_provenance
-            .iter()
-            .filter_map(|event| {
-                match event {
-                crate::cranelift_backend::Px8trTrapProvenanceEvent::CarriedLoopHeaderEdgeEmitted {
-                    checked_frame_id,
-                    edge,
-                    authored_control_word,
-                    emitted_control_word,
-                } => Some((
-                    *checked_frame_id,
-                    *edge,
-                    *authored_control_word,
-                    *emitted_control_word,
-                )),
-                _ => None,
-            }
-            })
-            .collect::<Vec<_>>();
+        let header_edges = classified_carried_header_edges(&success_provenance);
         assert_eq!(
             header_edges,
             vec![
@@ -4644,24 +4654,7 @@ mod tests {
                 false,
             )
             .expect("the mixed checked fixture emits");
-            let header_edges = route
-                .provenance
-                .iter()
-                .filter_map(|event| match event {
-                    crate::cranelift_backend::Px8trTrapProvenanceEvent::CarriedLoopHeaderEdgeEmitted {
-                        checked_frame_id,
-                        edge,
-                        authored_control_word,
-                        emitted_control_word,
-                    } => Some((
-                        *checked_frame_id,
-                        *edge,
-                        *authored_control_word,
-                        *emitted_control_word,
-                    )),
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
+            let header_edges = classified_carried_header_edges(&route.provenance);
             assert_eq!(
                 header_edges,
                 vec![

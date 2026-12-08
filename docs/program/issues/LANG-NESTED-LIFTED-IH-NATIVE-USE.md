@@ -283,3 +283,20 @@ change.
   recursive callee is never first-unfolded. Acceptance: X3 native 12;
   t2e and the A rows unchanged. It stays out of C because C is
   P-terminal and D is P-route; one candidate would carry two mechanisms.
+
+## A+C observer residuals
+
+- GAP-1: TailAdmitted pairing is unpinned; the five leg arms and the
+  coemission arm are pinned on constructed rows only, with no emitted paired
+  route. They are re-subjected to a measured paired live route when one exists
+  (NONTAIL or the GAP-1 owner).
+- GAP-2: The activation partition of call-free floor-Vis appliers remains
+  unmeasured. NONTAIL AC-5 owns it; A+C never constructs the sealed field.
+- GAP-3: A+C has no behavioural witness for pending fold work across driver
+  resumption. The partner moves to NONTAIL with Research's AC-2 witness;
+  first establish a checked source spelling for the resuming logging fold.
+  The partner's r5 read is unavailable in A+C.
+
+The BinderField seal stays unconditional; these residuals do not authorize
+an application or a deferred value in A+C. The §1a count remains 12
+(Steward evt_5rq42f1j4c7tp; Architect evt_78rkdhrw0pqhe).

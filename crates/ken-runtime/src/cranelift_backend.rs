@@ -304,7 +304,8 @@ pub use surface::{
 #[cfg(test)]
 pub(crate) use lowering::{
     scale_b_record_boundary_value, scale_b_record_native_int, CarriedComputationalLoopEdge,
-    NativeIntLoweringMutation, PlannedTrapSeat, Px8trTrapProvenanceEvent,
+    CarriedLoopEdgeClassification, NativeIntLoweringMutation, PlannedTrapSeat,
+    Px8trTrapProvenanceEvent,
     SelectedTicketGateMutation, with_selected_ticket_gate_mutation,
     NATIVE_INT_LOWERING_MUTATION,
 };

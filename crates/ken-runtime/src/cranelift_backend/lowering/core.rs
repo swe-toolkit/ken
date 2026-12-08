@@ -2329,6 +2329,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_module<'a, M: Module>(
         staged_process_input,
         process_mode,
         &resolved,
+        &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
         false,
@@ -2375,6 +2376,7 @@ pub(in crate::cranelift_backend) fn compile_expr_into_object_module<'a, M: Modul
         staged_process_input,
         process_mode,
         &resolved,
+        &crate::CheckedBinderIhFields::default(),
         native_join_plan,
         oriented_subcontinuation_plan,
         !process_mode,
@@ -2411,6 +2413,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
     staged_process_input: Option<&RuntimeValue>,
     process_mode: bool,
     process_symbols: &crate::NativeProcessSymbols,
+    binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
@@ -2427,6 +2430,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_module<'a, M: Modu
         staged_process_input,
         process_mode,
         process_symbols,
+        binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
         false,
@@ -2449,6 +2453,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
     staged_process_input: Option<&RuntimeValue>,
     process_mode: bool,
     process_symbols: &crate::NativeProcessSymbols,
+    binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
     forced_carrier_joins: &BTreeSet<StaticOriginId>,
@@ -2465,6 +2470,7 @@ pub(in crate::cranelift_backend) fn compile_program_expr_into_object_module<'a, 
         staged_process_input,
         process_mode,
         process_symbols,
+        binder_ih_fields,
         native_join_plan,
         oriented_subcontinuation_plan,
         !process_mode,
@@ -2486,6 +2492,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     staged_process_input: Option<&RuntimeValue>,
     process_mode: bool,
     process_symbols: &crate::NativeProcessSymbols,
+    binder_ih_fields: &crate::CheckedBinderIhFields,
     native_join_plan: Option<crate::NativeJoinPlanV1>,
     oriented_subcontinuation_plan: Option<crate::OrientedSubcontinuationPlanV1>,
     project_public_scalar_root: bool,
@@ -3216,6 +3223,8 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         unsupported: Vec::new(),
         process_object: process_mode,
         process_symbols: process_symbols.clone(),
+        binder_ih_fields: binder_ih_fields.clone(),
+        sealed_binder_field_trap: None,
         #[cfg(test)]
         native_int_mutation: NATIVE_INT_LOWERING_MUTATION.with(std::cell::Cell::get),
         #[cfg(test)]
@@ -16438,39 +16447,79 @@ impl<'a> Lowering<'a> {
             .find(|active| active.active_frame_origin == eliminator.static_origin)
             .map(|active| active.header)
         {
-            if let CarriedSelfResumption::LiveSuffix { frame } = self_resumption {
-                return Err(unsupported(LoweringCause::Fragment,
-                    "CarriedSelfResumption",
-                    format!(
-                        "a carried induction hypothesis is used in non-tail position \
-                         (pending {frame}); a jump to the active header would discard \
-                         that work, and no callable recursor target exists"
-                    ),
-                ));
+            const CARRIED_BINDER_FIELD_TRAP_CODE: u8 = 77;
+            match self_resumption {
+                CarriedSelfResumption::LiveSuffix { frame } => {
+                    return Err(unsupported(LoweringCause::Fragment,
+                        "CarriedSelfResumption",
+                        format!(
+                            "a carried induction hypothesis is used in non-tail position \
+                             (pending {frame}); a jump to the active header would discard \
+                             that work, and no callable recursor target exists"
+                        ),
+                    ));
+                }
+                CarriedSelfResumption::BinderField { origin, field } => {
+                    if self.sealed_binder_field_trap.is_some() {
+                        return Err(unsupported(LoweringCause::PlannerInvariant,
+                            "CarriedSelfResumption",
+                            "a sealed binder-field trap is already pending",
+                        ));
+                    }
+                    // A jump would discard construction of a binder-shaped field.
+                    // Trap instead; executed-edge support belongs to NONTAIL.
+                    builder.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(
+                        CARRIED_BINDER_FIELD_TRAP_CODE,
+                    ));
+                    let unreachable = builder.create_block();
+                    builder.switch_to_block(unreachable);
+                    let token = SealedBinderFieldTrap {
+                        origin, field, sealed_block: unreachable,
+                    };
+                    self.sealed_binder_field_trap = Some(token);
+                    #[cfg(test)]
+                    px8tr_record_trap_provenance(Px8trTrapProvenanceEvent::CarriedLoopBinderFieldSealed {
+                        checked_frame_id: eliminator.checked_frame_id,
+                        origin: format!("{origin:?}"),
+                        field,
+                    });
+                    #[cfg(feature = "px8-ds-test-support")]
+                    {
+                        record_checked_ih_fresh_result_route_sealed_binder_field(
+                            eliminator.static_origin,
+                            token,
+                        );
+                        observe_d1_route_control_sealed(
+                            eliminator.checked_frame_id,
+                            eliminator.answer_route,
+                        );
+                    }
+                    return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
+                }
+                CarriedSelfResumption::TailAdmitted | CarriedSelfResumption::Composed => {}
             }
             #[cfg(feature = "px8-ds-test-support")]
             {
-                // Observer controls vary only these typed recorder inputs. The
-                // emitted jump below still consumes `scrutinee.word` and the
-                // eliminator's authored route.
-                let header_input = builder.block_params(header)[0];
-                let (observed_value, observed_route) =
-                    checked_ih_fresh_result_route_active_edge_observer_inputs(
-                        scrutinee.word,
-                        header_input,
-                        eliminator.answer_route,
-                    );
                 record_checked_ih_fresh_result_route_active_edge(
                     eliminator.static_origin,
-                    observed_value,
+                    self_resumption,
+                    scrutinee.word,
                     header,
-                    header_input,
-                    observed_route,
+                    builder.block_params(header)[0],
+                    eliminator.answer_route,
                 );
             }
             let route_control_word = carried_computational_loop_control_word(
                 eliminator.checked_frame_id,
                 CarriedComputationalLoopEdge::ActiveSelfResumption,
+                #[cfg(test)]
+                match self_resumption {
+                    CarriedSelfResumption::TailAdmitted => CarriedLoopEdgeClassification::TailAdmitted,
+                    CarriedSelfResumption::Composed => CarriedLoopEdgeClassification::Composed,
+                    CarriedSelfResumption::BinderField { .. } | CarriedSelfResumption::LiveSuffix { .. } => {
+                        unreachable!("only a proceeding classification can reach the active jump")
+                    }
+                },
                 eliminator.answer_route,
             );
             let route_control = builder.ins().iconst(types::I64, route_control_word);
@@ -16486,6 +16535,8 @@ impl<'a> Lowering<'a> {
         let route_control_word = carried_computational_loop_control_word(
             eliminator.checked_frame_id,
             CarriedComputationalLoopEdge::Initial,
+            #[cfg(test)]
+            CarriedLoopEdgeClassification::Initial,
             eliminator.answer_route,
         );
         let route_control = builder.ins().iconst(types::I64, route_control_word);
@@ -17102,23 +17153,11 @@ impl<'a> Lowering<'a> {
                 .find(|active| active.active_frame_origin == eliminator.static_origin)
                 .map(|active| active.header)
             {
-                // The alternate value is the header's existing route-control
-                // parameter and reaches only the observer call. The shared
-                // return-body block still receives `scrutinee.word` unchanged.
-                let (observed_body_origin, observed_value, observed_order) =
-                    checked_ih_fresh_result_route_ret_input_observer_inputs(
-                        eliminator.static_origin,
-                        body_origin,
-                        header,
-                        scrutinee.word,
-                        builder.block_params(header)[1],
-                    );
                 record_checked_ih_fresh_result_route_ret_input(
                     eliminator.static_origin,
-                    observed_body_origin,
+                    body_origin,
                     header,
-                    observed_value,
-                    observed_order,
+                    scrutinee.word,
                 );
             }
             builder.ins().jump(return_body, &[scrutinee.word.into()]);

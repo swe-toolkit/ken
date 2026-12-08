@@ -356,6 +356,8 @@ fn run_dynamic_constructor_dispatch_fixture(
         host_effect_seats: None,
         process_object: false,
         process_symbols: crate::NativeProcessSymbols::legacy_prelude(),
+        binder_ih_fields: crate::CheckedBinderIhFields::default(),
+        sealed_binder_field_trap: None,
         // ⛔ `None` — a bare `Lowering` fixture emits into no module, so it has
         // no callable carrier refs. The `Carried` routes fail closed on this
         // rather than silently taking the `Specialized` path.
@@ -2404,6 +2406,8 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
         host_effect_seats: None,
         process_object: false,
         process_symbols: crate::NativeProcessSymbols::legacy_prelude(),
+        binder_ih_fields: crate::CheckedBinderIhFields::default(),
+        sealed_binder_field_trap: None,
         native_int_mutation: NativeIntLoweringMutation::Exact,
         bounded_nat_mutation: BoundedNatLoweringMutation::Exact,
         function_local: FunctionLocalRefs {
