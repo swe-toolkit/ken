@@ -590,3 +590,120 @@ identities before and after loading the exact D0 development with its
 providers already loaded. An injected-axiom control added one identity.
 The catalog child must measure its own before/after identity sets, not
 just compare counts or rely on the D0 result.
+
+## 4. Checksummed record log
+
+`Protocol.Encoding.RecordLog`, in
+`catalog/packages/Protocol/Encoding/RecordLog.ken.md`, is the pure octet
+codec for `kv_service` persistence. It uses Varint's `Octet`, Frame's
+wire format (§2), and the reflected IEEE CRC-32 of §3. It does not
+specify file I/O, how to make writes durable, or host-byte conversion.
+
+### 4.1 Public types, operations and layout
+
+```ken
+pub data Recovery : Type where {
+  Recovered : (records : List (List Octet)) → (valid : Nat) → Recovery
+}
+
+export Recovered
+
+pub fn encode_record (payload : List Octet) : List Octet
+pub fn encode_log (records : List (List Octet)) : List Octet
+pub fn append_record (log : List Octet) (payload : List Octet) : List Octet
+pub fn recover (log : List Octet) : Recovery
+```
+
+Here `++` denotes `list_append Octet` from `Data.Collections.Derived`.
+For a payload `p`, `encode_record p` is
+`frame (crc32_octets (crc32 p) ++ p)`. The frame body starts with exactly
+four little-endian checksum octets, followed by `p` unchanged. Frame
+alone writes and reads the length prefix: the declared length counts the
+checksum and payload together. The CRC covers just `p`, not the length
+prefix or the stored checksum. An empty payload is allowed; its frame
+still has a four-octet body.
+
+`encode_log records` concatenates the encoded records in list order,
+with no header, separator or terminator. The empty record list encodes
+to the empty octet list. `append_record log p` is `log ++ encode_record p`;
+it neither validates nor truncates `log`.
+
+### 4.2 Prefix recovery
+
+Start at the first octet with no accepted records. Apply `unframe` to
+the unread suffix. Stop on `FrameIncomplete` or `FrameMalformed`. For
+`FrameValue body rest`, stop if `body` has fewer than four octets.
+Otherwise split off the first four octets and compare them, in order
+and bit for bit, with `crc32_octets (crc32 p)` for the remaining body
+`p`. Stop on a mismatch; on a match accept `p` and resume at `rest`.
+
+`recover` returns `Recovered records valid` in input order. `valid` is
+the octet length of the accepted prefix, including the length prefixes
+and checksums of accepted records. It is the offset just past the last
+accepted record, or zero if none was accepted. A rejected record
+contributes neither payload nor octets to that result. Recovery never
+scans past the first rejected record to look for another one. A writer
+resuming a log truncates it to `valid` before appending; the codec
+itself performs no truncation or write.
+
+A corrupted length can make a frame malformed or incomplete, or it
+can move the apparent end of the body. A misplaced boundary can yield a
+body too short for a checksum. Otherwise the checksum will likely fail
+under accidental corruption, but failure is not guaranteed. A match is
+not evidence of authenticity. This contract uses `unframe`, not
+`unframe_within`; it supplies no declared-length budget (§2.3–§2.4).
+
+### 4.3 Completion laws
+
+Both public laws require checked proof bodies at zero trust. Here
+`length` is the octet-list length from `Data.Collections.List`.
+`recover_encode_log` lets `kv_service` replay a complete encoded log
+and recover its exact end. `recover_torn_tail` lets it keep that same
+end when only a strict prefix of its next record was written. The
+nonempty missing suffix `Cons Octet o post` makes the prefix strict;
+`pre` may be empty. The second law is not a claim about arbitrary damage.
+
+```ken
+pub theorem recover_encode_log
+      (records : List (List Octet))
+    : Equal Recovery
+        (recover (encode_log records))
+        (Recovered records (length Octet (encode_log records)))
+
+pub theorem recover_torn_tail
+      (records : List (List Octet)) (payload : List Octet)
+      (pre : List Octet) (o : Octet) (post : List Octet)
+    : Equal (List Octet)
+        (list_append Octet pre (Cons Octet o post)) (encode_record payload)
+      → Equal Recovery
+        (recover (list_append Octet (encode_log records) pre))
+        (Recovered records (length Octet (encode_log records)))
+```
+
+### 4.4 Conformance and trust boundary
+
+Interpreter conformance checks both the returned records and the offset:
+
+- A complete three-record log recovers all three in order at the full
+  log length. Check the stored layout against independently expected
+  octets, not just the agreement of encoder and reader.
+- At every strict cut of the third encoded record, including before its
+  first octet, recover just the first two at the same end offset.
+- Flip one payload bit in the second record of the intact log, changing
+  no other octet. Recover only the first record at its end offset, even
+  though a complete third record remains. A reader that ignores the
+  checksum would instead accept the changed second record and continue.
+- Recovering the empty log returns no records and offset zero.
+
+The flipped-bit row is a concrete expectation, not a general detection
+law. The CRC streaming laws in §3.2 do not establish detection, and the
+laws in §4.3 do not distinguish a reader that skips checksum validation.
+Architect AC-0 (`evt_5qn2hfz4tfbmr`) checked both recovery laws in scratch
+on `d11f18aa9` using landed providers (`ken check`, rc 0). Replacing the
+checksum comparison with a self-comparison caused a failure only in a
+private lemma. These are scratch results, not executed conformance or
+catalog acceptance.
+
+RecordLog changes no existing export or law and adds no trusted fact,
+primitive, kernel rule or surface form. Its catalog delivery must check
+both laws and preserve the exact trusted identity set across load.
