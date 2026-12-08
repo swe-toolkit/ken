@@ -635,6 +635,11 @@ proof obligation or trusted backstop for a refused input.
 | `String.toFloat` | `String → Option Float` | GAP | Whole number grammar; correctly rounded binary64; `None` on invalid syntax or a result that rounds to infinity | §3: exact decimal values at binary64 rounding, subnormal and overflow boundaries; invalid spellings | Decimal-to-binary correct-rounding cliff; intermediate rounded arithmetic can change the answer | Opaque to conversion; no new law | **NATIVE** iff the contract below passes |
 | `Float.toString` | `Float → Option String` | GAP | Shortest round-tripping decimal significand and fixed layout below; `None` on NaN or either infinity | §3: binary64 rounding intervals, minimal digits, layout boundaries and signed zero; all non-finite classes | Opaque binary64; shortest correctly re-parsing decimal is not a generic string traversal or a fixed-precision print | Opaque to conversion; no new law | **NATIVE** iff the contract below passes |
 
+The registry design names `String.toFloat` and `Float.toString` are
+realized in source as the ambient primitives
+`string_to_float : String → Option Float` and
+`float_to_string : Float → Option String`, respectively.
+
 **Parsing.** `String.toFloat` consumes the whole string. It accepts exactly
 this grammar from RFC 8259 §6 (quoted punctuation is literal; character
 classes are ASCII):
