@@ -4165,8 +4165,11 @@ impl<'a> Lowering<'a> {
                     producer_env,
                     eliminators,
                 );
-                self.leave_checked_recursive_invocation(instance)?;
-                result.map(ProducerTrampolineStep::ordinary)
+                let left = self.leave_checked_recursive_invocation(instance);
+                // A failed body may still owe its call marker. Preserve its error.
+                let value = result?;
+                left?;
+                Ok(ProducerTrampolineStep::ordinary(value))
             }
             RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
                 let body = self.child_occurrence(static_origin, 0, body)?;
@@ -18066,8 +18069,12 @@ impl<'a> Lowering<'a> {
                     self.enter_checked_recursive_invocation(builder, *call_template_id, body)?;
                 let body = self.child_occurrence(static_origin, 0, body)?;
                 let result = self.lower_expr(builder, body, env);
-                self.leave_checked_recursive_invocation(instance)?;
-                result
+                let left = self.leave_checked_recursive_invocation(instance);
+                // A body that failed to lower never reached its call, so the marker is still
+                // pending; surface the body's own error, not the bookkeeping refusal.
+                let value = result?;
+                left?;
+                Ok(value)
             }
             RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
                 let body = self.child_occurrence(static_origin, 0, body)?;

@@ -1,0 +1,181 @@
+program capabilities FS AFull, Process, RootExecution Allow
+import Capability.Process.Child (ChildPipe, read_pipe, spawn_plan, take_stdout, wait_child, withChild, with_environment, with_stdout)
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Buffer (BufferHandle, MkBufferWindow)
+import Capability.System.IO (spanBytes)
+import Capability.System.Resource (ResourceBodyErr, ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer)
+
+data DrainOp =
+  DrainRead (Resource ResourceKind.PipeRead) BufferHandle
+  | DrainFreeze BufferHandle BufferSpan
+
+data DrainResp =
+  ReadResp (Result ResourceError ReadProgress)
+  | FreezeResp (Result ResourceError Bytes)
+
+fn drain_label (op : DrainOp) : String =
+  match op {
+    DrainRead _ _ ↦ "read";
+    DrainFreeze _ _ ↦ "freeze"
+  }
+
+proc perform_drain_op (op : DrainOp)
+    : HostIO AFull DrainResp visits [FS, Process] =
+  match op {
+    DrainRead pipe buffer ↦
+      host_bind AFull (Result ResourceError ReadProgress) DrainResp
+        (read_pipe AFull pipe buffer (MkBufferWindow (0 : Int) (256 : Int)))
+        (λr. host_pure AFull DrainResp (ReadResp r));
+    DrainFreeze buffer span ↦
+      host_bind AFull (Result ResourceError Bytes) DrainResp
+        (spanBytes AFull buffer span)
+        (λr. host_pure AFull DrainResp (FreezeResp r))
+  }
+
+data DrainK =
+  AfterRead Nat (Resource ResourceKind.PipeRead) BufferHandle
+  | AfterFreeze Nat (Resource ResourceKind.PipeRead) BufferHandle
+
+data DrainScript =
+  ScriptDone Nat
+  | ScriptStep DrainOp DrainK
+
+fn drain_script
+      (fuel : Nat) (pipe : Resource ResourceKind.PipeRead) (buffer : BufferHandle)
+    : DrainScript =
+  match fuel {
+    Zero ↦ ScriptDone Zero;
+    Suc rest ↦ ScriptStep (DrainRead pipe buffer) (AfterRead rest pipe buffer)
+  }
+
+fn resume_drain (k : DrainK) (r : DrainResp) : DrainScript =
+  match k {
+    AfterRead rest pipe buffer ↦
+      match r {
+        FreezeResp _ ↦ ScriptDone Zero;
+        ReadResp (Err _) ↦ ScriptDone Zero;
+        ReadResp (Ok ReadProgress.ReadEof) ↦ ScriptDone (Suc Zero);
+        ReadResp (Ok (ReadProgress.ReadSome span _count)) ↦
+          ScriptStep (DrainFreeze buffer span) (AfterFreeze rest pipe buffer)
+      };
+    AfterFreeze rest pipe buffer ↦
+      match r {
+        ReadResp _ ↦ ScriptDone Zero;
+        FreezeResp (Err _) ↦ ScriptDone Zero;
+        FreezeResp (Ok _) ↦ drain_script rest pipe buffer
+      }
+  }
+
+proc fold_log_fuel (fuel : Nat) (script : DrainScript)
+    : HostIO AFull Nat visits [FS, Process, Console] =
+  match fuel {
+    Zero ↦ host_pure AFull Nat Zero;
+    Suc n ↦ match script {
+      ScriptDone value ↦ host_pure AFull Nat value;
+      ScriptStep op k ↦
+        host_bind AFull Unit Nat
+          (host_console AFull Unit (print_line (drain_label op)))
+          (λ_. host_bind AFull DrainResp Nat (perform_drain_op op)
+            (λr. fold_log_fuel n (resume_drain k r)))
+    }
+  }
+
+proc child_body
+      (buffer : BufferHandle) (child : Resource ResourceKind.ChildProcess)
+    : HostIO AFull (ResourceBodyResult Unit Unit)
+    visits [FS, Process, Console] =
+  host_bind AFull (Result ResourceError (Resource ResourceKind.PipeRead))
+    (ResourceBodyResult Unit Unit)
+    (take_stdout AFull child)
+    (λtaken.
+      match taken {
+        Err _ ↦
+          host_pure AFull (ResourceBodyResult Unit Unit)
+            (ResourceBodyErr Unit Unit MkUnit);
+        Ok pipe ↦
+          host_bind AFull Nat (ResourceBodyResult Unit Unit)
+            (fold_log_fuel
+              NONTAIL_WITNESS_FUEL
+              (drain_script (Suc (Suc (Suc (Suc Zero)))) pipe buffer))
+            (λdrained.
+              match drained {
+                Zero ↦ host_pure AFull (ResourceBodyResult Unit Unit)
+                  (ResourceBodyErr Unit Unit MkUnit);
+                Suc _ ↦
+                  host_bind AFull (Result ResourceError ChildExit)
+                    (ResourceBodyResult Unit Unit)
+                    (wait_child AFull child)
+                    (λwaited.
+                      match waited {
+                        Err _ ↦ host_pure AFull (ResourceBodyResult Unit Unit)
+                          (ResourceBodyErr Unit Unit MkUnit);
+                        Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit)
+                          (ResourceBodyOk Unit Unit MkUnit)
+                      })
+              })
+      }
+      )
+
+proc buffer_body
+      (cap : Cap AFull) (buffer : BufferHandle)
+    : HostIO AFull (ResourceBodyResult Unit Unit)
+    visits [FS, Process, Console] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+    (ResourceBodyResult Unit Unit)
+    (withChild
+      AFull
+      Unit
+      Unit
+      cap
+      (with_stdout
+        (with_environment
+          (with_environment
+            (spawn_plan
+              (bytes_encode "PX10_CHILD_PROBE_PATH")
+              (Cons
+                Bytes
+                (bytes_encode "caller-zero")
+                (Cons
+                  Bytes
+                  (bytes_encode "argv-env")
+                  (Cons Bytes (bytes_encode "payload") (Nil Bytes)))))
+            (Cons
+              (Prod Bytes Bytes)
+              (MkProd Bytes Bytes (bytes_encode "PX10_REPLACED") (bytes_encode "old"))
+              (Nil (Prod Bytes Bytes))))
+          (Cons
+            (Prod Bytes Bytes)
+            (MkProd Bytes Bytes (bytes_encode "PX10_SELECTED") (bytes_encode "chosen"))
+            (Nil (Prod Bytes Bytes))))
+        ChildPipe)
+      (child_body buffer))
+    (λoutcome.
+      match outcome {
+        Ok (ResourceBracketOk _) ↦
+          host_pure AFull (ResourceBodyResult Unit Unit)
+            (ResourceBodyOk Unit Unit MkUnit);
+        Ok _ ↦
+          host_pure AFull (ResourceBodyResult Unit Unit)
+            (ResourceBodyErr Unit Unit MkUnit);
+        Err _ ↦
+          host_pure AFull (ResourceBodyResult Unit Unit)
+            (ResourceBodyErr Unit Unit MkUnit)
+      })
+
+proc main
+      (_input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Process, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer AFull Unit Unit (256 : Int) (buffer_body cap))
+        (λoutcome.
+          match outcome {
+            Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+            Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+            Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74)
+          })
+  }
