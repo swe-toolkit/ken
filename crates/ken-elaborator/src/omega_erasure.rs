@@ -1164,10 +1164,10 @@ mod tests {
     use super::*;
     use crate::ElabEnv;
 
-    /// Durable invariant (16 §8.2, 42 §5). With no selected folds, the
-    /// checked singleton witness still has the old DECISION normal form:
-    /// keep the recursive call, including its original non-normal proof.
-    /// This observes the `go` body under its recursion barrier, not native cost.
+    /// Durable invariant (16 §8.2, 42 §5). On the checked `go` body under
+    /// its recursion barrier, DECISION's empty-fold result agrees with full
+    /// normalization except that it retains the classified `one_refl` proof
+    /// constant. This pins the measured old-walk result, not native cost.
     #[test]
     fn runtime_normalization_empty_folds_preserves_singleton_proof() {
         let source = include_str!(concat!(
@@ -1186,18 +1186,28 @@ mod tests {
             panic!("go must have a body");
         };
         let barrier = env.env.with_recursion_barriers(&[count]).expect("count barrier");
-        let mut ctx = Context::new();
-        let Term::Lam(domain, branch) = whnf(&barrier, &ctx, body) else {
+        let Term::Lam(domain, branch) = ken_kernel::normalize(&barrier, &Context::new(), body)
+        else {
             panic!("go takes fuel");
         };
-        ctx.push((*domain).clone());
-        let Term::App(_, proof) = whnf(&barrier, &ctx, &branch) else {
+        let Term::App(call, proof) = *branch else {
             panic!("go supplies the membership proof");
         };
-        assert_ne!(*proof, ken_kernel::normalize(&barrier, &ctx, &proof));
+        assert_eq!(*call, Term::app(Term::const_(count, vec![]), Term::var(0)));
+        let Term::TruncProj(member) = *proof else {
+            panic!("go supplies a truncated membership witness");
+        };
+        let Term::App(constructor, normalized_leaf) = *member else {
+            panic!("expected the membership constructor applied to its proof");
+        };
+        assert!(matches!(*normalized_leaf, Term::Refl(_)));
+        let proof_constant = Term::const_(env.globals["one_refl"], vec![]);
         let expected = Term::lam(
             *domain,
-            Term::app(Term::app(Term::const_(count, vec![]), Term::var(0)), *proof),
+            Term::app(
+                *call,
+                Term::TruncProj(Box::new(Term::app(*constructor, proof_constant))),
+            ),
         );
         assert_eq!(
             normalize_runtime_body(
