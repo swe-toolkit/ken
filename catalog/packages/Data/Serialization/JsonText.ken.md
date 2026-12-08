@@ -237,7 +237,11 @@ fn is_white (o : Octet) : Bool =
 
 fn one (o : Octet) : List Octet = Cons Octet o (Nil Octet)
 
-fn push (a : Type) (xs : List a) (x : a) : List a = list_append a xs (Cons a x (Nil a))
+fn reverse_onto (a : Type) (xs : List a) (acc : List a) : List a =
+  match xs {
+    Nil ↦ acc;
+    Cons x rest ↦ reverse_onto a rest (Cons a x acc)
+  }
 
 data NumberByte : Type where {
   ZeroDigit : NumberByte;
@@ -672,6 +676,8 @@ fn member (key : List Octet) (v : JsonText) : Pair (List Octet) JsonText =
 
 -- Slot describes where a completed value goes. Non-root slots hold the
 -- enclosing container's accumulated children and its own return slot.
+-- Scanner accumulators hold the newest piece first. A completed key is
+-- already in wire order when it is stored in ObjectSlot or ObjectColon.
 data Slot : Type where {
   RootSlot : Slot;
   ArraySlot : List JsonText → Slot → Slot;
@@ -733,9 +739,9 @@ fn bad (o : Octet) : Advance = Refuse (TextUnexpected o)
 fn accept (v : JsonText) (slot : Slot) : Advance =
   match slot {
     RootSlot ↦ TakeHere v;
-    ArraySlot xs parent ↦ gap (ArrayAfter (push JsonText xs v) parent);
+    ArraySlot xs parent ↦ gap (ArrayAfter (Cons JsonText v xs) parent);
     ObjectSlot key ms parent ↦
-      gap (ObjectAfter (push (Pair (List Octet) JsonText) ms (member key v)) parent)
+      gap (ObjectAfter (Cons (Pair (List Octet) JsonText) (member key v) ms) parent)
   }
 
 fn in_quotes (mode : QuotedMode) (xs : List Octet) (slot : QuoteSlot) : Advance =
@@ -745,8 +751,8 @@ fn raw_quotes (xs : List Octet) (slot : QuoteSlot) : Advance = in_quotes QuotedR
 
 fn end_quotes (xs : List Octet) (slot : QuoteSlot) : Advance =
   match slot {
-    StringSlot parent ↦ accept (TextString xs) parent;
-    KeySlot ms parent ↦ gap (ObjectColon xs ms parent)
+    StringSlot parent ↦ accept (TextString (reverse_onto Octet xs (Nil Octet))) parent;
+    KeySlot ms parent ↦ gap (ObjectColon (reverse_onto Octet xs (Nil Octet)) ms parent)
   }
 
 fn scalar_end
@@ -762,7 +768,7 @@ fn scalar_end
   match high {
     NoHigh ↦
       match surrogate_kind a b {
-        None ↦ raw_quotes (list_append Octet xs (utf8_bmp a b c d)) slot;
+        None ↦ raw_quotes (reverse_onto Octet (utf8_bmp a b c d) xs) slot;
         Some is_low ↦
           match is_low {
             True ↦ bad o;
@@ -774,7 +780,7 @@ fn scalar_end
         None ↦ bad o;
         Some is_low ↦
           match is_low {
-            True ↦ raw_quotes (list_append Octet xs (utf8_pair hb hc hd b c d)) slot;
+            True ↦ raw_quotes (reverse_onto Octet (utf8_pair hb hc hd b c d) xs) slot;
             False ↦ bad o
           }
       }
@@ -798,13 +804,13 @@ fn quoted_step (o : Octet) (mode : QuotedMode) (xs : List Octet) (slot : QuoteSl
       match quote_byte o {
         EndQuote ↦ end_quotes xs slot;
         StartEscape ↦ in_quotes QuotedEscape xs slot;
-        PlainQuote ↦ raw_quotes (push Octet xs o) slot;
+        PlainQuote ↦ raw_quotes (Cons Octet o xs) slot;
         ShortQuote code ↦ bad o;
         HexQuote hi lo ↦ bad o
       };
     QuotedEscape ↦
       match short_escape o {
-        Some byte ↦ raw_quotes (push Octet xs byte) slot;
+        Some byte ↦ raw_quotes (Cons Octet byte xs) slot;
         None ↦ expect_byte o lower_u (in_quotes (Hex0 NoHigh) xs slot)
       };
     Hex0 hi ↦ on_hex o (λa. in_quotes (Hex1 hi a) xs slot);
@@ -820,8 +826,8 @@ fn digits_more (leading_zero : Bool) (ds : List Octet) (slot : Slot) : Advance =
 
 fn first_digit (b : NumberByte) (sign : Octet) (o : Octet) (slot : Slot) : Advance =
   match b {
-    ZeroDigit ↦ digits_more True (Cons Octet sign (one o)) slot;
-    OtherDigit ↦ digits_more False (Cons Octet sign (one o)) slot;
+    ZeroDigit ↦ digits_more True (Cons Octet o (one sign)) slot;
+    OtherDigit ↦ digits_more False (Cons Octet o (one sign)) slot;
     SignByte ↦ bad o;
     FractionByte ↦ bad o;
     ExponentByte ↦ bad o;
@@ -895,7 +901,11 @@ fn structural_step (o : Octet) (g : Gap) : Advance =
     ArrayAfter xs slot ↦
       match byte_eq o comma {
         True ↦ next_value (ArraySlot xs slot);
-        False ↦ expect_byte o rbracket (accept (TextArray xs) slot)
+        False ↦
+          expect_byte
+            o
+            rbracket
+            (accept (TextArray (reverse_onto JsonText xs (Nil JsonText))) slot)
       };
     ObjectStart slot ↦
       match byte_eq o rbrace {
@@ -907,7 +917,17 @@ fn structural_step (o : Octet) (g : Gap) : Advance =
     ObjectAfter ms slot ↦
       match byte_eq o comma {
         True ↦ gap (ObjectKey ms slot);
-        False ↦ expect_byte o rbrace (accept (TextObject ms) slot)
+        False ↦
+          expect_byte
+            o
+            rbrace
+            (accept
+              (TextObject
+                (reverse_onto
+                  (Pair (List Octet) JsonText)
+                  ms
+                  (Nil (Pair (List Octet) JsonText))))
+              slot)
       }
   }
 
@@ -930,18 +950,26 @@ fn gap_white (o : Octet) (g : Gap) : Advance =
 
 fn after_number (o : Octet) (ds : List Octet) (slot : Slot) : Advance =
   match slot {
-    RootSlot ↦ TakeBefore (TextNumber ds);
-    ArraySlot xs parent ↦ gap_step o (ArrayAfter (push JsonText xs (TextNumber ds)) parent);
+    RootSlot ↦ TakeBefore (TextNumber (reverse_onto Octet ds (Nil Octet)));
+    ArraySlot xs parent ↦
+      gap_step
+        o
+        (ArrayAfter (Cons JsonText (TextNumber (reverse_onto Octet ds (Nil Octet))) xs) parent);
     ObjectSlot key ms parent ↦
       gap_step
         o
-        (ObjectAfter (push (Pair (List Octet) JsonText) ms (member key (TextNumber ds))) parent)
+        (ObjectAfter
+          (Cons
+            (Pair (List Octet) JsonText)
+            (member key (TextNumber (reverse_onto Octet ds (Nil Octet))))
+            ms)
+          parent)
   }
 
 fn extend_digits (o : Octet) (leading_zero : Bool) (ds : List Octet) (slot : Slot) : Advance =
   match leading_zero {
     True ↦ bad o;
-    False ↦ digits_more False (push Octet ds o) slot
+    False ↦ digits_more False (Cons Octet o ds) slot
   }
 
 fn digit_step
@@ -1024,7 +1052,8 @@ fn err_at (error : TextError) : Result TextError (Pair JsonText (List Octet)) =
 
 fn at_end (s : State) : Result TextError (Pair JsonText (List Octet)) =
   match s {
-    InDigits leading_zero ds RootSlot ↦ ok_at (TextNumber ds) (Nil Octet);
+    InDigits leading_zero ds RootSlot ↦
+      ok_at (TextNumber (reverse_onto Octet ds (Nil Octet))) (Nil Octet);
     InDigits leading_zero ds (ArraySlot xs slot) ↦ err_at TextIncomplete;
     InDigits leading_zero ds (ObjectSlot key ms slot) ↦ err_at TextIncomplete;
     InGap g ↦ err_at TextIncomplete;
@@ -1056,17 +1085,34 @@ fn read_from (input : List Octet) (s : State) : TextReadResult = observe (scan i
 fn returned (v : JsonText) (slot : Slot) (rest : List Octet) : TextReadResult =
   observe (after_value (accept v slot) rest)
 
-theorem push_assoc
-      (a : Type) (xs : List a) (x : a) (tail : List a)
-    : Equal (List a) (list_append a (push a xs x) tail) (list_append a xs (Cons a x tail)) =
-  (proof assoc for list_append) a xs (Cons a x (Nil a)) tail
+theorem reverse_onto_twice
+      (a : Type) (xs : List a) (r : List a) (tail : List a)
+    : Equal
+        (List a)
+        (reverse_onto a (reverse_onto a xs r) tail)
+        (reverse_onto a r (list_append a xs tail)) =
+  match xs {
+    Nil ↦ Refl;
+    Cons h t ↦ reverse_onto_twice a t (Cons a h r) tail
+  }
+
+theorem reverse_onto_finished
+      (a : Type) (xs : List a)
+    : Equal (List a) (reverse_onto a (reverse_onto a xs (Nil a)) (Nil a)) xs =
+  trans
+    (List a)
+    (reverse_onto a (reverse_onto a xs (Nil a)) (Nil a))
+    (list_append a xs (Nil a))
+    xs
+    (reverse_onto_twice a xs (Nil a) (Nil a))
+    ((proof right_unit for list_append) a xs)
 
 theorem scan_digits_step
       (b : NumberByte) (o : Octet) (tail : List Octet) (ds : List Octet) (slot : Slot)
     : IsTrue (decimal_byte b)
       → Equal Scan
         (resume (digit_step b o False ds slot) o tail)
-        (scan tail (InDigits False (push Octet ds o) slot)) =
+        (scan tail (InDigits False (Cons Octet o ds) slot)) =
   match b {
     ZeroDigit ↦ λp. Refl;
     OtherDigit ↦ λp. Refl;
@@ -1081,50 +1127,26 @@ theorem scan_digits
     : IsTrue (number_digits xs)
       → Equal Scan
         (scan (list_append Octet xs rest) (InDigits False acc slot))
-        (scan rest (InDigits False (list_append Octet acc xs) slot)) =
+        (scan rest (InDigits False (reverse_onto Octet xs acc) slot)) =
   match xs {
-    Nil ↦
-      λok.
-        cong
-          (List Octet)
-          Scan
-          acc
-          (list_append Octet acc (Nil Octet))
-          (λzs. scan rest (InDigits False zs slot))
-          (sym
-            (List Octet)
-            (list_append Octet acc (Nil Octet))
-            acc
-            ((proof right_unit for list_append) Octet acc));
+    Nil ↦ λok. Refl;
     Cons o tail ↦
       λok.
         let
           b = number_byte o;
-          next = push Octet acc o;
+          next = Cons Octet o acc;
           input = list_append Octet tail rest;
           head_ok = (proof left for bool_and) (decimal_byte b) (number_digits tail) ok;
           tail_ok = (proof right for bool_and) (decimal_byte b) (number_digits tail) ok
         in
-          scan_chain
+          trans
+            Scan
             (scan (Cons Octet o input) (InDigits False acc slot))
             (scan input (InDigits False next slot))
-            (scan rest (InDigits False (list_append Octet next tail) slot))
-            (scan rest (InDigits False (list_append Octet acc (Cons Octet o tail)) slot))
+            (scan rest (InDigits False (reverse_onto Octet tail next) slot))
             (scan_digits_step b o input acc slot head_ok)
             (scan_digits tail rest next slot tail_ok)
-            (cong
-              (List Octet)
-              Scan
-              (list_append Octet next tail)
-              (list_append Octet acc (Cons Octet o tail))
-              (λzs. scan rest (InDigits False zs slot))
-              (push_assoc Octet acc o tail))
   }
-
-theorem scan_chain
-      (w : Scan) (x : Scan) (y : Scan) (z : Scan)
-    : Equal Scan w x → Equal Scan x y → Equal Scan y z → Equal Scan w z =
-  λp q r. trans Scan w x z p (trans Scan x y z q r)
 
 fn ready_zero (b : NumberByte) : Bool =
   match b {
@@ -1159,23 +1181,11 @@ theorem scan_after_first
     : IsTrue (unsigned_head b ds)
       → Equal Scan
         (scan (list_append Octet ds rest) (InDigits (ready_zero b) acc slot))
-        (scan rest (InDigits (ready_zero b) (list_append Octet acc ds) slot)) =
+        (scan rest (InDigits (ready_zero b) (reverse_onto Octet ds acc) slot)) =
   match b {
     ZeroDigit ↦
       match ds {
-        Nil ↦
-          λok.
-            cong
-              (List Octet)
-              Scan
-              acc
-              (list_append Octet acc (Nil Octet))
-              (λzs. scan rest (InDigits True zs slot))
-              (sym
-                (List Octet)
-                (list_append Octet acc (Nil Octet))
-                acc
-                ((proof right_unit for list_append) Octet acc));
+        Nil ↦ λok. Refl;
         Cons h tail ↦ λok. absurd ok
       };
     OtherDigit ↦ scan_digits ds rest acc slot;
@@ -1212,7 +1222,9 @@ theorem scan_sign_digit
       → IsTrue (unsigned_head b tail)
       → Equal Scan
         (scan (Cons Octet o (list_append Octet tail rest)) (NeedDigit sign slot))
-        (scan rest (InDigits (ready_zero b) (Cons Octet sign (Cons Octet o tail)) slot)) =
+        (scan
+          rest
+          (InDigits (ready_zero b) (reverse_onto Octet tail (Cons Octet o (one sign))) slot)) =
   λkind ok.
     let
       input = list_append Octet tail rest;
@@ -1223,7 +1235,9 @@ theorem scan_sign_digit
         Scan
         (scan (Cons Octet o input) s)
         (resume adv o input)
-        (scan rest (InDigits (ready_zero b) (Cons Octet sign (Cons Octet o tail)) slot))
+        (scan
+          rest
+          (InDigits (ready_zero b) (reverse_onto Octet tail (Cons Octet o (one sign))) slot))
         (scan_step
           o
           input
@@ -1242,10 +1256,12 @@ theorem scan_sign_start
     : IsTrue (unsigned_head b tail)
       → Equal Scan
         (resume (first_digit b sign o slot) o (list_append Octet tail rest))
-        (scan rest (InDigits (ready_zero b) (Cons Octet sign (Cons Octet o tail)) slot)) =
+        (scan
+          rest
+          (InDigits (ready_zero b) (reverse_onto Octet tail (Cons Octet o (one sign))) slot)) =
   match b {
-    ZeroDigit ↦ λok. scan_after_first ZeroDigit tail rest (Cons Octet sign (one o)) slot ok;
-    OtherDigit ↦ λok. scan_after_first OtherDigit tail rest (Cons Octet sign (one o)) slot ok;
+    ZeroDigit ↦ λok. scan_after_first ZeroDigit tail rest (Cons Octet o (one sign)) slot ok;
+    OtherDigit ↦ λok. scan_after_first OtherDigit tail rest (Cons Octet o (one sign)) slot ok;
     SignByte ↦ λok. absurd ok;
     FractionByte ↦ λok. absurd ok;
     ExponentByte ↦ λok. absurd ok;
@@ -1266,7 +1282,7 @@ theorem scan_start_digits
           rest
           (InDigits
             (zero_of_integral b tail)
-            (Cons Octet o tail)
+            (reverse_onto Octet tail (one o))
             (value_slot slot first_array))) =
   match b {
     ZeroDigit ↦
@@ -1290,7 +1306,10 @@ theorem scan_integral
         (scan (list_append Octet digits rest) (InGap (variant_gap slot first_array)))
         (scan
           rest
-          (InDigits (integral_leading_zero digits) digits (value_slot slot first_array))) =
+          (InDigits
+            (integral_leading_zero digits)
+            (reverse_onto Octet digits (Nil Octet))
+            (value_slot slot first_array))) =
   match digits {
     Nil ↦ λok. absurd ok;
     Cons o tail ↦
@@ -1309,7 +1328,7 @@ theorem scan_integral
               rest
               (InDigits
                 (zero_of_integral b tail)
-                (Cons Octet o tail)
+                (reverse_onto Octet tail (one o))
                 (value_slot slot first_array)))
             (scan_step o input s a (step_begin o slot first_array))
             (scan_start_digits b o tail rest slot first_array ok)
@@ -1325,7 +1344,9 @@ theorem digit_resume
       (o : Octet) (tail : List Octet) (ds : List Octet) (slot : Slot)
     : Equal Scan
         (resume (after_number o ds slot) o tail)
-        (after_value (accept (TextNumber ds) slot) (Cons Octet o tail)) =
+        (after_value
+          (accept (TextNumber (reverse_onto Octet ds (Nil Octet))) slot)
+          (Cons Octet o tail)) =
   match slot {
     RootSlot ↦ Refl;
     ArraySlot xs parent ↦ Refl;
@@ -1342,7 +1363,7 @@ theorem observe_digit_boundary
     : IsTrue (number_boundary b)
       → Equal TextReadResult
         (observe (resume (digit_step b o lz ds slot) o tail))
-        (returned (TextNumber ds) slot (Cons Octet o tail)) =
+        (returned (TextNumber (reverse_onto Octet ds (Nil Octet))) slot (Cons Octet o tail)) =
   match b {
     SignByte ↦
       λok.
@@ -1350,7 +1371,9 @@ theorem observe_digit_boundary
           Scan
           TextReadResult
           (resume (after_number o ds slot) o tail)
-          (after_value (accept (TextNumber ds) slot) (Cons Octet o tail))
+          (after_value
+            (accept (TextNumber (reverse_onto Octet ds (Nil Octet))) slot)
+            (Cons Octet o tail))
           observe
           (digit_resume o tail ds slot);
     OtherByte ↦
@@ -1359,7 +1382,9 @@ theorem observe_digit_boundary
           Scan
           TextReadResult
           (resume (after_number o ds slot) o tail)
-          (after_value (accept (TextNumber ds) slot) (Cons Octet o tail))
+          (after_value
+            (accept (TextNumber (reverse_onto Octet ds (Nil Octet))) slot)
+            (Cons Octet o tail))
           observe
           (digit_resume o tail ds slot);
     ZeroDigit ↦ λok. absurd ok;
@@ -1372,7 +1397,7 @@ theorem observe_digit_eof
       (lz : Bool) (ds : List Octet) (slot : Slot)
     : Equal TextReadResult
         (at_end (InDigits lz ds slot))
-        (returned (TextNumber ds) slot (Nil Octet)) =
+        (returned (TextNumber (reverse_onto Octet ds (Nil Octet))) slot (Nil Octet)) =
   match slot {
     RootSlot ↦ Refl;
     ArraySlot xs parent ↦ Proved;
@@ -1381,10 +1406,10 @@ theorem observe_digit_eof
 
 theorem observe_digits
       (rest : List Octet) (lz : Bool) (ds : List Octet) (slot : Slot)
-    : IsTrue (text_suffix_ok (TextNumber ds) rest)
+    : IsTrue (text_suffix_ok (TextNumber (reverse_onto Octet ds (Nil Octet))) rest)
       → Equal TextReadResult
         (read_from rest (InDigits lz ds slot))
-        (returned (TextNumber ds) slot rest) =
+        (returned (TextNumber (reverse_onto Octet ds (Nil Octet))) slot rest) =
   match rest {
     Nil ↦ λok. observe_digit_eof lz ds slot;
     Cons o tail ↦ λok. observe_digit_boundary (number_byte o) o tail lz ds slot ok
@@ -1402,7 +1427,8 @@ theorem number_round_trip
       a = scan (list_append Octet digits rest) (InGap (variant_gap slot first_array));
       lz = integral_leading_zero digits;
       dest = value_slot slot first_array;
-      b = scan rest (InDigits lz digits dest)
+      rev = reverse_onto Octet digits (Nil Octet);
+      b = scan rest (InDigits lz rev dest)
     in
       trans
         TextReadResult
@@ -1416,7 +1442,19 @@ theorem number_round_trip
           b
           observe
           (scan_integral digits rest slot first_array valid))
-        (observe_digits rest lz digits dest suffix)
+        (trans
+          TextReadResult
+          (observe b)
+          (returned (TextNumber (reverse_onto Octet rev (Nil Octet))) dest rest)
+          (returned (TextNumber digits) dest rest)
+          (observe_digits rest lz rev dest suffix)
+          (cong
+            (List Octet)
+            TextReadResult
+            (reverse_onto Octet rev (Nil Octet))
+            digits
+            (λxs. returned (TextNumber xs) dest rest)
+            (reverse_onto_finished Octet digits)))
 
 pub theorem read_refuses_fraction
       (spelling : List Octet) (tail : List Octet)
@@ -1446,7 +1484,12 @@ theorem observe_number_marker
       (ds : List Octet) (marker : Octet) (tail : List Octet) (e : TextError)
     : IsTrue (integral ds)
       → Equal Advance
-        (digit_step (number_byte marker) marker (integral_leading_zero ds) ds RootSlot)
+        (digit_step
+          (number_byte marker)
+          marker
+          (integral_leading_zero ds)
+          (reverse_onto Octet ds (Nil Octet))
+          RootSlot)
         (Refuse e)
       → Equal TextReadResult (read (list_append Octet ds (Cons Octet marker tail))) (err_at e) =
   λok marker_step.
@@ -1454,7 +1497,8 @@ theorem observe_number_marker
       lz = integral_leading_zero ds;
       rest = Cons Octet marker tail;
       a = scan (list_append Octet ds rest) initial;
-      b = scan rest (InDigits lz ds RootSlot)
+      rev = reverse_onto Octet ds (Nil Octet);
+      b = scan rest (InDigits lz rev RootSlot)
     in
       cong
         Scan
@@ -1468,7 +1512,7 @@ theorem observe_number_marker
           b
           (ScanError e)
           (scan_integral ds rest RootSlot False ok)
-          (scan_step marker tail (InDigits lz ds RootSlot) (Refuse e) marker_step))
+          (scan_step marker tail (InDigits lz rev RootSlot) (Refuse e) marker_step))
 
 theorem hex_ascii_decodes
       (lo : Nibble)
@@ -1546,7 +1590,7 @@ theorem scan_c0_scalar
       (hi : Bool) (lo : Nibble) (xs : List Octet) (slot : QuoteSlot)
     : Equal Advance
         (scalar_end (hex_ascii lo) NoHigh n0 n0 (Nib hi False False False) lo xs slot)
-        (raw_quotes (push Octet xs (control_byte hi lo)) slot) =
+        (raw_quotes (Cons Octet (control_byte hi lo) xs) slot) =
   match lo {
     Nib a b c d ↦ Refl
   }
@@ -1555,11 +1599,11 @@ theorem scan_hex_piece
       (hi : Bool) (lo : Nibble) (rest : List Octet) (acc : List Octet) (slot : QuoteSlot)
     : Equal Scan
         (scan (list_append Octet (escape_hex hi lo) rest) (InQuotes QuotedRaw acc slot))
-        (scan rest (InQuotes QuotedRaw (push Octet acc (control_byte hi lo)) slot)) =
+        (scan rest (InQuotes QuotedRaw (Cons Octet (control_byte hi lo) acc) slot)) =
   let
     o = hex_ascii lo;
     c = Nib hi False False False;
-    endpoint = raw_quotes (push Octet acc (control_byte hi lo)) slot
+    endpoint = raw_quotes (Cons Octet (control_byte hi lo) acc) slot
   in
     trans
       Scan
@@ -1593,7 +1637,7 @@ theorem scan_quote_piece
       (o : Octet) (rest : List Octet) (acc : List Octet) (slot : QuoteSlot)
     : Equal Scan
         (scan (list_append Octet (escape_octet o) rest) (InQuotes QuotedRaw acc slot))
-        (scan rest (InQuotes QuotedRaw (push Octet acc o) slot)) =
+        (scan rest (InQuotes QuotedRaw (Cons Octet o acc) slot)) =
   match o {
     MkOctet a b c d e f g h ↦
       match h {
@@ -1703,7 +1747,8 @@ theorem resume_quotes_end
         (resume (end_quotes s slot) quote rest)
         (after_value (end_quotes s slot) rest) =
   match slot {
-    StringSlot parent ↦ resume_accept (TextString s) parent quote rest;
+    StringSlot parent ↦
+      resume_accept (TextString (reverse_onto Octet s (Nil Octet))) parent quote rest;
     KeySlot ms parent ↦ Refl
   }
 
@@ -1711,43 +1756,23 @@ theorem scan_quoted_tail
       (xs : List Octet) (rest : List Octet) (acc : List Octet) (slot : QuoteSlot)
     : Equal Scan
         (scan (list_append Octet (quoted_tail xs) rest) (InQuotes QuotedRaw acc slot))
-        (after_value (end_quotes (list_append Octet acc xs) slot) rest) =
+        (after_value (end_quotes (reverse_onto Octet xs acc) slot) rest) =
   match xs {
-    Nil ↦
-      let finish : List Octet → Scan =
-        λs. after_value (end_quotes s slot) rest
-      in
-        trans
-          Scan
-          (resume (end_quotes acc slot) quote rest)
-          (finish acc)
-          (finish (list_append Octet acc (Nil Octet)))
-          (resume_quotes_end acc slot rest)
-          (cong
-            (List Octet)
-            Scan
-            acc
-            (list_append Octet acc (Nil Octet))
-            finish
-            (sym
-              (List Octet)
-              (list_append Octet acc (Nil Octet))
-              acc
-              ((proof right_unit for list_append) Octet acc)));
+    Nil ↦ resume_quotes_end acc slot rest;
     Cons o tail ↦
       let
         frag = escape_octet o;
         more = quoted_tail tail;
         input = list_append Octet more rest;
-        next = push Octet acc o;
+        next = Cons Octet o acc;
         start = InQuotes QuotedRaw acc slot;
-        done : List Octet → Scan = λs. after_value (end_quotes s slot) rest
+        finish = after_value (end_quotes (reverse_onto Octet tail next) slot) rest
       in
         trans
           Scan
           (scan (list_append Octet (list_append Octet frag more) rest) start)
           (scan (list_append Octet frag input) start)
-          (done (list_append Octet acc (Cons Octet o tail)))
+          finish
           (cong
             (List Octet)
             Scan
@@ -1755,21 +1780,35 @@ theorem scan_quoted_tail
             (list_append Octet frag input)
             (λwire. scan wire start)
             ((proof assoc for list_append) Octet frag more rest))
-          (scan_chain
+          (trans
+            Scan
             (scan (list_append Octet frag input) start)
             (scan input (InQuotes QuotedRaw next slot))
-            (done (list_append Octet next tail))
-            (done (list_append Octet acc (Cons Octet o tail)))
+            finish
             (scan_quote_piece o input acc slot)
-            (scan_quoted_tail tail rest next slot)
-            (cong
-              (List Octet)
-              Scan
-              (list_append Octet next tail)
-              (list_append Octet acc (Cons Octet o tail))
-              done
-              (push_assoc Octet acc o tail)))
+            (scan_quoted_tail tail rest next slot))
   }
+
+theorem scan_closed_string
+      (xs : List Octet) (rest : List Octet) (slot : Slot)
+    : Equal Scan
+        (scan
+          (list_append Octet (quoted_tail xs) rest)
+          (InQuotes QuotedRaw (Nil Octet) (StringSlot slot)))
+        (after_value (accept (TextString xs) slot) rest) =
+  let
+    finished = reverse_onto Octet (reverse_onto Octet xs (Nil Octet)) (Nil Octet);
+    finish : List Octet → Scan = λzs. after_value (accept (TextString zs) slot) rest
+  in
+    trans
+      Scan
+      (scan
+        (list_append Octet (quoted_tail xs) rest)
+        (InQuotes QuotedRaw (Nil Octet) (StringSlot slot)))
+      (finish finished)
+      (finish xs)
+      (scan_quoted_tail xs rest (Nil Octet) (StringSlot slot))
+      (cong (List Octet) Scan finished xs finish (reverse_onto_finished Octet xs))
 
 theorem scan_string
       (xs : List Octet) (rest : List Octet) (slot : Slot) (first : Bool)
@@ -1777,8 +1816,8 @@ theorem scan_string
         (scan (list_append Octet (quoted xs) rest) (InGap (variant_gap slot first)))
         (after_value (accept (TextString xs) (value_slot slot first)) rest) =
   match first {
-    True ↦ scan_quoted_tail xs rest (Nil Octet) (StringSlot (ArraySlot (Nil JsonText) slot));
-    False ↦ scan_quoted_tail xs rest (Nil Octet) (StringSlot slot)
+    True ↦ scan_closed_string xs rest (ArraySlot (Nil JsonText) slot);
+    False ↦ scan_closed_string xs rest slot
   }
 
 theorem scan_null
@@ -1881,7 +1920,7 @@ fn array_law (xs : List JsonText) : Prop =
     (text_well_formed (TextArray xs))
     → Equal TextReadResult
     (read_from (list_append Octet (framed_array_wire first xs) rest) (array_gap first acc slot))
-    (returned (TextArray (list_append JsonText (starting_at JsonText first acc) xs)) slot rest)
+    (returned (TextArray (reverse_onto JsonText (starting_at JsonText first acc) xs)) slot rest)
 
 fn object_law (ms : List (Pair (List Octet) JsonText)) : Prop =
   (first : Bool)
@@ -1896,7 +1935,7 @@ fn object_law (ms : List (Pair (List Octet) JsonText)) : Prop =
       (object_gap first acc slot))
     (returned
       (TextObject
-        (list_append
+        (reverse_onto
           (Pair (List Octet) JsonText)
           (starting_at (Pair (List Octet) JsonText) first acc)
           ms))
@@ -1991,33 +2030,16 @@ theorem array_law_nil : array_law (Nil JsonText) =
             (resume_accept (TextArray (Nil JsonText)) slot rbracket rest);
       False ↦
         λacc rest slot ok.
-          let
-            curr = TextArray acc;
-            target = TextArray (list_append JsonText acc (Nil JsonText))
+          let curr =
+            TextArray (reverse_onto JsonText acc (Nil JsonText))
           in
-            trans
-              TextReadResult
-              (read_from (Cons Octet rbracket rest) (InGap (ArrayAfter acc slot)))
-              (returned curr slot rest)
-              (returned target slot rest)
-              (from_scanned
-                (Cons Octet rbracket rest)
-                (InGap (ArrayAfter acc slot))
-                curr
-                slot
-                rest
-                (resume_accept curr slot rbracket rest))
-              (cong
-                (List JsonText)
-                TextReadResult
-                acc
-                (list_append JsonText acc (Nil JsonText))
-                (λxs. returned (TextArray xs) slot rest)
-                (sym
-                  (List JsonText)
-                  (list_append JsonText acc (Nil JsonText))
-                  acc
-                  ((proof right_unit for list_append) JsonText acc)))
+            from_scanned
+              (Cons Octet rbracket rest)
+              (InGap (ArrayAfter acc slot))
+              curr
+              slot
+              rest
+              (resume_accept curr slot rbracket rest)
     }
 
 theorem suffix_after_comma
@@ -2065,28 +2087,8 @@ theorem array_finish_children
           h
           (ArraySlot acc slot)
           (list_append Octet (framed_array_wire False tail) rest))
-        (returned (TextArray (list_append JsonText acc (Cons JsonText h tail))) slot rest) =
-  λok.
-    let
-      next = push JsonText acc h;
-      x = list_append JsonText next tail;
-      y = list_append JsonText acc (Cons JsonText h tail)
-    in
-      trans
-        TextReadResult
-        (read_from
-          (list_append Octet (framed_array_wire False tail) rest)
-          (InGap (ArrayAfter next slot)))
-        (returned (TextArray x) slot rest)
-        (returned (TextArray y) slot rest)
-        (ih False next rest slot ok)
-        (cong
-          (List JsonText)
-          TextReadResult
-          x
-          y
-          (λxs. returned (TextArray xs) slot rest)
-          (push_assoc JsonText acc h tail))
+        (returned (TextArray (reverse_onto JsonText acc (Cons JsonText h tail))) slot rest) =
+  λok. ih False (Cons JsonText h acc) rest slot ok
 
 theorem read_assoc
       (frag : List Octet) (more : List Octet) (rest : List Octet) (start : State)
@@ -2160,7 +2162,10 @@ theorem array_law_cons
               (read_from (list_append Octet (list_append Octet hd more) rest) start)
               (read_from (list_append Octet hd input) start)
               (returned h dest input)
-              (returned (TextArray (list_append JsonText acc (Cons JsonText h tail))) slot rest)
+              (returned
+                (TextArray (reverse_onto JsonText acc (Cons JsonText h tail)))
+                slot
+                rest)
               (read_assoc hd more rest start)
               (here
                 input
@@ -2194,33 +2199,16 @@ theorem object_law_nil : object_law (Nil Member) =
             (resume_accept (TextObject (Nil Member)) slot rbrace rest);
       False ↦
         λacc rest slot ok.
-          let
-            curr = TextObject acc;
-            target = TextObject (list_append Member acc (Nil Member))
+          let curr =
+            TextObject (reverse_onto Member acc (Nil Member))
           in
-            trans
-              TextReadResult
-              (read_from (Cons Octet rbrace rest) (InGap (ObjectAfter acc slot)))
-              (returned curr slot rest)
-              (returned target slot rest)
-              (from_scanned
-                (Cons Octet rbrace rest)
-                (InGap (ObjectAfter acc slot))
-                curr
-                slot
-                rest
-                (resume_accept curr slot rbrace rest))
-              (cong
-                (List Member)
-                TextReadResult
-                acc
-                (list_append Member acc (Nil Member))
-                (λms. returned (TextObject ms) slot rest)
-                (sym
-                  (List Member)
-                  (list_append Member acc (Nil Member))
-                  acc
-                  ((proof right_unit for list_append) Member acc)))
+            from_scanned
+              (Cons Octet rbrace rest)
+              (InGap (ObjectAfter acc slot))
+              curr
+              slot
+              rest
+              (resume_accept curr slot rbrace rest)
     }
 
 theorem suffix_after_rbrace
@@ -2253,14 +2241,35 @@ fn key_gap (first : Bool) (acc : List Member) (slot : Slot) : State =
     False ↦ InGap (ObjectKey acc slot)
   }
 
+theorem scan_closed_key
+      (acc : List Member) (key : List Octet) (rest : List Octet) (slot : Slot)
+    : Equal Scan
+        (scan
+          (list_append Octet (quoted_tail key) (Cons Octet colon rest))
+          (InQuotes QuotedRaw (Nil Octet) (KeySlot acc slot)))
+        (scan rest (InGap (ValueGap (ObjectSlot key acc slot)))) =
+  let
+    finished = reverse_onto Octet (reverse_onto Octet key (Nil Octet)) (Nil Octet);
+    finish : List Octet → Scan = λzs. scan rest (InGap (ValueGap (ObjectSlot zs acc slot)))
+  in
+    trans
+      Scan
+      (scan
+        (list_append Octet (quoted_tail key) (Cons Octet colon rest))
+        (InQuotes QuotedRaw (Nil Octet) (KeySlot acc slot)))
+      (finish finished)
+      (finish key)
+      (scan_quoted_tail key (Cons Octet colon rest) (Nil Octet) (KeySlot acc slot))
+      (cong (List Octet) Scan finished key finish (reverse_onto_finished Octet key))
+
 theorem scan_key
       (first : Bool) (acc : List Member) (key : List Octet) (rest : List Octet) (slot : Slot)
     : Equal Scan
         (scan (list_append Octet (quoted key) (Cons Octet colon rest)) (key_gap first acc slot))
         (scan rest (InGap (ValueGap (ObjectSlot key (starting_at Member first acc) slot)))) =
   match first {
-    True ↦ scan_quoted_tail key (Cons Octet colon rest) (Nil Octet) (KeySlot (Nil Member) slot);
-    False ↦ scan_quoted_tail key (Cons Octet colon rest) (Nil Octet) (KeySlot acc slot)
+    True ↦ scan_closed_key (Nil Member) key rest slot;
+    False ↦ scan_closed_key acc key rest slot
   }
 
 theorem object_finish_values
@@ -2276,28 +2285,8 @@ theorem object_finish_values
           (field_value m)
           (ObjectSlot (field_key m) acc slot)
           (list_append Octet (framed_object_wire False tail) rest))
-        (returned (TextObject (list_append Member acc (Cons Member m tail))) slot rest) =
-  λok.
-    let
-      next = push Member acc m;
-      x = list_append Member next tail;
-      y = list_append Member acc (Cons Member m tail)
-    in
-      trans
-        TextReadResult
-        (read_from
-          (list_append Octet (framed_object_wire False tail) rest)
-          (InGap (ObjectAfter next slot)))
-        (returned (TextObject x) slot rest)
-        (returned (TextObject y) slot rest)
-        (ih False next rest slot ok)
-        (cong
-          (List Member)
-          TextReadResult
-          x
-          y
-          (λms. returned (TextObject ms) slot rest)
-          (push_assoc Member acc m tail))
+        (returned (TextObject (reverse_onto Member acc (Cons Member m tail))) slot rest) =
+  λok. ih False (Cons Member m acc) rest slot ok
 
 theorem object_read_reassoc
       (key : List Octet)
@@ -2352,7 +2341,7 @@ theorem object_law_member
           (list_append Octet (object_wire (Cons Member m tail)) rest)
           (key_gap first acc slot))
         (returned
-          (TextObject (list_append Member (starting_at Member first acc) (Cons Member m tail)))
+          (TextObject (reverse_onto Member (starting_at Member first acc) (Cons Member m tail)))
           slot
           rest) =
   λok more_ok.
@@ -2369,7 +2358,7 @@ theorem object_law_member
       with_key = list_append Octet k (Cons Octet colon body);
       dest = ObjectSlot key seen slot;
       want_value = InGap (ValueGap dest);
-      finish = returned (TextObject (list_append Member seen (Cons Member m tail))) slot rest
+      finish = returned (TextObject (reverse_onto Member seen (Cons Member m tail))) slot rest
     in
       trans
         TextReadResult
@@ -2419,7 +2408,7 @@ theorem object_cons_with
           (list_append Octet (object_wire (Cons Member m tail)) rest)
           (key_gap first acc slot))
         (returned
-          (TextObject (list_append Member (starting_at Member first acc) (Cons Member m tail)))
+          (TextObject (reverse_onto Member (starting_at Member first acc) (Cons Member m tail)))
           slot
           rest) =
   λok.
@@ -2540,7 +2529,7 @@ theorem no_true_if_false (b : Bool) : Equal Bool b False → IsTrue b → Bottom
 theorem forbid_root_digit_advance
       (b : NumberByte) (o : Octet) (tail : List Octet) (lz : Bool) (ds : List Octet)
     : Equal Bool
-        (complete_composite (read_from tail (InDigits False (push Octet ds o) RootSlot)))
+        (complete_composite (read_from tail (InDigits False (Cons Octet o ds) RootSlot)))
         False
       → Equal Bool
         (complete_composite (observe (resume (digit_step b o lz ds RootSlot) o tail)))
@@ -2577,7 +2566,7 @@ theorem root_number_stays_scalar
           tail
           lz
           ds
-          (root_number_stays_scalar tail False (push Octet ds o))
+          (root_number_stays_scalar tail False (Cons Octet o ds))
   }
 
 theorem pending_digits_incomplete
