@@ -143,3 +143,12 @@ spec change.
     but did not count planned preconditions.
   - The guard is unreached in what was measured, and reachability is
     unmeasured. It is not claimed dead.
+
+## Residuals
+
+- Expression rowful bracket arm (lowering core.rs caller at 17473): MEASURED
+  detection gap. Reverting that arm alone compiles and leaves all 23 named
+  AC-1 selections green; reverting the producer rowful arm (caller 7538) reds
+  the five I rows on chronology only. No named row is claimed to witness the
+  expression route, and the route is not claimed dead. The T rows are parity
+  witnesses only; they stay green under both reverts.

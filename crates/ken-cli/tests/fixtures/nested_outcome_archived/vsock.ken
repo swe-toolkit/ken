@@ -1,0 +1,58 @@
+program capabilities FS ANone, Net Loopback
+
+import Data.Vector.Vector (Vec, VNil, VCons)
+
+import Capability.Console.Text (write)
+
+import Capability.Net.Stream (socket_ipv4, SocketAddress, with_socket_listener)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+const local4 : SocketAddress =
+  socket_ipv4
+    (VCons
+      UInt8
+      (Suc (Suc (Suc Zero)))
+      (127 : UInt8)
+      (VCons
+        UInt8
+        (Suc (Suc Zero))
+        (0 : UInt8)
+        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (0 : UInt16)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+proc say (text : Bytes) : HostIO ANone Unit visits [Console] =
+  host_bind ANone (Result IOError Unit) Unit (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure ANone Unit MkUnit)
+
+fn tag (outcome : Result ResourceError (ResourceBracketResult Unit Unit)) : Bytes =
+  match outcome {
+    Err _ ↦ (t "acquire-err");
+    Ok bracket ↦
+      match bracket {
+        ResourceBracketOk _ ↦ (t "ok");
+        ResourceBracketBodyError _ ↦ (t "body-err");
+        ResourceBracketReleaseError _ ↦ (t "release-err");
+        ResourceBracketBodyAndReleaseError _ _ ↦ (t "both-err")
+      }
+  }
+
+proc main (_input : ProcessInput) (caps : ProgramCaps ANone) : HostIO ANone ExitCode visits [Net, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind ANone Unit ExitCode
+        (host_bind ANone (Result ResourceError (ResourceBracketResult Unit Unit)) Unit
+          (with_socket_listener ANone Unit Unit cap local4 (λlistener. host_pure ANone (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+          (λoutcome. say (bytes_concat (t "sock bracket ") (tag outcome))))
+        (λ_. host_pure ANone ExitCode ExitCode.Success)
+  }

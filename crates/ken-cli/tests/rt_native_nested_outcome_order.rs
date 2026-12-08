@@ -6,18 +6,26 @@ use ken_runtime::{
     CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1, ConsoleStreamV1, EffectObservation,
 };
 
+#[path = "support/rt_native_nested_outcome_archived.rs"]
+mod archived;
+
 const VIGNORE: &str = include_str!("fixtures/nested_outcome_vignore.ken");
 
-fn ordered_stream(observation: &EffectObservation, kind: ResourceKindV1, label: &[u8]) -> Vec<u8> {
+fn ordered_stream(
+    observation: &EffectObservation,
+    releases: &[(ResourceKindV1, &[u8])],
+) -> Vec<u8> {
     let mut stream = Vec::new();
+    let mut releases = releases.iter();
     for event in &observation.effect_trace {
         match &event.request {
             CanonicalRequestV1::ResourceRelease => {
                 let CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceSettlement(settlement)) =
                     &event.outcome
                 else {
-                    panic!("directory release did not succeed: {event:?}");
+                    panic!("resource release did not succeed: {event:?}");
                 };
+                let &(kind, label) = releases.next().expect("unexpected extra release");
                 assert_eq!(settlement.resource_kind, kind);
                 assert_eq!(settlement.outcome, ResourceSettlementOutcomeV1::Released);
                 stream.extend_from_slice(b"release ");
@@ -37,6 +45,7 @@ fn ordered_stream(observation: &EffectObservation, kind: ResourceKindV1, label: 
             _ => {}
         }
     }
+    assert!(releases.next().is_none(), "missing expected release");
     stream
 }
 
@@ -209,7 +218,8 @@ fn observe_bracket_order(
     )
     .expect("observe interpreter host effects");
 
-    let reference_stream = ordered_stream(&reference, kind, label);
+    let releases = [(kind, label)];
+    let reference_stream = ordered_stream(&reference, &releases);
     assert_eq!(reference.exit_status, 0, "interpreter exit status");
     assert_eq!(reference.terminal_error, None);
     assert_eq!(
@@ -248,7 +258,7 @@ fn observe_bracket_order(
     assert_eq!(native.stdout, reference.stdout, "native stdout");
     assert_eq!(native.stderr, reference.stderr, "native stderr");
     assert_eq!(native.terminal_error, reference.terminal_error);
-    let native_stream = ordered_stream(&native, kind, label);
+    let native_stream = ordered_stream(&native, &releases);
     assert_eq!(
         native_stream,
         reference_stream,
