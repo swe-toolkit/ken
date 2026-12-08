@@ -29,6 +29,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUBLISHER="${1:-$REPO_ROOT/scripts/scripted-pr-automerge.sh}"
 [ -r "$PUBLISHER" ] || { echo "cannot read publisher script: $PUBLISHER" >&2; exit 2; }
 
+# The sandbox clones carry no per-repo identity, and a container without a
+# global one cannot commit the gate's merge-result probe: every row that runs
+# build_and_check_merge_result then fails for that reason alone (measured
+# 2026-12-08: 39 rows). Give the sandbox its own identity.
+export GIT_AUTHOR_NAME=probe GIT_AUTHOR_EMAIL=probe@example.invalid
+export GIT_COMMITTER_NAME=probe GIT_COMMITTER_EMAIL=probe@example.invalid
+
 pass=0; fail=0
 ok()   { pass=$((pass+1)); printf '  ✅ %s\n' "$1"; }
 bad()  { fail=$((fail+1)); printf '  ❌ %s\n' "$1"; }
@@ -102,7 +109,7 @@ fi
 #    would have satisfied it. A name-grep measures neither direction correctly.
 #    A declared map at least states a claim someone can check.
 COVERAGE="
-acquire_merge_lock|probe 8 (cross-worktree mutual exclusion)
+acquire_merge_lock|probe 8 (cross-worktree mutual exclusion; a contended lock waits, then refuses)
 build_and_check_merge_result|probes 9a/9b/10/11 (every probe runs it)
 fresh_result_gate|probes 9a (reconstruct) and 9b (abort)
 verify_landed_tree|probes 10, 11a, 11b
@@ -116,13 +123,13 @@ cleanup_gate|EXCLUDED: EXIT trap, not reachable as a unit under test
 release_merge_lock|probe 8b (a released lock is acquirable from another worktree)
 list_ci_runs_for_head|probe 13 (run selection, through a stubbed gh)
 classify_tested_run|probe 13 (current, stale, pending, and each fail-closed refusal)
+git_fetch_retry|probe 20 (a fetch that fails then succeeds is retried; five failures give up)
+stale_base_disjoint|probe 19 (disjoint merges; overlap, build path, non-ancestor base, wrong tested tree and the off switch refuse)
 retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
-ci_wait_seconds|probe 14 (sized from the latest successful full run only)
-pr_change_class|probe 16 (doc-only paths classify doc-only; code, mixed or unclassifiable paths are full)
 drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the latest run's and other workflows' are kept)
 pending_check_runs_state|probe 15 (running, finished and failed runs behind a pending check)
-wait_for_green_checks|probe 15 (a check stuck pending on a green run ends the wait; a live run does not)
+wait_for_green_checks|probe 15 (a check stuck pending on a green run ends the wait; a live run does not; no checks yet is polled, then refused)
 sync_primary_checkout|EXCLUDED: writes to the real primary checkout at /workspaces/ken, unsafe to drive here
 "
 declared_cov="$(printf '%s' "$COVERAGE" | sed '/^$/d' | cut -d'|' -f1 | sort -u)"
@@ -304,13 +311,29 @@ if grep -q 'LOCK=ACQUIRED' <<<"$out"; then ok "control: uncontended, the second 
 holder_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'LOCK=' "$SANDBOX/holder.out" 2>/dev/null && break; sleep 0.3; done
 if grep -q 'LOCK=ACQUIRED' "$SANDBOX/holder.out" 2>/dev/null; then ok "worktree A ACQUIRED the lock"; else bad "worktree A failed to acquire"; fi
-out="$( cd "$LOCK_WT" && bash "$SANDBOX/lock.sh" 2>&1 )"
-if grep -q 'LOCK=REFUSED' <<<"$out"; then ok "worktree B REFUSED while A holds it (cross-worktree exclusion)"; else bad "worktree B acquired a lock A was holding -- the lock does not contend"; fi
+out="$( cd "$LOCK_WT" && PUBLISHER_LOCK_WAIT_S=1 bash "$SANDBOX/lock.sh" 2>&1 )"
+if grep -q 'LOCK=REFUSED' <<<"$out"; then ok "worktree B REFUSED while A holds it past B's wait (cross-worktree exclusion)"; else bad "worktree B acquired a lock A was holding -- the lock does not contend"; fi
 if grep -q 'another merge critical section is active' <<<"$out"; then ok "refusal carries the diagnosis, not a bare failure"; else bad "refusal has no diagnosis"; fi
 wait "$holder_pid" 2>/dev/null
 # And it must be RELEASED, not permanently stuck.
 out="$( cd "$LOCK_WT" && bash "$SANDBOX/lock.sh" 2>&1 )"
 if grep -q 'LOCK=ACQUIRED' <<<"$out"; then ok "lock RELEASED after the holder exits"; else bad "lock never released -- the gate would deadlock the fleet"; fi
+
+head_ "Probe 8a -- a contended lock WAITS for the holder (two publishers)"
+( cd "$SANDBOX/clone" && HOLD=3 bash "$SANDBOX/lock.sh" >"$SANDBOX/holder3.out" 2>&1 ) &
+holder_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'LOCK=' "$SANDBOX/holder3.out" 2>/dev/null && break; sleep 0.3; done
+t0=$SECONDS
+out="$( cd "$LOCK_WT" && PUBLISHER_LOCK_WAIT_S=30 bash "$SANDBOX/lock.sh" 2>&1 )"
+waited=$((SECONDS - t0))
+if grep -q 'LOCK=ACQUIRED' "$SANDBOX/holder3.out" && grep -q 'LOCK=ACQUIRED' <<<"$out" && [ "$waited" -ge 1 ]; then
+  ok "worktree B waited ${waited}s and ACQUIRED once A finished"
+else
+  bad "worktree B did not wait for the holder (waited ${waited}s): $out"
+fi
+wait "$holder_pid" 2>/dev/null
+out="$( cd "$LOCK_WT" && PUBLISHER_LOCK_WAIT_S=x bash "$SANDBOX/lock.sh" 2>&1 )"
+if grep -q 'LOCK=REFUSED' <<<"$out" && grep -q 'whole number' <<<"$out"; then ok "a malformed PUBLISHER_LOCK_WAIT_S refuses"; else bad "malformed wait accepted: $out"; fi
 
 head_ "Probe 8b -- release_merge_lock releases while the holder still runs"
 # The tested-base gate leaves the critical section to wait for a re-triggered
@@ -624,7 +647,7 @@ else
   bad "a failed reopen was not reported: $out"
 fi
 
-head_ "Probe 14 -- an unchanged-SHA re-route gets a fresh run; the wait ignores non-full runs"
+head_ "Probe 14 -- an unchanged-SHA re-route gets a fresh run"
 build_sandbox
 red_case() {
   run_gate "$TESTED_STUB"'
@@ -647,25 +670,6 @@ for c in "T_CONCLUSION=success" "T_STATUS=in_progress" "T_IDS=[]"; do
   fi
 done
 
-wait_case() {
-  run_gate "$TESTED_STUB"'
-  echo "WAIT=$(ci_wait_seconds)"'
-}
-runs() {  # newest first, as gh run list returns them; durations in seconds
-  local t0=1761652800 out="[" sep="" d
-  for d in "$@"; do
-    out="$out$sep{\"createdAt\":\"$(date -u -d "@$t0" +%FT%TZ)\",\"updatedAt\":\"$(date -u -d "@$((t0 + d))" +%FT%TZ)\"}"
-    sep=","
-  done
-  printf '%s]' "$out"
-}
-out="$(T_RUNLIST="$(runs 121 2400 2700)" wait_case)"
-if grep -q 'WAIT=2640$' <<<"$out"; then ok "a short doc-mode success is skipped; the latest full run sizes the wait"; else bad "wait not sized from the latest full run: $out"; fi
-out="$(T_RUNLIST="$(runs 121 130)" wait_case)"
-if grep -q 'WAIT=60$' <<<"$out"; then ok "with no full successful run the wait falls back to 60s"; else bad "fallback wait wrong: $out"; fi
-out="$(T_RUNLIST='not json' wait_case)"
-if grep -q 'WAIT=60$' <<<"$out"; then ok "an unreadable run list falls back to 60s"; else bad "unreadable run list not handled: $out"; fi
-
 # ---------------------------------------------------------------------------
 # PROBE 15 -- a check stuck at pending after its run finished (PR #5441,
 # 2026-11-22: run 45015302548 completed green, its "build + test" check-run
@@ -684,7 +688,13 @@ STUCK_STUB='
     case "$1 $2" in
       "pr checks")
         n=$(( $(cat "$S_POLLS_FILE") + 1 )); echo "$n" > "$S_POLLS_FILE"
-        if [ -n "${S_CLEARS_AFTER:-}" ] && [ "$n" -gt "$S_CLEARS_AFTER" ]; then
+        if [ -n "${S_NOCHECKS_UNTIL:-}" ] && [ "$n" -le "$S_NOCHECKS_UNTIL" ]; then
+          echo "no checks reported on the '"'"'wp/x'"'"' branch" >&2; return 1
+        elif [ -n "${S_EMPTY_UNTIL:-}" ] && [ "$n" -le "$S_EMPTY_UNTIL" ]; then
+          printf "%s\n" "[]"
+        elif [ -n "${S_OTHER_ERR:-}" ]; then
+          echo "HTTP 502: Bad Gateway" >&2; return 1
+        elif [ -n "${S_CLEARS_AFTER:-}" ] && [ "$n" -gt "$S_CLEARS_AFTER" ]; then
           printf "%s\n" "[{\"name\":\"build + test\",\"bucket\":\"pass\",\"state\":\"SUCCESS\",\"link\":\"$S_LINK\"}]"
         else
           printf "%s\n" "[{\"name\":\"shard\",\"bucket\":\"pass\",\"state\":\"SUCCESS\",\"link\":\"x\"},{\"name\":\"build + test\",\"bucket\":\"pending\",\"state\":\"IN_PROGRESS\",\"link\":\"$S_LINK\"}]"
@@ -735,30 +745,36 @@ else
   bad "a live run did not wait until its checks passed: $out"
 fi
 
-# ---------------------------------------------------------------------------
-# PROBE 16 -- the first wait follows what CI will run. A doc-only PR is
-# classified by the same scripts/ci-doc-only.py ci.yml uses; anything else, or
-# anything unclassifiable, is full and keeps the long wait.
-# ---------------------------------------------------------------------------
-head_ "Probe 16 -- a doc-only PR is classified doc-only for the first wait"
-build_sandbox
-class_case() {  # $1: paths to add on a fresh branch off origin/main
-  run_gate '
-  export PUBLISHER_DOC_CLASSIFIER="'"${2:-$REPO_ROOT/scripts/ci-doc-only.py}"'"
-  git checkout -q -B probe16 origin/main
-  for f in '"$1"'; do mkdir -p "$(dirname "$f")"; echo x > "$f"; done
-  git add -A && git -c user.email=p@x -c user.name=p commit -q -m p16
-  head_sha="$(git rev-parse HEAD)"
-  echo "CLASS=$(pr_change_class)"'
+# A short first wait can poll before CI has posted any check.
+wait_case15n() {
+  run_gate "$STUCK_STUB"'
+  STUCK_CHECK_POLLS=4 NO_CHECKS_POLLS=5
+  wait_for_green_checks && echo "RETURNED polls=$(cat "$S_POLLS_FILE")"'
 }
-out="$(class_case 'docs/program/a.md agent/b.md')"
-if grep -q 'CLASS=doc-only$' <<<"$out"; then ok "docs/ and agent/ paths classify doc-only"; else bad "doc paths not doc-only: $out"; fi
-out="$(class_case 'docs/a.md crates/x/src/lib.rs')"
-if grep -q 'CLASS=full$' <<<"$out"; then ok "a doc path mixed with crates/ is full"; else bad "mixed paths not full: $out"; fi
-out="$(class_case 'scripts/run.sh')"
-if grep -q 'CLASS=full$' <<<"$out"; then ok "a scripts/ path is full"; else bad "scripts path not full: $out"; fi
-out="$(class_case 'docs/a.md' /nonexistent/ci-doc-only.py)"
-if grep -q 'CLASS=full$' <<<"$out"; then ok "a missing classifier fails closed to full"; else bad "missing classifier not full: $out"; fi
+out="$(S_RUN='in_progress null' S_NOCHECKS_UNTIL=3 S_CLEARS_AFTER=5 wait_case15n 2>&1)"
+if grep -q 'has no checks yet' <<<"$out" && grep -q 'RETURNED polls=6$' <<<"$out"; then
+  ok "no checks reported yet is polled again, then the checks are waited out"
+else
+  bad "no-checks-yet was not polled through: $out"
+fi
+out="$(S_RUN='in_progress null' S_EMPTY_UNTIL=3 S_CLEARS_AFTER=5 wait_case15n 2>&1)"
+if grep -q 'has no checks yet' <<<"$out" && grep -q 'RETURNED polls=6$' <<<"$out"; then
+  ok "an empty check list is polled again, not read as all passed"
+else
+  bad "an empty check list was not polled through: $out"
+fi
+out="$(S_NOCHECKS_UNTIL=999 wait_case15n 2>&1)"
+if grep -q 'no CI checks after 5 polls' <<<"$out" && ! grep -q RETURNED <<<"$out"; then
+  ok "a PR whose CI never posts a check is refused after NO_CHECKS_POLLS polls"
+else
+  bad "a PR with no checks ever was not refused: $out"
+fi
+out="$(S_OTHER_ERR=1 wait_case15n 2>&1)"
+if grep -q 'could not read checks' <<<"$out" && grep -q 'HTTP 502' <<<"$out" && ! grep -q 'no checks yet' <<<"$out"; then
+  ok "control: any other checks-read error still stops at once, with its message"
+else
+  bad "another checks-read error was not refused at once: $out"
+fi
 
 # ---------------------------------------------------------------------------
 # PROBE 17 -- checks of a superseded CI run do not fail the poll. Run 500 is
@@ -809,6 +825,68 @@ if grep -q 'failing checks' <<<"$out" && ! grep -q RETURNED <<<"$out"; then
 else
   bad "a cancelled check of the latest run did not stop: $out"
 fi
+
+# ---------------------------------------------------------------------------
+# PROBE 19 -- the stale-base disjoint merge (PARALLEL-PUBLISH, operator
+# 2026-12-08). Real git in the sandbox: the tested base is the old main, the
+# advancer lands one change, and stale_base_disjoint decides from the real
+# paths and the real recomputed merge tree. Nothing about the answer is
+# stubbed.
+# ---------------------------------------------------------------------------
+head_ "Probe 19 -- a stale base merges only when main's change is path-disjoint"
+advance_main() {
+  ( cd "$SANDBOX/advancer"
+    git fetch -q origin && git checkout -q -B main origin/main
+    mkdir -p "$(dirname "$1")" && echo "$2" > "$1"
+    git add -A && git -c user.email=p@x -c user.name=p commit -q -m "advance $1"
+    git push -q origin main ) >/dev/null 2>&1
+}
+disjoint_case() {
+  run_gate '
+  git fetch -q origin
+  tested="$(git rev-parse origin/main~1)"
+  current="$(git rev-parse origin/main)"
+  tree="${D_TREE:-$(git merge-tree --write-tree "$tested" "$head_sha")}"
+  [ -n "${D_TESTED:-}" ] && tested="$D_TESTED"
+  if stale_base_disjoint "$tested" "$current" "$tree"; then echo "DISJOINT=yes $disjoint_detail"
+  else echo "DISJOINT=no $disjoint_detail"; fi'
+}
+build_sandbox; advance_main other.txt landed
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=yes 1 path' <<<"$out"; then ok "control: main changed only other.txt; the candidate (content.txt) merges"; else bad "disjoint change refused: $out"; fi
+out="$(PUBLISHER_DISJOINT_MERGE=0 disjoint_case)"
+if grep -q 'DISJOINT=no disjoint merge disabled' <<<"$out"; then ok "PUBLISHER_DISJOINT_MERGE=0 returns to serial retesting"; else bad "off switch ignored: $out"; fi
+out="$(D_TREE=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee disjoint_case)"
+if grep -q 'DISJOINT=no the tested tree' <<<"$out"; then ok "a tested tree that is not this candidate's merge refuses"; else bad "wrong tested tree accepted: $out"; fi
+out="$(run_gate 'git fetch -q origin; D=$(git rev-parse origin/candidate); echo D=$D')"
+cand_sha="$(sed -n 's/^D=//p' <<<"$out")"
+out="$(D_TESTED="$cand_sha" disjoint_case)"
+if grep -q 'DISJOINT=no tested base .* is not an ancestor' <<<"$out"; then ok "a tested base off main's history refuses"; else bad "non-ancestor base accepted: $out"; fi
+build_sandbox; advance_main content.txt clash
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no paths changed on both main and the candidate: content.txt' <<<"$out"; then ok "main changed the candidate's own path: retest"; else bad "overlapping path accepted: $out"; fi
+build_sandbox; advance_main Cargo.lock lock
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no a workspace-wide build path changed: Cargo.lock' <<<"$out"; then ok "main changed Cargo.lock: retest even though disjoint"; else bad "global build path accepted: $out"; fi
+build_sandbox; advance_main .github/workflows/ci.yml ci
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no a workspace-wide build path changed: .github/workflows/ci.yml' <<<"$out"; then ok "main changed CI config: retest"; else bad "CI config change accepted: $out"; fi
+
+
+echo
+echo "=== Probe 20 -- a transiently failing fetch is retried, a persistent one is not hidden"
+# Two publishers may fetch at once; a lost ref lock must not freeze publication.
+# git is shadowed by a function that fails the first N fetches.
+fetch_case() {
+  ( source "$GATE_LIB" >/dev/null 2>&1
+    n=0
+    git() { if [ "$1" = fetch ]; then n=$((n+1)); [ "$n" -gt "$FAILS" ]; return; fi; command git "$@"; }
+    if PUBLISHER_FETCH_RETRY_S=0 git_fetch_retry origin main; then echo "RESULT=ok n=$n"; else echo "RESULT=fail n=$n"; fi ) 2>/dev/null
+}
+out="$(FAILS=2 fetch_case)"
+if grep -q 'RESULT=ok n=3' <<<"$out"; then ok "two lost fetches, third succeeds: retried"; else bad "transient fetch failure not retried: $out"; fi
+out="$(FAILS=9 fetch_case)"
+if grep -q 'RESULT=fail n=5' <<<"$out"; then ok "five failed fetches give up and report failure"; else bad "persistent fetch failure hidden or retried forever: $out"; fi
 
 printf '\n=== %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

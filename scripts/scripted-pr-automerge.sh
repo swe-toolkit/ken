@@ -16,13 +16,18 @@ gate.
 Behavior:
   * doc-only: merge immediately.
   * non-doc: if the PR already existed and its latest CI run for this head
-    failed or was cancelled, re-trigger a fresh run. Wait for the latest
-    successful full CI run's duration + 10%, then poll PR checks until they
-    complete. Merge only when the PR's latest CI run is
+    failed or was cancelled, re-trigger a fresh run. Wait briefly
+    (PUBLISHER_FIRST_WAIT_S, default 60s), then poll PR checks every 15s
+    until they complete; stop on the first failing check. Merge only when
+    the PR's latest CI run is
     green AND tested a merge commit whose first parent is the current
     origin/main tip and whose second parent is the routed head. If main has
-    moved since that run, close and reopen the PR to re-trigger CI and wait
-    again (at most PUBLISHER_MAX_CI_RETRIGGERS times, default 3).
+    moved since that run, merge anyway when what landed in between is
+    path-disjoint from the candidate (stale_base_disjoint; disable with
+    PUBLISHER_DISJOINT_MERGE=0); otherwise close and reopen the PR to
+    re-trigger CI and wait again (at most PUBLISHER_MAX_CI_RETRIGGERS times,
+    default 3). A contended merge lock is waited for up to
+    PUBLISHER_LOCK_WAIT_S (default 900s), so two publishers can run at once.
 
 There is no post-merge CI run on main; this pre-merge check replaces it.
 The script returns after the merge command succeeds.
@@ -262,7 +267,12 @@ if [ -n "$description" ]; then
 fi
 [ -f "$body_file" ] || die "description file not found: $body_file"
 
-git fetch origin >/dev/null
+# Startup fetch: see git_fetch_retry (defined below) for why it retries.
+for fetch_try in 1 2 3 4 5; do
+  git fetch origin >/dev/null && break
+  [ "$fetch_try" -lt 5 ] || die "could not fetch origin"
+  sleep "${PUBLISHER_FETCH_RETRY_S:-2}"
+done
 
 resolve_branch() {
   local ref="$1"
@@ -389,6 +399,21 @@ publisher_state_dir() {
     die "publisher gate: cannot resolve the shared Git directory"
 }
 
+# Two publishers may run at once (PUBLISHER_LOCK_WAIT_S), and only the merge
+# critical section is locked. So another publisher's fetch can hold the
+# origin/main ref lock for a moment, and a single failed fetch is not yet a
+# real failure: a failed post-merge fetch freezes publication fleet-wide
+# (verify_landed_tree). Retry before giving up. PUBLISHER_FETCH_RETRY_S is the
+# pause between the five attempts (default 2).
+git_fetch_retry() {
+  local i pause="${PUBLISHER_FETCH_RETRY_S:-2}"
+  for i in 1 2 3 4 5; do
+    git fetch "$@" && return 0
+    [ "$i" -lt 5 ] && sleep "$pause"
+  done
+  return 1
+}
+
 # ⚠ The lock MUST live in the COMMON git dir, not a per-worktree path. This
 #   repository is checked out as ~70 linked worktrees that share one object
 #   store; a per-worktree lock file would be a different file for every agent
@@ -398,12 +423,20 @@ acquire_merge_lock() {
   need_cmd flock
   local common_dir
   common_dir="$(publisher_state_dir)"
+  # Two publishers may run at once (PARALLEL-PUBLISH, operator 2026-12-08), so
+  # a contended lock WAITS for the other publish's critical section, which is
+  # short (fetch, build, classify, merge, verify), rather than failing.
+  local lock_wait="${PUBLISHER_LOCK_WAIT_S:-900}"
+  case "$lock_wait" in ''|*[!0-9]*)
+    die "PUBLISHER_LOCK_WAIT_S must be a whole number of seconds" ;;
+  esac
   exec 8>"$common_dir/ken-publisher-merge.lock"
-  flock -n 8 || die "publisher gate: another merge critical section is active.
+  flock -w "$lock_wait" 8 || die "publisher gate: another merge critical section is active.
 
 Only one publish may hold the fetch -> check -> merge -> verify window at a
 time; that mutual exclusion is the ONLY reason the checked tree is the landed
-tree. Wait for the other publish to finish and re-run. Do not bypass."
+tree. Waited ${lock_wait}s for the other publish to finish. Re-run once it has.
+Do not bypass."
 }
 
 # Closing the descriptor releases the flock. Used only when the tested-base
@@ -506,7 +539,7 @@ build_and_check_merge_result() {
   # F13: guard the fetch. A silently stale origin/main makes the gate evaluate
   # one base while GitHub squashes onto another -- the F10 split, one layer
   # down, with no diff to review.
-  git fetch origin main --quiet ||
+  git_fetch_retry origin main --quiet ||
     die "publisher gate: CANNOT EVALUATE -- could not refresh origin/main.
 
 The gate must compare against the base the merge will actually land on."
@@ -582,7 +615,7 @@ fresh_result_gate() {
   while :; do
     build_and_check_merge_result
 
-    git fetch origin main --quiet ||
+    git_fetch_retry origin main --quiet ||
       die "publisher gate: CANNOT EVALUATE -- could not re-read origin/main before merging."
 
     if [ "$(git rev-parse origin/main)" = "$checked_base" ]; then
@@ -632,6 +665,7 @@ Investigate before retrying."
 tested_state=""
 tested_run_id=""
 tested_base=""
+tested_tree=""
 
 list_ci_runs_for_head() {
   gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head_sha&per_page=50" |
@@ -653,6 +687,7 @@ classify_tested_run() {
   tested_state=""
   tested_run_id=""
   tested_base=""
+  tested_tree=""
 
   pr_head="$(gh pr view "$pr_number" --json headRefOid,state \
     --jq 'select(.state == "OPEN") | .headRefOid')" ||
@@ -714,6 +749,7 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
     die "publisher gate: run $tested_run_id's record ($rec_view) disagrees with GitHub's merge commit ($api_view). Not merging."
 
   tested_base="$(jq -r '.base_sha' "$rec")"
+  tested_tree="$(jq -r '.tree' "$rec")"
   mode="$(jq -r '.mode' "$rec")"
   if [ "$tested_base" != "$want_base" ]; then
     tested_state=stale
@@ -724,6 +760,83 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
   printf 'Publisher gate: CI run %s (mode %s) tested merge of %s onto current origin/main %s.\n' \
     "$tested_run_id" "$mode" "$head_sha" "$want_base"
   tested_state=current
+}
+
+# ---------------------------------------------------------------------------
+# STALE-BASE DISJOINT MERGE (PARALLEL-PUBLISH, operator 2026-12-08).
+#
+#   "given the way that we segregate work between teams, I think the risk of
+#    post-merge semantic conflicts is low. let's try parallelizing CI and
+#    re-evaluate when we hit a defect that was caused by a semantic mismatch
+#    that only occurs in the main branch."
+#
+# A green run on a base that main has since moved past may still authorize the
+# merge when nothing that landed in between touches what the candidate
+# touches. Returns 0 only when ALL of these hold, and sets $disjoint_detail
+# either way:
+#
+#   1. PUBLISHER_DISJOINT_MERGE is not 0 (the revert-to-serial switch);
+#   2. the tested base is an ancestor of the current origin/main;
+#   3. the tree that run tested is the merge of the routed head onto the
+#      tested base, recomputed here (the stale run tested THIS candidate);
+#   4. the paths changed tested_base..origin/main and the candidate's own
+#      paths (merge-base..head) do not intersect;
+#   5. neither side touches a workspace-wide build path (root Cargo files,
+#      the toolchain pin, .cargo/, .github/): those change every crate's
+#      build without sharing a path with it.
+#
+# The caller has already built the merge result on the current origin/main
+# under the lock (fresh_result_gate), so the squash is known to apply cleanly.
+#
+# ⚠ ACCEPTED RESIDUAL, by the operator's decision: path-disjoint changes can
+#   still interact semantically (a caller on main of an API the candidate
+#   changes in another file). The landed tree had no CI of its own. Every
+#   merge taken this way says so in its squash body, so the first main-only
+#   defect can be traced to one; that defect is the trigger to set
+#   PUBLISHER_DISJOINT_MERGE=0 and return to serial retesting.
+# ---------------------------------------------------------------------------
+disjoint_detail=""
+DISJOINT_GLOBAL_PATHS_RE='^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|\.github/)'
+
+stale_base_disjoint() {
+  local tested="$1" current="$2" tree="$3"
+  local recomputed main_paths cand_base cand_paths overlap global
+  disjoint_detail=""
+
+  if [ "${PUBLISHER_DISJOINT_MERGE:-1}" = 0 ]; then
+    disjoint_detail="disjoint merge disabled (PUBLISHER_DISJOINT_MERGE=0)"
+    return 1
+  fi
+  if ! git cat-file -e "$tested^{commit}" 2>/dev/null ||
+     ! git merge-base --is-ancestor "$tested" "$current" 2>/dev/null; then
+    disjoint_detail="tested base $tested is not an ancestor of origin/main $current"
+    return 1
+  fi
+  if ! recomputed="$(git merge-tree --write-tree "$tested" "$head_sha" 2>/dev/null)" ||
+     [ "$recomputed" != "$tree" ]; then
+    disjoint_detail="the tested tree $tree is not the merge of $head_sha onto $tested"
+    return 1
+  fi
+  main_paths="$(git diff --name-only "$tested" "$current" | sort -u)" &&
+    cand_base="$(git merge-base "$head_sha" "$current")" &&
+    cand_paths="$(git diff --name-only "$cand_base" "$head_sha" | sort -u)" || {
+      disjoint_detail="could not list the changed paths"
+      return 1
+    }
+  global="$(printf '%s\n%s\n' "$main_paths" "$cand_paths" |
+    grep -E "$DISJOINT_GLOBAL_PATHS_RE" | sort -u | head -5 | tr '\n' ' ')"
+  if [ -n "$global" ]; then
+    disjoint_detail="a workspace-wide build path changed: $global"
+    return 1
+  fi
+  overlap="$(comm -12 <(printf '%s\n' "$main_paths") <(printf '%s\n' "$cand_paths") |
+    sed '/^$/d' | head -5 | tr '\n' ' ')"
+  if [ -n "$overlap" ]; then
+    disjoint_detail="paths changed on both main and the candidate: $overlap"
+    return 1
+  fi
+  disjoint_detail="$(printf '%s\n' "$main_paths" | sed '/^$/d' | wc -l | tr -d ' ') path(s) changed on main since the tested base; none is the candidate's"
+  return 0
 }
 
 # Re-trigger CI on a moved base. `gh run rerun` is refused (COORDINATION
@@ -772,47 +885,6 @@ retrigger_if_latest_run_red() {
   printf 'Publisher gate: latest CI run %s of PR #%s for unchanged head %s concluded %s; re-triggering a fresh run.\n' \
     "$run_id" "$pr_number" "$head_sha" "$conclusion"
   retrigger_ci_by_reopen "$run_id"
-}
-
-# Size the first wait from the latest successful PR run that lasted at least ten
-# minutes. Cancelled and failed runs stop early or hang, and a doc-mode run is
-# done in about two minutes, so the latest completed run of any kind misjudges
-# a full run (measured: first waits of 121s and 8144s). Too short a wait costs
-# only polls, so with no such run the wait falls back to 60s.
-ci_wait_seconds() {
-  local longest
-  longest="$(gh run list --workflow CI --status success --event pull_request \
-      --limit 20 --json createdAt,updatedAt 2>/dev/null |
-    jq '[.[] | ((.updatedAt | fromdateiso8601) - (.createdAt | fromdateiso8601))
-         | select(. >= 600)] | first // 0' 2>/dev/null)" || longest=0
-  case "$longest" in ''|*[!0-9]*) longest=0 ;; esac
-  if [ "$longest" -gt 0 ]; then
-    printf '%s\n' "$(( (longest * 110 + 99) / 100 ))"
-  else
-    printf '60\n'
-  fi
-}
-
-# The first wait depends on what CI will run. ci.yml classifies the PR's
-# changed paths with scripts/ci-doc-only.py, and a doc-only PR runs only the
-# doc-mode jobs, in about three minutes. Sized from a full run, a doc-only
-# PR's first wait is about an hour of a green PR left unmerged. Prints
-# doc-only or full. Anything it cannot classify is full, which costs only a
-# longer wait.
-pr_change_class() {
-  local classifier base paths_json class
-  classifier="${PUBLISHER_DOC_CLASSIFIER:-$(git rev-parse --show-toplevel 2>/dev/null)/scripts/ci-doc-only.py}"
-  base="$(git merge-base origin/main "$head_sha" 2>/dev/null)" || { printf 'full\n'; return 0; }
-  paths_json="$(mktemp)" || { printf 'full\n'; return 0; }
-  if git diff --name-only "$base" "$head_sha" 2>/dev/null |
-      python3 -c 'import json,sys; json.dump(sys.stdin.read().split(), open(sys.argv[1], "w"))' \
-        "$paths_json" 2>/dev/null; then
-    class="$(python3 "$classifier" "$paths_json" 2>/dev/null)" || class=full
-  else
-    class=full
-  fi
-  rm -f "$paths_json"
-  case "$class" in doc-only) printf 'doc-only\n' ;; *) printf 'full\n' ;; esac
 }
 
 # Checks attach to the commit, not to a run. When a reopen starts a second CI
@@ -879,20 +951,42 @@ pending_check_runs_state() {
 # that has just finished.
 STUCK_CHECK_POLLS="${PUBLISHER_STUCK_CHECK_POLLS:-4}"
 
+# After a short first wait, CI may not have posted any check yet, and
+# `gh pr checks` then exits 1 with "no checks reported" (or lists none). Polls
+# of that state
+# to see before giving up: at 15s a poll, forty is ten minutes.
+NO_CHECKS_POLLS="${PUBLISHER_NO_CHECKS_POLLS:-40}"
+
 # Poll the PR's checks until none is pending. Dies on any failing or cancelled
 # check of the latest CI run or of another workflow, after printing the failing
 # jobs' logs (drop_superseded_run_checks). A check that stays pending
 # after its run has completed green ends the wait (pending_check_runs_state).
+# A PR with no checks yet is polled again, up to NO_CHECKS_POLLS times.
 wait_for_green_checks() {
-  local checks_json checks_status pending_count failing failing_count
-  local run_state stuck_polls=0
+  local checks_json checks_status checks_err pending_count failing failing_count
+  local run_state stuck_polls=0 no_checks_polls=0 err_file
   while :; do
     refresh_gh_token
+    err_file="$(mktemp)"
     set +e
-    checks_json="$(gh pr checks "$pr_number" --json name,bucket,state,link)"
+    checks_json="$(gh pr checks "$pr_number" --json name,bucket,state,link 2>"$err_file")"
     checks_status=$?
     set -e
+    checks_err="$(cat "$err_file")"
+    rm -f "$err_file"
+    if { [ "$checks_status" -ne 0 ] && [ "$checks_status" -ne 8 ] &&
+           grep -q 'no checks reported' <<<"$checks_err"; } ||
+       { [ "$checks_status" -eq 0 ] &&
+           [ "$(printf '%s\n' "$checks_json" | jq 'length' 2>/dev/null)" = 0 ]; }; then
+      no_checks_polls=$((no_checks_polls + 1))
+      [ "$no_checks_polls" -lt "$NO_CHECKS_POLLS" ] ||
+        die "PR #$pr_number has no CI checks after $no_checks_polls polls; CI did not start. Not merging."
+      printf 'PR #%s has no checks yet; polling again in 15s.\n' "$pr_number"
+      sleep 15
+      continue
+    fi
     if [ "$checks_status" -ne 0 ] && [ "$checks_status" -ne 8 ]; then
+      printf '%s\n' "$checks_err" >&2
       die "could not read checks for PR #$pr_number"
     fi
     checks_json="$(drop_superseded_run_checks "$checks_json")"
@@ -970,7 +1064,7 @@ protecting main right now. Freeze by hand before anything else runs."
 }
 
 verify_landed_tree() {
-  git fetch origin main --quiet || {
+  git_fetch_retry origin main --quiet || {
     freeze_and_alarm \
       "Could not fetch origin/main after merging PR #$pr_number ($head_sha). Landed state UNVERIFIED." \
       "publisher gate: merged PR #$pr_number but could NOT verify the landed tree."
@@ -1164,11 +1258,15 @@ if [ -n "$existing_pr" ]; then
   retrigger_if_latest_run_red
 fi
 
-if [ "$(pr_change_class)" = doc-only ]; then
-  wait_seconds=60
-else
-  wait_seconds="$(ci_wait_seconds)"
-fi
+# A short first wait, then polling. CI's earliest jobs fail within minutes,
+# and wait_for_green_checks stops on the first failing check, so a red run is
+# reported promptly. A first wait sized from a full run (about an hour) held
+# every red candidate that long before anyone saw it. Polling a run that is
+# still going costs only polls.
+wait_seconds="${PUBLISHER_FIRST_WAIT_S:-60}"
+case "$wait_seconds" in ''|*[!0-9]*)
+  die "PUBLISHER_FIRST_WAIT_S must be a whole number of seconds" ;;
+esac
 
 max_retriggers="${PUBLISHER_MAX_CI_RETRIGGERS:-3}"
 retriggers=0
@@ -1213,6 +1311,25 @@ while :; do
     verify_landed_tree
     sync_primary_checkout || true
     exit 0
+  fi
+
+  if [ "$tested_state" = stale ]; then
+    if stale_base_disjoint "$tested_base" "$checked_base" "$tested_tree"; then
+      printf 'Publisher gate: stale-base disjoint merge -- CI run %s tested base %s; origin/main is %s; %s.\n' \
+        "$tested_run_id" "$tested_base" "$checked_base" "$disjoint_detail"
+      # Recorded in the squash body so a main-only defect can be traced to the
+      # merge that took this path (git log --grep 'stale-base disjoint merge').
+      # Copy first: $body_file may be the caller's own --description-file.
+      cp "$body_file" "$tmpdir/pr-body-disjoint.md" && body_file="$tmpdir/pr-body-disjoint.md"
+      printf '\nPublisher: stale-base disjoint merge. CI run %s tested base %s;\nlanded on %s. %s.\n' \
+        "$tested_run_id" "$tested_base" "$checked_base" "$disjoint_detail" >>"$body_file"
+      merge_pr
+      printf 'PR #%s merge command succeeded (stale-base disjoint merge).\n' "$pr_number"
+      verify_landed_tree
+      sync_primary_checkout || true
+      exit 0
+    fi
+    printf 'Publisher gate: no disjoint merge -- %s.\n' "$disjoint_detail"
   fi
 
   # Not mergeable yet: leave the critical section before any further wait.

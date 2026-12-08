@@ -171,6 +171,28 @@ determine the answer, resolve and cite it. Otherwise use the sanctioned edges:
 Post the `question` (mention the target's leader/Architect only), set status
 `blocked-on-<target>`, and stop. Don't poll; don't guess past a real ambiguity.
 
+## Run the fast CI checks before you hand off
+
+Operator, 2026-12-08. A full CI run takes about 25 minutes, and a red from a
+check that takes seconds locally costs a respin, a re-review and a second run.
+Before handoff, run the ones your diff can trip:
+
+- **Test-environment pins**, if you added or changed a test assertion:
+  `python3 scripts/check-test-environment-pins.py`. It refuses assertions on
+  incidental compiler-environment values, such as a hash or an address.
+- **The work-item tracker**, if you touched `docs/program/issues/`:
+  `scripts/check-issue-schema.sh`, then `scripts/gen-progress.sh --check`
+  (the slow one, minutes).
+- **A touched test's own deadline.** If a test you added or changed carries a
+  timeout, deadline or start budget, run it by name and record its wall time
+  beside that limit. CI runners are slower and shared, so a local time above
+  half the limit is a red waiting to happen: raise the limit with a stated
+  reason or make the test cheaper. The 2026-12-08 KV red was a test missing
+  its own 240s start deadline.
+
+Put the results on one line of the handoff:
+`fast checks: pins 0, tracker n/a, deadline 41s of 240s`.
+
 ## Handoff template (prevents the silent handoff)
 
 ```
@@ -180,6 +202,7 @@ merge_ready: <WP-ID> <one-line what>
 - spec: <spec §/file this implements>
 - next: <what QA needs to verify>
 - watch: <risk / cross-team interface touched>
+- fast checks: <pins, tracker, touched-test deadline results>
 ```
 Mention only the next actor; do not wait for an ack.
 

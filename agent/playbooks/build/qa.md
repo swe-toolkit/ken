@@ -504,6 +504,17 @@ Your verdict is **binary: Approved or Blocked** — never "looks good." A Blocke
 verdict names the exact failing criterion and points at the evidence (failing
 test, spec §, diff). Post it as a structured `review_request` result, not prose.
 
+### A mechanical CI respin: review the delta
+
+When the leader routes a respin as mechanical (`COORDINATION.md §8a`), review
+`git range-diff <base>..<approved> <new-base>..<new>` and nothing else, and
+re-run the rows the delta touches. Classify first. If any hunk changes product
+logic, meaning anything beyond test-environment pins, allowlist or inventory
+entries, a test's timeout or deadline, or a test's name or location, say so
+and the full path applies. If it is mechanical, approve the new SHA, name the
+prior SHA, and resolve the leader's Decision. You will be tempted to call a
+small source edit mechanical because it is small. Size is not the test.
+
 ### An APPROVED verdict carries evidence too — the symmetric obligation
 
 **This corpus used to record failures and not successes**, and this line was the
