@@ -18110,58 +18110,7 @@ impl<'a> Lowering<'a> {
                         self.lower_expr(builder, capture, env)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                #[cfg(feature = "px8-ds-test-support")]
-                super::record_returned_vis_lexical_captures(
-                    &self.static_transition_plan,
-                    static_origin,
-                    &captures,
-                    self.function_local.grafted_spine_scope,
-                )?;
-                // ⭐⭐ **`D7` — THE closure-capture cell, and the seat the
-                // framed reaching row stops at.**
-                //
-                // A lexical capture reaches this closure at its own phase, and a
-                // capture that arrived through a declared ABI slot is `Carried`.
-                // The former `specialized_operands_at` fold demanded a
-                // compile-time template for every one of them, so a lawfully
-                // mixed environment had no representation at all and refused
-                // here — even when, as measured, the enclosing aggregate stays a
-                // specialized template and nothing ever crosses a boundary.
-                //
-                // ⛔ Storing the operands unchanged does not make the capsule
-                // transferable. `boundary_transfer_admissibility` still refuses
-                // the outer closure **before** descending into these captures,
-                // so a carried capture cannot become a way to reach the carrier
-                // through a callable that is itself refused.
-                //
-                // ⭐ The gate runs on the MIXED case only, and the scoping is
-                // deliberate. An all-specialized lexical closure is the
-                // pre-existing shape and does not require a planner-issued
-                // worker template to exist at all; demanding one would reject
-                // programs this node never touched. A runtime-word capture,
-                // whether K or R, creates the obligation by committing the callee
-                // to loading an exact activation-frame slot.
-                if captures.iter().any(|capture| match capture {
-                    LoweringOperand::Carried(_) => true,
-                    LoweringOperand::Residual(_) => true,
-                    LoweringOperand::Specialized(_) => false,
-                }) {
-                    self.validate_retained_callable_capture_contract(
-                        static_origin,
-                        body.static_origin,
-                        AbiCaptureProvenance::Lexical,
-                        params.len(),
-                        &captures,
-                    )?;
-                }
-                let boundary_environment =
-                    self.boundary_closure_environment_record(static_origin)?;
-                Ok(LoweringOperand::Specialized(Lowered::Closure {
-                    captures,
-                    params: params.clone(),
-                    body: body.static_origin,
-                    boundary_environment,
-                }))
+                self.finish_lowered_lexical_closure(static_origin, body.static_origin, params, captures)
             }
             RuntimeExpr::DeclarationRef { symbol } => {
                 self.lower_declaration_ref(builder, static_origin, symbol)
@@ -18208,6 +18157,68 @@ impl<'a> Lowering<'a> {
                 ),
             )),
         }
+    }
+
+    #[inline(never)]
+    fn finish_lowered_lexical_closure(
+        &mut self,
+        static_origin: StaticOriginId,
+        body_origin: StaticOriginId,
+        params: &[String],
+        captures: Vec<LoweringOperand>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        #[cfg(feature = "px8-ds-test-support")]
+        super::record_returned_vis_lexical_captures(
+            &self.static_transition_plan,
+            static_origin,
+            &captures,
+            self.function_local.grafted_spine_scope,
+        )?;
+        // ⭐⭐ **`D7` — THE closure-capture cell, and the seat the
+        // framed reaching row stops at.**
+        //
+        // A lexical capture reaches this closure at its own phase, and a
+        // capture that arrived through a declared ABI slot is `Carried`.
+        // The former `specialized_operands_at` fold demanded a
+        // compile-time template for every one of them, so a lawfully
+        // mixed environment had no representation at all and refused
+        // here — even when, as measured, the enclosing aggregate stays a
+        // specialized template and nothing ever crosses a boundary.
+        //
+        // ⛔ Storing the operands unchanged does not make the capsule
+        // transferable. `boundary_transfer_admissibility` still refuses
+        // the outer closure **before** descending into these captures,
+        // so a carried capture cannot become a way to reach the carrier
+        // through a callable that is itself refused.
+        //
+        // ⭐ The gate runs on the MIXED case only, and the scoping is
+        // deliberate. An all-specialized lexical closure is the
+        // pre-existing shape and does not require a planner-issued
+        // worker template to exist at all; demanding one would reject
+        // programs this node never touched. A runtime-word capture,
+        // whether K or R, creates the obligation by committing the callee
+        // to loading an exact activation-frame slot.
+        if captures.iter().any(|capture| match capture {
+            LoweringOperand::Carried(_) => true,
+            LoweringOperand::Residual(_) => true,
+            LoweringOperand::Specialized(_) => false,
+        }) {
+            self.validate_retained_callable_capture_contract(
+                static_origin,
+                body_origin,
+                AbiCaptureProvenance::Lexical,
+                params.len(),
+                &captures,
+            )?;
+        }
+        let boundary_environment =
+            self.boundary_closure_environment_record(static_origin)?;
+        Ok(LoweringOperand::Specialized(Lowered::Closure {
+            captures,
+            params: params.to_vec(),
+            body: body_origin,
+            boundary_environment,
+        }))
     }
 
     #[inline(never)]
