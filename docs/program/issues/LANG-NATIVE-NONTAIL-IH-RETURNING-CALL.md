@@ -44,6 +44,17 @@ never a jump back to the loop.
   build it here.
 - Base today prints the correct 85 bytes on argv_pipe without proof
   that the jump is lawful. That output is not evidence for this WP.
+- **Main's parity-green is not evidence either (M2, evt_an4b0n7yjm02).**
+  At main `655f66225`, a trap in place of the active self-resumption
+  jump never fired on `checked_ih_direct_application_drop_call_refuses_and_restores`
+  or `generated_entry_capsule_outer_carried`; both stayed green. So
+  whether dropping a pending `Construct` on an executed edge is lawful
+  is unproven on main. This WP owns that question, with Research's
+  op-logging non-morphism witness `evt_4ws34d8ghzbmm` (routed by the
+  Architect's A+C disposition `evt_j1fqn1n8jny0`).
+- **The refusal site may move.** If A+C lands under that disposition's
+  branch G, C's classifier and refusal are reverted and the px10 rows
+  refuse at the downstream backedge-consumer site. Re-anchor at release.
 
 ## Acceptance
 

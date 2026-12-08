@@ -1,8 +1,8 @@
 ---
 id: RT-NATIVE-BORROWED-LANE-CHECKED-TYPE
 title: "Native lowering admits a match onto the borrowed process-input lane from its case set's constructor names alone, so a list of any element type gets a borrowed leaf, and a nested match on an element constructor outside the four-row borrowed table refuses at native-build although provenance makes that leaf unreachable. Key the admission on the scrutinee's checked type, carried as an explicit field on the runtime Match, with today's rule kept wherever the type is not rigidly visible"
-status: draft
-owner: language
+status: ready
+owner: verify
 size: M
 tier: T1
 gate: architect
@@ -14,14 +14,30 @@ origin: "Architect ruling evt_7dcsn0qdafqmb on ABI-S2's A-d stop (language-imple
 
 # Borrowed-lane admission by checked type
 
-Withdrawn to draft as a carry (Steward `evt_611zz5ccb9z9w`). On main
-`67128ba0f` the landed RT-NATIVE-BYTES-TO-LIST backstop aborts in the dead
-borrowed leaf, so the B program builds and runs (Architect
-`evt_3jvnz3jc5g36p`), and ABI-S2's wall was elsewhere (I-probe
-`evt_3va3hpc27g78q`). What remains is structural. Re-release when a consumer
-of a borrowed-leaf binder that the backstop does not cover refuses, or when
-a third abort site is proposed. The design, `evt_7dcsn0qdafqmb` §§1-2 with
-the recorder AC of `evt_3jvnz3jc5g36p`, stands.
+Re-released to the Verify ring (L1b) on main `d11f18aa9`. The carry's
+trigger fired: Adversary `evt_7fjew0mbe99kz` measured a consumer of a
+borrowed-leaf binder that the backstop does not cover. Because of it,
+`crc32`, `crc32_update` and `crc32_value` (package landed `224001eef`)
+refuse at native-build, against the §6 exit bullet that every catalog
+operation is `NativeTested` or carries a probe. The design,
+`evt_7dcsn0qdafqmb` §§1-2 with the recorder AC of `evt_3jvnz3jc5g36p`,
+stands.
+
+**New counterexamples (Adversary, inferred attribution, not measured):**
+- `fn r (os : List Bool) : Int` with `Cons o rest |-> add_int (match o
+  {True |-> 1; False |-> 0}) (r rest)`. `ken run` exits 12; native-build
+  refuses with N0001 "PrimitiveCall: add_int only supports Int
+  arguments" (`primitive.rs:581`).
+- An accumulator `up (st x i) rest` where `st` matches a two-Bool record
+  and `i : Bool` is the element. It refuses "protocol machinery is never
+  a source value at a boundary" (`aggregates.rs:2240`), even on `Nil
+  Bool`. This is the `crc32_update` / `step_octet` / `step_bit` shape.
+- The decisive pair: the same programs over `data L = LNil | LCons Bool
+  L` native-build and exit 12.
+
+**Sequencing.** A+C of LANG-NESTED-LIFTED-IH-NATIVE-USE also edits
+`source.rs`. If it lands first, rebase onto it. Neither waits on the
+other.
 
 ## Objective
 
@@ -67,10 +83,19 @@ binding, the prelude, or any fixture written to avoid the nested match.
 
 ## Acceptance
 
+- **AC-0 (Architect, before code).** On `d11f18aa9`, confirm that the
+  ruled List exclusion admits both new counterexamples above (element
+  head `Bool`). Confirm their refusals arise at the two named readers,
+  and name any third site the refusal passes through. If the ruled rule
+  does not cover them, amend it before code.
 - **AC-1.** The ruling's rows (a) to (f): the B-probe program native-runs
   to exit 0; the argv, env and generic-list controls keep the borrowed
   lane and agree; an erasure pin on the emitted field; site attribution
   for both readers, with GAP and its reason if one is unreachable.
+  Plus (g) and (h): both new counterexamples native-run to exit 12, and
+  the `crc32` standard check (`3421780262`, exit 12), its off-by-one
+  control (exit 11) and the empty input (exit 0) native-run and agree
+  with `ken run`.
 - **AC-2.** The ruling's mutations m1 to m4, each restored byte-identically.
   m3, which excludes every List, must redden the argv control.
 - **AC-3.** Full-workspace CI is green on the exact candidate.
