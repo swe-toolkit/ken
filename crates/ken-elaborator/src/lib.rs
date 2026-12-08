@@ -483,13 +483,27 @@ impl ElabEnv {
             elab::init_class_env(&mut elab.env, &mut elab.globals)
         })?;
         elab.class_env = class_env;
+        // `18a §5.7.1`: the binary64 text conversions return the prelude's
+        // `Option`. They are the last compiler declaration stage, so every
+        // earlier pre-source identity keeps its GlobalId, and they still run
+        // before the trusted-base capture below.
+        elab.with_owner("prelude::binary64_text".into(), |elab| {
+            numbers::register_binary64_text_conversions(
+                &mut elab.env,
+                &mut elab.globals,
+                &mut elab.numeric_env,
+                elab.bytes_env.string_id,
+                elab.prelude_env.option_id,
+            )
+        })?;
         // `RT-DYNAMIC-ARM-SCALAR-MERGE` `D1b-role-c1` — capture the immutable
         // pre-source trusted base.
         //
         // ⛔ **The authority boundary is the end of `ElabEnv::empty()`**, not
         // any single call inside it. What makes the capture sound is the
         // constructor's contract: every compiler declaration stage
-        // (`register_prelude`, `register_safe_bytes_ops`, `init_class_env`)
+        // (`register_prelude`, `register_safe_bytes_ops`, `init_class_env`,
+        // `register_binary64_text_conversions`)
         // has run, and the constructor has not yet returned an environment
         // that any package source could elaborate into. So the roster is
         // exactly "trusted before the package could speak".

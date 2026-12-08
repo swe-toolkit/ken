@@ -304,6 +304,9 @@ Float.toDecimal : Float → Option Decimal  -- partial (NaN/∞ have no Decimal)
 
 The binary64 text conversions `String.toFloat : String → Option Float`
 and `Float.toString : Float → Option String` are likewise explicit.
+These registry design names are realized in source as the ambient
+primitives `string_to_float : String → Option Float` and
+`float_to_string : Float → Option String`, respectively.
 [The primitive registry][binary64-text] specifies their grammar, rounding,
 output layout and refusals.
 
