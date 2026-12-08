@@ -162,9 +162,10 @@ change.
   6.-7. Recorded by the Architect in `thr_5x40nrgng4et7`.
   8. Carried IH used as the argument of a fold-rebuilt floor
      `ITree::Vis` (origin 1720) in px10 argv_pipe. Refused by C's
-     ConstructArgument discriminator; px10 acceptance presumes the row
-     compiles. Keyed on source-frame class, not on the relation between
-     the IH's pending frames and the loop's entry continuation
+     ConstructArgument discriminator; px10 acceptance is rescoped (see
+     the px10 rescope below). Keyed on source-frame class, not on the
+     relation between the IH's pending frames and the loop's entry
+     continuation
      (Architect evt_28v9vwwqfhe2w, amended evt_48hyc2mfaf0f5; §1a count
      6).
 
@@ -177,8 +178,24 @@ change.
   emitted, at origin 1714), with a pre-registered disposition: (b)
   morphism-fold fusion keyed on checked identity, witnessed by an
   op-logging non-morphism fold row, or (c) the row refuses and px10
-  acceptance is rescoped to the callable-recursor follow-on. B and D
-  held. Next §1a trigger at the 9th stop.
+  acceptance is rescoped to the callable-recursor follow-on. Ruled (c)
+  (evt_7mgvdw1dkqjt1). Next §1a trigger at the 9th stop.
+- **px10 rescope** (Architect (c) evt_7mgvdw1dkqjt1; measured list
+  Language evt_3vg60n2mxe7rc at f8e457181). These ten px10 tests refuse
+  at `core.rs:16322`: live_child and null_stdout
+  `..._carried_return_clause_drop_under_b1a`,
+  `px10_alternative_seats_pass_carried_words_without_assertion`,
+  `px10_argv_alternative_writer_keeps_foreign_members_raw`,
+  `px10_argv_and_live_emit_below_process_gate`,
+  `px10_g_erasure_{argv,live,null}_has_unowned_self_transports_and_routed_relays`,
+  `px10_live_alternative_writer_keeps_foreign_members_raw` and
+  `px10_relays_are_numbered_protocol_members`. For each, acceptance is
+  now: native-build refuses with C's exact CarriedSelfResumption
+  diagnostic and produces no object, stub or starter. The other four
+  px10 tests compile and pass as before. Probes P2 and P9 refuse with
+  the same diagnostic and no artifact; the other 14 probes stay at
+  parity. A's guard at `source.rs:1831` stays silent. Compiling these
+  rows is `LANG-NATIVE-NONTAIL-IH-RETURNING-CALL`.
 
   §1b fired at three entries (Architect evt_5py00sv9b5xf5). Entries 2
   and 3 share one predicate: lowering state that is shared across a
@@ -225,11 +242,11 @@ change.
   the Architect's px10 probe evt_zgzqjja8g5z6: px10 is at parity on main
   and on A's base, so A's refusal and C's repair land together). C does
   not ride with B, because B seats entry 1's slot identity and entry 4
-  is a producer tail classification. Pair acceptance: px10 14/14 with
-  A's refusal and the 16 probes at parity. C opens with a trace of the emission that mints the
-  `RecursiveBackedge` arriving at `Suc` origins 16 and 17, and the
-  Architect rules the fix from that trace. Until C lands, P2 and P9
-  refuse. §1b next fires at entry 6.
+  is a producer tail classification. Pair acceptance: px10 and the 16
+  probes as set by the px10 rescope, with A's refusal. C opened with a
+  trace of the emission that mints the `RecursiveBackedge` arriving at
+  `Suc` origins 16 and 17, and the Architect ruled from that trace. P2
+  and P9 refuse closed after C; they compile in the follow-on.
 - **t2e stop** (Architect evt_1hpms4130qjdp): onset b861b0b8f, not the A
   positive fix `33f9ad64a`, which is kept as is. The Architect measures a
   candidate (fallback uses the plans path only when the member owns a
