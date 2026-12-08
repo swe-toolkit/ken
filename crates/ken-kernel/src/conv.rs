@@ -504,9 +504,12 @@ pub fn normalize(env: &GlobalEnv, ctx: &Context, t: &Term) -> Term {
 }
 
 /// Inspection normal form that keeps selected type-level constant applications
-/// folded when their unfolding does not expose a canonical type or constructor.
-/// The caller selects the constant identities; the kernel still reduces them
-/// normally for checking and conversion.
+/// folded when their weak-head unfolding is a variable-headed neutral, an
+/// under-applied λ, or a stuck elimination. An unfolding headed by a type
+/// former, inductive, constructor, or non-transparent (opaque or primitive)
+/// constant is canonical and unfolds. The caller selects the constant
+/// identities; the kernel still reduces them normally for checking and
+/// conversion.
 pub fn normalize_folding(
     env: &GlobalEnv,
     ctx: &Context,
@@ -545,7 +548,7 @@ fn normalize_with(
             )
             && !matches!(
                 application_head(&h),
-                Term::IndFormer { .. } | Term::Constructor { .. }
+                Term::IndFormer { .. } | Term::Constructor { .. } | Term::Const { .. }
             )
         {
             let mut args = Vec::new();
@@ -1879,6 +1882,53 @@ mod tests {
                 canonical
             );
         }
+    }
+
+    // Durable invariant. MEASURED: the selected alias unfolds to the opaque
+    // Type constant. CLAIMED: inspection exposes non-transparent global type
+    // heads without unfolding the globals themselves. THE GAP: this checks
+    // normal form, not whether native code can inhabit a postulated type.
+    #[test]
+    fn folding_normalization_exposes_opaque_type_constant() {
+        let mut env = GlobalEnv::new();
+        let type_0 = Term::Type(Level::zero());
+        let opaque = declare_postulate(&mut env, "OpaqueType".into(), vec![], type_0.clone())
+            .expect("checked opaque type declaration");
+        let opaque = Term::const_(opaque, vec![]);
+        let alias =
+            declare_def(&mut env, vec![], type_0, opaque.clone()).expect("checked type alias");
+        let source = Term::const_(alias, vec![]);
+        let ctx = Context::new();
+        assert_eq!(normalize(&env, &ctx, &source), opaque);
+        assert_eq!(
+            normalize_folding(&env, &ctx, &source, &BTreeSet::from([alias])),
+            opaque
+        );
+    }
+
+    // Durable invariant. MEASURED: the alias application survives when full
+    // normalization exposes a bound type variable. CLAIMED: inspection keeps
+    // the alias's declared sort visible for this neutral head. THE GAP:
+    // this structural assertion does not test native motive admission.
+    #[test]
+    fn folding_normalization_retains_variable_headed_alias() {
+        let mut env = GlobalEnv::new();
+        let type_0 = Term::Type(Level::zero());
+        let alias = declare_def(
+            &mut env,
+            vec![],
+            Term::pi(type_0.clone(), type_0.clone()),
+            Term::lam(type_0.clone(), Term::var(0)),
+        )
+        .expect("checked type identity");
+        let mut ctx = Context::new();
+        ctx.push(type_0);
+        let source = Term::app(Term::const_(alias, vec![]), Term::var(0));
+        assert_eq!(normalize(&env, &ctx, &source), Term::var(0));
+        assert_eq!(
+            normalize_folding(&env, &ctx, &source, &BTreeSet::from([alias])),
+            source
+        );
     }
 
     #[test]
