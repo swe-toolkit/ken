@@ -788,7 +788,7 @@ impl PerformedScrutinee<'_> {
                 let computational = match_uses_computational_recursive_hypothesis(view, self.root)?;
                 if computational {
                     let Some(ret) = checked_bind_ret_case(view, &self.spine.ret) else { return Ok(false) };
-                    Ok((self.static_vis_operation(&view.scrutinee).is_some() || self.direct(&view.scrutinee, performed)?)
+                    Ok(self.direct(&view.scrutinee, performed)?
                         && self.direct(self.branch_body(view, &view.branches[ret])?, performed)?)
                 } else {
                     if view.branches.is_empty() {
@@ -4407,10 +4407,6 @@ fn lower_body_term_with_plans(
             } else {
                 None
             };
-            if computational && view.computational_recursive_hypotheses && std::env::var_os("KEN_VERIFY_BIND_PATH").is_some() {
-                let route = if rule_one.is_some() { "rule-1" } else if rule_two.is_some() { "rule-2" } else { "value" };
-                eprintln!("VERIFY_BIND owner={owner} path={path:?} discovery={} route={route}", native_plans.performed_members.is_none());
-            }
             let direct = if let Some((spine, ret)) = rule_two {
                 native_plans.retire_performed_bind_match(&owner, view)?;
                 let value = lower_checked_host_computation(

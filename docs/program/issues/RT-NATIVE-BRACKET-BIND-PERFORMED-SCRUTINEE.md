@@ -80,6 +80,16 @@ rows. No kernel, surface, spec, catalog or example change.
 - **AC-3.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 
+## Residuals
+
+- Static-Vis disjunct in PerformedScrutinee::direct deleted as unreachable:
+  elaboration reduces a bind over a literal non-bracket Vis before erasure, and
+  bracket_head refuses bracket nodes before direct() at the rule-2 site; route
+  lines over the 33 named rows' fixtures were byte-identical before and after the
+  deletion. GAP, not measured: a bracket op sitting in a ret-branch or arm body
+  that direct() walks into but bracket_head does not; no fixture with that shape
+  was found.
+
 ## Stop conditions
 
 - The design needs a kernel or surface change, a runtime representation
