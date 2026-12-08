@@ -113,3 +113,16 @@ as written. 8 fired. Over-exclusion still makes the counterexample green,
 so m3 against the argv control is the discriminator. 2 fired. The fan-in
 is the two named readers. The ruling's sweep found no third reader of
 the borrowed table outside `lower_borrowed_match`.
+
+## Adopted rulings (binding over the text above)
+
+- **AC-0 ruled** (Architect `evt_4374ysd2fxrfn`, adopted). The ruled List
+  exclusion covers both the Bool and Octet counterexamples; no design
+  amendment. Sites corrected: the readers are `source.rs:4533` and
+  `joins.rs:801`; `joins.rs:1387/1413` is the defensive abort; and
+  `core.rs:17207` is the ungated downstream consumer that excluding the
+  outer match keeps unreached. AC-1 records each row's measured reader
+  route. AC-2: m1 must redden a row routed through 4533 and m2 a row
+  routed through 801. **New stop C-d:** with the field implemented,
+  either counterexample still refuses (the Architect names the other Trap
+  producer), or either mutation reddens no row.
