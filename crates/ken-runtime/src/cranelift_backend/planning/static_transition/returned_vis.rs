@@ -15,7 +15,7 @@ use super::continuations::{ContinuationSpecializationId, StaticContinuationFusio
 use super::continuations::{
     build_checked_binder_provenance, CheckedBinderProvenance, CheckedBinderResolution,
 };
-use super::responses::{StaticResponseContinuation, StaticResponseContinuationId};
+use super::responses::{CandidateRows, StaticResponseContinuation, StaticResponseContinuationId};
 use super::units::{EmittableCallEdge, EmittableCallKind, EmittableUnit, PredeclaredFunctionId};
 use super::effects::{represented_unavailable_lane, CRANELIFT_HOST_EFFECT_CONSUMERS_V1};
 use super::{planner_capacity_error, planner_error, CraneliftBackendError, StaticTransitionPlan};
@@ -236,10 +236,20 @@ impl PendingVisRecordProtocol {
 impl StaticTransitionPlan<'_> {
     /// Determine one emitting owner's relay resume from static planes fixed
     /// before settlement. The oriented plane confirms, but never rewrites it.
+    #[allow(dead_code)] // One-shot entry point; settlement passes share their cell.
     pub(in crate::cranelift_backend) fn relay_resume_verdict(
         &self,
         relay: StaticOriginId,
         owner: super::ContinuationEmissionOwner,
+    ) -> Result<PendingVisRelayResume, CraneliftBackendError> {
+        self.relay_resume_verdict_with(relay, owner, &CandidateRows::new())
+    }
+
+    fn relay_resume_verdict_with(
+        &self,
+        relay: StaticOriginId,
+        owner: super::ContinuationEmissionOwner,
+        candidate_rows: &CandidateRows,
     ) -> Result<PendingVisRelayResume, CraneliftBackendError> {
         let k = self.child_static_origin(relay, 1)?;
         let issuing = self.relay_emission_owners(relay)?;
@@ -265,7 +275,7 @@ impl StaticTransitionPlan<'_> {
                 "relay continuation has no checked IH-force seat".to_owned(),
             ));
         }
-        let rows = self.return_protocol_candidate_rows()?;
+        let rows = self.candidate_rows(candidate_rows)?;
         let mut resolved = Vec::new();
         for (seat, call_template_id) in seats {
             let at_seat = rows.iter()
@@ -296,6 +306,13 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn build_pending_vis_settlements(
         &self,
     ) -> Result<PendingVisSettlements, CraneliftBackendError> {
+        self.build_pending_vis_settlements_with(&CandidateRows::new())
+    }
+
+    pub(super) fn build_pending_vis_settlements_with(
+        &self,
+        candidate_rows: &CandidateRows,
+    ) -> Result<PendingVisSettlements, CraneliftBackendError> {
         let mut settlements = BTreeMap::new();
         let mut bracket_exits = BTreeMap::new();
         let mut owners = BTreeMap::new();
@@ -304,7 +321,7 @@ impl StaticTransitionPlan<'_> {
         let mut relay_arms = BTreeMap::new();
         let mut frames: BTreeMap<PendingVisFrameOwner, PendingVisFrameWidth> = BTreeMap::new();
         for owner in &self.static_response_continuations {
-            let protocol = match self.returned_vis_protocol(owner.vis_origin()) {
+            let protocol = match self.returned_vis_protocol_with(owner.vis_origin(), candidate_rows) {
                 Ok(protocol) => protocol,
                 Err(ReturnedVisRefusal::Unavailable(error)) => return Err(error),
                 Err(ReturnedVisRefusal::Underived(error)) => {
@@ -340,7 +357,7 @@ impl StaticTransitionPlan<'_> {
                     }
                     for emitter in emitters {
                         let key = PendingVisRelayKey { origin: member.origin, owner: emitter };
-                        let resume = self.relay_resume_verdict(member.origin, emitter)?;
+                        let resume = self.relay_resume_verdict_with(member.origin, emitter, candidate_rows)?;
                         if let Some(previous) = relays.insert(key, resume.clone()) {
                             if previous != resume {
                                 return Err(planner_error(
@@ -839,6 +856,14 @@ impl StaticTransitionPlan<'_> {
         &self,
         owner_vis: StaticOriginId,
     ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
+        self.returned_vis_protocol_with(owner_vis, &CandidateRows::new())
+    }
+
+    pub(super) fn returned_vis_protocol_with(
+        &self,
+        owner_vis: StaticOriginId,
+        candidate_rows: &CandidateRows,
+    ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
         let owner = self
             .static_response_continuations
             .iter()
@@ -850,7 +875,7 @@ impl StaticTransitionPlan<'_> {
                 "test-forced underivable returned-Vis protocol",
             ).into());
         }
-        let candidate_rows = self.return_protocol_candidate_rows()?;
+        let candidate_rows = self.candidate_rows(candidate_rows)?;
         let contexts = self.continuation_contexts()?;
         let units = self.emittable_units()?;
         let edges = self.emittable_call_edges()?;

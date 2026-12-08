@@ -1831,6 +1831,7 @@ impl<'src> StaticTransitionPlan<'src> {
     }
 
     pub(super) fn validate(&self) -> Result<(), CraneliftBackendError> {
+        let candidate_rows = super::responses::CandidateRows::new();
         // ⭐⭐ **`D7` checkpoint `1c` runs FIRST, and the position is argued.**
         //
         // Measured: dropping the member's descriptor is ALSO caught downstream,
@@ -2096,7 +2097,7 @@ impl<'src> StaticTransitionPlan<'src> {
         self.abi
             .validate_continuation_specializations(&self.continuation_specializations)?;
         self.validate_join_result_plan()?;
-        if self.pending_vis_settlements != self.build_pending_vis_settlements()? {
+        if self.pending_vis_settlements != self.build_pending_vis_settlements_with(&candidate_rows)? {
             return Err(planner_error(
                 "pending-Vis settlement plane is not the exact closed protocol derivation",
             ));
