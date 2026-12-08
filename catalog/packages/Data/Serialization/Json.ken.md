@@ -1,8 +1,8 @@
-# `Json` — integral-number JSON values
+# `Json` — JSON values with exact-integer and binary64 numbers
 
-`Json` is the ordinary six-constructor value model for DS-9's accepted
-integral-number JSON subset. Arrays and objects preserve their source order as
-lists.
+`Json` is the ordinary six-constructor JSON value model. A number is either an
+exact integer or a binary64 float, tagged by `JsonNumeric`. Arrays and objects
+preserve their source order as lists.
 
 ## Contents
 
@@ -16,16 +16,24 @@ lists.
 
 ## 1. Motivation
 
-A codec for the accepted integral-number JSON subset needs a value carrier that
-represents every structural case directly. `Json` keeps null, Boolean, number,
-string, array, and object values distinct, so later encoders and decoders can
-cover that subset by ordinary structural recursion.
+A JSON codec needs a value carrier that represents every structural case
+directly. `Json` keeps null, Boolean, number, string, array, and object values
+distinct, so encoders and decoders can cover them by ordinary structural
+recursion.
+
+JSON numbers need two representations. An integer such as
+`9007199254740993` must stay exact, although no binary64 float holds it. A
+fraction such as `2.5` needs a float. `JsonNumeric` keeps both, and says which
+one a value is.
 
 ## 2. Definition
 
-Arrays contain JSON values directly. Objects are ordered lists of string/value
-pairs, and repeated keys are kept in order. The token codec preserves them
-(spec 71 §1.2); duplicate-key rejection is deferred (§1.4).
+A number's payload is a `JsonNumeric`: `JsonInt` holds an arbitrary-precision
+`Int`, and `JsonFloat` holds a binary64 `Float` exactly as supplied. Nothing
+converts or normalizes between the two cases, even when a float has an integral
+value. Arrays contain JSON values directly. Objects are ordered lists of
+string/value pairs, and repeated keys are kept in order. The token codec
+preserves them (spec 71 §1.2); duplicate-key rejection is deferred (§1.4).
 
 ```ken
 import Core.Logic.Conjunction (And, and_intro)
@@ -44,10 +52,17 @@ import Capability.Parsing.Cursor
     CursorEndValid,
     CursorLaws)
 
+pub data JsonNumeric : Type where {
+  JsonInt : Int → JsonNumeric;
+  JsonFloat : Float → JsonNumeric
+}
+
+export JsonInt, JsonFloat
+
 data Json : Type where {
   JsonNull : Json;
   JsonBool : Bool → Json;
-  JsonNumber : Int → Json;
+  JsonNumber : JsonNumeric → Json;
   JsonString : String → Json;
   JsonArray : List Json → Json;
   JsonObject : List (Pair String Json) → Json
@@ -113,12 +128,14 @@ pub const char_cursor_ops : CursorOps (List Char) Char Nat =
 ## 3. Using it
 
 `JsonNull` is null. `JsonBool`, `JsonNumber`, and `JsonString` introduce the
-three scalar leaves. `JsonArray` introduces a `List Json`, while `JsonObject`
-introduces a `List (Pair String Json)`. The private `json_size` fold counts each
-JSON constructor in a value; object keys are metadata rather than JSON child
-values. Its object branch consumes the recursive result associated with each
-whole member, preserving the `Pair String Json` carrier without projecting a
-second recursive call from it.
+three scalar leaves. A number is written with its tag: `JsonNumber (JsonInt n)`
+for an exact integer, or `JsonNumber (JsonFloat x)` for a binary64 value.
+`JsonArray` introduces a `List Json`, while `JsonObject` introduces a
+`List (Pair String Json)`. The private `json_size` fold counts each JSON
+constructor in a value; object keys are metadata rather than JSON child values.
+Its object branch consumes the recursive result associated with each whole
+member, preserving the `Pair String Json` carrier without projecting a second
+recursive call from it.
 
 This checked example counts five JSON nodes: the object, its nested array, and
 three scalar leaves. Object keys do not contribute to the count. The nine
@@ -154,7 +171,7 @@ theorem json_example_contract_json_size_bool
   json_size_bool flag
 
 theorem json_example_contract_json_size_number
-      (number : Int)
+      (number : JsonNumeric)
     : Equal Nat (json_size (JsonNumber number)) (Suc Zero) =
   json_size_number number
 
@@ -220,7 +237,9 @@ theorem json_size_null : Equal Nat (json_size JsonNull) (Suc Zero) = Proved
 
 theorem json_size_bool (flag : Bool) : Equal Nat (json_size (JsonBool flag)) (Suc Zero) = Proved
 
-theorem json_size_number (number : Int) : Equal Nat (json_size (JsonNumber number)) (Suc Zero) =
+theorem json_size_number
+      (number : JsonNumeric)
+    : Equal Nat (json_size (JsonNumber number)) (Suc Zero) =
   Proved
 
 theorem json_size_string (text : String) : Equal Nat (json_size (JsonString text)) (Suc Zero) =
@@ -317,10 +336,18 @@ contain recursive `Json` values through the strictly positive `List` and
 `Pair` paths. There is no finite-function, flattened, Church-encoded, or
 postulated substitute.
 
-**The current number domain is integral JSON numbers.** `JsonNumber` stores an
-arbitrary-precision `Int`, matching the landed numeric parser. JSON numbers
-with a fractional part or exponent are outside the accepted domain rather than
-a silent widening or narrowing of the round-trip claim.
+**Numbers are one tagged payload, not two `Json` constructors.** `JsonNumber`
+stores a `JsonNumeric`, so every JSON number is still one case of `Json`. A
+token or text layer handles that case once and copies the whole payload.
+`JsonInt` keeps integers exact beyond binary64's range of exact integers, and
+`JsonFloat` keeps fractions. The two tags never coincide:
+`JsonInt 9007199254740992` and a `JsonFloat` holding the same value are
+different payloads.
+
+**A `JsonFloat` is not checked for finiteness.** The carrier stores any
+binary64, including negative zero, infinities and NaNs. JSON text has no
+spelling for a non-finite number, so refusing one belongs to the layer that
+renders or parses text, not to this carrier.
 
 **Objects preserve order and duplicates structurally.** The carrier can
 represent any ordered member list. Token decoding preserves repeated keys;
@@ -341,8 +368,9 @@ nested in that member's `Pair`.
 
 ## 7. Trust & derivation
 
-**Public API (stable names):** `Json`, `JsonNull`, `JsonBool`, `JsonNumber`,
-`JsonString`, `JsonArray`, `JsonObject`, `char_cursor_ops`, and the
+**Public API (stable names):** `JsonNumeric`, `JsonInt`, `JsonFloat`, `Json`,
+`JsonNull`, `JsonBool`, `JsonNumber`, `JsonString`, `JsonArray`, `JsonObject`,
+`char_cursor_ops`, and the
 `char_cursor_peek_has_remaining`, `char_cursor_advance_progress`,
 `char_cursor_end_valid`, and `char_cursor_laws` proofs.
 
@@ -357,21 +385,24 @@ nested in that member's `Pair`.
 | Understand the number domain | [§5](#5-design-notes) |
 | Locate later codec work | [§3](#3-using-it) |
 
-**Derivation path from built-ins.** `Json` is an ordinary strictly positive
-inductive assembled from the built-in `Bool`, `Int`, `String`, `List`, and
-`Pair` types. Its recursive occurrences follow `List`'s checked positive
+**Derivation path from built-ins.** `JsonNumeric` is a two-case inductive over
+the built-in `Int` and `Float` types. `Json` is an ordinary strictly positive
+inductive assembled from `JsonNumeric` and the built-in `Bool`, `String`,
+`List`, and `Pair` types. Its recursive occurrences follow `List`'s checked positive
 parameter and the transparent non-dependent `Pair`/Sigma structure. The private
 size fold consumes the checked recursive result at each such occurrence. The
 cursor dictionary and its laws instantiate the carrier-neutral parsing
 abstraction using transparent structural recursion on `List Char`.
 
 **`trusted_base()` delta: zero.** This file declares no primitive, opaque
-constant, postulate, or `Axiom`; the carrier is checked by ordinary inductive
-admission.
+constant, postulate, or `Axiom`; both inductives are checked by ordinary
+inductive admission. `Float` is the existing built-in type; this file uses no
+float operation or conversion.
 
 **Validation evidence.** A raw package check resolves the complete dependency
 closure from this source's declared imports. Focused acceptance resolves the
-family, every constructor, the cursor dictionary, and all four cursor proofs
+`Json` and `JsonNumeric` families with every constructor's field shape, the
+cursor dictionary, and all four cursor proofs
 as registered kernel globals; independently checks the nine private size and
 addition theorems against their exact generic propositions; checks concrete
 cursor behavior; and evaluates the structural fold over nested arrays and

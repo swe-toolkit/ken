@@ -16,6 +16,9 @@ const JSON: &str = "Data.Serialization.Json";
 
 fn public_surface() -> BTreeSet<String> {
     names(&[
+        "JsonNumeric",
+        "JsonInt",
+        "JsonFloat",
         "Json",
         "JsonNull",
         "JsonBool",
@@ -123,9 +126,9 @@ fn assert_private(surface: &str) {
 /// Promise class: normative compatibility vector.
 ///
 /// MEASURED: the roots loader queries every declaration and constructor and a
-/// real selective-import client resolves exactly the twelve-name package API to
-/// the canonical Json identities. CLAIMED: Json publishes precisely its usable
-/// carrier, dictionary, and law-witness surface. THE GAP: declaration queries
+/// real selective-import client resolves exactly the fifteen-name package API
+/// to the canonical Json identities. CLAIMED: Json publishes precisely its
+/// usable carrier, tagged number payload, dictionary, and law-witness surface. THE GAP: declaration queries
 /// do not prove provider provenance, which the sibling checked-core identity
 /// test measures independently.
 #[test]
@@ -160,8 +163,8 @@ fn json_loader_visible_inventory_is_exact() {
 
 /// Promise class: normative compatibility vector.
 ///
-/// MEASURED: after excluding Json's six constructors by their checked family
-/// identity, every non-base, non-owned identity in Json's checked declarations
+/// MEASURED: after excluding the constructors of Json and JsonNumeric by their
+/// checked family identities, every non-base, non-owned identity in Json's checked declarations
 /// is exactly a base List, Cursor, Order, Transport, or Conjunction
 /// proof-provider identity.
 /// CLAIMED: Json has no undeclared provider or unexpected Tier-E edge. THE GAP:
@@ -218,8 +221,27 @@ fn json_checked_provider_identity_closure_is_exact() {
     .map(|name| env.globals[&format!("{JSON}.{name}")])
     .collect::<BTreeSet<_>>();
     assert_eq!(constructors, expected_constructors);
+    let numeric_id = env.globals[&format!("{JSON}.JsonNumeric")];
+    assert!(
+        owned.contains(&numeric_id),
+        "the JsonNumeric family must be provider-owned"
+    );
+    let numeric_constructors = env
+        .env
+        .inductive(numeric_id)
+        .expect("JsonNumeric must be a checked inductive family")
+        .constructors
+        .iter()
+        .map(|constructor| constructor.id)
+        .collect::<BTreeSet<_>>();
+    let expected_numeric_constructors = ["JsonInt", "JsonFloat"]
+        .into_iter()
+        .map(|name| env.globals[&format!("{JSON}.{name}")])
+        .collect::<BTreeSet<_>>();
+    assert_eq!(numeric_constructors, expected_numeric_constructors);
     let mut local = owned.clone();
     local.extend(constructors);
+    local.extend(numeric_constructors);
 
     let mut resolved = BTreeSet::new();
     for identity in &owned {

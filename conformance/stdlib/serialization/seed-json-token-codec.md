@@ -3,22 +3,26 @@
 Format: `../../README.md`.
 Spec: `spec/50-stdlib/71-serialization.md` §1.
 
-These authored source-shaped cases target the prospective
-`Data.Serialization.JsonCodec` module. They cover all six `Json`
+These authored source-shaped cases are structured expectations for the
+catalog module `Data.Serialization.JsonCodec`
+(`catalog/packages/Data/Serialization/JsonCodec.ken.md`), over the
+`Data.Serialization.Json` carrier whose numbers are the tagged
+`JsonNumeric` payload of spec 71 §1.1. They cover all six `Json`
 constructors, ordered array and object token output, duplicate object
 members, the four generic laws, and typed malformed-input results. A
 closed law application exercises a public theorem; it does not replace
 its generic proof.
 
-Architect D0 `evt_yttamsdpp9nh` reports that its development and seed
-controls checked in scratch. That is Architect-reported evidence, not
-execution of this seed against a shipped module. The codec is not
-claimed as a catalog delivery, and no Cargo test, CI result, publication,
-or `trusted_base()` measurement is claimed here.
+The conformance corpus has no executable seed runner, and no execution
+of this seed is claimed here. Architect D0 `evt_yttamsdpp9nh` reported
+that the codec's development and these seed controls checked in
+scratch; that is reported evidence, not a seed execution. No Cargo test,
+CI result, publication, or `trusted_base()` measurement is claimed here.
 
 ## Shared fixtures and positive assertions
 
-The number and string leaves are bound as constants. The ordered object
+The number and string leaves are bound as constants; the number leaf is
+the tagged `JsonInt 7` payload. The ordered object
 has two differently named keys with distinct values; the duplicate-key
 object has two same-key members with distinct values. The nested value
 places an object and string inside a nonempty array. Opaque payloads are
@@ -26,7 +30,8 @@ copied, not parsed, formatted, normalized or compared by the codec.
 
 ```ken
 import Data.Serialization.Json
-  (Json, JsonNull, JsonBool, JsonNumber, JsonString, JsonArray, JsonObject)
+  (Json, JsonNumeric, JsonInt, JsonNull, JsonBool, JsonNumber, JsonString,
+   JsonArray, JsonObject)
 import Data.Serialization.JsonCodec
   (JsonToken, TokNull, TokBool, TokNumber, TokString, TokArrayOpen,
    TokArrayClose, TokObjectOpen, TokObjectClose, TokKey, JsonError,
@@ -35,7 +40,7 @@ import Data.Serialization.JsonCodec
    json_decode_empty, json_decode_stray_close)
 import Data.Collections.Derived (list_append)
 
-const number_payload : Int = 7
+const number_payload : JsonNumeric = JsonInt 7
 const text_payload : String = "a"
 const number_value : Json = JsonNumber number_payload
 const string_value : Json = JsonString text_payload
