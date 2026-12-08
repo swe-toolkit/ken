@@ -375,9 +375,9 @@ pub(in crate::cranelift_backend) fn produces_deforestable_aggregate_with_ih(
         RuntimeExpr::ComputationalMatch { cases, .. } => {
             !cases.is_empty()
                 && cases.iter().all(|case| {
-                    let mut case_ihs = (0..case.recursive_positions.len()).collect::<BTreeSet<_>>();
+                    let mut case_ihs = (0..case.ih_binder_count()).collect::<BTreeSet<_>>();
                     case_ihs.extend(aggregate_ihs.iter().map(|index| {
-                        index + case.recursive_positions.len() + case.argument_binders
+                        index + case.ih_binder_count() + case.argument_binders
                     }));
                     produces_deforestable_aggregate_with_ih(&case.body, &case_ihs)
                 })
@@ -1137,6 +1137,7 @@ mod tests {
                 constructor: "ctor:fixture::Pair::Mk".to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: unit(),
             }],
             default: trap("bridge consumer"),
@@ -1148,12 +1149,14 @@ mod tests {
                     constructor: "ctor:fixture::Bridge::Node".to_string(),
                     argument_binders: 2,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: bridge_body,
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::Bridge::Leaf".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 },
             ],

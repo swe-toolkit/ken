@@ -349,15 +349,65 @@ pub struct CheckedCoreMatchView {
     // Erasure-only projection. Never serialized, and absent on a public
     // checked body view until direct elimination has validated the source pair.
     pub(crate) support_elimination: Option<CheckedSupportElimination>,
+    /// Owner-local checked match preorder, set only when a projected leaf
+    /// needs this exact host match as a re-entry target.
+    pub(crate) lifted_host_match_ordinal: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CheckedSupportElimination {
     pub family: StableSymbol,
     pub constructors: Vec<CheckedCoreConstructorView>,
+    pub lifted_host_positions: Vec<Vec<CheckedLiftedHostPosition>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CheckedLiftedHostPosition {
+    /// Source method binder ordinal, before the kernel's own IH telescope.
+    pub evidence_binder: usize,
+    pub source_position: usize,
+    pub host_match_ordinal: u64,
 }
 
 impl CheckedCoreMatchView {
+    pub(crate) fn lifted_host_positions(&self, branch: usize) -> &[CheckedLiftedHostPosition] {
+        self.support_elimination.as_ref().map_or(&[], |support| {
+            support.lifted_host_positions[branch].as_slice()
+        })
+    }
+
+    /// Keep ordinary slots first, in their existing runtime order. A case
+    /// carrying a Direct leaf includes the erased support evidence in its
+    /// source IH suffix, so both kinds of slot share one binder morphism.
+    pub(crate) fn computational_slots(
+        &self,
+        branch: usize,
+        owner: &StableSymbol,
+    ) -> Vec<(usize, usize, ken_runtime::CheckedComputationalIHSlotTarget)> {
+        use ken_runtime::CheckedComputationalIHSlotTarget::{LiftedHost, SameFrame};
+        let source = &self.branches[branch].constructor;
+        let runtime = self.runtime_constructor(branch);
+        let lifted = self.lifted_host_positions(branch);
+        let suffix_start = if lifted.is_empty() {
+            source.argument_count
+        } else {
+            runtime.argument_count
+        };
+        source.ih_positions().into_iter().enumerate()
+            .filter(|(_, position)| source.recursive_positions.contains(position))
+            .zip(runtime.recursive_positions.iter().copied())
+            .map(|((ordinal, _), position)| {
+                (source.argument_count - suffix_start + ordinal, position, SameFrame)
+            })
+            .chain(lifted.iter().map(|leaf| {
+                (leaf.evidence_binder - suffix_start, leaf.source_position, LiftedHost {
+                    owner: owner.to_string(),
+                    host_match_ordinal: leaf.host_match_ordinal,
+                })
+            }))
+            .collect()
+    }
+
     pub(crate) fn runtime_constructor(&self, branch: usize) -> &CheckedCoreConstructorView {
         match &self.support_elimination {
             Some(elimination) => &elimination.constructors[branch],
@@ -1741,7 +1791,9 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
             }
         }
     }
-    Ok(uses_computational_ih)
+    Ok(uses_computational_ih
+        || view.lifted_host_match_ordinal.is_some()
+        || view.branches.iter().enumerate().any(|(index, _)| !view.lifted_host_positions(index).is_empty()))
 }
 
 /// One match occurrence in the exact child domain retained by checked Runtime
@@ -4874,6 +4926,7 @@ fn decode_supported_match_view(
         computational_recursive_hypotheses,
         convoy_erased_proof_binder,
         support_elimination: None,
+        lifted_host_match_ordinal: None,
     }))
 }
 

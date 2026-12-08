@@ -7,6 +7,7 @@ use super::*;
 struct Evidence {
     constructor: StableSymbol,
     source: Option<(StableSymbol, usize)>,
+    host_match_ordinal: Option<u64>,
 }
 
 impl Evidence {
@@ -64,13 +65,20 @@ pub(crate) fn project_lifted_ih_uses(
     body: &mut CheckedCoreBodyTerm,
     semantic: &CheckedCoreSemanticInputs,
 ) -> Result<(), CheckedComputationalIHClassificationError> {
-    Projection { semantic, scope: Vec::new() }.visit(body)
+    Projection {
+        semantic,
+        scope: Vec::new(),
+        next_match_ordinal: 0,
+        requested_hosts: BTreeSet::new(),
+    }.visit(body)
 }
 
 struct Projection<'a> {
     semantic: &'a CheckedCoreSemanticInputs,
     // Source binder levels: stable as a method or lambda adds binders.
     scope: Vec<Option<Evidence>>,
+    next_match_ordinal: u64,
+    requested_hosts: BTreeSet<u64>,
 }
 
 type ResultA<T> = Result<T, CheckedComputationalIHClassificationError>;
@@ -81,6 +89,8 @@ impl Projection<'_> {
     }
 
     fn visit_match(&mut self, view: &mut CheckedCoreMatchView) -> ResultA<()> {
+        let match_ordinal = self.next_match_ordinal;
+        self.next_match_ordinal += 1;
         let evidence = match view.scrutinee.as_ref() {
             CheckedCoreBodyTerm::Variable { de_bruijn_index } => self.evidence(*de_bruijn_index).cloned(),
             _ => None,
@@ -104,6 +114,7 @@ impl Projection<'_> {
             None
         };
         let mut projected = Vec::with_capacity(view.branches.len());
+        let mut lifted_host_positions = Vec::with_capacity(view.branches.len());
         for (ordinal, branch) in view.branches.iter_mut().enumerate() {
             let original = &branch.constructor;
             let host_ctor = support_host.map(|(_, data)| &data.constructors[ordinal]);
@@ -122,7 +133,10 @@ impl Projection<'_> {
             let mut method = &mut branch.method;
             let positions = original.ih_positions();
             let mut rec = Vec::new();
-            for ordinal in 0..original.argument_count + positions.len() {
+            let mut leaves = Vec::new();
+            let mut missing_evidence = Vec::new();
+            let total_binders = original.argument_count + positions.len();
+            for ordinal in 0..total_binders {
                 let CheckedCoreBodyTerm::Lambda { parameter_type, body, .. } = method else {
                     return Err(refusal(anchor));
                 };
@@ -131,6 +145,39 @@ impl Projection<'_> {
                     .and_then(|index| positions.get(index))
                     .copied()
                     .filter(|position| original.lifted_ih_positions.contains(position));
+                // The instantiated domain of a leaf is just the host's
+                // result type. Use the checked constructor projection, not
+                // the absence (or presence) of a support head in this domain.
+                let support_entry = is_support_evidence.then(|| {
+                    original.support_evidence.get(ordinal - source_fields)
+                }).flatten();
+                if let Some(entry) = support_entry {
+                    if original.argument_count.checked_sub(original.support_evidence.len()) != Some(source_fields)
+                        || entry.source_position >= source_fields
+                    {
+                        return Err(refusal(anchor));
+                    }
+                    if entry.direct_leaf {
+                        let host_match_ordinal = evidence.as_ref()
+                            .and_then(|ev| ev.host_match_ordinal)
+                            .ok_or_else(|| refusal(anchor))?;
+                        if original.recursive_positions.contains(&ordinal)
+                            || !view.computational_recursive_hypotheses
+                        {
+                            return Err(refusal(anchor));
+                        }
+                        leaves.push(CheckedLiftedHostPosition {
+                            evidence_binder: ordinal,
+                            source_position: entry.source_position,
+                            host_match_ordinal,
+                        });
+                        self.scope.push(None);
+                        method = body;
+                        continue;
+                    }
+                } else if is_support_evidence {
+                    missing_evidence.push(ordinal);
+                }
                 let binding = if is_support_evidence || lifted_field.is_some() {
                     let source = support_index(parameter_type, self.semantic)
                         .and_then(|(family, index)| ordinal.checked_sub(index + 1).map(|position| (family, position)))
@@ -149,6 +196,11 @@ impl Projection<'_> {
                     Some(Evidence {
                         constructor: anchor.clone(),
                         source: source.map(|(family, position)| (family, start + position)),
+                        host_match_ordinal: if lifted_field.is_some() {
+                            Some(match_ordinal)
+                        } else {
+                            evidence.as_ref().and_then(|ev| ev.host_match_ordinal)
+                        },
                     })
                 } else {
                     None
@@ -156,6 +208,14 @@ impl Projection<'_> {
                 self.scope.push(binding);
                 method = body;
             }
+            let used = |ordinal: usize| {
+                let index = total_binders - ordinal - 1;
+                runtime_body_references_outer_binder_range(method, index, index + 1, 0)
+            };
+            if missing_evidence.into_iter().any(used) {
+                return Err(refusal(anchor));
+            }
+            leaves.retain(|leaf| used(leaf.evidence_binder));
             self.visit(method)?;
             self.scope.truncate(start);
             if let Some((host, data)) = support_host {
@@ -164,11 +224,31 @@ impl Projection<'_> {
                     return Err(refusal(anchor));
                 }
                 ctor.recursive_positions = rec;
+                let mut positions = BTreeSet::new();
+                for leaf in &leaves {
+                    if ctor.recursive_positions.contains(&leaf.source_position)
+                        || !positions.insert(leaf.source_position)
+                    {
+                        return Err(refusal(anchor));
+                    }
+                    self.requested_hosts.insert(leaf.host_match_ordinal);
+                }
                 projected.push(ctor);
+                lifted_host_positions.push(leaves);
             }
         }
         if let Some((host, _)) = support_host {
-            view.support_elimination = Some(CheckedSupportElimination { family: host.clone(), constructors: projected });
+            view.support_elimination = Some(CheckedSupportElimination {
+                family: host.clone(),
+                constructors: projected,
+                lifted_host_positions,
+            });
+        }
+        if self.requested_hosts.remove(&match_ordinal) {
+            if !view.computational_recursive_hypotheses || view.convoy_erased_proof_binder {
+                return Err(refusal(&view.family_symbol));
+            }
+            view.lifted_host_match_ordinal = Some(match_ordinal);
         }
         Ok(())
     }

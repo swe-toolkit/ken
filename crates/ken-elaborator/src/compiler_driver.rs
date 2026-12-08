@@ -1855,18 +1855,23 @@ impl ComputationalIHTemplateCollector<'_> {
         match_ordinal: u64,
         branch_ordinal: usize,
         constructor: &ken_kernel::ConstructorDecl,
-        source_constructor: &crate::checked_core::CheckedCoreConstructorView,
-        runtime_constructor: &crate::checked_core::CheckedCoreConstructorView,
+        view: &crate::checked_core::CheckedCoreMatchView,
         method: &'a Term,
         checked_method: &'a CheckedCoreBodyTerm,
         method_type: &Term,
         context: &Context,
         bindings: &[Option<ComputationalIHBinding>],
     ) -> Result<PreparedComputationalIHMethod<'a>, CompilerDriverError> {
+        let source_constructor = &view.branches[branch_ordinal].constructor;
+        let runtime_constructor = view.runtime_constructor(branch_ordinal);
         let argument_count = constructor.args.len();
-        let positions = source_constructor.ih_positions();
-        let total_binders = argument_count + positions.len();
-        let mut runtime_positions = runtime_constructor.recursive_positions.iter().copied();
+        let total_binders = argument_count + source_constructor.ih_binder_count();
+        let suffix_start = if view.lifted_host_positions(branch_ordinal).is_empty() {
+            argument_count
+        } else {
+            runtime_constructor.argument_count
+        };
+        let slots = view.computational_slots(branch_ordinal, owner);
         let mut method = method;
         let mut checked_method = checked_method;
         let mut method_type = method_type.clone();
@@ -1895,13 +1900,9 @@ impl ComputationalIHTemplateCollector<'_> {
                     symbol: owner.clone(),
                 });
             };
-            let direct_ordinal = binder_ordinal.checked_sub(argument_count).filter(|ordinal| {
-                source_constructor.recursive_positions.contains(&positions[*ordinal])
-            });
-            let binding = if let Some(method_binder_ordinal) = direct_ordinal {
-                let recursive_position = runtime_positions.next().ok_or_else(|| {
-                    Self::runtime_shape_mismatch(owner, "checked computational IH runtime position")
-                })?;
+            let binding = if let Some((method_binder_ordinal, recursive_position, target)) =
+                slots.iter().find(|(ordinal, ..)| suffix_start + ordinal == binder_ordinal)
+            {
                 let slot_template_id = self.next_slot_template_id;
                 self.next_slot_template_id = self
                     .next_slot_template_id
@@ -1915,8 +1916,9 @@ impl ComputationalIHTemplateCollector<'_> {
                         match_ordinal,
                         branch_ordinal,
                         constructor: runtime_constructor.symbol.clone(),
-                        recursive_position,
-                        method_binder_ordinal,
+                        recursive_position: *recursive_position,
+                        method_binder_ordinal: *method_binder_ordinal,
+                        target: target.clone(),
                         local_telescope: self
                             .checked_telescope(&context, b"computational-ih-local-telescope")?,
                         ih_interface: checked_answer_interface_from_term(
@@ -2121,8 +2123,7 @@ impl ComputationalIHTemplateCollector<'_> {
                         match_ordinal,
                         branch_ordinal,
                         constructor,
-                        &branch.constructor,
-                        view.runtime_constructor(branch_ordinal),
+                        view,
                         method,
                         &branch.method,
                         &method_type,
@@ -8293,6 +8294,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         }
     }
 
@@ -8457,6 +8459,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         };
         let runtime_body = CheckedCoreBodyTerm::Let {
             value_type: canonical_term_bytes(&erased_whole_match, &symbol_table)
@@ -8731,6 +8734,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         });
         let census = crate::checked_core::checked_runtime_match_census(&runtime).unwrap();
         let mut collector = ComputationalIHTemplateCollector {

@@ -295,12 +295,14 @@ fn run_checked_bounded_nat_fixture(
                             constructor: compiler.process_symbols.nat_zero.clone(),
                             argument_binders: 0,
                             recursive_positions: Vec::new(),
+                            lifted_host_positions: Vec::new(),
                             body: RuntimeExpr::Value(RuntimeValue::Bool(false)),
                         },
                         crate::RuntimeComputationalMatchCase {
                             constructor: compiler.process_symbols.nat_suc.clone(),
                             argument_binders: 1,
                             recursive_positions: vec![0],
+                            lifted_host_positions: Vec::new(),
                             body: RuntimeExpr::Match {
                                 scrutinee: Box::new(RuntimeExpr::Var(1)),
                                 cases: vec![

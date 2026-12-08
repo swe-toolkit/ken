@@ -5201,6 +5201,7 @@ pub enum CheckedIhRealizationObservation {
     },
     MatchRefusal {
         site: CheckedIhMatchRefusalSite,
+        origin_ordinal: Option<u32>,
         operand_kind: &'static str,
     },
     SourceMatchBackedgeForward {
@@ -13059,9 +13060,9 @@ fn produces_deforestable_aggregate_with_ih(
         RuntimeExpr::ComputationalMatch { cases, .. } => {
             !cases.is_empty()
                 && cases.iter().all(|case| {
-                    let mut case_ihs = (0..case.recursive_positions.len()).collect::<BTreeSet<_>>();
+                    let mut case_ihs = (0..case.ih_binder_count()).collect::<BTreeSet<_>>();
                     case_ihs.extend(aggregate_ihs.iter().map(|index| {
-                        index + case.recursive_positions.len() + case.argument_binders
+                        index + case.ih_binder_count() + case.argument_binders
                     }));
                     produces_deforestable_aggregate_with_ih(&case.body, &case_ihs)
                 })
@@ -14085,11 +14086,18 @@ impl<'a> Lowering<'a> {
         case: &crate::RuntimeComputationalMatchCase,
         checked_frame_id: Option<u64>,
     ) -> Result<Vec<Option<u64>>, CraneliftBackendError> {
+        let mut positions = BTreeSet::new();
+        for position in case.ih_positions() {
+            if position >= case.argument_binders || !positions.insert(position) {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "OrientedSubcontinuationPlanV1", "malformed computational IH case positions"));
+            }
+        }
         let RuntimeExpr::CheckedComputationalIHSlots {
             slot_template_ids, ..
         } = &case.body
         else {
-            if checked_frame_id.is_some() && !case.recursive_positions.is_empty() {
+            if !case.lifted_host_positions.is_empty() || checked_frame_id.is_some() && !case.recursive_positions.is_empty() {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "OrientedSubcontinuationPlanV1",
                     "checked computational case is missing its IH slot marker",
@@ -14103,7 +14111,7 @@ impl<'a> Lowering<'a> {
                 "computational IH slot marker is detached from its checked frame",
             )
         })?;
-        if slot_template_ids.len() != case.recursive_positions.len() {
+        if slot_template_ids.len() != case.ih_binder_count() {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "OrientedSubcontinuationPlanV1",
                 "computational IH slot marker is not bijective with recursive positions",
@@ -14119,8 +14127,9 @@ impl<'a> Lowering<'a> {
         slot_template_ids
             .iter()
             .copied()
-            .zip(case.recursive_positions.iter().copied())
-            .map(|(slot_template_id, recursive_position)| {
+            .zip(case.ih_positions())
+            .enumerate()
+            .map(|(index, (slot_template_id, recursive_position))| {
                 if !seen.insert(slot_template_id) {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "OrientedSubcontinuationPlanV1",
@@ -14151,9 +14160,20 @@ impl<'a> Lowering<'a> {
                     frame_id,
                     slot.slot_template_id,
                 );
+                let target_matches = match &slot.target {
+                    crate::CheckedComputationalIHSlotTarget::SameFrame => index < case.recursive_positions.len(),
+                    crate::CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
+                        index.checked_sub(case.recursive_positions.len())
+                            .and_then(|index| case.lifted_host_positions.get(index))
+                            .is_some_and(|leaf| leaf.owner == *owner && leaf.host_match_ordinal == *host_match_ordinal)
+                            && crate::compiler_private_lifted_host_frame(&plan.frames, frame_id, owner, *host_match_ordinal)
+                                .is_some_and(|host| slot.frame_templates == [host.frame_id])
+                    }
+                };
                 if slot.frame_template_id != frame_id
                     || slot.constructor != case.constructor
                     || slot.recursive_position != recursive_position as u64
+                    || !target_matches
                 {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "OrientedSubcontinuationPlanV1",
@@ -14169,6 +14189,11 @@ impl<'a> Lowering<'a> {
                 Ok(Some(slot_template_id))
             })
             .collect()
+    }
+
+    fn is_lifted_host_target(&self, checked_frame_id: Option<u64>) -> bool {
+        checked_frame_id.and_then(|id| self.oriented_subcontinuation_plan.as_ref()?.frame(id))
+            .is_some_and(|frame| frame.host_match_ordinal.is_some())
     }
 
     fn enter_oriented_semantic_region(&mut self, checked: bool) {
@@ -14212,6 +14237,16 @@ impl<'a> Lowering<'a> {
         )>,
         recursive_unit_body: Option<RecursiveUnitBodySelection>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        // The checked transport can describe this slot today; native
+        // execution of it is held behind the borrowed-selector prerequisite.
+        // Never treat it as an ordinary same-frame slot in the meantime.
+        let slot = computational_ih_slot_template_id.and_then(|id| {
+            self.oriented_subcontinuation_plan.as_ref()?.computational_ih_slot(id)
+        });
+        if slot.is_some_and(|slot| matches!(slot.target, crate::CheckedComputationalIHSlotTarget::LiftedHost { .. })) {
+            return Err(unsupported(LoweringCause::Fragment,
+                "LiftedHostReentry", "native lifted-host seating is not enabled"));
+        }
         // ---- `RT-LEXICAL-R3-FUSION-EMITTER` `D3` — THE CONSUMPTION POINT.
         //
         // This is where the splice's pending semantic edge becomes a layer of a

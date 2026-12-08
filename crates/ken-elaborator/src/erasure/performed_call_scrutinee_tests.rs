@@ -145,6 +145,7 @@ fn tree_match(scrutinee: RuntimeExpr, vis_body: RuntimeExpr, ret_case: bool) -> 
             constructor: RET.to_string(),
             argument_binders: 1,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Var(0),
         });
     }
@@ -152,6 +153,7 @@ fn tree_match(scrutinee: RuntimeExpr, vis_body: RuntimeExpr, ret_case: bool) -> 
         constructor: VIS.to_string(),
         argument_binders: 2,
         recursive_positions: vec![1],
+        lifted_host_positions: Vec::new(),
         body: vis_body,
     });
     RuntimeExpr::ComputationalMatch {

@@ -5522,12 +5522,12 @@ impl<'a> Lowering<'a> {
                     path: Px8jProducerPath::Composed,
                     origin: producer_origin,
                     cursor,
-                    siblings: case.recursive_positions.len(),
+                    siblings: case.ih_binder_count(),
                     parent_scope: splice_caller
                         .and_then(|active| active.selected_scope)
                         .map(|scope| scope.scope_origin),
                 });
-                let mut induction_hypotheses = Vec::with_capacity(case.recursive_positions.len());
+                let mut induction_hypotheses = Vec::with_capacity(case.ih_binder_count());
                 let ih_slots =
                     self.computational_ih_slots_for_case(case, eliminator.checked_frame_id)?;
                 // ---- `RT-LEXICAL-RECURSOR-CONSUMERS` `D2e` — THE ORDER
@@ -5627,10 +5627,14 @@ impl<'a> Lowering<'a> {
                 // for: a layout / recursive-position disagreement refuses *before*
                 // the shared projection is installed, and now before it even
                 // exists.
-                for (slot, position) in case.recursive_positions.iter().rev().copied().enumerate() {
+                for (slot, position) in case.ih_positions().rev().enumerate() {
                     match binder_layout.role_at(slot) {
                         CheckedCaseBinderRole::InductionHypothesis { recursive_position }
-                            if recursive_position as usize == position => {}
+                            if recursive_position as usize == position
+                                && slot >= case.lifted_host_positions.len() => {}
+                        CheckedCaseBinderRole::LiftedHostInductionHypothesis { source_position }
+                            if source_position as usize == position
+                                && slot < case.lifted_host_positions.len() => {}
                         other => {
                             return Err(unsupported(LoweringCause::Capacity,
                                 "ComputationalMatch",
@@ -5646,7 +5650,7 @@ impl<'a> Lowering<'a> {
                     }
                 }
                 for field_position in 0..case.argument_binders {
-                    let slot = case.recursive_positions.len() + field_position;
+                    let slot = case.ih_binder_count() + field_position;
                     match binder_layout.role_at(slot) {
                         CheckedCaseBinderRole::ConstructorChild {
                             field_position: named,
@@ -5664,7 +5668,7 @@ impl<'a> Lowering<'a> {
                     }
                 }
                 let field_bindings = self.constructor_field_bindings(&args)?;
-                for position in case.recursive_positions.iter().rev().copied() {
+                for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
                     // `RT-CONTSPEC-ACTIVATE` `D3` — THE PRODUCER OCCURRENCE
                     // IS HERE, and the claim cannot be made yet.
                     //
@@ -5682,11 +5686,7 @@ impl<'a> Lowering<'a> {
                     // ledger would report leftover claims and point at the
                     // wrong thing. Threading the real origin is a lowering
                     // signature change and is routed rather than invented.
-                    let slot_template_id = case
-                        .recursive_positions
-                        .iter()
-                        .position(|candidate| *candidate == position)
-                        .and_then(|index| ih_slots[index]);
+                    let slot_template_id = ih_slots[slot_index];
                     // ---- `RT-LEXICAL-R3-FUSION-EMITTER` `D3` — THE TWO-MEMBER
                     // ---- WORKER LAW AT THIS SEAT. Architect `evt_5yhm9c78dm27s`.
                     //
@@ -5780,6 +5780,10 @@ impl<'a> Lowering<'a> {
                         // decision about what it means at a recursive position,
                         // rather than silently taking the ordinary arm.
                         LoweringEnvironmentBinding::StaticWorker(rebound) => {
+                            if slot_index >= case.recursive_positions.len() {
+                                return Err(unsupported(LoweringCause::PlannerInvariant,
+                                    "LiftedHostReentry", "a lifted-host element is a static worker"));
+                            }
                             // ⭐ **Struct update, deliberately, and it is the
                             // mechanism rather than brevity.** Everything that must
                             // be preserved is preserved *because it is not
@@ -5946,7 +5950,7 @@ impl<'a> Lowering<'a> {
                             consumer_owner,
                         )
                     });
-                let lowered = if !case.recursive_positions.is_empty() {
+                let lowered = if case.ih_binder_count() != 0 || self.is_lifted_host_target(eliminator.checked_frame_id) {
                     self.lower_source_machine(builder, case_body, &case_env, &active_state)
                 } else if remaining_eliminators.is_empty() {
                     self.lower_computational_producer_expr(
@@ -9102,7 +9106,7 @@ impl<'a> Lowering<'a> {
                         ));
                     }
                 }
-                let mut induction_hypotheses = Vec::with_capacity(case.recursive_positions.len());
+                let mut induction_hypotheses = Vec::with_capacity(case.ih_binder_count());
                 let ih_slots =
                     self.computational_ih_slots_for_case(case, frame.checked_frame_id)?;
                 let producer_origin = self.mint_recursor_producer_origin();
@@ -9111,18 +9115,14 @@ impl<'a> Lowering<'a> {
                     path: Px8jProducerPath::DeferredConstructor,
                     origin: producer_origin,
                     cursor: deferred.selected_active.cursor,
-                    siblings: case.recursive_positions.len(),
+                    siblings: case.ih_binder_count(),
                     parent_scope: deferred
                         .selected_active
                         .selected_scope
                         .map(|scope| scope.scope_origin),
                 });
-                for position in case.recursive_positions.iter().rev().copied() {
-                    let slot_template_id = case
-                        .recursive_positions
-                        .iter()
-                        .position(|candidate| *candidate == position)
-                        .and_then(|index| ih_slots[index]);
+                for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
+                    let slot_template_id = ih_slots[slot_index];
                     let induction_hypothesis = self.make_computational_recursor(
                         LoweringOperand::Specialized(constructor_args[position].clone()),
                         frame.cases.to_vec(),
@@ -16866,9 +16866,9 @@ impl<'a> Lowering<'a> {
             // path exactly:** `[IHs, reversed] ++ [children] ++ [frame env]`.
             // De Bruijn indices in the case body are positional, so a different
             // order here would silently rebind every recursive-position body.
-            let mut induction_hypotheses = Vec::with_capacity(case.recursive_positions.len());
+            let mut induction_hypotheses = Vec::with_capacity(case.ih_binder_count());
             let mut active_scope = None;
-            if !case.recursive_positions.is_empty() {
+            if case.ih_binder_count() != 0 || self.is_lifted_host_target(eliminator.checked_frame_id) {
                 let ih_slots =
                     self.computational_ih_slots_for_case(case, eliminator.checked_frame_id)?;
                 let activation = self.mint_continuation_activation();
@@ -16880,17 +16880,13 @@ impl<'a> Lowering<'a> {
                     path: Px8jProducerPath::Composed,
                     origin: producer_origin,
                     cursor,
-                    siblings: case.recursive_positions.len(),
+                    siblings: case.ih_binder_count(),
                     parent_scope: splice_caller
                         .and_then(|active| active.selected_scope)
                         .map(|scope| scope.scope_origin),
                 });
-                for position in case.recursive_positions.iter().rev().copied() {
-                    let slot_template_id = case
-                        .recursive_positions
-                        .iter()
-                        .position(|candidate| *candidate == position)
-                        .and_then(|index| ih_slots[index]);
+                for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
+                    let slot_template_id = ih_slots[slot_index];
                     // ⭐ Clause 1 — the CARRIED arm passes its projected operand
                     // **directly**. ⛔ No wrap, no `specialized_at`, no template.
                     let selected_body = if pending_owner_ret_only {
@@ -17451,6 +17447,7 @@ impl<'a> Lowering<'a> {
                 record_checked_ih_realization_observation(
                     CheckedIhRealizationObservation::MatchRefusal {
                         site: CheckedIhMatchRefusalSite::GenericExpressionSelector,
+                        origin_ordinal: None,
                         operand_kind: _refused.observation_kind(),
                     },
                 );

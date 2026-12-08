@@ -235,6 +235,7 @@ fn recursive_computational_result_depth(depth: usize, leaf_body: RuntimeExpr) ->
                 constructor: node.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(0)),
                     args: vec![RuntimeExpr::Construct {
@@ -247,6 +248,7 @@ fn recursive_computational_result_depth(depth: usize, leaf_body: RuntimeExpr) ->
                 constructor: leaf.to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: leaf_body,
             },
         ],
@@ -330,12 +332,14 @@ fn host_result_computational_fixture(
                 constructor: scalar_tree,
                 argument_binders: 1,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Var(0),
             },
             crate::RuntimeComputationalMatchCase {
                 constructor: exit_tree,
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: crate::EXIT_SUCCESS_CONSTRUCTOR.to_string(),
                     args: Vec::new(),
@@ -452,6 +456,7 @@ fn px8j_equal_payload_hole_placement(placement: Px8jSelectedScopePlacement) -> R
                 constructor: input_node.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: output_node.to_string(),
                     args: vec![RuntimeExpr::Var(0)],
@@ -461,6 +466,7 @@ fn px8j_equal_payload_hole_placement(placement: Px8jSelectedScopePlacement) -> R
                 constructor: input_leaf.to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: output_leaf.to_string(),
                     args: Vec::new(),
@@ -490,6 +496,7 @@ fn px8j_equal_payload_hole_placement(placement: Px8jSelectedScopePlacement) -> R
                 constructor: output_node.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(0)),
                     args: vec![unit()],
@@ -499,6 +506,7 @@ fn px8j_equal_payload_hole_placement(placement: Px8jSelectedScopePlacement) -> R
                 constructor: output_leaf.to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: control::px8j_aggregate_result(),
             },
         ],
@@ -553,6 +561,7 @@ fn d5_cases() -> Vec<crate::RuntimeComputationalMatchCase> {
         constructor: "ctor:fixture::D5::Only".to_string(),
         argument_binders: 1,
         recursive_positions: Vec::new(),
+        lifted_host_positions: Vec::new(),
         body: RuntimeExpr::Var(0),
     }]
 }
@@ -640,6 +649,7 @@ fn d5_frame() -> crate::OrientedSubcontinuationFramePlanV1 {
         declaration: D5_DECLARATION.to_string(),
         checked_occurrence_path: vec![D5_FRAME],
         semantic_position: 0,
+        host_match_ordinal: None,
         input_interface: oriented_test_interface(1),
         output_interface: oriented_test_interface(2),
         runtime_frame_fingerprint: crate::compiler_private_computational_match_frame_fingerprint(
@@ -956,6 +966,7 @@ fn every_variant_occurrence() -> Vec<(&'static str, RuntimeExpr)> {
                     constructor: "ctor:fixture::B2AC::A".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: leaf(),
                 }],
                 default: trap(),
@@ -1599,6 +1610,7 @@ fn px8j_deferred_recursive_field_fixture() -> RuntimeExpr {
                 constructor: wrap.to_string(),
                 argument_binders: 2,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Match {
                     scrutinee: Box::new(RuntimeExpr::Var(2)),
                     cases: ["ctor:prelude::Result::Err", "ctor:prelude::Result::Ok"]
@@ -1626,6 +1638,7 @@ fn px8j_deferred_recursive_field_fixture() -> RuntimeExpr {
                 constructor: done.to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: "ctor:prelude::Result::Ok".to_string(),
                     args: vec![RuntimeExpr::Construct {
@@ -1683,6 +1696,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_layered_recursive_result(tran
                     constructor: tree_constructor(layer, "Node"),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Construct {
                         constructor: tree_constructor(layer + 1, "Node"),
                         args: vec![RuntimeExpr::Var(0)],
@@ -1692,6 +1706,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_layered_recursive_result(tran
                     constructor: tree_constructor(layer, "Leaf"),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Construct {
                         constructor: tree_constructor(layer + 1, "Leaf"),
                         args: Vec::new(),
@@ -1711,6 +1726,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_layered_recursive_result(tran
                 constructor: tree_constructor(transform_layers, "Node"),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(0)),
                     args: vec![unit()],
@@ -1720,6 +1736,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_layered_recursive_result(tran
                 constructor: tree_constructor(transform_layers, "Leaf"),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: aggregate(),
             },
         ],
@@ -1743,6 +1760,7 @@ fn oriented_test_ih_plan() -> crate::OrientedSubcontinuationPlanV1 {
             constructor: format!("Ctor{frame_id}"),
             recursive_position: 0,
             method_binder_ordinal: 0,
+            target: crate::CheckedComputationalIHSlotTarget::SameFrame,
             local_telescope: Vec::new(),
             ih_interface: oriented_test_interface(frame_id as u8),
             segment_site_id: 9,
@@ -1894,6 +1912,7 @@ fn occurrence_exact_marker_fixture(
         constructor: "ctor:fixture::Only".to_string(),
         argument_binders: 0,
         recursive_positions: Vec::new(),
+        lifted_host_positions: Vec::new(),
         body: RuntimeExpr::Let {
             value: Box::new(slot_value),
             body: Box::new(call_body),
@@ -1927,6 +1946,7 @@ fn occurrence_exact_marker_fixture(
         declaration: declaration.clone(),
         checked_occurrence_path: vec![10],
         semantic_position: 0,
+        host_match_ordinal: None,
         input_interface: oriented_test_interface(0),
         output_interface: oriented_test_interface(1),
         runtime_frame_fingerprint,
@@ -1944,6 +1964,7 @@ fn occurrence_exact_marker_fixture(
         constructor: "ctor:fixture::Only".to_string(),
         recursive_position: 0,
         method_binder_ordinal: 0,
+        target: crate::CheckedComputationalIHSlotTarget::SameFrame,
         local_telescope: Vec::new(),
         ih_interface: oriented_test_interface(0),
         segment_site_id: 9,
@@ -2036,6 +2057,7 @@ fn oriented_test_frame(
         declaration: "decl:fixture::oriented".to_string(),
         checked_occurrence_path: vec![frame_id],
         semantic_position,
+        host_match_ordinal: None,
         input_interface: oriented_test_interface(input),
         output_interface: oriented_test_interface(output),
         runtime_frame_fingerprint: frame_id + 100,
@@ -2315,6 +2337,7 @@ pub(super) fn contspec_emission_witness() -> RuntimeExpr {
                 constructor: "ctor:fixture::ac4::Node".to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(0)),
                     args: vec![RuntimeExpr::Construct {
@@ -2327,6 +2350,7 @@ pub(super) fn contspec_emission_witness() -> RuntimeExpr {
                 constructor: "ctor:fixture::ac4::Leaf".to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: "ctor:fixture::ac4::Leaf".to_string(),
                     args: Vec::new(),
@@ -2565,6 +2589,7 @@ fn d8e_witness_declaration(
                     constructor: constructor.to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: call(),
                 })
                 .collect(),
@@ -2632,12 +2657,14 @@ fn d8e_witness_declaration(
                 constructor: wrap.to_string(),
                 argument_binders: 2,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: bridge,
             },
             crate::RuntimeComputationalMatchCase {
                 constructor: done.to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: ok_unit(),
             },
         ],
@@ -2801,6 +2828,7 @@ fn d8j_root_witness_entry() -> RuntimeExpr {
                 constructor: constructor.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(4)),
                     args: vec![unit()],
@@ -2848,12 +2876,14 @@ fn d8j_root_witness_entry() -> RuntimeExpr {
                     constructor: wrap.to_string(),
                     argument_binders: 3,
                     recursive_positions: vec![0, 1],
+                    lifted_host_positions: Vec::new(),
                     body: bridge,
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: done.to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: ok_unit(),
                 },
             ],
@@ -2980,6 +3010,7 @@ fn d8l2_envelope_witness(fields: usize, recursive: usize) -> RuntimeExpr {
                 constructor: constructor.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 // The composed call: 2 bridge binders + the outer run, whose
                 // static worker sits at `1 + recursive` inside it.
                 body: RuntimeExpr::Call {
@@ -3004,12 +3035,14 @@ fn d8l2_envelope_witness(fields: usize, recursive: usize) -> RuntimeExpr {
                     constructor: wrap.to_string(),
                     argument_binders: fields,
                     recursive_positions: vec![recursive],
+                    lifted_host_positions: Vec::new(),
                     body: bridge,
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: done.to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: ok_unit(),
                 },
             ],
@@ -3127,6 +3160,7 @@ fn d8l2_payload_witness(worker_last: bool, payload: i64) -> RuntimeExpr {
                 constructor: constructor.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(callee_var)),
                     args: vec![RuntimeExpr::Var(1)],
@@ -3149,12 +3183,14 @@ fn d8l2_payload_witness(worker_last: bool, payload: i64) -> RuntimeExpr {
                     constructor: wrap.to_string(),
                     argument_binders: 2,
                     recursive_positions,
+                    lifted_host_positions: Vec::new(),
                     body: bridge,
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: done.to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 },
             ],
@@ -3221,6 +3257,7 @@ fn d8l2_capture_witness(worker_last: bool) -> RuntimeExpr {
                 constructor: constructor.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(callee_var)),
                     args: vec![RuntimeExpr::Var(1)],
@@ -3243,12 +3280,14 @@ fn d8l2_capture_witness(worker_last: bool) -> RuntimeExpr {
                     constructor: wrap.to_string(),
                     argument_binders: 2,
                     recursive_positions,
+                    lifted_host_positions: Vec::new(),
                     body: bridge,
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: done.to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 },
             ],

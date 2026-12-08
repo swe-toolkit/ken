@@ -2582,7 +2582,7 @@ fn producer_binder_depth(
             for (index, case) in cases.iter().enumerate() {
                 let binders = case
                     .argument_binders
-                    .checked_add(case.recursive_positions.len())
+                    .checked_add(case.ih_binder_count())
                     .ok_or_else(|| planner_capacity_error("producer binder depth exhausted"))?;
                 if let Some(found) =
                     producer_binder_depth(plan, child(1 + index)?, target, depth + binders)?
@@ -3576,7 +3576,7 @@ fn walk_continuation_value_environment_impl(
             for (index, case) in cases.iter().enumerate() {
                 let binders = case
                     .argument_binders
-                    .checked_add(case.recursive_positions.len())
+                    .checked_add(case.ih_binder_count())
                     .ok_or_else(|| {
                         planner_capacity_error("continuation case binder count exhausted")
                     })?;
@@ -3607,7 +3607,7 @@ fn walk_continuation_value_environment_impl(
                 // ⭐ The ordinal still spans the whole run, so identity stays
                 // `(case body, binder ordinal)` with no new tag.
                 let case_body = child(1 + index)?;
-                let recursive_binders = case.recursive_positions.len();
+                let recursive_binders = case.ih_binder_count();
                 let mut nested = Vec::with_capacity(binders + environment.len());
                 for binder in 0..binders {
                     if binder < recursive_binders {
@@ -3974,7 +3974,7 @@ pub(super) fn required_surrounding_environment_prefix(
             for case in cases {
                 let binders = case
                     .argument_binders
-                    .checked_add(case.recursive_positions.len())
+                    .checked_add(case.ih_binder_count())
                     .ok_or_else(|| {
                         planner_capacity_error(
                             "continuation environment case binder count exhausted",
@@ -4096,7 +4096,7 @@ pub(super) fn exact_continuation_source_environment(
     for case in cases {
         let binders = case
             .argument_binders
-            .checked_add(case.recursive_positions.len())
+            .checked_add(case.ih_binder_count())
             .ok_or_else(|| {
                 planner_capacity_error("continuation environment case binder count exhausted")
             })?;
@@ -5443,6 +5443,7 @@ pub(in crate::cranelift_backend) enum CheckedCaseBinderRole {
     /// recursive position, which is exactly the population a single-position
     /// witness cannot discriminate.
     InductionHypothesis { recursive_position: u32 },
+    LiftedHostInductionHypothesis { source_position: u32 },
     /// An ordinary constructor child binder, at its declaration-order field
     /// position.
     ConstructorChild { field_position: u32 },
@@ -5514,6 +5515,7 @@ pub(in crate::cranelift_backend) struct CheckedCaseBinderLayout {
     /// The recursive source position each induction-hypothesis slot stands for,
     /// **indexed by de Bruijn position**. Element `i` is the role of `Var(i)`.
     pub(super) induction_hypotheses: Vec<u32>,
+    lifted_host_hypotheses: Vec<u32>,
     pub(super) argument_binders: u32,
 }
 
@@ -5535,8 +5537,13 @@ impl CheckedCaseBinderLayout {
                 planner_capacity_error("checked case recursive position exhausted")
             })?);
         }
+        let lifted_host_hypotheses = case.lifted_host_positions.iter().rev()
+            .map(|leaf| u32::try_from(leaf.source_position)
+                .map_err(|_| planner_capacity_error("checked lifted-host position exhausted")))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             induction_hypotheses,
+            lifted_host_hypotheses,
             argument_binders: u32::try_from(case.argument_binders).map_err(|_| {
                 planner_capacity_error("checked case argument binder run exhausted")
             })?,
@@ -5549,6 +5556,10 @@ impl CheckedCaseBinderLayout {
     /// enclosing frame environment, which is a **role**, not an error. A `Var`
     /// reaching past the run is ordinary and must not be refused here.
     pub(in crate::cranelift_backend) fn role_at(&self, index: usize) -> CheckedCaseBinderRole {
+        if let Some(&source_position) = self.lifted_host_hypotheses.get(index) {
+            return CheckedCaseBinderRole::LiftedHostInductionHypothesis { source_position };
+        }
+        let index = index - self.lifted_host_hypotheses.len();
         if let Some(recursive_position) = self.induction_hypotheses.get(index).copied() {
             return CheckedCaseBinderRole::InductionHypothesis { recursive_position };
         }
@@ -5563,7 +5574,7 @@ impl CheckedCaseBinderLayout {
 
     /// How many binders this case introduces before the enclosing environment.
     pub(in crate::cranelift_backend) fn binder_count(&self) -> usize {
-        self.induction_hypotheses.len() + self.argument_binders as usize
+        self.induction_hypotheses.len() + self.lifted_host_hypotheses.len() + self.argument_binders as usize
     }
 }
 
@@ -5777,7 +5788,8 @@ pub(super) fn derive_checked_ih_bindings(
                                 field_position,
                             }
                         }
-                        CheckedCaseBinderRole::FrameEnvironment => {
+                        CheckedCaseBinderRole::LiftedHostInductionHypothesis { .. }
+                        | CheckedCaseBinderRole::FrameEnvironment => {
                             CheckedBinderProvenance::Ordinary
                         }
                     });
@@ -8656,12 +8668,14 @@ pub(in crate::cranelift_backend) mod tests {
                     constructor: "ctor:prelude::ITree::Ret".into(),
                     argument_binders: 1,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Var(0),
                 },
                 RuntimeComputationalMatchCase {
                     constructor: "ctor:prelude::ITree::Vis".into(),
                     argument_binders: 2,
                     recursive_positions: vec![1],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Call {
                         callee: Box::new(RuntimeExpr::Var(0)),
                         args: vec![unit()],
@@ -8726,6 +8740,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_se
                     constructor: "ctor:fixture::Contspec::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 }],
                 default: trap("seed capture worker"),
@@ -8760,6 +8775,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_ca
                     constructor: "ctor:fixture::Contspec::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 }],
                 default: trap("capture free worker"),
@@ -8815,6 +8831,7 @@ pub(in crate::cranelift_backend)     fn contspec_activation_owned_worker_capture
                     constructor: "ctor:fixture::Contspec::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 }],
                 default: trap("activation owned worker captures"),
@@ -8843,6 +8860,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                     constructor: "ctor:fixture::Contspec::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 }],
                 default: trap("multiple worker captures"),

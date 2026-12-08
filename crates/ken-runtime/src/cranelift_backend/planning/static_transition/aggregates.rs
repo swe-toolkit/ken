@@ -15052,6 +15052,7 @@ mod checked_ih_captured_env_schema {
                     constructor,
                     argument_binders: 2,
                     recursive_positions: vec![1],
+                    lifted_host_positions: Vec::new(),
                     body: case_body,
                 }],
                 default: crate::RuntimeTrap {

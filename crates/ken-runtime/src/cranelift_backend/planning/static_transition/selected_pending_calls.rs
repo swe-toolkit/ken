@@ -1751,13 +1751,17 @@ mod tests {
                         cases: vec![
                             crate::RuntimeComputationalMatchCase {
                                 constructor: ret_ctor.clone(), argument_binders: 1,
-                                recursive_positions: Vec::new(), body: RuntimeExpr::Construct {
+                                recursive_positions: Vec::new(),
+                                lifted_host_positions: Vec::new(),
+                                body: RuntimeExpr::Construct {
                                     constructor: ret_ctor.clone(), args: vec![RuntimeExpr::Var(0)],
                                 },
                             },
                             crate::RuntimeComputationalMatchCase {
                                 constructor: vis_ctor, argument_binders: 2,
-                                recursive_positions: vec![1], body: RuntimeExpr::Construct {
+                                recursive_positions: vec![1],
+                                lifted_host_positions: Vec::new(),
+                                body: RuntimeExpr::Construct {
                                     constructor: ret_ctor.clone(), args: vec![RuntimeExpr::Var(0)],
                                 },
                             },
@@ -1775,11 +1779,15 @@ mod tests {
             cases: vec![
                 crate::RuntimeComputationalMatchCase {
                     constructor: ret_ctor, argument_binders: 1,
-                    recursive_positions: Vec::new(), body: RuntimeExpr::Var(0),
+                    recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
+                    body: RuntimeExpr::Var(0),
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::ITree::Vis".to_owned(), argument_binders: 2,
-                    recursive_positions: vec![1], body: RuntimeExpr::Var(0),
+                    recursive_positions: vec![1],
+                    lifted_host_positions: Vec::new(),
+                    body: RuntimeExpr::Var(0),
                 },
             ],
             default: crate::RuntimeTrap {

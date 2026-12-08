@@ -1132,6 +1132,7 @@ mod tests {
                     constructor: zero.into(),
                     argument_binders: 0,
                     recursive_positions: vec![],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Construct {
                         constructor: symbols.itree_vis.clone(),
                         args: vec![
@@ -1147,6 +1148,7 @@ mod tests {
                     constructor: suc.into(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Let {
                         // Put an IH-resolved Var in the plan outside the result
                         // path, without changing the scalar bound for the call.

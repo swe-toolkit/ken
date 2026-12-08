@@ -1115,12 +1115,14 @@ fn constructor_field_composes_through_computational_consumer() {
             constructor: "ctor:fixture::Envelope::Wrap".to_string(),
             argument_binders: 2,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::ComputationalMatch {
                 scrutinee: Box::new(RuntimeExpr::Var(1)),
                 cases: vec![crate::RuntimeComputationalMatchCase {
                     constructor: leaf,
                     argument_binders: 1,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::PrimitiveCall {
                         primitive: RuntimePrimitive {
                             symbol: "sub_int".to_string(),
@@ -1157,6 +1159,7 @@ fn constructor_field_recursive_ih_offset_selects_argument_binder() {
             constructor: "ctor:fixture::Envelope::Recursive".to_string(),
             argument_binders: 1,
             recursive_positions: vec![0],
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Match {
                 scrutinee: Box::new(RuntimeExpr::Var(1)),
                 cases: ["ctor:prelude::Result::Err", "ctor:prelude::Result::Ok"]
@@ -1219,6 +1222,7 @@ fn constructor_field_middle_binder_preserves_trailing_environment_order() {
             constructor: "ctor:fixture::Envelope::Wrap".to_string(),
             argument_binders: 3,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Match {
                 scrutinee: Box::new(RuntimeExpr::Var(1)),
                 cases: vec![RuntimeMatchCase {
@@ -1361,6 +1365,7 @@ fn constructor_field_bridge_removal_recovers_exact_refusal() {
         observations,
         vec![CheckedIhRealizationObservation::MatchRefusal {
             site: CheckedIhMatchRefusalSite::GenericExpressionSelector,
+            origin_ordinal: None,
             operand_kind: "ProcessExitStatus",
         }],
         "bridge removal must reach the generic selector: {observations:#?}"
@@ -1396,6 +1401,7 @@ fn constructor_field_missing_case_owns_default_before_fields() {
             constructor: "ctor:fixture::Envelope::Wrap".to_string(),
             argument_binders: 1,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Var(0),
         }],
         default: default.clone(),
@@ -1424,6 +1430,7 @@ fn constructor_field_aggregate_unconsumed_sibling_refuses_nonexit_projection() {
             constructor: "ctor:fixture::Envelope::Wrap".to_string(),
             argument_binders: 2,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Match {
                 scrutinee: Box::new(RuntimeExpr::Var(0)),
                 cases: vec![RuntimeMatchCase {
@@ -1466,6 +1473,7 @@ fn constructor_field_host_result_stays_on_ordinary_dynamic_match() {
             constructor: "ctor:fixture::Envelope::Wrap".to_string(),
             argument_binders: 1,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Match {
                 scrutinee: Box::new(RuntimeExpr::Var(0)),
                 cases: ["ctor:prelude::Result::Err", "ctor:prelude::Result::Ok"]
@@ -1843,6 +1851,7 @@ fn nested_computational_fixture(
             constructor,
             argument_binders: 1,
             recursive_positions: inner_recursive_positions.clone(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Construct {
                 constructor: aggregate,
                 args: vec![RuntimeExpr::PrimitiveCall {
@@ -1911,12 +1920,14 @@ fn nested_computational_fixture(
                 constructor: aggregate_ok,
                 argument_binders: outer_binders,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Var(0),
             },
             crate::RuntimeComputationalMatchCase {
                 constructor: aggregate_err,
                 argument_binders: 1,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: if mismatched_result_kind {
                     RuntimeExpr::Construct {
                         constructor: crate::EXIT_SUCCESS_CONSTRUCTOR.to_string(),
@@ -2044,6 +2055,7 @@ fn constructor_field_selected_case_fixture(
             constructor: "ctor:fixture::Envelope::Wrap".to_string(),
             argument_binders: selected_binders,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Match {
                 scrutinee: Box::new(RuntimeExpr::Var(selected_field_var)),
                 cases: ["ctor:prelude::Result::Err", "ctor:prelude::Result::Ok"]
@@ -2224,6 +2236,7 @@ fn dynamic_io_error_match(producer: bool, ordinary_bool: bool) -> RuntimeExpr {
                 constructor: tree.to_string(),
                 argument_binders: 1,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: crate::EXIT_FAILURE_CONSTRUCTOR.to_string(),
                     args: vec![RuntimeExpr::Var(0)],
@@ -5330,12 +5343,14 @@ fn ac_c7_computational_match_edge(scrutinee: &str, inner: &str) -> (i64, u64, u6
                     constructor: "ctor:fixture::C1::Left".to_string(),
                     argument_binders: 1,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Var(0),
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::C1::Right".to_string(),
                     argument_binders: 1,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: ac_c7_ctor("Sentinel"),
                 },
             ],
@@ -5414,12 +5429,14 @@ fn direct_none_frame_recursive_ret_vis_compile() -> Result<(), CraneliftBackendE
                     constructor: "ctor:fixture::ITree::Ret".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Var(2),
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::ITree::Vis".to_string(),
                     argument_binders: 2,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: ac_c7_ctor("Sentinel"),
                 },
             ],
@@ -5500,12 +5517,14 @@ fn ret_vis_fixture(recursive: bool) -> RuntimeExpr {
                     constructor: "ctor:fixture::ITree::Ret".to_string(),
                     argument_binders: 1,
                     recursive_positions: if recursive { vec![0] } else { Vec::new() },
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Var(1),
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::ITree::Vis".to_string(),
                     argument_binders: 2,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: ac_c7_ctor("Sentinel"),
                 },
             ],
@@ -5628,6 +5647,7 @@ fn ac_c4_recursive_edge(
                     constructor: "ctor:fixture::C1::Wrap".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     // ⭐ The case environment for a recursive case is
                     // `[IH, reversed] ++ [children] ++ frame env`, so `Var(0)` is
                     // the induction hypothesis over child `0` and `Var(1)` is the
@@ -5640,6 +5660,7 @@ fn ac_c4_recursive_edge(
                     constructor: "ctor:fixture::C1::Leaf".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: ac_c7_ctor("Sentinel"),
                 },
             ],
@@ -5962,6 +5983,7 @@ fn ac_c4_ownership_edge_with_case_body(
                     argument_binders: 2,
                     // ⛔ The SECOND argument is the recursive one.
                     recursive_positions: vec![1],
+                    lifted_host_positions: Vec::new(),
                     // `[IH] ++ [child0, child1] ++ frame env`. ⭐ A layout
                     // discriminator: without the IH at index 0, `Var(1)` reads
                     // `Leaf` instead of `Alpha`.
@@ -5971,6 +5993,7 @@ fn ac_c4_ownership_edge_with_case_body(
                     constructor: "ctor:fixture::C1::Leaf".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: ac_c7_ctor("Sentinel"),
                 },
             ],

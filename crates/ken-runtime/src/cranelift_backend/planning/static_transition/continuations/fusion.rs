@@ -2905,6 +2905,7 @@ mod tests {
                     constructor: "ctor:fixture::D2eIn::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Let {
                         // env here is [IH, child0, ..] -- the DIRECT reference.
                         value: Box::new(RuntimeExpr::Var(0)),
@@ -2929,6 +2930,7 @@ mod tests {
                     constructor: "ctor:fixture::D2eIn::Leaf".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 },
             ],
@@ -6028,6 +6030,7 @@ mod tests {
             constructor: "ctor:fixture::D2eShape::Node".to_string(),
             argument_binders: 2,
             recursive_positions: vec![1],
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Var(0),
         };
         let layout = CheckedCaseBinderLayout::for_case(&case).expect("the layout derives");
@@ -6070,6 +6073,7 @@ mod tests {
             constructor: "ctor:fixture::D2eShape::Pair".to_string(),
             argument_binders: 2,
             recursive_positions: vec![0, 1],
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Var(0),
         };
         let layout = CheckedCaseBinderLayout::for_case(&case).expect("the layout derives");
@@ -6106,6 +6110,7 @@ mod tests {
             constructor: "ctor:fixture::D2eShape::Node".to_string(),
             argument_binders: 1,
             recursive_positions: vec![0],
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Var(0),
         };
         let layout = CheckedCaseBinderLayout::for_case(&case).expect("the layout derives");
@@ -6133,6 +6138,7 @@ mod tests {
             constructor: "ctor:fixture::D2eShape::Leaf".to_string(),
             argument_binders: 1,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Var(0),
         };
         let layout = CheckedCaseBinderLayout::for_case(&case).expect("the layout derives");
