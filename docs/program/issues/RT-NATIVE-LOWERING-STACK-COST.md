@@ -57,9 +57,21 @@ Architect evt_14d9zngywh91z items 1-5, summarized:
    32,768 B, no touched function grows past its b46 value, and the b46
    computed_bracket frame table repriced at repaired prologues sums to at
    most 1,572,864 B.
-3. **Mutation.** Each witness passes at RUST_MIN_STACK=1572864 (a stated
-   reduction instrument); with only the `_inner` outline reverted,
-   computed_bracket fails there.
+3. **Mutation (measured depth).** Amended 12-08, Architect
+   evt_3h9zvstrz4rv9, verbatim: Each of the four witnesses is run at the
+   default stack, RUST_MIN_STACK unset, under the existing prologue
+   runner (`computed-prologues-runner.sh` /
+   `measure_computed_prologues.py`), extended with an auto-continuing
+   breakpoint on the entry of every scoped recursive function. At each
+   hit the runner records `stack_hi - SP + prologue(fn)`, where
+   `stack_hi` is the top of the thread's stack mapping read from
+   `/proc/<pid>/maps`, as the runner already does. It reports the
+   maximum as the witness's native-lowering reservation. Each witness's
+   maximum is at most 1,572,864 B. With only the `_inner` outline
+   reverted, computed_bracket's maximum exceeds 1,572,864 B. The runner
+   diff, the four maxima, the mutant maximum, and the hit counts are
+   recorded. (Predicted: repair about 1,089,976 B, mutant about
+   1,732,936 B.)
 4. **Output-inert.** The emitted object is byte-identical, b46 against the
    repair, for two native rows that pass on b46 (CLIF text if b46 is not
    itself deterministic).
@@ -68,4 +80,16 @@ Architect evt_14d9zngywh91z items 1-5, summarized:
 
 Stop and report if a witness still overflows after the scoped functions
 meet item 2, or if meeting item 2 needs any forbidden mechanism or a
-CLIF change.
+CLIF change. Stop and report both numbers if the mutant's measured
+maximum is at most 1,572,864 B; do not move the threshold. Before QA,
+the leader confirms from the four witness tables that
+`prepare_source_machine_value` (113,912 B) and
+`prepare_source_machine_eval` (59,256 B) each appear at most once per
+backtrace; if either recurs, item 2 is not met.
+
+## Hard-stop inventory (§1a count 1)
+
+1. The reduction instrument capped the whole test thread; the
+   elaborator's prelude zonk exceeds the cap before the subject runs.
+   Keyed on thread stack, not on native lowering's own reservation
+   (Architect evt_3h9zvstrz4rv9).

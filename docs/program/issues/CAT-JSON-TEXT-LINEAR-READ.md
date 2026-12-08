@@ -49,19 +49,27 @@ value is a JSON string of about 1000 octets is stored and read back.
 
 ## Acceptance
 
-- **Linear, measured, not a CI row.** On the interpreter, net of the
-  N=10 load baseline: a quoted string and a flat array each read in no
-  more than 3 times the net plain-walk control at the same length, at
-  N=1000 and at N=2000. QA re-measures on the exact tip. (Amended 12-08:
-  the earlier 2000-over-1000 doubling bound is withdrawn, because the
-  plain walk itself measured 6.6 times net doubling at d47ed4dc9, so the
-  ratio measured the harness, not `read`.)
+- **String row, measured, not a CI row.** On the interpreter, net of
+  the N=10 load baseline: a quoted string reads in no more than 3 times
+  the net plain-walk control at the same length, at N=1000 and N=2000.
+  QA re-measures on the exact tip and records the number either way. If
+  it fails, the row moves to `RT-INTERP-INTERN-COMPOUND-COST` with the
+  array row, and this WP does not hold for it. (Rescoped 12-08, Architect
+  evt_3krw76tkjyhef: the flat-array row moved verbatim to that WP. The
+  remaining cost is interning in the interpreter, and no catalog
+  representation meets it; d47ed4dc9 reads arrays at 148 times the walk
+  at N=1000 without `push`.)
 - **Laws kept.** Every existing JsonText test and conformance row
   passes unchanged. No new axiom, postulate or trusted lemma.
 - **Client witness.** The new kv_service CLI row passes, and the
   existing three rows pass unchanged.
-- **Mutation.** Restoring `push` at the string accumulator alone puts
-  the 1000-octet string read above 3 times the net plain walk.
+- **Mutation, against the tip.** Restoring `push` at the string
+  accumulator alone raises the 1000-octet string's net read to at least
+  10 times the tip's own net read on the same host. If 10 times the
+  tip's net exceeds the mutant's, QA reports it and does not pass.
+- **No State contortion.** Do not carry the accumulator only at element
+  boundaries or batch octets to win a gate; that lowers the constant,
+  not the exponent (Architect disposition 1).
 
 ## Stop conditions
 

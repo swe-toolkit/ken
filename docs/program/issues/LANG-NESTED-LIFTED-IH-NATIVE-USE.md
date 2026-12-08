@@ -159,6 +159,26 @@ change.
      be resolved (t2e N0001, onset b861b0b8f). Keyed on whether plans are
      present, not on whether the member owns a template (Architect
      evt_1hpms4130qjdp).
+  6.-7. Recorded by the Architect in `thr_5x40nrgng4et7`.
+  8. Carried IH used as the argument of a fold-rebuilt floor
+     `ITree::Vis` (origin 1720) in px10 argv_pipe. Refused by C's
+     ConstructArgument discriminator; px10 acceptance presumes the row
+     compiles. Keyed on source-frame class, not on the relation between
+     the IH's pending frames and the loop's entry continuation
+     (Architect evt_28v9vwwqfhe2w, amended evt_48hyc2mfaf0f5; §1a count
+     6).
+
+  §1b predicate named early (evt_48hyc2mfaf0f5): entries 6, 7 and 8
+  decide tail position from the local source continuation's spelling,
+  never from the relation between the IH's pending frames and the
+  continuation the loop was entered with. Closure: record the entry
+  continuation at active entry and judge tail position against it.
+  Measurement first (owner, entry continuation, frames between, op
+  emitted, at origin 1714), with a pre-registered disposition: (b)
+  morphism-fold fusion keyed on checked identity, witnessed by an
+  op-logging non-morphism fold row, or (c) the row refuses and px10
+  acceptance is rescoped to the callable-recursor follow-on. B and D
+  held. Next §1a trigger at the 9th stop.
 
   §1b fired at three entries (Architect evt_5py00sv9b5xf5). Entries 2
   and 3 share one predicate: lowering state that is shared across a
@@ -199,11 +219,14 @@ change.
   N0003 refusal. Restoring the forward brings back P2 11 and P9 10. The
   scoped lowering unit tests run, and a test that reaches the new
   refusal is a stop for the Architect, not a reason to relax it.
-- **Increment C (Steward, entry 4).** Its own increment after B, built
-  by Language with Runtime QA reading the native half. It does not ride
-  with B, because B seats entry 1's slot identity and entry 4 is a
-  producer tail classification; one candidate would carry two
-  mechanisms. C opens with a trace of the emission that mints the
+- **Increment C (Steward, entry 4).** Built by Language with Runtime QA
+  reading the native half. Re-sequenced 12-08: C rides with A as one
+  atomic A+C candidate, then B, then D (Steward evt_57sjwvjpw2ps6, on
+  the Architect's px10 probe evt_zgzqjja8g5z6: px10 is at parity on main
+  and on A's base, so A's refusal and C's repair land together). C does
+  not ride with B, because B seats entry 1's slot identity and entry 4
+  is a producer tail classification. Pair acceptance: px10 14/14 with
+  A's refusal and the 16 probes at parity. C opens with a trace of the emission that mints the
   `RecursiveBackedge` arriving at `Suc` origins 16 and 17, and the
   Architect rules the fix from that trace. Until C lands, P2 and P9
   refuse. §1b next fires at entry 6.
@@ -233,7 +256,7 @@ change.
   terminal-decision seam with the ConstructArgument refusal kept as the
   guard.
 - **Increment D (Steward, probe X3, P-route on the plans walk).** Its
-  own increment after C, built by Language with Runtime QA reading the
+  own increment after B, built by Language with Runtime QA reading the
   native half. X3 (`/workspaces/ken/tmp/architect-x1/X3.ken`) is a
   template-owning member that reaches the plans walk's first-unfolding
   inline of the recursive, template-less `bumpm`; the interpreter gives
