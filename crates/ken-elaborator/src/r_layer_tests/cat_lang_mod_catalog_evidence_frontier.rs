@@ -340,6 +340,7 @@ fn legacy_evidence(
             || home_granted.contains(&identity)
             || import_exported.contains(&identity)
             || base_support.contains(identity)
+            || base_support.contains_constructor(&env, identity)
             || interior_evidence.contains(&identity)
             || (explained_reached.contains(&identity) && !source_writes(&identity))
             || matches!(

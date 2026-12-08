@@ -345,6 +345,18 @@ impl CompilerInternalBaseSupportAuthority {
         self.support_ids.contains(&identity)
     }
 
+    /// A constructor of an unnamed base-support family, itself lacking a
+    /// public base name, is base support by its family's provenance. Read
+    /// from the checked constructor-to-family relation, never a name or a
+    /// numeric range.
+    fn contains_constructor(&self, env: &ElabEnv, identity: GlobalId) -> bool {
+        !self.named_ids.contains(&identity)
+            && env
+                .env
+                .constructor(identity)
+                .is_some_and(|(family, _)| self.support_ids.contains(&family.id))
+    }
+
     fn exact_ids(&self) -> &BTreeSet<GlobalId> {
         &self.support_ids
     }
