@@ -252,6 +252,10 @@ merge + ship Event. You never run `gh` or read checks yourself.
   the work is yours to assign, name who does it and go; if it's another owner's,
   feed your input **once** and defer. **Silence = assent** — the assignee acks
   once, no re-confirm fan-in; retract-and-defer in one message if you're stale.
+- **No handoff without the fast checks.** An implementer handoff carries a
+  `fast checks:` line (`build/implementer.md`): test-environment pins, the
+  tracker when issues changed, and each touched test's wall time against its
+  own deadline. Send a handoff without it back before QA spends a turn.
 - **Merge hand-off (you never touch GitHub):** when QA approves, package the WP
   and **open the merge Decision via `propose_decision`** — in the space
   (`ken-topos`; there is **no** separate "integration space", §4) — with a **real
@@ -284,6 +288,12 @@ merge + ship Event. You never run `gh` or read checks yourself.
     standalone `git_request` to the Steward with the *current* SHA to publish for
     CI + merge. Architect-review and publisher-path handling are two different
     moves (COORDINATION §2); give each its own post.
+  - **A mechanical CI respin skips the Architect** (COORDINATION §8a). When the
+    respin's delta from the approved SHA touches only test-environment pins,
+    allowlist or inventory entries, a test's timeout or deadline, or a test's
+    name or location, send it to your QA for a range-diff review. Then open the
+    fresh Decision naming the prior SHA and the Architect and CV approvals that
+    carry, and send the Steward the `git_request` when QA resolves it.
 - When the Steward announces fresh `main` affecting your team, re-prioritize
   the queue. For each in-flight branch, run the COORDINATION §14(5)
   intersection against the new `origin/main` (no network: the ref is already

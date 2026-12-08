@@ -30,7 +30,10 @@ changed content is present on `main`.
 
 Read the Decision fresh. It must be `resolved` and name the exact candidate SHA.
 Confirm every reviewer required by the candidate's current path scope approved
-that same SHA. A verdict on a superseded SHA does not carry.
+that same SHA. A verdict on a superseded SHA does not carry, with one
+exception: on a mechanical CI respin (`COORDINATION.md §8a`), Architect and CV
+approvals of the prior SHA carry when the Decision names them and QA's
+range-diff verdict classifies the delta as mechanical.
 
 A capped decision listing proves presence but not absence. If an old Decision
 falls outside the returned window, report the read as inconclusive rather than
@@ -102,7 +105,8 @@ Never print the token.
 
 ## M5 — Publish and wait for CI
 
-Before publishing, ensure no publisher already owns the window. Then run:
+At most two publishers run at once, on candidates whose changed paths are
+disjoint (`lieutenant.md` §5). Each gets its own log. Then run:
 
 ```sh
 scripts/scripted-pr-automerge.sh \
@@ -121,6 +125,18 @@ SHA. The run records that commit in its `ci-tested-tree` artifact. If `main`
 moved after that run, the publisher closes and reopens the PR to re-trigger
 CI, waits for the new run, and checks again, up to three times. It refuses
 without merging when it cannot determine the tested base.
+
+One exception lets CI run in parallel (operator, 2026-12-08). The publisher
+merges a green run whose tested base is an older `main` tip when all of these
+hold: that base is an ancestor of current `main`; the run tested exactly this
+candidate's merge onto it; no path `main` changed since that base is a path
+the candidate changes; and neither side changes `Cargo.toml`, `Cargo.lock`,
+the toolchain pin, `.cargo/` or `.github/`. The squash body then says
+`stale-base disjoint merge`, so `git log --grep` finds every such landing.
+This is the §14 (5) intersection rule applied after CI. Its accepted residual
+is a semantic conflict between disjoint paths. The first defect of that kind
+found on `main` ends the trial: run the publisher with
+`PUBLISHER_DISJOINT_MERGE=0` and report it to the Steward and the operator.
 
 On red, stop. Attribute the failure to candidate, base, or infrastructure and
 relay the evidence to the ring and Steward. The ring owns any respin; the

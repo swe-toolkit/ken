@@ -267,7 +267,12 @@ if [ -n "$description" ]; then
 fi
 [ -f "$body_file" ] || die "description file not found: $body_file"
 
-git fetch origin >/dev/null
+# Startup fetch: see git_fetch_retry (defined below) for why it retries.
+for fetch_try in 1 2 3 4 5; do
+  git fetch origin >/dev/null && break
+  [ "$fetch_try" -lt 5 ] || die "could not fetch origin"
+  sleep "${PUBLISHER_FETCH_RETRY_S:-2}"
+done
 
 resolve_branch() {
   local ref="$1"
@@ -392,6 +397,21 @@ merge_pr() {
 publisher_state_dir() {
   git rev-parse --path-format=absolute --git-common-dir 2>/dev/null ||
     die "publisher gate: cannot resolve the shared Git directory"
+}
+
+# Two publishers may run at once (PUBLISHER_LOCK_WAIT_S), and only the merge
+# critical section is locked. So another publisher's fetch can hold the
+# origin/main ref lock for a moment, and a single failed fetch is not yet a
+# real failure: a failed post-merge fetch freezes publication fleet-wide
+# (verify_landed_tree). Retry before giving up. PUBLISHER_FETCH_RETRY_S is the
+# pause between the five attempts (default 2).
+git_fetch_retry() {
+  local i pause="${PUBLISHER_FETCH_RETRY_S:-2}"
+  for i in 1 2 3 4 5; do
+    git fetch "$@" && return 0
+    [ "$i" -lt 5 ] && sleep "$pause"
+  done
+  return 1
 }
 
 # ⚠ The lock MUST live in the COMMON git dir, not a per-worktree path. This
@@ -519,7 +539,7 @@ build_and_check_merge_result() {
   # F13: guard the fetch. A silently stale origin/main makes the gate evaluate
   # one base while GitHub squashes onto another -- the F10 split, one layer
   # down, with no diff to review.
-  git fetch origin main --quiet ||
+  git_fetch_retry origin main --quiet ||
     die "publisher gate: CANNOT EVALUATE -- could not refresh origin/main.
 
 The gate must compare against the base the merge will actually land on."
@@ -595,7 +615,7 @@ fresh_result_gate() {
   while :; do
     build_and_check_merge_result
 
-    git fetch origin main --quiet ||
+    git_fetch_retry origin main --quiet ||
       die "publisher gate: CANNOT EVALUATE -- could not re-read origin/main before merging."
 
     if [ "$(git rev-parse origin/main)" = "$checked_base" ]; then
@@ -1044,7 +1064,7 @@ protecting main right now. Freeze by hand before anything else runs."
 }
 
 verify_landed_tree() {
-  git fetch origin main --quiet || {
+  git_fetch_retry origin main --quiet || {
     freeze_and_alarm \
       "Could not fetch origin/main after merging PR #$pr_number ($head_sha). Landed state UNVERIFIED." \
       "publisher gate: merged PR #$pr_number but could NOT verify the landed tree."

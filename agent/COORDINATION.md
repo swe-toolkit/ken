@@ -308,6 +308,16 @@ once.
   bound. The **owning leader** assembles: ready when every touched domain has a
   live approval on the current SHA. On a fold, re-request only the touched
   domains and state which approvals carry forward.
+- **A mechanical CI respin is re-reviewed in proportion** (operator,
+  2026-12-08). A respin after a CI red is mechanical when its delta from the
+  approved SHA changes no product logic. It may change only test-environment
+  pins, allowlist or inventory entries, a test's timeout or deadline, a test's
+  name or location, or the base, where the §14 (5) intersection is empty. Team
+  QA reviews only the delta (`git range-diff`) and re-runs the touched rows.
+  The Architect's and the CV's approvals of the prior SHA carry forward. The
+  leader still opens a fresh Decision on the new SHA, naming the prior SHA, the
+  carried approvals and QA's verdict, and QA resolves it. A delta that touches
+  anything else, or that QA cannot classify, takes the full review path.
 - **Accepted work, not a finished WP** (operator, 2026-08-06: *"merge in
   accepted work once it is done, even if it is only a partial WP"*). A complete
   deliverable with live approvals on its exact SHA goes to the Steward to
@@ -670,7 +680,10 @@ publishers.
 
   **Empty ⇒ immaterial; do not require a rebase.** Non-empty ⇒ **inspect** and
   take the union deliberately: disjoint edits to a shared file merge silently,
-  and the risk is semantic. Run it **pre-merge only**; post-landing, verify
+  and the risk is semantic. The publisher applies the same rule after CI: a
+  green run on an older base merges when the intersection is empty and no
+  workspace-wide build file changed (`merge-procedure.md` M5; operator trial,
+  2026-12-08). Run it **pre-merge only**; post-landing, verify
   content on the candidate's own paths and sibling survival by content. A
   squash-merged SHA never becomes an ancestor of `main`. The
   conformance-validator verifies the assembler's tip and **flags** a hazard to

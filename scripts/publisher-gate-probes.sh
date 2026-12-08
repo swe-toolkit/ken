@@ -123,6 +123,7 @@ cleanup_gate|EXCLUDED: EXIT trap, not reachable as a unit under test
 release_merge_lock|probe 8b (a released lock is acquirable from another worktree)
 list_ci_runs_for_head|probe 13 (run selection, through a stubbed gh)
 classify_tested_run|probe 13 (current, stale, pending, and each fail-closed refusal)
+git_fetch_retry|probe 20 (a fetch that fails then succeeds is retried; five failures give up)
 stale_base_disjoint|probe 19 (disjoint merges; overlap, build path, non-ancestor base, wrong tested tree and the off switch refuse)
 retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
@@ -870,6 +871,22 @@ if grep -q 'DISJOINT=no a workspace-wide build path changed: Cargo.lock' <<<"$ou
 build_sandbox; advance_main .github/workflows/ci.yml ci
 out="$(disjoint_case)"
 if grep -q 'DISJOINT=no a workspace-wide build path changed: .github/workflows/ci.yml' <<<"$out"; then ok "main changed CI config: retest"; else bad "CI config change accepted: $out"; fi
+
+
+echo
+echo "=== Probe 20 -- a transiently failing fetch is retried, a persistent one is not hidden"
+# Two publishers may fetch at once; a lost ref lock must not freeze publication.
+# git is shadowed by a function that fails the first N fetches.
+fetch_case() {
+  ( source "$GATE_LIB" >/dev/null 2>&1
+    n=0
+    git() { if [ "$1" = fetch ]; then n=$((n+1)); [ "$n" -gt "$FAILS" ]; return; fi; command git "$@"; }
+    if PUBLISHER_FETCH_RETRY_S=0 git_fetch_retry origin main; then echo "RESULT=ok n=$n"; else echo "RESULT=fail n=$n"; fi ) 2>/dev/null
+}
+out="$(FAILS=2 fetch_case)"
+if grep -q 'RESULT=ok n=3' <<<"$out"; then ok "two lost fetches, third succeeds: retried"; else bad "transient fetch failure not retried: $out"; fi
+out="$(FAILS=9 fetch_case)"
+if grep -q 'RESULT=fail n=5' <<<"$out"; then ok "five failed fetches give up and report failure"; else bad "persistent fetch failure hidden or retried forever: $out"; fi
 
 printf '\n=== %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
