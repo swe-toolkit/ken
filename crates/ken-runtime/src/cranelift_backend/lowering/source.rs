@@ -130,10 +130,13 @@ fn carried_self_resumption_class(next: &SourceContinuation<'_>) -> CarriedSelfRe
         match cursor {
             SourceContinuation::CheckedComputationalIHInvocationReturn { next, .. }
             | SourceContinuation::CheckedRecursiveInvocationReturn { next, .. } => cursor = next,
-            SourceContinuation::Terminal(
-                SourceContinuationTerminal::ReturnValue
-                | SourceContinuationTerminal::ResumeOuter { .. },
-            ) => return CarriedSelfResumption::TailAdmitted,
+            // Every terminal is tail for an active carried self-resumption.
+            // A source join is built only by `split_source_prefix`, from a
+            // ResumeOuter-class terminal (ResumeOuter / ReturnToProducerHole),
+            // and its edge prefix and post-merge suffix are the active frame's
+            // own pending eliminators, so JumpToJoin is ResumeOuter split
+            // around a merge. Live work is a pending SOURCE frame, caught below.
+            SourceContinuation::Terminal(_) => return CarriedSelfResumption::TailAdmitted,
             SourceContinuation::ConstructArgument { .. } => {
                 return CarriedSelfResumption::LiveSuffix { frame: "ConstructArgument" }
             }
