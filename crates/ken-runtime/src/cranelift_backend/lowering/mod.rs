@@ -4902,6 +4902,19 @@ enum LoweringOperand {
     Residual(CarriedResidualWord),
 }
 
+/// A protocol-only child terminates its enclosing strict expression.
+/// Preserve the operand for the result protocol, never a value transfer.
+fn protocol_only_child(op: &LoweringOperand) -> Option<LoweringOperand> {
+    match op {
+        LoweringOperand::Specialized(value)
+            if matches!(value.boundary_disposition(), BoundaryDisposition::ProtocolOnly { .. }) =>
+        {
+            Some(op.clone())
+        }
+        LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) | LoweringOperand::Residual(_) => None,
+    }
+}
+
 #[cfg(feature = "px8-ds-test-support")]
 fn record_returned_vis_lexical_captures(
     plan: &StaticTransitionPlan<'_>,
