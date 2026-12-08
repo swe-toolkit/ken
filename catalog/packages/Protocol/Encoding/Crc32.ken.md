@@ -108,18 +108,289 @@ pub data Crc32 : Type where {
 export MkCrc32
 ```
 
+### Computing a checksum
+
+`crc32` computes a finished checksum in one shot: it starts from the
+initial register, feeds every octet with `crc32_update`, and applies
+`crc32_final`. A caller working in chunks uses those steps directly,
+passing the unfinished register from one `crc32_update` to the next and
+calling `crc32_final` once, after the last chunk. `crc32_update` feeds the
+octets in list order through the private `step_octet` described under
+[Bit and octet steps](#bit-and-octet-steps), and returns the register
+unchanged for empty input. `crc32_final` complements all 32 bits. The
+register starts with every bit set, `0xFFFFFFFF`.
+
+```ken
+pub fn crc32 (input : List Octet) : Crc32 = crc32_final (crc32_update crc32_init input)
+
+pub fn crc32_update (register : Crc32) (input : List Octet) : Crc32 =
+  match input {
+    Nil ↦ register;
+    Cons octet rest ↦ crc32_update (step_octet register octet) rest
+  }
+
+pub fn crc32_final (register : Crc32) : Crc32 =
+  match register {
+    MkCrc32
+    r0
+    r1
+    r2
+    r3
+    r4
+    r5
+    r6
+    r7
+    r8
+    r9
+    r10
+    r11
+    r12
+    r13
+    r14
+    r15
+    r16
+    r17
+    r18
+    r19
+    r20
+    r21
+    r22
+    r23
+    r24
+    r25
+    r26
+    r27
+    r28
+    r29
+    r30
+    r31 ↦
+      MkCrc32
+        (bool_not r0)
+        (bool_not r1)
+        (bool_not r2)
+        (bool_not r3)
+        (bool_not r4)
+        (bool_not r5)
+        (bool_not r6)
+        (bool_not r7)
+        (bool_not r8)
+        (bool_not r9)
+        (bool_not r10)
+        (bool_not r11)
+        (bool_not r12)
+        (bool_not r13)
+        (bool_not r14)
+        (bool_not r15)
+        (bool_not r16)
+        (bool_not r17)
+        (bool_not r18)
+        (bool_not r19)
+        (bool_not r20)
+        (bool_not r21)
+        (bool_not r22)
+        (bool_not r23)
+        (bool_not r24)
+        (bool_not r25)
+        (bool_not r26)
+        (bool_not r27)
+        (bool_not r28)
+        (bool_not r29)
+        (bool_not r30)
+        (bool_not r31)
+  }
+
+pub const crc32_init : Crc32 =
+  MkCrc32
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+    True
+```
+
+### Reading a checksum
+
+`crc32_octets` is the stored form: four octets, least significant first.
+The first octet holds bits 0 through 7, with bit 0 at `MkOctet`
+position 0, and so on up to bits 24 through 31 in the fourth octet.
+
+```ken
+pub fn crc32_octets (value : Crc32) : List Octet =
+  match value {
+    MkCrc32
+    r0
+    r1
+    r2
+    r3
+    r4
+    r5
+    r6
+    r7
+    r8
+    r9
+    r10
+    r11
+    r12
+    r13
+    r14
+    r15
+    r16
+    r17
+    r18
+    r19
+    r20
+    r21
+    r22
+    r23
+    r24
+    r25
+    r26
+    r27
+    r28
+    r29
+    r30
+    r31 ↦
+      Cons
+        Octet
+        (MkOctet r0 r1 r2 r3 r4 r5 r6 r7)
+        (Cons
+          Octet
+          (MkOctet r8 r9 r10 r11 r12 r13 r14 r15)
+          (Cons
+            Octet
+            (MkOctet r16 r17 r18 r19 r20 r21 r22 r23)
+            (Cons Octet (MkOctet r24 r25 r26 r27 r28 r29 r30 r31) (Nil Octet))))
+  }
+```
+
+`crc32_value` is the number those bits spell: bit `i` contributes `2^i`
+when it is set. It reads the stored octets as a little-endian number, so
+the two views always agree. Bit 31 is an ordinary bit, not a sign, and
+the result is never negative. `little_endian_int` weights each octet by
+256 per position, `octet_int` reads one octet from bit 7 down to bit 0,
+and `push_bit b higher` places `b` below the bits already read into
+`higher`.
+
+```ken
+pub fn crc32_value (value : Crc32) : Int = little_endian_int (crc32_octets value)
+
+fn little_endian_int (octets : List Octet) : Int =
+  match octets {
+    Nil ↦ (0 : Int);
+    Cons octet rest ↦ add_int (octet_int octet) (mul_int (256 : Int) (little_endian_int rest))
+  }
+
+fn octet_int (octet : Octet) : Int =
+  match octet {
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
+      push_bit
+        b0
+        (push_bit
+          b1
+          (push_bit
+            b2
+            (push_bit b3 (push_bit b4 (push_bit b5 (push_bit b6 (push_bit b7 (0 : Int))))))))
+  }
+
+fn push_bit (b : Bool) (higher : Int) : Int = add_int (bit_int b) (mul_int (2 : Int) higher)
+
+fn bit_int (b : Bool) : Int =
+  match b {
+    True ↦ (1 : Int);
+    False ↦ (0 : Int)
+  }
+```
+
+Neither reading finalizes its input. To store a finished checksum, read
+`crc32_octets` of the value `crc32` or `crc32_final` returned. For the
+nine octets of the ASCII text `123456789`, the standard check input, the
+checksum is `0xCBF43926`: `crc32_value` gives `3421780262`, and
+`crc32_octets` gives the octets `26 39 F4 CB` in hexadecimal.
+
+### The laws
+
+`crc32_update_append` says that feeding two lists one after the other
+reaches the same register as feeding their concatenation, from any
+starting register. A reader may therefore cut any chunk in two, even
+after earlier chunks were processed.
+
+```ken
+pub theorem crc32_update_append
+      (register : Crc32) (xs : List Octet) (ys : List Octet)
+    : Equal Crc32
+        (crc32_update register (list_append Octet xs ys))
+        (crc32_update (crc32_update register xs) ys) =
+  match xs {
+    Nil ↦ Refl;
+    Cons octet rest ↦ crc32_update_append (step_octet register octet) rest ys
+  }
+```
+
+`crc32_append` relates a one-shot checksum to the same input processed
+in two chunks, with no complement between them.
+
+```ken
+pub theorem crc32_append
+      (xs : List Octet) (ys : List Octet)
+    : Equal Crc32
+        (crc32 (list_append Octet xs ys))
+        (crc32_final (crc32_update (crc32_update crc32_init xs) ys)) =
+  let
+    one_shot = crc32_update crc32_init (list_append Octet xs ys);
+    chunked = crc32_update (crc32_update crc32_init xs) ys
+  in
+    cong Crc32 Crc32 one_shot chunked crc32_final (crc32_update_append crc32_init xs ys)
+```
+
 ### Bit and octet steps
 
 The register is updated one input bit at a time, using only Boolean
-rewiring, with no integer arithmetic. The step needs exclusive or, which
-is built here from the shared `bool_not`: XOR with `True` negates, and
-XOR with `False` leaves the other bit alone.
+rewiring, with no integer arithmetic. These private steps are what
+`crc32_update` applies to each octet.
+
+`step_octet` feeds the eight bits of one octet to `step_bit`, least
+significant first. That order is what makes this the reflected CRC. All
+eight bits count: the high bit of an octet has no special role here,
+unlike in Varint.
 
 ```ken
-fn bool_xor (a : Bool) (b : Bool) : Bool =
-  match a {
-    True ↦ bool_not b;
-    False ↦ b
+fn step_octet (register : Crc32) (octet : Octet) : Crc32 =
+  match octet {
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
+      step_bit
+        (step_bit
+          (step_bit
+            (step_bit (step_bit (step_bit (step_bit (step_bit register b0) b1) b2) b3) b4)
+            b5)
+          b6)
+        b7
   }
 ```
 
@@ -207,279 +478,16 @@ fn step_bit (register : Crc32) (input : Bool) : Crc32 =
   }
 ```
 
-`step_octet` feeds the eight bits of one octet, least significant first.
-That order is what makes this the reflected CRC. All eight bits count:
-the high bit of an octet has no special role here, unlike in Varint.
+The step needs exclusive or, which is built here from the shared
+`bool_not`: XOR with `True` negates, and XOR with `False` leaves the
+other bit alone.
 
 ```ken
-fn step_octet (register : Crc32) (octet : Octet) : Crc32 =
-  match octet {
-    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
-      step_bit
-        (step_bit
-          (step_bit
-            (step_bit (step_bit (step_bit (step_bit (step_bit register b0) b1) b2) b3) b4)
-            b5)
-          b6)
-        b7
+fn bool_xor (a : Bool) (b : Bool) : Bool =
+  match a {
+    True ↦ bool_not b;
+    False ↦ b
   }
-```
-
-### Computing a checksum
-
-The register starts with every bit set, `0xFFFFFFFF`. `crc32_update`
-feeds the octets in list order and returns the register unchanged for
-empty input. `crc32_final` complements all 32 bits, and `crc32` is the
-three steps in order. A caller working in chunks passes the unfinished
-register from one `crc32_update` to the next and calls `crc32_final`
-once, after the last chunk.
-
-```ken
-pub const crc32_init : Crc32 =
-  MkCrc32
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-    True
-
-pub fn crc32_update (register : Crc32) (input : List Octet) : Crc32 =
-  match input {
-    Nil ↦ register;
-    Cons octet rest ↦ crc32_update (step_octet register octet) rest
-  }
-
-pub fn crc32_final (register : Crc32) : Crc32 =
-  match register {
-    MkCrc32
-    r0
-    r1
-    r2
-    r3
-    r4
-    r5
-    r6
-    r7
-    r8
-    r9
-    r10
-    r11
-    r12
-    r13
-    r14
-    r15
-    r16
-    r17
-    r18
-    r19
-    r20
-    r21
-    r22
-    r23
-    r24
-    r25
-    r26
-    r27
-    r28
-    r29
-    r30
-    r31 ↦
-      MkCrc32
-        (bool_not r0)
-        (bool_not r1)
-        (bool_not r2)
-        (bool_not r3)
-        (bool_not r4)
-        (bool_not r5)
-        (bool_not r6)
-        (bool_not r7)
-        (bool_not r8)
-        (bool_not r9)
-        (bool_not r10)
-        (bool_not r11)
-        (bool_not r12)
-        (bool_not r13)
-        (bool_not r14)
-        (bool_not r15)
-        (bool_not r16)
-        (bool_not r17)
-        (bool_not r18)
-        (bool_not r19)
-        (bool_not r20)
-        (bool_not r21)
-        (bool_not r22)
-        (bool_not r23)
-        (bool_not r24)
-        (bool_not r25)
-        (bool_not r26)
-        (bool_not r27)
-        (bool_not r28)
-        (bool_not r29)
-        (bool_not r30)
-        (bool_not r31)
-  }
-
-pub fn crc32 (input : List Octet) : Crc32 = crc32_final (crc32_update crc32_init input)
-```
-
-### Reading a checksum
-
-`crc32_octets` is the stored form: four octets, least significant first.
-The first octet holds bits 0 through 7, with bit 0 at `MkOctet`
-position 0, and so on up to bits 24 through 31 in the fourth octet.
-
-```ken
-pub fn crc32_octets (value : Crc32) : List Octet =
-  match value {
-    MkCrc32
-    r0
-    r1
-    r2
-    r3
-    r4
-    r5
-    r6
-    r7
-    r8
-    r9
-    r10
-    r11
-    r12
-    r13
-    r14
-    r15
-    r16
-    r17
-    r18
-    r19
-    r20
-    r21
-    r22
-    r23
-    r24
-    r25
-    r26
-    r27
-    r28
-    r29
-    r30
-    r31 ↦
-      Cons
-        Octet
-        (MkOctet r0 r1 r2 r3 r4 r5 r6 r7)
-        (Cons
-          Octet
-          (MkOctet r8 r9 r10 r11 r12 r13 r14 r15)
-          (Cons
-            Octet
-            (MkOctet r16 r17 r18 r19 r20 r21 r22 r23)
-            (Cons Octet (MkOctet r24 r25 r26 r27 r28 r29 r30 r31) (Nil Octet))))
-  }
-```
-
-`crc32_value` is the number those bits spell: bit `i` contributes `2^i`
-when it is set. It reads the stored octets as a little-endian number, so
-the two views always agree. Bit 31 is an ordinary bit, not a sign, and
-the result is never negative. `push_bit b higher` places `b` below the
-bits already read into `higher`, and `octet_int` reads one octet that
-way, from bit 7 down to bit 0.
-
-```ken
-fn bit_int (b : Bool) : Int =
-  match b {
-    True ↦ (1 : Int);
-    False ↦ (0 : Int)
-  }
-
-fn push_bit (b : Bool) (higher : Int) : Int = add_int (bit_int b) (mul_int (2 : Int) higher)
-
-fn octet_int (octet : Octet) : Int =
-  match octet {
-    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
-      push_bit
-        b0
-        (push_bit
-          b1
-          (push_bit
-            b2
-            (push_bit b3 (push_bit b4 (push_bit b5 (push_bit b6 (push_bit b7 (0 : Int))))))))
-  }
-
-fn little_endian_int (octets : List Octet) : Int =
-  match octets {
-    Nil ↦ (0 : Int);
-    Cons octet rest ↦ add_int (octet_int octet) (mul_int (256 : Int) (little_endian_int rest))
-  }
-
-pub fn crc32_value (value : Crc32) : Int = little_endian_int (crc32_octets value)
-```
-
-Neither reading finalizes its input. To store a finished checksum, read
-`crc32_octets` of the value `crc32` or `crc32_final` returned. For the
-nine octets of the ASCII text `123456789`, the standard check input, the
-checksum is `0xCBF43926`: `crc32_value` gives `3421780262`, and
-`crc32_octets` gives the octets `26 39 F4 CB` in hexadecimal.
-
-### The laws
-
-`crc32_update_append` says that feeding two lists one after the other
-reaches the same register as feeding their concatenation, from any
-starting register. A reader may therefore cut any chunk in two, even
-after earlier chunks were processed.
-
-```ken
-pub theorem crc32_update_append
-      (register : Crc32) (xs : List Octet) (ys : List Octet)
-    : Equal Crc32
-        (crc32_update register (list_append Octet xs ys))
-        (crc32_update (crc32_update register xs) ys) =
-  match xs {
-    Nil ↦ Refl;
-    Cons octet rest ↦ crc32_update_append (step_octet register octet) rest ys
-  }
-```
-
-`crc32_append` relates a one-shot checksum to the same input processed
-in two chunks, with no complement between them.
-
-```ken
-pub theorem crc32_append
-      (xs : List Octet) (ys : List Octet)
-    : Equal Crc32
-        (crc32 (list_append Octet xs ys))
-        (crc32_final (crc32_update (crc32_update crc32_init xs) ys)) =
-  let
-    one_shot = crc32_update crc32_init (list_append Octet xs ys);
-    chunked = crc32_update (crc32_update crc32_init xs) ys
-  in
-    cong Crc32 Crc32 one_shot chunked crc32_final (crc32_update_append crc32_init xs ys)
 ```
 
 ## 3. Using it
