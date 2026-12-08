@@ -11432,3 +11432,116 @@ mod cat_numeric_interval_public_export_tests {
         );
     }
 }
+
+#[cfg(all(test, feature = "catalog-unit-tests"))]
+mod cat_protocol_encoding_public_export_tests {
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    use crate::ElabEnv;
+
+    const VARINT: &str = "Protocol.Encoding.Varint";
+    const FRAME: &str = "Protocol.Encoding.Frame";
+
+    /// The owning file's captured public tables and the resolver's export
+    /// table for `module` both list exactly `expected`, and the file declares
+    /// no other public module.
+    fn assert_export_tables(env: &ElabEnv, module: &str, expected: &[&str]) {
+        let expected = expected.iter().copied().collect::<BTreeSet<_>>();
+        let tables = env
+            .module_state
+            .file_export_tables
+            .get(module)
+            .expect("owning file's public export tables must be captured");
+        assert_eq!(
+            tables.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            BTreeSet::from([module]),
+            "a new public inline module also changes the {module} surface"
+        );
+        let file_table = tables
+            .get(module)
+            .expect("owning root's public export table must be captured");
+        assert_eq!(
+            file_table.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            expected,
+            "the entire public {module} surface needs review"
+        );
+        let resolver = env
+            .module_state
+            .exports
+            .get(module)
+            .expect("loaded module must have its actual resolver export table");
+        assert_eq!(
+            resolver.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            expected,
+            "the {module} resolver table must match its file table"
+        );
+    }
+
+    /// SOURCE: spec/50-stdlib/73-protocol-encoding.md §§1.1, 1.5, 2.1 and 2.4;
+    /// SPEC-ENCODING-BOUNDED-DECODE Foundation QA evt_3gx6wqx9dpsqa (an export
+    /// alias mints a public name no globals census contains).
+    /// PROMISE CLASS: transition sentinel; a future protocol-encoding API
+    /// extension must update these rosters with the deliberate new names.
+    /// MEASURED: after roots-loading Frame (and so Varint), each package's
+    /// owning-file public table and resolver export table list exactly the
+    /// specified names, and neither file declares another public module.
+    /// CLAIMED: no helper, constructor, re-export or export alias is silently
+    /// published by Varint or Frame.
+    /// THE GAP: the tables are the ones the real importer reads; the
+    /// cat_protocol_encoding_varint and cat_protocol_encoding_frame integration
+    /// tests separately check importability at the client boundary, owned
+    /// checked bodies and the laws.
+    #[test]
+    fn protocol_encoding_export_tables_are_exactly_the_public_api() {
+        let mut env = ElabEnv::new().expect("compiler base");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        env.elaborate_module_from_roots(&[root], FRAME)
+            .expect("Frame and its Varint provider roots-load");
+        assert_export_tables(
+            &env,
+            VARINT,
+            &[
+                "Octet",
+                "MkOctet",
+                "VarintResult",
+                "VarintValue",
+                "VarintIncomplete",
+                "VarintMalformed",
+                "VarintBounded",
+                "VarintWithin",
+                "VarintOverCap",
+                "encode",
+                "decode",
+                "decode_within",
+                "decode_encode",
+                "encode_decode",
+                "incomplete_prefix",
+                "decode_within_agrees",
+                "decode_within_refuses",
+                "decode_within_fits",
+            ],
+        );
+        assert_export_tables(
+            &env,
+            FRAME,
+            &[
+                "FrameResult",
+                "FrameValue",
+                "FrameIncomplete",
+                "FrameMalformed",
+                "FrameBounded",
+                "FrameWithin",
+                "FrameOverCap",
+                "frame",
+                "unframe",
+                "unframe_within",
+                "unframe_frame",
+                "frame_canonical",
+                "frame_incomplete_prefix",
+                "unframe_within_agrees",
+                "unframe_within_refuses",
+            ],
+        );
+    }
+}
