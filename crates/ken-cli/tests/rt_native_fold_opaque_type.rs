@@ -27,7 +27,9 @@ const UNSUPPORTED_DEPENDENT_MOTIVE: &str = concat!(
 );
 
 fn check_row(definitions: &str, exit_byte: &str, refusal: Option<&str>) {
-    let tmp = tempfile::tempdir().unwrap();
+    // The CLI resolves imports from the source's ancestors, not its cwd.
+    // Put the generated source in the checkout so it finds the checked-in catalog.
+    let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let source = tmp.path().join("program.ken");
     let profile = tmp.path().join("profile.json");
     let artifacts = tmp.path().join("artifacts");
