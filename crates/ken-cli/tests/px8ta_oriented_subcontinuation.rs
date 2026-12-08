@@ -275,18 +275,34 @@ fn public_one_level_bracket_finishes_and_releases() {
     // Residual: a source-parameter slot swap cannot be instrumented here:
     // Deferred producer deforestation selects no owner-frame slot or Load.
     // LIFO therefore does not claim to test source-parameter slot identity.
-    let ((), transfers) = ken_runtime::with_context_transfer_settlement_observations(|| {
-        assert_depth_finishes_and_releases_lifo(1);
+    let (((), transfers), plans) = ken_runtime::with_static_response_feasibility_diagnostics(|| {
+        ken_runtime::with_context_transfer_settlement_observations(|| {
+            assert_depth_finishes_and_releases_lifo(1);
+        })
     });
-    // Permanent category pin (not a transition sentinel): MEASURED: the candidate ledger inserts one
-    // ContextTransfer on this exact fixture projection. CLAIMED: this K call
-    // settles as ContextTransfer, not DirectCall. GAP: these ordinals are
-    // local to this fixture's plan; the assertion says nothing about others.
+    let [plan] = plans.as_slice() else {
+        panic!("depth 1 must have one plan, got {}", plans.len());
+    };
+    let [release] = plan.bracket_response_rows.as_slice() else {
+        panic!("depth 1 must have one bracket response row");
+    };
+    assert_eq!(release.operation, "ResourceRelease");
+    // The test-support projection exposes the producer result only in the
+    // planned K identity; the row's response_origin refers to a different seat.
+    let producer_result = release
+        .k_identity
+        .split_once("producer_result_origin: StaticOriginId(")
+        .and_then(|(_, tail)| tail.split_once(')'))
+        .and_then(|(ordinal, _)| ordinal.parse::<u32>().ok())
+        .expect("planned release K identity must name its producer result origin");
+    // Permanent category pin. MEASURED: one ledger ContextTransfer on the
+    // release edge from the same compile's plan. CLAIMED: this K settles as
+    // ContextTransfer, not DirectCall. GAP: this asserts only the depth-one edge.
     assert_eq!(
         transfers,
         [ken_runtime::ContextTransferSettlementObservation {
-            producer_construct: 867,
-            producer_result: 874,
+            producer_construct: release.vis_origin,
+            producer_result,
             target_specialization: 0,
             predeclared_owner: Some(2),
             recursive_position: 1,
