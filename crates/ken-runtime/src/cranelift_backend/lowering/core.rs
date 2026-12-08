@@ -4894,7 +4894,7 @@ impl<'a> Lowering<'a> {
                         joined: frame.answer_route,
                     });
                     this.lower_carried_computational_match(
-                        builder, word, frame, &eliminators[1..],
+                        builder, word, frame, &eliminators[1..], CarriedSelfResumption::Composed,
                     )
                     .map(ProducerTrampolineStep::ordinary)
                 }
@@ -16406,6 +16406,7 @@ impl<'a> Lowering<'a> {
         scrutinee: CarriedBoundaryWord,
         eliminator: ComputationalEliminatorFrame<'_>,
         remaining_eliminators: &[EliminatorFrame<'_>],
+        self_resumption: CarriedSelfResumption,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         // ⛔⛔ TERMINATION — refused BEFORE any block is created, so a hang can
         // never be half-emitted. See
@@ -16424,6 +16425,16 @@ impl<'a> Lowering<'a> {
             .find(|active| active.active_frame_origin == eliminator.static_origin)
             .map(|active| active.header)
         {
+            if let CarriedSelfResumption::LiveSuffix { frame } = self_resumption {
+                return Err(unsupported(LoweringCause::Fragment,
+                    "CarriedSelfResumption",
+                    format!(
+                        "a carried induction hypothesis is used in non-tail position \
+                         (pending {frame}); a jump to the active header would discard \
+                         that work, and no callable recursor target exists"
+                    ),
+                ));
+            }
             #[cfg(feature = "px8-ds-test-support")]
             {
                 // Observer controls vary only these typed recorder inputs. The
