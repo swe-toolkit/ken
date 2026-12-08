@@ -311,6 +311,80 @@ fn compiler_internal_base_support_is_an_exact_allowed_inventory() {
 
 /// Promise class: durable invariant.
 ///
+/// MEASURED: every constructor of an unnamed base-support family is
+/// classified, and is not a declaration-inventory member; with the family
+/// removed from the inventory the same constructor is refused; a constructor
+/// of a named base family (Cons of List) is refused by family membership
+/// alone; a family id and a foreign id are refused. CLAIMED: constructor
+/// support provenance is read from the checked constructor-to-family relation.
+/// THE GAP: which support families a given package reaches is measured only by
+/// the census rows.
+#[test]
+fn base_support_constructor_is_keyed_on_checked_family_membership() {
+    let base = ElabEnv::new().expect("base environment");
+    let names = names_by_id(&base);
+    let support = CompilerInternalBaseSupportAuthority::from_base(&base, &names);
+    let generated: Vec<GlobalId> = base
+        .env
+        .declarations()
+        .iter()
+        .filter_map(|declaration| match declaration {
+            Decl::Inductive(family) if support.contains(family.id) => Some(family),
+            _ => None,
+        })
+        .flat_map(|family| family.constructors.iter().map(|constructor| constructor.id))
+        .collect();
+    assert!(
+        !generated.is_empty(),
+        "fixture needs a constructor of unnamed base support"
+    );
+    for identity in &generated {
+        assert!(support.contains_constructor(&base, *identity));
+        assert!(
+            !support.contains(*identity),
+            "a constructor is not a declaration-inventory member"
+        );
+    }
+    let family = base
+        .env
+        .constructor(generated[0])
+        .expect("checked constructor")
+        .0
+        .id;
+    assert!(
+        !support.contains_constructor(&base, family),
+        "a family is not its own constructor"
+    );
+
+    let no_family = CompilerInternalBaseSupportAuthority {
+        support_ids: BTreeSet::new(),
+        named_ids: BTreeSet::new(),
+    };
+    assert!(
+        !no_family.contains_constructor(&base, generated[0]),
+        "family membership is the key"
+    );
+
+    let cons = base.globals["Cons"];
+    assert!(
+        base.env.constructor(cons).is_some(),
+        "Cons is a checked constructor"
+    );
+    let unnamed_view = CompilerInternalBaseSupportAuthority {
+        support_ids: support.exact_ids().clone(),
+        named_ids: BTreeSet::new(),
+    };
+    assert!(
+        !unnamed_view.contains_constructor(&base, cons),
+        "a constructor of a non-support family is refused without relying on its name"
+    );
+
+    let foreign = GlobalId(base.env.next_global_id().0);
+    assert!(!support.contains_constructor(&base, foreign));
+}
+
+/// Promise class: durable invariant.
+///
 /// MEASURED: a known-answer temporary catalog root discovers both supported
 /// source spellings and preserves a nested canonical identity while ignoring a
 /// non-source file. CLAIMED: the population producer reaches the complete file
