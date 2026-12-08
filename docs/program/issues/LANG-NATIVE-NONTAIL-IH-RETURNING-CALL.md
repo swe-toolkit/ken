@@ -61,18 +61,41 @@ never a jump back to the loop.
 - **AC-0 (D0, Architect, before code).** Rule the callable target: where
   the entry continuation is recorded, the call and return ABI of the
   recursor, and how a returning call composes with the active frame.
+  Before that ruling, Spec and Language establish one checked spelling of
+  the AC-2 fold (below). If none checks, stop and return to the Steward.
 - **AC-1.** The ten px10 tests in the rescope list pass as they did
   before C (14/14), and P2 and P9 native-build and print 12, byte-equal
   to `ken run` in stdout, stderr and status.
 - **AC-2 (Research's witness).** The argv_pipe drain shape with an
   op-logging fold that is not a monad morphism between the recursion and
   the driver. Native output equals `ken run`, and the full op log
-  survives.
+  survives. **Settled input, not yet met:** no checked spelling of a
+  logging, resuming fold exists at `f7ac`. Spec found none
+  (`evt_4thf238x2kcjt`). Language's three probes failed with E0012
+  (`elim_ITree` unbound), E0016 (StructuralResultOutOfScope) and K0014
+  (SCT idempotent self-loop) (`evt_zy8jnh4k0m7h`). This row also takes
+  over A+C's partner row and its M-k mutation, which left A+C as GAP-3
+  (no fold-preservation witness; Steward `evt_5rq42f1j4c7tp`).
 - **AC-3.** Reverting the returning call puts the AC-1 rows back to C's
   refusal at `core.rs:16322` with no artifact, and the AC-2 row does not
   pass. Restore byte-identically.
 - **AC-4.** All 16 LIFTED-IH probes are at parity; touched package
   targets pass by name; Full CI is green on the exact candidate.
+- **AC-5 (tripwire T-b; Architect `evt_7xzyk8pnt78b0`, adopted).**
+  NONTAIL's deferred IH value is a distinct typed `Lowered` variant
+  carrying the checked `(origin: StaticOriginId, field)`, copied from the
+  `CarriedSelfResumption::BinderField` arm's own bindings. Every match arm
+  under `crates/ken-runtime/src/cranelift_backend/lowering/` that applies
+  it prints, under an env gate (not `cfg(test)`): the pair, the physical
+  Function, and the r5 entry instruction decoded from finished CLIF. Rust
+  exhaustiveness over the variant is the fan-in, and the receipt lists
+  every consuming arm. A call-free application in the Function holding
+  that pair's sealed header is a stop. Each converted pair needs at least
+  one application, otherwise it is "unmeasured". An undecodable r5 is a
+  stop. This census also closes A+C's GAP-2 (the activation partition of
+  the call-free floor-Vis appliers `compose_continuation_locally`,
+  dispatch_fusion and `resume_active_continuation`), which A+C cannot
+  measure because the sealed field is never built there.
 
 ## Stop conditions
 
