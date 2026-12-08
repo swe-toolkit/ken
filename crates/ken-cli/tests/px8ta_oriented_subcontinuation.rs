@@ -185,31 +185,31 @@ fn check_nested_bracket_repeated_producer_owner() {
     );
 }
 
-/// Promise class: durable invariant. R-2′ in
-/// docs/program/issues/RT-BRACKET-PRODUCER-ROUTE-NESTED-BODY-ORDER.md:
-/// a nested Deferred region has no planned release order, so the planner
-/// refuses depth two before native artifact emission. The gate is
-/// test-support-only and requires an explicit forced-mode run.
+/// Promise class: durable invariant. Forcing depth two to Deferred makes
+/// its root settlement refuse inside a pending-Vis frame before emitting
+/// an artifact. This does not pin the planning of nested settlement order.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "run with RT_RECUT_FORCE_DEFERRED=1 and ken-runtime/px8-ds-test-support"]
-fn forced_nested_deferred_depth_two_refuses_at_planning() {
-    assert_nested_deferred_refuses_at_planning(2);
+fn forced_deferred_depth_two_refuses_local_settlement_inside_pending_vis_frame() {
+    assert_forced_deferred_refuses(2, ROOT_DEFERRED_LOCAL_REFUSAL);
 }
 
-/// Promise class: durable invariant. R-1′ in
-/// docs/program/issues/RT-BRACKET-PRODUCER-ROUTE-NESTED-BODY-ORDER.md:
-/// depth three has two nested regions and refuses before the former trap-40
-/// execution, not merely before its outer resource is released.
+/// Promise class: durable invariant. Depth three preserves the same
+/// root-settlement refusal with two nested regions.
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "run with RT_RECUT_FORCE_DEFERRED=1 and ken-runtime/px8-ds-test-support"]
-fn forced_nested_deferred_depth_three_refuses_at_planning() {
-    assert_nested_deferred_refuses_at_planning(3);
+fn forced_deferred_depth_three_refuses_local_settlement_inside_pending_vis_frame() {
+    assert_forced_deferred_refuses(3, ROOT_DEFERRED_LOCAL_REFUSAL);
 }
 
 #[cfg(target_os = "linux")]
-fn assert_nested_deferred_refuses_at_planning(depth: usize) {
+const ROOT_DEFERRED_LOCAL_REFUSAL: &str =
+    "a root Deferred bracket settlement cannot settle locally inside a pending-Vis frame";
+
+#[cfg(target_os = "linux")]
+fn assert_forced_deferred_refuses(depth: usize, expected: &'static str) {
     assert!(std::env::var_os("RT_RECUT_FORCE_DEFERRED").is_some(),
         "forced nested Deferred refusal needs its explicit test-support gate");
     // Measured here with a test-only Builder stack-size override, at both
@@ -234,10 +234,8 @@ fn assert_nested_deferred_refuses_at_planning(depth: usize) {
                 Ok(_) => panic!("depth {depth}: nested Deferred emitted native code"),
             };
             let diagnostic = format!("{error:?}");
-            assert!(diagnostic.contains(
-                "a nested bracket region has no in-place settlement owner; \
-                 deferred settlement order is not planned for nested regions"),
-                "depth {depth}: expected the exact nested-region planner refusal, got {diagnostic}");
+            assert!(diagnostic.contains(expected),
+                "depth {depth}: expected the exact forced-Deferred refusal, got {diagnostic}");
         })
         .expect("spawn stated-stack forced Deferred control")
         .join()

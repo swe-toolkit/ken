@@ -130,3 +130,9 @@ spec change.
   The Architect's depth-1 closure ruling `evt_3qncmsykb5k38` governs the
   next step: measure instruction provenance first, then partition per
   instruction. No implementation before that measurement returns.
+- **Forced Deferred residual** (Architect `evt_7a56nemvgxa9`). Forced
+  Deferred depth 2/3 now refuse at the local pending-Vis guard (caller
+  7539); supporting Deferred local settlement there is out of scope.
+  The bounded sample did not reach the rowless driver guards (callers
+  7565 and 17494). They remain in the Steward-folded driver-guard residual
+  (`evt_dtjterhbb15s`), not in the local-refusal pin increment.
