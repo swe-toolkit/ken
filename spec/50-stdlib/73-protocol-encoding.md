@@ -1,9 +1,9 @@
 # Protocol encoding: unsigned varints and frames
 
-> **Status: DRAFT v0.** The Varint catalog package checks all three §1
-> completion laws with unchanged trusted `GlobalId` identities (§1.4).
-> §2 specifies the separate Frame package. Its AC-0 scratch development
-> checks `unframe_frame` only; the remaining catalog proofs are required.
+> The existing uncapped Varint and Frame packages are in the catalog.
+> This chapter also specifies their capped operations (§§1.5–1.6 and
+> §§2.4–2.5). The capped operations and laws checked in Architect AC-0
+> scratch; their catalog delivery and conformance are separate.
 
 ## 1. Unsigned varints
 
@@ -58,7 +58,8 @@ It emits a nonempty list, sets the continuation flag on every octet
 except the last, and omits redundant high zero digits. Zero is one
 final octet with all bits `False`. There is no maximum octet count:
 `Nat` is unbounded. A fixed-width value range or input-length budget is
-client policy, not a Varint rejection rule.
+client policy, not a rejection rule for `decode`. The separate
+`decode_within` caps the decoded value (§1.5), not the input list length.
 
 `decode` reads one varint at the head of its input. The cases below give
 its result for every finite input. Let `d` denote the first octet's
@@ -83,7 +84,7 @@ or an arithmetic proof about `UInt8`.
 
 ### 1.3 Completion laws
 
-The package is complete only when all three public theorems below have
+The uncapped contract requires all three public theorems below to have
 checked bodies in the catalog without adding to the exact trusted
 identity set. `list_append` is the public operation from
 `Data.Collections.Derived`. State the public declarations in order:
@@ -182,6 +183,100 @@ on its own fresh accepted prefix. The non-minimal value claim refuses
 under `Refl`; the accepted `decode_zero_with_trailing_octet` control uses
 `Refl` on a non-nullary `VarintValue` goal. This is package-test evidence,
 not official conformance execution.
+
+### 1.5 Capped decoding
+
+```ken
+pub data VarintBounded : Type where {
+  VarintWithin : (result : VarintResult) → VarintBounded;
+  VarintOverCap : VarintBounded
+}
+
+export VarintWithin, VarintOverCap
+
+pub fn decode_within (cap : Nat) (input : List Octet) : VarintBounded
+```
+
+`decode_within` reads one length at the head of `input` using the same
+syntax and canonicality as `decode`. The caller supplies an inclusive
+cap as a plain `Nat`. This does not change `VarintResult` or an existing
+operation or law.
+
+- Exhaustion before a final octet gives `VarintWithin VarintIncomplete`.
+- A redundant high zero group gives `VarintWithin VarintMalformed`.
+- A canonical length `n` at most `cap` gives
+  `VarintWithin (VarintValue n rest)`, with the original remainder
+  unchanged. A cap of zero admits only a canonical zero length.
+- A canonical length greater than `cap` gives `VarintOverCap`, with no
+  value or remainder. It is not malformed. Neither an unfinished nor
+  a noncanonical length can give this refusal, even if the digits read
+  so far would exceed the cap.
+
+These cases describe agreement with `decode`, not a recipe to call it.
+Validate the prefix in compact binary form and compare with `cap`
+**before** constructing the unary result. Convert the declared length
+only on the admitted branch. A bounded comparison can advance through
+at most `cap` successors of the caller's `Nat` while decrementing the
+binary value, with aggregate decrement work bounded by the number of
+steps plus the bit length. Reading the prefix takes work proportional
+to the octets inspected; the bit length is bounded by that prefix. The
+admitted conversion builds at most `cap` successor cells in the result.
+Thus the structural work depends on the input and cap, not on the unary
+size of a rejected length. This is an algorithmic argument, not a checked
+complexity theorem or a machine-time, stack or allocation guarantee. The
+cost of obtaining the input list and building the cap is outside the read.
+
+The completion laws below constrain results, not evaluation cost. The
+conformance discriminator is an interpreter evaluation: the capped
+call must report `VarintOverCap` within the stated budget, while an
+uncapped control that decodes the same input and compares the resulting
+`Nat` with the same cap produces no result by that deadline. Timeout or
+resource exhaustion of the control counts as no result; an unrelated
+error does not. A kernel equality that inspects only a constructor head
+can skip forcing the `Nat` and does not measure this property.
+
+### 1.6 Completion laws for capped decoding
+
+The cap addition requires these three public laws with checked catalog
+bodies and no change to the exact `trusted_base()` identity set.
+`leq_nat` is the existing order test from `Core.Classes.LawfulClasses`,
+also re-exported by `Data.Numeric.Nat.Order`. In the law premises,
+`decode` identifies the length and remainder mathematically; clients
+need not run `decode` to call the capped operation.
+
+`decode_within_agrees` lets a record reader apply the uncapped format's
+meaning to an admitted length without changing the remainder.
+
+```ken
+pub theorem decode_within_agrees
+      (cap : Nat) (input : List Octet) (n : Nat) (rest : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n rest)
+      → Equal Bool (leq_nat n cap) True
+      → Equal VarintBounded
+          (decode_within cap input) (VarintWithin (VarintValue n rest))
+```
+
+`decode_within_refuses` lets the reader report an oversized canonical
+length without treating it as damage or a torn length.
+
+```ken
+pub theorem decode_within_refuses
+      (cap : Nat) (input : List Octet) (n : Nat) (rest : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n rest)
+      → Equal Bool (leq_nat n cap) False
+      → Equal VarintBounded (decode_within cap input) VarintOverCap
+```
+
+`decode_within_fits` lets Frame rely on the cap for every returned
+length without re-decoding the input.
+
+```ken
+pub theorem decode_within_fits
+      (cap : Nat) (input : List Octet) (n : Nat) (rest : List Octet)
+    : Equal VarintBounded
+        (decode_within cap input) (VarintWithin (VarintValue n rest))
+      → Equal Bool (leq_nat n cap) True
+```
 
 ## 2. Length-prefixed frames and the host-byte boundary
 
@@ -294,11 +389,11 @@ spelling gave `FrameMalformed`. Wrong remainder, malformed-on-cut and
 accept-the-non-minimal claims were refused in the scratch harness.
 These are not catalog acceptance, official conformance or CI results.
 
-The laws are about values, not resource use. Varint's `decode` produces a
-structural `Nat`. An input-length limit alone does not cap that allocation
-at the caller's payload budget. This package is not a bounded reader for
-untrusted or damaged input. Such a client needs a separate bounded-reader
-contract; it must not infer one from laws 4–6.
+Laws 4–6 are about values, not resource use. The uncapped `unframe`
+uses `decode`, which constructs a unary `Nat` for the declared length.
+An input-length limit alone does not cap that allocation at the
+caller's payload budget. Use `unframe_within` (§2.4) to apply a budget
+before building the length or splitting the payload.
 
 The laws apply only to `List Octet`. `bytes_to_list` and `list_to_bytes`
 expose `List UInt8`, not `List Octet` (see the
@@ -307,3 +402,73 @@ inverse facts do not relate individual bits across the two octet types.
 A client reading host `Bytes` relies on an unproved `UInt8`-to-`Octet`
 adapter. The reverse adapter is likewise unproved client glue. Frame
 adds no bridge export, trusted fact, or proof about host bytes.
+
+### 2.4 Capped unframing
+
+```ken
+pub data FrameBounded : Type where {
+  FrameWithin : (result : FrameResult) → FrameBounded;
+  FrameOverCap : FrameBounded
+}
+
+export FrameWithin, FrameOverCap
+
+pub fn unframe_within (cap : Nat) (input : List Octet) : FrameBounded
+```
+
+`unframe_within` applies the caller's inclusive cap to the **declared
+payload length**, not the length prefix, total input length or
+available payload. Read the length using `decode_within` (§1.5):
+
+- `VarintWithin VarintIncomplete` gives `FrameWithin FrameIncomplete`.
+- `VarintWithin VarintMalformed` gives `FrameWithin FrameMalformed`.
+- `VarintOverCap` gives `FrameOverCap` without inspecting the payload.
+  This result takes precedence even if the payload is absent or short.
+- `VarintWithin (VarintValue n mid)` uses exactly the split in §2.1.
+  Wrap `FrameIncomplete` if fewer than `n` octets remain; otherwise
+  wrap the `FrameValue` with exactly `n` payload octets and the unchanged
+  remainder. An admitted zero length consumes no payload octets.
+
+Only the admitted-length branch attempts a payload split. The split
+visits no more than the admitted length's worth of payload octets and
+stops on input exhaustion. The cap neither limits the scan to find
+and validate the length prefix nor bounds upstream I/O, buffering or
+host-byte conversion. Frame and Varint share one length format, and
+`frame`, `unframe`, `FrameResult` and laws 4–6 do not change.
+
+### 2.5 Completion laws for capped unframing
+
+These public laws require checked bodies in Frame and the same unchanged
+trusted identity set as §1.6. The `VarintValue n mid` premise describes
+the length prefix independently of whether the payload is all present.
+
+`unframe_within_agrees` lets the `kv_service` log reader retain its
+ordinary frame split and torn-payload result for any admitted length.
+
+```ken
+pub theorem unframe_within_agrees
+      (cap : Nat) (input : List Octet) (n : Nat) (mid : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n mid)
+      → Equal Bool (leq_nat n cap) True
+      → Equal FrameBounded (unframe_within cap input) (FrameWithin (unframe input))
+```
+
+`unframe_within_refuses` lets the reader report a cap violation instead
+of requesting more bytes to complete the record.
+
+```ken
+pub theorem unframe_within_refuses
+      (cap : Nat) (input : List Octet) (n : Nat) (mid : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n mid)
+      → Equal Bool (leq_nat n cap) False
+      → Equal FrameBounded (unframe_within cap input) FrameOverCap
+```
+
+Architect AC-0 (`evt_nfwk09g3t5zd`) checked these two laws and the three
+in §1.6 in scratch on `a80f587e9`. Both package checks succeeded and the
+existing package tests compared exact trusted `GlobalId` sets across
+load with no change. The capped-read timing comparison was a separate
+interpreter observation, not a proved complexity bound. No distinct
+Frame payload-length theorem is required by this addition. The AC-0
+results are not catalog delivery of the new exports, official
+conformance or CI.
