@@ -11442,6 +11442,7 @@ mod cat_protocol_encoding_public_export_tests {
 
     const VARINT: &str = "Protocol.Encoding.Varint";
     const FRAME: &str = "Protocol.Encoding.Frame";
+    const CRC32: &str = "Protocol.Encoding.Crc32";
 
     /// The owning file's captured public tables and the resolver's export
     /// table for `module` both list exactly `expected`, and the file declares
@@ -11541,6 +11542,42 @@ mod cat_protocol_encoding_public_export_tests {
                 "frame_incomplete_prefix",
                 "unframe_within_agrees",
                 "unframe_within_refuses",
+            ],
+        );
+    }
+
+    /// SOURCE: spec/50-stdlib/73-protocol-encoding.md §3 (the public names
+    /// and `export MkCrc32`; the bit and octet steps are private).
+    /// PROMISE CLASS: transition sentinel; a future CRC-32 API extension must
+    /// update this roster with the deliberate new names.
+    /// MEASURED: after roots-loading Crc32, its owning-file public table and
+    /// resolver export table list exactly the §3 names, and the file declares
+    /// no other public module.
+    /// CLAIMED: no private step, Boolean or integer helper, re-export or
+    /// export alias is published by Crc32.
+    /// THE GAP: the cat_protocol_encoding_crc32 integration test separately
+    /// checks importability at the client boundary, the owned checked laws and
+    /// the seed rows.
+    #[test]
+    fn crc32_export_table_is_exactly_the_public_api() {
+        let mut env = ElabEnv::new().expect("compiler base");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        env.elaborate_module_from_roots(&[root], CRC32)
+            .expect("Crc32 and its providers roots-load");
+        assert_export_tables(
+            &env,
+            CRC32,
+            &[
+                "Crc32",
+                "MkCrc32",
+                "crc32_init",
+                "crc32_update",
+                "crc32_final",
+                "crc32",
+                "crc32_octets",
+                "crc32_value",
+                "crc32_update_append",
+                "crc32_append",
             ],
         );
     }
