@@ -329,6 +329,20 @@ enum SourceCallOutcome<'a> {
     Complete(LoweringOperand),
 }
 
+impl<'a> SourceCallOutcome<'a> {
+    /// A call that produced a value resumes the machine's pending control.
+    /// Returning the value as `Complete` would discard that continuation,
+    /// and with it any `CheckedRecursiveInvocationReturn` it holds, so the
+    /// entered invocation would never be left and the work after the call
+    /// (a constructor argument, say) would never be emitted.
+    fn resume_with_value(value: LoweringOperand, control: SourceControl<'a>) -> Self {
+        SourceCallOutcome::Continue(SourceMachineState::Value {
+            value: RoutedAnswer::direct(value),
+            control,
+        })
+    }
+}
+
 
 /// `RT-CONTSRC-PRODUCER-LOCAL` `AC-1` -- the source-carried CONTROL mutation
 /// family, for the activation-gate controls of families 5 and 2a.
@@ -1704,7 +1718,7 @@ impl<'a> Lowering<'a> {
                 );
                 self.step_source_construct_argument(
                     builder, constructor, static_origin, remaining, lowered, env, next,
-                    value, incoming_route, incoming_role, control,
+                    value, control,
                 )?
             }
             SourceContinuation::MatchScrutinee {
@@ -2357,25 +2371,18 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         env: Vec<LoweringEnvironmentBinding>,
         next: Box<SourceContinuation<'b>>,
         value: LoweringOperand,
-        incoming_route: SourceComputationalAnswerRoute,
-        incoming_role: EliminatorRole,
         mut control: SourceControl<'b>,
     ) -> Result<SourceMachineState<'b>, CraneliftBackendError> {
-        Ok(if match &value {
+        if match &value {
             LoweringOperand::Specialized(Lowered::RecursiveBackedge) => true,
             LoweringOperand::Residual(_) => false,
             LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => false,
         } {
-            control.continuation = *next;
-            SourceMachineState::Value {
-                value: RoutedAnswer {
-                    value,
-                    route: incoming_route,
-                    role: incoming_role,
-                },
-                control,
-            }
-        } else {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "OrientedSubcontinuationPlanV1",
+                "a recursive backedge reached a constructor argument: a non-tail call was emitted as a tail jump",
+            ));
+        }
         // A source constructor may receive the transported
         // checked-IH environment as a carried word. Preserve
         // phase in the field run; if any field is carried the
@@ -2383,7 +2390,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         // carrier path instead of demanding a template.
         lowered.push(value);
         control.continuation = *next;
-        if remaining.is_empty() {
+        Ok(if remaining.is_empty() {
             let destination_owner = self.defining_emission_owner.ok_or_else(|| {
                 unsupported(LoweringCause::PlannerInvariant,
                     "CheckedIhEnvironmentTransport",
@@ -2472,7 +2479,6 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 env,
                 control,
             }
-        }
         })
     }
 
@@ -5494,7 +5500,7 @@ eliminated_origin: static_origin,
                 let called = self.call_declaration_closure_unit(
                     builder, *reference, symbol, params, captures.clone(), args,
                 )?;
-                return Ok(SourceCallOutcome::Complete(called));
+                return Ok(SourceCallOutcome::resume_with_value(called, control));
             }
         }
         let args = ordinary_arguments(&args)?;
@@ -5529,7 +5535,7 @@ eliminated_origin: static_origin,
                         body,
                         &inputs,
                     )?;
-                    return Ok(SourceCallOutcome::Complete(called));
+                    return Ok(SourceCallOutcome::resume_with_value(called, control));
                 }
                 // Continued source evaluation: unwrap only, no crossing.
                 let mut call_env = bound_values(args);
@@ -5559,7 +5565,7 @@ eliminated_origin: static_origin,
                     builder, reference, &symbol, &params, captures,
                     args.into_iter().map(LoweringEnvironmentBinding::Value).collect(),
                 )?;
-                Ok(SourceCallOutcome::Complete(called))
+                Ok(SourceCallOutcome::resume_with_value(called, control))
             }
             mut recursor @ Lowered::ComputationalRecursorClosure { .. } => {
                 let mut transport_alternatives = None;
