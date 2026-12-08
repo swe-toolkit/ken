@@ -10831,6 +10831,7 @@ mod px7l_tests {
         let error = enter_match_branch(
             &three(arch_nest_match_on(0, &fit_family)),
             &recursive,
+            &recursive,
             false,
             Vec::new(),
             false,
@@ -10841,6 +10842,7 @@ mod px7l_tests {
         assert_eq!(lane(error), "match_branch_arity_mismatch");
         let convoy_error = enter_match_branch(
             &three(arch_nest_match_on(0, &fit_family)),
+            &rec,
             &rec,
             false,
             Vec::new(),
