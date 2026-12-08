@@ -133,6 +133,13 @@ spec change.
 - **Forced Deferred residual** (Architect `evt_7a56nemvgxa9`). Forced
   Deferred depth 2/3 now refuse at the local pending-Vis guard (caller
   7539); supporting Deferred local settlement there is out of scope.
-  The bounded sample did not reach the rowless driver guards (callers
-  7565 and 17494). They remain in the Steward-folded driver-guard residual
-  (`evt_dtjterhbb15s`), not in the local-refusal pin increment.
+- **Driver-guard residual.**
+  - Population: the driver arms at core.rs 7564/17493 fire only for root
+    Inline-context Deferred regions (`from_plan`, per `evt_3vteb7f5tsbhy`).
+  - The forced-only part of that population (Inline roots with
+    `bracket_exits` owners) exists only under feature-gated test support.
+    Production refuses it at planning.
+  - The bounded 9/11 sample (`evt_3razg5xyk74rb`) observed zero guard hits
+    but did not count planned preconditions.
+  - The guard is unreached in what was measured, and reachability is
+    unmeasured. It is not claimed dead.
