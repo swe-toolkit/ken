@@ -512,7 +512,11 @@ fn assert_public_surface(env: &mut ElabEnv, module: &str, owned: &[GlobalId], pu
 /// glyphs), and fails closed on one an export list accepts but an import
 /// list does not. On this tree the parser rejects only attached
 /// `owner::name` spellings. Frame's own names are all probed, which
-/// `declared_surface` enforces.
+/// `declared_surface` enforces. A name minted by an export alias
+/// (`export x as y`) exists in no environment table, so this probe cannot
+/// enumerate it; the crate-private unit test
+/// `modules::cat_protocol_encoding_public_export_tests` pins the actual export
+/// tables, aliases included.
 #[test]
 fn laws_are_owned_checked_and_trust_neutral() {
     on_stated_stack(|| {
