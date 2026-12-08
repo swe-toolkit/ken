@@ -77,10 +77,15 @@ never a jump back to the loop.
      before the host driver.
   2. Pass: native equals `ken run` in stdout, stderr and status, with
      every log line present and in order.
-  3. Discrimination (AC-0, unmeasured): on the pre-NONTAIL base the
-     witness reaches C's refusal (`core.rs:16322`, or the re-anchored
-     site) with no artifact. A witness that native-builds on base is not
-     evidence; change its shape until it refuses there.
+  3. Discrimination (AC-0, unmeasured; Architect `evt_3d410qh2z8bje`).
+     The base is A+C `c868d2192`, or the landed main commit once A+C
+     lands; not `fc2960e97`, which lacks C's arm. A hit is (a) the
+     `CarriedSelfResumption::LiveSuffix` refusal with no artifact, or
+     (b) the `BinderField` seal for the witness's own origin, its
+     `CarriedLoopBinderFieldSealed` provenance recorded, then a
+     downstream refusal or user trap 77. A `bind`-rebuilt Vis field is
+     shape (b). A build with neither event, or a failure elsewhere, is a
+     miss: change the witness's shape.
   4. A fuel-starved control (fuel below the op count) prints a
      truncated log under both `ken run` and native.
   This row also takes over A+C's partner row and its M-k mutation (A+C
