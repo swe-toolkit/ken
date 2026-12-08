@@ -1164,6 +1164,137 @@ mod tests {
     use super::*;
     use crate::ElabEnv;
 
+    /// Durable invariant (16 §8.2, 42 §5). With no selected folds, the
+    /// checked singleton witness still has the old DECISION normal form:
+    /// keep the recursive call, including its original non-normal proof.
+    /// This observes the `go` body under its recursion barrier, not native cost.
+    #[test]
+    fn runtime_normalization_empty_folds_preserves_singleton_proof() {
+        let source = include_str!(concat!(
+            "../../ken-cli/tests/fixtures/",
+            "rt_native_decision_normalization_singleton.ken"
+        ));
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let roots = [std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../catalog")];
+        env.elaborate_isolated_file_strict_v1(&roots, source)
+            .expect("checked singleton parity fixture");
+        let count = env.globals["count"];
+        let ken_kernel::Decl::Transparent { body, .. } =
+            env.env.lookup(env.globals["go"]).expect("checked go")
+        else {
+            panic!("go must have a body");
+        };
+        let barrier = env.env.with_recursion_barriers(&[count]).expect("count barrier");
+        let mut ctx = Context::new();
+        let Term::Lam(domain, branch) = whnf(&barrier, &ctx, body) else {
+            panic!("go takes fuel");
+        };
+        ctx.push((*domain).clone());
+        let Term::App(_, proof) = whnf(&barrier, &ctx, &branch) else {
+            panic!("go supplies the membership proof");
+        };
+        assert_ne!(*proof, ken_kernel::normalize(&barrier, &ctx, &proof));
+        let expected = Term::lam(
+            *domain,
+            Term::app(Term::app(Term::const_(count, vec![]), Term::var(0)), *proof),
+        );
+        assert_eq!(
+            normalize_runtime_body(
+                &barrier,
+                &mut Context::new(),
+                body,
+                &BTreeSet::new(),
+                &mut ClassifyMemo::new(),
+            ),
+            expected,
+        );
+    }
+
+    fn folding_family(env: &mut GlobalEnv, argument_type: &Term) -> Term {
+        let universe = Term::Type(Level::zero());
+        let family = ken_kernel::declare_def(
+            env,
+            vec![],
+            Term::pi(
+                universe.clone(),
+                Term::pi(argument_type.clone(), universe.clone()),
+            ),
+            Term::lam(universe, Term::lam(argument_type.clone(), Term::var(1))),
+        )
+        .expect("checked type family");
+        Term::const_(family, vec![])
+    }
+
+    fn applied_family(head: Term, argument: Term) -> Term {
+        Term::app(Term::app(head, Term::var(0)), argument)
+    }
+
+    fn combined_normal_form(env: &GlobalEnv, ctx: &mut Context, head: &Term, t: &Term) -> Term {
+        let Term::Const { id, .. } = head else {
+            panic!("expected the checked type family head");
+        };
+        normalize_runtime_body(env, ctx, t, &BTreeSet::from([*id]), &mut ClassifyMemo::new())
+    }
+
+    /// Durable invariant. MEASURED: for a checked non-proof application the
+    /// combined walk retains the same head and reduces the same argument as
+    /// kernel folding. CLAIMED: the Ω gate does not change THAW's handling
+    /// of this neutral family. THE GAP: this is one open type-family spine.
+    #[test]
+    fn runtime_normalization_matches_kernel_folding_without_proofs() {
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let bool_ty = Term::indformer(env.globals["Bool"], vec![]);
+        let truth = Term::constructor(env.globals["True"], vec![]);
+        let head = folding_family(&mut env.env, &bool_ty);
+        let Term::Const { id, .. } = &head else {
+            unreachable!("folding_family returns a constant");
+        };
+        let mut ctx = Context::new();
+        ctx.push(Term::Type(Level::zero()));
+        let t = applied_family(
+            head.clone(),
+            Term::Ascript(Box::new(truth.clone()), Box::new(bool_ty)),
+        );
+        ken_kernel::check(&env.env, &ctx, &t, &Term::Type(Level::zero()))
+            .expect("typed neutral application");
+        let kernel = ken_kernel::normalize_folding(&env.env, &ctx, &t, &BTreeSet::from([*id]));
+        assert_eq!(kernel, applied_family(head.clone(), truth));
+        assert_eq!(combined_normal_form(&env.env, &mut ctx, &head, &t), kernel);
+    }
+
+    /// Durable invariant (16 §8.2; inspection normal form, 13 §6.2).
+    /// MEASURED: the selected head survives and a reducible proof argument
+    /// stays as written. CLAIMED: both gates apply on a single folded spine.
+    /// THE GAP: the test pins syntax on this checked spine, not native cost.
+    #[test]
+    fn runtime_normalization_folds_head_and_skips_proof_argument() {
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let bool_ty = Term::indformer(env.globals["Bool"], vec![]);
+        let truth = Term::constructor(env.globals["True"], vec![]);
+        let equality = Term::Eq(
+            Box::new(bool_ty),
+            Box::new(truth.clone()),
+            Box::new(truth.clone()),
+        );
+        let proof = Term::Ascript(Box::new(Term::Refl(Box::new(truth))), Box::new(equality.clone()));
+        let head = folding_family(&mut env.env, &equality);
+        let Term::Const { id, .. } = &head else {
+            unreachable!("folding_family returns a constant");
+        };
+        let mut ctx = Context::new();
+        ctx.push(Term::Type(Level::zero()));
+        let t = applied_family(head.clone(), proof);
+        ken_kernel::check(&env.env, &ctx, &t, &Term::Type(Level::zero()))
+            .expect("typed neutral application with proof argument");
+        assert_ne!(
+            ken_kernel::normalize_folding(&env.env, &ctx, &t, &BTreeSet::from([*id])),
+            t,
+            "kernel folding alone must reduce the proof argument",
+        );
+        assert_eq!(combined_normal_form(&env.env, &mut ctx, &head, &t), t);
+    }
+
     /// Durable invariant. MEASURED: the inference inputs sent by `visit`
     /// total at most twice the size of an admitted, normalized Bool chain.
     /// CLAIMED: the planner does not re-admit each nested scrutinee.
