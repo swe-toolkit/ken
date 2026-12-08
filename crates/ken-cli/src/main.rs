@@ -319,7 +319,9 @@ mod borrowed_selector_transition_tests {
             refusals,
             [CheckedIhRealizationObservation::MatchRefusal {
                 site: CheckedIhMatchRefusalSite::SourceMachineSelector,
-                origin_ordinal: Some(294),
+                // D changes the lowered tree's preorder by retaining recursive
+                // calls. This is the same List match formerly at origin 294.
+                origin_ordinal: Some(203),
                 operand_kind: "BorrowedNativeValue",
             }],
         );
