@@ -3329,6 +3329,35 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    fn lower_event_count_payload(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        completed: cranelift_codegen::ir::Value,
+        detail: cranelift_codegen::ir::Value,
+    ) -> Result<Lowered, CraneliftBackendError> {
+        // The alternative uses this pair only under Completed. WouldBlock
+        // and Err do not enter the interner with a dummy or error payload.
+        let count = builder.create_block();
+        let merge = builder.create_block();
+        builder.append_block_param(merge, types::I64);
+        builder.append_block_param(merge, types::I64);
+        let zero = builder.ins().iconst(types::I64, 0);
+        let placeholder_tag = builder.ins().iconst(types::I64, crate::NATIVE_INT_SMALL_TAG_V1 as i64);
+        builder.ins().brif(completed, count, &[], merge, &[placeholder_tag.into(), zero.into()]);
+        builder.switch_to_block(count);
+        Self::require_nonzero(builder, detail);
+        let Lowered::Int { value, known } = self.lower_unsigned_u64_int(builder, detail)? else {
+            unreachable!("unsigned interning produces a native Int")
+        };
+        let tag = self.native_int_tag(builder, value, known)?;
+        builder.ins().jump(merge, &[tag.into(), value.into()]);
+        builder.switch_to_block(merge);
+        Ok(self.lowered_from_scalar_pair(ScalarMergeKind::Int, NativeScalarPairV1 {
+            tag: builder.block_params(merge)[0],
+            payload: builder.block_params(merge)[1],
+        }))
+    }
+
     fn lower_signal_claim_take_reply(
         &self,
         builder: &mut FunctionBuilder<'_>,
@@ -4240,6 +4269,7 @@ impl<'a> Lowering<'a> {
         // Recut §7 total match (AC-2) over the response classify verdict. No
         // catch-all: adding a ResponseDisposition variant reddens the build here.
         use crate::cranelift_backend::planning::{ResponseDisposition, StaticResponseSite};
+        use cranelift_codegen::ir::condcodes::IntCC;
         let bracket_claim = if let Some((id, origin, claimed_owner)) = self.bracket_effect_claim {
             if origin == static_origin {
                 let physical = self.checked_placement_owner(self.emitting_function_owner)?;
@@ -4616,7 +4646,21 @@ impl<'a> Lowering<'a> {
                 builder.switch_to_block(dispatch);
                 builder.ins().stack_store(deadline, request, request_offset(0));
             }
-            ken_host::HostOpV1::ReadinessOpen => {}
+            ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::EventCounterOpen => {}
+            ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake => {
+                let counter = self.lower_resource_token_seat(
+                    builder, seats.operand(SEAT_0)?.1, "event counter", "counter",
+                )?;
+                builder.ins().stack_store(counter, request, request_offset(0));
+                if operation == ken_host::HostOpV1::EventCounterAdd {
+                    let (amount, in_domain) =
+                        self.narrow_positioned_int_seat(builder, &seats, 1, "event counter amount")?;
+                    // UInt64 is already checked. Leave the eventfd-specific zero
+                    // and MAX checks to the executor, after resource admission.
+                    Self::require_nonzero(builder, in_domain);
+                    builder.ins().stack_store(amount, request, request_offset(1));
+                }
+            }
             ken_host::HostOpV1::SignalClaimOpen => {
                 let signals = self.fold_signal_claim_list(builder, seats.operand(SEAT_0)?.1)?;
                 builder.ins().stack_store(signals, request, request_offset(0));
@@ -5757,8 +5801,10 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::NetDatagramReceiveFrom => wire.reply_datagram_receipt_tag,
                 ken_host::HostOpV1::ResolveName => wire.reply_socket_addresses_tag,
                 ken_host::HostOpV1::ReadinessWait => wire.reply_readiness_tag,
-                ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen => wire.reply_resource_tag,
+                ken_host::HostOpV1::ReadinessOpen | ken_host::HostOpV1::SignalClaimOpen
+                | ken_host::HostOpV1::EventCounterOpen => wire.reply_resource_tag,
                 ken_host::HostOpV1::SignalClaimTake => wire.reply_signal_tag,
+                ken_host::HostOpV1::EventCounterTake => wire.reply_event_count_tag,
                 ken_host::HostOpV1::NetStreamOptionGet => wire.reply_bool_tag,
                 _ => wire.reply_unit_tag,
             } as i64;
@@ -5776,6 +5822,12 @@ impl<'a> Lowering<'a> {
                 ken_host::HostOpV1::ResourceRelease => {
                     vec![success_tag, wire.reply_resource_error_tag as i64]
                 }
+                ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake => vec![
+                    success_tag,
+                    wire.reply_would_block_tag as i64,
+                    wire.reply_error_tag as i64,
+                    wire.reply_resource_error_tag as i64,
+                ],
                 ken_host::HostOpV1::SignalClaimTake => vec![
                     success_tag,
                     wire.reply_would_block_tag as i64,
@@ -5814,6 +5866,7 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ReadinessWait
                 | ken_host::HostOpV1::ReadinessRearm
                 | ken_host::HostOpV1::SignalClaimOpen
+                | ken_host::HostOpV1::EventCounterOpen
                 | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                 | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                 | ken_host::HostOpV1::MappingAllocate
@@ -6116,6 +6169,9 @@ impl<'a> Lowering<'a> {
                 | ken_host::HostOpV1::ReadinessRearm
                 | ken_host::HostOpV1::SignalClaimOpen
                 | ken_host::HostOpV1::SignalClaimTake
+                | ken_host::HostOpV1::EventCounterOpen
+                | ken_host::HostOpV1::EventCounterAdd
+                | ken_host::HostOpV1::EventCounterTake
                     | ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive
                     | ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend
                     | ken_host::HostOpV1::ProcessPlanOpen
@@ -6359,6 +6415,10 @@ impl<'a> Lowering<'a> {
                     tag,
                     wire.reply_error_tag as i64,
                 )
+            } else if matches!(operation, ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake) {
+                let completed = builder.ins().icmp_imm(IntCC::Equal, tag, success_tag);
+                let would_block = builder.ins().icmp_imm(IntCC::Equal, tag, wire.reply_would_block_tag as i64);
+                builder.ins().bor(completed, would_block)
             } else if operation == ken_host::HostOpV1::SignalClaimTake {
                 // Nonblocking.WouldBlock is a successful Result, not an error.
                 builder.ins().icmp_imm(
@@ -6605,8 +6665,35 @@ impl<'a> Lowering<'a> {
                     | ken_host::HostOpV1::MappingAcquireFile
                     | ken_host::HostOpV1::ReadinessOpen
                     | ken_host::HostOpV1::SignalClaimOpen
+                    | ken_host::HostOpV1::EventCounterOpen
             ) {
                 Lowered::ResourceToken { value: detail }
+            } else if matches!(operation, ken_host::HostOpV1::EventCounterAdd | ken_host::HostOpV1::EventCounterTake) {
+                let completed = builder.ins().icmp_imm(IntCC::Equal, tag, success_tag);
+                let would_block = builder.ins().icmp_imm(IntCC::Equal, tag, wire.reply_would_block_tag as i64);
+                let payload = if operation == ken_host::HostOpV1::EventCounterAdd {
+                    SynthesizedArgument::Nested(self.synthesized_constructor(
+                        static_origin, &ok_root.alternative(0).field(0),
+                        SynthesizedFixedConstructorRole::Unit, self.process_symbols.unit.clone(),
+                        Vec::new(), &seats,
+                    )?)
+                } else {
+                    SynthesizedArgument::Scalar(self.lower_event_count_payload(builder, completed, detail)?)
+                };
+                let discriminator = builder.ins().uextend(types::I64, would_block);
+                Lowered::DynamicConstructor(DynamicConstructorV1 {
+                    discriminator,
+                    alternatives: vec![
+                        self.synthesized_dynamic_alternative(
+                            static_origin, &ok_root, 0, 0, SynthesizedFixedConstructorRole::NonblockingCompleted,
+                            self.process_symbols.px12_nonblocking_symbols[0].clone(), vec![payload], &seats,
+                        )?,
+                        self.synthesized_dynamic_alternative(
+                            static_origin, &ok_root, 1, 1, SynthesizedFixedConstructorRole::NonblockingWouldBlock,
+                            self.process_symbols.px12_nonblocking_symbols[1].clone(), Vec::new(), &seats,
+                        )?,
+                    ],
+                })
             } else if operation == ken_host::HostOpV1::SignalClaimTake {
                 let would_block = builder.ins().icmp_imm(
                     cranelift_codegen::ir::condcodes::IntCC::Equal,

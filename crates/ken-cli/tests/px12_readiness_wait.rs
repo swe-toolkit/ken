@@ -610,7 +610,6 @@ fn stream_only_native_control_builds_and_exchanges_bytes() {
 }
 
 const COUNTER: &str = "px12_event_counter.ken";
-const COUNTER_ONLY: &str = "px12_event_counter_only.ken";
 const TIMER: &str = "px12_monotonic_timer.ken";
 const TIMER_ONLY: &str = "px12_monotonic_timer_only.ken";
 const SIGNAL_ONLY: &str = "px12_signal_claim_only.ken";
@@ -630,33 +629,28 @@ fn checked_event_counter_level_and_overflow_outcomes() {
     }
 }
 
-/// Transition sentinel until native counter parity. MEASURED: the mixed
-/// program refuses at a counter code. The counter-only program runs
-/// under the interpreter and refuses natively at a counter code. Neither
-/// refusal emits an artifact. CLAIMED: the counter lane is unavailable in
-/// native execution. THE GAP: the planner reports one unavailable operation
-/// per build; the ABI test independently checks all three counter codes. The
-/// stream-only native control is the test
-/// `stream_only_native_control_builds_and_exchanges_bytes`.
+/// Durable invariant: the native and checked lanes both observe exactly
+/// 3 + 4 = 7, followed by WouldBlock rather than a second completed take.
 #[test]
-fn event_counter_program_refuses_native_by_typed_cause() {
+fn counter_sum_and_empty_take_match_both_lanes() {
     let root = tempfile::tempdir().unwrap();
-    let profile = root.path().join("profile.json");
-    std::fs::write(&profile, PROFILE).unwrap();
-    assert_success(COUNTER_ONLY, &run(COUNTER_ONLY, root.path()));
-    for name in [COUNTER, COUNTER_ONLY] {
-        let out = tempfile::tempdir_in(root.path()).unwrap();
-        let output = native_build(name, out.path(), &profile);
-        assert_eq!(output.status.code(), Some(1), "{name}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let refusal = stderr.lines().find(|line| line.starts_with("error["))
-            .unwrap_or_else(|| panic!("{name}: {stderr}"));
-        assert!(refusal.starts_with("error[N0001]"), "{name}: {refusal}");
-        let reason = refusal.split_once("unsupported runtime-IR lowering: Effect: effect ")
-            .unwrap_or_else(|| panic!("{name}: {refusal}")).1;
-        assert!((2310..=2312).any(|code| reason.ends_with(&format!("::FSOp.{code} is a represented unavailable lane"))), "{name}: {refusal}");
-        assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
-    }
+    assert_native_parity("px12_event_counter_sum.ken", root.path());
+}
+
+/// Durable invariant: the reported tag and the independently read count
+/// both survive lowering, and draining clears readiness.
+#[test]
+fn counter_readiness_and_drain_match_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity(COUNTER, root.path());
+}
+
+/// Durable invariant: overflowing Add returns WouldBlock and the next Take
+/// preserves the exact unsigned count, including its high bit.
+#[test]
+fn counter_overflow_preserves_unsigned_count_on_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_event_counter_exact_overflow.ken", root.path());
 }
 
 /// Durable invariant. Measured: the checked program visits the timer's

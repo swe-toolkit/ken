@@ -863,14 +863,11 @@ fn rearm_and_deregister_decode_the_same_record_by_operation() {
     }
 }
 
-/// Transition sentinel until native event-counter support.
+/// Normative compatibility vector: operation codes, decoder operands, and
+/// the C reply discriminator for a count whose high bit is set.
 #[test]
-fn counter_records_refuse_native_requests() {
+fn counter_native_request_and_reply_known_answers() {
     use HostOpV1 as Op;
-    fn refuse<T>(op: Op, request: &T) {
-        assert_eq!(require_native_operation_v1(op), Err(crate::TerminalErrorV1::OperationUnavailable(op)));
-        assert_eq!(unsafe { decode(op, request) }.err(), Some(-3));
-    }
     for (op, code, expected_offsets) in [
         (Op::EventCounterOpen, 0x0906, vec![]),
         (Op::EventCounterAdd, 0x0907, vec![
@@ -882,11 +879,41 @@ fn counter_records_refuse_native_requests() {
         ]),
     ] {
         assert_eq!(op as u16, code);
-        assert_eq!(crate::host_effect_wire_layout_v1(op).unwrap().request_offsets, expected_offsets);
+        assert_eq!(require_native_operation_v1(op), Ok(()));
+        let layout = crate::host_effect_wire_layout_v1(op).unwrap();
+        assert_eq!(layout.request_offsets, expected_offsets);
+        assert_eq!(layout.reply_event_count_tag, fact("REPLY_EVENT_COUNT"));
     }
-    refuse(Op::EventCounterOpen, &UnitRequestV1 { reserved: 0 });
-    refuse(Op::EventCounterAdd, &EventCounterAddRequestV1 { counter: 1, amount: u64::MAX - 1 });
-    refuse(Op::EventCounterTake, &EventCounterTakeRequestV1 { counter: 1 });
+    assert_eq!(
+        unsafe { decode(Op::EventCounterOpen, &UnitRequestV1 { reserved: 0 }) },
+        Ok((None, ResourceInputsV1::None, CanonicalRequestV1::EventCounterOpen)),
+    );
+    for amount in [0, u64::MAX - 1, u64::MAX] {
+        assert_eq!(
+            unsafe { decode(Op::EventCounterAdd, &EventCounterAddRequestV1 { counter: 19, amount }) },
+            Ok((None, ResourceInputsV1::Target(token(19)), CanonicalRequestV1::EventCounterAdd { amount })),
+        );
+    }
+    let take = EventCounterTakeRequestV1 { counter: 21 };
+    assert_eq!(
+        unsafe { decode(Op::EventCounterTake, &take) },
+        Ok((None, ResourceInputsV1::Target(token(21)), CanonicalRequestV1::EventCounterTake)),
+    );
+    assert!(unsafe { decode(Op::EventCounterAdd, &take) }.is_err());
+
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let uid = EffectiveUidSnapshotV1::scripted(1000);
+    let mut context = initialize_process_context_with_lookup(
+        RootPath::new(&cwd).unwrap(), FsRootSpec::ExecutionStartCwd(Vec::new()),
+        AUTH_FULL, 1, false, crate::NetScopeV1::from_bits_v1(4).unwrap(), None, &[],
+        establish_process_posture_v1(Ok(uid), false), Some(uid),
+        &crate::account_db_v1::LibcAccountHomeLookupV1,
+    ).unwrap_or_else(|_| panic!("init"));
+    let mut reply: HostReplyV1 = unsafe { std::mem::zeroed() };
+    set_reply(&mut reply, CanonicalOutcomeV1::Success(CanonicalReplyV1::EventCount(u64::MAX - 1)), &mut context);
+    assert_eq!((reply.tag, reply.detail, reply.bytes.len), (16, u64::MAX - 1, 0));
+    set_reply(&mut reply, CanonicalOutcomeV1::Success(CanonicalReplyV1::WouldBlock), &mut context);
+    assert_eq!((reply.tag, reply.detail, reply.bytes.len), (14, 0, 0));
 }
 
 #[test]
