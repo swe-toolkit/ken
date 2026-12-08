@@ -1176,7 +1176,7 @@ mod tests {
         ));
         let mut env = ElabEnv::new().expect("checked prelude");
         let roots = [std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../catalog")];
+            .join("../../catalog/packages")];
         env.elaborate_isolated_file_strict_v1(&roots, source)
             .expect("checked singleton parity fixture");
         let count = env.globals["count"];
