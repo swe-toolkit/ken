@@ -19,6 +19,9 @@ const JSON_MODULE: &str = "Data.Serialization.Json";
 const JSON_PUBLIC_IMPORT: &str = r#"
 import Data.Serialization.Json
   (Json,
+    JsonNumeric,
+    JsonInt,
+    JsonFloat,
     JsonNull,
     JsonBool,
     JsonNumber,
@@ -347,8 +350,11 @@ fn json_and_all_six_constructors_are_real_globals() {
     };
     let bool_type = Term::indformer(global("Bool"), vec![]);
     let int_type = Term::const_(global("Int"), vec![]);
+    let float_type = Term::const_(global("Float"), vec![]);
     let string_type = Term::const_(global("String"), vec![]);
     let json_type = Term::indformer(json_id, vec![]);
+    let numeric_id = global_id(&env, "JsonNumeric");
+    let numeric_type = Term::indformer(numeric_id, vec![]);
     let list_type = Term::indformer(global("List"), vec![]);
     let pair_type = Term::const_(global("Pair"), vec![]);
     let list_json = Term::app(list_type.clone(), json_type.clone());
@@ -358,7 +364,11 @@ fn json_and_all_six_constructors_are_real_globals() {
     for (expected_index, (name, signature, expected_args)) in [
         ("JsonNull", "JsonNull : Json", vec![]),
         ("JsonBool", "JsonBool : Bool → Json", vec![bool_type]),
-        ("JsonNumber", "JsonNumber : Int → Json", vec![int_type]),
+        (
+            "JsonNumber",
+            "JsonNumber : JsonNumeric → Json",
+            vec![numeric_type],
+        ),
         (
             "JsonString",
             "JsonString : String → Json",
@@ -380,6 +390,48 @@ fn json_and_all_six_constructors_are_real_globals() {
             .constructor(constructor_id)
             .unwrap_or_else(|| panic!("`{name}` must be a registered constructor"));
         assert_eq!(owner.id, json_id, "`{name}` must belong to `Json`");
+        assert_eq!(
+            actual_index, expected_index,
+            "`{name}` must retain its declared constructor position"
+        );
+        assert_eq!(
+            owner.constructors[actual_index].args, expected_args,
+            "`{name}` must retain the field shape `{signature}`"
+        );
+    }
+
+    // Normative compatibility vector (spec 71 §1.1): the shared number
+    // payload is one tagged family with exactly an exact-Int case and a
+    // binary64 case, in that order, each storing its primitive unchanged.
+    let numeric = env
+        .env
+        .inductive(numeric_id)
+        .expect("`JsonNumeric` must be an inductive family");
+    assert_eq!(
+        numeric.constructors.len(),
+        2,
+        "`JsonNumeric` must have exactly two constructors"
+    );
+    for (expected_index, (name, signature, expected_args)) in [
+        ("JsonInt", "JsonInt : Int → JsonNumeric", vec![int_type]),
+        (
+            "JsonFloat",
+            "JsonFloat : Float → JsonNumeric",
+            vec![float_type],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let constructor_id = global_id(&env, name);
+        let (owner, actual_index) = env
+            .env
+            .constructor(constructor_id)
+            .unwrap_or_else(|| panic!("`{name}` must be a registered constructor"));
+        assert_eq!(
+            owner.id, numeric_id,
+            "`{name}` must belong to `JsonNumeric`"
+        );
         assert_eq!(
             actual_index, expected_index,
             "`{name}` must retain its declared constructor position"
@@ -1025,3 +1077,235 @@ fn decoder_recursive_reaches_array_and_object_many_branches() {
         "object fixture must consume its complete input"
     );
 }
+
+const CODEC_MODULE: &str = "Data.Serialization.JsonCodec";
+
+/// Tagged-number client of the token codec: two closed round trips stated
+/// against the public law, two closed single-token encodings, and two
+/// open functions the interpreter rows below apply to raw payloads.
+const TAGGED_NUMBER_CLIENT: &str = r#"
+import Data.Serialization.Json
+  (Json, JsonNumeric, JsonInt, JsonFloat, JsonNumber)
+import Data.Serialization.JsonCodec
+  (JsonToken, TokNumber, JsonError, json_encode, json_decode, json_decode_encode)
+
+const exact_int : Int = 9007199254740993
+const int_neighbour : Int = 9007199254740992
+const fraction : Float = 2.5
+const truncated_fraction : Float = 2.0
+const float_neighbour : Float = 9007199254740992.0
+
+theorem tagged_exact_int_round_trip
+    : Equal
+        (Result JsonError Json)
+        (json_decode (json_encode (JsonNumber (JsonInt exact_int))))
+        (Ok JsonError Json (JsonNumber (JsonInt exact_int))) =
+  json_decode_encode (JsonNumber (JsonInt exact_int))
+
+theorem tagged_fraction_round_trip
+    : Equal
+        (Result JsonError Json)
+        (json_decode (json_encode (JsonNumber (JsonFloat fraction))))
+        (Ok JsonError Json (JsonNumber (JsonFloat fraction))) =
+  json_decode_encode (JsonNumber (JsonFloat fraction))
+
+theorem tagged_exact_int_single_token
+    : Equal
+        (List JsonToken)
+        (json_encode (JsonNumber (JsonInt exact_int)))
+        (Cons JsonToken (TokNumber (JsonInt exact_int)) (Nil JsonToken)) =
+  Refl
+
+theorem tagged_fraction_single_token
+    : Equal
+        (List JsonToken)
+        (json_encode (JsonNumber (JsonFloat fraction)))
+        (Cons JsonToken (TokNumber (JsonFloat fraction)) (Nil JsonToken)) =
+  Refl
+
+fn tagged_float_tokens (payload : Float) : List JsonToken =
+  json_encode (JsonNumber (JsonFloat payload))
+
+fn tagged_float_round_trip (payload : Float) : Result JsonError Json =
+  json_decode (json_encode (JsonNumber (JsonFloat payload)))
+
+fn tagged_int_tokens (payload : Int) : List JsonToken =
+  json_encode (JsonNumber (JsonInt payload))
+
+fn tagged_int_round_trip (payload : Int) : Result JsonError Json =
+  json_decode (json_encode (JsonNumber (JsonInt payload)))
+"#;
+
+fn codec_client_env() -> (ElabEnv, BTreeSet<GlobalId>) {
+    let (mut env, _) = json_env();
+    let trusted_before: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
+    env.elaborate_module_from_roots(&[catalog_or::catalog_root()], CODEC_MODULE)
+        .expect("Data.Serialization.JsonCodec must roots-load over the tagged carrier");
+    assert_eq!(
+        env.env.trusted_base().into_iter().collect::<BTreeSet<_>>(),
+        trusted_before,
+        "loading the codec over the tagged carrier must add no trusted identity"
+    );
+    (env, trusted_before)
+}
+
+/// Apply a one-argument client function to a raw interpreter payload.
+fn apply_client(env: &ElabEnv, store: &mut EvalStore, name: &str, payload: EvalVal) -> EvalVal {
+    let term = Term::app(Term::const_(env.globals[name], vec![]), Term::Var(0));
+    eval(&[payload], &term, &env.env, store)
+}
+
+/// The tagged payload inside a singleton `TokNumber` token list.
+fn single_token_payload(env: &ElabEnv, tokens: &EvalVal) -> EvalVal {
+    let cons = ctor_args(env, tokens, "Cons");
+    assert_eq!(
+        list_count(env, &cons[2]),
+        0,
+        "a number must encode as one token"
+    );
+    let tok_number = env.globals[&format!("{CODEC_MODULE}.TokNumber")];
+    match &cons[1] {
+        EvalVal::Ctor { id, args, .. } if *id == tok_number => args[0].clone(),
+        other => panic!("expected the codec's `TokNumber`, got {other:?}"),
+    }
+}
+
+/// The tagged payload inside `Ok (JsonNumber payload)`.
+fn decoded_number_payload(env: &ElabEnv, result: &EvalVal) -> EvalVal {
+    let ok = ctor_args(env, result, "Ok");
+    let value = ok.last().expect("Ok carries its value");
+    ctor_args(env, value, "JsonNumber")[0].clone()
+}
+
+fn float_bits(env: &ElabEnv, numeric: &EvalVal) -> u64 {
+    match &ctor_args(env, numeric, "JsonFloat")[0] {
+        EvalVal::Float(value) => value.to_bits(),
+        other => panic!("JsonFloat must carry a binary64 payload, got {other:?}"),
+    }
+}
+
+fn int_payload(env: &ElabEnv, numeric: &EvalVal) -> i64 {
+    match &ctor_args(env, numeric, "JsonInt")[0] {
+        EvalVal::Int(value) => *value,
+        other => panic!("JsonInt must carry an exact Int payload, got {other:?}"),
+    }
+}
+
+/// SOURCE: spec/50-stdlib/71-serialization.md §§1.1–1.3; the two tagged
+/// token cases of conformance/stdlib/serialization/seed-json-float-numbers.md,
+/// restated here (that seed has no runner and is not executed).
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: over the roots-loaded codec, closed round trips of
+/// `JsonInt 9007199254740993` and `JsonFloat 2.5` check against the public
+/// generic law and their single-token encodings check by conversion; Refl
+/// claims that the round trip yields `JsonFloat 2.0`, `JsonInt
+/// 9007199254740992`, or a `JsonFloat` neighbour are refused. The
+/// interpreter encodes and decodes the exact-Int value, the float neighbour
+/// 0x4340000000000000, 2.5, negative zero, a NaN with payload bit 1, and
+/// positive infinity; each token and decoded value keeps its tag and its
+/// exact payload, compared by i64 value or by binary64 bit pattern.
+/// CLAIMED: the token codec copies the whole tagged payload, keeps the two
+/// tags distinct, and neither normalizes nor refuses non-finite payloads.
+/// THE GAP: finite instances do not prove the generic laws (the token-codec
+/// target checks those); no JSON text rendering is exercised.
+#[test]
+fn tagged_number_payloads_are_copied_exactly_through_tokens() {
+    let (mut env, trusted_before) = codec_client_env();
+    env.elaborate_file(TAGGED_NUMBER_CLIENT)
+        .expect("the tagged-number token client must check");
+    for name in [
+        "tagged_exact_int_round_trip",
+        "tagged_fraction_round_trip",
+        "tagged_exact_int_single_token",
+        "tagged_fraction_single_token",
+    ] {
+        assert_transparent_global(&env, name);
+    }
+    assert_eq!(
+        env.env.trusted_base().into_iter().collect::<BTreeSet<_>>(),
+        trusted_before,
+        "the tagged-number client must add no trusted identity"
+    );
+
+    // False twins: truncating 2.5 to 2.0, collapsing the exact integer to
+    // its binary64 neighbour, or retagging it as a float.
+    for (name, claimed) in [
+        ("twin_fraction_truncated", "JsonFloat truncated_fraction"),
+        ("twin_int_rounded", "JsonInt int_neighbour"),
+        ("twin_int_retagged", "JsonFloat float_neighbour"),
+    ] {
+        let source = if name == "twin_fraction_truncated" {
+            "JsonFloat fraction"
+        } else {
+            "JsonInt exact_int"
+        };
+        let (mut twin_env, _) = codec_client_env();
+        twin_env
+            .elaborate_file(TAGGED_NUMBER_CLIENT)
+            .expect("client must check before its false twin");
+        let twin = format!(
+            "{TAGGED_HEADER}\ntheorem {name}\n    : Equal\n        (Result JsonError Json)\n        \
+             (json_decode (json_encode (JsonNumber ({source}))))\n        \
+             (Ok JsonError Json (JsonNumber ({claimed}))) =\n  Refl\n"
+        );
+        match twin_env.elaborate_file(&twin) {
+            Err(ElabError::TypeMismatch { .. })
+            | Err(ElabError::KernelRejected {
+                error: KernelError::TypeMismatch { .. },
+                ..
+            }) => {}
+            other => panic!("{name} must be refused as a type mismatch, got {other:?}"),
+        }
+        assert!(
+            !twin_env.globals.contains_key(name),
+            "{name} must not be admitted"
+        );
+    }
+
+    let mut store = make_store(&env);
+    let exact: i64 = 9_007_199_254_740_993;
+    let tokens = apply_client(&env, &mut store, "tagged_int_tokens", EvalVal::Int(exact));
+    assert_eq!(
+        int_payload(&env, &single_token_payload(&env, &tokens)),
+        exact
+    );
+    let decoded = apply_client(
+        &env,
+        &mut store,
+        "tagged_int_round_trip",
+        EvalVal::Int(exact),
+    );
+    assert_eq!(
+        int_payload(&env, &decoded_number_payload(&env, &decoded)),
+        exact,
+        "JsonInt must stay exact, not become its binary64 neighbour"
+    );
+
+    for (label, bits) in [
+        ("binary64 neighbour 2^53", 0x4340_0000_0000_0000_u64),
+        ("2.5", 0x4004_0000_0000_0000),
+        ("negative zero", 0x8000_0000_0000_0000),
+        ("NaN with payload bit 1", 0x7ff8_0000_0000_0001),
+        ("positive infinity", 0x7ff0_0000_0000_0000),
+    ] {
+        let payload = EvalVal::Float(f64::from_bits(bits));
+        let tokens = apply_client(&env, &mut store, "tagged_float_tokens", payload.clone());
+        assert_eq!(
+            float_bits(&env, &single_token_payload(&env, &tokens)),
+            bits,
+            "{label}: TokNumber must carry the JsonFloat payload bit-for-bit"
+        );
+        let decoded = apply_client(&env, &mut store, "tagged_float_round_trip", payload);
+        assert_eq!(
+            float_bits(&env, &decoded_number_payload(&env, &decoded)),
+            bits,
+            "{label}: decoding must return the same JsonFloat payload bit-for-bit"
+        );
+    }
+}
+
+const TAGGED_HEADER: &str = r#"
+import Data.Serialization.Json
+  (Json, JsonNumeric, JsonInt, JsonFloat, JsonNumber)
+import Data.Serialization.JsonCodec (JsonError, json_encode, json_decode)
+"#;

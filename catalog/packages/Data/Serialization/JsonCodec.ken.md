@@ -19,7 +19,8 @@ quoting, and numeric spelling to a separate layer.
 An ordered sequence of tokens exposes the structure of a JSON value without
 assuming a text parser or string comparison. Arrays retain element order;
 objects retain member order, including repeated keys. The existing `Json`
-carrier supplies all six value forms, including integral-number leaves.
+carrier supplies all six value forms, including number leaves tagged as exact
+integers or binary64 floats.
 
 ## Definition
 
@@ -29,7 +30,7 @@ uses them; the frame transitions and proof machinery follow the public laws.
 
 ```ken
 import Data.Serialization.Json
-  (Json, JsonNull, JsonBool, JsonNumber, JsonString, JsonArray, JsonObject)
+  (Json, JsonNumeric, JsonNull, JsonBool, JsonNumber, JsonString, JsonArray, JsonObject)
 
 import Data.Collections.Derived (list_append, length)
 
@@ -40,7 +41,7 @@ import Core.Logic.Transport (cong, sym, trans)
 pub data JsonToken : Type where {
   TokNull : JsonToken;
   TokBool : Bool → JsonToken;
-  TokNumber : Int → JsonToken;
+  TokNumber : JsonNumeric → JsonToken;
   TokString : String → JsonToken;
   TokArrayOpen : JsonToken;
   TokArrayClose : JsonToken;
@@ -768,7 +769,12 @@ theorem encode_run (n : Nat) : encode_runs n =
 
 ## Using it
 
-`json_encode` emits one token for a scalar. An array starts with
+`json_encode` emits one token for a scalar. `JsonNumber n` becomes
+`TokNumber n`, carrying the same `JsonNumeric` payload: `JsonInt` and
+`JsonFloat` stay distinct, an exact integer is never rounded to a float, and
+`2.5` is never truncated to `2`. Negative zero, infinities and NaNs pass through
+unchanged, because deciding which numbers JSON text can spell belongs to the
+text layer. An array starts with
 `TokArrayOpen`, then each child's encoding in order, and ends with
 `TokArrayClose`. An object uses `TokKey` before each member value; a key
 is not a JSON string value. `json_decode` returns `Ok` for one complete root
@@ -790,7 +796,13 @@ that running an encoded value followed by a suffix resumes after completing
 that value on any stack. Array and object lemmas apply it to each child,
 then use `list_append` associativity to align the rest of the stream and
 right identity for the empty tail. `cong`, `sym`, and `trans` assemble the
-result without examining a `String` or `Int` leaf.
+result without examining a `String` or a number payload.
+
+The number case needs no premise at all. The encoder and decoder both copy the
+`JsonNumeric` payload as a whole, so the number branch of `encode_run_step`
+closes by `Refl` over an abstract payload. The laws therefore hold for both
+tags and for every `Float`, finite or not, without a float comparison or any
+conversion between `Int`, `Float` and `String`.
 
 ## Design notes
 
@@ -801,6 +813,10 @@ every repeated key. A value inside an object with no pending key yields
 input yields `UnexpectedEnd`, and any token after a completed root yields
 `TrailingToken` carrying the first extra token. Error offsets and text or
 byte representation belong to a separate codec.
+
+The token alphabet has one number token, `TokNumber`, over the same
+`JsonNumeric` payload as `JsonNumber`. A second token for floats would split
+the numeric case in two on the token side while `Json` keeps it whole.
 
 ## References
 
@@ -838,4 +854,8 @@ inherited from its provider closure.
 **Validation:** `conformance/stdlib/serialization/seed-json-token-codec.md`
 specifies client-side constructor cases, token order and typed errors. The
 package's scoped acceptance target checks public law types, that seed's
-supported positive and negative cases, and exact trusted-base identities.
+supported positive and negative cases, and exact trusted-base identities. The
+carrier's acceptance target checks the tagged payloads separately: an exact
+integer beyond binary64's exact range, `2.5`, negative zero, a NaN payload and
+infinity each round-trip bit for bit, and a truncated or retagged result is
+refused.

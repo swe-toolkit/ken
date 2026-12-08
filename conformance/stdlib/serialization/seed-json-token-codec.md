@@ -18,7 +18,8 @@ or `trusted_base()` measurement is claimed here.
 
 ## Shared fixtures and positive assertions
 
-The number and string leaves are bound as constants. The ordered object
+The number and string leaves are bound as constants; the number leaf is
+the tagged `JsonInt 7` payload. The ordered object
 has two differently named keys with distinct values; the duplicate-key
 object has two same-key members with distinct values. The nested value
 places an object and string inside a nonempty array. Opaque payloads are
@@ -26,7 +27,8 @@ copied, not parsed, formatted, normalized or compared by the codec.
 
 ```ken
 import Data.Serialization.Json
-  (Json, JsonNull, JsonBool, JsonNumber, JsonString, JsonArray, JsonObject)
+  (Json, JsonNumeric, JsonInt, JsonNull, JsonBool, JsonNumber, JsonString,
+   JsonArray, JsonObject)
 import Data.Serialization.JsonCodec
   (JsonToken, TokNull, TokBool, TokNumber, TokString, TokArrayOpen,
    TokArrayClose, TokObjectOpen, TokObjectClose, TokKey, JsonError,
@@ -35,7 +37,7 @@ import Data.Serialization.JsonCodec
    json_decode_empty, json_decode_stray_close)
 import Data.Collections.Derived (list_append)
 
-const number_payload : Int = 7
+const number_payload : JsonNumeric = JsonInt 7
 const text_payload : String = "a"
 const number_value : Json = JsonNumber number_payload
 const string_value : Json = JsonString text_payload
