@@ -472,6 +472,8 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
         host_effect_seats: None,
         process_object: true,
         process_symbols: crate::NativeProcessSymbols::legacy_prelude(),
+        binder_ih_fields: crate::CheckedBinderIhFields::default(),
+        sealed_binder_field_trap: None,
         // ⛔ `None` — a bare `Lowering` fixture emits into no module, so it has
         // no callable carrier refs. The `Carried` routes fail closed on this
         // rather than silently taking the `Specialized` path.
@@ -680,6 +682,8 @@ fn run_px8j_malformed_recursor_consumer(
         host_effect_seats: None,
         process_object: false,
         process_symbols: crate::NativeProcessSymbols::legacy_prelude(),
+        binder_ih_fields: crate::CheckedBinderIhFields::default(),
+        sealed_binder_field_trap: None,
         // ⛔ `None` — a bare `Lowering` fixture emits into no module, so it has
         // no callable carrier refs. The `Carried` routes fail closed on this
         // rather than silently taking the `Specialized` path.
@@ -2751,6 +2755,8 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
         host_effect_seats: None,
         process_object: false,
         process_symbols: crate::NativeProcessSymbols::legacy_prelude(),
+        binder_ih_fields: crate::CheckedBinderIhFields::default(),
+        sealed_binder_field_trap: None,
         // ⛔ `None` — a bare `Lowering` fixture emits into no module, so it has
         // no callable carrier refs. The `Carried` routes fail closed on this
         // rather than silently taking the `Specialized` path.

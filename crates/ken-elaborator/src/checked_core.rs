@@ -1230,6 +1230,8 @@ pub struct ConstructorMetadata {
     pub recursive_positions: Vec<usize>,
     /// Kernel IH positions that do not have direct runtime slots.
     pub lifted_ih_positions: Vec<usize>,
+    /// Fields whose checked kernel recursive shape is `RecursiveShape::Pi`.
+    pub binder_ih_positions: Vec<usize>,
     pub lowerability: LowerabilityStatus,
 }
 
@@ -2438,6 +2440,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2446,6 +2449,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2465,6 +2469,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2473,6 +2478,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: vec![0],
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2492,6 +2498,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2500,6 +2507,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2519,6 +2527,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2527,6 +2536,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     target_index_count: 0,
                     recursive_positions: vec![1],
                     lifted_ih_positions: Vec::new(),
+                    binder_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2981,6 +2991,13 @@ fn encode_data_metadata_map(
                 out.tag("lifted_ih_positions");
                 out.seq_len(ctor.lifted_ih_positions.len());
                 for pos in &ctor.lifted_ih_positions {
+                    out.u64(*pos as u64);
+                }
+            }
+            if !ctor.binder_ih_positions.is_empty() {
+                out.tag("binder_ih_positions");
+                out.seq_len(ctor.binder_ih_positions.len());
+                for pos in &ctor.binder_ih_positions {
                     out.u64(*pos as u64);
                 }
             }
@@ -6621,6 +6638,7 @@ mod tests {
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
+                        binder_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -6629,6 +6647,7 @@ mod tests {
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
+                        binder_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
@@ -8888,6 +8907,7 @@ mod tests {
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
+                        binder_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -8896,6 +8916,7 @@ mod tests {
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
+                        binder_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
@@ -8915,6 +8936,7 @@ mod tests {
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
+                        binder_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -8923,6 +8945,7 @@ mod tests {
                         target_index_count: 0,
                         recursive_positions: vec![0],
                         lifted_ih_positions: Vec::new(),
+                        binder_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],

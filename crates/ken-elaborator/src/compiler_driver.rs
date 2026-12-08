@@ -5739,21 +5739,27 @@ fn add_data_metadata(
                         is_recursive_constructor_arg(arg, ind.id).then_some(position)
                     })
                     .collect();
-                let shape_positions: Option<Vec<usize>> = ken_kernel::inductive::recursive_shapes(
+                let shapes = ken_kernel::inductive::recursive_shapes(
                     &env.env, constructor, ind.id, ind.params.len(),
-                )
-                .ok()
-                .map(|shapes| shapes.into_iter().map(|shape| shape.position).collect());
-                let (lifted_ih_positions, lowerability) = match shape_positions {
+                ).ok();
+                let shape_positions: Option<Vec<usize>> = shapes.as_ref()
+                    .map(|shapes| shapes.iter().map(|shape| shape.position).collect());
+                let binder_positions = shapes.as_ref().map(|shapes| shapes.iter()
+                    .filter(|shape| matches!(shape.shape, ken_kernel::inductive::RecursiveShape::Pi { .. }))
+                    .map(|shape| shape.position)
+                    .collect()).unwrap_or_default();
+                let (lifted_ih_positions, binder_ih_positions, lowerability) = match shape_positions {
                     Some(shape_positions)
                         if recursive_positions.iter().all(|p| shape_positions.contains(p)) =>
                     {
                         (
                             shape_positions.into_iter().filter(|p| !recursive_positions.contains(p)).collect(),
+                            binder_positions,
                             LowerabilityStatus::Supported,
                         )
                     }
                     _ => (
+                        Vec::new(),
                         Vec::new(),
                         LowerabilityStatus::Unsupported {
                             reason: "kernel recursive shapes disagree with direct recursive positions".to_string(),
@@ -5770,6 +5776,7 @@ fn add_data_metadata(
                     target_index_count: constructor.target_indices.len(),
                     recursive_positions,
                     lifted_ih_positions,
+                    binder_ih_positions,
                     lowerability,
                 })
             })
@@ -7861,7 +7868,30 @@ proc main
         assert_eq!(node.argument_count, 2);
         assert!(node.recursive_positions.is_empty());
         assert_eq!(node.lifted_ih_positions, [1]);
+        assert!(node.binder_ih_positions.is_empty());
         assert_eq!(node.lowerability, LowerabilityStatus::Supported);
+    }
+
+    // Durable invariant: the emitted field metadata distinguishes a recursive
+    // continuation from an eager recursive argument. This does not test native
+    // trap execution or the lookup at a particular constructor occurrence.
+    #[test]
+    fn recursive_pi_field_metadata_excludes_direct_fields() {
+        let env = ElabEnv::new().expect("complete pre-source registration");
+        let (symbols, _) = stable_symbols_for_env("binder-field-metadata", &env, true).unwrap();
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        add_data_metadata(&env, &symbols, &BTreeSet::new(), &mut semantic);
+        let constructor = |family, leaf| {
+            let family = &symbols[&family];
+            let target = StableSymbol::constructor(family, leaf);
+            semantic.data_metadata[family].constructors.iter()
+                .find(|ctor| ctor.symbol == target).expect("checked constructor")
+        };
+        let vis = constructor(env.globals["ITree"], "Vis");
+        assert_eq!(vis.binder_ih_positions, [1]);
+        let suc = constructor(env.prelude_env.nat_id, "Suc");
+        assert_eq!(suc.recursive_positions, [0]);
+        assert!(suc.binder_ih_positions.is_empty());
     }
 
     /// Transition sentinel (`spec/10-kernel/14-inductive.md` §3.2):
@@ -7969,6 +7999,7 @@ proc main
             let branch = &data.constructors[1];
             assert_eq!(data.parameter_count, 2);
             assert_eq!(branch.lifted_ih_positions, [0]);
+            assert!(branch.binder_ih_positions.is_empty());
             assert!(branch.recursive_positions.is_empty());
 
             let outcome = erase_checked_core_package_for_target(&package, [&target]);

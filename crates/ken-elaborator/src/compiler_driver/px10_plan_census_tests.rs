@@ -72,44 +72,19 @@ fn emit_below_gate_into(
     )
 }
 
-/// Promise class: transition sentinel until a non-tail carried IH can return.
-/// MEASURED: exact object-emission refusal and an empty output directory.
-/// CLAIMED: these shapes fail closed rather than jumping past a live suffix.
-/// THE GAP: this observes the emitted diagnostic and published artifacts, not
-/// instruction order or whether the same refusal arose at the same origin.
-fn assert_carried_ih_refusal(name: &str, source: &str) {
-    let root = tempfile::tempdir().expect("refusal output root");
-    let error = emit_below_gate_into(name, source, root.path())
-        .expect_err("a non-tail carried IH must not build a native artifact");
-    let NativeProgramBuildError::Packaging(error) = error else {
-        panic!("{name}: expected an object-emission refusal, got {error:?}");
-    };
-    assert_eq!(
-        error,
-        ken_runtime::ObjectLinkerPackagingError {
-            stage: ken_runtime::ObjectLinkerPackagingStage::ObjectEmission,
-            field: "checked_process_object",
-            reason: concat!(
-                "unsupported runtime-IR lowering: CarriedSelfResumption: ",
-                "a carried induction hypothesis is used in non-tail position ",
-                "(pending ConstructArgument); a jump to the active header would discard ",
-                "that work, and no callable recursor target exists",
-            )
-            .to_owned(),
-            capacity_failure: None,
-            selected_call_integrity: None,
-            source_cause: Some(ken_runtime::cranelift_backend::LoweringCause::Fragment),
-        },
-        "{name}: exact C refusal"
-    );
-    let entries = std::fs::read_dir(root.path())
-        .expect("read refusal output directory")
-        .collect::<Result<Vec<_>, _>>()
-        .expect("list refusal output directory");
-    assert!(
-        entries.is_empty(),
-        "{name}: refusal must leave no object, stub, or starter: {entries:?}"
-    );
+/// Durable invariant: these admitted Process inputs emit a linked starter.
+/// This observes object, stub and executable emission, not whether the
+/// binder-field trap executes on a particular input.
+fn assert_binder_field_artifacts(name: &str, source: &str) {
+    let root = tempfile::tempdir().expect("artifact output root");
+    let built = emit_below_gate_into(name, source, root.path())
+        .unwrap_or_else(|error| panic!("{name}: expected linked artifacts: {error:?}"));
+    assert_eq!(built.artifact.executable_path, root.path().join("ken-starter"));
+    for file in ["ken-entrypoint.o", "ken-entrypoint-main.c", "ken-starter"] {
+        let meta = std::fs::metadata(root.path().join(file))
+            .unwrap_or_else(|error| panic!("{name}: missing {file}: {error}"));
+        assert!(meta.is_file() && meta.len() != 0, "{name}: empty {file}");
+    }
 }
 
 /// Promise class: durable invariant. MEASURED: a real smoke
@@ -262,13 +237,13 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 }
 
 #[test]
-fn px10_argv_alternative_writer_fixture_refuses_non_tail_carried_ih() {
-    assert_refusal_in_census_thread("px10_answer_argv", ARGV_ENV_PIPE);
+fn px10_argv_alternative_writer_fixture_emits_binder_field_artifacts() {
+    assert_artifacts_in_census_thread("px10_answer_argv", ARGV_ENV_PIPE);
 }
 
 #[test]
-fn px10_live_alternative_writer_fixture_refuses_non_tail_carried_ih() {
-    assert_refusal_in_census_thread("px10_answer_live", LIVE_CHILD);
+fn px10_live_alternative_writer_fixture_emits_binder_field_artifacts() {
+    assert_artifacts_in_census_thread("px10_answer_live", LIVE_CHILD);
 }
 
 /// Promise class: durable invariant over these committed source fixtures.
@@ -319,11 +294,11 @@ fn px10_alternative_seats_pass_carried_words_without_assertion() {
                 "{name}: issued-set seat must return its carried word with no schema assertion: {seat:?}");
         }
     });
-    assert_refusal_in_census_thread("px10_answer_argv", ARGV_ENV_PIPE);
+    assert_artifacts_in_census_thread("px10_answer_argv", ARGV_ENV_PIPE);
 }
 
-fn assert_refusal_in_census_thread(name: &'static str, source: &'static str) {
-    in_census_thread(name, move || assert_carried_ih_refusal(name, source));
+fn assert_artifacts_in_census_thread(name: &'static str, source: &'static str) {
+    in_census_thread(name, move || assert_binder_field_artifacts(name, source));
 }
 
 fn in_census_thread(name: &str, run: impl FnOnce() + Send + 'static) {
@@ -424,11 +399,11 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
 }
 
 #[test]
-fn px10_argv_below_process_gate_refuses_non_tail_carried_ih() {
+fn px10_argv_below_process_gate_emits_binder_field_artifacts() {
     let name = "px10_census_argv_env_pipe";
     in_census_thread(name, move || {
         let ((), diagnostics) = ken_runtime::with_static_response_feasibility_diagnostics(|| {
-            assert_carried_ih_refusal(name, ARGV_ENV_PIPE);
+            assert_binder_field_artifacts(name, ARGV_ENV_PIPE);
         });
         let contracts = diagnostics
             .iter()
@@ -444,36 +419,36 @@ fn px10_argv_below_process_gate_refuses_non_tail_carried_ih() {
 }
 
 #[test]
-fn px10_g_erasure_argv_refuses_non_tail_carried_ih() {
-    assert_refusal_in_census_thread("px10_g_erasure_argv", ARGV_ENV_PIPE);
+fn px10_g_erasure_argv_emits_binder_field_artifacts() {
+    assert_artifacts_in_census_thread("px10_g_erasure_argv", ARGV_ENV_PIPE);
 }
 
 #[test]
-fn px10_g_erasure_live_refuses_non_tail_carried_ih() {
-    assert_refusal_in_census_thread("px10_g_erasure_live", LIVE_CHILD);
+fn px10_g_erasure_live_emits_binder_field_artifacts() {
+    assert_artifacts_in_census_thread("px10_g_erasure_live", LIVE_CHILD);
 }
 
 #[test]
-fn px10_g_erasure_null_refuses_non_tail_carried_ih() {
-    assert_null_stdout_refusal("px10_g_erasure_null");
+fn px10_g_erasure_null_emits_binder_field_artifacts() {
+    assert_null_stdout_artifacts("px10_g_erasure_null");
 }
 
 #[test]
-fn px10_relay_argv_fixture_refuses_non_tail_carried_ih() {
-    assert_refusal_in_census_thread("px10_census_relay_argv_env_pipe", ARGV_ENV_PIPE);
+fn px10_relay_argv_fixture_emits_binder_field_artifacts() {
+    assert_artifacts_in_census_thread("px10_census_relay_argv_env_pipe", ARGV_ENV_PIPE);
 }
 
 #[test]
-fn px10_live_child_return_clause_fixture_refuses_non_tail_carried_ih() {
-    assert_refusal_in_census_thread("px10_return_clause_live_child", LIVE_CHILD);
+fn px10_live_child_return_clause_fixture_emits_binder_field_artifacts() {
+    assert_artifacts_in_census_thread("px10_return_clause_live_child", LIVE_CHILD);
 }
 
 #[test]
-fn px10_null_stdout_return_clause_fixture_refuses_non_tail_carried_ih() {
-    assert_null_stdout_refusal("px10_return_clause_null_stdout");
+fn px10_null_stdout_return_clause_fixture_emits_binder_field_artifacts() {
+    assert_null_stdout_artifacts("px10_return_clause_null_stdout");
 }
 
-fn assert_null_stdout_refusal(name: &'static str) {
+fn assert_null_stdout_artifacts(name: &'static str) {
     let body = ARGV_ENV_PIPE.replacen("        ChildPipe)", "        ChildNull)", 1);
     assert_ne!(body, ARGV_ENV_PIPE, "the stdout disposition moved");
     let null = body.replacen(
@@ -481,5 +456,5 @@ fn assert_null_stdout_refusal(name: &'static str) {
         "import Capability.Process.Child (ChildNull,",
         1,
     );
-    in_census_thread(name, move || assert_carried_ih_refusal(name, &null));
+    in_census_thread(name, move || assert_binder_field_artifacts(name, &null));
 }

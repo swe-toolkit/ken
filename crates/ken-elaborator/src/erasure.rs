@@ -9304,6 +9304,7 @@ fn runtime_data_metadata(meta: &DataMetadata) -> RuntimeDataAuditMetadata {
                 argument_count: ctor.argument_count,
                 target_index_count: ctor.target_index_count,
                 recursive_positions: ctor.recursive_positions.clone(),
+                binder_ih_positions: ctor.binder_ih_positions.clone(),
                 lowerability: runtime_lowerability_status(&ctor.lowerability),
             })
             .collect(),

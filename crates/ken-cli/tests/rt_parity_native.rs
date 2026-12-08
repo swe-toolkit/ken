@@ -2903,24 +2903,8 @@ direct_application_control_test!(
     1
 );
 
-/// **Promise class: transition sentinel.** The observation is stated over the
-/// still-emitted pre-D3 edge pairing rather than fixed Cranelift block/value
-/// numbers; D3 retires this observer when it activates the new forward edge.
-///
-/// **MEASURED:** one selected governed tail route records the result delivered
-/// to its unambiguous source-machine resumption seat, that same value on the
-/// active self-resumption jump, the target header's input parameter, and that
-/// same header input directly installed in the exact Ret body environment, in
-/// forward emission order.
-/// **CLAIMED:** the pre-D3 emitted tail route is a directed value-flow edge
-/// rather than four co-emitted endpoints.
-/// **THE GAP:** Cranelift identities are diagnostic only. The feature-only
-/// observation coordinate intentionally preserves the old emitted-path
-/// controls without becoming a sibling production plan; D2's move-only proof
-/// separately owns the future source/sink authority and makes no live-edge
-/// claim. `CoEmissionOnly` preserves its landed aggregate control;
-/// the substantive leg inventory derives one identity-only arm per predicate
-/// leg, so no conjunct borrows another conjunct's negative observation.
+/// Durable predicate discrimination over constructed rows. No emitted route
+/// is observed; a paired live route remains GAP-1.
 type FreshResultPairingLeg = ken_runtime::CheckedIhFreshResultRoutePairingLeg;
 
 fn fresh_result_leg_arm(leg: FreshResultPairingLeg) -> &'static str {
@@ -2943,96 +2927,104 @@ fn fresh_result_leg_arm(leg: FreshResultPairingLeg) -> &'static str {
     }
 }
 
-fn fresh_result_route_pairing_control(leg: Option<FreshResultPairingLeg>) {
-    use ken_runtime::CheckedIhFreshResultRouteObservationMutation as Mutation;
-    let (exact_result, exact) =
-        ken_runtime::with_checked_ih_fresh_result_route_emission_observations(
-            Mutation::Exact,
-            || differential("fs-write-at-offset-single", "rt_write_writable_stage"),
-        );
-    assert!(
-        !exact.is_empty(),
-        "the governed tail-route population must emit"
-    );
-    let paired = |row: &ken_runtime::CheckedIhFreshResultRouteEmissionObservation| {
-        row.is_forward_and_paired()
-    };
-    assert!(
-        exact.iter().all(paired),
-        "every governed tail route must be value-paired in forward order: {exact:#?}"
-    );
+type FreshRow = ken_runtime::CheckedIhFreshResultRouteEmissionObservation;
 
-    if let Some(leg) = leg {
-        let (controlled_result, controlled) =
-            ken_runtime::with_checked_ih_fresh_result_route_emission_observations(
-                Mutation::PairingLegOnly(leg),
-                || differential("fs-write-at-offset-single", "rt_write_writable_stage"),
-            );
-        assert_eq!(
-            controlled.len(),
-            exact.len(),
-            "the {leg:?} control must preserve the selected route population"
-        );
-        assert!(
-            controlled
-                .iter()
-                .all(|row| row.pairing_seats_are_coemitted()),
-            "the {leg:?} control must preserve every optional seat: {controlled:#?}"
-        );
-        assert!(
-            controlled.iter().all(|row| !row.pairing_leg_holds(leg)),
-            "the {leg:?} control must break its named identity: {controlled:#?}"
-        );
-        assert!(
-            controlled.iter().all(|row| FreshResultPairingLeg::ALL
-                .iter()
-                .copied()
-                .filter(|other| *other != leg)
-                .all(|other| row.pairing_leg_holds(other))),
-            "the {leg:?} control must preserve every sibling identity: {controlled:#?}"
-        );
-        assert!(
-            controlled.iter().all(|row| !paired(row)),
-            "deleting the {leg:?} conjunct must expose this control: {controlled:#?}"
-        );
-        assert_eq!(
-            exact_result.native.effect_trace, controlled_result.native.effect_trace,
-            "the {leg:?} observer control must change no emitted behavior"
-        );
-        assert_eq!(
-            exact_result.native.terminal_error, controlled_result.native.terminal_error,
-            "the {leg:?} observer control must preserve the terminal frontier"
-        );
-    } else {
-        let (coemitted_result, coemitted) =
-            ken_runtime::with_checked_ih_fresh_result_route_emission_observations(
-                Mutation::CoEmissionOnly,
-                || differential("fs-write-at-offset-single", "rt_write_writable_stage"),
-            );
-        assert_eq!(
-            coemitted.len(),
-            exact.len(),
-            "the control must preserve the selected route population"
-        );
-        assert!(
-            coemitted.iter().all(|row| {
-                row.source_emitted
-                    && row.active_edge_value.is_some()
-                    && row.header_input_value.is_some()
-                    && row.ret_input_value.is_some()
-                    && !paired(row)
-            }),
-            "co-emitting every seat without value identity must not satisfy pairing: {coemitted:#?}"
-        );
-        assert_eq!(
-            exact_result.native.effect_trace, coemitted_result.native.effect_trace,
-            "observer-only pairing suppression must change no emitted behavior"
-        );
-        assert_eq!(
-            exact_result.native.terminal_error, coemitted_result.native.terminal_error,
-            "observer-only pairing suppression must preserve the terminal frontier"
-        );
+fn constructed_paired_row() -> FreshRow {
+    FreshRow {
+        invocation_origin: "constructed".into(),
+        call_origin: "constructed".into(),
+        callee_origin: "constructed".into(),
+        active_frame_origin: "constructed".into(),
+        expected_ret_case_body_origin: "body".into(),
+        actual_ret_case_body_origin: Some("body".into()),
+        source_emitted: true,
+        source_result_value: Some("v_src".into()),
+        active_edge_value: Some("v_src".into()),
+        active_answer_route: Some("CheckedSelectedRecursor".into()),
+        header_block: Some("block_h".into()),
+        header_input_value: Some("v_hdr".into()),
+        ret_input_value: Some("v_hdr".into()),
+        selected_order: 0,
+        source_order: Some(1),
+        active_edge_order: Some(2),
+        ret_input_order: Some(3),
+        sealed_binder_field: None,
+        sealed_order: None,
     }
+}
+
+// Exhaustive: adding a leg requires an independently broken input here.
+fn break_only(row: &mut FreshRow, leg: FreshResultPairingLeg) {
+    match leg {
+        FreshResultPairingLeg::SourceToActiveEdge => row.active_edge_value = Some("v_other".into()),
+        FreshResultPairingLeg::ActiveAnswerRoute => row.active_answer_route = Some("Direct".into()),
+        FreshResultPairingLeg::HeaderToRetInput => row.ret_input_value = Some("v_other".into()),
+        FreshResultPairingLeg::RetCaseBodyOrigin => row.actual_ret_case_body_origin = Some("other".into()),
+        FreshResultPairingLeg::ForwardEmissionOrder => row.active_edge_order = Some(4),
+    }
+}
+
+fn fresh_result_route_pairing_control(leg: Option<FreshResultPairingLeg>) {
+    let mut row = constructed_paired_row();
+    assert!(row.pairing_seats_are_coemitted());
+    assert!(row.is_forward_and_paired(), "constructed baseline must pair: {row:#?}");
+    if let Some(leg) = leg {
+        break_only(&mut row, leg);
+        assert!(row.pairing_seats_are_coemitted(), "{leg:?}: every seat stays present: {row:#?}");
+        assert!(
+            FreshResultPairingLeg::ALL.iter().copied().filter(|other| *other != leg)
+                .all(|other| row.pairing_leg_holds(other)),
+            "{leg:?}: every sibling identity holds: {row:#?}"
+        );
+        assert!(!row.is_forward_and_paired(), "{leg:?}: deleting this conjunct must expose it: {row:#?}");
+        assert!(!row.pairing_leg_holds(leg), "{leg:?}: the named identity breaks: {row:#?}");
+    } else {
+        row.active_edge_value = Some("v_other".into());
+        row.ret_input_value = Some("v_other2".into());
+        assert!(row.pairing_seats_are_coemitted());
+        assert!(!row.is_forward_and_paired(), "co-emission without value identity must not pair: {row:#?}");
+    }
+}
+
+/// Transition sentinel for the checked fs-write population. The observer
+/// records a positive classified seal; lack of a jump cannot stand in for it.
+/// This is emission evidence, not evidence that trap 77 executed.
+#[test]
+fn checked_ih_fresh_result_live_routes_require_positive_seal() {
+    use ken_runtime::CheckedIhFreshResultRouteObservationMutation as Mutation;
+    in_generated_entry_stack_thread("rt-parity-fresh-result-route-seal", || {
+        let run = |mutation| {
+            ken_runtime::with_checked_ih_fresh_result_route_emission_observations(mutation, || {
+                differential("fs-write-at-offset-single", "rt_write_writable_stage")
+            })
+        };
+        let (result, exact) = run(Mutation::Exact);
+        assert!(exact.iter().all(|row| {
+            row.is_forward_and_paired() ^ row.is_sealed_binder_field()
+        }), "every selected route must pair or positively seal: {exact:#?}");
+        assert_eq!(
+            (
+                exact.iter().filter(|row| row.is_forward_and_paired()).count(),
+                exact.iter().filter(|row| row.is_sealed_binder_field()).count(),
+            ),
+            (0, 10),
+            "fs-write's governed routes must be positively sealed"
+        );
+
+        let (controlled_result, suppressed) = run(Mutation::SealSuppressed);
+        let expected_without_seals: Vec<_> = exact.into_iter().map(|mut row| {
+            row.sealed_binder_field = None;
+            row.sealed_order = None;
+            row
+        }).collect();
+        assert_eq!(suppressed, expected_without_seals,
+            "seal suppression must preserve each selected row's other observations");
+        assert!(suppressed.iter().all(|row| {
+            !row.is_forward_and_paired() && !row.is_sealed_binder_field()
+        }), "absence of a jump does not prove a seal: {suppressed:#?}");
+        assert_eq!(result.native.effect_trace, controlled_result.native.effect_trace);
+        assert_eq!(result.native.terminal_error, controlled_result.native.terminal_error);
+    });
 }
 
 macro_rules! fresh_result_pairing_leg_tests {
@@ -3043,9 +3035,7 @@ macro_rules! fresh_result_pairing_leg_tests {
         $(
             #[test]
             fn $name() {
-                in_generated_entry_stack_thread("rt-parity-fresh-result-route-pairing", || {
-                    fresh_result_route_pairing_control(Some(FreshResultPairingLeg::$leg))
-                });
+                fresh_result_route_pairing_control(Some(FreshResultPairingLeg::$leg));
             }
         )+
     };
@@ -3073,9 +3063,7 @@ fn checked_ih_fresh_result_pairing_leg_roster_covers_all() {
 
 #[test]
 fn checked_ih_fresh_result_coemission_only_is_not_paired() {
-    in_generated_entry_stack_thread("rt-parity-fresh-result-route-pairing", || {
-        fresh_result_route_pairing_control(None)
-    });
+    fresh_result_route_pairing_control(None);
 }
 
 fresh_result_pairing_leg_tests!(
@@ -3453,7 +3441,29 @@ macro_rules! generated_entry_split_checked_case {
     };
 }
 
-// Promise class: transition sentinel. MEASURED: all three D1 marker producers
+#[derive(Clone, Copy)]
+enum D1ControlSite {
+    AppliedInitial,
+    Sealed,
+}
+
+impl D1ControlSite {
+    fn marker(self, control: &str) -> String {
+        match self {
+            Self::AppliedInitial => {
+                format!("RT_ITREE_D1_CONTROL_APPLIED mode={control} frame=1 edge=initial")
+            }
+            Self::Sealed => {
+                format!("RT_ITREE_D1_CONTROL_SEALED mode={control} frame=1 edge=binder-field")
+            }
+        }
+    }
+}
+
+const D1_APPLIED_PREFIX: &str = "RT_ITREE_D1_CONTROL_APPLIED ";
+const D1_SEALED_PREFIX: &str = "RT_ITREE_D1_CONTROL_SEALED ";
+
+// Promise class: transition sentinel. MEASURED: the complete D1 marker population
 // in the child's complete settlement-delimited log. CLAIMED: only authenticated
 // the checked read-route release accounts for the temporarily reached producers. THE GAP:
 // these are compile-time producer events, not executed cross-engine semantics;
@@ -3462,14 +3472,13 @@ macro_rules! generated_entry_split_checked_case {
 fn assert_d1_settlement_footprint(
     stderr: &str,
     mode: &str,
-    control: Option<&str>,
+    control_marker: Option<&str>,
     recursor: Option<&str>,
 ) {
     use std::collections::BTreeMap;
 
     const CONSUMED_PREFIX: &str = "RT_BRACKET_SETTLEMENT_CONSUMED_TAIL ";
     const RECURSOR_PREFIX: &str = "RT_ITREE_D1_RECURSOR_APPLIED ";
-    const CONTROL_PREFIX: &str = "RT_ITREE_D1_CONTROL_APPLIED ";
     let authenticated = stderr.lines()
         .filter_map(|line| line.strip_prefix("RT_D1_AUTHENTICATED_SETTLEMENT_VIS="))
         .map(|value| value.parse::<u32>().expect("numeric checked read-release origin"))
@@ -3482,18 +3491,16 @@ fn assert_d1_settlement_footprint(
     if let Some(recursor) = recursor {
         footprint.insert(format!("RT_ITREE_D1_RECURSOR_APPLIED mode={recursor} frame=1"), 16);
     }
-    if let Some(control) = control {
-        let edge = if mode == "ordinary-read" { "initial" } else { "active" };
-        footprint.insert(format!(
-            "RT_ITREE_D1_CONTROL_APPLIED mode={control} frame=1 edge={edge}"
-        ), 16);
+    if let Some(marker) = control_marker {
+        footprint.insert(marker.to_owned(), 16);
     }
     let mut segments = vec![BTreeMap::<String, usize>::new()];
     let mut actual_non_consumed = BTreeMap::<String, usize>::new();
     for line in stderr.lines().filter(|line| {
         line.starts_with(CONSUMED_PREFIX)
             || line.starts_with(RECURSOR_PREFIX)
-            || line.starts_with(CONTROL_PREFIX)
+            || line.starts_with(D1_APPLIED_PREFIX)
+            || line.starts_with(D1_SEALED_PREFIX)
     }) {
         if line.starts_with(CONSUMED_PREFIX) {
             assert_eq!(line, consumed, "{mode}: unauthenticated D1 settlement");
@@ -3526,9 +3533,8 @@ fn assert_d1_settlement_footprint(
 }
 
 macro_rules! d1_route_case {
-    // `$specialized_tie`: None for a LIVE route whose runtime frame-1 route-control
-    // producer is still emitted (unspecialized -- e.g. the write route); the
-    // producer-reached assertion (APPLIED/RECURSOR_APPLIED) stays. Some(tie) for a
+    // `$specialized_tie`: None for the unspecialized write route; check its
+    // marker population directly. Some(tie) for a
     // read route whose ordinary runtime producer is ELIMINATED by D3's static
     // forward edge (evt_2427xbynt1d2e). Retired for ordinary checked IH;
     // reachable only as the base-path footprint of a settlement-consumed tail
@@ -3548,23 +3554,29 @@ macro_rules! d1_route_case {
                 .env_remove("KEN_RT_ITREE_D1_ROUTE_CONTROL")
                 .env_remove("KEN_RT_ITREE_D1_RECURSOR_ROUTE")
                 .env_remove("RUST_MIN_STACK");
-            let control: Option<&str> = $control;
+            let control: Option<(&str, D1ControlSite)> = $control;
             let recursor: Option<&str> = $recursor;
-            if let Some(control) = control { child.env("KEN_RT_ITREE_D1_ROUTE_CONTROL", control); }
+            if let Some((control, _)) = control { child.env("KEN_RT_ITREE_D1_ROUTE_CONTROL", control); }
             if let Some(recursor) = recursor { child.env("KEN_RT_ITREE_D1_RECURSOR_ROUTE", recursor); }
             let output = child.output().expect("spawn isolated D1 control child");
             // Denotation: the child body's specialized-route native==interpreter parity
             // (or the trap-family for an unspecialized route) must pass.
             assert!(output.status.success(), "{} child failed\nstdout:\n{}\nstderr:\n{}", $mode, String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
             let stderr = String::from_utf8_lossy(&output.stderr);
+            let marker = control.map(|(control, site)| site.marker(control));
             let specialized_tie: Option<&str> = $specialized_tie;
             match specialized_tie {
                 None => {
-                    if let Some(control) = control { assert!(stderr.contains(&format!("RT_ITREE_D1_CONTROL_APPLIED mode={control}")), "{}: the route-control mutation did not reach its real producer: {}", $mode, stderr); }
+                    let markers: Vec<_> = stderr.lines().filter(|line| {
+                        line.starts_with(D1_APPLIED_PREFIX) || line.starts_with(D1_SEALED_PREFIX)
+                    }).collect();
+                    let expected: Vec<_> = marker.as_deref().into_iter()
+                        .flat_map(|marker| [marker; 2]).collect();
+                    assert_eq!(markers, expected, "{}: route-control producer population changed", $mode);
                     if let Some(recursor) = recursor { assert!(stderr.contains(&format!("RT_ITREE_D1_RECURSOR_APPLIED mode={recursor}")), "{}: the recursor-route mutation did not reach its real producer: {}", $mode, stderr); }
                 }
                 Some(_tie) => {
-                    assert_d1_settlement_footprint(&stderr, $mode, control, recursor);
+                    assert_d1_settlement_footprint(&stderr, $mode, marker.as_deref(), recursor);
                 }
             }
         }
@@ -6351,7 +6363,7 @@ fn assert_d1_route_control_child() {
 d1_route_case!(
     d1_route_control_drop_read,
     "drop-read",
-    Some("active-checked-to-direct"),
+    Some(("active-checked-to-direct", D1ControlSite::Sealed)),
     None,
     Some(
         "D3-specialized read: runtime active checked->direct word eliminated; static route fail-closed by forward_ret ProjectionDisagreement+WrongMember; denotation by child-body parity; mechanism kept live by drop_write"
@@ -6360,14 +6372,14 @@ d1_route_case!(
 d1_route_case!(
     d1_route_control_drop_write,
     "drop-write",
-    Some("active-checked-to-direct"),
+    Some(("active-checked-to-direct", D1ControlSite::Sealed)),
     None,
     None
 );
 d1_route_case!(
     d1_route_control_unknown_read,
     "unknown-read",
-    Some("active-checked-to-unknown"),
+    Some(("active-checked-to-unknown", D1ControlSite::Sealed)),
     None,
     Some(
         "D3-specialized read: runtime active checked->unknown word eliminated; static route fail-closed by forward_ret WrongMember+WrongSource; denotation by child-body parity"
@@ -6376,7 +6388,7 @@ d1_route_case!(
 d1_route_case!(
     d1_route_control_ordinary_read,
     "ordinary-read",
-    Some("initial-direct-to-unknown"),
+    Some(("initial-direct-to-unknown", D1ControlSite::AppliedInitial)),
     None,
     Some(
         "D3-specialized read: runtime initial direct->unknown word eliminated; static route fail-closed by forward_ret WrongMember+WrongSource; denotation by child-body parity"
@@ -6394,7 +6406,7 @@ d1_route_case!(
 d1_route_case!(
     d1_route_control_misroute_direct_read,
     "misroute-direct-read",
-    Some("active-direct-to-checked"),
+    Some(("active-direct-to-checked", D1ControlSite::Sealed)),
     Some("drop-checked-frame-1"),
     Some(
         "D3-specialized read: runtime active direct->checked word + recursor drop eliminated; static route fail-closed by forward_ret WrongSource+ProducerSourceFromEntry; denotation by child-body parity"
