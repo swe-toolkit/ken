@@ -10483,6 +10483,7 @@ mod px7l_tests {
             target_index_count: 0,
             recursive_positions: Vec::new(),
             lifted_ih_positions: Vec::new(),
+            support_evidence: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         }

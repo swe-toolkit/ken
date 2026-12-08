@@ -807,6 +807,7 @@ fn data_match_package(package_name: &str) -> (CheckedCorePackage, StableSymbol) 
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -816,6 +817,7 @@ fn data_match_package(package_name: &str) -> (CheckedCorePackage, StableSymbol) 
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],

@@ -310,6 +310,7 @@ pub struct CheckedCoreConstructorView {
     pub target_index_count: usize,
     pub recursive_positions: Vec<usize>,
     pub lifted_ih_positions: Vec<usize>,
+    pub support_evidence: Vec<SupportEvidence>,
     pub constructor_lowerability: LowerabilityStatus,
     pub family_lowerability: LowerabilityStatus,
 }
@@ -1232,7 +1233,15 @@ pub struct ConstructorMetadata {
     pub lifted_ih_positions: Vec<usize>,
     /// Fields whose checked kernel recursive shape is `RecursiveShape::Pi`.
     pub binder_ih_positions: Vec<usize>,
+    /// In generated support evidence order; empty for ordinary constructors.
+    pub support_evidence: Vec<SupportEvidence>,
     pub lowerability: LowerabilityStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SupportEvidence {
+    pub source_position: usize,
+    pub direct_leaf: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2441,6 +2450,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2450,6 +2460,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2470,6 +2481,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2479,6 +2491,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: vec![0],
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2499,6 +2512,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2508,6 +2522,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2528,6 +2543,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2537,6 +2553,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     recursive_positions: vec![1],
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2999,6 +3016,14 @@ fn encode_data_metadata_map(
                 out.seq_len(ctor.binder_ih_positions.len());
                 for pos in &ctor.binder_ih_positions {
                     out.u64(*pos as u64);
+                }
+            }
+            if !ctor.support_evidence.is_empty() {
+                out.tag("support_evidence");
+                out.seq_len(ctor.support_evidence.len());
+                for evidence in &ctor.support_evidence {
+                    out.u64(evidence.source_position as u64);
+                    out.u64(u64::from(evidence.direct_leaf));
                 }
             }
             ctor.lowerability.encode(out);
@@ -4904,6 +4929,7 @@ pub(crate) fn checked_constructor_view_from_metadata(
         target_index_count: ctor.target_index_count,
         recursive_positions: ctor.recursive_positions.clone(),
         lifted_ih_positions: ctor.lifted_ih_positions.clone(),
+        support_evidence: ctor.support_evidence.clone(),
         constructor_lowerability: ctor.lowerability.clone(),
         family_lowerability: data.lowerability.clone(),
     })
@@ -6693,6 +6719,7 @@ mod tests {
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
                         binder_ih_positions: Vec::new(),
+                        support_evidence: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -6702,6 +6729,7 @@ mod tests {
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
                         binder_ih_positions: Vec::new(),
+                        support_evidence: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
@@ -7862,6 +7890,7 @@ mod tests {
                 target_index_count: 0,
                 recursive_positions: Vec::new(),
                 lifted_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             })
@@ -8962,6 +8991,7 @@ mod tests {
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
                         binder_ih_positions: Vec::new(),
+                        support_evidence: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -8971,6 +9001,7 @@ mod tests {
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
                         binder_ih_positions: Vec::new(),
+                        support_evidence: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
@@ -8991,6 +9022,7 @@ mod tests {
                         recursive_positions: Vec::new(),
                         lifted_ih_positions: Vec::new(),
                         binder_ih_positions: Vec::new(),
+                        support_evidence: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -9000,6 +9032,7 @@ mod tests {
                         recursive_positions: vec![0],
                         lifted_ih_positions: Vec::new(),
                         binder_ih_positions: Vec::new(),
+                        support_evidence: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
@@ -9312,6 +9345,7 @@ mod tests {
             .unwrap()
             .package;
         assert!(package.artifact.semantic.omega_erasure_plans.is_empty());
+        assert!(package.artifact.semantic.all_support_origins.is_empty());
         // Captured from the pre-W3 v0 emitter on origin/main 337faba62.
         assert_eq!(package.core_semantic_hash, 0x3c35_abb3_d8de_b8ea);
         assert_eq!(package.artifact_hash, 0x23d4_d551_775c_12cd);
@@ -9319,6 +9353,41 @@ mod tests {
         let target = StableSymbol::declaration("fixture", &["Core"], "Bool");
         consume_checked_core_package_for_target(&package, [&target])
             .expect("earlier v0 remains inspectable without raw source");
+    }
+
+    /// The Direct bit grants authority to erase a support field as a lifted
+    /// host result. Changing that bit alone must change the checked identity.
+    #[test]
+    fn checked_support_direct_leaf_bit_changes_the_semantic_hash() {
+        let support = StableSymbol::declaration("fixture", &[], "Bag#1");
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        semantic.all_support_origins.insert(
+            support.clone(),
+            StableSymbol::declaration("fixture", &[], "Bag"),
+        );
+        semantic.data_metadata.insert(support.clone(), DataMetadata {
+            parameter_count: 2,
+            index_count: 1,
+            constructors: vec![ConstructorMetadata {
+                symbol: StableSymbol::new(SymbolNamespace::Constructor,
+                    vec!["fixture".into(), "Bag#1".into(), "ctor_0".into()]),
+                argument_count: 2,
+                target_index_count: 1,
+                recursive_positions: vec![],
+                lifted_ih_positions: vec![],
+                support_evidence: vec![SupportEvidence {
+                    source_position: 0,
+                    direct_leaf: true,
+                }],
+                lowerability: LowerabilityStatus::Supported,
+            }],
+            eliminator: LowerabilityStatus::Supported,
+            lowerability: LowerabilityStatus::Supported,
+        });
+        let direct = semantic_fingerprint(&semantic);
+        semantic.data_metadata.get_mut(&support).unwrap().constructors[0]
+            .support_evidence[0].direct_leaf = false;
+        assert_ne!(semantic_fingerprint(&semantic), direct);
     }
 
     /// Promise class: durable invariant (46 §§3.1, 4; W3 hash case).

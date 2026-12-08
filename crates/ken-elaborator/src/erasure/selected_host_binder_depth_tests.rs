@@ -119,6 +119,7 @@ fn selected_host_fixture() -> SelectedHostFixture {
                     recursive_positions: Vec::new(),
                     lifted_ih_positions: Vec::new(),
                     binder_ih_positions: Vec::new(),
+                    support_evidence: Vec::new(),
                     lowerability: checked_core::LowerabilityStatus::Supported,
                 }],
                 eliminator: checked_core::LowerabilityStatus::Supported,
@@ -353,6 +354,7 @@ fn runtime_selected_take_stdin_preserves_child_and_adds_fd_zero() {
                 recursive_positions: Vec::new(),
                 lifted_ih_positions: Vec::new(),
                 binder_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 lowerability: checked_core::LowerabilityStatus::Supported,
             });
     }

@@ -20,7 +20,7 @@ use crate::checked_core::{
     AssumptionTrustMetadata, BodyTypeArguments, CanonicalEncodingError, CheckedCoreArtifactInputs,
     CheckedCoreBodyTerm, CheckedCoreBodyViewError, CheckedCoreBodyViewSelection,
     CheckedCorePackage, CheckedCorePackageError, CheckedCorePackageHeader,
-    CheckedCoreSemanticInputs, ConstructorMetadata, DataMetadata, LowerabilityStatus,
+    CheckedCoreSemanticInputs, ConstructorMetadata, DataMetadata, LowerabilityStatus, SupportEvidence,
     ObligationMetadata, ObligationStatus, PartialityMetadata, PrimitiveMetadata,
     PrimitiveReductionMetadata, RecursionAdmission, RecursionMetadata, StableSymbol,
     StableSymbolTable, SymbolNamespace, ValidatedCheckedCorePackage,
@@ -5726,10 +5726,12 @@ fn add_data_metadata(
             .entry(family.clone())
             .or_insert(LowerabilityStatus::Supported);
 
+        let support_origin = env.env.all_support_origin(ind.id);
         let constructors = ind
             .constructors
             .iter()
-            .filter_map(|constructor| {
+            .enumerate()
+            .filter_map(|(ordinal, constructor)| {
                 let symbol = symbols.get(&constructor.id).cloned()?;
                 let recursive_positions: Vec<usize> = constructor
                     .args
@@ -5748,7 +5750,7 @@ fn add_data_metadata(
                     .filter(|shape| matches!(shape.shape, ken_kernel::inductive::RecursiveShape::Pi { .. }))
                     .map(|shape| shape.position)
                     .collect()).unwrap_or_default();
-                let (lifted_ih_positions, binder_ih_positions, lowerability) = match shape_positions {
+                let (lifted_ih_positions, binder_ih_positions, mut lowerability) = match shape_positions {
                     Some(shape_positions)
                         if recursive_positions.iter().all(|p| shape_positions.contains(p)) =>
                     {
@@ -5766,6 +5768,34 @@ fn add_data_metadata(
                         },
                     ),
                 };
+                let mut support_evidence = Vec::new();
+                if support_origin.is_some() {
+                    let evidence = ken_kernel::inductive::all_support_evidence_positions(
+                        &env.env, ind.id, ordinal,
+                    )
+                    .ok()
+                    .and_then(|positions| {
+                        let fields = constructor.args.len().checked_sub(positions.len())?;
+                        positions.into_iter().enumerate().map(|(k, source_position)| {
+                            if source_position >= fields {
+                                return None;
+                            }
+                            let binder = fields + k;
+                            // The predicate is the last support parameter. The
+                            // Direct carrier applies it to the exact source field.
+                            let direct_leaf = matches!(&constructor.args[binder],
+                                Term::App(f, a) if matches!(**f, Term::Var(i) if i == binder)
+                                    && matches!(**a, Term::Var(j) if j == binder - 1 - source_position));
+                            Some(SupportEvidence { source_position, direct_leaf })
+                        }).collect::<Option<Vec<_>>>()
+                    });
+                    match evidence {
+                        Some(evidence) => support_evidence = evidence,
+                        None => lowerability = LowerabilityStatus::Unsupported {
+                            reason: "kernel support evidence positions disagree with the constructor telescope".into(),
+                        },
+                    }
+                }
                 semantic
                     .lowerability
                     .entry(symbol.clone())
@@ -5777,6 +5807,7 @@ fn add_data_metadata(
                     recursive_positions,
                     lifted_ih_positions,
                     binder_ih_positions,
+                    support_evidence,
                     lowerability,
                 })
             })
@@ -5792,7 +5823,7 @@ fn add_data_metadata(
                 lowerability: LowerabilityStatus::Supported,
             },
         );
-        if let Some((origin, _, _)) = env.env.all_support_origin(ind.id) {
+        if let Some((origin, _, _)) = support_origin {
             if let Some(origin) = symbols.get(&origin) {
                 semantic.all_support_origins.insert(family, origin.clone());
             }
@@ -8236,6 +8267,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             target_index_count: 0,
             recursive_positions: vec![0],
             lifted_ih_positions: Vec::new(),
+            support_evidence: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };
@@ -8385,6 +8417,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 target_index_count: 0,
                 recursive_positions,
                 lifted_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8620,6 +8653,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 target_index_count: 1,
                 recursive_positions,
                 lifted_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8669,6 +8703,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 target_index_count: 0,
                 recursive_positions: vec![],
                 lifted_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             },
@@ -8768,6 +8803,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             target_index_count: 0,
             recursive_positions: Vec::new(),
             lifted_ih_positions: Vec::new(),
+            support_evidence: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };
