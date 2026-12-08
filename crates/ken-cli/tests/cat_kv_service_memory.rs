@@ -306,9 +306,13 @@ fn versioned_round_trip() {
 fn put_one_kib_body_and_read_back() {
     let mut run = Run::start();
     let mut peer = run.client();
-    let value = "0123456789".repeat(100);
-    let body = format!(r#"{{"replace":0,"value":"{value}"}}"#);
-    assert_eq!(body.len(), 1024);
+    let prefix = r#"{"replace":0,"value":""#;
+    let suffix = r#""}"#;
+    let value: String = ('0'..='9')
+        .cycle()
+        .take(1024 - prefix.len() - suffix.len())
+        .collect();
+    let body = format!("{prefix}{value}{suffix}");
     // This debug PUT took 65 s from send to reply locally. Round twice that
     // up to a full minute; keep the ordinary watchdog for the GET and EOF.
     let put_reply_budget = Duration::from_secs(180);
