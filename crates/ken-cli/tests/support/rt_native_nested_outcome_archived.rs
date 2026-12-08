@@ -9,7 +9,8 @@ use ken_runtime::boundary_resource_profile::{
     RuntimeResourceLimitsV2,
 };
 use ken_runtime::{
-    CanonicalOutcomeV1, CanonicalReplyV1, EffectEvent, ResourceErrorV1, SemanticErrorV1,
+    CanonicalOutcomeV1, CanonicalReplyV1, CanonicalRequestV1, EffectEvent, ResourceErrorV1,
+    SemanticErrorV1,
 };
 
 use super::ordered_stream;
@@ -60,9 +61,40 @@ fn seed_tree(parent: &Path, name: &str) -> PathBuf {
     root
 }
 
-/// Preserve every event and its order. As in the D0 comparator used for the
-/// archive, the only quotient is resource identity by successful acquisition
-/// ordinal, applied to bindings, acquired replies and settlements.
+/// The archived directory fixture prints one `batch ` line per RawDir batch.
+/// Only token order within a batch is unspecified. Preserve multiplicity,
+/// kind, spacing, line order, and the `batch end` and `batch err` lines.
+fn canonical_dir_batch(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for line in bytes.split_inclusive(|&byte| byte == b'\n') {
+        if let Some(body) = line
+            .strip_prefix(b"batch ")
+            .and_then(|body| body.strip_suffix(b" \n"))
+        {
+            let mut tokens: Vec<_> = body.split(|&byte| byte == b' ').collect();
+            if tokens.iter().all(|token| {
+                token
+                    .iter()
+                    .rposition(|&byte| byte == b':')
+                    .is_some_and(|colon| colon > 0 && colon + 1 < token.len())
+            }) {
+                tokens.sort_unstable();
+                out.extend_from_slice(b"batch ");
+                for token in tokens {
+                    out.extend_from_slice(token);
+                    out.push(b' ');
+                }
+                out.push(b'\n');
+                continue;
+            }
+        }
+        out.extend_from_slice(line);
+    }
+    out
+}
+
+/// Preserve every event and its order, modulo acquisition identity by ordinal
+/// and the entry order within each RawDir batch.
 fn normalized_trace(events: &[EffectEvent]) -> Vec<EffectEvent> {
     let mut acquisitions = BTreeMap::new();
     for event in events {
@@ -90,6 +122,9 @@ fn normalized_trace(events: &[EffectEvent]) -> Vec<EffectEvent> {
         for (_, identity) in &mut event.resource_bindings {
             normalize(identity);
         }
+        if let CanonicalRequestV1::ConsoleWrite { bytes, .. } = &mut event.request {
+            *bytes = canonical_dir_batch(bytes);
+        }
         match &mut event.outcome {
             CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceAcquired {
                 identity, ..
@@ -99,6 +134,9 @@ fn normalized_trace(events: &[EffectEvent]) -> Vec<EffectEvent> {
             )) => normalize(identity),
             CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceSettlement(settlement)) => {
                 normalize(&mut settlement.identity);
+            }
+            CanonicalOutcomeV1::Success(CanonicalReplyV1::DirectoryEntries(entries)) => {
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
             }
             _ => {}
         }
@@ -138,14 +176,20 @@ fn check_row(
             .expect("interpreter observation");
             assert_eq!(reference.exit_status, 0, "interpreter exit status");
             assert_eq!(reference.terminal_error, None, "interpreter terminal error");
-            assert_eq!(reference.stdout, stdout, "interpreter stdout");
-            let reference_stream = ordered_stream(&reference, releases);
+            let reference_stdout = canonical_dir_batch(&reference.stdout);
+            assert_eq!(
+                reference_stdout,
+                canonical_dir_batch(stdout),
+                "interpreter stdout"
+            );
+            let reference_stream = canonical_dir_batch(&ordered_stream(&reference, releases));
+            let expected_stream = canonical_dir_batch(expected);
             assert_eq!(
                 reference_stream,
-                expected,
+                expected_stream,
                 "interpreter chronology: observed {:?}, expected {:?}",
                 String::from_utf8_lossy(&reference_stream),
-                String::from_utf8_lossy(expected),
+                String::from_utf8_lossy(&expected_stream),
             );
 
             let artifact = ken_cli::build_native_program_with_roots(
@@ -171,11 +215,15 @@ fn check_row(
                 native.exit_status, reference.exit_status,
                 "native exit status"
             );
-            assert_eq!(native.stdout, reference.stdout, "native stdout");
+            assert_eq!(
+                canonical_dir_batch(&native.stdout),
+                reference_stdout,
+                "native stdout"
+            );
             assert_eq!(native.stderr, reference.stderr, "native stderr");
             assert_eq!(native.terminal_error, reference.terminal_error);
             assert_eq!(native.terminal_exit, reference.terminal_exit);
-            let native_stream = ordered_stream(&native, releases);
+            let native_stream = canonical_dir_batch(&ordered_stream(&native, releases));
             assert_eq!(
                 native_stream,
                 reference_stream,
