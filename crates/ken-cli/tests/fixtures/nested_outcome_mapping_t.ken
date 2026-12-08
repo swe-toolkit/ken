@@ -1,0 +1,27 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Mapping (Anonymous)
+import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult, withMapping)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
+  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure AFull Unit MkUnit)
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+        (withMapping AFull Unit Unit (Anonymous (64 : Int)) MappingProt.ReadWrite (λmapping. passed))
+        (λoutcome.
+          match outcome {
+            Err _ ↦ host_bind AFull Unit ExitCode (say (t "mapping acquire-err")) (λ_. host_pure AFull ExitCode (ExitCode.Failure 3));
+            Ok _ ↦ host_bind AFull Unit ExitCode (say (t "mapping ok")) (λ_. host_pure AFull ExitCode ExitCode.Success)
+          })
+  }
