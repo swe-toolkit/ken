@@ -18943,6 +18943,12 @@ impl<'a> Lowering<'a> {
             std::ops::ControlFlow::Break(dead) => return Ok(dead),
             std::ops::ControlFlow::Continue(args) => args,
         };
+        if lowered_args
+            .iter()
+            .any(|arg| matches!(arg, LoweringOperand::Specialized(Lowered::RecursiveBackedge)))
+        {
+            return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
+        }
         if let Some(row) = self
             .static_transition_plan
             .deferred_response_at_vis(static_origin)?

@@ -4916,15 +4916,15 @@ enum LoweringOperand {
     Residual(CarriedResidualWord),
 }
 
-/// A protocol-only child terminates its enclosing strict expression.
-/// Preserve the operand for the result protocol, never a value transfer.
+/// A trapped child terminates its enclosing strict expression: the trap
+/// word is written and the block is sealed, so the rest is dead. Propagate it.
+/// `RecursiveBackedge` is deliberately NOT propagated here: in an argument it
+/// means a self-resumption was emitted from non-tail position, and each site
+/// keeps its pre-A handling (refusal at transfer, or the explicit Construct
+/// propagation in `lower_expr`).
 fn protocol_only_child(op: &LoweringOperand) -> Option<LoweringOperand> {
     match op {
-        LoweringOperand::Specialized(value)
-            if matches!(value.boundary_disposition(), BoundaryDisposition::ProtocolOnly { .. }) =>
-        {
-            Some(op.clone())
-        }
+        LoweringOperand::Specialized(Lowered::Trap(_)) => Some(op.clone()),
         LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) | LoweringOperand::Residual(_) => None,
     }
 }
