@@ -65,3 +65,16 @@ change.
   - an input-dependent R2 row runs.
   The named input is the N0001 closure-crossing refusal: a
   constant-motive match whose result type is a function.
+- **Rows moved from NESTED-INDUCTIVE** (Architect `evt_2k55hwecqjkss`
+  and `evt_6nmff3hqp38y2`; Steward `evt_2t3rfwmk2wev3` and
+  `evt_1f8s7w0n08da2`). NESTED-INDUCTIVE pins these as refusals; this WP
+  turns them into runs:
+  - a8, t0, ta and t2e run native at 12 with exec = run;
+  - the four nc14 rows regain their native halves: the checked-erasure
+    declaration set, liftrose's plan, emission and forwarding assertions,
+    and the D2 transition control, plus a native run at the interpreter's
+    value.
+  Two more named inputs: a nested-field match elaborated as a Match over
+  the auxiliary family with the lifted binder as scrutinee (a8,
+  `Tree::Node` lifted=[0]); and t0's deepen locate (`Node` direct=[]
+  lifted=[1], `Match(List#1, Var(2))`).

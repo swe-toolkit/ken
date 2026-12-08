@@ -92,3 +92,19 @@ rows. No kernel, surface, spec, catalog or example change.
 - **Scope as revised by the Architect.** D0 classification, D1
   JoinedProducerResult, the parity rows and the revised m1 and m2 pins.
   D3 and D4 are dropped.
+
+## Symptom inventory
+
+Append one line per hard stop; never rewrite history. Architect, stop 3
+(evt_6y6g5k6e9rdw6): the three entries are independent. Entries 1 and 2
+are the planner's context-population question, closed structurally by D4;
+entry 3 is the erasure route classifier.
+
+1. v6 N0003 at `aggregates.rs:5795`: a unit that stores its own checked
+   IH has no generated context. Keyed on which units own a call.
+2. D3's store-only context, minted in the causal stage, collided with
+   response phase A rows. Keyed on the producer stage of the context
+   plane.
+3. D0 case (b) routes a data Match with no performing leaf as a performed
+   scrutinee. Keyed on the arms' syntactic form rather than on whether a
+   performing leaf is present.
