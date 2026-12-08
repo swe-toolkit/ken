@@ -1,10 +1,9 @@
 //! `RT-LEXICAL-R3` **C2-source** — the mixed nested/W-style candidate, and the
 //! boundary walk Architect `evt_10ayk8fbjsz74` authorized over it.
 //!
-//! **This is an AUTHORIZED ATTEMPT, not a claim that every gate passes.** The
-//! ruling is explicit that a stop with the exact boundary named is a complete
-//! result. Gates 1-3 and gate 4a are positive and asserted below. Gate 4b is
-//! still unreached.
+//! The source must still elaborate with the mixed shape, but native lowering
+//! refuses the outer `LiftNode` branch's live lifted IH. The separate gate 4b
+//! feature-identity control below does not use the C2 source.
 //!
 //! ## The candidate
 //!
@@ -28,55 +27,25 @@
 //! Motive stays Type-classified; the Omega spelling is deliberately not used, so
 //! nothing here conflates the producer question with proof erasure.
 //!
-//! ## The walk
+//! ## Refusal boundary
 //!
-//! | gate | what it asks | result |
-//! |---|---|---|
-//! | 1 | checked mixed match exists, classified computational via the selector branch | **POSITIVE**, asserted |
-//! | 2 | `Fork` branch has a recursive position but no recursive-range reference | **POSITIVE**, asserted |
-//! | 3 | erased Runtime IR retains that match and `Fork`'s recursive-position identity | **POSITIVE**, asserted |
-//! | 4a | compiler-derived IH slots/calls and validated oriented plan | **POSITIVE**, asserted |
-//! | 4b | existing Runtime static-fusion planner population | not reached |
-//! | 5 | `R3` composed-seat arrival for the `Fork` branch | not reached |
-//! | 6 | shared transport, `ConstructorChild` resolution, consume-once, green close | not reached |
-//!
-//! ## GATE 4a — THE RET-PAYLOAD RELATION
-//!
-//! The compiler-owned pre-object preparation seam now makes the plan-bearing
-//! path readable without entering object emission. The C2 source below extends
-//! the original fixture with a real `main` whose `ProcessInput` selects the
-//! value passed to `liftSize`; it cannot fold to `[main]`.
-//!
-//! Normalization places the mixed computational match inside the checked HostIO
-//! `Ret` payload. That payload now uses the existing plan-aware value lowering,
-//! so all three compiler-derived slot templates are consumed exactly once and
-//! preparation returns the immutable planned Runtime program. No caller-authored
-//! plan or marker was introduced, and no classifier, checker, marker,
-//! enumeration, fusion candidate, Runtime representation, ledger, or
-//! closure-boundary mechanism was changed. Gate 4b and gates 5-6 remain
-//! unreached; production remains unarmed.
-//!
-//! ## Promise class
-//!
-//! **Durable invariant** for gates 1-4a: they assert relations — the existence of
-//! a classifier-earning selector branch, and a sibling branch that carries a
-//! recursive position while referencing none of it — which any extension
-//! preserving the mixed shape keeps green. Gate 4a additionally requires the
-//! production preparation to consume the compiler-derived slot population and
-//! return successfully.
-//!
-//! No classifier, checker, marker, oriented plan, planner census, fusion
-//! candidate, ledger, or Runtime mechanism is touched. Production stays unarmed.
+//! Gates 1–3 establish the checked `liftSize` body and the exact erasure
+//! refusal. Gate 4a checks the same refusal in native preparation, where the
+//! input-dependent `liftSize` match survives inside `main` after inlining.
+//! These are transition sentinels: retire the refusal pins when native
+//! lifted-IH realization has an executed, input-dependent parity witness.
+//! Preparation alone does not establish native execution.
 
 use ken_elaborator::checked_core::{
     CheckedCoreBodyTerm, CheckedCoreBodyViewSelection, CheckedCoreMatchBranchView,
     CheckedCoreMatchView, StableSymbol, SymbolNamespace, checked_core_body_view_for_selection,
 };
 use ken_elaborator::compiler_driver::{
-    CompilerManifest, CompilerSource, CompilerTargetKind, TargetSelector,
+    CompilerDriverError, CompilerManifest, CompilerSource, CompilerTargetKind,
+    NativeProgramBuildError, TargetSelector,
     compile_ken_package_sources, compile_native_program_sources, prepare_native_program_sources,
 };
-use ken_elaborator::erasure::erase_checked_core_package_for_target;
+use ken_elaborator::erasure::{ErasureError, erase_checked_core_package_for_target};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -218,81 +187,8 @@ fn recursive_range_occurrences(branch: &CheckedCoreMatchBranchView) -> Vec<usize
         .collect()
 }
 
-fn runtime_recursive_runs(expr: &ken_runtime::RuntimeExpr, out: &mut Vec<Vec<usize>>) {
-    use ken_runtime::RuntimeExpr as R;
-    match expr {
-        R::ComputationalMatch {
-            scrutinee, cases, ..
-        } => {
-            runtime_recursive_runs(scrutinee, out);
-            for case in cases {
-                if !case.recursive_positions.is_empty() {
-                    out.push(case.recursive_positions.clone());
-                }
-                runtime_recursive_runs(&case.body, out);
-            }
-        }
-        R::Match {
-            scrutinee, cases, ..
-        } => {
-            runtime_recursive_runs(scrutinee, out);
-            for case in cases {
-                runtime_recursive_runs(&case.body, out);
-            }
-        }
-        R::CheckedComputationalIHSlots { body, .. }
-        | R::CheckedComputationalIHInvocation { body, .. }
-        | R::CheckedJoinSite { body, .. }
-        | R::CheckedSubcontinuationFrame { body, .. }
-        | R::CheckedRecursiveInvocation { body, .. }
-        | R::Closure { body, .. }
-        | R::LexicalClosure { body, .. }
-        | R::Project { record: body, .. } => runtime_recursive_runs(body, out),
-        R::Let { value, body } => {
-            runtime_recursive_runs(value, out);
-            runtime_recursive_runs(body, out);
-        }
-        R::If {
-            scrutinee,
-            then_expr,
-            else_expr,
-        } => {
-            runtime_recursive_runs(scrutinee, out);
-            runtime_recursive_runs(then_expr, out);
-            runtime_recursive_runs(else_expr, out);
-        }
-        R::PrimitiveCall { args, .. } | R::Construct { args, .. } => {
-            for a in args {
-                runtime_recursive_runs(a, out);
-            }
-        }
-        R::Record { fields } => {
-            for (_, v) in fields {
-                runtime_recursive_runs(v, out);
-            }
-        }
-        R::Call { callee, args } => {
-            runtime_recursive_runs(callee, out);
-            for a in args {
-                runtime_recursive_runs(a, out);
-            }
-        }
-        R::Effect {
-            capability, args, ..
-        } => {
-            if let Some(k) = capability {
-                runtime_recursive_runs(&k.value, out);
-            }
-            for a in args {
-                runtime_recursive_runs(a, out);
-            }
-        }
-        _ => {}
-    }
-}
-
 #[test]
-fn c2_source_mixed_branch_walk_gates_one_to_three() {
+fn c2_checked_lift_size_refuses_live_lifted_ih_in_erasure() {
     let package_name = "r3_c2_mixed_pkg";
     let target = decl_symbol(package_name, "liftSize");
 
@@ -402,42 +298,24 @@ fn c2_source_mixed_branch_walk_gates_one_to_three() {
          lawfully sitting inside a match another branch classified"
     );
 
-    // ---- GATE 3: the shape SURVIVES erasure, including Fork's identity.
-    let program =
-        erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter())
-            .expect("GATE 3: the mixed closure erases");
-    let mut runs = Vec::new();
-    for d in &program.declarations {
-        if let ken_runtime::RuntimeDeclarationKind::Transparent { body } = &d.kind {
-            runtime_recursive_runs(body, &mut runs);
+    // MEASURED: the checked liftSize closure refuses erasure at LiftNode.
+    // CLAIMED: a live lifted IH does not become an ordinary runtime binder.
+    // THE GAP: native preparation can inline liftSize; gate 4a checks that path.
+    match erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter()) {
+        Err(ErasureError::ExpressionLowering { symbol, lane, reason }) => {
+            assert_eq!(symbol, target);
+            assert_eq!(lane, "nested_lifted_ih_use");
+            assert_eq!(reason, format!(
+                "branch for constructor ctor:{package_name}::LiftRose::LiftNode uses an IH in a lifted method telescope"
+            ));
         }
+        Err(other) => panic!("GATE 3: unexpected erasure error: {other:?}"),
+        Ok(_) => panic!("GATE 3: native erasure admitted a live lifted IH"),
     }
-    assert!(
-        runs.contains(&vec![2, 3]),
-        "GATE 3: the erased ComputationalMatch retains the selector branch's recursive run"
-    );
-    assert!(
-        runs.contains(&vec![1]),
-        "GATE 3: the erased ComputationalMatch ALSO retains the Fork branch's recursive-position \
-         identity -- the selected-argument branch survives to Runtime IR as itself"
-    );
-
-    // Gate 4a is asserted by the production preparation control below.
 }
 
-/// Durable invariant for the ordered gate-4a relation.
-///
-/// MEASURED: this real-source C2 witness reaches production preparation, whose
-/// total-consumption validator accepts all compiler-derived slot templates.
-///
-/// CLAIMED: a computational match normalized into a checked HostIO `Ret` payload
-/// retains the same slot population through plan-aware value lowering.
-///
-/// THE GAP: successful preparation alone could be a zero-slot false green. The
-/// decoded production plan below therefore asserts the exact three templates,
-/// their marker binding, and their path through the selected `Ret` payload.
 #[test]
-fn c2_gate_4a_preparation_consumes_every_compiler_derived_slot() {
+fn c2_gate_4a_preparation_refuses_inlined_lift_size_lifted_ih() {
     let package_name = "r3_c2_mixed_native_pkg";
     let native_source = C2_MIXED_SOURCE.replacen(
         "program capabilities FS APartial\n",
@@ -445,65 +323,24 @@ fn c2_gate_4a_preparation_consumes_every_compiler_derived_slot() {
         1,
     );
     let roots = vec![PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
-    let preparation = prepare_native_program_sources(
+    // MEASURED: the production pre-object path refuses the lifted IH under main.
+    // CLAIMED: normalizing liftSize into its caller does not bypass the refusal.
+    // THE GAP: the checked-body gate above pins the offending LiftNode branch
+    // before inlining; the driver's outward diagnostic names the inlined owner.
+    match prepare_native_program_sources(
         package_name,
         vec![CompilerSource::new("src/main.ken", native_source).with_roots(roots)],
-    )
-    .expect("input-dependent C2 reaches an immutable pre-object preparation");
-
-    let plan_key = StableSymbol::new(
-        SymbolNamespace::Metadata,
-        vec![
-            package_name.to_string(),
-            "OrientedSubcontinuationPlanV1".to_string(),
-        ],
-    )
-    .to_string();
-    let plan_bytes = preparation
-        .runtime_program()
-        .erased_core
-        .metadata
-        .checked_core
-        .metadata
-        .get(&plan_key)
-        .expect("preparation carries its oriented plan metadata");
-    let plan = ken_runtime::OrientedSubcontinuationPlanV1::decode(plan_bytes)
-        .expect("production emits a valid oriented plan");
-    let mut supplied_and_consumed = plan
-        .computational_ih_slots
-        .iter()
-        .map(|slot| {
-            (
-                slot.slot_template_id,
-                slot.checked_match_ordinal,
-                slot.recursive_position,
-                slot.method_binder_ordinal,
-            )
-        })
-        .collect::<Vec<_>>();
-    supplied_and_consumed.sort_unstable();
-    assert_eq!(
-        supplied_and_consumed,
-        vec![(0, 0, 2, 0), (1, 0, 3, 1), (2, 0, 1, 0)],
-        "successful total validation must expose the exact three compiler-derived slot templates"
-    );
-    assert!(
-        plan.computational_ih_slots
-            .iter()
-            .all(|slot| slot.runtime_marker_locations.len() == 1),
-        "every supplied slot template must bind exactly one consumed Runtime marker"
-    );
-    assert!(
-        plan.computational_ih_slots
-            .iter()
-            .all(|slot| slot.checked_occurrence_path.get(1..3) == Some(&[4, 3])),
-        "every slot occurrence must descend through Ret's measured arity-four payload at index three"
-    );
-
-    assert!(
-        preparation.executable_closure().len() > 1,
-        "the input-dependent C2 witness must not fold to [main]"
-    );
+    ) {
+        Err(NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
+            section,
+            symbol,
+        })) => {
+            assert_eq!(section, "nested_lifted_ih_use");
+            assert_eq!(symbol, decl_symbol(package_name, "main"));
+        }
+        Err(other) => panic!("GATE 4a: unexpected native preparation error: {other:?}"),
+        Ok(_) => panic!("GATE 4a: production preparation admitted the inlined lifted IH"),
+    }
 }
 
 const R3_4B_ARTIFACT_OUTPUT: &str = "KEN_R3_4B_ARTIFACT_OUTPUT";

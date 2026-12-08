@@ -9,8 +9,8 @@ use ken_elaborator::checked_core::{
     LowerabilityStatus, StableSymbol, StableSymbolTable, SymbolNamespace,
 };
 use ken_elaborator::compiler_driver::{
-    compile_ken_package_sources, prepare_native_target_sources, CompilerManifest, CompilerSource,
-    CompilerTargetKind, TargetSelector,
+    compile_ken_package_sources, prepare_native_target_sources, CompilerDriverError,
+    CompilerManifest, CompilerSource, CompilerTargetKind, NativeProgramBuildError, TargetSelector,
 };
 use ken_elaborator::erasure::{erase_checked_core_package_for_target, ErasureError};
 use ken_elaborator::omega_erasure::OmegaErasurePlan;
@@ -201,30 +201,6 @@ fn nested_checked_runtime_program_for_source(
     .clone()
 }
 
-fn nested_unplanned_runtime_program_for_source(
-    package_name: &str,
-    target_name: &str,
-    source: &str,
-) -> RuntimeProgram {
-    let target = decl_symbol(package_name, target_name);
-    let out = compile_ken_package_sources(
-        &CompilerManifest::new(package_name, Vec::new()),
-        vec![CompilerSource::new("src/main.ken", source)],
-        TargetSelector::StableSymbol {
-            package_identity: StableSymbol::new(
-                SymbolNamespace::Module,
-                vec![package_name.to_string()],
-            ),
-            symbol: target,
-            kind: CompilerTargetKind::Executable,
-        },
-    )
-    .expect("recursive source emits checked core");
-    let closure = out.closures.first().expect("selected target closure");
-    erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter())
-        .expect("the unplanned control erases")
-}
-
 fn assert_nested_checked_pipeline_nat(
     package_name: &str,
     target_name: &str,
@@ -262,455 +238,87 @@ fn assert_nested_checked_pipeline_nat(
     program
 }
 
+// The interpreter result is a durable invariant. The native check is a
+// transition sentinel retired by LANG-NESTED-LIFTED-IH-NATIVE-USE.
+// MEASURED: independent kernel evaluation returns the same Nat, then the
+// production driver refuses preparation at liftSize's lifted IH.
+// CLAIMED: the native refusal does not take away the interpreted result.
+// THE GAP: the preparation refusal does not exercise native emission or runs.
+fn assert_nested_refused_native_keeps_interpreter_nat(
+    package_name: &str,
+    target_name: &str,
+    source: &str,
+    expected: usize,
+) {
+    assert_eq!(interpreter_nat_for_source(source, target_name), expected);
+
+    match prepare_native_target_sources(
+        &CompilerManifest::new(package_name, Vec::new()),
+        vec![CompilerSource::new("src/main.ken", source)],
+        TargetSelector::StableSymbol {
+            package_identity: StableSymbol::new(
+                SymbolNamespace::Module,
+                vec![package_name.to_string()],
+            ),
+            symbol: decl_symbol(package_name, target_name),
+            kind: CompilerTargetKind::Executable,
+        },
+    ) {
+        Err(NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
+            section,
+            symbol,
+        })) => {
+            assert_eq!(section, "nested_lifted_ih_use");
+            assert_eq!(symbol, decl_symbol(package_name, "liftSize"));
+        }
+        Err(other) => panic!("{target_name}: unexpected preparation refusal: {other:?}"),
+        Ok(_) => panic!("{target_name}: native preparation accepted a lifted IH use"),
+    }
+}
+
 #[test]
 fn liftrose_synthetic_witness_closes_owner_two_required_joins() {
-    // Promise classes: the plan assertions are normative compatibility vectors
-    // over compiler-owned checked identities. Native emission and the forwarding
-    // observations are durable invariants; linked result parity is independently
-    // exercised by `rt_nested_ih_native_realization`.
-    //
-    // MEASURED: the real checked target carries one oriented frame, two slots,
-    // two call templates, and Runtime markers bound to each. Native lowering
-    // enters both pending markers, realizes their exact authority, forwards the
-    // recursive backedge before occurrence entry, and emits a verified object.
-    // CLAIMED: checked nested-IH authority and the recursor protocol survive the
-    // dual-emission realization without a selector refusal.
-    // THE GAP: this test proves emission and exact protocol observations, while
-    // the linked-artifact test proves the resulting Nat value.
-    let package_name = "nested_inductive_native_stop_pkg";
-    let target_name = "liftSizeResult";
-    let expected = 3;
-    let mut program = assert_nested_checked_pipeline_nat(
-        package_name,
-        target_name,
+    // Keep the routed row name. Its positive plan, emission, forwarding and
+    // D2 transition assertions move to LANG-NESTED-LIFTED-IH-NATIVE-USE.
+    assert_nested_refused_native_keeps_interpreter_nat(
+        "nested_inductive_native_stop_pkg",
+        "liftSizeResult",
         NESTED_LIFT_NAT_THREE_SOURCE,
-        expected,
-        &["liftAdd", "liftSize", "liftSizeResult"],
-    );
-
-    let oriented_plan_symbol = StableSymbol::new(
-        SymbolNamespace::Metadata,
-        vec![
-            package_name.to_string(),
-            "OrientedSubcontinuationPlanV1".to_string(),
-        ],
-    )
-    .to_string();
-    let oriented_plan = ken_runtime::OrientedSubcontinuationPlanV1::decode(
-        program
-            .erased_core
-            .metadata
-            .checked_core
-            .metadata
-            .get(&oriented_plan_symbol)
-            .expect("the checked target must carry its compiler-derived oriented plan"),
-    )
-    .expect("the checked target's oriented plan validates");
-    assert_eq!(oriented_plan.frames.len(), 1);
-    let slots = oriented_plan
-        .computational_ih_slots
-        .iter()
-        .map(|slot| {
-            assert_eq!(slot.runtime_marker_locations.len(), 1);
-            (
-                slot.slot_template_id,
-                slot.checked_match_ordinal,
-                slot.recursive_position,
-                slot.method_binder_ordinal,
-                slot.frame_template_id,
-                slot.segment_site_id,
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(slots, vec![(0, 0, 2, 0, 0, 0), (1, 0, 3, 1, 0, 0)]);
-    let calls = oriented_plan
-        .computational_ih_calls
-        .iter()
-        .map(|call| {
-            assert_eq!(call.runtime_marker_locations.len(), 1);
-            (
-                call.call_template_id,
-                call.slot_template_id,
-                call.arity,
-                call.parent_frame_template_id,
-                call.parent_segment_site_id,
-            )
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        calls,
-        vec![(0, 0, 0, Some(0), Some(0)), (1, 1, 0, Some(0), Some(0))]
-    );
-
-    let target = decl_symbol(package_name, target_name);
-    let target_body = lowered_body(&program, &target);
-    let example = ken_runtime::RuntimeExample {
-        name: format!("{package_name}-{target_name}-native-emission"),
-        checked_core_shape: "nested-inductive recursive Nat result".to_string(),
-        ir: target_body,
-        observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
-            constructor: StableSymbol::constructor(
-                &decl_symbol(package_name, "Nat"),
-                if expected == 0 { "Zero" } else { "Suc" },
-            )
-            .to_string(),
-            args: Vec::new(),
-        }),
-    };
-    program.examples = vec![example.clone()];
-    let runtime = runtime_ir_report_for_example(
-        &program,
-        &example,
-        "realized-backedge source-continuation frontier",
-    );
-    let scalar_merge_scope = ken_runtime::dasm_c2_scalar_merge_observation_scope();
-    let realization_scope = ken_runtime::checked_ih_realization_observation_scope();
-    let native = ken_runtime::emit_runtime_ir_object_with_cranelift(
-        &program,
-        &runtime,
-        &ken_runtime::NativeSeedEnvironment::empty(
-            ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-        ),
-        "ken_nested_ih_backedge_forward_frontier",
-    );
-    let observations = realization_scope.finish();
-    let scalar_merge_arrivals = scalar_merge_scope.finish();
-    let artifact =
-        native.expect("nested checked IH emits after per-emission join and closure ownership");
-    // This is the runnable real-checked-source replacement for the carried
-    // RT-BODY-OCCURRENCE-PROVENANCE control. The old disposable projection's
-    // owner 2 / four-join coordinates predated the realized recursor partition;
-    // the current plan's exact per-emission population is the authority.
-    //
-    // MEASURED: all seven generated emissions close with required == consumed,
-    // worker 6 alone owns join 44, join 50 is shared with F, and worker 5 owns
-    // no join. Every sibling emission closes in the same attempt.
-    // CLAIMED: join obligations and their exact disposition are keyed by the
-    // generated emission rather than charged globally to a source owner.
-    // THE GAP: this records successful closeout sets; the native/interpreter
-    // test independently proves that the closed artifact executes to Nat 3.
-    let join_closeouts = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::EmissionJoinCloseout {
-                function,
-                body_origin,
-                required,
-                consumed,
-                dispositioned,
-            } => Some((
-                *function,
-                *body_origin,
-                required.clone(),
-                consumed.clone(),
-                dispositioned.clone(),
-            )),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        join_closeouts,
-        vec![
-            (0, 10, vec![10], vec![10], vec![]),
-            (1, 101, vec![101], vec![101], vec![]),
-            (2, 22, vec![16, 22], vec![16, 22], vec![]),
-            (
-                3,
-                82,
-                vec![30, 33, 36, 50, 72, 73],
-                vec![30, 33, 36, 50, 72, 73],
-                vec![],
-            ),
-            (4, 91, vec![91], vec![91], vec![]),
-            (5, 61, vec![], vec![], vec![]),
-            (6, 50, vec![44, 50], vec![44, 50], vec![]),
-        ],
-        "each generated emission must close exactly its own join population: \
-         {observations:#?}"
-    );
-
-    // Promise class: normative compatibility vector over compiler-issued source
-    // identities, plus a durable lifetime/ownership invariant.
-    // MEASURED: the two escaping result closures each transfer through a
-    // distinct InvocationAggregate. PFI5's body-50 environment contains the ten
-    // exact source captures, all as carried words copied by value.
-    // CLAIMED: the retained body-61 emission owns its own frame-independent
-    // activation-arena environment and does not borrow PFI4's environment.
-    // THE GAP: ActivationOwned is durable across generated PFI returns, not
-    // beyond the surrounding native invocation; no stronger lifetime is claimed.
-    let boundary_environments = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::BoundaryClosureTransfer {
-                owner,
-                seat,
-                body_origin,
-                capture_origins,
-                capture_phases,
-                record: _,
-                allocation,
-                lifetime,
-            } => Some((
-                owner.clone(),
-                *seat,
-                *body_origin,
-                capture_origins.clone(),
-                capture_phases.clone(),
-                *allocation,
-                *lifetime,
-            )),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        boundary_environments,
-        vec![
-            (
-                "Predeclared(PredeclaredFunctionId(4))".to_string(),
-                85,
-                82,
-                vec![84, 83],
-                vec!["Carried", "Carried"],
-                "InvocationAggregate",
-                "ActivationOwned",
-            ),
-            (
-                "Predeclared(PredeclaredFunctionId(5))".to_string(),
-                61,
-                50,
-                vec![60, 59, 58, 57, 56, 55, 54, 53, 52, 51],
-                vec!["Carried"; 10],
-                "InvocationAggregate",
-                "ActivationOwned",
-            ),
-        ],
-        "each escaping closure must use its own emission-owned by-value \
-         environment: {observations:#?}"
-    );
-    let environment_records = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::BoundaryClosureTransfer {
-                record,
-                ..
-            } => Some(*record),
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        environment_records.len(),
-        2,
-        "the two emissions must not alias one environment record"
-    );
-    assert!(
-        scalar_merge_arrivals.is_empty(),
-        "the parent-frontier refusal remains before the existing scalar-merge in-edge: \
-         {scalar_merge_arrivals:#?}"
-    );
-    let pending = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::PendingMarker {
-                call_template_id,
-                kind,
-                ..
-            } => Some((*call_template_id, *kind)),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        pending,
-        vec![
-            (
-                0,
-                ken_runtime::CheckedComputationalIHInvocationKind::OrdinaryApplication,
-            ),
-            (
-                1,
-                ken_runtime::CheckedComputationalIHInvocationKind::OrdinaryApplication,
-            ),
-        ],
-        "each exact checked application must mint one pending marker before realization: \
-         {observations:#?}"
-    );
-    let realized = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::RealizedInvocation {
-                call_template_id,
-                slot_template_id,
-                parent_frame_template_id,
-                parent_segment_site_id,
-                frame_count,
-                slot_count,
-                call_count,
-            } => Some((
-                *call_template_id,
-                *slot_template_id,
-                *parent_frame_template_id,
-                *parent_segment_site_id,
-                *frame_count,
-                *slot_count,
-                *call_count,
-            )),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        realized,
-        vec![(0, 0, 0, 0, 1, 2, 2), (1, 1, 0, 0, 1, 2, 2)],
-        "the pending marker must resolve the exact call, slot, parent, and complete plan: \
-         {observations:#?}"
-    );
-    // MEASURED: the exact forwarded RoutedAnswer keeps its incoming route,
-    // role, and next continuation, while no occurrence-entry attempt sees the
-    // RecursiveBackedge operand.
-    // CLAIMED: this is propagation rather than a new value or an occurrence-plan
-    // consumption. THE GAP: linked execution is checked by the independent
-    // native/interpreter parity test.
-    let forwards = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::SourceMatchBackedgeForward {
-                route_kind,
-                role_kind,
-                continuation_kinds,
-            } => Some((*route_kind, *role_kind, continuation_kinds.clone())),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        forwards,
-        vec![("DirectScrutinee", "Scrutinee", vec!["TerminalResumeOuter"],)],
-        "the ordinary Match must preserve the exact route, role, and next continuation it \
-         received: {observations:#?}"
-    );
-    let entered_backedges = observations
-        .iter()
-        .filter_map(|event| {
-            match event {
-            ken_runtime::CheckedIhRealizationObservation::SourceMatchOccurrencePlanEntryAttempt {
-                operand_kind,
-            } if *operand_kind == "RecursiveBackedge" => Some(*operand_kind),
-            _ => None,
-        }
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        entered_backedges.is_empty(),
-        "the RecursiveBackedge forward must happen before ordinary-Match occurrence entry: \
-         {observations:#?}"
-    );
-    let match_refusals = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::MatchRefusal { site, operand_kind } => {
-                Some((*site, *operand_kind))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        match_refusals,
-        Vec::<(ken_runtime::CheckedIhMatchRefusalSite, &'static str)>::new(),
-        "the realized RecursiveBackedge must leave the source Match seat without a refusal: \
-         {observations:#?}"
-    );
-    assert!(artifact.verifier_passed);
-    assert_eq!(
-        artifact.entry_symbol,
-        "ken_nested_ih_backedge_forward_frontier"
+        3,
     );
 }
 
 #[test]
 fn checked_ih_abi_and_match_refusal_site_are_discriminated_before_authority() {
-    // Promise class: normative compatibility vector. The selected static case
-    // contributes one matched field followed by two captures; their positions
-    // are the declared unit-call ABI, not an incidental vector length.
-    //
-    // The unplanned twin is deliberate: D4's vector is constructed before the
-    // authority stop, and the same-seat negative keeps the source-machine
-    // refusal live after the planned twin forwards its RecursiveBackedge.
+    // Transition sentinel: the D4 ABI and D5 selector/emission refusals move
+    // to LANG-NESTED-LIFTED-IH-NATIVE-USE. Here we observe only the earlier
+    // plain-erasure refusal, not ABI construction or object emission.
     let package_name = "nested_inductive_native_unplanned_control_pkg";
-    let target_name = "liftSizeResult";
-    let expected = 3;
-    let mut program = nested_unplanned_runtime_program_for_source(
-        package_name,
-        target_name,
-        NESTED_LIFT_NAT_THREE_SOURCE,
-    );
-    let target = decl_symbol(package_name, target_name);
-    let example = ken_runtime::RuntimeExample {
-        name: "checked-ih-unplanned-abi-control".to_string(),
-        checked_core_shape: "unplanned nested-inductive control".to_string(),
-        ir: lowered_body(&program, &target),
-        observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
-            constructor: StableSymbol::constructor(
-                &decl_symbol(package_name, "Nat"),
-                if expected == 0 { "Zero" } else { "Suc" },
-            )
-            .to_string(),
-            args: Vec::new(),
-        }),
-    };
-    program.examples = vec![example.clone()];
-    let runtime = runtime_ir_report_for_example(&program, &example, "checked-IH D4/D5 control");
-    let scope = ken_runtime::checked_ih_realization_observation_scope();
-    let native = ken_runtime::emit_runtime_ir_object_with_cranelift(
-        &program,
-        &runtime,
-        &ken_runtime::NativeSeedEnvironment::empty(
-            ken_runtime::boundary_resource_profile::starter_smoke_profile(),
-        ),
-        "ken_checked_ih_unplanned_control",
-    );
-    let observations = scope.finish();
-    let abi = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::StaticMatchCaseCallAbi {
-                matched_field_count,
-                capture_count,
-                matched_field_prefix_in_source_order,
-            } => Some((
-                *matched_field_count,
-                *capture_count,
-                *matched_field_prefix_in_source_order,
-            )),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        abi,
-        vec![(1, 2, true), (1, 2, true)],
-        "D4 observes both non-degenerate constructions and pins matched fields before captures: \
-         {observations:#?}"
-    );
-    let refusals = observations
-        .iter()
-        .filter_map(|event| match event {
-            ken_runtime::CheckedIhRealizationObservation::MatchRefusal { site, operand_kind } => {
-                Some((*site, *operand_kind))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(
-        refusals,
-        vec![(
-            ken_runtime::CheckedIhMatchRefusalSite::SourceMachineSelector,
-            "ComputationalRecursorClosure",
-        )],
-        "D5 must identify the source-machine emitter and its unrealized capsule: \
-         {observations:#?}"
-    );
-    assert!(matches!(
-        native,
-        Err(ken_runtime::CraneliftBackendError::Unsupported(refusal))
-            if refusal.construct == "Match"
-                && refusal.reason == "scrutinee is not a constructor value"
-    ));
+    let out = compile_ken_package_sources(
+        &CompilerManifest::new(package_name, Vec::new()),
+        vec![CompilerSource::new("src/main.ken", NESTED_LIFT_NAT_THREE_SOURCE)],
+        TargetSelector::StableSymbol {
+            package_identity: StableSymbol::new(
+                SymbolNamespace::Module,
+                vec![package_name.to_string()],
+            ),
+            symbol: decl_symbol(package_name, "liftSizeResult"),
+            kind: CompilerTargetKind::Executable,
+        },
+    )
+    .expect("recursive source emits checked core");
+    let closure = out.closures.first().expect("selected target closure");
+    match erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter()) {
+        Err(ErasureError::ExpressionLowering { symbol, lane, reason }) => {
+            assert_eq!(symbol, decl_symbol(package_name, "liftSize"));
+            assert_eq!(lane, "nested_lifted_ih_use");
+            assert_eq!(reason, format!(
+                "branch for constructor ctor:{package_name}::LiftRose::LiftNode uses an IH in a lifted method telescope"
+            ));
+        }
+        Err(other) => panic!("unplanned control: unexpected erasure error: {other:?}"),
+        Ok(_) => panic!("unplanned control: plain erasure admitted a live lifted IH"),
+    }
 }
 
 #[test]
@@ -740,16 +348,13 @@ fn user_data_two_payload_binders_preserve_de_bruijn_order() {
 
 #[test]
 fn nested_recursive_bag_rose_elaborates_checks_erases_and_interprets_at_nat_three() {
-    // Promise class: durable invariant. The surface selector consumes both
-    // recursive Join results through elaboration, final kernel checking,
-    // checked-artifact erasure, and interpreter evaluation. Native realization
-    // is intentionally outside this durable assertion.
-    assert_nested_checked_pipeline_nat(
+    // Both recursive Join results contribute to the interpreter result even
+    // though native preparation refuses liftSize's use of a lifted IH.
+    assert_nested_refused_native_keeps_interpreter_nat(
         "nested_inductive_pkg",
         "liftSizeResult",
         NESTED_LIFT_NAT_THREE_SOURCE,
         3,
-        &["liftAdd", "liftSize", "liftSizeResult"],
     );
 }
 
@@ -818,15 +423,7 @@ fn runtime_ir_report_for_example(
     }
 }
 
-#[test]
-fn d5_native_scalar_merge_admits_checked_structural_nat() {
-    // Promise class: durable invariant. The package-backed D5 source has one
-    // Nat-valued carried Match arm. Its exact checked constructor authority
-    // must fold that operand to StructuralNat before the scalar merge; later
-    // native stages are deliberately outside this assertion.
-    let package = "nested_inductive_pkg";
-    let target_name = "liftSize";
-    let source = "data Bag (a : Type) : Type where { \
+const NESTED_D5_SOURCE: &str = "data Bag (a : Type) : Type where { \
           Empty : Bag a ; One : a -> Bag a ; Join : a -> a -> Bag a \
         }\n\
         data LiftRose = LiftLeaf | LiftNode (Bag LiftRose)\n\
@@ -843,73 +440,87 @@ fn d5_native_scalar_merge_admits_checked_structural_nat() {
         }\n\
         const liftSizeResult : Nat = liftSize \
           (LiftNode (Join LiftRose LiftLeaf (LiftNode (Empty LiftRose))))";
-    let mut program = nested_checked_runtime_program_for_source(package, target_name, source);
-    let rose = decl_symbol(package, "LiftRose");
-    let bag = decl_symbol(package, "Bag");
-    let leaf = RuntimeExpr::Construct {
-        constructor: StableSymbol::constructor(&rose, "LiftLeaf").to_string(),
-        args: Vec::new(),
-    };
-    let empty = RuntimeExpr::Construct {
-        constructor: StableSymbol::constructor(&bag, "Empty").to_string(),
-        args: Vec::new(),
-    };
-    let sample = RuntimeExpr::Construct {
-        constructor: StableSymbol::constructor(&rose, "LiftNode").to_string(),
-        args: vec![RuntimeExpr::Construct {
-            constructor: StableSymbol::constructor(&bag, "Join").to_string(),
-            args: vec![
-                leaf,
-                RuntimeExpr::Construct {
-                    constructor: StableSymbol::constructor(&rose, "LiftNode").to_string(),
-                    args: vec![empty],
-                },
-            ],
-        }],
-    };
-    let ir = RuntimeExpr::Call {
-        callee: Box::new(RuntimeExpr::DeclarationRef {
-            symbol: decl_symbol(package, target_name).to_string(),
-        }),
-        args: vec![sample],
-    };
-    program.declarations.retain(|declaration| {
-        declaration.symbol == decl_symbol(package, "liftAdd").to_string()
-            || declaration.symbol == decl_symbol(package, "liftSize").to_string()
-    });
+
+#[test]
+fn d5_native_scalar_merge_admits_checked_structural_nat() {
+    // Transition sentinel: this D5 fixture refuses before scalar merge.
+    // Its arrival obligation moves to LANG-NESTED-LIFTED-IH-NATIVE-USE;
+    // checked_nat_carried_arm_admits_structural_nat pins admission here.
+    let package = "nested_inductive_pkg";
+    match prepare_native_target_sources(
+        &CompilerManifest::new(package, Vec::new()),
+        vec![CompilerSource::new("src/main.ken", NESTED_D5_SOURCE)],
+        TargetSelector::StableSymbol {
+            package_identity: StableSymbol::new(
+                SymbolNamespace::Module,
+                vec![package.to_string()],
+            ),
+            symbol: decl_symbol(package, "liftSize"),
+            kind: CompilerTargetKind::Executable,
+        },
+    ) {
+        Err(NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
+            section,
+            symbol,
+        })) => {
+            assert_eq!(section, "nested_lifted_ih_use");
+            assert_eq!(symbol, decl_symbol(package, "liftSize"));
+        }
+        Err(other) => panic!("d5: unexpected preparation refusal: {other:?}"),
+        Ok(_) => panic!("d5: native preparation accepted a lifted IH use"),
+    }
+}
+
+#[test]
+fn checked_nat_carried_arm_admits_structural_nat() {
+    // Promise class: durable invariant. Together with the Peanoish twin,
+    // this pins checked Nat identity, not constructor shape, as authority.
+    let package = "dasm_c2_nat_pkg";
+    let source = "data Switch = Hit | Miss\n\
+        fn target (switch : Switch) : Nat = match switch { \
+          Hit |-> Suc Zero ; Miss |-> Zero \
+        }";
+    let mut program = nested_checked_runtime_program_for_source(package, "target", source);
+    program
+        .declarations
+        .retain(|declaration| declaration.symbol == decl_symbol(package, "target").to_string());
+    let switch = decl_symbol(package, "Switch");
+    let nat = decl_symbol(package, "Nat");
+    let nat_zero = StableSymbol::constructor(&nat, "Zero").to_string();
+    let nat_suc = StableSymbol::constructor(&nat, "Suc").to_string();
     let example = ken_runtime::RuntimeExample {
-        name: "dasm-c2-structural-nat".to_string(),
-        checked_core_shape: "nested-inductive-nat-three".to_string(),
-        ir,
+        name: "dasm-c2-checked-nat".to_string(),
+        checked_core_shape: "checked Nat in a carried Match arm".to_string(),
+        ir: RuntimeExpr::Call {
+            callee: Box::new(RuntimeExpr::DeclarationRef {
+                symbol: decl_symbol(package, "target").to_string(),
+            }),
+            args: vec![RuntimeExpr::Construct {
+                constructor: StableSymbol::constructor(&switch, "Hit").to_string(),
+                args: Vec::new(),
+            }],
+        },
         observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
-            constructor: format!("ctor:{package}::Nat::Suc"),
-            args: vec![],
+            constructor: nat_suc.clone(),
+            args: Vec::new(),
         }),
     };
     let observations =
-        scalar_merge_observations_for_program(&mut program, example, "ken_dasm_c2_structural_nat");
-    let d5_arrivals = observations
+        scalar_merge_observations_for_program(&mut program, example, "ken_dasm_c2_checked_nat");
+    let arrivals = observations
         .iter()
         .filter(|observation| {
             observation.construct == "a carried `Match` arm"
                 && observation.operand_kind == "StructuralNat"
         })
         .collect::<Vec<_>>();
-    assert_eq!(
-        d5_arrivals.len(),
-        1,
-        "the real D5 fixture has one Nat-valued carried Match arm: {observations:#?}"
-    );
+    // Both arms, Hit -> Suc Zero and Miss -> Zero, reach this merge once.
+    assert_eq!(arrivals.len(), 2, "checked Nat carried arms: {observations:#?}");
     assert!(
-        d5_arrivals[0].admitted,
-        "the exact StructuralNat operand must be admitted at the scalar merge"
+        arrivals.iter().all(|arrival| arrival.admitted && arrival.constructor.is_none()),
+        "every checked-Nat carried arm must be admitted as StructuralNat without a retained \
+         constructor identity: {observations:#?}"
     );
-    assert_eq!(
-        d5_arrivals[0].constructor, None,
-        "StructuralNat must not retain an unfolded constructor identity"
-    );
-    let nat_zero = StableSymbol::constructor(&decl_symbol(package, "Nat"), "Zero").to_string();
-    let nat_suc = StableSymbol::constructor(&decl_symbol(package, "Nat"), "Suc").to_string();
     assert!(
         observations.iter().all(|observation| {
             observation.constructor.as_deref() != Some(nat_zero.as_str())
@@ -976,13 +587,11 @@ fn nested_recursive_bag_join_residual_folds_all_leaves_at_nat_three() {
     // Promise class: durable invariant. Three residual Join layers separate
     // the outer node from both leaves, so a finite unroll or depth snapshot
     // cannot obtain the expected result without consuming the generated fold.
-    // Native realization is intentionally outside this durable assertion.
-    assert_nested_checked_pipeline_nat(
+    assert_nested_refused_native_keeps_interpreter_nat(
         "nested_inductive_deep_pkg",
         "liftSizeDeepResult",
         NESTED_LIFT_NAT_THREE_SOURCE,
         3,
-        &["liftAdd", "liftSize", "liftSizeDeepResult"],
     );
 }
 
@@ -990,7 +599,7 @@ fn nested_recursive_bag_join_residual_folds_all_leaves_at_nat_three() {
 fn nested_recursive_bag_dropped_join_fold_reaches_nat_one() {
     // Promise class: durable invariant and AC-4 discriminator. This mutation
     // preserves the recursive constructor and a well-typed lifted method, but
-    // drops both residual results at the natural fold site. The same pipeline
+    // drops both residual results at the natural fold site. The interpreter
     // then observes 1 rather than the named witnesses' required 3.
     let source = NESTED_LIFT_NAT_THREE_SOURCE.replacen(
         "Join xs ys |-> liftAdd (recursive result for xs) \
@@ -999,13 +608,11 @@ fn nested_recursive_bag_dropped_join_fold_reaches_nat_one() {
         1,
     );
     assert_ne!(source, NESTED_LIFT_NAT_THREE_SOURCE);
-    // Native realization is intentionally outside this durable assertion.
-    assert_nested_checked_pipeline_nat(
+    assert_nested_refused_native_keeps_interpreter_nat(
         "nested_inductive_dropped_fold_pkg",
         "liftSizeResult",
         &source,
         1,
-        &["liftSize", "liftSizeResult"],
     );
 }
 
@@ -1198,6 +805,7 @@ fn data_match_package(package_name: &str) -> (CheckedCorePackage, StableSymbol) 
                     argument_count: 0,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -1205,6 +813,7 @@ fn data_match_package(package_name: &str) -> (CheckedCorePackage, StableSymbol) 
                     argument_count: 0,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],

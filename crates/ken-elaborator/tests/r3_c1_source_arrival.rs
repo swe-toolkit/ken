@@ -1,56 +1,15 @@
-//! `RT-LEXICAL-R3` **C1-source-arrival** — real Ken source reaches a retained
-//! `ComputationalMatch` in erased Runtime IR, through the ordinary front end.
+//! `RT-LEXICAL-R3` **C1-source-arrival** — the ordinary front end retains
+//! checked selector occurrences in the generated lifted-family match.
 //!
-//! Architect `evt_10ayk8fbjsz74` released this control on the back of the
-//! bounded producer probe it authorized at `evt_2gzjt1zqy402z`. The lawful
-//! production source is the **nested-result association**:
+//! Architect `evt_10ayk8fbjsz74` released the checker-to-Runtime-IR arrival
+//! control. Since NI, Runtime IR arrival is refused at `nested_lifted_ih_use`;
+//! relations 1–5 still pin checker-side production. The positive Runtime IR
+//! arrival and the plain-entry no-IH-marker sentinel move to
+//! `LANG-NESTED-LIFTED-IH-NATIVE-USE`.
 //!
-//! ```text
-//! surface `recursive result for xs/ys`
-//!   -> checked hidden recursive-result variables
-//!   -> recursive binder range
-//!   -> retained generated lifted-family ComputationalMatch
-//!   -> erased Runtime IR
-//! ```
-//!
-//! ## WHAT THIS CONTROL PROVES, AND — IN ITS OWN WORDS — WHAT IT DOES NOT
-//!
-//! It proves **checker-to-Runtime-IR ARRIVAL**: a checker-produced computational
-//! match, carrying its recursive-position identity, survives production selection
-//! and erasure and is handed to Runtime.
-//!
-//! ⛔ **It proves NOTHING about fusion-plan population, and NOTHING about arrival
-//! at the `R3` composed seat.** Those are strictly further down the pipeline than
-//! anything measured here, and this row does not observe them at all.
-//!
-//! ⛔ **And the `ih_slots = 0, ih_invocations = 0` row below is NOT the evidence
-//! for that boundary — it is a property of this erasure ENTRY POINT.**
-//! `erase_checked_core_package_for_target` passes `native_plans = None`, and the
-//! markers are only emitted where the plan-bearing path supplies slot templates,
-//! so zero here is near-tautological. It must never be quoted as "the
-//! nested-result producer yields no marker". The plan-bearing measurement is
-//! owed, and is blocked on pre-existing `RT-CLOSURE-BOUNDARY-LANE` debt at object
-//! emission. See the note at that assertion.
-//!
-//! **This warning is not boilerplate — this node has already paid for a control
-//! whose text outran its measurement.** Four universal claims were published from
-//! a bounded eight-program sample and had to be withdrawn at four separate source
-//! sites (`f5afd91f`) after one probe refuted them. A reader arriving here cold
-//! must not be able to take arrival for end-to-end.
-//!
-//! ## Promise classes, per assertion group
-//!
-//! - **Durable invariant** — every relation asserted below: retention of
-//!   `liftSize`, the computational classification, the recursive-position run,
-//!   and the selector-produced occurrences lying inside the recursive binder
-//!   range. Any extension that keeps the nested-result association keeps these
-//!   green; losing the association reds them.
-//! - **Transition sentinel** — `ih_slots == 0 && ih_invocations == 0` only. It is
-//!   named for its boundary and it names the event that retires it: **when
-//!   checked IH slot/invocation metadata begins to populate for this family, this
-//!   row must go red so that C1's boundary statement above is re-derived rather
-//!   than inherited.** Do not simply update the numbers — the whole point of the
-//!   row is that the conclusion changes when they move.
+//! The checker-side relations are durable invariants. The exact erasure
+//! refusal is a transition sentinel, not evidence about fusion-plan population
+//! or arrival at the `R3` composed seat.
 //!
 //! ## The discriminator was RUN, and it names which assertion carries the row
 //!
@@ -68,8 +27,6 @@
 //! Nothing here arms anything. No classifier, checker, marker, plan, or Runtime
 //! mechanism is touched; the control reads production through public API only.
 
-use std::collections::BTreeSet;
-
 use ken_elaborator::checked_core::{
     checked_core_body_view_for_selection, CheckedCoreBodyTerm, CheckedCoreBodyViewSelection,
     CheckedCoreMatchView, StableSymbol, SymbolNamespace,
@@ -78,7 +35,7 @@ use ken_elaborator::compiler_driver::{
     compile_ken_package_sources, CompilerManifest, CompilerSource, CompilerTargetKind,
     TargetSelector,
 };
-use ken_elaborator::erasure::erase_checked_core_package_for_target;
+use ken_elaborator::erasure::{erase_checked_core_package_for_target, ErasureError};
 
 /// Unchanged in substance from `nc14_data_match_lowering.rs`, which already runs
 /// it through elaboration, kernel checking, erasure and the interpreter. The
@@ -182,102 +139,8 @@ fn find_matches<'a>(term: &'a CheckedCoreBodyTerm, out: &mut Vec<&'a CheckedCore
     }
 }
 
-#[derive(Default)]
-struct RuntimeCensus {
-    computational: usize,
-    recursive_position_runs: Vec<Vec<usize>>,
-    ih_slots: usize,
-    ih_invocations: usize,
-}
-
-fn walk_runtime(expr: &ken_runtime::RuntimeExpr, c: &mut RuntimeCensus) {
-    use ken_runtime::RuntimeExpr;
-    match expr {
-        RuntimeExpr::ComputationalMatch {
-            scrutinee, cases, ..
-        } => {
-            c.computational += 1;
-            walk_runtime(scrutinee, c);
-            for case in cases {
-                if !case.recursive_positions.is_empty() {
-                    c.recursive_position_runs
-                        .push(case.recursive_positions.clone());
-                }
-                walk_runtime(&case.body, c);
-            }
-        }
-        RuntimeExpr::Match {
-            scrutinee, cases, ..
-        } => {
-            walk_runtime(scrutinee, c);
-            for case in cases {
-                walk_runtime(&case.body, c);
-            }
-        }
-        RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
-            c.ih_slots += 1;
-            walk_runtime(body, c);
-        }
-        RuntimeExpr::CheckedComputationalIHInvocation { body, .. } => {
-            c.ih_invocations += 1;
-            walk_runtime(body, c);
-        }
-        RuntimeExpr::CheckedBracketFinalizer { body, .. }
-        | RuntimeExpr::CheckedJoinSite { body, .. }
-        | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
-        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
-        | RuntimeExpr::Closure { body, .. }
-        | RuntimeExpr::LexicalClosure { body, .. }
-        | RuntimeExpr::Project { record: body, .. } => walk_runtime(body, c),
-        RuntimeExpr::Let { value, body } => {
-            walk_runtime(value, c);
-            walk_runtime(body, c);
-        }
-        RuntimeExpr::If {
-            scrutinee,
-            then_expr,
-            else_expr,
-        } => {
-            walk_runtime(scrutinee, c);
-            walk_runtime(then_expr, c);
-            walk_runtime(else_expr, c);
-        }
-        RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
-            for a in args {
-                walk_runtime(a, c);
-            }
-        }
-        RuntimeExpr::Record { fields } => {
-            for (_, v) in fields {
-                walk_runtime(v, c);
-            }
-        }
-        RuntimeExpr::Call { callee, args } => {
-            walk_runtime(callee, c);
-            for a in args {
-                walk_runtime(a, c);
-            }
-        }
-        RuntimeExpr::Effect {
-            capability, args, ..
-        } => {
-            if let Some(cap) = capability {
-                walk_runtime(&cap.value, c);
-            }
-            for a in args {
-                walk_runtime(a, c);
-            }
-        }
-        RuntimeExpr::Value(_)
-        | RuntimeExpr::Var(_)
-        | RuntimeExpr::DeclarationRef { .. }
-        | RuntimeExpr::ImportedDeclarationRef { .. }
-        | RuntimeExpr::Trap(_) => {}
-    }
-}
-
-/// One selection of `liftSize` as a production target, walked from checked body
-/// view through to erased Runtime IR.
+/// One selection of `liftSize` as a production target, from the checked body
+/// view to the plain-erasure boundary.
 fn assert_nested_result_producer_arrives(package_name: &str, kind: CompilerTargetKind) {
     let label = format!("{kind:?}");
     let target = decl_symbol(package_name, "liftSize");
@@ -397,70 +260,22 @@ fn assert_nested_result_producer_arrives(package_name: &str, kind: CompilerTarge
         );
     }
 
-    // RELATION 6 — the same shape SURVIVES erasure into Runtime IR.
-    let program =
-        erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter())
-            .expect("the selected closure erases");
-    let retained: BTreeSet<String> = program
-        .declarations
-        .iter()
-        .map(|d| d.symbol.clone())
-        .collect();
-    assert!(
-        retained.contains(&target.to_string()),
-        "{label}: liftSize survives erasure into Runtime IR"
-    );
-    let mut census = RuntimeCensus::default();
-    for declaration in &program.declarations {
-        if let ken_runtime::RuntimeDeclarationKind::Transparent { body } = &declaration.kind {
-            walk_runtime(body, &mut census);
+    // RELATION 6 — MEASURED: plain erasure refuses liftSize at LiftNode.
+    // CLAIMED: the One arm's live lifted IH does not become an ordinary
+    // runtime binder. THE GAP: the retained ComputationalMatch, Join run,
+    // and plain-entry IH-marker sentinel are not measured by this refusal.
+    // Re-derive those when LANG-NESTED-LIFTED-IH-NATIVE-USE admits liftSize.
+    match erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter()) {
+        Err(ErasureError::ExpressionLowering { symbol, lane, reason }) => {
+            assert_eq!(symbol, target, "{label}");
+            assert_eq!(lane, "nested_lifted_ih_use", "{label}");
+            assert_eq!(reason, format!(
+                "branch for constructor ctor:{package_name}::LiftRose::LiftNode uses an IH in a lifted method telescope"
+            ), "{label}");
         }
+        Err(other) => panic!("{label}: unexpected erasure error: {other:?}"),
+        Ok(_) => panic!("{label}: plain erasure admitted a live lifted IH"),
     }
-    assert!(
-        census.computational > 0,
-        "{label}: the erased Runtime IR retains at least one ComputationalMatch"
-    );
-    assert!(
-        census
-            .recursive_position_runs
-            .contains(&JOIN_RECURSIVE_POSITIONS.to_vec()),
-        "{label}: the retained ComputationalMatch carries the Join recursive-position run, \
-         so it is the SAME match and not merely some computational match"
-    );
-
-    // THE BOUNDARY — and this row states what it MEASURES, not what it would
-    // like to conclude.
-    //
-    // ⛔ **This zero is a property of THIS ERASURE ENTRY POINT, not of the
-    // source.** `erase_checked_core_package_for_target` calls
-    // `erase_checked_package_with_host_root(package, targets, None, None)` —
-    // `native_plans = None`. The IH slot marker is emitted only where
-    // `branch_slot_templates` is non-empty, which the plan-bearing path
-    // supplies. So on this path the markers are **structurally not computed**,
-    // and observing zero here is close to tautological.
-    //
-    // ⇒ **It is therefore NOT evidence that the source produces no IH slots**,
-    // and must never be quoted as "the nested-result producer yields no marker".
-    // What it does pin is that this path stays marker-free, so a future change
-    // that starts emitting markers *here* is surfaced rather than absorbed.
-    //
-    // The plan-bearing measurement is OWED and is currently blocked: the native
-    // route refuses at object emission on the pre-existing
-    // `RT-CLOSURE-BOUNDARY-LANE` debt (the same debt that keeps the `px8l` and
-    // `px7l` rows `#[ignore]`d), so `runtime_program` is unreadable through the
-    // public API for this shape. Recorded on the `C2` walk as its gate-4 stop.
-    //
-    // TRANSITION SENTINEL, named for that boundary: if this reds, this path has
-    // begun computing slot templates and C1's "arrival only" statement must be
-    // RE-DERIVED rather than restated with new numbers.
-    assert_eq!(
-        (census.ih_slots, census.ih_invocations),
-        (0, 0),
-        "{label}: the PLAIN erasure entry (native_plans = None) emits no IH slot or invocation \
-         marker. This is a fact about the entry point -- markers are not computed on this path -- \
-         and is NOT evidence about the source. If red, this path now computes slot templates: \
-         re-derive C1's boundary, do not restate the numbers."
-    );
 }
 
 #[test]

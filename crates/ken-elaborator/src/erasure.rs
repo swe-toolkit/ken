@@ -8298,10 +8298,20 @@ fn enter_match_branch<'a>(
     branch_remap: Option<&BranchBinderRemap>,
     root_symbol: &StableSymbol,
 ) -> Result<(&'a CheckedCoreBodyTerm, usize, BranchBinderRemap), ErasureError> {
+    use checked_core::LiftedIHBranchTreatment;
+
     let base = branch_remap.cloned().unwrap_or_default();
     let inherited = base.deferred_tail.clone();
     let argument_count = constructor.argument_count;
-    let recursive_count = constructor.recursive_positions.len();
+    let treatment = checked_core::lifted_ih_branch_treatment(
+        method,
+        constructor,
+        inherited.len(),
+    );
+    if treatment == LiftedIHBranchTreatment::Refuse {
+        return Err(nested_lifted_ih_use(root_symbol, &constructor.symbol));
+    }
+    let recursive_count = constructor.ih_binder_count();
     let binders = argument_count + recursive_count + inherited.len();
     let mut body = method;
     let mut peeled = 0;
@@ -8341,6 +8351,12 @@ fn enter_match_branch<'a>(
             ),
         ));
     }
+    let (computational, recursive_slot_templates) =
+        if constructor.lifted_ih_positions.is_empty() {
+            (computational, recursive_slot_templates)
+        } else {
+            (false, Vec::new())
+        };
     let source_fields = peeled.min(argument_count);
     let remap = base.enter_match_fields(
         if peeled < binders { source_fields } else { argument_count },
@@ -8374,16 +8390,27 @@ fn match_uses_computational_recursive_hypothesis(
     view: &checked_core::CheckedCoreMatchView,
     root_symbol: &StableSymbol,
 ) -> Result<bool, ErasureError> {
+    use checked_core::CheckedComputationalIHClassificationError;
     checked_core::checked_match_uses_computational_recursive_hypothesis(view).map_err(|error| {
-        expression_lowering_error(
-            root_symbol,
-            "match_branch_arity_mismatch",
-            format!(
-                "branch for constructor {} is missing binder {} of {}",
-                error.constructor, error.position, error.binders
+        match error {
+            CheckedComputationalIHClassificationError::MissingBinder { constructor, position, binders } => expression_lowering_error(
+                root_symbol,
+                "match_branch_arity_mismatch",
+                format!("branch for constructor {constructor} is missing binder {position} of {binders}"),
             ),
-        )
+            CheckedComputationalIHClassificationError::NestedLiftedIHUse { constructor } => {
+                nested_lifted_ih_use(root_symbol, &constructor)
+            }
+        }
     })
+}
+
+fn nested_lifted_ih_use(root: &StableSymbol, constructor: &StableSymbol) -> ErasureError {
+    expression_lowering_error(
+        root,
+        "nested_lifted_ih_use",
+        format!("branch for constructor {constructor} uses an IH in a lifted method telescope"),
+    )
 }
 
 fn require_expression_supported(
@@ -10405,6 +10432,7 @@ mod px7l_tests {
             argument_count,
             target_index_count: 0,
             recursive_positions: Vec::new(),
+            lifted_ih_positions: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         }
@@ -10645,6 +10673,77 @@ mod px7l_tests {
             erased_parameter: false,
             body: Box::new(body),
         }
+    }
+
+    // Transition sentinel: retire when native erasure supports lifted IHs.
+    // Exercises the branch-entry guard directly, without the classifier.
+    #[test]
+    fn match_branch_rejects_runtime_use_of_lifted_ih() {
+        let family = StableSymbol::declaration("nested_ih", &[], "Tree");
+        let root = StableSymbol::declaration("nested_ih", &[], "main");
+        let constructor = checked_core::CheckedCoreConstructorView {
+            lifted_ih_positions: vec![1],
+            ..constructor_view(&family, "Node", 0, 2)
+        };
+        let method = |de_bruijn_index| {
+            arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(
+                CheckedCoreBodyTerm::Variable { de_bruijn_index },
+            )))
+        };
+        let field = method(1);
+        let (body, peeled, _) =
+            enter_match_branch(&field, &constructor, false, Vec::new(), false, None, &root)
+                .expect("a field reference does not use the IH");
+        assert_eq!(peeled, 3);
+        assert!(matches!(
+            body,
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 1 }
+        ));
+
+        let ih = method(0);
+        let result = enter_match_branch(&ih, &constructor, false, Vec::new(), false, None, &root);
+        match result {
+            Err(ErasureError::ExpressionLowering { symbol, lane, .. }) => {
+                assert_eq!(symbol, root);
+                assert_eq!(lane, "nested_lifted_ih_use");
+            }
+            Ok(_) => panic!("lifted IH was admitted at branch entry"),
+            Err(other) => panic!("unexpected branch-entry error: {other:?}"),
+        }
+    }
+
+    // Transition sentinel: no lifted binder may enter native computation.
+    #[test]
+    fn match_branch_rejects_pure_and_mixed_lifted_ih() {
+        let family = StableSymbol::declaration("nested_ih", &[], "LiftRose");
+        let root = StableSymbol::declaration("nested_ih", &[], "liftSize");
+        let pure_lifted = checked_core::CheckedCoreConstructorView {
+            lifted_ih_positions: vec![0],
+            ..constructor_view(&family, "LiftNode", 0, 1)
+        };
+        let uses_ih = arch_nest_lambda(arch_nest_lambda(CheckedCoreBodyTerm::Variable {
+            de_bruijn_index: 0,
+        }));
+        let refused = enter_match_branch(
+            &uses_ih, &pure_lifted, false, Vec::new(), false, None, &root,
+        );
+        assert!(matches!(refused,
+            Err(ErasureError::ExpressionLowering { lane: "nested_lifted_ih_use", .. })));
+
+        let mixed = checked_core::CheckedCoreConstructorView {
+            recursive_positions: vec![0],
+            lifted_ih_positions: vec![1],
+            ..constructor_view(&family, "LiftNode", 0, 2)
+        };
+        // Two fields, then the direct and lifted IHs.
+        let mixed_use = arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(arch_nest_lambda(
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 },
+        ))));
+        let mixed_result = enter_match_branch(
+            &mixed_use, &mixed, false, Vec::new(), false, None, &root,
+        );
+        assert!(matches!(mixed_result,
+            Err(ErasureError::ExpressionLowering { lane: "nested_lifted_ih_use", .. })));
     }
 
     fn arch_nest_match_on(index: usize, family: &StableSymbol) -> CheckedCoreBodyTerm {

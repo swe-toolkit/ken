@@ -2322,8 +2322,11 @@ fn checked_computational_ih_templates(
                     error,
                 })?;
         let census = crate::checked_core::checked_runtime_match_census(&runtime_body.body)
-            .map_err(|_| CompilerDriverError::MissingClosureMetadata {
-                section: "checked computational IH authoritative runtime match census",
+            .map_err(|error| CompilerDriverError::MissingClosureMetadata {
+                section: match error {
+                    crate::checked_core::CheckedComputationalIHClassificationError::NestedLiftedIHUse { .. } => "nested_lifted_ih_use",
+                    crate::checked_core::CheckedComputationalIHClassificationError::MissingBinder { .. } => "checked computational IH authoritative runtime match census",
+                },
                 symbol: owner.clone(),
             })?;
         collector.runtime_match_census.insert(owner.clone(), census);
@@ -5732,23 +5735,46 @@ fn add_data_metadata(
             .iter()
             .filter_map(|constructor| {
                 let symbol = symbols.get(&constructor.id).cloned()?;
+                let recursive_positions: Vec<usize> = constructor
+                    .args
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, arg)| {
+                        is_recursive_constructor_arg(arg, ind.id).then_some(position)
+                    })
+                    .collect();
+                let shape_positions: Option<Vec<usize>> = ken_kernel::inductive::recursive_shapes(
+                    &env.env, constructor, ind.id, ind.params.len(),
+                )
+                .ok()
+                .map(|shapes| shapes.into_iter().map(|shape| shape.position).collect());
+                let (lifted_ih_positions, lowerability) = match shape_positions {
+                    Some(shape_positions)
+                        if recursive_positions.iter().all(|p| shape_positions.contains(p)) =>
+                    {
+                        (
+                            shape_positions.into_iter().filter(|p| !recursive_positions.contains(p)).collect(),
+                            LowerabilityStatus::Supported,
+                        )
+                    }
+                    _ => (
+                        Vec::new(),
+                        LowerabilityStatus::Unsupported {
+                            reason: "kernel recursive shapes disagree with direct recursive positions".to_string(),
+                        },
+                    ),
+                };
                 semantic
                     .lowerability
                     .entry(symbol.clone())
-                    .or_insert(LowerabilityStatus::Supported);
+                    .or_insert_with(|| lowerability.clone());
                 Some(ConstructorMetadata {
                     symbol,
                     argument_count: constructor.args.len(),
                     target_index_count: constructor.target_indices.len(),
-                    recursive_positions: constructor
-                        .args
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(position, arg)| {
-                            is_recursive_constructor_arg(arg, ind.id).then_some(position)
-                        })
-                        .collect(),
-                    lowerability: LowerabilityStatus::Supported,
+                    recursive_positions,
+                    lifted_ih_positions,
+                    lowerability,
                 })
             })
             .collect();
@@ -7728,6 +7754,144 @@ proc main
         }
     }
 
+    // Durable invariant: read the actual emitted record for a checked Node.
+    // This does not exercise erasure or claim a runtime representation for its IH.
+    #[test]
+    fn node_metadata_separates_lifted_ih_from_direct_recursion() {
+        let mut env = ElabEnv::new().expect("prelude");
+        let tree_id = env
+            .elaborate_decl("data Tree : Type where { Node : Nat -> List Tree -> Tree }")
+            .expect("checked Tree declaration");
+        let (symbols, _) = stable_symbols_for_env("nested_ih_metadata", &env, false).unwrap();
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        add_data_metadata(&env, &symbols, &BTreeSet::new(), &mut semantic);
+        let [node] = semantic.data_metadata[&symbols[&tree_id]].constructors.as_slice() else {
+            panic!("Tree should have the declared Node constructor");
+        };
+        assert_eq!(
+            node.symbol,
+            StableSymbol::constructor(&symbols[&tree_id], "Node")
+        );
+        assert_eq!(node.argument_count, 2);
+        assert!(node.recursive_positions.is_empty());
+        assert_eq!(node.lifted_ih_positions, [1]);
+        assert_eq!(node.lowerability, LowerabilityStatus::Supported);
+    }
+
+    /// Transition sentinel (`spec/10-kernel/14-inductive.md` §3.2):
+    /// both motives refuse live lifted IH use over the same open nested Sigma
+    /// family. Retire the refusal when native realization supports these lifts.
+    #[test]
+    fn open_parameterized_lifted_ih_refuses_nat_and_function_motives() {
+        use crate::erasure::{erase_checked_core_package_for_target, ErasureError};
+        use ken_kernel::{declare_def, inductive::method_type, Level};
+
+        let pkg = "open_lifted_ih";
+        let mut env = ElabEnv::new().expect("prelude");
+        let rose = env
+            .elaborate_decl(
+                "data Rose (a : Type) (b : Type) : Type where {
+                    Leaf : a -> Rose a b;
+                    Branch : ((label : b) × Rose a b) -> Rose a b
+                }",
+            )
+            .expect("checked nested Sigma family");
+        let rose_type = |a, b| Term::app(Term::app(Term::indformer(rose, vec![]), a), b);
+        let type0 = Term::ty(Level::zero());
+        let nat = Term::indformer(env.globals["Nat"], vec![]);
+        let zero = Term::Constructor {
+            id: env.globals["Zero"],
+            level_args: vec![],
+        };
+        let params = [Term::var(2), Term::var(1)]; // Γ = [a, b, r]
+        let instance = rose_type(params[0].clone(), params[1].clone());
+        for function_result in [false, true] {
+            let result = if function_result {
+                Term::pi(nat.clone(), nat.clone())
+            } else {
+                nat.clone()
+            };
+            let motive = Term::Ascript(
+                Box::new(Term::lam(instance.clone(), result.clone())),
+                Box::new(Term::pi(instance.clone(), type0.clone())),
+            );
+            let family = env.env.inductive(rose).expect("kernel Rose");
+            let Term::Pi(leaf_field, _) =
+                method_type(&env.env, family, 0, &motive, &params, &[]).expect("Leaf method")
+            else {
+                panic!("Leaf binds a field of type a")
+            };
+            let Term::Pi(branch_field, ih_pi) =
+                method_type(&env.env, family, 1, &motive, &params, &[]).expect("Branch method")
+            else {
+                panic!("Branch binds the nested Sigma field")
+            };
+            let Term::Pi(ih, _) = *ih_pi else {
+                panic!("Branch binds a lifted IH")
+            };
+            assert_eq!(*leaf_field, Term::var(2)); // a in [a, b, r]
+            assert_eq!(
+                *branch_field,
+                Term::sigma(Term::var(1), rose_type(Term::var(3), Term::var(2))),
+            ); // b and Rose a b under the Sigma binder
+            let leaf_body = if function_result {
+                Term::lam(nat.clone(), Term::var(0))
+            } else {
+                zero.clone()
+            };
+            // Same live IH reference and open constructor field on both sides.
+            let elimination = Term::Elim {
+                fam: rose,
+                level_args: vec![],
+                params: params.to_vec(),
+                motive: Box::new(motive),
+                methods: vec![
+                    Term::lam(*leaf_field, leaf_body),
+                    Term::lam(*branch_field, Term::lam(*ih, Term::var(0))),
+                ],
+                indices: vec![],
+                scrut: Box::new(Term::var(0)),
+            };
+            let wrap = |binder: fn(Term, Term) -> Term, inner| {
+                binder(
+                    type0.clone(),
+                    binder(
+                        type0.clone(),
+                        binder(rose_type(Term::var(1), Term::var(0)), inner),
+                    ),
+                )
+            };
+            let id = declare_def(
+                &mut env.env,
+                vec![],
+                wrap(Term::pi, result),
+                wrap(Term::lam, elimination),
+            )
+            .expect("kernel checks the open eliminator under both type parameters");
+            let name = if function_result {
+                "fold_function"
+            } else {
+                "fold_nat"
+            };
+            env.globals.insert(name.into(), id);
+            let target = declaration_symbol(pkg, name);
+            let manifest = CompilerManifest::new(pkg, vec![ManifestTarget::executable(target.clone())]);
+            let package =
+                emit_package_from_env(&manifest, &[], &env, &[id], &[], &BTreeSet::new(), None)
+                    .expect("emit checked generic target and data metadata");
+            let data = &package.artifact.semantic.data_metadata[&declaration_symbol(pkg, "Rose")];
+            let branch = &data.constructors[1];
+            assert_eq!(data.parameter_count, 2);
+            assert_eq!(branch.lifted_ih_positions, [0]);
+            assert!(branch.recursive_positions.is_empty());
+
+            let outcome = erase_checked_core_package_for_target(&package, [&target]);
+            assert!(matches!(outcome, Err(ErasureError::ExpressionLowering {
+                symbol, lane: "nested_lifted_ih_use", ..
+            }) if symbol == target));
+        }
+    }
+
     #[test]
     fn native_literal_metadata_uses_only_live_checked_provenance_after_rollback() {
         let mut env = ElabEnv::new().expect("prelude");
@@ -7954,6 +8118,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             argument_count: 1,
             target_index_count: 0,
             recursive_positions: vec![0],
+            lifted_ih_positions: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };
@@ -8101,6 +8266,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 argument_count,
                 target_index_count: 0,
                 recursive_positions,
+                lifted_ih_positions: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8334,6 +8500,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 argument_count,
                 target_index_count: 1,
                 recursive_positions,
+                lifted_ih_positions: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8382,6 +8549,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 argument_count: 0,
                 target_index_count: 0,
                 recursive_positions: vec![],
+                lifted_ih_positions: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             },
@@ -8479,6 +8647,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             argument_count: 1,
             target_index_count: 0,
             recursive_positions: Vec::new(),
+            lifted_ih_positions: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };

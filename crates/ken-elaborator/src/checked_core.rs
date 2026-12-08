@@ -306,8 +306,16 @@ pub struct CheckedCoreConstructorView {
     pub argument_count: usize,
     pub target_index_count: usize,
     pub recursive_positions: Vec<usize>,
+    pub lifted_ih_positions: Vec<usize>,
     pub constructor_lowerability: LowerabilityStatus,
     pub family_lowerability: LowerabilityStatus,
+}
+
+impl CheckedCoreConstructorView {
+    /// One method binder per kernel `recursive_shapes` entry, after the fields.
+    pub fn ih_binder_count(&self) -> usize {
+        self.recursive_positions.len() + self.lifted_ih_positions.len()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1190,6 +1198,8 @@ pub struct ConstructorMetadata {
     pub argument_count: usize,
     pub target_index_count: usize,
     pub recursive_positions: Vec<usize>,
+    /// Kernel IH positions that do not have direct runtime slots.
+    pub lifted_ih_positions: Vec<usize>,
     pub lowerability: LowerabilityStatus,
 }
 
@@ -1602,10 +1612,51 @@ pub(crate) fn validated_declaration_body_view_with_type_arguments(
 /// induction hypothesis. Both checked-plan production and erasure call this
 /// exact predicate.
 #[derive(Debug)]
-pub(crate) struct CheckedComputationalIHClassificationError {
-    pub constructor: StableSymbol,
-    pub position: usize,
-    pub binders: usize,
+pub(crate) enum CheckedComputationalIHClassificationError {
+    MissingBinder {
+        constructor: StableSymbol,
+        position: usize,
+        binders: usize,
+    },
+    NestedLiftedIHUse { constructor: StableSymbol },
+}
+
+/// Shared branch treatment for the checked-IH classifier and erasure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LiftedIHBranchTreatment {
+    /// No lifted IH is referenced, or the caller must diagnose method arity.
+    PeelAll,
+    /// A referenced lifted IH, which native erasure cannot realize.
+    Refuse,
+}
+
+pub(crate) fn lifted_ih_branch_treatment(
+    method: &CheckedCoreBodyTerm,
+    constructor: &CheckedCoreConstructorView,
+    inherited_binders: usize,
+) -> LiftedIHBranchTreatment {
+    if constructor.lifted_ih_positions.is_empty() {
+        return LiftedIHBranchTreatment::PeelAll;
+    }
+    let ih_count = constructor.ih_binder_count();
+    let binders = constructor.argument_count + ih_count + inherited_binders;
+    let mut body = method;
+    for _ in 0..binders {
+        let CheckedCoreBodyTerm::Lambda { body: next, .. } = body else {
+            return LiftedIHBranchTreatment::PeelAll;
+        };
+        body = next.as_ref();
+    }
+    // Deferred tail binders are innermost, after the constructor's telescope.
+    if !runtime_body_references_outer_binder_range(
+        body,
+        inherited_binders,
+        inherited_binders + ih_count,
+        0,
+    ) {
+        return LiftedIHBranchTreatment::PeelAll;
+    }
+    LiftedIHBranchTreatment::Refuse
 }
 
 pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
@@ -1614,8 +1665,17 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
     if !view.computational_recursive_hypotheses {
         return Ok(false);
     }
+    let mut uses_computational_ih = false;
     for branch in &view.branches {
-        let recursive_count = branch.constructor.recursive_positions.len();
+        match lifted_ih_branch_treatment(&branch.method, &branch.constructor, 0) {
+            LiftedIHBranchTreatment::Refuse => {
+                return Err(CheckedComputationalIHClassificationError::NestedLiftedIHUse {
+                    constructor: branch.constructor.symbol.clone(),
+                });
+            }
+            LiftedIHBranchTreatment::PeelAll => {}
+        }
+        let recursive_count = branch.constructor.ih_binder_count();
         if recursive_count == 0 {
             continue;
         }
@@ -1623,7 +1683,7 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
         let mut body = &branch.method;
         for position in 0..binders {
             let CheckedCoreBodyTerm::Lambda { body: next, .. } = body else {
-                return Err(CheckedComputationalIHClassificationError {
+                return Err(CheckedComputationalIHClassificationError::MissingBinder {
                     constructor: branch.constructor.symbol.clone(),
                     position,
                     binders,
@@ -1632,10 +1692,10 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
             body = next.as_ref();
         }
         if runtime_body_references_outer_binder_range(body, 0, recursive_count, 0) {
-            return Ok(true);
+            uses_computational_ih = true;
         }
     }
-    Ok(false)
+    Ok(uses_computational_ih)
 }
 
 /// One match occurrence in the exact child domain retained by checked Runtime
@@ -1733,7 +1793,7 @@ pub(crate) fn checked_runtime_match_census(
     Ok(occurrences)
 }
 
-fn runtime_body_references_outer_binder_range(
+pub(crate) fn runtime_body_references_outer_binder_range(
     term: &CheckedCoreBodyTerm,
     start: usize,
     end: usize,
@@ -2342,6 +2402,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 0,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2349,6 +2410,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 0,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2367,6 +2429,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 0,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2374,6 +2437,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 1,
                     target_index_count: 0,
                     recursive_positions: vec![0],
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2392,6 +2456,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 0,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2399,6 +2464,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 1,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2417,6 +2483,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 0,
                     target_index_count: 0,
                     recursive_positions: Vec::new(),
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
                 ConstructorMetadata {
@@ -2424,6 +2491,7 @@ fn representative_fixture_semantic_inputs() -> CheckedCoreSemanticInputs {
                     argument_count: 2,
                     target_index_count: 0,
                     recursive_positions: vec![1],
+                    lifted_ih_positions: Vec::new(),
                     lowerability: LowerabilityStatus::Supported,
                 },
             ],
@@ -2873,6 +2941,13 @@ fn encode_data_metadata_map(
             out.seq_len(ctor.recursive_positions.len());
             for pos in &ctor.recursive_positions {
                 out.u64(*pos as u64);
+            }
+            if !ctor.lifted_ih_positions.is_empty() {
+                out.tag("lifted_ih_positions");
+                out.seq_len(ctor.lifted_ih_positions.len());
+                for pos in &ctor.lifted_ih_positions {
+                    out.u64(*pos as u64);
+                }
             }
             ctor.lowerability.encode(out);
         }
@@ -4655,7 +4730,7 @@ fn decode_supported_match_view(
         )?;
         if convoy_erased_proof_binder {
             let mut trailing = &method;
-            for _ in 0..constructor.argument_count + constructor.recursive_positions.len() {
+            for _ in 0..constructor.argument_count + constructor.ih_binder_count() {
                 let CheckedCoreBodyTerm::Lambda { body, .. } = trailing else {
                     return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
                         symbol: owner.clone(),
@@ -4770,6 +4845,7 @@ fn checked_constructor_view_from_metadata(
         argument_count: ctor.argument_count,
         target_index_count: ctor.target_index_count,
         recursive_positions: ctor.recursive_positions.clone(),
+        lifted_ih_positions: ctor.lifted_ih_positions.clone(),
         constructor_lowerability: ctor.lowerability.clone(),
         family_lowerability: data.lowerability.clone(),
     })
@@ -6508,6 +6584,7 @@ mod tests {
                         argument_count: 0,
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
+                        lifted_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -6515,6 +6592,7 @@ mod tests {
                         argument_count: 0,
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
+                        lifted_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
@@ -7674,6 +7752,7 @@ mod tests {
                 argument_count: 0,
                 target_index_count: 0,
                 recursive_positions: Vec::new(),
+                lifted_ih_positions: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             })
@@ -8772,6 +8851,7 @@ mod tests {
                         argument_count: 0,
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
+                        lifted_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -8779,6 +8859,7 @@ mod tests {
                         argument_count: 0,
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
+                        lifted_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
@@ -8797,6 +8878,7 @@ mod tests {
                         argument_count: 0,
                         target_index_count: 0,
                         recursive_positions: Vec::new(),
+                        lifted_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                     ConstructorMetadata {
@@ -8804,6 +8886,7 @@ mod tests {
                         argument_count: 1,
                         target_index_count: 0,
                         recursive_positions: vec![0],
+                        lifted_ih_positions: Vec::new(),
                         lowerability: LowerabilityStatus::Supported,
                     },
                 ],
