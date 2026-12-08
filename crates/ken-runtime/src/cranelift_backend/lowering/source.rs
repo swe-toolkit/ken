@@ -260,6 +260,17 @@ enum SourceValueLowering<'a> {
 enum SourceEvalStep<'a> {
     Continue(SourceMachineState<'a>),
     Delegate(Box<SourceMatchReentry<'a>>),
+    WorkerConstructor(Box<SourceWorkerConstructor<'a>>),
+    Literal(Box<(crate::RuntimeValue, SourceControl<'a>)>),
+}
+
+struct SourceWorkerConstructor<'a> {
+    static_origin: StaticOriginId,
+    constructor: RuntimeSymbol,
+    args: Vec<RuntimeExpr>,
+    recognized: Vec<Option<StaticWorkerBinding>>,
+    env: Vec<LoweringEnvironmentBinding>,
+    control: SourceControl<'a>,
 }
 
 enum SourceComputationalConstructorStep<'a> {
@@ -3200,6 +3211,25 @@ eliminated_origin: static_origin,
                     control,
                 })
             }
+            SourceEvalStep::Literal(input) => {
+                let (literal, control) = *input;
+                Ok(SourceMachineState::Value {
+                    value: RoutedAnswer::direct(LoweringOperand::Specialized(
+                        self.lower_value(builder, &literal)?,
+                    )),
+                    control,
+                })
+            }
+            SourceEvalStep::WorkerConstructor(input) => {
+                let SourceWorkerConstructor { static_origin, constructor, args, recognized, env, control } = *input;
+                let value = self.static_worker_constructor_template(
+                    builder, static_origin, &constructor, &args, &recognized, &env,
+                )?;
+                Ok(SourceMachineState::Value {
+                    value: RoutedAnswer::direct(LoweringOperand::Specialized(value)),
+                    control,
+                })
+            }
         }
     }
 
@@ -3286,12 +3316,9 @@ eliminated_origin: static_origin,
                     control,
                 }
             }
-            RuntimeExpr::Value(value) => SourceMachineState::Value {
-                value: RoutedAnswer::direct(LoweringOperand::Specialized(
-                    self.lower_value(builder, &value)?,
-                )),
-                control,
-            },
+            RuntimeExpr::Value(value) => {
+                return Ok(SourceEvalStep::Literal(Box::new((value, control))));
+            }
             // Same value-producing rule as the direct descent's `Var`:
             // only `Value` yields a machine value, and a static worker
             // binding fails closed here rather than entering one.
@@ -3388,21 +3415,9 @@ eliminated_origin: static_origin,
                 let recognized =
                     Self::recognized_constructor_worker_fields(&args, &env);
                 if recognized.iter().any(Option::is_some) {
-                    SourceMachineState::Value {
-                        value: RoutedAnswer::direct(
-                            LoweringOperand::Specialized(
-                                self.static_worker_constructor_template(
-                                    builder,
-                                    static_origin,
-                                    &constructor,
-                                    &args,
-                                    &recognized,
-                                    &env,
-                                )?,
-                            ),
-                        ),
-                        control,
-                    }
+                    return Ok(SourceEvalStep::WorkerConstructor(Box::new(
+                        SourceWorkerConstructor { static_origin, constructor, args, recognized, env, control },
+                    )));
                 } else if args.is_empty() {
                     SourceMachineState::Value {
                         value: RoutedAnswer::direct(LoweringOperand::Specialized(

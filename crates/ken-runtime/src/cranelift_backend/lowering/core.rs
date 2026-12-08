@@ -4167,122 +4167,7 @@ impl<'a> Lowering<'a> {
                     .map(ProducerTrampolineStep::ordinary)
             }
             RuntimeExpr::Let { value, body } => {
-                // The `Let`'s own children: value `0`, body `1`. When the body
-                // is itself the `Call` below, that `Call` occurrence's origin is
-                // this body child — which is what the pending-let frame carries
-                // so its arguments stay positionally derivable.
-                let body_origin = self
-                    .static_transition_plan
-                    .child_static_origin(static_origin, 1)?;
-                if reaches_environment_computational_recursor(body, producer_env, 1) {
-                    if let RuntimeExpr::Call { callee, args } = body.as_ref() {
-                        if let RuntimeExpr::Var(index) = callee.as_ref() {
-                            if let Some(index) = (*index as usize).checked_sub(1) {
-                                let recursor = match producer_env.get(index) {
-                                    Some(LoweringEnvironmentBinding::Value(
-                                        LoweringOperand::Specialized(
-                                            callee @ Lowered::ComputationalRecursorClosure { .. },
-                                        ),
-                                    )) => Some(callee),
-                                    Some(LoweringEnvironmentBinding::Value(
-                                        LoweringOperand::Residual(_),
-                                    )) => None,
-                                    Some(LoweringEnvironmentBinding::Value(
-                                        LoweringOperand::Specialized(_) | LoweringOperand::Carried(_),
-                                    )) => None,
-                                    Some(LoweringEnvironmentBinding::StaticWorker(_)) | None => None,
-                                };
-                                if let Some(callee) = recursor {
-                                    let (residual, boundary) = decompose_computational_recursor(
-                                        LoweringOperand::Specialized(callee.clone()),
-                                    );
-                                    let (activation, invocation) = boundary.expect(
-                                        "recursor closure carries a continuation delimiter",
-                                    );
-                                    let recursive_unit_body = invocation.recursive_unit_body;
-                                    let resume_cursor = invocation.resume_cursor;
-                                    let current =
-                                        active_recursor_frame(eliminators).ok_or_else(|| {
-                                            unsupported(LoweringCause::PlannerInvariant,
-                                                "ComputationalRecursor",
-                                                "recursive invocation has no active continuation",
-                                            )
-                                        })?;
-                                    let _resume = find_continuation_cursor(current, resume_cursor)
-                                        .ok_or_else(|| {
-                                            unsupported(LoweringCause::PlannerInvariant,
-                                                "ComputationalRecursor",
-                                                "recursive invocation cursor is not active",
-                                            )
-                                        })?;
-                                    if !recursor_invocation_is_checked(&invocation) {
-                                        validate_recursor_invocation_segment(&invocation)?;
-                                    }
-                                    let dynamic_splice_edges =
-                                        self.take_dynamic_splice_edges(&invocation)?;
-                                    let installed = compose_oriented_subcontinuation(
-                                        self.oriented_subcontinuation_plan.as_ref(),
-                                        self.active_recursive_invocations.last().copied(),
-                                        activation,
-                                        invocation,
-                                        dynamic_splice_edges,
-                                    )?;
-                                    let frames = installed_oriented_eliminator_frames(&installed);
-                                    let mut composed = Vec::with_capacity(frames.len() + 2);
-                                    composed.push(EliminatorFrame::PendingLet(
-                                        PendingLetContinuationFrame {
-                                            residual: &residual,
-                                            args,
-                                            call_origin: body_origin,
-                                            env: producer_env,
-                                            recursive_unit_body,
-                                        },
-                                    ));
-                                    composed.extend(frames);
-                                    composed.push(EliminatorFrame::InvocationReturn);
-                                    self.enter_oriented_semantic_region(installed.checked);
-                                    let value = self.child_occurrence(static_origin, 0, value)?;
-                                    let returned = self.lower_computational_producer_expr(
-                                        builder,
-                                        value,
-                                        producer_env,
-                                        &composed,
-                                    );
-                                    self.leave_oriented_semantic_region(installed.checked);
-                                    let returned = returned?;
-                                    return Ok(self.continue_composed_value(
-                                        RoutedAnswer::direct(returned),
-                                        eliminators,
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                let value_occurrence = self.child_occurrence(static_origin, 0, value)?;
-                let body_occurrence = SourceOccurrence {
-                    expr: body,
-                    static_origin: body_origin,
-                };
-                let value = self.lower_expr(builder, value_occurrence, producer_env)?;
-                let value = match value {
-                    LoweringOperand::Specialized(Lowered::Trap(trap)) => {
-                        return Ok(ProducerTrampolineStep::ordinary(
-                            LoweringOperand::Specialized(Lowered::Trap(trap)),
-                        ));
-                    }
-                    residual @ LoweringOperand::Residual(_) => residual,
-                    other @ (LoweringOperand::Specialized(_) | LoweringOperand::Carried(_)) => other,
-                };
-                let mut body_env = vec![LoweringEnvironmentBinding::Value(value)];
-                body_env.extend_from_slice(producer_env);
-                self.lower_computational_producer_expr(
-                    builder,
-                    body_occurrence,
-                    &body_env,
-                    eliminators,
-                )
-                .map(ProducerTrampolineStep::ordinary)
+                self.lower_computational_producer_let(builder, static_origin, value, body, producer_env, eliminators)
             }
             RuntimeExpr::Call { callee, args } => self
                 .lower_computational_producer_call(
@@ -4373,108 +4258,7 @@ impl<'a> Lowering<'a> {
                 then_expr,
                 else_expr,
             } => {
-                let scrutinee = self.child_occurrence(static_origin, 0, scrutinee)?;
-                let then_expr = self.child_occurrence(static_origin, 1, then_expr)?;
-                let else_expr = self.child_occurrence(static_origin, 2, else_expr)?;
-                let selected = self.lower_expr(builder, scrutinee, producer_env)?;
-                let (value, known) = match MatchScrutinee::classify(selected) {
-                    MatchScrutinee::Bool { value, known } => (value, known),
-                    MatchScrutinee::Carried(_)
-                    | MatchScrutinee::Residual(_)
-                    | MatchScrutinee::RecursiveBackedge
-                    | MatchScrutinee::HostResult { .. }
-                    | MatchScrutinee::BorrowedOption { .. }
-                    | MatchScrutinee::BorrowedNativeValue { .. }
-                    | MatchScrutinee::DynamicConstructor(_)
-                    | MatchScrutinee::BoundedNat(_)
-                    | MatchScrutinee::StructuralNat(_)
-                    | MatchScrutinee::ProcessExitStatus { .. }
-                    | MatchScrutinee::Constructor { .. }
-                    | MatchScrutinee::Opaque(_) => return Err(unsupported(LoweringCause::Fragment,
-                        "ComputationalMatch",
-                        "tree-producing If scrutinee is not Bool",
-                    )),
-                };
-                if let Some(known) = known {
-                    let unselected = if known { else_expr } else { then_expr };
-                    self.disposition_statically_unselected_source_subtree(
-                        unselected.static_origin,
-                        super::joins::UnselectedRootSeat::KnownBoolIf,
-                    )?;
-                    return self
-                        .lower_computational_producer_expr(
-                            builder,
-                            if known { then_expr } else { else_expr },
-                            producer_env,
-                            eliminators,
-                        )
-                        .map(ProducerTrampolineStep::ordinary);
-                }
-                let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
-                let join_plan = self.branch_join_plan_token(static_origin, after_join.is_some())?;
-                let then_block = builder.create_block();
-                let else_block = builder.create_block();
-                let merge = join_plan
-                    .has_continuing_predecessor
-                    .then(|| builder.create_block());
-                if let Some(merge) = merge {
-                    self.append_planned_join_params(builder, merge, &join_plan);
-                }
-                builder.ins().brif(value, then_block, &[], else_block, &[]);
-                let mut merge_kind = None;
-                let mut terminal_trap = None;
-                for (block, branch) in [(then_block, then_expr), (else_block, else_expr)] {
-                    builder.switch_to_block(block);
-                    let lowered = self.lower_join_arm(builder, branch, producer_env, arm_suffix)?;
-                    match &lowered {
-                        LoweringOperand::Specialized(Lowered::Trap(trap)) => {
-                            terminal_trap.get_or_insert_with(|| trap.clone());
-                        }
-                        LoweringOperand::Residual(_) => {}
-                        LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => {}
-                    }
-                    if self.seal_source_trap_branch(builder, &lowered)? {
-                        continue;
-                    }
-                    let merge = merge.ok_or_else(|| {
-                        backend_module(LoweringCause::PlannerInvariant,
-                            "join plan omitted a producer If merge despite a continuing \
-                             predecessor"
-                                .to_string(),
-                        )
-                    })?;
-                    self.jump_planned_join_arm(
-                        builder,
-                        merge,
-                        &join_plan,
-                        branch.static_origin,
-                        lowered,
-                        &mut merge_kind,
-                        "ComputationalMatch",
-                    )?;
-                }
-                let Some(merge) = merge else {
-                    let unreachable = builder.create_block();
-                    builder.switch_to_block(unreachable);
-                    let trap = terminal_trap.ok_or_else(|| {
-                        backend_module(LoweringCause::PlannerInvariant,
-                            "producer If join omitted both a continuing predecessor and a \
-                             source trap"
-                                .to_string(),
-                        )
-                    })?;
-                    return Ok(ProducerTrampolineStep::ordinary(
-                        LoweringOperand::Specialized(Lowered::Trap(trap)),
-                    ));
-                };
-                self.finish_planned_join_step(
-                    builder,
-                    merge,
-                    &join_plan,
-                    merge_kind,
-                    "ComputationalMatch",
-                    after_join,
-                )
+                self.lower_computational_producer_if(builder, static_origin, scrutinee, then_expr, else_expr, producer_env, eliminators)
             }
             _ => {
                 // Everything this producer dispatcher does not special-case is
@@ -4495,6 +4279,251 @@ impl<'a> Lowering<'a> {
                 ))
             }
         }
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn lower_computational_producer_let<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        static_origin: StaticOriginId,
+        value: &RuntimeExpr,
+        body: &RuntimeExpr,
+        producer_env: &[LoweringEnvironmentBinding],
+        eliminators: &[EliminatorFrame<'b>],
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        // The `Let`'s own children: value `0`, body `1`. When the body
+        // is itself the `Call` below, that `Call` occurrence's origin is
+        // this body child — which is what the pending-let frame carries
+        // so its arguments stay positionally derivable.
+        let body_origin = self
+            .static_transition_plan
+            .child_static_origin(static_origin, 1)?;
+        if reaches_environment_computational_recursor(body, producer_env, 1) {
+            if let RuntimeExpr::Call { callee, args } = body {
+                if let RuntimeExpr::Var(index) = callee.as_ref() {
+                    if let Some(index) = (*index as usize).checked_sub(1) {
+                        let recursor = match producer_env.get(index) {
+                            Some(LoweringEnvironmentBinding::Value(
+                                LoweringOperand::Specialized(
+                                    callee @ Lowered::ComputationalRecursorClosure { .. },
+                                ),
+                            )) => Some(callee),
+                            Some(LoweringEnvironmentBinding::Value(
+                                LoweringOperand::Residual(_),
+                            )) => None,
+                            Some(LoweringEnvironmentBinding::Value(
+                                LoweringOperand::Specialized(_) | LoweringOperand::Carried(_),
+                            )) => None,
+                            Some(LoweringEnvironmentBinding::StaticWorker(_)) | None => None,
+                        };
+                        if let Some(callee) = recursor {
+                            let (residual, boundary) = decompose_computational_recursor(
+                                LoweringOperand::Specialized(callee.clone()),
+                            );
+                            let (activation, invocation) = boundary.expect(
+                                "recursor closure carries a continuation delimiter",
+                            );
+                            let recursive_unit_body = invocation.recursive_unit_body;
+                            let resume_cursor = invocation.resume_cursor;
+                            let current =
+                                active_recursor_frame(eliminators).ok_or_else(|| {
+                                    unsupported(LoweringCause::PlannerInvariant,
+                                        "ComputationalRecursor",
+                                        "recursive invocation has no active continuation",
+                                    )
+                                })?;
+                            let _resume = find_continuation_cursor(current, resume_cursor)
+                                .ok_or_else(|| {
+                                    unsupported(LoweringCause::PlannerInvariant,
+                                        "ComputationalRecursor",
+                                        "recursive invocation cursor is not active",
+                                    )
+                                })?;
+                            if !recursor_invocation_is_checked(&invocation) {
+                                validate_recursor_invocation_segment(&invocation)?;
+                            }
+                            let dynamic_splice_edges =
+                                self.take_dynamic_splice_edges(&invocation)?;
+                            let installed = compose_oriented_subcontinuation(
+                                self.oriented_subcontinuation_plan.as_ref(),
+                                self.active_recursive_invocations.last().copied(),
+                                activation,
+                                invocation,
+                                dynamic_splice_edges,
+                            )?;
+                            let frames = installed_oriented_eliminator_frames(&installed);
+                            let mut composed = Vec::with_capacity(frames.len() + 2);
+                            composed.push(EliminatorFrame::PendingLet(
+                                PendingLetContinuationFrame {
+                                    residual: &residual,
+                                    args,
+                                    call_origin: body_origin,
+                                    env: producer_env,
+                                    recursive_unit_body,
+                                },
+                            ));
+                            composed.extend(frames);
+                            composed.push(EliminatorFrame::InvocationReturn);
+                            self.enter_oriented_semantic_region(installed.checked);
+                            let value = self.child_occurrence(static_origin, 0, value)?;
+                            let returned = self.lower_computational_producer_expr(
+                                builder,
+                                value,
+                                producer_env,
+                                &composed,
+                            );
+                            self.leave_oriented_semantic_region(installed.checked);
+                            let returned = returned?;
+                            return Ok(self.continue_composed_value(
+                                RoutedAnswer::direct(returned),
+                                eliminators,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        let value_occurrence = self.child_occurrence(static_origin, 0, value)?;
+        let body_occurrence = SourceOccurrence {
+            expr: body,
+            static_origin: body_origin,
+        };
+        let value = self.lower_expr(builder, value_occurrence, producer_env)?;
+        let value = match value {
+            LoweringOperand::Specialized(Lowered::Trap(trap)) => {
+                return Ok(ProducerTrampolineStep::ordinary(
+                    LoweringOperand::Specialized(Lowered::Trap(trap)),
+                ));
+            }
+            residual @ LoweringOperand::Residual(_) => residual,
+            other @ (LoweringOperand::Specialized(_) | LoweringOperand::Carried(_)) => other,
+        };
+        let mut body_env = vec![LoweringEnvironmentBinding::Value(value)];
+        body_env.extend_from_slice(producer_env);
+        self.lower_computational_producer_expr(
+            builder,
+            body_occurrence,
+            &body_env,
+            eliminators,
+        )
+        .map(ProducerTrampolineStep::ordinary)
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn lower_computational_producer_if<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        static_origin: StaticOriginId,
+        scrutinee: &RuntimeExpr,
+        then_expr: &RuntimeExpr,
+        else_expr: &RuntimeExpr,
+        producer_env: &[LoweringEnvironmentBinding],
+        eliminators: &[EliminatorFrame<'b>],
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let scrutinee = self.child_occurrence(static_origin, 0, scrutinee)?;
+        let then_expr = self.child_occurrence(static_origin, 1, then_expr)?;
+        let else_expr = self.child_occurrence(static_origin, 2, else_expr)?;
+        let selected = self.lower_expr(builder, scrutinee, producer_env)?;
+        let (value, known) = match MatchScrutinee::classify(selected) {
+            MatchScrutinee::Bool { value, known } => (value, known),
+            MatchScrutinee::Carried(_)
+            | MatchScrutinee::Residual(_)
+            | MatchScrutinee::RecursiveBackedge
+            | MatchScrutinee::HostResult { .. }
+            | MatchScrutinee::BorrowedOption { .. }
+            | MatchScrutinee::BorrowedNativeValue { .. }
+            | MatchScrutinee::DynamicConstructor(_)
+            | MatchScrutinee::BoundedNat(_)
+            | MatchScrutinee::StructuralNat(_)
+            | MatchScrutinee::ProcessExitStatus { .. }
+            | MatchScrutinee::Constructor { .. }
+            | MatchScrutinee::Opaque(_) => return Err(unsupported(LoweringCause::Fragment,
+                "ComputationalMatch",
+                "tree-producing If scrutinee is not Bool",
+            )),
+        };
+        if let Some(known) = known {
+            let unselected = if known { else_expr } else { then_expr };
+            self.disposition_statically_unselected_source_subtree(
+                unselected.static_origin,
+                super::joins::UnselectedRootSeat::KnownBoolIf,
+            )?;
+            return self
+                .lower_computational_producer_expr(
+                    builder,
+                    if known { then_expr } else { else_expr },
+                    producer_env,
+                    eliminators,
+                )
+                .map(ProducerTrampolineStep::ordinary);
+        }
+        let (arm_suffix, after_join) = self.join_once_suffix(static_origin, eliminators);
+        let join_plan = self.branch_join_plan_token(static_origin, after_join.is_some())?;
+        let then_block = builder.create_block();
+        let else_block = builder.create_block();
+        let merge = join_plan
+            .has_continuing_predecessor
+            .then(|| builder.create_block());
+        if let Some(merge) = merge {
+            self.append_planned_join_params(builder, merge, &join_plan);
+        }
+        builder.ins().brif(value, then_block, &[], else_block, &[]);
+        let mut merge_kind = None;
+        let mut terminal_trap = None;
+        for (block, branch) in [(then_block, then_expr), (else_block, else_expr)] {
+            builder.switch_to_block(block);
+            let lowered = self.lower_join_arm(builder, branch, producer_env, arm_suffix)?;
+            match &lowered {
+                LoweringOperand::Specialized(Lowered::Trap(trap)) => {
+                    terminal_trap.get_or_insert_with(|| trap.clone());
+                }
+                LoweringOperand::Residual(_) => {}
+                LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => {}
+            }
+            if self.seal_source_trap_branch(builder, &lowered)? {
+                continue;
+            }
+            let merge = merge.ok_or_else(|| {
+                backend_module(LoweringCause::PlannerInvariant,
+                    "join plan omitted a producer If merge despite a continuing \
+                     predecessor"
+                        .to_string(),
+                )
+            })?;
+            self.jump_planned_join_arm(
+                builder,
+                merge,
+                &join_plan,
+                branch.static_origin,
+                lowered,
+                &mut merge_kind,
+                "ComputationalMatch",
+            )?;
+        }
+        let Some(merge) = merge else {
+            let unreachable = builder.create_block();
+            builder.switch_to_block(unreachable);
+            let trap = terminal_trap.ok_or_else(|| {
+                backend_module(LoweringCause::PlannerInvariant,
+                    "producer If join omitted both a continuing predecessor and a \
+                     source trap"
+                        .to_string(),
+                )
+            })?;
+            return Ok(ProducerTrampolineStep::ordinary(
+                LoweringOperand::Specialized(Lowered::Trap(trap)),
+            ));
+        };
+        self.finish_planned_join_step(
+            builder,
+            merge,
+            &join_plan,
+            merge_kind,
+            "ComputationalMatch",
+            after_join,
+        )
     }
 
     /// **`RT-LEXICAL-RECURSOR-CONSUMERS` `D2f` — take over the fused region
@@ -5337,6 +5366,23 @@ impl<'a> Lowering<'a> {
                 ));
             }
         };
+        self.lower_composed_constructor_case(
+            builder, constructor, synthesized_identity, occurrence, args, eliminators,
+        )
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn lower_composed_constructor_case<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        constructor: RuntimeSymbol,
+        synthesized_identity: Option<ConstructorIdentity>,
+        occurrence: Option<AggregateOccurrenceId>,
+        args: Vec<ConstructorField>,
+        eliminators: &[EliminatorFrame<'b>],
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let eliminator = eliminators[0];
         let retained_scrutinee = Lowered::Constructor {
             constructor: constructor.clone(),
             synthesized_identity,
@@ -7644,170 +7690,13 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::Active(_) => false,
         };
         if terminal_exit && itree_frame {
-            let lowered_args = args
-                .iter()
-                .enumerate()
-                .map(|(position, arg)| {
-                    let arg = self.child_occurrence(static_origin, position, arg)?;
-                    self.lower_expr(builder, arg, producer_env)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            return Ok(ProducerTrampolineStep::ordinary(
-                LoweringOperand::Specialized(Lowered::Constructor {
-                    constructor: constructor.clone(),
-                    synthesized_identity: Some(
-                        self.static_transition_plan
-                            .constructor_symbol_identity(static_origin)?,
-                    ),
-                    // `D7` -- the allocation lane is the second fact resolved
-                    // at the producer and carried with the template.
-                    occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
-                        static_origin,
-                        PlannedAggregateShape::Constructor,
-                    )?),
-                    args: specialized_constructor_fields_at(
-                        &lowered_args,
-                        "a constructor argument",
-                    )?,
-                }),
-            ));
+            return self.lower_producer_terminal_exit(builder, static_origin, constructor, args, producer_env);
         }
         if matches!(eliminator, EliminatorFrame::InvocationReturn) {
-            let lowered_args = args
-                .iter()
-                .enumerate()
-                .map(|(position, arg)| {
-                    let arg = self.child_occurrence(static_origin, position, arg)?;
-                    self.lower_expr(builder, arg, producer_env)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            self.record_pending_vis_construct(
-                builder, static_origin, constructor, &lowered_args,
-            )?;
-            let destination_owner = self.defining_emission_owner.ok_or_else(|| {
-                unsupported(LoweringCause::PlannerInvariant,
-                    "CheckedIhEnvironmentTransport",
-                    "a terminal producer crossing has no destination emission owner",
-                )
-            })?;
-            if let Some(transport) = self
-                .static_transition_plan
-                .checked_ih_environment_transport_at(destination_owner, static_origin)?
-                .cloned()
-            {
-                let child_origin = self
-                    .static_transition_plan
-                    .child_static_origin(static_origin, transport.recursive_position() as usize)?;
-                if child_origin != transport.seat() {
-                    return Err(unsupported(LoweringCause::PlannerInvariant,
-                        "CheckedIhEnvironmentTransport",
-                        "a terminal transport's stable closure seat is not the recursive child being replaced",
-                    ));
-                }
-                let claimed = self.call_checked_ih_environment_transport(
-                    builder,
-                    &transport,
-                    &lowered_args,
-                    producer_env,
-                )?;
-                if !matches!(&claimed.answer.value, LoweringOperand::Carried(_)) {
-                    return Err(unsupported(LoweringCause::PlannerInvariant,
-                        "CheckedIhEnvironmentTransport",
-                        "a terminal checked-IH transport did not return the force-materialized carrier word",
-                    ));
-                }
-                return Ok(ProducerTrampolineStep::ordinary(claimed.answer.value));
-            }
-            return if lowered_args.iter().any(|argument| match argument {
-                LoweringOperand::Carried(_) => true,
-                LoweringOperand::Residual(_) => true,
-                LoweringOperand::Specialized(_) => false,
-            }) {
-                Ok(ProducerTrampolineStep::ordinary(LoweringOperand::Carried(
-                    self.transfer_constructor_operands(
-                        builder,
-                        static_origin,
-                        constructor,
-                        &lowered_args,
-                        Some(producer_env),
-                    )?,
-                )))
-            } else {
-                let template = Lowered::Constructor {
-                    constructor: constructor.clone(),
-                    synthesized_identity: Some(
-                        self.static_transition_plan
-                            .constructor_symbol_identity(static_origin)?,
-                    ),
-                    occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
-                        static_origin,
-                        PlannedAggregateShape::Constructor,
-                    )?),
-                    args: specialized_constructor_fields_at(
-                        &lowered_args,
-                        "a constructor argument",
-                    )?,
-                };
-                let value = if self.constructor_template_obligated(&template)? {
-                    LoweringOperand::Carried(self.transfer_constructor_operands(
-                        builder,
-                        static_origin,
-                        constructor,
-                        &lowered_args,
-                        Some(producer_env),
-                    )?)
-                } else {
-                    LoweringOperand::Specialized(template)
-                };
-                Ok(ProducerTrampolineStep::ordinary(value))
-            };
+            return self.lower_producer_invocation_result(builder, static_origin, constructor, args, producer_env);
         }
         if let EliminatorFrame::Active(active) = eliminator {
-            let lowered_args = args
-                .iter()
-                .enumerate()
-                .map(|(position, arg)| {
-                    let arg = self.child_occurrence(static_origin, position, arg)?;
-                    self.lower_expr(builder, arg, producer_env)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let destination_owner = self.defining_emission_owner.ok_or_else(|| {
-                unsupported(LoweringCause::PlannerInvariant,
-                    "CheckedIhEnvironmentTransport",
-                    "an active producer crossing has no destination emission owner",
-                )
-            })?;
-            let transport = self
-                .static_transition_plan
-                .checked_ih_environment_transport_at(
-                    destination_owner,
-                    static_origin,
-                )?
-                .cloned()
-                .ok_or_else(|| {
-                    unsupported(LoweringCause::PlannerInvariant,
-                        "CheckedIhEnvironmentTransport",
-                        "an active constructor was routed around ordinary lowering but has no authorized transport edge",
-                    )
-                })?;
-            let child_origin = self
-                .static_transition_plan
-                .child_static_origin(static_origin, transport.recursive_position() as usize)?;
-            if child_origin != transport.seat() {
-                return Err(unsupported(LoweringCause::PlannerInvariant,
-                    "CheckedIhEnvironmentTransport",
-                    "an active transport's stable closure seat is not the recursive child being replaced",
-                ));
-            }
-            let claimed = self.call_checked_ih_environment_transport(
-                builder,
-                &transport,
-                &lowered_args,
-                producer_env,
-            )?;
-            return self
-                .resume_active_continuation(builder, claimed.answer.value, active)
-                .map(ProducerTrampolineStep::ordinary);
+            return self.lower_producer_active_transport(builder, static_origin, args, producer_env, active);
         }
         // `D3` retains the selected computational case facts: the
         // claim at the producer occurrence below needs the case index
@@ -7923,329 +7812,10 @@ impl<'a> Lowering<'a> {
             bridge.filter(|(field, _)| requires_heterogeneous_deforestation(&args[*field]));
 
         if let Some((field, consumer)) = bridge {
-            let lowered_prefix = args[..field]
-                .iter()
-                .enumerate()
-                .map(|(position, arg)| {
-                    let arg = self.child_occurrence(static_origin, position, arg)?;
-                    self.lower_expr(builder, arg, producer_env)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let prefix_trap = lowered_prefix.iter().find_map(|value| match value {
-                LoweringOperand::Specialized(Lowered::Trap(trap)) => Some(trap),
-                LoweringOperand::Residual(_) => None,
-                LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => None,
-            });
-            if let Some(trap) = prefix_trap {
-                return Ok(ProducerTrampolineStep::ordinary(
-                    LoweringOperand::Specialized(Lowered::Trap(trap.clone())),
-                ));
-            }
-
-            let splice_caller = active_recursor_frame(&eliminators[1..]);
-            let mut selected_ancestry = splice_caller
-                .map(|active| active.selected_ancestry.to_vec())
-                .unwrap_or_default();
-            if let EliminatorFrame::Computational(frame) = eliminator {
-                selected_ancestry.push(frame.provenance);
-            }
-            let mut pending: Vec<_> = eliminators[1..]
-                .iter()
-                .copied()
-                .filter(|frame| !matches!(frame, EliminatorFrame::Active(_)))
-                .collect();
-            if let Some(active) = splice_caller {
-                pending.extend_from_slice(active.pending);
-            }
-            let selected_active = ActiveContinuationFrame {
-                activation: self.mint_continuation_activation(),
-                cursor: self.mint_continuation_cursor(),
-                parent: splice_caller.and_then(|active| active.parent),
-                pending: &pending,
-                selected_ancestry: &selected_ancestry,
-                source_lineage: splice_caller
-                    .map(|active| active.source_lineage)
-                    .unwrap_or(&[]),
-                source_selected_cursor: splice_caller
-                    .and_then(|active| active.source_selected_cursor),
-                selected_scope: splice_caller.and_then(|active| active.selected_scope),
-            };
-            // ⭐ The prefix rebuilds the enclosing constructor's own
-            // **template** below (`outer_scrutinee`), so it is a
-            // specialized-only surface, not a spine edge.
-            let lowered_prefix =
-                specialized_operands_at(&lowered_prefix, "a deferred constructor prefix")?;
-            let deferred = DeferredConstructorCaseEnvironment {
-                constructor,
-                lowered_prefix: &lowered_prefix,
-                selected_field: field,
-                trailing_fields: &args[field + 1..],
-                construct_origin: static_origin,
-                producer_env,
-                outer_eliminator: eliminator,
-                splice_caller,
-                selected_active,
-            };
-            let mut composed = Vec::with_capacity(2);
-            composed.push(match consumer {
-                ImmediateBinderEliminator::Computational { cases, default } => {
-                    // `D8m` — which arm this composed site took, at the
-                    // one place that knows.
-                    #[cfg(test)]
-                    crate::cranelift_backend::lowering::record_d8m_bridge_arm(
-                        self.defining_function_id,
-                        crate::cranelift_backend::lowering::D8mBridgeArm::Computational,
-                    );
-                    EliminatorFrame::Computational(ComputationalEliminatorFrame {
-                        cases,
-                        default,
-                        env: &[],
-                        static_origin: case_body.static_origin,
-                        retained_scrutinee_index: None,
-                        deferred_constructor_case: Some(&deferred),
-                        provenance: self.mint_recursor_frame_provenance(),
-                        // `D8m` — an UNWRAPPED bridge stays all-None.
-                        // The source declared no frame here, so there is
-                        // none to preserve, and inventing one is exactly
-                        // what this checkpoint forbids.
-                        checked_frame_id: None,
-                        checked_invocation_id: None,
-                        checked_invocation_source: None,
-                        checked_invocation_depth: 0,
-                        answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
-                    })
-                }
-                // ⭐⭐ `D8m` — THE SOURCE FRAME, PRESERVED THROUGH THE
-                // BRIDGE.
-                //
-                // ⛔ Entered and consumed through the EXISTING pair, and
-                // only here, after the existing gates have already
-                // selected the bridge. That is deliberate: the
-                // consumption path is where the fingerprint agreement
-                // and the consumed-once law live, so routing through it
-                // means this adds no second validator and cannot drift
-                // from the one the direct path uses.
-                ImmediateBinderEliminator::CheckedComputational {
-                    frame_id,
-                    cases,
-                    default,
-                } => {
-                    #[cfg(test)]
-                    crate::cranelift_backend::lowering::record_d8m_bridge_arm(
-                        self.defining_function_id,
-                        crate::cranelift_backend::lowering::D8mBridgeArm::CheckedComputational,
-                    );
-                    self.enter_checked_subcontinuation_frame(builder, frame_id)?;
-                    // ⛔ `D8m` — CONSUME WITH A SHAPE THE SOURCE MATCH
-                    // DOES NOT CARRY, under test only. Same marker, same
-                    // cases, one field of the default changed: the
-                    // consumption law must refuse, which is what makes
-                    // "the bridge is held to the match the marker
-                    // wrapped" a measured fact rather than a reading of
-                    // the call site.
-                    let consumed_default = default;
-                    #[cfg(test)]
-                    let foreign_default = RuntimeTrap {
-                        code: default.code.clone(),
-                        message: format!("{} foreign", default.message),
-                    };
-                    #[cfg(test)]
-                    let consumed_default = if d8m_foreign_consumed_shape() {
-                        &foreign_default
-                    } else {
-                        consumed_default
-                    };
-                    // ⭐ `D8m` — the SAME derivation the direct path
-                    // uses, whole. All four facts, not the id alone.
-                    let checked = self.checked_computational_frame(builder, cases, consumed_default)?;
-                    // ⛔ `D8m` — SUPPRESS THE TRANSPORTED TUPLE, under
-                    // test only. The marker is still entered and
-                    // consumed above, so the plan side is untouched and
-                    // only the transport is withheld: the bridge then
-                    // carries what it carried before this checkpoint,
-                    // and the detached-frame refusal must come back.
-                    #[cfg(test)]
-                    let checked = if d8m_suppress_transported_tuple() {
-                        CheckedComputationalFrame {
-                            id: None,
-                            invocation_id: None,
-                            invocation_source: None,
-                            invocation_depth: 0,
-                        }
-                    } else {
-                        checked
-                    };
-                    EliminatorFrame::Computational(ComputationalEliminatorFrame {
-                        cases,
-                        default,
-                        env: &[],
-                        // ⛔ CHILD 0 of the marker occurrence, never the
-                        // wrapper's own origin. The marker names the
-                        // frame; the match IS the frame, and every
-                        // origin-keyed lookup downstream -- case bodies,
-                        // the planner's continuation origin -- must land
-                        // on the match.
-                        static_origin: {
-                            let wrapped = self
-                                .child_occurrence(case_body.static_origin, 0, case_body.expr)?
-                                .static_origin;
-                            // `D8m` — SUBSTITUTE THE WRAPPER'S OWN
-                            // OCCURRENCE, under test only. One node off,
-                            // and the only difference is which of two
-                            // nested occurrences downstream lookups key
-                            // on.
-                            #[cfg(test)]
-                            let wrapped = if d8m_wrapper_origin_substitution() {
-                                case_body.static_origin
-                            } else {
-                                wrapped
-                            };
-                            wrapped
-                        },
-                        retained_scrutinee_index: None,
-                        deferred_constructor_case: Some(&deferred),
-                        provenance: self.mint_recursor_frame_provenance(),
-                        checked_frame_id: checked.id,
-                        checked_invocation_id: checked.invocation_id,
-                        checked_invocation_source: checked.invocation_source,
-                        checked_invocation_depth: checked.invocation_depth,
-                        // ⛔ UNCHANGED. Checked-frame presence is an
-                        // identity fact, not a routing one; making it
-                        // move the answer route would make the two forms
-                        // of one source match lower differently.
-                        answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
-                    })
-                }
-                ImmediateBinderEliminator::Ordinary { cases, default } => {
-                    #[cfg(test)]
-                    crate::cranelift_backend::lowering::record_d8m_bridge_arm(
-                        self.defining_function_id,
-                        crate::cranelift_backend::lowering::D8mBridgeArm::Ordinary,
-                    );
-                    EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
-                        cases,
-                        default,
-                        env: &[],
-                        static_origin: case_body.static_origin,
-                        retained_scrutinee_index: None,
-                        deferred_constructor_case: Some(&deferred),
-                    })
-                }
-            });
-            composed.push(EliminatorFrame::Active(selected_active));
-            let selected = self.child_occurrence(static_origin, field, &args[field])?;
-            // `RT-CONTINUATION-EDGE-DISPOSITION` `D1` — the candidates
-            // whose call seat this bridge bypasses, read from the plan's
-            // own binding query rather than reconstructed here.
-            let bypassed = match selected_computational.as_ref() {
-                None => Vec::new(),
-                Some((frame_origin, case_index, recursive_positions)) => {
-                    let mut bypassed = Vec::new();
-                    for position in recursive_positions.iter().copied() {
-                        if let Some(identity) =
-                            self.static_transition_plan.continuation_call_binding_for(
-                                static_origin,
-                                *frame_origin,
-                                u32::try_from(*case_index).map_err(|_| {
-                                    unsupported(LoweringCause::Capacity,
-                                        "ComputationalMatch",
-                                        "continuation alternative exhausted",
-                                    )
-                                })?,
-                                u32::try_from(position).map_err(|_| {
-                                    unsupported(LoweringCause::Capacity,
-                                        "ComputationalMatch",
-                                        "continuation recursive position exhausted",
-                                    )
-                                })?,
-                            )?
-                        {
-                            bypassed.push(identity);
-                        }
-                    }
-                    bypassed
-                }
-            };
-            // `D3` — the ordered causal observation at bridge ENTRY,
-            // recorded on EVERY run so the unmutated and armed arms are
-            // comparable at the same seat for the same identity.
-            #[cfg(test)]
-            for identity in &bypassed {
-                super::units::d3_record(super::units::D3Event::BridgeEntry {
-                    identity: identity.clone(),
-                    settled: self.d3_raw_settled(identity),
-                    pending_composed: self.d3_raw_pending_composed(identity),
-                });
-            }
-            // `D3` mutation 2 — settle on ENTRY, before the scope is
-            // known to have completed. Nothing else moves.
-            if super::units::d3_mutation()
-                == super::units::D3Mutation::MarkInlineBeforeBridgeCompletion
-            {
-                for identity in &bypassed {
-                    if !self.continuation_candidate_is_consumed(identity) {
-                        #[cfg(test)]
-                        super::units::d3_record(super::units::D3Event::Settle {
-                            identity: identity.clone(),
-                            disposition: super::units::CandidateDisposition::InlineNoCall,
-                            seat: super::units::D3Seat::BridgeEntry,
-                        });
-                        self.settle_continuation_candidate(
-                            identity,
-                            super::units::CandidateDisposition::InlineNoCall,
-                        )?;
-                    }
-                }
-            }
-            let outcome =
-                self.lower_computational_producer_expr(builder, selected, producer_env, &composed);
-            // **Settled only on `Ok`, and only while still unconsumed.**
-            // A bridge that is ENTERED and then fails is not an inline
-            // completion -- `D0` measured 25 such candidates and folding
-            // them in would manufacture members. And a candidate the
-            // bridge's own body went on to discharge is already settled,
-            // so the consumed test is what makes "unconsumed" a read of
-            // the ledger rather than an assumption about order.
-            let completed = match super::units::d3_mutation() {
-                // `D3` mutation 2 -- settle as though the scope had
-                // completed, whatever it actually did. Only this one
-                // bit moves; the settlement itself is the production
-                // one below.
-                super::units::D3Mutation::MarkInlineBeforeBridgeCompletion => true,
-                _ => outcome.is_ok(),
-            };
-            // `D3` — the ordered causal observation at bridge EXIT. The
-            // two feed reads are RAW, deliberately not routed through
-            // `continuation_candidate_is_consumed`: that is the
-            // function mutation 3 mutates, and an instrument reading
-            // through it would agree with the mutation instead of
-            // exposing it.
-            #[cfg(test)]
-            for identity in &bypassed {
-                super::units::d3_record(super::units::D3Event::BridgeExit {
-                    identity: identity.clone(),
-                    completed,
-                    settled: self.d3_raw_settled(identity),
-                    pending_composed: self.d3_raw_pending_composed(identity),
-                });
-            }
-            if completed {
-                for identity in &bypassed {
-                    if !self.continuation_candidate_is_consumed(identity) {
-                        #[cfg(test)]
-                        super::units::d3_record(super::units::D3Event::Settle {
-                            identity: identity.clone(),
-                            disposition: super::units::CandidateDisposition::InlineNoCall,
-                            seat: super::units::D3Seat::BridgeExit,
-                        });
-                        self.settle_continuation_candidate(
-                            identity,
-                            super::units::CandidateDisposition::InlineNoCall,
-                        )?;
-                    }
-                }
-            }
-            return outcome.map(ProducerTrampolineStep::ordinary);
+            return self.lower_producer_constructor_bridge(
+                builder, static_origin, constructor, args, producer_env, eliminators,
+                case_body, field, consumer, selected_computational.as_ref(),
+            );
         }
 
         let lowered_args = args
@@ -8421,6 +7991,543 @@ impl<'a> Lowering<'a> {
         // exact call result reaches would erase the fact being transported.
         let answer = RoutedAnswer::direct(produced);
         Ok(self.continue_composed_value(answer, eliminators))
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn lower_producer_constructor_bridge<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        static_origin: StaticOriginId,
+        constructor: &RuntimeSymbol,
+        args: &[RuntimeExpr],
+        producer_env: &[LoweringEnvironmentBinding],
+        eliminators: &[EliminatorFrame<'b>],
+        case_body: SourceOccurrence<'_>,
+        field: usize,
+        consumer: ImmediateBinderEliminator<'_>,
+        selected_computational: Option<&(StaticOriginId, usize, Vec<usize>)>,
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let eliminator = eliminators[0];
+        let lowered_prefix = args[..field]
+            .iter()
+            .enumerate()
+            .map(|(position, arg)| {
+                let arg = self.child_occurrence(static_origin, position, arg)?;
+                self.lower_expr(builder, arg, producer_env)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let prefix_trap = lowered_prefix.iter().find_map(|value| match value {
+            LoweringOperand::Specialized(Lowered::Trap(trap)) => Some(trap),
+            LoweringOperand::Residual(_) => None,
+            LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => None,
+        });
+        if let Some(trap) = prefix_trap {
+            return Ok(ProducerTrampolineStep::ordinary(
+                LoweringOperand::Specialized(Lowered::Trap(trap.clone())),
+            ));
+        }
+
+        let splice_caller = active_recursor_frame(&eliminators[1..]);
+        let mut selected_ancestry = splice_caller
+            .map(|active| active.selected_ancestry.to_vec())
+            .unwrap_or_default();
+        if let EliminatorFrame::Computational(frame) = eliminator {
+            selected_ancestry.push(frame.provenance);
+        }
+        let mut pending: Vec<_> = eliminators[1..]
+            .iter()
+            .copied()
+            .filter(|frame| !matches!(frame, EliminatorFrame::Active(_)))
+            .collect();
+        if let Some(active) = splice_caller {
+            pending.extend_from_slice(active.pending);
+        }
+        let selected_active = ActiveContinuationFrame {
+            activation: self.mint_continuation_activation(),
+            cursor: self.mint_continuation_cursor(),
+            parent: splice_caller.and_then(|active| active.parent),
+            pending: &pending,
+            selected_ancestry: &selected_ancestry,
+            source_lineage: splice_caller
+                .map(|active| active.source_lineage)
+                .unwrap_or(&[]),
+            source_selected_cursor: splice_caller
+                .and_then(|active| active.source_selected_cursor),
+            selected_scope: splice_caller.and_then(|active| active.selected_scope),
+        };
+        // ⭐ The prefix rebuilds the enclosing constructor's own
+        // **template** below (`outer_scrutinee`), so it is a
+        // specialized-only surface, not a spine edge.
+        let lowered_prefix =
+            specialized_operands_at(&lowered_prefix, "a deferred constructor prefix")?;
+        let deferred = DeferredConstructorCaseEnvironment {
+            constructor,
+            lowered_prefix: &lowered_prefix,
+            selected_field: field,
+            trailing_fields: &args[field + 1..],
+            construct_origin: static_origin,
+            producer_env,
+            outer_eliminator: eliminator,
+            splice_caller,
+            selected_active,
+        };
+        let mut composed = Vec::with_capacity(2);
+        composed.push(match consumer {
+            ImmediateBinderEliminator::Computational { cases, default } => {
+                // `D8m` — which arm this composed site took, at the
+                // one place that knows.
+                #[cfg(test)]
+                crate::cranelift_backend::lowering::record_d8m_bridge_arm(
+                    self.defining_function_id,
+                    crate::cranelift_backend::lowering::D8mBridgeArm::Computational,
+                );
+                EliminatorFrame::Computational(ComputationalEliminatorFrame {
+                    cases,
+                    default,
+                    env: &[],
+                    static_origin: case_body.static_origin,
+                    retained_scrutinee_index: None,
+                    deferred_constructor_case: Some(&deferred),
+                    provenance: self.mint_recursor_frame_provenance(),
+                    // `D8m` — an UNWRAPPED bridge stays all-None.
+                    // The source declared no frame here, so there is
+                    // none to preserve, and inventing one is exactly
+                    // what this checkpoint forbids.
+                    checked_frame_id: None,
+                    checked_invocation_id: None,
+                    checked_invocation_source: None,
+                    checked_invocation_depth: 0,
+                    answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
+                })
+            }
+            // ⭐⭐ `D8m` — THE SOURCE FRAME, PRESERVED THROUGH THE
+            // BRIDGE.
+            //
+            // ⛔ Entered and consumed through the EXISTING pair, and
+            // only here, after the existing gates have already
+            // selected the bridge. That is deliberate: the
+            // consumption path is where the fingerprint agreement
+            // and the consumed-once law live, so routing through it
+            // means this adds no second validator and cannot drift
+            // from the one the direct path uses.
+            ImmediateBinderEliminator::CheckedComputational {
+                frame_id,
+                cases,
+                default,
+            } => {
+                #[cfg(test)]
+                crate::cranelift_backend::lowering::record_d8m_bridge_arm(
+                    self.defining_function_id,
+                    crate::cranelift_backend::lowering::D8mBridgeArm::CheckedComputational,
+                );
+                self.enter_checked_subcontinuation_frame(builder, frame_id)?;
+                // ⛔ `D8m` — CONSUME WITH A SHAPE THE SOURCE MATCH
+                // DOES NOT CARRY, under test only. Same marker, same
+                // cases, one field of the default changed: the
+                // consumption law must refuse, which is what makes
+                // "the bridge is held to the match the marker
+                // wrapped" a measured fact rather than a reading of
+                // the call site.
+                let consumed_default = default;
+                #[cfg(test)]
+                let foreign_default = RuntimeTrap {
+                    code: default.code.clone(),
+                    message: format!("{} foreign", default.message),
+                };
+                #[cfg(test)]
+                let consumed_default = if d8m_foreign_consumed_shape() {
+                    &foreign_default
+                } else {
+                    consumed_default
+                };
+                // ⭐ `D8m` — the SAME derivation the direct path
+                // uses, whole. All four facts, not the id alone.
+                let checked = self.checked_computational_frame(builder, cases, consumed_default)?;
+                // ⛔ `D8m` — SUPPRESS THE TRANSPORTED TUPLE, under
+                // test only. The marker is still entered and
+                // consumed above, so the plan side is untouched and
+                // only the transport is withheld: the bridge then
+                // carries what it carried before this checkpoint,
+                // and the detached-frame refusal must come back.
+                #[cfg(test)]
+                let checked = if d8m_suppress_transported_tuple() {
+                    CheckedComputationalFrame {
+                        id: None,
+                        invocation_id: None,
+                        invocation_source: None,
+                        invocation_depth: 0,
+                    }
+                } else {
+                    checked
+                };
+                EliminatorFrame::Computational(ComputationalEliminatorFrame {
+                    cases,
+                    default,
+                    env: &[],
+                    // ⛔ CHILD 0 of the marker occurrence, never the
+                    // wrapper's own origin. The marker names the
+                    // frame; the match IS the frame, and every
+                    // origin-keyed lookup downstream -- case bodies,
+                    // the planner's continuation origin -- must land
+                    // on the match.
+                    static_origin: {
+                        let wrapped = self
+                            .child_occurrence(case_body.static_origin, 0, case_body.expr)?
+                            .static_origin;
+                        // `D8m` — SUBSTITUTE THE WRAPPER'S OWN
+                        // OCCURRENCE, under test only. One node off,
+                        // and the only difference is which of two
+                        // nested occurrences downstream lookups key
+                        // on.
+                        #[cfg(test)]
+                        let wrapped = if d8m_wrapper_origin_substitution() {
+                            case_body.static_origin
+                        } else {
+                            wrapped
+                        };
+                        wrapped
+                    },
+                    retained_scrutinee_index: None,
+                    deferred_constructor_case: Some(&deferred),
+                    provenance: self.mint_recursor_frame_provenance(),
+                    checked_frame_id: checked.id,
+                    checked_invocation_id: checked.invocation_id,
+                    checked_invocation_source: checked.invocation_source,
+                    checked_invocation_depth: checked.invocation_depth,
+                    // ⛔ UNCHANGED. Checked-frame presence is an
+                    // identity fact, not a routing one; making it
+                    // move the answer route would make the two forms
+                    // of one source match lower differently.
+                    answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
+                })
+            }
+            ImmediateBinderEliminator::Ordinary { cases, default } => {
+                #[cfg(test)]
+                crate::cranelift_backend::lowering::record_d8m_bridge_arm(
+                    self.defining_function_id,
+                    crate::cranelift_backend::lowering::D8mBridgeArm::Ordinary,
+                );
+                EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
+                    cases,
+                    default,
+                    env: &[],
+                    static_origin: case_body.static_origin,
+                    retained_scrutinee_index: None,
+                    deferred_constructor_case: Some(&deferred),
+                })
+            }
+        });
+        composed.push(EliminatorFrame::Active(selected_active));
+        let selected = self.child_occurrence(static_origin, field, &args[field])?;
+        // `RT-CONTINUATION-EDGE-DISPOSITION` `D1` — the candidates
+        // whose call seat this bridge bypasses, read from the plan's
+        // own binding query rather than reconstructed here.
+        let bypassed = match selected_computational {
+            None => Vec::new(),
+            Some((frame_origin, case_index, recursive_positions)) => {
+                let mut bypassed = Vec::new();
+                for position in recursive_positions.iter().copied() {
+                    if let Some(identity) =
+                        self.static_transition_plan.continuation_call_binding_for(
+                            static_origin,
+                            *frame_origin,
+                            u32::try_from(*case_index).map_err(|_| {
+                                unsupported(LoweringCause::Capacity,
+                                    "ComputationalMatch",
+                                    "continuation alternative exhausted",
+                                )
+                            })?,
+                            u32::try_from(position).map_err(|_| {
+                                unsupported(LoweringCause::Capacity,
+                                    "ComputationalMatch",
+                                    "continuation recursive position exhausted",
+                                )
+                            })?,
+                        )?
+                    {
+                        bypassed.push(identity);
+                    }
+                }
+                bypassed
+            }
+        };
+        // `D3` — the ordered causal observation at bridge ENTRY,
+        // recorded on EVERY run so the unmutated and armed arms are
+        // comparable at the same seat for the same identity.
+        #[cfg(test)]
+        for identity in &bypassed {
+            super::units::d3_record(super::units::D3Event::BridgeEntry {
+                identity: identity.clone(),
+                settled: self.d3_raw_settled(identity),
+                pending_composed: self.d3_raw_pending_composed(identity),
+            });
+        }
+        // `D3` mutation 2 — settle on ENTRY, before the scope is
+        // known to have completed. Nothing else moves.
+        if super::units::d3_mutation()
+            == super::units::D3Mutation::MarkInlineBeforeBridgeCompletion
+        {
+            for identity in &bypassed {
+                if !self.continuation_candidate_is_consumed(identity) {
+                    #[cfg(test)]
+                    super::units::d3_record(super::units::D3Event::Settle {
+                        identity: identity.clone(),
+                        disposition: super::units::CandidateDisposition::InlineNoCall,
+                        seat: super::units::D3Seat::BridgeEntry,
+                    });
+                    self.settle_continuation_candidate(
+                        identity,
+                        super::units::CandidateDisposition::InlineNoCall,
+                    )?;
+                }
+            }
+        }
+        let outcome =
+            self.lower_computational_producer_expr(builder, selected, producer_env, &composed);
+        // **Settled only on `Ok`, and only while still unconsumed.**
+        // A bridge that is ENTERED and then fails is not an inline
+        // completion -- `D0` measured 25 such candidates and folding
+        // them in would manufacture members. And a candidate the
+        // bridge's own body went on to discharge is already settled,
+        // so the consumed test is what makes "unconsumed" a read of
+        // the ledger rather than an assumption about order.
+        let completed = match super::units::d3_mutation() {
+            // `D3` mutation 2 -- settle as though the scope had
+            // completed, whatever it actually did. Only this one
+            // bit moves; the settlement itself is the production
+            // one below.
+            super::units::D3Mutation::MarkInlineBeforeBridgeCompletion => true,
+            _ => outcome.is_ok(),
+        };
+        // `D3` — the ordered causal observation at bridge EXIT. The
+        // two feed reads are RAW, deliberately not routed through
+        // `continuation_candidate_is_consumed`: that is the
+        // function mutation 3 mutates, and an instrument reading
+        // through it would agree with the mutation instead of
+        // exposing it.
+        #[cfg(test)]
+        for identity in &bypassed {
+            super::units::d3_record(super::units::D3Event::BridgeExit {
+                identity: identity.clone(),
+                completed,
+                settled: self.d3_raw_settled(identity),
+                pending_composed: self.d3_raw_pending_composed(identity),
+            });
+        }
+        if completed {
+            for identity in &bypassed {
+                if !self.continuation_candidate_is_consumed(identity) {
+                    #[cfg(test)]
+                    super::units::d3_record(super::units::D3Event::Settle {
+                        identity: identity.clone(),
+                        disposition: super::units::CandidateDisposition::InlineNoCall,
+                        seat: super::units::D3Seat::BridgeExit,
+                    });
+                    self.settle_continuation_candidate(
+                        identity,
+                        super::units::CandidateDisposition::InlineNoCall,
+                    )?;
+                }
+            }
+        }
+        outcome.map(ProducerTrampolineStep::ordinary)
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn lower_producer_terminal_exit<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        static_origin: StaticOriginId,
+        constructor: &RuntimeSymbol,
+        args: &[RuntimeExpr],
+        producer_env: &[LoweringEnvironmentBinding],
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let lowered_args = args
+            .iter()
+            .enumerate()
+            .map(|(position, arg)| {
+                let arg = self.child_occurrence(static_origin, position, arg)?;
+                self.lower_expr(builder, arg, producer_env)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ProducerTrampolineStep::ordinary(
+            LoweringOperand::Specialized(Lowered::Constructor {
+                constructor: constructor.clone(),
+                synthesized_identity: Some(
+                    self.static_transition_plan
+                        .constructor_symbol_identity(static_origin)?,
+                ),
+                // `D7` -- the allocation lane is the second fact resolved
+                // at the producer and carried with the template.
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+                    static_origin,
+                    PlannedAggregateShape::Constructor,
+                )?),
+                args: specialized_constructor_fields_at(
+                    &lowered_args,
+                    "a constructor argument",
+                )?,
+            }),
+        ))
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn lower_producer_invocation_result<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        static_origin: StaticOriginId,
+        constructor: &RuntimeSymbol,
+        args: &[RuntimeExpr],
+        producer_env: &[LoweringEnvironmentBinding],
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let lowered_args = args
+            .iter()
+            .enumerate()
+            .map(|(position, arg)| {
+                let arg = self.child_occurrence(static_origin, position, arg)?;
+                self.lower_expr(builder, arg, producer_env)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        self.record_pending_vis_construct(
+            builder, static_origin, constructor, &lowered_args,
+        )?;
+        let destination_owner = self.defining_emission_owner.ok_or_else(|| {
+            unsupported(LoweringCause::PlannerInvariant,
+                "CheckedIhEnvironmentTransport",
+                "a terminal producer crossing has no destination emission owner",
+            )
+        })?;
+        if let Some(transport) = self
+            .static_transition_plan
+            .checked_ih_environment_transport_at(destination_owner, static_origin)?
+            .cloned()
+        {
+            let child_origin = self
+                .static_transition_plan
+                .child_static_origin(static_origin, transport.recursive_position() as usize)?;
+            if child_origin != transport.seat() {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "CheckedIhEnvironmentTransport",
+                    "a terminal transport's stable closure seat is not the recursive child being replaced",
+                ));
+            }
+            let claimed = self.call_checked_ih_environment_transport(
+                builder,
+                &transport,
+                &lowered_args,
+                producer_env,
+            )?;
+            if !matches!(&claimed.answer.value, LoweringOperand::Carried(_)) {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "CheckedIhEnvironmentTransport",
+                    "a terminal checked-IH transport did not return the force-materialized carrier word",
+                ));
+            }
+            return Ok(ProducerTrampolineStep::ordinary(claimed.answer.value));
+        }
+        if lowered_args.iter().any(|argument| match argument {
+            LoweringOperand::Carried(_) => true,
+            LoweringOperand::Residual(_) => true,
+            LoweringOperand::Specialized(_) => false,
+        }) {
+            Ok(ProducerTrampolineStep::ordinary(LoweringOperand::Carried(
+                self.transfer_constructor_operands(
+                    builder,
+                    static_origin,
+                    constructor,
+                    &lowered_args,
+                    Some(producer_env),
+                )?,
+            )))
+        } else {
+            let template = Lowered::Constructor {
+                constructor: constructor.clone(),
+                synthesized_identity: Some(
+                    self.static_transition_plan
+                        .constructor_symbol_identity(static_origin)?,
+                ),
+                occurrence: Some(self.static_transition_plan.source_aggregate_occurrence(
+                    static_origin,
+                    PlannedAggregateShape::Constructor,
+                )?),
+                args: specialized_constructor_fields_at(
+                    &lowered_args,
+                    "a constructor argument",
+                )?,
+            };
+            let value = if self.constructor_template_obligated(&template)? {
+                LoweringOperand::Carried(self.transfer_constructor_operands(
+                    builder,
+                    static_origin,
+                    constructor,
+                    &lowered_args,
+                    Some(producer_env),
+                )?)
+            } else {
+                LoweringOperand::Specialized(template)
+            };
+            Ok(ProducerTrampolineStep::ordinary(value))
+        }
+    }
+
+    #[inline(never)]
+    #[track_caller]
+    fn lower_producer_active_transport<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        static_origin: StaticOriginId,
+        args: &[RuntimeExpr],
+        producer_env: &[LoweringEnvironmentBinding],
+        active: ActiveContinuationFrame<'b>,
+    ) -> Result<ProducerTrampolineStep<'b>, CraneliftBackendError> {
+        let lowered_args = args
+            .iter()
+            .enumerate()
+            .map(|(position, arg)| {
+                let arg = self.child_occurrence(static_origin, position, arg)?;
+                self.lower_expr(builder, arg, producer_env)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let destination_owner = self.defining_emission_owner.ok_or_else(|| {
+            unsupported(LoweringCause::PlannerInvariant,
+                "CheckedIhEnvironmentTransport",
+                "an active producer crossing has no destination emission owner",
+            )
+        })?;
+        let transport = self
+            .static_transition_plan
+            .checked_ih_environment_transport_at(
+                destination_owner,
+                static_origin,
+            )?
+            .cloned()
+            .ok_or_else(|| {
+                unsupported(LoweringCause::PlannerInvariant,
+                    "CheckedIhEnvironmentTransport",
+                    "an active constructor was routed around ordinary lowering but has no authorized transport edge",
+                )
+            })?;
+        let child_origin = self
+            .static_transition_plan
+            .child_static_origin(static_origin, transport.recursive_position() as usize)?;
+        if child_origin != transport.seat() {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "CheckedIhEnvironmentTransport",
+                "an active transport's stable closure seat is not the recursive child being replaced",
+            ));
+        }
+        let claimed = self.call_checked_ih_environment_transport(
+            builder,
+            &transport,
+            &lowered_args,
+            producer_env,
+        )?;
+        self
+            .resume_active_continuation(builder, claimed.answer.value, active)
+            .map(ProducerTrampolineStep::ordinary)
     }
 
     fn lower_bounded_nat_computational(
