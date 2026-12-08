@@ -7963,10 +7963,13 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                 compiler.function_local.composed_discharges.keys().cloned(),
                 emission_owner,
             )?;
-            ledger.record_k_transfers(
-                compiler.function_local.k_transfer_discharges.values().cloned(),
-                emission_owner,
-            )?;
+            let k_identities = compiler
+                .function_local
+                .k_transfer_discharges
+                .values()
+                .cloned()
+                .collect::<BTreeSet<ContinuationCallIdentity>>();
+            ledger.record_k_transfers(&k_identities, emission_owner)?;
         }
         token_scope.close(compiler, &func)?;
         let response_owner_calls = verified_response_owner_calls(
@@ -8642,10 +8645,13 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 compiler.function_local.composed_discharges.keys().cloned(),
                 causal_owner,
             )?;
-            ledger.record_k_transfers(
-                compiler.function_local.k_transfer_discharges.values().cloned(),
-                causal_owner,
-            )?;
+            let k_identities = compiler
+                .function_local
+                .k_transfer_discharges
+                .values()
+                .cloned()
+                .collect::<BTreeSet<ContinuationCallIdentity>>();
+            ledger.record_k_transfers(&k_identities, causal_owner)?;
         }
         token_scope.close(compiler, &func)?;
         let response_owner_calls = verified_response_owner_calls(
@@ -9805,13 +9811,14 @@ impl ContinuationClaimLedger {
     }
 
     /// Claim the verified K-context call in the same affine slot as the other
-    /// call forms, without merging their instruction relations.
+    /// call forms, without merging their instruction relations. The finished
+    /// Function's token lattice checks the per-path multiplicity of its calls.
     pub(super) fn record_k_transfers(
         &mut self,
-        discharged: impl IntoIterator<Item = ContinuationCallIdentity>,
+        discharged: &BTreeSet<ContinuationCallIdentity>,
         defining: ContinuationEmissionOwner,
     ) -> Result<(), CraneliftBackendError> {
-        for identity in discharged {
+        for identity in discharged.iter().cloned() {
             if identity.emission_owner() != defining {
                 return Err(backend_module(
                     LoweringCause::PlannerInvariant,
@@ -12171,10 +12178,13 @@ fn define_unit_body<M: Module>(
             compiler.function_local.composed_discharges.keys().cloned(),
             ContinuationEmissionOwner::Predeclared(unit.function),
         )?;
-        ledger.record_k_transfers(
-            compiler.function_local.k_transfer_discharges.values().cloned(),
-            ContinuationEmissionOwner::Predeclared(unit.function),
-        )?;
+        let k_identities = compiler
+            .function_local
+            .k_transfer_discharges
+            .values()
+            .cloned()
+            .collect::<BTreeSet<ContinuationCallIdentity>>();
+        ledger.record_k_transfers(&k_identities, ContinuationEmissionOwner::Predeclared(unit.function))?;
     }
     token_scope.close(compiler, &func)?;
     // `4b` closeout control: verify this function's emissions but never
