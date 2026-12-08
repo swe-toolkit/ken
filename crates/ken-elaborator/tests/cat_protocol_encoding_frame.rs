@@ -2,7 +2,9 @@
 //! client follows the CV seed (seed-frame.md on the approved contract tip
 //! f4c5047fd970e6114eed5609c1c8caf9c5e6d7a8) and the Architect AC-0 client
 //! rows (evt_1t8gm89zxrtn6), extended with open applications of all three
-//! laws; no seed file is read at runtime.
+//! laws; no seed file is read at runtime. The capped rows follow
+//! seed-bounded-decode.md as landed in 6dc437073 and the Architect's
+//! passthrough note (evt_313dpnhyhgv56).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -18,7 +20,8 @@ const LAWS: [&str; 3] = [
     "frame_canonical",
     "frame_incomplete_prefix",
 ];
-const PRIVATE: [&str; 9] = [
+const CAPPED_LAWS: [&str; 2] = ["unframe_within_agrees", "unframe_within_refuses"];
+const PRIVATE: [&str; 10] = [
     "route",
     "take_payload",
     "cons_payload",
@@ -28,6 +31,7 @@ const PRIVATE: [&str; 9] = [
     "cut_cases",
     "take_short",
     "payload_cut",
+    "route_within",
 ];
 
 /// Provisioning a baseline (stated-stacks act 2). The closed rows normalize
@@ -44,19 +48,42 @@ const STACK_BYTES: usize = 32 * 1024 * 1024;
 const OCTETS: &str = r#"
 import Protocol.Encoding.Frame
   (FrameResult, FrameValue, FrameIncomplete, FrameMalformed, frame, unframe,
-   unframe_frame, frame_canonical, frame_incomplete_prefix)
+   unframe_frame, frame_canonical, frame_incomplete_prefix,
+   FrameBounded, FrameWithin, FrameOverCap, unframe_within,
+   unframe_within_agrees, unframe_within_refuses)
 
-import Protocol.Encoding.Varint (Octet, MkOctet)
+import Protocol.Encoding.Varint (Octet, MkOctet, VarintResult, VarintValue, decode)
+
+import Core.Classes.LawfulClasses (leq_nat)
 
 import Data.Collections.Derived (list_append)
+
+import Data.Numeric.Nat.Arithmetic (add)
 
 const x00 : Octet = MkOctet False False False False False False False False
 const x01 : Octet = MkOctet True False False False False False False False
 const x80 : Octet = MkOctet False False False False False False False True
 const x81 : Octet = MkOctet True False False False False False False True
 const xff : Octet = MkOctet True True True True True True True True
+const x2a : Octet = MkOctet False True False True False True False False
+const x42 : Octet = MkOctet False True False False False False True False
 const trail : List Octet = Cons Octet x01 (Nil Octet)
 const one : List Octet = Cons Octet xff (Nil Octet)
+const suffix : List Octet = Cons Octet x2a (Nil Octet)
+const after : List Octet = Cons Octet x42 (Nil Octet)
+const len128 : List Octet = Cons Octet x80 (Cons Octet x01 (Nil Octet))
+const nonminimal : List Octet = Cons Octet x80 (Cons Octet x00 (Nil Octet))
+
+const n1 : Nat = Suc Zero
+const n2 : Nat = Suc n1
+const n4 : Nat = add n2 n2
+const n8 : Nat = add n4 n4
+const n16 : Nat = add n8 n8
+const n32 : Nat = add n16 n16
+const n64 : Nat = add n32 n32
+const n128 : Nat = add n64 n64
+const n127 : Nat = add n64 (add n32 (add n16 (add n8 (add n4 (add n2 n1)))))
+const n129 : Nat = Suc n128
 "#;
 
 const ROWS: &str = r#"
@@ -149,6 +176,87 @@ theorem length_end_of_one_is_incomplete
   frame_incomplete_prefix one (Cons Octet x01 (Nil Octet)) xff (Nil Octet) Refl
 "#;
 
+/// The capped clients (spec 73 §§2.4-2.5 and seed-bounded-decode.md),
+/// elaborated after the accepted prefix only by the capped tests. `wire128`
+/// is the seed's `[0x80, 0x01] ++ p128 ++ [0x42]`.
+const CAPPED_ROWS: &str = r#"
+const wire128 : List Octet = Cons Octet x80 (Cons Octet x01 (list_append Octet p128 after))
+
+theorem unframe_within_agrees_open (cap : Nat) (input : List Octet) (n : Nat) (mid : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n mid)
+      → Equal Bool (leq_nat n cap) True
+      → Equal FrameBounded (unframe_within cap input) (FrameWithin (unframe input)) =
+  unframe_within_agrees cap input n mid
+
+theorem unframe_within_refuses_open (cap : Nat) (input : List Octet) (n : Nat) (mid : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n mid)
+      → Equal Bool (leq_nat n cap) False
+      → Equal FrameBounded (unframe_within cap input) FrameOverCap =
+  unframe_within_refuses cap input n mid
+
+theorem unframe_within_128_below_cap_127
+    : Equal FrameBounded (unframe_within n127 wire128) FrameOverCap = Proved
+
+theorem unframe_within_128_at_cap_128
+    : Equal FrameBounded (unframe_within n128 wire128) (FrameWithin (FrameValue p128 after)) = Refl
+
+theorem unframe_within_128_under_cap_129
+    : Equal FrameBounded (unframe_within n129 wire128) (FrameWithin (FrameValue p128 after)) = Refl
+
+theorem unframe_within_missing_payload_at_cap
+    : Equal FrameBounded (unframe_within n128 len128) (FrameWithin FrameIncomplete) = Proved
+
+theorem unframe_within_missing_payload_over_cap
+    : Equal FrameBounded (unframe_within n127 len128) FrameOverCap = Proved
+
+theorem unframe_within_zero_cap_empty_payload
+    : Equal FrameBounded
+        (unframe_within Zero (Cons Octet x00 suffix))
+        (FrameWithin (FrameValue (Nil Octet) suffix)) = Refl
+
+theorem unframe_within_empty_is_incomplete
+    : Equal FrameBounded (unframe_within n128 (Nil Octet)) (FrameWithin FrameIncomplete) = Proved
+
+theorem unframe_within_nonminimal_is_malformed
+    : Equal FrameBounded (unframe_within n128 nonminimal) (FrameWithin FrameMalformed) = Proved
+
+theorem unframe_within_zero_cap_length_cut_is_incomplete
+    : Equal FrameBounded
+        (unframe_within Zero (Cons Octet x80 (Nil Octet)))
+        (FrameWithin FrameIncomplete) = Proved
+
+theorem unframe_within_zero_cap_nonminimal_is_malformed
+    : Equal FrameBounded (unframe_within Zero nonminimal) (FrameWithin FrameMalformed) = Proved
+
+theorem unframe_within_128_by_agreement
+    : Equal FrameBounded (unframe_within n128 wire128) (FrameWithin (unframe wire128)) =
+  unframe_within_agrees n128 wire128 n128 (list_append Octet p128 after) Refl Proved
+
+theorem missing_payload_by_refusal
+    : Equal FrameBounded (unframe_within n127 len128) FrameOverCap =
+  unframe_within_refuses n127 len128 n128 (Nil Octet) Refl Proved
+"#;
+
+const MISSING_PAYLOAD_INCOMPLETE_TWIN: &str = r#"
+theorem refuse_over_cap_missing_payload_as_incomplete
+    : Equal FrameBounded (unframe_within n127 len128) (FrameWithin FrameIncomplete) = Proved
+"#;
+
+const LENGTH_CUT_OVER_CAP_TWIN: &str = r#"
+theorem refuse_length_cut_as_over_cap
+    : Equal FrameBounded (unframe_within Zero (Cons Octet x80 (Nil Octet))) FrameOverCap = Proved
+"#;
+
+const NONMINIMAL_OVER_CAP_TWIN: &str = r#"
+theorem refuse_nonminimal_as_over_cap
+    : Equal FrameBounded (unframe_within Zero nonminimal) FrameOverCap = Proved
+"#;
+
+const AT_CAP_OVER_CAP_TWIN: &str = r#"
+theorem refuse_128_at_cap_as_over_cap
+    : Equal FrameBounded (unframe_within n128 len128) FrameOverCap = Proved
+"#;
+
 const PAYLOAD_CUT_MALFORMED_TWIN: &str = r#"
 theorem refuse_payload_cut_as_malformed
     : Equal FrameResult
@@ -237,9 +345,11 @@ fn trusted(env: &ElabEnv) -> BTreeSet<GlobalId> {
 fn provider_env() -> (ElabEnv, Vec<GlobalId>) {
     let mut env = ElabEnv::new().expect("compiler base");
     for provider in [
+        "Core.Classes.LawfulClasses",
         "Core.Logic.Transport",
         "Data.Collections.Derived",
         "Data.Collections.List",
+        "Data.Numeric.Nat.Arithmetic",
     ] {
         load(&mut env, provider);
     }
@@ -281,9 +391,10 @@ fn cites(term: &Term, dependency: GlobalId) -> bool {
 /// equal before and after the Frame load and Frame owns no trusted identity;
 /// the two operations and three laws are owned and Transparent; each law and
 /// its route lemma cite the ruled Varint law and private step; the private
-/// machinery is not importable.
-/// CLAIMED: all three Completion laws are checked without trust growth and
-/// without a Varint change.
+/// machinery is not importable. The same holds for `unframe_within` and the
+/// two capped laws of §2.5, which cite Varint's capped laws.
+/// CLAIMED: all five Completion laws are checked without trust growth and
+/// without a change to an existing Varint export or law.
 /// THE GAP: provider and prelude trust is inherited.
 #[test]
 fn laws_are_owned_checked_and_trust_neutral() {
@@ -304,7 +415,11 @@ fn laws_are_owned_checked_and_trust_neutral() {
             after.len()
         );
 
-        for name in ["frame", "unframe"].into_iter().chain(LAWS) {
+        for name in ["frame", "unframe", "unframe_within"]
+            .into_iter()
+            .chain(LAWS)
+            .chain(CAPPED_LAWS)
+        {
             body(&env, owned_id(&env, &owned, &format!("{FRAME}.{name}")));
             env.elaborate_file(&format!("import {FRAME} ({name})"))
                 .unwrap_or_else(|error| panic!("{name} must be public: {error:?}"));
@@ -324,6 +439,13 @@ fn laws_are_owned_checked_and_trust_neutral() {
             ("length_cut", varint_law("incomplete_prefix")),
             ("payload_cut", varint_law("decode_encode")),
             ("payload_cut", frame("take_short")),
+            ("unframe_within_agrees", varint_law("decode_within_agrees")),
+            ("unframe_within_agrees", frame("route_within")),
+            (
+                "unframe_within_refuses",
+                varint_law("decode_within_refuses"),
+            ),
+            ("unframe_within_refuses", frame("route_within")),
         ] {
             assert!(
                 cites(body(&env, frame(step)), dependency),
@@ -500,4 +622,109 @@ fn seed_twins_refuse_on_fresh_prefixes() {
 #[test]
 fn whole_frame_is_not_a_strict_prefix() {
     assert_refusal(WHOLE_FRAME_TWIN, "refuse_whole_frame_as_strict_prefix");
+}
+
+fn capped_prefix() -> (ElabEnv, Vec<GlobalId>, Vec<GlobalId>) {
+    let (mut env, owned, _) = accepted_prefix();
+    let before = trusted(&env);
+    let clients = env
+        .elaborate_file(CAPPED_ROWS)
+        .expect("capped rows must check on the accepted prefix");
+    assert_eq!(
+        trusted(&env),
+        before,
+        "the capped client adds no trusted identity"
+    );
+    (env, owned, clients)
+}
+
+/// SOURCE: spec 73 §§2.4-2.5; seed-bounded-decode.md cases
+/// unframe-within-128-octet-payload, unframe-over-cap-precedes-short-payload,
+/// unframe-within-zero-cap-preserves-suffix and
+/// unframe-within-preserves-length-errors; Architect note evt_313dpnhyhgv56
+/// item 1 (the passthrough as kernel rows).
+/// PROMISE CLASS: normative compatibility vector for the 128-octet wire and
+/// the zero-length frame (the octet spellings, the inclusive cap and the
+/// declared-payload plane are the contract); durable invariant for the open
+/// applications, the precedence pair and the passthrough rows.
+/// MEASURED: the open clients apply each capped law to all four binders in
+/// order. The 131-octet wire declaring 128 payload octets is over cap 127 and
+/// reads as `FrameWithin (FrameValue p128 [0x42])` at caps 128 and 129. With
+/// no payload, `[0x80, 0x01]` is `FrameWithin FrameIncomplete` at cap 128
+/// and `FrameOverCap` at cap 127. At cap 0, `[0x00, 0x2A]` is the empty
+/// payload with `[0x2A]`. `[]` and `[0x80]` stay `FrameWithin FrameIncomplete`
+/// and `[0x80, 0x00]` stays `FrameWithin FrameMalformed`, at cap 128 and at
+/// cap 0. Both laws apply to closed instances, the agreement at the 128 wire.
+/// CLAIMED: the capped reader meets the §2.4 cases on these inputs: the cap
+/// is on the declared payload length, over-cap takes precedence over a
+/// missing payload, and length errors pass through wrapped.
+/// THE GAP: finite vectors; the general laws are the checked bodies, and
+/// cost is not measured here (the timed pair is in the ken-cli
+/// cat_protocol_encoding_bounded_decode test).
+#[test]
+fn capped_clients_and_seed_rows_check() {
+    on_stated_stack(|| {
+        let (env, owned, clients) = capped_prefix();
+        let law = |name: &str| owned_id(&env, &owned, &format!("{FRAME}.{name}"));
+        let client = |name: &str| body(&env, owned_id(&env, &clients, name));
+        for (name, target) in [
+            ("unframe_within_agrees_open", "unframe_within_agrees"),
+            ("unframe_within_refuses_open", "unframe_within_refuses"),
+        ] {
+            assert_open_application(client(name), name, law(target), 4);
+        }
+        for (name, target) in [
+            ("unframe_within_128_by_agreement", "unframe_within_agrees"),
+            ("missing_payload_by_refusal", "unframe_within_refuses"),
+        ] {
+            assert!(
+                cites(client(name), law(target)),
+                "{name} must cite {target}"
+            );
+        }
+        for name in [
+            "unframe_within_128_below_cap_127",
+            "unframe_within_128_at_cap_128",
+            "unframe_within_128_under_cap_129",
+            "unframe_within_missing_payload_at_cap",
+            "unframe_within_missing_payload_over_cap",
+            "unframe_within_zero_cap_empty_payload",
+            "unframe_within_empty_is_incomplete",
+            "unframe_within_nonminimal_is_malformed",
+            "unframe_within_zero_cap_length_cut_is_incomplete",
+            "unframe_within_zero_cap_nonminimal_is_malformed",
+        ] {
+            let closed = client(name);
+            assert!(
+                LAWS.iter()
+                    .chain(CAPPED_LAWS.iter())
+                    .all(|target| !cites(closed, law(target))),
+                "{name} must check independently of the laws"
+            );
+        }
+    });
+}
+
+/// SOURCE: spec 73 §2.4; seed-bounded-decode.md; Architect note
+/// evt_313dpnhyhgv56 item 1 (a torn length refused as over the cap satisfies
+/// both capped laws, so only rows can see it).
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: `[0x80, 0x01]` at cap 127 claimed as `FrameWithin
+/// FrameIncomplete` refuses, as do `[0x80]` and `[0x80, 0x00]` at cap 0
+/// claimed as `FrameOverCap` and `[0x80, 0x01]` at cap 128 claimed as
+/// `FrameOverCap`, all under `Proved`, the terminal that accepts the true
+/// rows for the same inputs. Each refusal is confined to its own declaration
+/// on a fresh accepted prefix.
+/// CLAIMED: over-cap precedes a missing payload, length errors are not the
+/// over-cap outcome, and the cap is inclusive.
+/// THE GAP: no diagnostic class or text is pinned.
+#[test]
+fn capped_twins_refuse_on_fresh_prefixes() {
+    assert_refusal(
+        MISSING_PAYLOAD_INCOMPLETE_TWIN,
+        "refuse_over_cap_missing_payload_as_incomplete",
+    );
+    assert_refusal(LENGTH_CUT_OVER_CAP_TWIN, "refuse_length_cut_as_over_cap");
+    assert_refusal(NONMINIMAL_OVER_CAP_TWIN, "refuse_nonminimal_as_over_cap");
+    assert_refusal(AT_CAP_OVER_CAP_TWIN, "refuse_128_at_cap_as_over_cap");
 }

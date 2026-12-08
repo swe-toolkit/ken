@@ -4,7 +4,9 @@ A frame is a payload preceded by the canonical varint encoding of its octet
 length. `frame` writes one; `unframe` reads one frame at the head of its input
 and reports the payload with the untouched remainder, incomplete input, or a
 malformed length. Three checked laws cover the round trip, canonicality and
-strict prefixes.
+strict prefixes. `unframe_within` reads under a caller's cap on the
+declared payload length and refuses a larger declaration without building
+it; two more checked laws tie it to `unframe`.
 
 ## Contents
 
@@ -46,16 +48,29 @@ remainder is interpreted, so only a malformed length is malformed. The
 result constructors carry the `Frame` prefix so they do not collide with
 other decoders' exports.
 
+`unframe_within cap` applies an inclusive `Nat` cap to the declared
+payload length, not to the prefix, the total input or the payload that
+has arrived. It reads the length with Varint's `decode_within`. A wrapped
+incomplete or malformed length gives `FrameWithin FrameIncomplete` or
+`FrameWithin FrameMalformed`. An over-cap length gives `FrameOverCap`
+without looking at the payload, even when the payload is absent or
+short. An admitted length takes the payload exactly as `unframe` does and
+wraps the result in `FrameWithin`.
+
 The public declarations lead the source: `FrameResult`, `frame`, `unframe`,
-then `unframe_frame`, `frame_canonical` and `frame_incomplete_prefix`. The
-private reader follows: `route` maps a varint result, `take_payload` takes
-the declared number of octets, and `cons_payload` puts a taken octet in
-front of the payload. The proof lemmas come last, grouped by law. The
-package imports `cong`, `sym` and `trans`, `list_append` and its attached
-`list_append::assoc`, `length`, and Varint's octet, result type, codec and
-three laws.
+then `unframe_frame`, `frame_canonical` and `frame_incomplete_prefix`,
+then `FrameBounded`, `unframe_within`, `unframe_within_agrees` and
+`unframe_within_refuses`. The private reader follows: `route` maps a
+varint result, `route_within` maps a bounded one, `take_payload` takes the
+declared number of octets, and `cons_payload` puts a taken octet in front
+of the payload. The proof lemmas come last, grouped by law. The package
+imports `leq_nat`, `cong`, `sym` and `trans`, `list_append` and its
+attached `list_append::assoc`, `length`, and Varint's octet, result
+types, codec, capped reader and the five laws its proofs use.
 
 ```ken
+import Core.Classes.LawfulClasses (leq_nat)
+
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append)
@@ -72,7 +87,13 @@ import Protocol.Encoding.Varint
     decode,
     decode_encode,
     encode_decode,
-    incomplete_prefix)
+    incomplete_prefix,
+    VarintBounded,
+    VarintWithin,
+    VarintOverCap,
+    decode_within,
+    decode_within_agrees,
+    decode_within_refuses)
 
 pub data FrameResult : Type where {
   FrameValue : (payload : List Octet) → (rest : List Octet) → FrameResult;
@@ -143,11 +164,69 @@ pub theorem frame_incomplete_prefix
     (λc. λin_length. length_cut payload pre o c in_length)
     (λc. λat_length. λin_payload. payload_cut payload pre c o post at_length in_payload)
 
+pub data FrameBounded : Type where {
+  FrameWithin : (result : FrameResult) → FrameBounded;
+  FrameOverCap : FrameBounded
+}
+
+export FrameWithin, FrameOverCap
+
+pub fn unframe_within (cap : Nat) (input : List Octet) : FrameBounded =
+  route_within (decode_within cap input)
+
+pub theorem unframe_within_agrees
+      (cap : Nat) (input : List Octet) (n : Nat) (mid : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n mid)
+      → Equal Bool (leq_nat n cap) True
+      → Equal FrameBounded (unframe_within cap input) (FrameWithin (unframe input)) =
+  λdecoded.
+    λfits.
+      trans
+        FrameBounded
+        (unframe_within cap input)
+        (FrameWithin (route (VarintValue n mid)))
+        (FrameWithin (unframe input))
+        (cong
+          VarintBounded
+          FrameBounded
+          (decode_within cap input)
+          (VarintWithin (VarintValue n mid))
+          route_within
+          (decode_within_agrees cap input n mid decoded fits))
+        (cong
+          VarintResult
+          FrameBounded
+          (VarintValue n mid)
+          (decode input)
+          (λr. FrameWithin (route r))
+          (sym VarintResult (decode input) (VarintValue n mid) decoded))
+
+pub theorem unframe_within_refuses
+      (cap : Nat) (input : List Octet) (n : Nat) (mid : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n mid)
+      → Equal Bool (leq_nat n cap) False
+      → Equal FrameBounded (unframe_within cap input) FrameOverCap =
+  λdecoded.
+    λover.
+      cong
+        VarintBounded
+        FrameBounded
+        (decode_within cap input)
+        VarintOverCap
+        route_within
+        (decode_within_refuses cap input n mid decoded over)
+
 fn route (r : VarintResult) : FrameResult =
   match r {
     VarintValue n rest ↦ take_payload n rest;
     VarintIncomplete ↦ FrameIncomplete;
     VarintMalformed ↦ FrameMalformed
+  }
+
+fn route_within (b : VarintBounded) : FrameBounded =
+  match b {
+    VarintWithin r ↦ FrameWithin (route r);
+    VarintOverCap ↦ FrameOverCap
   }
 
 fn take_payload (n : Nat) (input : List Octet) : FrameResult =
@@ -540,6 +619,12 @@ the returned payload and remainder. When only a strict prefix of a frame
 has arrived, `frame_incomplete_prefix` says the reader reports
 `FrameIncomplete` and should wait for more input.
 
+A log reader that may meet a damaged file calls `unframe_within` with its
+largest acceptable record. `unframe_within_agrees` says an admitted
+length reads exactly as `unframe` reads it, including a torn payload as
+`FrameIncomplete`, and `unframe_within_refuses` says a larger declaration
+is reported as `FrameOverCap` instead of a request for more octets.
+
 ## 4. Laws & proofs
 
 `unframe_frame` reassociates the input with `list_append::assoc` so the
@@ -574,6 +659,14 @@ shows by induction on `c` that taking more octets than `c` holds is
 incomplete. An empty payload has no cut at the end of its length, because
 the nonempty suffix must then lie inside the payload.
 
+`unframe_within` is `route_within` after Varint's `decode_within`, so both
+capped laws are one step of congruence. `unframe_within_refuses` applies
+`route_within` to `decode_within_refuses`. `unframe_within_agrees` applies
+it to `decode_within_agrees`, which reduces to `FrameWithin (route
+(VarintValue n mid))`, and rewrites `VarintValue n mid` back to
+`decode input` with the reversed premise, which is `FrameWithin (unframe
+input)` by definition.
+
 ## 5. Design notes
 
 `FrameResult` is a new type rather than `VarintResult`, because a varint
@@ -585,9 +678,18 @@ frame can be malformed.
 
 The laws are about values, not resource use. Varint's `decode` builds its
 result as a structural `Nat`, so a damaged length can declare a very large
-number before any payload octet is examined. Frame is not a bounded reader
-for untrusted or damaged input, and a client that needs one requires a
-separate bounded-reader contract rather than one inferred from these laws.
+number before any payload octet is examined, and `unframe` is not a
+bounded reader for untrusted or damaged input. `unframe_within` is: it
+refuses a declaration over the cap before converting it or splitting a
+payload, and an admitted split visits at most the admitted length's
+octets. That is an algorithmic argument from Varint's capped reader, not
+a checked complexity, time or stack guarantee, and the cap does not bound
+the scan for the length prefix or any upstream I/O.
+
+`FrameBounded` wraps `FrameResult` rather than adding a constructor, for
+the reason Varint gives: an over-cap declaration is well formed, the
+reader must tell it from damage and from a torn record, and the existing
+type and laws do not change.
 
 The laws hold over `List Octet` only. A client reading host `Bytes` relies
 on an unproved adapter from `UInt8` to `Octet`, and the reverse adapter is
@@ -599,10 +701,11 @@ about host bytes.
 - **Ken specification** —
   [Protocol encoding: length-prefixed frames](../../../../spec/50-stdlib/73-protocol-encoding.md)
   — §2: the reader's outcome mapping, the three Completion laws and the
-  host-byte boundary.
+  host-byte boundary; §§2.4–2.5 capped unframing and its two laws.
 - **Length codec** —
   [Unsigned varints](Varint.ken.md)
-  — `Octet`, `encode`, `decode` and the three laws the frame proofs use.
+  — `Octet`, `encode`, `decode`, `decode_within` and the five laws the
+  frame proofs use.
 - **Collections providers** —
   [Derived collections](../../Data/Collections/Derived.ken.md) and
   [Lists](../../Data/Collections/List.ken.md)
@@ -610,18 +713,24 @@ about host bytes.
 - **Transport provider** —
   [Transport](../../Core/Logic/Transport.ken.md)
   — `cong`, `sym` and `trans` over equality.
+- **Order provider** —
+  [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
+  — `leq_nat`, in the capped laws' premises.
 
 ## 7. Trust & derivation
 
 1. **Public API.** `FrameResult` with `FrameValue`, `FrameIncomplete` and
-   `FrameMalformed`, the two operations `frame` and `unframe`, and three
-   checked laws: `unframe_frame`, `frame_canonical` and
-   `frame_incomplete_prefix`.
+   `FrameMalformed`, `FrameBounded` with `FrameWithin` and `FrameOverCap`,
+   the three operations `frame`, `unframe` and `unframe_within`, and five
+   checked laws: `unframe_frame`, `frame_canonical`,
+   `frame_incomplete_prefix`, `unframe_within_agrees` and
+   `unframe_within_refuses`.
 2. **Derivation.** `List`, `Nat` and Varint's `Octet` are existing
    carriers. The reader is structural recursion on the declared length and
-   the input; the proofs use Varint's three laws, `list_append::assoc`,
-   `cong`, `sym`, `trans`, `J` and `absurd` only.
-3. **Trusted-base delta.** Zero: all three laws have checked proof bodies,
+   the input, and the capped reader is Varint's; the proofs use Varint's
+   five laws, `list_append::assoc`, `cong`, `sym`, `trans`, `J` and
+   `absurd` only.
+3. **Trusted-base delta.** Zero: all five laws have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
    operation. Inherited trust from the prelude and the providers stays
    distinct from local trust.
@@ -632,5 +741,10 @@ about host bytes.
    package test compares exact trusted identity sets across the package
    load and its client, checks the three laws' owned Transparent bodies
    and open applications, the seed's closed rows, and each refused twin on
-   its own fresh accepted prefix. The package test is not official
-   conformance-runner execution or CI.
+   its own fresh accepted prefix. For the
+   [capped seed](../../../../conformance/stdlib/protocol-encoding/seed-bounded-decode.md)
+   it checks the two capped laws' owned bodies and open applications, the
+   128-octet frame at caps 127, 128 and 129, over-cap precedence over a
+   missing payload, the zero-length payload and the incomplete or
+   malformed passthrough as kernel rows, with their refused twins. The
+   package test is not official conformance-runner execution or CI.

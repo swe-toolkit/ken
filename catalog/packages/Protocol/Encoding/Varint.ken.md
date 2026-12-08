@@ -4,7 +4,9 @@ Unsigned base-128 varints put a natural number on an octet stream in a
 self-delimiting form. `encode` writes the canonical spelling; `decode` reads
 one varint at the head of its input and reports a value with the untouched
 remainder, incomplete input, or a malformed spelling. Three checked laws
-cover the round trip, canonicality and strict prefixes.
+cover the round trip, canonicality and strict prefixes. `decode_within`
+reads the same spelling under a caller's cap and refuses a larger length
+without building it; three more checked laws tie it to `decode`.
 
 ## Contents
 
@@ -45,16 +47,31 @@ any other value is shifted under the head digit. The result constructors
 carry the `Varint` prefix so they do not collide with other decoders'
 exports.
 
+`decode_within cap` reads with the same syntax and canonicality and takes
+an inclusive cap as a plain `Nat`. Its result `VarintBounded` either wraps
+exactly what `decode` would return, as `VarintWithin`, or is
+`VarintOverCap`. An incomplete or malformed length stays wrapped, so a
+torn or damaged length is never reported as over the cap. A canonical
+length at most the cap gives the value with the untouched remainder, and
+a larger one gives `VarintOverCap` with no value or remainder. The cap of
+zero admits only a canonical zero.
+
 The public declarations lead the source: `Octet`, `VarintResult`,
 `encode`, `decode`, then `decode_encode`, `encode_decode` and
-`incomplete_prefix`. The private codec follows: a canonical binary carrier
-(`BinPos`, `BinNat`) with no leading zero bits, the reader result `Step`,
-the seven-bit accumulator `Partial`, and the reader and writer functions.
-The proof lemmas come last, ending with the strict-prefix predicate
-`final_last` and its three lemmas. The package imports only
-`Core.Logic.Transport` and `Data.Collections.Derived`'s `list_append`.
+`incomplete_prefix`, then `VarintBounded`, `decode_within` and its laws
+`decode_within_agrees`, `decode_within_refuses` and `decode_within_fits`.
+The private codec follows: a canonical binary carrier (`BinPos`,
+`BinNat`) with no leading zero bits, the reader result `Step`, the
+seven-bit accumulator `Partial`, the reader and writer functions, and the
+capped reader `bound`, `admit`, `fits`, `pos_dec` and `odd_of`. The proof
+lemmas come last: the codec's, ending with the strict-prefix predicate
+`final_last` and its three lemmas, then the capped reader's. The package
+imports `Core.Logic.Transport`, `Data.Collections.Derived`'s
+`list_append` and `Core.Classes.LawfulClasses`' `leq_nat`.
 
 ```ken
+import Core.Classes.LawfulClasses (leq_nat)
+
 import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append)
@@ -134,6 +151,39 @@ pub theorem incomplete_prefix
           (λl _. final_last l)
           (octets_final_last P0 (bin_of_nat n))
           (sym (List Octet) (list_append Octet pre (Cons Octet o post)) (encode n) split)))
+
+pub data VarintBounded : Type where {
+  VarintWithin : (result : VarintResult) → VarintBounded;
+  VarintOverCap : VarintBounded
+}
+
+export VarintWithin, VarintOverCap
+
+pub fn decode_within (cap : Nat) (input : List Octet) : VarintBounded = bound cap (read input)
+
+pub theorem decode_within_agrees
+      (cap : Nat) (input : List Octet) (n : Nat) (rest : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n rest)
+      → Equal Bool (leq_nat n cap) True
+      → Equal VarintBounded (decode_within cap input) (VarintWithin (VarintValue n rest)) =
+  bound_agrees cap (read input) n rest
+
+pub theorem decode_within_refuses
+      (cap : Nat) (input : List Octet) (n : Nat) (rest : List Octet)
+    : Equal VarintResult (decode input) (VarintValue n rest)
+      → Equal Bool (leq_nat n cap) False
+      → Equal VarintBounded (decode_within cap input) VarintOverCap =
+  bound_refuses cap (read input) n rest
+
+pub theorem decode_within_fits
+      (cap : Nat) (input : List Octet) (n : Nat) (rest : List Octet)
+    : Equal VarintBounded (decode_within cap input) (VarintWithin (VarintValue n rest))
+      → Equal Bool (leq_nat n cap) True =
+  λadmitted.
+    J
+      (λres _. Equal Bool (leq_nat (bounded_value res) cap) True)
+      (bound_fits cap (read input))
+      admitted
 
 data BinPos : Type where {
   PosOne : BinPos;
@@ -348,6 +398,45 @@ fn double (n : Nat) : Nat =
     Suc m ↦ Suc (Suc (double m))
   }
 
+fn bound (cap : Nat) (step : Step) : VarintBounded =
+  match step {
+    StepValue v rest ↦ admit (fits cap v) v rest;
+    StepIncomplete ↦ VarintWithin VarintIncomplete;
+    StepMalformed ↦ VarintWithin VarintMalformed
+  }
+
+fn admit (ok : Bool) (v : BinNat) (rest : List Octet) : VarintBounded =
+  match ok {
+    True ↦ VarintWithin (VarintValue (nat_of_bin v) rest);
+    False ↦ VarintOverCap
+  }
+
+fn fits (cap : Nat) (v : BinNat) : Bool =
+  match v {
+    BinZero ↦ True;
+    BinOf p ↦
+      match cap {
+        Zero ↦ False;
+        Suc c ↦ fits c (pos_dec p)
+      }
+  }
+
+fn pos_dec (p : BinPos) : BinNat =
+  match p {
+    PosOne ↦ BinZero;
+    PosBit b q ↦
+      match b {
+        True ↦ BinOf (PosBit False q);
+        False ↦ BinOf (odd_of (pos_dec q))
+      }
+  }
+
+fn odd_of (d : BinNat) : BinPos =
+  match d {
+    BinZero ↦ PosOne;
+    BinOf q ↦ PosBit True q
+  }
+
 theorem read_octets
       (v : BinNat) (rest : List Octet)
     : Equal Step (read (list_append Octet (octets_of P0 v) rest)) (StepValue v rest) =
@@ -508,6 +597,12 @@ fn result_rest (r : VarintResult) : List Octet =
     VarintValue v rest ↦ rest;
     VarintIncomplete ↦ Nil Octet;
     VarintMalformed ↦ Nil Octet
+  }
+
+fn bounded_value (b : VarintBounded) : Nat =
+  match b {
+    VarintWithin r ↦ result_value r;
+    VarintOverCap ↦ Zero
   }
 
 theorem publish_spelled
@@ -804,6 +899,144 @@ theorem pos_final_last (acc : Partial) (p : BinPos) : final_last (pos_octets acc
         P6 c0 c1 c2 c3 c4 c5 ↦ pos_final_last P0 q
       }
   }
+
+theorem odd_pred
+      (q : BinPos) (d : BinNat)
+    : Equal Nat (nat_of_bin d) (pos_pred q)
+      → Equal Nat (pos_pred (odd_of d)) (double (pos_pred q)) =
+  match d {
+    BinZero ↦ λh. cong Nat Nat Zero (pos_pred q) double h;
+    BinOf r ↦ λh. cong Nat Nat (Suc (pos_pred r)) (pos_pred q) double h
+  }
+
+theorem dec_pred (p : BinPos) : Equal Nat (nat_of_bin (pos_dec p)) (pos_pred p) =
+  match p {
+    PosOne ↦ Proved;
+    PosBit b q ↦
+      match b {
+        True ↦ Refl;
+        False ↦
+          cong
+            Nat
+            Nat
+            (pos_pred (odd_of (pos_dec q)))
+            (double (pos_pred q))
+            (λk. Suc k)
+            (odd_pred q (pos_dec q) (dec_pred q))
+      }
+  }
+
+theorem fits_leq
+      (cap : Nat) (v : BinNat)
+    : Equal Bool (fits cap v) (leq_nat (nat_of_bin v) cap) =
+  match v {
+    BinZero ↦ Proved;
+    BinOf p ↦
+      match cap {
+        Zero ↦ Proved;
+        Suc c ↦
+          trans
+            Bool
+            (fits c (pos_dec p))
+            (leq_nat (nat_of_bin (pos_dec p)) c)
+            (leq_nat (pos_pred p) c)
+            (fits_leq c (pos_dec p))
+            (cong Nat Bool (nat_of_bin (pos_dec p)) (pos_pred p) (λk. leq_nat k c) (dec_pred p))
+      }
+  }
+
+theorem admit_value
+      (cap : Nat) (v : BinNat) (rest : List Octet)
+    : Equal Bool (leq_nat (nat_of_bin v) cap) True
+      → Equal VarintBounded
+        (admit (fits cap v) v rest)
+        (VarintWithin (VarintValue (nat_of_bin v) rest)) =
+  λh.
+    J
+      (λb _.
+        Equal VarintBounded (admit b v rest) (VarintWithin (VarintValue (nat_of_bin v) rest)))
+      Refl
+      (sym
+        Bool
+        (fits cap v)
+        True
+        (trans Bool (fits cap v) (leq_nat (nat_of_bin v) cap) True (fits_leq cap v) h))
+
+theorem admit_over
+      (cap : Nat) (v : BinNat) (rest : List Octet)
+    : Equal Bool (leq_nat (nat_of_bin v) cap) False
+      → Equal VarintBounded (admit (fits cap v) v rest) VarintOverCap =
+  λh.
+    J
+      (λb _. Equal VarintBounded (admit b v rest) VarintOverCap)
+      Proved
+      (sym
+        Bool
+        (fits cap v)
+        False
+        (trans Bool (fits cap v) (leq_nat (nat_of_bin v) cap) False (fits_leq cap v) h))
+
+theorem bound_agrees
+      (cap : Nat) (step : Step) (n : Nat) (rest : List Octet)
+    : Equal VarintResult (publish step) (VarintValue n rest)
+      → Equal Bool (leq_nat n cap) True
+      → Equal VarintBounded (bound cap step) (VarintWithin (VarintValue n rest)) =
+  match step {
+    StepValue v r ↦
+      λdecoded.
+        J
+          (λres _.
+            Equal Bool (leq_nat (result_value res) cap) True
+            → Equal VarintBounded (bound cap (StepValue v r)) (VarintWithin res))
+          (admit_value cap v r)
+          decoded;
+    StepIncomplete ↦ λdecoded. λh. absurd decoded;
+    StepMalformed ↦ λdecoded. λh. absurd decoded
+  }
+
+theorem bound_refuses
+      (cap : Nat) (step : Step) (n : Nat) (rest : List Octet)
+    : Equal VarintResult (publish step) (VarintValue n rest)
+      → Equal Bool (leq_nat n cap) False
+      → Equal VarintBounded (bound cap step) VarintOverCap =
+  match step {
+    StepValue v r ↦
+      λdecoded.
+        J
+          (λres _.
+            Equal Bool (leq_nat (result_value res) cap) False
+            → Equal VarintBounded (bound cap (StepValue v r)) VarintOverCap)
+          (admit_over cap v r)
+          decoded;
+    StepIncomplete ↦ λdecoded. λh. absurd decoded;
+    StepMalformed ↦ λdecoded. λh. absurd decoded
+  }
+
+theorem admit_fits
+      (cap : Nat) (v : BinNat) (rest : List Octet) (ok : Bool)
+    : Equal Bool (fits cap v) ok
+      → Equal Bool (leq_nat (bounded_value (admit ok v rest)) cap) True =
+  match ok {
+    True ↦
+      λe.
+        trans
+          Bool
+          (leq_nat (nat_of_bin v) cap)
+          (fits cap v)
+          True
+          (sym Bool (fits cap v) (leq_nat (nat_of_bin v) cap) (fits_leq cap v))
+          e;
+    False ↦ λe. Proved
+  }
+
+theorem bound_fits
+      (cap : Nat) (step : Step)
+    : Equal Bool (leq_nat (bounded_value (bound cap step)) cap) True =
+  match step {
+    StepValue v r ↦ admit_fits cap v r (fits cap v) Refl;
+    StepIncomplete ↦ Proved;
+    StepMalformed ↦ Proved
+  }
 ```
 
 ## 3. Using it
@@ -828,6 +1061,13 @@ theorem read_length_keeps_payload
 A streaming reader that has received only part of an encoding applies
 `incomplete_prefix` and waits for more input instead of reporting an
 error.
+
+A reader of a file that may be damaged calls `decode_within` with its
+largest acceptable length. `decode_within_agrees` says an admitted length
+is the value `decode` gives, with the same remainder, and
+`decode_within_refuses` says a larger canonical length is refused rather
+than returned or reported as damage. `decode_within_fits` lets a caller
+rely on the cap for every value it is handed, without decoding again.
 
 ## 4. Laws & proofs
 
@@ -859,6 +1099,23 @@ passes the tail's incomplete result through, and a final octet inside the
 prefix would have a later octet after it, which `final_last` makes absurd.
 The empty prefix reads as incomplete directly.
 
+`decode_within` runs the same private `read` as `decode`, then `bound`
+consults the cap only on a finished canonical value; the incomplete and
+malformed steps pass through wrapped. `fits` compares the binary value
+with the cap by peeling one successor from the cap and decrementing the
+binary value with `pos_dec`, so it stops after at most `cap` steps and
+`nat_of_bin` runs only on the admitted branch. `dec_pred` proves the
+decrement is the predecessor, by induction on the binary value with
+`odd_pred` for the borrow, and `fits_leq` then proves `fits cap v` is
+`leq_nat (nat_of_bin v) cap` by induction on the value and the cap.
+`admit_value` and `admit_over` turn that equation into the two outcomes
+by `J` over the Boolean, and `bound_agrees` and `bound_refuses` carry the
+public `decode` premise through `J` onto the reader's step; the
+incomplete and malformed steps are absurd under it. For
+`decode_within_fits`, `bounded_value` reads the number back out of a
+bounded result, `bound_fits` shows it is always within the cap, and `J`
+over the premise transports that to the returned value.
+
 ## 5. Design notes
 
 The structural octet keeps the digit and the continuation flag visible to
@@ -871,33 +1128,57 @@ client as unproved glue; it carries no law here, and a law about it would
 need a new trusted fact.
 
 A fixed-width range such as a 64-bit limit, or a budget on input length,
-is client policy rather than a decoding rule of this package.
+is client policy rather than a decoding rule of this package. The cap of
+`decode_within` is that policy's hook: the caller chooses it, and the
+package only promises the cap is respected and agrees with `decode`.
+
+Exceeding the cap is a separate outcome in a wrapper type rather than a
+new `VarintResult` constructor or a reuse of `VarintMalformed`. Adding a
+constructor would change an existing export, and an over-cap length is
+well formed, just too large; a record reader must tell it apart from
+damage and from a torn length.
+
+The laws are about values, not cost. `decode` converts its result to a
+unary `Nat`, so a ten-octet length declaring about 2^63 builds that many
+cells. The capped reader keeps the length in binary form until it is
+admitted, so its work depends on the octets read and the cap, not on the
+size of a refused length. That is an algorithmic argument, not a checked
+complexity, time or stack guarantee; a CLI test observes it once in
+the interpreter.
 
 ## 6. References
 
 - **Ken specification** —
   [Protocol encoding: unsigned varints](../../../../spec/50-stdlib/73-protocol-encoding.md)
-  — the octet representation, decoding cases and the three Completion laws.
+  — the octet representation, decoding cases, the three Completion laws,
+  and §§1.5–1.6 capped decoding with its three laws.
 - **Collections provider** —
   [Derived collections](../../Data/Collections/Derived.ken.md)
   — `list_append`, the spelling of an encoding followed by its remainder.
 - **Transport provider** —
   [Transport](../../Core/Logic/Transport.ken.md)
   — `cong`, `sym` and `trans` over equality.
+- **Order provider** —
+  [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
+  — `leq_nat`, the order test the capped laws compare the cap with.
 
 ## 7. Trust & derivation
 
 1. **Public API.** `Octet` with `MkOctet`, `VarintResult` with
-   `VarintValue`, `VarintIncomplete` and `VarintMalformed`, the two
-   operations `encode` and `decode`, and three checked laws:
-   `decode_encode`, `encode_decode` and `incomplete_prefix`.
+   `VarintValue`, `VarintIncomplete` and `VarintMalformed`,
+   `VarintBounded` with `VarintWithin` and `VarintOverCap`, the three
+   operations `encode`, `decode` and `decode_within`, and six checked
+   laws: `decode_encode`, `encode_decode`, `incomplete_prefix`,
+   `decode_within_agrees`, `decode_within_refuses` and
+   `decode_within_fits`.
 2. **Derivation.** `Bool`, `Nat` and `List` are existing carriers. The
-   private binary carrier, reader and writer are structural recursion;
-   the proofs use `cong`, `sym`, `trans`, `J` and `absurd` only.
-3. **Trusted-base delta.** Zero: all three laws have checked proof bodies,
+   private binary carrier, reader, writer and capped comparison are
+   structural recursion; the proofs use `cong`, `sym`, `trans`, `J` and
+   `absurd` only, and `leq_nat` is the provider's order test.
+3. **Trusted-base delta.** Zero: all six laws have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
-   operation. Inherited trust from the prelude and the two providers stays
-   distinct from local trust.
+   operation. Inherited trust from the prelude and the three providers
+   stays distinct from local trust.
 4. **Validation.** The
    [varint seed](../../../../conformance/stdlib/protocol-encoding/seed-varint.md)
    states the four vectors, the two nullary outcomes and their refused
@@ -906,5 +1187,13 @@ is client policy rather than a decoding rule of this package.
    the three laws' owned Transparent bodies and open applications, the
    seed's closed rows, and each refused twin on its own fresh accepted
    prefix. It also applies `incomplete_prefix` to the split of the
-   128 encoding after its first octet. The package test is not official
-   conformance-runner execution or CI.
+   128 encoding after its first octet. The
+   [capped seed](../../../../conformance/stdlib/protocol-encoding/seed-bounded-decode.md)
+   states the cap boundaries and the timed pair. The package test checks
+   the capped laws' owned bodies and open applications, the at-cap,
+   zero-cap and incomplete or malformed passthrough rows as kernel rows,
+   and their refused twins. The `cat_protocol_encoding_bounded_decode`
+   CLI test runs the timed pair in the interpreter: the capped read of
+   the ten-octet 2^63 length prints its refusal within the deadline, and
+   the uncapped decode-and-compare prints nothing by then. Neither test is
+   official conformance-runner execution or CI.
