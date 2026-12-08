@@ -1902,14 +1902,12 @@ fn object_law (ms : List (Pair (List Octet) JsonText)) : Prop =
       slot
       rest)
 
--- Scalars need only a reflexive certificate; their parser proofs above
--- do not depend on an induction hypothesis.
 fn parse_certificate (v : JsonText) : Prop =
   match v {
-    TextNull ↦ Equal Bool True True;
-    TextBool b ↦ Equal Bool True True;
-    TextNumber ds ↦ Equal Bool True True;
-    TextString s ↦ Equal Bool True True;
+    TextNull ↦ Top;
+    TextBool b ↦ Top;
+    TextNumber ds ↦ Top;
+    TextString s ↦ Top;
     TextArray xs ↦ array_law xs;
     TextObject ms ↦ object_law ms
   }
@@ -2440,14 +2438,12 @@ theorem object_cons_with
         ((proof left for bool_and) h t ok)
         ((proof right for bool_and) h t ok)
 
-theorem scalar_certificate (b : Bool) : Equal Bool b b = Refl
-
 theorem certified (v : JsonText) : parse_certificate v =
   match v {
-    TextNull ↦ scalar_certificate True;
-    TextBool b ↦ scalar_certificate True;
-    TextNumber ds ↦ scalar_certificate True;
-    TextString s ↦ scalar_certificate True;
+    TextNull ↦ Proved;
+    TextBool b ↦ Proved;
+    TextNumber ds ↦ Proved;
+    TextString s ↦ Proved;
     TextArray xs ↦
       match xs {
         Nil ↦ array_law_nil;
