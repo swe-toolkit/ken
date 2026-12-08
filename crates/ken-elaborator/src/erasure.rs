@@ -1117,14 +1117,22 @@ fn lower_host_closure(
         if !executable.insert(symbol.clone()) {
             continue;
         }
+        // The host-member attempt runs against a trial copy of the plans: a
+        // pure member is rejected only after its matches have consumed slot
+        // templates and match ordinals, so the attempt commits on success and
+        // the fallback lowers the member against the untouched plans.
+        let mut trial = native_plans.as_deref().cloned();
         let declaration = match lower_checked_host_declaration(
             package,
             requested_targets,
             &symbol,
             spine,
-            native_plans.as_deref_mut(),
+            trial.as_mut(),
         ) {
             Ok(declaration) => {
+                if let (Some(plans), Some(trial)) = (native_plans.as_deref_mut(), trial) {
+                    *plans = trial;
+                }
                 performing.insert(symbol.clone());
                 declaration
             }
@@ -1135,7 +1143,12 @@ fn lower_host_closure(
                         if *lane == "unrecognized_checked_host_computation"
                 ) =>
             {
-                lower_symbol(package, requested_targets, &symbol)?
+                match native_plans.as_deref_mut() {
+                    Some(plans) => {
+                        lower_symbol_with_plans(package, requested_targets, &symbol, plans)?
+                    }
+                    None => lower_symbol(package, requested_targets, &symbol)?,
+                }
             }
             Err(error) => return Err(error),
         };
