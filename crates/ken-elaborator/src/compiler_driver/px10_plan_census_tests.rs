@@ -4,9 +4,8 @@
 //! checks planning and emitted-object invariants; PX10's native/interpreter
 //! execution parity lives in the named CLI smoke and F rows.
 //!
-//! The non-tail carried-IH refusal rows retain their historical selectors.
-//! LANG-NATIVE-NONTAIL-IH-RETURNING-CALL retires those transition sentinels
-//! and restores the post-emission checks that the refusal now precedes.
+//! LANG-NATIVE-NONTAIL-IH-RETURNING-CALL retires the non-tail carried-IH
+//! refusal sentinels and restores the post-emission checks they precede.
 
 use super::*;
 
@@ -263,12 +262,12 @@ proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
 }
 
 #[test]
-fn px10_argv_alternative_writer_keeps_foreign_members_raw() {
+fn px10_argv_alternative_writer_fixture_refuses_non_tail_carried_ih() {
     assert_refusal_in_census_thread("px10_answer_argv", ARGV_ENV_PIPE);
 }
 
 #[test]
-fn px10_live_alternative_writer_keeps_foreign_members_raw() {
+fn px10_live_alternative_writer_fixture_refuses_non_tail_carried_ih() {
     assert_refusal_in_census_thread("px10_answer_live", LIVE_CHILD);
 }
 
@@ -425,7 +424,7 @@ fn px10_smoke_plans_past_return_fold_and_returned_settlement() {
 }
 
 #[test]
-fn px10_argv_and_live_emit_below_process_gate() {
+fn px10_argv_below_process_gate_refuses_non_tail_carried_ih() {
     let name = "px10_census_argv_env_pipe";
     in_census_thread(name, move || {
         let ((), diagnostics) = ken_runtime::with_static_response_feasibility_diagnostics(|| {
@@ -445,32 +444,32 @@ fn px10_argv_and_live_emit_below_process_gate() {
 }
 
 #[test]
-fn px10_g_erasure_argv_has_unowned_self_transports_and_routed_relays() {
+fn px10_g_erasure_argv_refuses_non_tail_carried_ih() {
     assert_refusal_in_census_thread("px10_g_erasure_argv", ARGV_ENV_PIPE);
 }
 
 #[test]
-fn px10_g_erasure_live_has_unowned_self_transports_and_routed_relays() {
+fn px10_g_erasure_live_refuses_non_tail_carried_ih() {
     assert_refusal_in_census_thread("px10_g_erasure_live", LIVE_CHILD);
 }
 
 #[test]
-fn px10_g_erasure_null_has_unowned_self_transports_and_routed_relays() {
+fn px10_g_erasure_null_refuses_non_tail_carried_ih() {
     assert_null_stdout_refusal("px10_g_erasure_null");
 }
 
 #[test]
-fn px10_relays_are_numbered_protocol_members() {
+fn px10_relay_argv_fixture_refuses_non_tail_carried_ih() {
     assert_refusal_in_census_thread("px10_census_relay_argv_env_pipe", ARGV_ENV_PIPE);
 }
 
 #[test]
-fn live_child_has_no_carried_return_clause_drop_under_b1a() {
+fn px10_live_child_return_clause_fixture_refuses_non_tail_carried_ih() {
     assert_refusal_in_census_thread("px10_return_clause_live_child", LIVE_CHILD);
 }
 
 #[test]
-fn null_stdout_has_no_carried_return_clause_drop_under_b1a() {
+fn px10_null_stdout_return_clause_fixture_refuses_non_tail_carried_ih() {
     assert_null_stdout_refusal("px10_return_clause_null_stdout");
 }
 
