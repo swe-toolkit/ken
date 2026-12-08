@@ -47,10 +47,13 @@ structure.
 
 ## 2. Definition
 
-The package uses `cong` for one proof, `list_append` from the derived
-collections, and the octet type from Varint.
+The package uses `bool_not` from the lawful classes, `cong` for one
+proof, `list_append` from the derived collections, and the octet type
+from Varint.
 
 ```ken
+import Core.Classes.LawfulClasses (bool_not)
+
 import Core.Logic.Transport (cong)
 
 import Data.Collections.Derived (list_append)
@@ -108,16 +111,11 @@ export MkCrc32
 ### Bit and octet steps
 
 The register is updated one input bit at a time, using only Boolean
-rewiring, with no integer arithmetic. `bool_not` and `bool_xor` are the
-two Boolean operations the step needs.
+rewiring, with no integer arithmetic. The step needs exclusive or, which
+is built here from the shared `bool_not`: XOR with `True` negates, and
+XOR with `False` leaves the other bit alone.
 
 ```ken
-fn bool_not (b : Bool) : Bool =
-  match b {
-    True ↦ False;
-    False ↦ True
-  }
-
 fn bool_xor (a : Bool) (b : Bool) : Bool =
   match a {
     True ↦ bool_not b;
@@ -583,6 +581,9 @@ are pinned by known answers instead, as the validation in §7 describes.
 - **Octet provider** —
   [Unsigned varints](Varint.ken.md)
   — `Octet` and `MkOctet`.
+- **Boolean provider** —
+  [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
+  — `bool_not`.
 - **Collections provider** —
   [Derived collections](../../Data/Collections/Derived.ken.md)
   — `list_append`.
@@ -607,7 +608,7 @@ are pinned by known answers instead, as the validation in §7 describes.
 1. **Public API.** `Crc32` with `MkCrc32`; the operations `crc32_init`,
    `crc32_update`, `crc32_final`, `crc32`, `crc32_octets` and
    `crc32_value`; and two checked laws, `crc32_update_append` and
-   `crc32_append`. The bit and octet steps and the Boolean and integer
+   `crc32_append`. The bit and octet steps, `bool_xor` and the integer
    helpers are private.
 2. **Source map.**
 
@@ -624,7 +625,8 @@ are pinned by known answers instead, as the validation in §7 describes.
 
 3. **Derivation.** `Bool`, `List`, `Int` and Varint's `Octet` are
    existing carriers. The register update is structural recursion on the
-   input list over the private Boolean step. `crc32_value` uses the
+   input list over the private Boolean step, whose exclusive or is built
+   from the lawful classes' `bool_not`. `crc32_value` uses the
    built-in `add_int` and `mul_int`. The proofs use `Refl`, the recursive
    law and `cong` only; the usage example also uses `trans`.
 4. **Trusted-base delta.** Zero: both laws have checked proof bodies, and

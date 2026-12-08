@@ -19,6 +19,7 @@ const PACKAGE: &str = "Protocol.Encoding.Crc32";
 const PROVIDERS: &[&str] = &[
     "Protocol.Encoding.Varint",
     "Data.Collections.Derived",
+    "Core.Classes.LawfulClasses",
     "Core.Logic.Transport",
 ];
 const LAWS: &[&str] = &["crc32_update_append", "crc32_append"];
