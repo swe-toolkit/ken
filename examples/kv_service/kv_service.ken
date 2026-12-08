@@ -1,0 +1,1144 @@
+program capabilities FS AFull, Net Loopback Unix
+
+import Capability.Console.Text (print_line)
+
+import Capability.Net.Stream
+  (SocketAddress,
+    socket_unix_path,
+    with_socket_listener,
+    with_socket_accept,
+    receive_socket,
+    send_socket,
+    close_socket)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer
+  (BufferHandle, BufferWindow, MkBufferWindow, freeze, thaw, transfer_count_nat)
+
+import Capability.System.Readiness
+  (with_readiness_set,
+    with_signal_claim,
+    signal_claim_take,
+    Signal,
+    Nonblocking,
+    readiness_register,
+    readiness_deregister,
+    readiness_wait,
+    ReadinessOutcome,
+    ReadinessReady,
+    ReadinessExpired,
+    MemberReady,
+    MemberReleased,
+    ReadableInterest,
+    LevelTriggered)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer)
+
+import Core.Classes.LawfulClasses (charToInt)
+
+import Core.Logic.Compare (list_eq)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Data.Collections.Derived (list_append)
+
+import Data.Collections.List (length)
+
+import Data.Numeric.FixedWidth (intToUInt8, intToUInt16)
+
+import Data.Numeric.Nat.Arithmetic (add)
+
+import Data.Serialization.JsonText
+  (JsonText, TextNull, TextBool, TextString, TextNumber, TextArray, TextObject, read, render)
+
+import Protocol.Encoding.Varint (Octet, MkOctet)
+
+import Protocol.Http1.Message
+  (Field,
+    MkField,
+    Request,
+    MkRequest,
+    Refusal,
+    RefusedMalformed,
+    RefusedHeadTooLarge,
+    RefusedBodyTooLarge,
+    ReadRequest,
+    ReadIncomplete,
+    ReadRefused,
+    MkAllowance,
+    Allowance,
+    MkResponse,
+    read_request,
+    render_response)
+
+const Wire : Type = List Octet
+
+const empty : Wire = Nil Octet
+
+-- Literal API tokens, not a parser.
+const o45 : Octet = MkOctet True False True True False True False False
+
+const o47 : Octet = MkOctet True True True True False True False False
+
+const o67 : Octet = MkOctet True True False False False False True False
+
+const o69 : Octet = MkOctet True False True False False False True False
+
+const o71 : Octet = MkOctet True True True False False False True False
+
+const o80 : Octet = MkOctet False False False False True False True False
+
+const o84 : Octet = MkOctet False False True False True False True False
+
+const o85 : Octet = MkOctet True False True False True False True False
+
+const o97 : Octet = MkOctet True False False False False True True False
+
+const o99 : Octet = MkOctet True True False False False True True False
+
+const o101 : Octet = MkOctet True False True False False True True False
+
+const o105 : Octet = MkOctet True False False True False True True False
+
+const o106 : Octet = MkOctet False True False True False True True False
+
+const o107 : Octet = MkOctet True True False True False True True False
+
+const o108 : Octet = MkOctet False False True True False True True False
+
+const o110 : Octet = MkOctet False True True True False True True False
+
+const o111 : Octet = MkOctet True True True True False True True False
+
+const o112 : Octet = MkOctet False False False False True True True False
+
+const o114 : Octet = MkOctet False True False False True True True False
+
+const o115 : Octet = MkOctet True True False False True True True False
+
+const o116 : Octet = MkOctet False False True False True True True False
+
+const o117 : Octet = MkOctet True False True False True True True False
+
+const o118 : Octet = MkOctet False True True False True True True False
+
+const o121 : Octet = MkOctet True False False True True True True False
+
+const put_method : Wire = Cons Octet o80 (Cons Octet o85 (Cons Octet o84 empty))
+
+const get_method : Wire = Cons Octet o71 (Cons Octet o69 (Cons Octet o84 empty))
+
+const key_prefix : Wire =
+  Cons Octet o47 (Cons Octet o107 (Cons Octet o118 (Cons Octet o47 empty)))
+
+const replace_key : Wire =
+  Cons
+    Octet
+    o114
+    (Cons
+      Octet
+      o101
+      (Cons
+        Octet
+        o112
+        (Cons Octet o108 (Cons Octet o97 (Cons Octet o99 (Cons Octet o101 empty))))))
+
+const value_key : Wire =
+  Cons Octet o118 (Cons Octet o97 (Cons Octet o108 (Cons Octet o117 (Cons Octet o101 empty))))
+
+const version_key : Wire =
+  Cons
+    Octet
+    o118
+    (Cons
+      Octet
+      o101
+      (Cons
+        Octet
+        o114
+        (Cons Octet o115 (Cons Octet o105 (Cons Octet o111 (Cons Octet o110 empty))))))
+
+const content_type : Wire =
+  Cons
+    Octet
+    o67
+    (Cons
+      Octet
+      o111
+      (Cons
+        Octet
+        o110
+        (Cons
+          Octet
+          o116
+          (Cons
+            Octet
+            o101
+            (Cons
+              Octet
+              o110
+              (Cons
+                Octet
+                o116
+                (Cons
+                  Octet
+                  o45
+                  (Cons
+                    Octet
+                    o84
+                    (Cons Octet o121 (Cons Octet o112 (Cons Octet o101 empty)))))))))))
+
+const json_media_type : Wire =
+  Cons
+    Octet
+    o97
+    (Cons
+      Octet
+      o112
+      (Cons
+        Octet
+        o112
+        (Cons
+          Octet
+          o108
+          (Cons
+            Octet
+            o105
+            (Cons
+              Octet
+              o99
+              (Cons
+                Octet
+                o97
+                (Cons
+                  Octet
+                  o116
+                  (Cons
+                    Octet
+                    o105
+                    (Cons
+                      Octet
+                      o111
+                      (Cons
+                        Octet
+                        o110
+                        (Cons
+                          Octet
+                          o47
+                          (Cons
+                            Octet
+                            o106
+                            (Cons
+                              Octet
+                              o115
+                              (Cons Octet o111 (Cons Octet o110 empty)))))))))))))))
+
+const json_fields : List Field = Cons Field (MkField content_type json_media_type) (Nil Field)
+
+const n1 : Nat = Suc Zero
+
+const n2 : Nat = add n1 n1
+
+const n4 : Nat = add n2 n2
+
+const n8 : Nat = add n4 n4
+
+const n16 : Nat = add n8 n8
+
+const n32 : Nat = add n16 n16
+
+const n64 : Nat = add n32 n32
+
+const n128 : Nat = add n64 n64
+
+const n256 : Nat = add n128 n128
+
+const head_allowance : Nat = n128
+
+const body_allowance : Nat = n128
+
+const allowance : Allowance = MkAllowance head_allowance body_allowance
+
+data Status = Success | BadRequest | Missing | Stale | BodyTooLarge | HeadTooLarge
+
+-- The response check is independent of the body. All four closed
+-- conjuncts for each fixed status and header list compute to truth.
+fn reply (status : Status) (body : Wire) : Wire =
+  match status {
+    Success ↦
+      render_response
+        (MkResponse (add n128 (add n64 n8)) empty json_fields body)
+        (Proved, (Proved, (Proved, Proved)));
+    BadRequest ↦
+      render_response
+        (MkResponse (add n256 (add n128 n16)) empty json_fields body)
+        (Proved, (Proved, (Proved, Proved)));
+    Missing ↦
+      render_response
+        (MkResponse (add n256 (add n128 (add n16 n4))) empty json_fields body)
+        (Proved, (Proved, (Proved, Proved)));
+    Stale ↦
+      render_response
+        (MkResponse (add n256 (add n128 (add n16 (add n8 n1)))) empty json_fields body)
+        (Proved, (Proved, (Proved, Proved)));
+    BodyTooLarge ↦
+      render_response
+        (MkResponse (add n256 (add n128 (add n16 (add n8 (add n4 n1))))) empty json_fields body)
+        (Proved, (Proved, (Proved, Proved)));
+    HeadTooLarge ↦
+      render_response
+        (MkResponse
+          (add n256 (add n128 (add n32 (add n8 (add n4 (add n2 n1))))))
+          empty
+          json_fields
+          body)
+        (Proved, (Proved, (Proved, Proved)))
+  }
+
+-- Pure adapter only: low bit first, just as MkOctet is defined.
+fn weighted (b : Bool) (weight : Int) : Int =
+  match b {
+    False ↦ 0;
+    True ↦ weight
+  }
+
+fn octet_code (o : Octet) : Int =
+  match o {
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
+      add_int
+        (weighted b0 1)
+        (add_int
+          (weighted b1 2)
+          (add_int
+            (weighted b2 4)
+            (add_int
+              (weighted b3 8)
+              (add_int
+                (weighted b4 16)
+                (add_int (weighted b5 32) (add_int (weighted b6 64) (weighted b7 128)))))))
+  }
+
+fn remainder (take : Bool) (number : Int) (weight : Int) : Int =
+  match take {
+    True ↦ sub_int number weight;
+    False ↦ number
+  }
+
+fn octet_of_code (number : Int) : Octet =
+  let
+    b7 = leq_int (128 : Int) number;
+    r7 = remainder b7 number (128 : Int);
+    b6 = leq_int (64 : Int) r7;
+    r6 = remainder b6 r7 (64 : Int);
+    b5 = leq_int (32 : Int) r6;
+    r5 = remainder b5 r6 (32 : Int);
+    b4 = leq_int (16 : Int) r5;
+    r4 = remainder b4 r5 (16 : Int);
+    b3 = leq_int (8 : Int) r4;
+    r3 = remainder b3 r4 (8 : Int);
+    b2 = leq_int (4 : Int) r3;
+    r2 = remainder b2 r3 (4 : Int);
+    b1 = leq_int (2 : Int) r2;
+    r1 = remainder b1 r2 (2 : Int);
+    b0 = leq_int (1 : Int) r1
+  in
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7
+
+fn from_host (bytes : List UInt8) : Wire =
+  match bytes {
+    Nil ↦ empty;
+    Cons byte rest ↦ Cons Octet (octet_of_code (uint8_to_int byte)) (from_host rest)
+  }
+
+fn to_host (wire : Wire) : Option (List UInt8) =
+  match wire {
+    Nil ↦ Some (List UInt8) (Nil UInt8);
+    Cons octet rest ↦
+      match intToUInt8 (octet_code octet) {
+        None ↦ None (List UInt8);
+        Some byte ↦
+          match to_host rest {
+            None ↦ None (List UInt8);
+            Some tail ↦ Some (List UInt8) (Cons UInt8 byte tail)
+          }
+      }
+  }
+
+fn decimal_wire (digits : List Char) : Wire =
+  match digits {
+    Nil ↦ empty;
+    Cons c rest ↦ Cons Octet (octet_of_code (charToInt c)) (decimal_wire rest)
+  }
+
+fn octet_eq (a : Octet) (b : Octet) : Bool = eq_int (octet_code a) (octet_code b)
+
+fn wire_eq (a : Wire) (b : Wire) : Bool = list_eq Octet octet_eq a b
+
+fn strip_prefix (prefix : Wire) (input : Wire) : Option Wire =
+  match prefix {
+    Nil ↦ Some Wire input;
+    Cons x rest ↦
+      match input {
+        Nil ↦ None Wire;
+        Cons y tail ↦
+          match octet_eq x y {
+            False ↦ None Wire;
+            True ↦ strip_prefix rest tail
+          }
+      }
+  }
+
+-- Our route accepts a raw path suffix, not a query or a fragment.
+fn key_path (input : Wire) : Bool =
+  match input {
+    Nil ↦ True;
+    Cons o tail ↦
+      match eq_int (octet_code o) (63 : Int) {
+        True ↦ False;
+        False ↦
+          match eq_int (octet_code o) (35 : Int) {
+            True ↦ False;
+            False ↦ key_path tail
+          }
+      }
+  }
+
+fn route (target : Wire) : Option Wire =
+  match strip_prefix key_prefix target {
+    Some (Cons o tail) ↦
+      match key_path (Cons Octet o tail) {
+        True ↦ Some Wire (Cons Octet o tail);
+        False ↦ None Wire
+      };
+    Some Nil ↦ None Wire;
+    None ↦ None Wire
+  }
+
+-- JsonText.read returns the untouched suffix. Only JSON whitespace may
+-- remain; the decoder itself owns all JSON grammar and spelling decisions.
+fn json_space (o : Octet) : Bool =
+  let code =
+    octet_code o
+  in
+    match eq_int code (32 : Int) {
+      True ↦ True;
+      False ↦
+        match eq_int code (9 : Int) {
+          True ↦ True;
+          False ↦
+            match eq_int code (10 : Int) {
+              True ↦ True;
+              False ↦ eq_int code (13 : Int)
+            }
+        }
+    }
+
+fn whitespace_only (wire : Wire) : Bool =
+  match wire {
+    Nil ↦ True;
+    Cons o rest ↦
+      match json_space o {
+        False ↦ False;
+        True ↦ whitespace_only rest
+      }
+  }
+
+const Member : Type = Pair Wire JsonText
+
+data Replacement = Replace Wire JsonText
+
+fn replacement (version : JsonText) (value : JsonText) : Option Replacement =
+  match version {
+    TextNumber digits ↦
+      match digits {
+        Nil ↦ None Replacement;
+        Cons first rest ↦
+          match eq_int (octet_code first) (45 : Int) {
+            True ↦ None Replacement;
+            False ↦ Some Replacement (Replace digits value)
+          }
+      };
+    TextNull ↦ None Replacement;
+    TextBool _ ↦ None Replacement;
+    TextString _ ↦ None Replacement;
+    TextArray _ ↦ None Replacement;
+    TextObject _ ↦ None Replacement
+  }
+
+fn member_named (item : Member) (name : Wire) : Bool =
+  wire_eq (pair_fst Wire JsonText item) name
+
+fn named_replacement (version : Member) (value : Member) : Option Replacement =
+  match member_named value value_key {
+    False ↦ None Replacement;
+    True ↦ replacement (pair_snd Wire JsonText version) (pair_snd Wire JsonText value)
+  }
+
+fn put_fields (fields : List Member) : Option Replacement =
+  match fields {
+    Cons x (Cons y Nil) ↦
+      match member_named x replace_key {
+        True ↦ named_replacement x y;
+        False ↦
+          match member_named y replace_key {
+            True ↦ named_replacement y x;
+            False ↦ None Replacement
+          }
+      };
+    Cons _ (Cons _ (Cons _ _)) ↦ None Replacement;
+    Cons _ Nil ↦ None Replacement;
+    Nil ↦ None Replacement
+  }
+
+fn put_shape (parsed : JsonText) : Option Replacement =
+  match parsed {
+    TextObject fields ↦ put_fields fields;
+    TextNull ↦ None Replacement;
+    TextBool _ ↦ None Replacement;
+    TextString _ ↦ None Replacement;
+    TextNumber _ ↦ None Replacement;
+    TextArray _ ↦ None Replacement
+  }
+
+fn read_put (wire : Wire) : Option Replacement =
+  match read wire {
+    Err _ ↦ None Replacement;
+    Ok parsed ↦
+      match whitespace_only (pair_snd JsonText Wire parsed) {
+        False ↦ None Replacement;
+        True ↦ put_shape (pair_fst JsonText Wire parsed)
+      }
+  }
+
+data Entry = MkEntry Wire Int JsonText
+
+const Store : Type = List Entry
+
+fn find_key (key : Wire) (entries : Store) : Option Entry =
+  match entries {
+    Nil ↦ None Entry;
+    Cons entry rest ↦
+      match entry {
+        MkEntry name _ _ ↦
+          match wire_eq name key {
+            True ↦ Some Entry entry;
+            False ↦ find_key key rest
+          }
+      }
+  }
+
+fn set_key (key : Wire) (updated : Entry) (entries : Store) : Store =
+  match entries {
+    Nil ↦ Cons Entry updated (Nil Entry);
+    Cons entry rest ↦
+      match entry {
+        MkEntry name _ _ ↦
+          match wire_eq name key {
+            True ↦ Cons Entry updated rest;
+            False ↦ Cons Entry entry (set_key key updated rest)
+          }
+      }
+  }
+
+fn version_text (version : Int) : Wire = decimal_wire (render_decimal version)
+
+fn member (name : Wire) (value : JsonText) : Member = mk_pair Wire JsonText name value
+
+fn version_body (version : Int) (fields : List Member) : Wire =
+  render
+    (TextObject (Cons Member (member version_key (TextNumber (version_text version))) fields))
+
+data Answer = Respond Status Wire Store
+
+fn error_answer (status : Status) (entries : Store) : Answer =
+  Respond status (render (TextObject (Nil Member))) entries
+
+fn get_key (key : Wire) (entries : Store) : Answer =
+  match find_key key entries {
+    None ↦ error_answer Missing entries;
+    Some (MkEntry _ version value) ↦
+      Respond
+        Success
+        (version_body version (Cons Member (member value_key value) (Nil Member)))
+        entries
+  }
+
+fn current_version (key : Wire) (entries : Store) : Int =
+  match find_key key entries {
+    None ↦ 0;
+    Some (MkEntry _ version _) ↦ version
+  }
+
+fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
+  match read_put wire {
+    None ↦ error_answer BadRequest entries;
+    Some (Replace expected value) ↦
+      let current =
+        current_version key entries
+      in
+        match wire_eq expected (version_text current) {
+          False ↦ Respond Stale (version_body current (Nil Member)) entries;
+          True ↦
+            let new_version =
+              add_int current (1 : Int)
+            in
+              Respond
+                Success
+                (version_body new_version (Nil Member))
+                (set_key key (MkEntry key new_version value) entries)
+        }
+  }
+
+fn answer_request (request : Request) (entries : Store) : Answer =
+  match request {
+    MkRequest method target _ body ↦
+      match route target {
+        None ↦ error_answer Missing entries;
+        Some key ↦
+          match wire_eq method get_method {
+            True ↦ get_key key entries;
+            False ↦
+              match wire_eq method put_method {
+                True ↦ put_key key body entries;
+                False ↦ error_answer BadRequest entries
+              }
+          }
+      }
+  }
+
+fn refusal_wire (refusal : Refusal) : Wire =
+  let status =
+    match refusal {
+      RefusedMalformed ↦ BadRequest;
+      RefusedHeadTooLarge ↦ HeadTooLarge;
+      RefusedBodyTooLarge ↦ BodyTooLarge
+    }
+  in
+    reply status (render (TextObject (Nil Member)))
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const Stream : Type = Resource ResourceKind.SocketStream
+
+const Listener : Type = Resource ResourceKind.SocketListener
+
+const Set : Type = Resource ResourceKind.ReadinessSet
+
+const Claim : Type = Resource ResourceKind.SignalClaim
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+fn drop_bytes (count : Nat) (bytes : List UInt8) : List UInt8 =
+  match count {
+    Zero ↦ bytes;
+    Suc rest ↦
+      match bytes {
+        Nil ↦ Nil UInt8;
+        Cons _ later ↦ drop_bytes rest later
+      }
+  }
+
+const forever : Deadline =
+  Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (9223372036854775807 : Int))
+
+-- One shared host buffer; a read is frozen before any reply can thaw into it.
+const window : BufferWindow = MkBufferWindow (0 : Int) (128 : Int)
+
+const event_budget : Nat = n128
+
+proc send_all
+      (stream : Stream) (buffer : BufferHandle) (bytes : List UInt8) (fuel : Nat)
+    : HostIO AFull Bool
+    visits [FS, Net] =
+  match fuel {
+    Zero ↦ host_pure AFull Bool False;
+    Suc more ↦
+      host_bind
+        AFull
+        (Result ResourceError BufferSpan)
+        Bool
+        (thaw AFull buffer (0 : Int) (list_to_bytes bytes))
+        (λthawed.
+          match thawed {
+            Err _ ↦ host_pure AFull Bool False;
+            Ok span ↦
+              host_bind
+                AFull
+                (Result ResourceError WriteProgress)
+                Bool
+                (send_socket AFull stream buffer span)
+                (λsent.
+                  match sent {
+                    Err _ ↦ host_pure AFull Bool False;
+                    Ok (WriteProgress.Wrote count) ↦
+                      match drop_bytes (transfer_count_nat count) bytes {
+                        Nil ↦ host_pure AFull Bool True;
+                        Cons first rest ↦ send_all stream buffer (Cons UInt8 first rest) more
+                      }
+                  })
+          })
+  }
+
+data Peer = MkPeer UInt16 Stream Wire
+
+const Peers : Type = List Peer
+
+const Next : Type = Store → Peers → Int → HostIO AFull Body
+
+fn tag_is (tag : UInt16) (value : Int) : Bool = eq_int (uint16_to_int tag) value
+
+fn peer_with (tag : UInt16) (peers : Peers) : Option Peer =
+  match peers {
+    Nil ↦ None Peer;
+    Cons peer tail ↦
+      match peer {
+        MkPeer found _ _ ↦
+          match tag_is tag (uint16_to_int found) {
+            True ↦ Some Peer peer;
+            False ↦ peer_with tag tail
+          }
+      }
+  }
+
+fn without_peer (tag : UInt16) (peers : Peers) : Peers =
+  match peers {
+    Nil ↦ Nil Peer;
+    Cons peer tail ↦
+      match peer {
+        MkPeer found _ _ ↦
+          match tag_is tag (uint16_to_int found) {
+            True ↦ tail;
+            False ↦ Cons Peer peer (without_peer tag tail)
+          }
+      }
+  }
+
+proc close_peer
+      (set : Set) (tag : UInt16) (stream : Stream) (next : Unit → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (readiness_deregister AFull set tag)
+    (λ_.
+      host_bind
+        AFull
+        (Result ResourceError Unit)
+        Body
+        (close_socket AFull stream)
+        (λ_. next MkUnit))
+
+proc send_wire
+      (stream : Stream) (buffer : BufferHandle) (wire : Wire)
+    : HostIO AFull Bool
+    visits [FS, Net] =
+  match to_host wire {
+    None ↦ host_pure AFull Bool False;
+    Some bytes ↦ send_all stream buffer bytes (length UInt8 bytes)
+  }
+
+-- Drain only the suffix supplied by read_request. Incomplete input retains
+-- its bytes for this peer; a framing refusal sends one reply and drops it.
+-- Each complete request consumes at least one byte, so the initial input
+-- length plus one covers every decision, including the final incomplete one.
+proc drive
+      (stream : Stream)
+      (buffer : BufferHandle)
+      (fuel : Nat)
+      (wire : Wire)
+      (entries : Store)
+      (next : Store → Option Wire → HostIO AFull Body)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match fuel {
+    Zero ↦ next entries (None Wire);
+    Suc more ↦
+      match read_request allowance wire {
+        ReadIncomplete ↦ next entries (Some Wire wire);
+        ReadRefused reason ↦
+          host_bind
+            AFull
+            Bool
+            Body
+            (send_wire stream buffer (refusal_wire reason))
+            (λ_. next entries (None Wire));
+        ReadRequest request suffix ↦
+          match answer_request request entries {
+            Respond status payload updated ↦
+              host_bind
+                AFull
+                Bool
+                Body
+                (send_wire stream buffer (reply status payload))
+                (λsent.
+                  match sent {
+                    False ↦ next updated (None Wire);
+                    True ↦ drive stream buffer more suffix updated next
+                  })
+          }
+      }
+  }
+
+proc drive_peer
+      (set : Set)
+      (buffer : BufferHandle)
+      (tag : UInt16)
+      (stream : Stream)
+      (wire : Wire)
+      (entries : Store)
+      (others : Peers)
+      (index : Int)
+      (next : Next)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  drive
+    stream
+    buffer
+    (Suc (length Octet wire))
+    wire
+    entries
+    (λupdated.
+      λpending.
+        match pending {
+          None ↦ close_peer set tag stream (λ_. next updated others index);
+          Some suffix ↦ next updated (Cons Peer (MkPeer tag stream suffix) others) index
+        })
+
+proc receive_from
+      (set : Set)
+      (buffer : BufferHandle)
+      (peer : Peer)
+      (entries : Store)
+      (peers : Peers)
+      (index : Int)
+      (next : Next)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match peer {
+    MkPeer tag stream pending ↦
+      let
+        others = without_peer tag peers;
+        ended : Unit → HostIO AFull Body = λ_. next entries others index
+      in
+        host_bind
+          AFull
+          (Result ResourceError ReadProgress)
+          Body
+          (receive_socket AFull stream buffer window)
+          (λreceived.
+            match received {
+              Ok (ReadProgress.ReadSome span _) ↦
+                host_bind
+                  AFull
+                  (Result ResourceError Bytes)
+                  Body
+                  (freeze AFull buffer span)
+                  (λfrozen.
+                    match frozen {
+                      Ok payload ↦
+                        drive_peer
+                          set
+                          buffer
+                          tag
+                          stream
+                          (list_append Octet pending (from_host (bytes_to_list payload)))
+                          entries
+                          others
+                          index
+                          next;
+                      Err _ ↦ close_peer set tag stream ended
+                    });
+              Ok ReadProgress.ReadEof ↦ close_peer set tag stream ended;
+              Err _ ↦ close_peer set tag stream ended
+            })
+  }
+
+proc accept_peer
+      (set : Set)
+      (listener : Listener)
+      (entries : Store)
+      (peers : Peers)
+      (index : Int)
+      (next : Next)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match intToUInt16 index {
+    None ↦ failed;
+    Some tag ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        Body
+        (with_socket_accept
+          AFull
+          Unit
+          Unit
+          listener
+          (λstream.
+            host_bind
+              AFull
+              (Result ResourceError Unit)
+              Body
+              (readiness_register
+                AFull
+                set
+                ResourceKind.SocketStream
+                stream
+                ReadableInterest
+                LevelTriggered
+                tag)
+              (λregistered.
+                match registered {
+                  Ok _ ↦
+                    next
+                      entries
+                      (Cons Peer (MkPeer tag stream empty) peers)
+                      (add_int index (1 : Int));
+                  Err _ ↦ failed
+                })))
+        (λaccepted.
+          match accepted {
+            Ok (ResourceBracketOk _) ↦ passed;
+            Ok (ResourceBracketBodyError _) ↦ failed;
+            Ok (ResourceBracketReleaseError _) ↦ failed;
+            Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed;
+            Err _ ↦ next entries peers index
+          })
+  }
+
+proc dispatch
+      (set : Set)
+      (claim : Claim)
+      (listener : Listener)
+      (buffer : BufferHandle)
+      (tag : UInt16)
+      (entries : Store)
+      (peers : Peers)
+      (index : Int)
+      (next : Next)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match tag_is tag (0 : Int) {
+    True ↦
+      host_bind
+        AFull
+        (Result ResourceError (Nonblocking Signal))
+        Body
+        (signal_claim_take AFull claim)
+        (λtaken.
+          match taken {
+            Ok (Nonblocking.Completed _) ↦ passed;
+            Ok Nonblocking.WouldBlock ↦ next entries peers index;
+            Err _ ↦ failed
+          });
+    False ↦
+      match tag_is tag (1 : Int) {
+        True ↦ accept_peer set listener entries peers index next;
+        False ↦
+          match peer_with tag peers {
+            None ↦ next entries peers index;
+            Some peer ↦ receive_from set buffer peer entries peers index next
+          }
+      }
+  }
+
+proc serve_loop
+      (set : Set)
+      (claim : Claim)
+      (listener : Listener)
+      (buffer : BufferHandle)
+      (fuel : Nat)
+      (entries : Store)
+      (peers : Peers)
+      (index : Int)
+    : HostIO AFull Body
+    visits [FS, Net] =
+  match fuel {
+    Zero ↦ passed;
+    Suc more ↦
+      let next =
+        serve_loop set claim listener buffer more
+      in
+        host_bind
+          AFull
+          (Result ResourceError ReadinessOutcome)
+          Body
+          (readiness_wait AFull set forever)
+          (λanswer.
+            match answer {
+              Ok (ReadinessReady event _) ↦
+                match event {
+                  MemberReady tag _ ↦
+                    dispatch set claim listener buffer tag entries peers index next;
+                  MemberReleased _ ↦ next entries peers index
+                };
+              Ok ReadinessExpired ↦ passed;
+              Err _ ↦ failed
+            })
+  }
+
+proc serve_listener
+      (set : Set) (claim : Claim) (buffer : BufferHandle) (listener : Listener)
+    : HostIO AFull Body
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (readiness_register
+      AFull
+      set
+      ResourceKind.SocketListener
+      listener
+      ReadableInterest
+      LevelTriggered
+      (1 : UInt16))
+    (λregistered.
+      match registered {
+        Err _ ↦ failed;
+        Ok _ ↦
+          host_bind
+            AFull
+            Unit
+            Body
+            (host_console AFull Unit (print_line "serving"))
+            (λ_.
+              serve_loop
+                set
+                claim
+                listener
+                buffer
+                event_budget
+                (Nil Entry)
+                (Nil Peer)
+                (2 : Int))
+      })
+
+fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : Bool =
+  match answer {
+    Ok (ResourceBracketOk _) ↦ True;
+    Ok (ResourceBracketBodyError _) ↦ False;
+    Ok (ResourceBracketReleaseError _) ↦ False;
+    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ False;
+    Err _ ↦ False
+  }
+
+proc serve_buffer
+      (cap : Cap AFull)
+      (address : SocketAddress)
+      (set : Set)
+      (claim : Claim)
+      (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    Body
+    (with_socket_listener AFull Unit Unit cap address (serve_listener set claim buffer))
+    (λanswer.
+      match settled answer {
+        True ↦ passed;
+        False ↦ failed
+      })
+
+proc serve_set
+      (cap : Cap AFull) (address : SocketAddress) (claim : Claim) (set : Set)
+    : HostIO AFull Body
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (readiness_register
+      AFull
+      set
+      ResourceKind.SignalClaim
+      claim
+      ReadableInterest
+      LevelTriggered
+      (0 : UInt16))
+    (λregistered.
+      match registered {
+        Err _ ↦ failed;
+        Ok _ ↦
+          host_bind
+            AFull
+            (Result ResourceError (ResourceBracketResult Unit Unit))
+            Body
+            (withBuffer AFull Unit Unit (1024 : Int) (serve_buffer cap address set claim))
+            (λanswer.
+              match settled answer {
+                True ↦ passed;
+                False ↦ failed
+              })
+      })
+
+proc serve_claim
+      (cap : Cap AFull) (address : SocketAddress) (claim : Claim)
+    : HostIO AFull Body
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    Body
+    (with_readiness_set AFull Unit Unit (serve_set cap address claim))
+    (λanswer.
+      match settled answer {
+        True ↦ passed;
+        False ↦ failed
+      })
+
+proc serve
+      (cap : Cap AFull) (address : SocketAddress)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Unit))
+    ExitCode
+    (with_signal_claim
+      AFull
+      Unit
+      Unit
+      (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
+      (serve_claim cap address))
+    (λanswer.
+      match settled answer {
+        True ↦ host_pure AFull ExitCode ExitCode.Success;
+        False ↦ host_pure AFull ExitCode (ExitCode.Failure 70)
+      })
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Cons path Nil ↦
+              match socket_unix_path path {
+                Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+                Ok address ↦ serve cap address
+              };
+            Cons _ (Cons _ _) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+          }
+      }
+  }
