@@ -472,3 +472,121 @@ interpreter observation, not a proved complexity bound. No distinct
 Frame payload-length theorem is required by this addition. The AC-0
 results are not catalog delivery of the new exports, official
 conformance or CI.
+
+## 3. Reflected IEEE CRC-32
+
+`Protocol.Encoding.Crc32` is a pure catalog package over the same
+`List Octet` used for frames. The `kv_service` record log can checksum a
+record in chunks and store the finished checksum for comparison during
+recovery. This section does not specify which record fields are covered
+or how recovery proceeds. A CRC detects accidental corruption; a match
+is not proof that two records are equal or that either is authentic.
+`Data.Binary.Checksum` remains a separate, unchanged package.
+
+### 3.1 Register and operations
+
+`Crc32` is a record of 32 `Bool` fields. `MkCrc32` takes `bit0` through
+`bit31` in that order, with `bit0` least significant. The package exports
+this constructor and the following operations; the bit and octet steps
+are private. `Octet` and `MkOctet` come from `Protocol.Encoding.Varint`
+(§1.1); no host-byte adapter is added.
+
+```ken
+pub data Crc32 : Type where {
+  MkCrc32 :
+    (bit0 : Bool) → (bit1 : Bool) → (bit2 : Bool) → (bit3 : Bool) →
+    (bit4 : Bool) → (bit5 : Bool) → (bit6 : Bool) → (bit7 : Bool) →
+    (bit8 : Bool) → (bit9 : Bool) → (bit10 : Bool) → (bit11 : Bool) →
+    (bit12 : Bool) → (bit13 : Bool) → (bit14 : Bool) → (bit15 : Bool) →
+    (bit16 : Bool) → (bit17 : Bool) → (bit18 : Bool) → (bit19 : Bool) →
+    (bit20 : Bool) → (bit21 : Bool) → (bit22 : Bool) → (bit23 : Bool) →
+    (bit24 : Bool) → (bit25 : Bool) → (bit26 : Bool) → (bit27 : Bool) →
+    (bit28 : Bool) → (bit29 : Bool) → (bit30 : Bool) → (bit31 : Bool) →
+    Crc32
+}
+
+export MkCrc32
+
+pub const crc32_init : Crc32
+pub fn crc32_update (register : Crc32) (input : List Octet) : Crc32
+pub fn crc32_final (register : Crc32) : Crc32
+pub fn crc32 (input : List Octet) : Crc32
+pub fn crc32_octets (value : Crc32) : List Octet
+pub fn crc32_value (value : Crc32) : Int
+```
+
+`crc32_init` sets all bits to `True` (`0xFFFFFFFF`). `crc32_update`
+consumes octets in list order, with no change on empty input. For each
+`MkOctet b0 … b7`, feed bits from `b0` through `b7`, least significant
+first. For each input bit, compute the XOR of that bit with the old
+register's bit 0. Shift the old register right once, filling bit 31 with
+`False`. If the XOR was `True`, toggle the shifted register's bits at
+positions 5, 8, 9, 15, 19, 20, 21, 23, 24, 26, 27, 29, 30 and 31.
+These are precisely the set bits of the reflected polynomial mask
+`0xEDB88320`. The bit step is fixed Boolean rewiring, with no integer
+bitwise operation or arithmetic. Every input octet contributes all eight
+bits; its high bit has no special role in CRC-32.
+
+`crc32_final` complements all 32 bits (final XOR `0xFFFFFFFF`). The
+one-shot `crc32 input` is `crc32_final (crc32_update crc32_init input)`.
+A caller processing chunks passes the **unfinalized** register from each
+update to the next; it finalizes once after the last chunk. The type
+`Crc32` is shared by the running register and the finished checksum.
+
+`crc32_octets value` returns exactly four octets, in little-endian order.
+The first octet packs `r0` through `r7`, the second `r8` through `r15`,
+the third `r16` through `r23` and the fourth `r24` through `r31`, with
+the lowest-numbered bit in each group at `MkOctet` position 0.
+`crc32_value value` returns the exact nonnegative `Int` represented by
+those bits: bit `i` contributes `2^i` if set and zero otherwise. It does
+not interpret bit 31 as a sign. Neither conversion finalizes its input;
+to store a finished checksum, use `crc32_octets` on the finalized value.
+For the standard check value `0xCBF43926`, the numeric reading is
+`3421780262` and the stored octets are `26 39 F4 CB` in hexadecimal.
+
+### 3.2 Completion laws
+
+The package must supply checked proof bodies for both public laws below.
+`list_append` is the existing operation from `Data.Collections.Derived`.
+`crc32_update_append` lets a log reader subdivide any chunk without
+changing the running register, even after earlier chunks were processed.
+`crc32_append` relates a stored one-shot checksum to a computation that
+continues across two chunks, with no complement between them.
+
+```ken
+pub theorem crc32_update_append
+      (register : Crc32) (xs : List Octet) (ys : List Octet)
+    : Equal Crc32
+        (crc32_update register (list_append Octet xs ys))
+        (crc32_update (crc32_update register xs) ys)
+
+pub theorem crc32_append
+      (xs : List Octet) (ys : List Octet)
+    : Equal Crc32
+        (crc32 (list_append Octet xs ys))
+        (crc32_final (crc32_update (crc32_update crc32_init xs) ys))
+```
+
+### 3.3 Evidence and trust boundary
+
+AC-0 checked both laws in the Architect's development at `fae84f783`
+on base `b46fb87b9`. The scratch interpreter probes computed
+`0xCBF43926` for the nine ASCII octets of `123456789` and zero for the
+empty list. The comparison against `3421780263` instead of `3421780262`
+reported failure. Kernel checking of the nine-octet equality by `Refl`
+was stopped after more than 20 minutes without a verdict.
+
+Conformance uses interpreter evaluation, not a kernel proof of the
+closed check value. It must distinguish the standard and empty results,
+a pair of inputs differing by one bit with distinct checksums, and a
+computation in two chunks that matches the one-shot result. The generic
+laws do not by themselves pin the concrete polynomial, initialization,
+finalization or stored form. The scratch probes are not execution of the
+conformance seed or acceptance of the catalog package.
+
+No trusted fact, primitive, kernel rule or surface change is added.
+The Architect measured equal `trusted_base()` sets of 114 `GlobalId`
+identities before and after loading the exact D0 development with its
+providers already loaded. An injected-axiom control added one identity.
+The catalog child must measure its own before/after identity sets, not
+just compare counts or rely on the D0 result.
