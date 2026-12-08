@@ -22,8 +22,12 @@ Behavior:
     the PR's latest CI run is
     green AND tested a merge commit whose first parent is the current
     origin/main tip and whose second parent is the routed head. If main has
-    moved since that run, close and reopen the PR to re-trigger CI and wait
-    again (at most PUBLISHER_MAX_CI_RETRIGGERS times, default 3).
+    moved since that run, merge anyway when what landed in between is
+    path-disjoint from the candidate (stale_base_disjoint; disable with
+    PUBLISHER_DISJOINT_MERGE=0); otherwise close and reopen the PR to
+    re-trigger CI and wait again (at most PUBLISHER_MAX_CI_RETRIGGERS times,
+    default 3). A contended merge lock is waited for up to
+    PUBLISHER_LOCK_WAIT_S (default 900s), so two publishers can run at once.
 
 There is no post-merge CI run on main; this pre-merge check replaces it.
 The script returns after the merge command succeeds.
@@ -399,12 +403,20 @@ acquire_merge_lock() {
   need_cmd flock
   local common_dir
   common_dir="$(publisher_state_dir)"
+  # Two publishers may run at once (PARALLEL-PUBLISH, operator 2026-12-08), so
+  # a contended lock WAITS for the other publish's critical section, which is
+  # short (fetch, build, classify, merge, verify), rather than failing.
+  local lock_wait="${PUBLISHER_LOCK_WAIT_S:-900}"
+  case "$lock_wait" in ''|*[!0-9]*)
+    die "PUBLISHER_LOCK_WAIT_S must be a whole number of seconds" ;;
+  esac
   exec 8>"$common_dir/ken-publisher-merge.lock"
-  flock -n 8 || die "publisher gate: another merge critical section is active.
+  flock -w "$lock_wait" 8 || die "publisher gate: another merge critical section is active.
 
 Only one publish may hold the fetch -> check -> merge -> verify window at a
 time; that mutual exclusion is the ONLY reason the checked tree is the landed
-tree. Wait for the other publish to finish and re-run. Do not bypass."
+tree. Waited ${lock_wait}s for the other publish to finish. Re-run once it has.
+Do not bypass."
 }
 
 # Closing the descriptor releases the flock. Used only when the tested-base
@@ -633,6 +645,7 @@ Investigate before retrying."
 tested_state=""
 tested_run_id=""
 tested_base=""
+tested_tree=""
 
 list_ci_runs_for_head() {
   gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head_sha&per_page=50" |
@@ -654,6 +667,7 @@ classify_tested_run() {
   tested_state=""
   tested_run_id=""
   tested_base=""
+  tested_tree=""
 
   pr_head="$(gh pr view "$pr_number" --json headRefOid,state \
     --jq 'select(.state == "OPEN") | .headRefOid')" ||
@@ -715,6 +729,7 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
     die "publisher gate: run $tested_run_id's record ($rec_view) disagrees with GitHub's merge commit ($api_view). Not merging."
 
   tested_base="$(jq -r '.base_sha' "$rec")"
+  tested_tree="$(jq -r '.tree' "$rec")"
   mode="$(jq -r '.mode' "$rec")"
   if [ "$tested_base" != "$want_base" ]; then
     tested_state=stale
@@ -725,6 +740,83 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
   printf 'Publisher gate: CI run %s (mode %s) tested merge of %s onto current origin/main %s.\n' \
     "$tested_run_id" "$mode" "$head_sha" "$want_base"
   tested_state=current
+}
+
+# ---------------------------------------------------------------------------
+# STALE-BASE DISJOINT MERGE (PARALLEL-PUBLISH, operator 2026-12-08).
+#
+#   "given the way that we segregate work between teams, I think the risk of
+#    post-merge semantic conflicts is low. let's try parallelizing CI and
+#    re-evaluate when we hit a defect that was caused by a semantic mismatch
+#    that only occurs in the main branch."
+#
+# A green run on a base that main has since moved past may still authorize the
+# merge when nothing that landed in between touches what the candidate
+# touches. Returns 0 only when ALL of these hold, and sets $disjoint_detail
+# either way:
+#
+#   1. PUBLISHER_DISJOINT_MERGE is not 0 (the revert-to-serial switch);
+#   2. the tested base is an ancestor of the current origin/main;
+#   3. the tree that run tested is the merge of the routed head onto the
+#      tested base, recomputed here (the stale run tested THIS candidate);
+#   4. the paths changed tested_base..origin/main and the candidate's own
+#      paths (merge-base..head) do not intersect;
+#   5. neither side touches a workspace-wide build path (root Cargo files,
+#      the toolchain pin, .cargo/, .github/): those change every crate's
+#      build without sharing a path with it.
+#
+# The caller has already built the merge result on the current origin/main
+# under the lock (fresh_result_gate), so the squash is known to apply cleanly.
+#
+# ⚠ ACCEPTED RESIDUAL, by the operator's decision: path-disjoint changes can
+#   still interact semantically (a caller on main of an API the candidate
+#   changes in another file). The landed tree had no CI of its own. Every
+#   merge taken this way says so in its squash body, so the first main-only
+#   defect can be traced to one; that defect is the trigger to set
+#   PUBLISHER_DISJOINT_MERGE=0 and return to serial retesting.
+# ---------------------------------------------------------------------------
+disjoint_detail=""
+DISJOINT_GLOBAL_PATHS_RE='^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|\.github/)'
+
+stale_base_disjoint() {
+  local tested="$1" current="$2" tree="$3"
+  local recomputed main_paths cand_base cand_paths overlap global
+  disjoint_detail=""
+
+  if [ "${PUBLISHER_DISJOINT_MERGE:-1}" = 0 ]; then
+    disjoint_detail="disjoint merge disabled (PUBLISHER_DISJOINT_MERGE=0)"
+    return 1
+  fi
+  if ! git cat-file -e "$tested^{commit}" 2>/dev/null ||
+     ! git merge-base --is-ancestor "$tested" "$current" 2>/dev/null; then
+    disjoint_detail="tested base $tested is not an ancestor of origin/main $current"
+    return 1
+  fi
+  if ! recomputed="$(git merge-tree --write-tree "$tested" "$head_sha" 2>/dev/null)" ||
+     [ "$recomputed" != "$tree" ]; then
+    disjoint_detail="the tested tree $tree is not the merge of $head_sha onto $tested"
+    return 1
+  fi
+  main_paths="$(git diff --name-only "$tested" "$current" | sort -u)" &&
+    cand_base="$(git merge-base "$head_sha" "$current")" &&
+    cand_paths="$(git diff --name-only "$cand_base" "$head_sha" | sort -u)" || {
+      disjoint_detail="could not list the changed paths"
+      return 1
+    }
+  global="$(printf '%s\n%s\n' "$main_paths" "$cand_paths" |
+    grep -E "$DISJOINT_GLOBAL_PATHS_RE" | sort -u | head -5 | tr '\n' ' ')"
+  if [ -n "$global" ]; then
+    disjoint_detail="a workspace-wide build path changed: $global"
+    return 1
+  fi
+  overlap="$(comm -12 <(printf '%s\n' "$main_paths") <(printf '%s\n' "$cand_paths") |
+    sed '/^$/d' | head -5 | tr '\n' ' ')"
+  if [ -n "$overlap" ]; then
+    disjoint_detail="paths changed on both main and the candidate: $overlap"
+    return 1
+  fi
+  disjoint_detail="$(printf '%s\n' "$main_paths" | sed '/^$/d' | wc -l | tr -d ' ') path(s) changed on main since the tested base; none is the candidate's"
+  return 0
 }
 
 # Re-trigger CI on a moved base. `gh run rerun` is refused (COORDINATION
@@ -1199,6 +1291,25 @@ while :; do
     verify_landed_tree
     sync_primary_checkout || true
     exit 0
+  fi
+
+  if [ "$tested_state" = stale ]; then
+    if stale_base_disjoint "$tested_base" "$checked_base" "$tested_tree"; then
+      printf 'Publisher gate: stale-base disjoint merge -- CI run %s tested base %s; origin/main is %s; %s.\n' \
+        "$tested_run_id" "$tested_base" "$checked_base" "$disjoint_detail"
+      # Recorded in the squash body so a main-only defect can be traced to the
+      # merge that took this path (git log --grep 'stale-base disjoint merge').
+      # Copy first: $body_file may be the caller's own --description-file.
+      cp "$body_file" "$tmpdir/pr-body-disjoint.md" && body_file="$tmpdir/pr-body-disjoint.md"
+      printf '\nPublisher: stale-base disjoint merge. CI run %s tested base %s;\nlanded on %s. %s.\n' \
+        "$tested_run_id" "$tested_base" "$checked_base" "$disjoint_detail" >>"$body_file"
+      merge_pr
+      printf 'PR #%s merge command succeeded (stale-base disjoint merge).\n' "$pr_number"
+      verify_landed_tree
+      sync_primary_checkout || true
+      exit 0
+    fi
+    printf 'Publisher gate: no disjoint merge -- %s.\n' "$disjoint_detail"
   fi
 
   # Not mergeable yet: leave the critical section before any further wait.

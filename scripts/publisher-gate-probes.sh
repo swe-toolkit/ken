@@ -29,6 +29,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUBLISHER="${1:-$REPO_ROOT/scripts/scripted-pr-automerge.sh}"
 [ -r "$PUBLISHER" ] || { echo "cannot read publisher script: $PUBLISHER" >&2; exit 2; }
 
+# The sandbox clones carry no per-repo identity, and a container without a
+# global one cannot commit the gate's merge-result probe: every row that runs
+# build_and_check_merge_result then fails for that reason alone (measured
+# 2026-12-08: 39 rows). Give the sandbox its own identity.
+export GIT_AUTHOR_NAME=probe GIT_AUTHOR_EMAIL=probe@example.invalid
+export GIT_COMMITTER_NAME=probe GIT_COMMITTER_EMAIL=probe@example.invalid
+
 pass=0; fail=0
 ok()   { pass=$((pass+1)); printf '  ✅ %s\n' "$1"; }
 bad()  { fail=$((fail+1)); printf '  ❌ %s\n' "$1"; }
@@ -102,7 +109,7 @@ fi
 #    would have satisfied it. A name-grep measures neither direction correctly.
 #    A declared map at least states a claim someone can check.
 COVERAGE="
-acquire_merge_lock|probe 8 (cross-worktree mutual exclusion)
+acquire_merge_lock|probe 8 (cross-worktree mutual exclusion; a contended lock waits, then refuses)
 build_and_check_merge_result|probes 9a/9b/10/11 (every probe runs it)
 fresh_result_gate|probes 9a (reconstruct) and 9b (abort)
 verify_landed_tree|probes 10, 11a, 11b
@@ -116,6 +123,7 @@ cleanup_gate|EXCLUDED: EXIT trap, not reachable as a unit under test
 release_merge_lock|probe 8b (a released lock is acquirable from another worktree)
 list_ci_runs_for_head|probe 13 (run selection, through a stubbed gh)
 classify_tested_run|probe 13 (current, stale, pending, and each fail-closed refusal)
+stale_base_disjoint|probe 19 (disjoint merges; overlap, build path, non-ancestor base, wrong tested tree and the off switch refuse)
 retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
 drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the latest run's and other workflows' are kept)
@@ -302,13 +310,29 @@ if grep -q 'LOCK=ACQUIRED' <<<"$out"; then ok "control: uncontended, the second 
 holder_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'LOCK=' "$SANDBOX/holder.out" 2>/dev/null && break; sleep 0.3; done
 if grep -q 'LOCK=ACQUIRED' "$SANDBOX/holder.out" 2>/dev/null; then ok "worktree A ACQUIRED the lock"; else bad "worktree A failed to acquire"; fi
-out="$( cd "$LOCK_WT" && bash "$SANDBOX/lock.sh" 2>&1 )"
-if grep -q 'LOCK=REFUSED' <<<"$out"; then ok "worktree B REFUSED while A holds it (cross-worktree exclusion)"; else bad "worktree B acquired a lock A was holding -- the lock does not contend"; fi
+out="$( cd "$LOCK_WT" && PUBLISHER_LOCK_WAIT_S=1 bash "$SANDBOX/lock.sh" 2>&1 )"
+if grep -q 'LOCK=REFUSED' <<<"$out"; then ok "worktree B REFUSED while A holds it past B's wait (cross-worktree exclusion)"; else bad "worktree B acquired a lock A was holding -- the lock does not contend"; fi
 if grep -q 'another merge critical section is active' <<<"$out"; then ok "refusal carries the diagnosis, not a bare failure"; else bad "refusal has no diagnosis"; fi
 wait "$holder_pid" 2>/dev/null
 # And it must be RELEASED, not permanently stuck.
 out="$( cd "$LOCK_WT" && bash "$SANDBOX/lock.sh" 2>&1 )"
 if grep -q 'LOCK=ACQUIRED' <<<"$out"; then ok "lock RELEASED after the holder exits"; else bad "lock never released -- the gate would deadlock the fleet"; fi
+
+head_ "Probe 8a -- a contended lock WAITS for the holder (two publishers)"
+( cd "$SANDBOX/clone" && HOLD=3 bash "$SANDBOX/lock.sh" >"$SANDBOX/holder3.out" 2>&1 ) &
+holder_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q 'LOCK=' "$SANDBOX/holder3.out" 2>/dev/null && break; sleep 0.3; done
+t0=$SECONDS
+out="$( cd "$LOCK_WT" && PUBLISHER_LOCK_WAIT_S=30 bash "$SANDBOX/lock.sh" 2>&1 )"
+waited=$((SECONDS - t0))
+if grep -q 'LOCK=ACQUIRED' "$SANDBOX/holder3.out" && grep -q 'LOCK=ACQUIRED' <<<"$out" && [ "$waited" -ge 1 ]; then
+  ok "worktree B waited ${waited}s and ACQUIRED once A finished"
+else
+  bad "worktree B did not wait for the holder (waited ${waited}s): $out"
+fi
+wait "$holder_pid" 2>/dev/null
+out="$( cd "$LOCK_WT" && PUBLISHER_LOCK_WAIT_S=x bash "$SANDBOX/lock.sh" 2>&1 )"
+if grep -q 'LOCK=REFUSED' <<<"$out" && grep -q 'whole number' <<<"$out"; then ok "a malformed PUBLISHER_LOCK_WAIT_S refuses"; else bad "malformed wait accepted: $out"; fi
 
 head_ "Probe 8b -- release_merge_lock releases while the holder still runs"
 # The tested-base gate leaves the critical section to wait for a re-triggered
@@ -800,6 +824,52 @@ if grep -q 'failing checks' <<<"$out" && ! grep -q RETURNED <<<"$out"; then
 else
   bad "a cancelled check of the latest run did not stop: $out"
 fi
+
+# ---------------------------------------------------------------------------
+# PROBE 19 -- the stale-base disjoint merge (PARALLEL-PUBLISH, operator
+# 2026-12-08). Real git in the sandbox: the tested base is the old main, the
+# advancer lands one change, and stale_base_disjoint decides from the real
+# paths and the real recomputed merge tree. Nothing about the answer is
+# stubbed.
+# ---------------------------------------------------------------------------
+head_ "Probe 19 -- a stale base merges only when main's change is path-disjoint"
+advance_main() {
+  ( cd "$SANDBOX/advancer"
+    git fetch -q origin && git checkout -q -B main origin/main
+    mkdir -p "$(dirname "$1")" && echo "$2" > "$1"
+    git add -A && git -c user.email=p@x -c user.name=p commit -q -m "advance $1"
+    git push -q origin main ) >/dev/null 2>&1
+}
+disjoint_case() {
+  run_gate '
+  git fetch -q origin
+  tested="$(git rev-parse origin/main~1)"
+  current="$(git rev-parse origin/main)"
+  tree="${D_TREE:-$(git merge-tree --write-tree "$tested" "$head_sha")}"
+  [ -n "${D_TESTED:-}" ] && tested="$D_TESTED"
+  if stale_base_disjoint "$tested" "$current" "$tree"; then echo "DISJOINT=yes $disjoint_detail"
+  else echo "DISJOINT=no $disjoint_detail"; fi'
+}
+build_sandbox; advance_main other.txt landed
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=yes 1 path' <<<"$out"; then ok "control: main changed only other.txt; the candidate (content.txt) merges"; else bad "disjoint change refused: $out"; fi
+out="$(PUBLISHER_DISJOINT_MERGE=0 disjoint_case)"
+if grep -q 'DISJOINT=no disjoint merge disabled' <<<"$out"; then ok "PUBLISHER_DISJOINT_MERGE=0 returns to serial retesting"; else bad "off switch ignored: $out"; fi
+out="$(D_TREE=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee disjoint_case)"
+if grep -q 'DISJOINT=no the tested tree' <<<"$out"; then ok "a tested tree that is not this candidate's merge refuses"; else bad "wrong tested tree accepted: $out"; fi
+out="$(run_gate 'git fetch -q origin; D=$(git rev-parse origin/candidate); echo D=$D')"
+cand_sha="$(sed -n 's/^D=//p' <<<"$out")"
+out="$(D_TESTED="$cand_sha" disjoint_case)"
+if grep -q 'DISJOINT=no tested base .* is not an ancestor' <<<"$out"; then ok "a tested base off main's history refuses"; else bad "non-ancestor base accepted: $out"; fi
+build_sandbox; advance_main content.txt clash
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no paths changed on both main and the candidate: content.txt' <<<"$out"; then ok "main changed the candidate's own path: retest"; else bad "overlapping path accepted: $out"; fi
+build_sandbox; advance_main Cargo.lock lock
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no a workspace-wide build path changed: Cargo.lock' <<<"$out"; then ok "main changed Cargo.lock: retest even though disjoint"; else bad "global build path accepted: $out"; fi
+build_sandbox; advance_main .github/workflows/ci.yml ci
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no a workspace-wide build path changed: .github/workflows/ci.yml' <<<"$out"; then ok "main changed CI config: retest"; else bad "CI config change accepted: $out"; fi
 
 printf '\n=== %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
