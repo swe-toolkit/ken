@@ -22,9 +22,10 @@ through `JsonCodec`.
 
 ## Definition
 
-The public carrier and predicates precede rendering and the byte scanner.
-The completion proofs follow the scanner. All modes, slots, transition
-functions and proof helpers are private.
+The public carrier, `read`, `render` and the law predicates come first. The
+octet constants, the renderer's pieces and the byte scanner follow, and the
+completion proofs follow the scanner. All modes, slots, transition functions
+and proof helpers are private.
 
 ```ken
 import Protocol.Encoding.Varint (Octet, MkOctet)
@@ -54,6 +55,93 @@ pub data TextError : Type where {
 }
 
 export TextIncomplete, TextUnexpected, TextFraction, TextExponent
+
+pub fn read (input : List Octet) : Result TextError (Pair JsonText (List Octet)) =
+  observe (scan input initial)
+
+pub fn render (v : JsonText) : List Octet =
+  match v {
+    TextNull ↦ Cons Octet lower_n null_tail;
+    TextBool b ↦
+      match b {
+        True ↦ Cons Octet lower_t true_tail;
+        False ↦ Cons Octet lower_f false_tail
+      };
+    TextNumber ds ↦ ds;
+    TextString xs ↦ quoted xs;
+    TextArray xs ↦
+      Cons
+        Octet
+        lbracket
+        (match xs {
+          Nil ↦ one rbracket;
+          Cons h tail ↦
+            list_append
+              Octet
+              (recursive result for h)
+              (array_sep tail (recursive result for tail))
+        });
+    TextObject ms ↦
+      Cons
+        Octet
+        lbrace
+        (match ms {
+          Nil ↦ one rbrace;
+          Cons m tail ↦
+            list_append
+              Octet
+              (quoted (pair_fst (List Octet) JsonText m))
+              (Cons
+                Octet
+                colon
+                (list_append
+                  Octet
+                  (recursive result for m)
+                  (object_sep tail (recursive result for tail))))
+        })
+  }
+
+pub fn text_well_formed (v : JsonText) : Bool =
+  match v {
+    TextNull ↦ True;
+    TextBool b ↦ True;
+    TextString s ↦ True;
+    TextNumber ds ↦ integral ds;
+    TextArray xs ↦
+      match xs {
+        Nil ↦ True;
+        Cons x tail ↦ bool_and (recursive result for x) (recursive result for tail)
+      };
+    TextObject ms ↦
+      match ms {
+        Nil ↦ True;
+        Cons m tail ↦ bool_and (recursive result for m) (recursive result for tail)
+      }
+  }
+
+pub fn text_is_composite (v : JsonText) : Bool =
+  match v {
+    TextArray xs ↦ True;
+    TextObject ms ↦ True;
+    TextNull ↦ False;
+    TextBool b ↦ False;
+    TextNumber ds ↦ False;
+    TextString xs ↦ False
+  }
+
+pub fn text_suffix_ok (v : JsonText) (rest : List Octet) : Bool =
+  match v {
+    TextNumber ds ↦
+      match rest {
+        Nil ↦ True;
+        Cons o tail ↦ number_boundary (number_byte o)
+      };
+    TextNull ↦ True;
+    TextBool b ↦ True;
+    TextString xs ↦ True;
+    TextArray xs ↦ True;
+    TextObject ms ↦ True
+  }
 
 const quote : Octet = MkOctet False True False False False True False False
 
@@ -234,34 +322,6 @@ fn integral (ds : List Octet) : Bool =
     Cons o rest ↦ integral_head (number_byte o) rest
   }
 
-pub fn text_well_formed (v : JsonText) : Bool =
-  match v {
-    TextNull ↦ True;
-    TextBool b ↦ True;
-    TextString s ↦ True;
-    TextNumber ds ↦ integral ds;
-    TextArray xs ↦
-      match xs {
-        Nil ↦ True;
-        Cons x tail ↦ bool_and (recursive result for x) (recursive result for tail)
-      };
-    TextObject ms ↦
-      match ms {
-        Nil ↦ True;
-        Cons m tail ↦ bool_and (recursive result for m) (recursive result for tail)
-      }
-  }
-
-pub fn text_is_composite (v : JsonText) : Bool =
-  match v {
-    TextArray xs ↦ True;
-    TextObject ms ↦ True;
-    TextNull ↦ False;
-    TextBool b ↦ False;
-    TextNumber ds ↦ False;
-    TextString xs ↦ False
-  }
-
 fn number_boundary (b : NumberByte) : Bool =
   match b {
     ZeroDigit ↦ False;
@@ -270,20 +330,6 @@ fn number_boundary (b : NumberByte) : Bool =
     FractionByte ↦ False;
     ExponentByte ↦ False;
     OtherByte ↦ True
-  }
-
-pub fn text_suffix_ok (v : JsonText) (rest : List Octet) : Bool =
-  match v {
-    TextNumber ds ↦
-      match rest {
-        Nil ↦ True;
-        Cons o tail ↦ number_boundary (number_byte o)
-      };
-    TextNull ↦ True;
-    TextBool b ↦ True;
-    TextString xs ↦ True;
-    TextArray xs ↦ True;
-    TextObject ms ↦ True
   }
 
 -- Four bits, least significant first as in MkOctet. Fixed-width fields avoid
@@ -623,48 +669,6 @@ const false_tail : List Octet =
 
 fn member (key : List Octet) (v : JsonText) : Pair (List Octet) JsonText =
   mk_pair (List Octet) JsonText key v
-
-pub fn render (v : JsonText) : List Octet =
-  match v {
-    TextNull ↦ Cons Octet lower_n null_tail;
-    TextBool b ↦
-      match b {
-        True ↦ Cons Octet lower_t true_tail;
-        False ↦ Cons Octet lower_f false_tail
-      };
-    TextNumber ds ↦ ds;
-    TextString xs ↦ quoted xs;
-    TextArray xs ↦
-      Cons
-        Octet
-        lbracket
-        (match xs {
-          Nil ↦ one rbracket;
-          Cons h tail ↦
-            list_append
-              Octet
-              (recursive result for h)
-              (array_sep tail (recursive result for tail))
-        });
-    TextObject ms ↦
-      Cons
-        Octet
-        lbrace
-        (match ms {
-          Nil ↦ one rbrace;
-          Cons m tail ↦
-            list_append
-              Octet
-              (quoted (pair_fst (List Octet) JsonText m))
-              (Cons
-                Octet
-                colon
-                (list_append
-                  Octet
-                  (recursive result for m)
-                  (object_sep tail (recursive result for tail))))
-        })
-  }
 
 -- Slot describes where a completed value goes. Non-root slots hold the
 -- enclosing container's accumulated children and its own return slot.
@@ -1037,9 +1041,6 @@ fn observe (scan_result : Scan) : Result TextError (Pair JsonText (List Octet)) 
   }
 
 const initial : State = InGap (ValueGap RootSlot)
-
-pub fn read (input : List Octet) : Result TextError (Pair JsonText (List Octet)) =
-  observe (scan input initial)
 
 -- A checked transition replaces the scanner's first step without changing
 -- how the rest is handled (including the unconsumed number boundary).
