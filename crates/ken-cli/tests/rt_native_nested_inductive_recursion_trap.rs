@@ -1,6 +1,5 @@
-//! AC-1: a checked live lifted IH refuses before object emission; dropping an
-//! unused lifted binder preserves execution. Inputs are the exact routed D0
-//! rows and the Architect's a8, under the D0 resource profile.
+//! Native/interpreter parity for the routed nested-inductive fixtures and
+//! controls, including the Architect's a8, under the D0 resource profile.
 
 #![cfg(target_os = "linux")]
 
@@ -35,33 +34,6 @@ fn build(source: &Path, out: &Path) -> Output {
         .unwrap()
 }
 
-// Transition sentinel, retired when LANG-NESTED-LIFTED-IH-NATIVE-USE makes
-// these inputs execute. MEASURED: the CLI exits 1 with the exact refusal and
-// emits nothing into a fresh native output directory; the interpreter exits
-// 12. CLAIMED: no trapping native binary is published for this input. THE GAP:
-// build refusal does not demonstrate native execution or IH realization.
-fn assert_lifted_ih_refusal(file: &str, owner: &str) {
-    let source = fixture(file);
-    interpret(&source, 12);
-    let out = tempfile::tempdir().unwrap();
-    let built = build(&source, out.path());
-    assert_eq!(built.status.code(), Some(1), "{file}: {built:?}");
-    assert!(built.stdout.is_empty(), "{file}: {built:?}");
-    assert_eq!(
-        built.stderr,
-        format!(
-            "error[E0074]: ken native-build: target closure is missing required \
-             nested_lifted_ih_use metadata for decl:native-program::{owner}\n"
-        )
-        .as_bytes(),
-        "{file}: {built:?}"
-    );
-    assert!(
-        out.path().read_dir().unwrap().next().is_none(),
-        "{file}: refusal left a native output"
-    );
-}
-
 // Durable invariant. MEASURED: the same program exits with the specified code
 // and identical streams through the interpreter and the linked native binary.
 // CLAIMED: native lowering preserves the admitted fixtures' behavior.
@@ -82,18 +54,18 @@ fn assert_native_parity(file: &str, expected: i32) {
 }
 
 #[test]
-fn a8_auxiliary_match_scrutinee_refuses_at_leftmost() {
-    assert_lifted_ih_refusal("a8.ken", "leftmost");
+fn a8_auxiliary_match_scrutinee_executes_with_interpreter_exit_twelve() {
+    assert_native_parity("a8.ken", 12);
 }
 
 #[test]
-fn t0_lifted_binder_use_refuses_at_deepen() {
-    assert_lifted_ih_refusal("t0.ken", "deepen");
+fn t0_lifted_binder_use_executes_with_interpreter_exit_twelve() {
+    assert_native_parity("t0.ken", 12);
 }
 
 #[test]
-fn ta_lifted_binder_use_refuses_at_leftmost() {
-    assert_lifted_ih_refusal("ta.ken", "leftmost");
+fn ta_lifted_binder_use_executes_with_interpreter_exit_twelve() {
+    assert_native_parity("ta.ken", 12);
 }
 
 #[test]
