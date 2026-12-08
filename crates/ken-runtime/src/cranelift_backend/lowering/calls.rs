@@ -1502,6 +1502,9 @@ impl<'a> Lowering<'a> {
             let refuse = |message| unsupported(
                 LoweringCause::PlannerInvariant, "BracketKTransfer", message,
             );
+            if !self.function_local.verifies_k_transfers {
+                return Err(refuse("a bracket K transfer is emitted in a pass that does not verify it"));
+            }
             let Some(owner @ ContinuationEmissionOwner::Predeclared(_)) = placement else {
                 return Err(refuse("a bracket K transfer has no predeclared S placement"));
             };

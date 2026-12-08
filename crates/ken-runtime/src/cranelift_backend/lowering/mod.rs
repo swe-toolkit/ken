@@ -1244,6 +1244,7 @@ impl ArtifactHelpers<'_> {
             continuation_emissions: BTreeMap::new(),
             checked_ih_transport_emissions: Vec::new(),
             pending_composed_discharges: Vec::new(),
+            verifies_k_transfers: false,
             pending_k_transfer_discharges: Vec::new(),
             carried_invocation_emissions: Vec::new(),
             k_transfer_discharges: BTreeMap::new(),
@@ -1624,6 +1625,9 @@ struct FunctionLocalRefs {
     /// consulted. Nothing outside `verify_recorded_composed_discharges` may
     /// read this as a discharge.
     pending_composed_discharges: Vec<PendingComposedDischarge>,
+    /// Set only by a pass that calls `verify_recorded_k_transfer_discharges`
+    /// before defining the function. A bracket K transfer is admitted only here.
+    verifies_k_transfers: bool,
     pending_k_transfer_discharges: Vec<PendingKTransferDischarge>,
     carried_invocation_emissions: Vec<(CarriedInvocationEmission, cranelift_codegen::ir::Inst)>,
     k_transfer_discharges: BTreeMap<cranelift_codegen::ir::Inst, ContinuationCallIdentity>,
