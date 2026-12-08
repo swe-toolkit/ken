@@ -1403,6 +1403,7 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+        let invocation_depth_at_entry = self.active_recursive_invocations.len();
         let control = SourceControl {
             continuation: SourceContinuation::Terminal(SourceContinuationTerminal::ResumeOuter {
                 expected: active.cursor,
@@ -1420,12 +1421,19 @@ impl<'a> Lowering<'a> {
             selected_lineage: Vec::new(),
             terminal_outer: active.cursor,
         };
-        self.lower_source_machine_with_continuation(
+        let lowered = self.lower_source_machine_with_continuation(
             builder,
             OwnedSourceOccurrence::cloned(occurrence),
             env.to_vec(),
             control,
-        )
+        )?;
+        if self.active_recursive_invocations.len() != invocation_depth_at_entry {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "OrientedSubcontinuationPlanV1",
+                "a source machine exited with a recursive invocation it entered still open",
+            ));
+        }
+        Ok(lowered)
     }
 
     pub(super) fn lower_source_machine_with_continuation<'b>(
@@ -3926,7 +3934,14 @@ eliminated_origin: static_origin,
         control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         self.consumed_subcontinuation_frames = frame_scope.start_successor();
+        let invocation_depth_at_entry = self.active_recursive_invocations.len();
         let lowered = self.lower_source_machine_with_continuation(builder, expr, env, control)?;
+        if self.active_recursive_invocations.len() != invocation_depth_at_entry {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "OrientedSubcontinuationPlanV1",
+                "a source machine exited with a recursive invocation it entered still open",
+            ));
+        }
         frame_scope.merge_successor(&self.consumed_subcontinuation_frames);
         Ok(lowered)
     }
