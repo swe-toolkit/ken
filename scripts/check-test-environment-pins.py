@@ -31,6 +31,10 @@ ALLOWED: tuple[tuple[str, str, str, str], ...] = (
     ("crates/ken-runtime-support/src/hash.rs", "0xa430d84680aabd0b", "algorithm test vector", "FNV-1a output for test bytes"),
     ("crates/ken-elaborator/tests/lang_lex_hex_float.rs", "0x0010_0000_0000_0000", "algorithm test vector", "IEEE-754 bit vector"),
     ("crates/ken-elaborator/tests/lang_lex_hex_float.rs", "0x0008_0000_0000_0000", "algorithm test vector", "IEEE-754 bit vector"),
+    ("crates/ken-interp/tests/binary64_text_conversions.rs", "0x7fef_ffff_ffff_ffff", "algorithm test vector", "IEEE-754 bit vector: largest finite binary64"),
+    ("crates/ken-interp/tests/binary64_text_conversions.rs", "0x3ff0_0000_0000_0000", "algorithm test vector", "IEEE-754 bit vector: binary64 1.0"),
+    ("crates/ken-interp/tests/binary64_text_conversions.rs", "0x3fb9_9999_9999_999a", "algorithm test vector", "IEEE-754 bit vector: nearest binary64 to 0.1"),
+    ("crates/ken-interp/tests/binary64_text_conversions.rs", "0x3ff0_0008_0000_0000", "algorithm test vector", "IEEE-754 bit vector: 1 + 2^-17 shortest-digit tie"),
     # Input hex limbs and rendered values, not semantic hashes of a prelude.
     ("crates/ken-elaborator/tests/lang_lex_hex_float.rs", "0x100000000000008", "fixture input value", "source hex lexer input"),
     ("crates/ken-elaborator/tests/lang_lex_hex_float.rs", "0x100000000000009", "fixture input value", "source hex lexer input"),
