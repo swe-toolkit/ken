@@ -5,6 +5,9 @@
 //! it maps producer-local kernel ids to stable package symbols and encodes the
 //! checked-core semantic inputs without making module paths kernel features.
 
+mod lifted_ih;
+pub(crate) use lifted_ih::project_lifted_ih_uses;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -312,6 +315,15 @@ pub struct CheckedCoreConstructorView {
 }
 
 impl CheckedCoreConstructorView {
+    /// The two sets in checked metadata partition the kernel telescope, whose
+    /// entries are appended in constructor argument order (not by IH kind).
+    pub(crate) fn ih_positions(&self) -> Vec<usize> {
+        let mut positions = self.recursive_positions.clone();
+        positions.extend(&self.lifted_ih_positions);
+        positions.sort_unstable();
+        positions
+    }
+
     /// One method binder per kernel `recursive_shapes` entry, after the fields.
     pub fn ih_binder_count(&self) -> usize {
         self.recursive_positions.len() + self.lifted_ih_positions.len()
@@ -333,6 +345,24 @@ pub struct CheckedCoreMatchView {
     /// A motive dependent only through one erased proof domain; its branch
     /// methods carry an extra Ω binder after the constructor telescope.
     pub convoy_erased_proof_binder: bool,
+    // Erasure-only projection. Never serialized, and absent on a public
+    // checked body view until direct elimination has validated the source pair.
+    pub(crate) support_elimination: Option<CheckedSupportElimination>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CheckedSupportElimination {
+    pub family: StableSymbol,
+    pub constructors: Vec<CheckedCoreConstructorView>,
+}
+
+impl CheckedCoreMatchView {
+    pub(crate) fn runtime_constructor(&self, branch: usize) -> &CheckedCoreConstructorView {
+        match &self.support_elimination {
+            Some(elimination) => &elimination.constructors[branch],
+            None => &self.branches[branch].constructor,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1647,16 +1677,16 @@ pub(crate) fn lifted_ih_branch_treatment(
         };
         body = next.as_ref();
     }
-    // Deferred tail binders are innermost, after the constructor's telescope.
-    if !runtime_body_references_outer_binder_range(
-        body,
-        inherited_binders,
-        inherited_binders + ih_count,
-        0,
-    ) {
-        return LiftedIHBranchTreatment::PeelAll;
+    // Deferred tail binders are innermost, after the constructor telescope.
+    for (ordinal, field) in constructor.ih_positions().iter().enumerate() {
+        if constructor.lifted_ih_positions.contains(field) {
+            let index = inherited_binders + ih_count - 1 - ordinal;
+            if runtime_body_references_outer_binder_range(body, index, index + 1, 0) {
+                return LiftedIHBranchTreatment::Refuse;
+            }
+        }
     }
-    LiftedIHBranchTreatment::Refuse
+    LiftedIHBranchTreatment::PeelAll
 }
 
 pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
@@ -1691,8 +1721,13 @@ pub(crate) fn checked_match_uses_computational_recursive_hypothesis(
             };
             body = next.as_ref();
         }
-        if runtime_body_references_outer_binder_range(body, 0, recursive_count, 0) {
-            uses_computational_ih = true;
+        for (ordinal, field) in branch.constructor.ih_positions().iter().enumerate() {
+            let index = recursive_count - 1 - ordinal;
+            if branch.constructor.recursive_positions.contains(field)
+                && runtime_body_references_outer_binder_range(body, index, index + 1, 0)
+            {
+                uses_computational_ih = true;
+            }
         }
     }
     Ok(uses_computational_ih)
@@ -4796,6 +4831,7 @@ fn decode_supported_match_view(
         branches,
         computational_recursive_hypotheses,
         convoy_erased_proof_binder,
+        support_elimination: None,
     }))
 }
 
@@ -4829,7 +4865,7 @@ fn checked_constructor_view(
     })
 }
 
-fn checked_constructor_view_from_metadata(
+pub(crate) fn checked_constructor_view_from_metadata(
     family_symbol: &StableSymbol,
     data: &DataMetadata,
     ctor: &ConstructorMetadata,
