@@ -3140,6 +3140,20 @@ enum CarriedRetSinkAuthority {
     DriveFedCheckedAnswer,
 }
 
+/// LIFTED-IH C: what the caller still owes on a carried elimination's result.
+/// A self-resumption is emitted as a jump to the active header, which discards
+/// every pending frame, so only `TailAdmitted` may jump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CarriedSelfResumption {
+    /// Every pending frame before the terminal hands the value through unchanged.
+    TailAdmitted,
+    /// The caller still owes work on the result; `frame` names the first such frame.
+    LiveSuffix { frame: &'static str },
+    /// Composed caller: its continuation is `remaining_eliminators`, not a source
+    /// continuation. Not classified by C; behaviour unchanged.
+    Composed,
+}
+
 /// One active carried computational elimination and its optional strict `Ret`
 /// sink. The sink is installed exactly once after the shared block is created.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

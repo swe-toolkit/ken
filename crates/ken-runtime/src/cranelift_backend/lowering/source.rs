@@ -124,6 +124,27 @@ pub(super) enum SourceContinuation<'a> {
     },
 }
 
+fn carried_self_resumption_class(next: &SourceContinuation<'_>) -> CarriedSelfResumption {
+    let mut cursor = next;
+    loop {
+        match cursor {
+            SourceContinuation::CheckedComputationalIHInvocationReturn { next, .. }
+            | SourceContinuation::CheckedRecursiveInvocationReturn { next, .. } => cursor = next,
+            SourceContinuation::Terminal(
+                SourceContinuationTerminal::ReturnValue
+                | SourceContinuationTerminal::ResumeOuter { .. },
+            ) => return CarriedSelfResumption::TailAdmitted,
+            SourceContinuation::ConstructArgument { .. } => {
+                return CarriedSelfResumption::LiveSuffix { frame: "ConstructArgument" }
+            }
+            SourceContinuation::LetBody { .. } => {
+                return CarriedSelfResumption::LiveSuffix { frame: "LetBody" }
+            }
+            _ => return CarriedSelfResumption::LiveSuffix { frame: "unclassified frame" },
+        }
+    }
+}
+
 pub(super) enum SourceContinuationTerminal<'a> {
     ReturnValue,
     /// The unique affine handoff from source evaluation back to the producer.
@@ -2184,7 +2205,11 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     checked_invocation_depth: invocation_depth,
                     answer_route: route,
                 };
-                let eliminated = self.lower_carried_computational_match(builder, word, frame, &[])?;
+                let next = &control.continuation;
+                let self_resumption = carried_self_resumption_class(next);
+                let eliminated = self.lower_carried_computational_match(
+                    builder, word, frame, &[], self_resumption,
+                )?;
                 Ok(SourceCallOutcome::Continue(SourceMachineState::Value {
                     value: RoutedAnswer::direct(eliminated),
                     control,
