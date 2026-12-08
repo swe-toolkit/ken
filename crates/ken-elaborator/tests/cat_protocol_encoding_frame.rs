@@ -21,17 +21,23 @@ const LAWS: [&str; 3] = [
     "frame_incomplete_prefix",
 ];
 const CAPPED_LAWS: [&str; 2] = ["unframe_within_agrees", "unframe_within_refuses"];
-const PRIVATE: [&str; 10] = [
-    "route",
-    "take_payload",
-    "cons_payload",
-    "take_payload_length",
-    "payload_split",
-    "read_canonical",
-    "cut_cases",
-    "take_short",
-    "payload_cut",
-    "route_within",
+/// The client-visible surface, exactly (spec 73 §§2.1 and 2.4).
+const PUBLIC: [&str; 15] = [
+    "FrameResult",
+    "FrameValue",
+    "FrameIncomplete",
+    "FrameMalformed",
+    "FrameBounded",
+    "FrameWithin",
+    "FrameOverCap",
+    "frame",
+    "unframe",
+    "unframe_within",
+    "unframe_frame",
+    "frame_canonical",
+    "frame_incomplete_prefix",
+    "unframe_within_agrees",
+    "unframe_within_refuses",
 ];
 
 /// Provisioning a baseline (stated-stacks act 2). The closed rows normalize
@@ -384,6 +390,96 @@ fn cites(term: &Term, dependency: GlobalId) -> bool {
     false
 }
 
+fn is_identifier(spelling: &str) -> bool {
+    let mut chars = spelling.chars();
+    matches!(chars.next(), Some(head) if head.is_alphabetic() || head == '_')
+        && chars.all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// The bare spellings of everything `module` declares: each owned global and
+/// each constructor of an owned data type, keyed on checked identity. Fails
+/// closed if one has no `module.`-qualified identifier spelling, because the
+/// surface probe below could not reach it.
+fn declared_surface(env: &ElabEnv, module: &str, owned: &[GlobalId]) -> BTreeSet<String> {
+    let mut ids = owned.to_vec();
+    for id in owned {
+        if let Some(Decl::Inductive(data)) = env.env.lookup(*id) {
+            ids.extend(data.constructors.iter().map(|constructor| constructor.id));
+        }
+    }
+    let qualifier = format!("{module}.");
+    ids.into_iter()
+        .map(|id| {
+            let spellings: Vec<&str> = env
+                .globals
+                .iter()
+                .filter(|(_, global)| **global == id)
+                .filter_map(|(key, _)| key.strip_prefix(&qualifier))
+                .filter(|bare| is_identifier(bare))
+                .collect();
+            let [bare] = spellings.as_slice() else {
+                panic!("{id:?} must have exactly one {module} identifier spelling: {spellings:?}");
+            };
+            bare.to_string()
+        })
+        .collect()
+}
+
+/// Probes `import module (x)` for every identifier spelling in the loaded
+/// environment: the package's own declarations and constructors, and every
+/// provider and compiler-base name that was in scope when it was checked, so
+/// a stray `pub` and an in-scope re-export are both reached. Returns the
+/// importable spellings and the population size. Any refusal other than the
+/// unbound `module.x` fails closed.
+fn importable_surface(env: &mut ElabEnv, module: &str) -> (BTreeSet<String>, usize) {
+    let candidates: BTreeSet<String> = env
+        .globals
+        .keys()
+        .filter_map(|key| key.rsplit('.').next())
+        .filter(|bare| is_identifier(bare))
+        .map(str::to_string)
+        .collect();
+    let mut importable = BTreeSet::new();
+    for bare in &candidates {
+        match env.elaborate_file(&format!("import {module} ({bare})")) {
+            Ok(_) => {
+                importable.insert(bare.clone());
+            }
+            Err(ElabError::UnboundName { name, .. }) if name == format!("{module}.{bare}") => {}
+            other => panic!("import {module} ({bare}) must import or be unbound: {other:?}"),
+        }
+    }
+    (importable, candidates.len())
+}
+
+/// The exact public surface: equal to `public`, drawn only from the package's
+/// own declarations, with a nonempty private remainder and a population
+/// larger than the package.
+fn assert_public_surface(env: &mut ElabEnv, module: &str, owned: &[GlobalId], public: &[&str]) {
+    let public: BTreeSet<String> = public.iter().map(|name| name.to_string()).collect();
+    let declared = declared_surface(env, module, owned);
+    assert!(
+        public.is_subset(&declared),
+        "every public name must be declared by {module}: {:?}",
+        public.difference(&declared).collect::<Vec<_>>()
+    );
+    let (importable, probed) = importable_surface(env, module);
+    assert_eq!(
+        importable, public,
+        "{module} must export exactly its public surface"
+    );
+    assert!(
+        declared.len() > public.len() && probed > declared.len(),
+        "the probe must reach private declarations and in-scope names"
+    );
+    eprintln!(
+        "{module} surface: {} importable of {} declared, {} spellings probed",
+        importable.len(),
+        declared.len(),
+        probed
+    );
+}
+
 /// SOURCE: spec 73 §2.2; Architect AC-0 evt_1t8gm89zxrtn6 (rulings 1-3 and
 /// the law 5 and law 6 routes).
 /// PROMISE CLASS: durable invariant.
@@ -391,11 +487,18 @@ fn cites(term: &Term, dependency: GlobalId) -> bool {
 /// equal before and after the Frame load and Frame owns no trusted identity;
 /// the two operations and three laws are owned and Transparent; each law and
 /// its route lemma cite the ruled Varint law and private step; the private
-/// machinery is not importable. The same holds for `unframe_within` and the
-/// two capped laws of §2.5, which cite Varint's capped laws.
+/// machinery is unreachable: of every identifier spelling in the loaded
+/// environment (Frame's declarations and constructors, and every provider,
+/// Varint and compiler-base name in scope), the importable ones through
+/// Frame are exactly `PUBLIC`, so Frame neither exposes a private helper nor
+/// re-exports a Varint name. The same holds for `unframe_within` and the two
+/// capped laws of §2.5, which cite Varint's capped laws.
 /// CLAIMED: all five Completion laws are checked without trust growth and
-/// without a change to an existing Varint export or law.
-/// THE GAP: provider and prelude trust is inherited.
+/// without a change to an existing Varint export or law, and the package
+/// exports its public surface and nothing else.
+/// THE GAP: provider and prelude trust is inherited. Non-identifier
+/// spellings (operators, attached `::` names) are not probed; Frame declares
+/// none, which `declared_surface` enforces.
 #[test]
 fn laws_are_owned_checked_and_trust_neutral() {
     on_stated_stack(|| {
@@ -421,8 +524,6 @@ fn laws_are_owned_checked_and_trust_neutral() {
             .chain(CAPPED_LAWS)
         {
             body(&env, owned_id(&env, &owned, &format!("{FRAME}.{name}")));
-            env.elaborate_file(&format!("import {FRAME} ({name})"))
-                .unwrap_or_else(|error| panic!("{name} must be public: {error:?}"));
         }
         let frame = |name: &str| owned_id(&env, &owned, &format!("{FRAME}.{name}"));
         let varint_law = |name: &str| owned_id(&env, &varint, &format!("{VARINT}.{name}"));
@@ -452,15 +553,7 @@ fn laws_are_owned_checked_and_trust_neutral() {
                 "{step} must cite its ruled dependency {dependency:?}"
             );
         }
-        for helper in PRIVATE {
-            owned_id(&env, &owned, &format!("{FRAME}.{helper}"));
-            match env.elaborate_file(&format!("import {FRAME} ({helper})")) {
-                Err(ElabError::UnboundName { name, .. }) => {
-                    assert_eq!(name, format!("{FRAME}.{helper}"))
-                }
-                other => panic!("{helper} must stay unimportable: {other:?}"),
-            }
-        }
+        assert_public_surface(&mut env, FRAME, &owned, &PUBLIC);
     });
 }
 
