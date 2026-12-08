@@ -1144,10 +1144,10 @@ fn lower_host_closure(
                 ) =>
             {
                 match native_plans.as_deref_mut() {
-                    Some(plans) => {
+                    Some(plans) if plans.owner_has_computational_ih(&symbol) => {
                         lower_symbol_with_plans(package, requested_targets, &symbol, plans)?
                     }
-                    None => lower_symbol(package, requested_targets, &symbol)?,
+                    _ => lower_symbol(package, requested_targets, &symbol)?,
                 }
             }
             Err(error) => return Err(error),
