@@ -136,6 +136,41 @@ scope and do not block this WP:
   changed".
 - **NONTAIL-GAP-4.** Procedures passed as values: N0003
   `StaticWorkerBinding`.
+- **NONTAIL-GAP-5.** Calling a closure value taken from a data
+  constructor field: `Call: callee is not a closure` (c868
+  `core.rs:18868`). Owned by B2F's live-domain closure carrier
+  (`boundary.rs:1270`), not this WP.
+
+## AC-0 callable-target ruling (Architect `evt_6ys0fkq0httmf`, adopted)
+
+The first-order non-tail recursive call already native-builds and runs
+on main and on `c868d2192`. Variant e's marker refusal masks the real
+error, which is GAP-5. Variant f
+(`/workspaces/ken/tmp/architect-nontail-item3-f.ken`, SHA-256
+`54279970...58ad`) changes only the continuation to a first-order
+`DrainK` state. It native-builds and prints `read`, `freeze`, `read`
+with rc 0 on both. NONTAIL carries two deliverables (Steward
+`evt_5ykyeydndv8fn`), based on `c868d2192` and rebased once A+C lands:
+
+1. **Error-masking fix.** At both marker sites (c868 `core.rs:17923`
+   `lower_expr` arm and `core.rs:4133` producer arm), a body lowering
+   error wins over `leave_checked_recursive_invocation`: take the
+   result, leave, then `result?` before `left?`. Fix the stale comment
+   at `calls.rs:1566`. Pin: native-build of variant e's shape reports
+   `Call: callee is not a closure` and not the marker refusal (red on
+   c868, green after).
+2. **AC-2 green witness** on variant f's shape with the EOF-distinct
+   result checked by `child_body`; read error, freeze error and fuel
+   exhaustion exit nonzero, measured with fuel 1.
+
+AC-1, AC-3 and AC-5 stand (Architect `evt_wrh0j4nenbcj`). Variant f
+takes the declaration-call path (`calls.rs:1583`) and is no evidence
+for them. P2 and P9 still refuse on c868 at `core.rs:16439` with the
+`CarriedSelfResumption` LiveSuffix diagnostic (rc 1, no artifact;
+`ken run` rc 12). The Architect still owes the callable-recursor ABI
+for a carried IH in non-tail position: the LiveSuffix arm at
+`core.rs:16439` and the `BinderField` trap at `:16449` that AC-5
+converts. Deliverables 1 and 2 do not depend on it.
 
 ## Stop conditions
 
