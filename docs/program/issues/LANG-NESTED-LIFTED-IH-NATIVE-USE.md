@@ -6,7 +6,7 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-NESTED-INDUCTIVE-RECURSION-TRAP]
+depends_on: [RT-NATIVE-NESTED-INDUCTIVE-RECURSION-TRAP, RT-NATIVE-SOURCE-SELECTOR-BORROWED-PARITY]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "Architect O2 ruling evt_57jm659428117 on NESTED-INDUCTIVE: the follow-on is framed from tl, not on the refuted chosen-structural-argument premise. tree_mirror's directory tree is a nested inductive. Steward-filed per COORDINATION section 2."
