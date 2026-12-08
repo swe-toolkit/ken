@@ -302,6 +302,13 @@ Decimal.toFloat : Decimal → Float         -- documented-lossy; named
 Float.toDecimal : Float → Option Decimal  -- partial (NaN/∞ have no Decimal)
 ```
 
+The binary64 text conversions `String.toFloat : String → Option Float`
+and `Float.toString : Float → Option String` are likewise explicit.
+[The primitive registry][binary64-text] specifies their grammar, rounding,
+output layout and refusals.
+
+[binary64-text]: ../10-kernel/18a-primitive-registry.md#571-string-and-binary64-text-conversions
+
 `Data.Numeric.FixedWidth` is the explicit-import home for the complete
 safe fixed-width family at its existing checked pre-source identities.
 For each target `T` in `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`,

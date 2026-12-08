@@ -624,6 +624,86 @@ derived-exact `Decimal`**, so the chain **F1 bignum `Int` → derived-exact
 §4.1). `Int + Int64` without an explicit conversion is a **type error**
 (`35 §5`, no implicit coercion arm).
 
+#### 5.7.1 `String` and binary64 text conversions
+
+`SPEC-JSON-FLOAT-NUMBERS`, increment A. These operations convert one number,
+not a JSON document. They are total into `Option` (face (c), §2), with no
+proof obligation or trusted backstop for a refused input.
+
+| symbol | signature | current-state | reduction semantics / partiality | oracle-ref | burden-of-proof | provability-consequence | verdict |
+|---|---|---|---|---|---|---|---|
+| `String.toFloat` | `String → Option Float` | GAP | Whole number grammar; correctly rounded binary64; `None` on invalid syntax or a result that rounds to infinity | §3: exact decimal values at binary64 rounding, subnormal and overflow boundaries; invalid spellings | Decimal-to-binary correct-rounding cliff; intermediate rounded arithmetic can change the answer | Opaque to conversion; no new law | **NATIVE** iff the contract below passes |
+| `Float.toString` | `Float → Option String` | GAP | Shortest round-tripping decimal significand and fixed layout below; `None` on NaN or either infinity | §3: binary64 rounding intervals, minimal digits, layout boundaries and signed zero; all non-finite classes | Opaque binary64; shortest correctly re-parsing decimal is not a generic string traversal or a fixed-precision print | Opaque to conversion; no new law | **NATIVE** iff the contract below passes |
+
+**Parsing.** `String.toFloat` consumes the whole string. It accepts exactly
+this grammar from RFC 8259 §6 (quoted punctuation is literal; character
+classes are ASCII):
+
+```text
+number = "-"? ("0" | [1-9] [0-9]*) ("." [0-9]+)? ([eE] [+-]? [0-9]+)?
+```
+
+Any other string gives `None`: no surrounding whitespace, leading `+`,
+leading zero before another integer digit, hexadecimal number, or spelling
+of NaN or infinity. A valid spelling denotes an exact decimal magnitude.
+Round once to IEEE binary64, round-to-nearest with ties to even. Return
+`None` if rounding would give either infinity (for example, `"1e400"`);
+do not clamp to the largest finite magnitude. A finite rounded value is
+`Some`, including subnormals and underflow to zero. The leading minus sets
+the sign even when the rounded magnitude is zero: `"-0"` and `"-1e-400"`
+both give negative zero. A zero significand denotes zero regardless of
+its exponent.
+
+**Rendering.** `Float.toString` returns `None` for any NaN and both
+infinities. It returns `Some "0"` for positive zero and `Some "-0"` for
+negative zero. For any finite nonzero input, select the positive decimal
+magnitude `c × 10^q` that rounds to the input magnitude under the parsing
+rule. Here `c` is a positive integer with no trailing zero, and `q` is an
+integer. Minimize the number of digits of `c` first, not the number of
+characters after choosing a layout. Among equally short candidates,
+choose the closest exact decimal to the input magnitude. At an exact
+distance tie prefer an even `c`; if still tied, take the smaller magnitude.
+This specifies the result without prescribing a conversion algorithm.
+
+Let `d` be the number of digits of the selected `c` and `k = q + d - 1`.
+Write `-` before the magnitude exactly for negative inputs. There is no
+leading `+`. Use these layouts:
+
+- If `-6 ≤ k < 21`, use fixed notation. For `k < 0`, start with `0.`
+  and put `-k - 1` zeros before the digits of `c`. Otherwise place the
+  point after the first `k + 1` digits. If `k + 1 ≥ d`, append
+  `k + 1 - d` zeros instead and omit the point.
+- Otherwise put one digit before the point, and the remaining digits of
+  `c` after it. Omit the point if `d = 1`. Append lowercase `e` and the
+  decimal `k`, with a minus sign only for negative `k` and no leading zeros.
+
+Use ASCII digits and `.` in every locale. For example, the binary64 values
+obtained from `"0.1"` and `"2.5"` render as `"0.1"` and `"2.5"`.
+The values from `"1e-6"` and `"1e-7"` render as `"0.000001"` and
+`"1e-7"`; those from `"1e20"` and `"1e21"` render as
+`"100000000000000000000"` and `"1e21"`.
+
+**Runtime evidence and trust.** The interpreter and native routes must
+meet the same contract. A host parser that differs on correct rounding is
+not evidence for the native row: report the discrepancy as a trust issue
+rather than silently accepting the host result. The independent oracle
+must distinguish rounding to a finite endpoint from rounding to infinity,
+subnormal results from flushing to zero, and the two signs of zero. A
+round trip through the production pair alone cannot serve as that oracle.
+
+Increment A adds exactly the two primitive identities to
+`trusted_base()` and removes none. Compare before and after as exact
+sets of `GlobalId`, not counts. Neither operation adds a kernel conversion
+rule, a float equality principle, or a round-trip fact. The rendering
+contract's “rounds back” refers to the same binary64 representation,
+including zero's sign, not `eq_float` or an inhabitant of `Equal`.
+Only a later named consumer law and a separate audited delta may justify
+registering the conditional fact that, if `Float.toString x` gives
+`Some s`, then `String.toFloat s` gives `Some x`. The JSON token codec
+does not need that fact (see [71 §1.3][json-token-laws]).
+
+[json-token-laws]: ../50-stdlib/71-serialization.md#13-completion-laws
+
 ### 5.8 `String` and `Bytes` — NATIVE opaque buffers (`37 §2.4`, `38 §1.2`)
 
 `String` (immutable UTF-8, NFC-normalized at construction)

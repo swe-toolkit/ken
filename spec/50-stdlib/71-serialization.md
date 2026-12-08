@@ -1,8 +1,9 @@
 # JSON serialization: tokens and text
 
-> **Section 1 (SPEC-SERIALIZATION-ROUND-TRIP-CONTRACT):** The token
-> codec `Data.Serialization.JsonCodec` is in the catalog. Its D0 evidence
-> is described in §1.4.
+> **Section 1:** The token codec `Data.Serialization.JsonCodec` is in the
+> catalog with integral payloads. This section specifies its extension
+> to binary64 payloads (`SPEC-JSON-FLOAT-NUMBERS`, increment B). The
+> original codec's D0 evidence is described in §1.4.
 >
 > **Section 2 (SPEC-SERIALIZATION-JSON-TEXT-CODEC):** Contract for a
 > separate integral-only text codec over octet leaves. AC-0 checked a
@@ -16,28 +17,51 @@
 The catalog Section is `Data.Serialization`. Its module
 `Data.Serialization.JsonCodec`, at
 `catalog/packages/Data/Serialization/JsonCodec.ken.md`, operates on the
-**existing** `Data.Serialization.Json.Json` value carrier. It does not
+canonical `Data.Serialization.Json.Json` value carrier. It does not
 redeclare that carrier or introduce a smaller variant. All six of its
 constructors are in scope:
 
-| Existing `Json` constructor | Stored payload |
+| `Json` constructor | Stored payload |
 |---|---|
 | `JsonNull` | none |
 | `JsonBool` | `Bool` |
-| `JsonNumber` | `Int` |
+| `JsonNumber` | `JsonNumeric` |
 | `JsonString` | `String` |
 | `JsonArray` | `List Json` |
 | `JsonObject` | `List (Pair String Json)` |
 
-`JsonNumber` covers the carrier's **integral-number** JSON subset, not
-fractional or exponent number spellings. An object is an ordered list of
-key/value pairs, not a map. Its keys, and the number and string leaf
-payloads, remain **opaque** to this codec: encoding copies them into
-tokens and decoding copies them back without comparing, parsing,
-normalizing or converting them to characters. The existing `Json`
-constructors are already exported from their owning package. The
-codec reuses the canonical `List`, `Pair`, `Result`, `String` and `Int`
-identities rather than introducing replacement carriers.
+`Data.Serialization.Json` exports one tagged number payload type,
+shared by `JsonNumber` and `TokNumber`:
+
+```ken
+pub data JsonNumeric : Type where {
+  JsonInt : Int → JsonNumeric;
+  JsonFloat : Float → JsonNumeric
+}
+export JsonInt, JsonFloat
+```
+
+`JsonNumber (JsonInt n)` keeps the full exact `Int`, including integers
+that binary64 cannot represent exactly. `JsonNumber (JsonFloat f)` holds
+binary64 as supplied. There is no conversion or normalization between the
+two cases, even for an integral-valued float. An old use of `JsonNumber n`
+with `n : Int` becomes `JsonNumber (JsonInt n)`; the same applies to
+`TokNumber`. Both branches use the existing primitive types.
+
+An object is an ordered list of key/value pairs, not a map. Its keys,
+strings and complete `JsonNumeric` payloads are **opaque** to the token
+codec. The codec neither branches on the number tag nor reads the
+`Int` or `Float` inside it. The `Json` constructors are still exported
+from their owning package. The codec reuses the canonical `List`,
+`Pair`, `Result` and `String` identities.
+
+A raw `Float` payload is not a proof of finiteness. The token codec
+preserves any supplied payload; it does not turn a NaN or infinity
+into a JSON text value. The text conversion primitives
+([18a §5.7.1][binary64-text]) refuse non-finite results on parsing and
+non-finite inputs on rendering. Neither is called by this token codec.
+
+[binary64-text]: ../10-kernel/18a-primitive-registry.md#571-string-and-binary64-text-conversions
 
 ### 1.2 Tokens, typed errors and decoding
 
@@ -50,7 +74,7 @@ in addition to the types (`../30-surface/33 §4.1`):
 pub data JsonToken : Type where {
   TokNull : JsonToken;
   TokBool : Bool → JsonToken;
-  TokNumber : Int → JsonToken;
+  TokNumber : JsonNumeric → JsonToken;
   TokString : String → JsonToken;
   TokArrayOpen : JsonToken;
   TokArrayClose : JsonToken;
@@ -75,9 +99,16 @@ pub fn json_decode (tokens : List JsonToken) : Result JsonError Json
 
 `json_encode` is a nested structural fold over `Json` and its child
 lists. A null, Boolean, number or string value encodes as its one
-corresponding token. An array encodes as `TokArrayOpen`, the
-encodings of its elements **in list order**, then `TokArrayClose`.
-An object encodes as `TokObjectOpen`, then for each member in list
+corresponding token. In particular, `JsonNumber n` encodes as
+`TokNumber n`, and the decoder reconstructs `JsonNumber n` from that
+token. It copies the entire payload unchanged. For `f : Float` with
+value `2.5`, encoding `JsonNumber (JsonFloat f)` yields the singleton
+`TokNumber (JsonFloat f)` and decoding returns the original value.
+Truncating that payload to `2` violates the round trip.
+
+An array encodes as `TokArrayOpen`, the encodings of its elements
+**in list order**, then `TokArrayClose`. An object encodes as
+`TokObjectOpen`, then for each member in list
 order a `TokKey key` immediately followed by the value's encoding,
 then `TokObjectClose`. A key is a `TokKey`, not a `TokString` value.
 `TokArrayOpen`, `TokArrayClose`, `TokObjectOpen` and `TokObjectClose`
@@ -119,8 +150,12 @@ postulates or proposed goals, for exactly these four laws. The
 empty-input theorem is closed; the other three quantify over their
 stated values or suffixes. `Equal` compares the displayed
 `Result JsonError Json` values. The round trip holds for every value
-of the full six-constructor carrier. The trailing-input law holds
-for **every** first extra token and suffix:
+of the full six-constructor carrier, including both number branches.
+It returns the input value, not just one that compares equal under
+some numeric test. No law premise inspects a number payload or
+requires finiteness. The proofs use neither a float equality test nor
+a conversion between `Int` and `Float` or between `String` and `Float`.
+The trailing-input law holds for **every** first extra token and suffix:
 
 ```ken
 pub theorem json_decode_encode (value : Json) :
@@ -147,10 +182,10 @@ pub theorem json_decode_stray_close (more : List JsonToken) :
     (Err JsonError Json (UnexpectedToken TokArrayClose))
 ```
 
-`json_decode_trailing` is the proved **named malformed class**: the
-codec refuses trailing input with its first extra token carried in
-the typed error, regardless of the remaining suffix. The empty and
-stray-close theorems prove two further, distinct typed refusals.
+`json_decode_trailing` lets a caller rely on refusal with the first
+extra token carried in the typed error, regardless of the remaining
+suffix. The empty and stray-close laws distinguish exhausted input
+from an unmatched array close.
 None of these statements asserts the correct error and position for
 every malformed token sequence. Closed examples of each constructor
 and malformed input test the exported operations, but do not replace
@@ -158,9 +193,9 @@ the generic proof obligations. In particular, checking only arrays
 and objects with empty contents would not pin order or preservation
 of nested values.
 
-The D0 proof uses **bounded induction on the encoded token list's
-length**, not an axiom about `String` or `Int` and not a decoder
-runtime fuel. Its main internal lemma relates running an encoded
+The original codec's D0 proof uses **bounded induction on the encoded
+token list's length**, not an axiom about `String` or `Int` and not a
+decoder runtime fuel. Its main internal lemma relates running an encoded
 value followed by any suffix on any stack to completing that value
 and resuming the suffix. The strict structural premise bounds
 `TokNull :: json_encode value`; array and object item lemmas recurse
@@ -178,15 +213,19 @@ unchanged.
 
 ### 1.4 Trust, delivery and deferred scope
 
-Architect's D0 development on base `d61591c10` checked the four
-generic proofs and positive/negative scratch seeds, with no
-`axiom`, `primitive`, `postulate` or `opaque` declarations in that
-development; the four targeted encoder/decoder mutations and three
+For the original integral-only token codec, Architect's D0 development
+on base `d61591c10` checked the four generic proofs and positive and
+negative scratch seeds, with no `axiom`, `primitive`, `postulate` or
+`opaque` declarations in that development. The four targeted mutations
+of the encoder or decoder and three
 individually enabled negative seed goals were reported to reject.
 These are **Architect-reported scratch results** from before the catalog
 landing, not an executed shipped conformance suite, CI, or a measured
-zero `trusted_base()` delta. The codec adds no kernel rule or primitive,
-and its proof does not inspect the opaque `String` or `Int` fields.
+zero `trusted_base()` delta. This D0 is not evidence for the extended
+carrier. Increment B must re-prove all four laws over that carrier with
+no trusted assumptions for the codec and no change to the exact
+`trusted_base()` identity set. B registers no primitive, kernel rule or
+round-trip fact and does not depend on A's new primitive declarations.
 
 Derivation of generic `Encode`/`Decode` classes is deferred; §1 is an
 explicit `Json` token codec, not a derived class instance. Section 2
@@ -197,7 +236,13 @@ smuggled into a zero-trust token law: the existing
 `string_to_list_char_retraction` is an axiom, the `ord_int_*` order
 laws are axioms, and `bytes_decode_encode` is an axiom. This section
 does not re-prove or import those facts as an unstated dependency.
-The existing `Json` carrier itself covers only integral numbers.
+
+The separate `JsonText` package is unchanged: it delivers number
+spellings as `List Octet` and still refuses fractions and exponents.
+There is no registered `List Octet → String` bridge. The host `Bytes`
+views are `List UInt8 ↔ Bytes`, not that bridge. Accepting fractional
+and exponent spellings there, bridging to `String` for `String.toFloat`,
+and mapping between `JsonText` and `Json` belong to a follow-on.
 
 Duplicate-key **rejection** is deferred. The token decoder instead
 preserves ordered members, even repeated keys. There is no native
