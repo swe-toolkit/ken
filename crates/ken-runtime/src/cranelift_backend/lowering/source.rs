@@ -219,6 +219,63 @@ enum SourceMachineState<'a> {
     },
 }
 
+struct SourceMatchReentry<'a> {
+    expr: OwnedSourceOccurrence,
+    env: Vec<LoweringEnvironmentBinding>,
+    control: SourceControl<'a>,
+}
+
+enum SourceComputationalConstructorStep<'a> {
+    Continue(SourceMachineState<'a>),
+    Trap(RuntimeTrap),
+    Reenter(Box<SourceMatchReentry<'a>>),
+}
+
+enum SourceMatchStep<'a> {
+    Continue(SourceMachineState<'a>),
+    Trap(RuntimeTrap),
+    Lower(Box<SourceMatchInput<'a>>),
+}
+
+struct SourceMatchInput<'a> {
+    selection: SourceMatchSelection,
+    cases: Vec<crate::RuntimeMatchCase>,
+    default: RuntimeTrap,
+    env: Vec<LoweringEnvironmentBinding>,
+    static_origin: StaticOriginId,
+    control: SourceControl<'a>,
+}
+
+enum SourceMatchSelection {
+    Nat { nat: BoundedNatV1, structural: bool },
+    Bool { value: cranelift_codegen::ir::Value, true_index: usize, false_index: usize },
+    HostResult {
+        success: cranelift_codegen::ir::Value,
+        error: Box<Lowered>,
+        ok: Box<Lowered>,
+        err_constructor: String,
+        ok_constructor: String,
+    },
+    DynamicConstructor(DynamicConstructorV1),
+    Carried(CarriedBoundaryWord),
+}
+
+struct SourceCarriedMatchCompletion<'a> {
+    merge: cranelift_codegen::ir::Block,
+    suffix_pending: Vec<EliminatorFrame<'a>>,
+    required_kind: ScalarMergeKind,
+    root_authority: Option<RootTerminalAnswerAuthority>,
+}
+
+struct SourceCarriedMatchSetup<'a> {
+    carried_leaves: Vec<(usize, cranelift_codegen::ir::Block)>,
+    borrowed_leaves: Vec<(usize, cranelift_codegen::ir::Block)>,
+    default_block: cranelift_codegen::ir::Block,
+    source_prefix_template: SourcePrefixTemplate,
+    target: SourceJoinTarget<'a>,
+    completion: Option<SourceCarriedMatchCompletion<'a>>,
+}
+
 enum SourceCallOutcome<'a> {
     Continue(SourceMachineState<'a>),
     Complete(LoweringOperand),
@@ -1897,299 +1954,21 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
                             env,
                             static_origin,
                             next,
-                        } => 'match_scrutinee: {
-                            // A realized recursive edge has already emitted its CFG jump. It is
-                            // a protocol marker, not a scrutinee value, so this enclosing Match
-                            // forwards it without entering the Match occurrence or selecting a
-                            // case. Preserve the exact predecessor route and role: resetting
-                            // either would silently turn propagation into a new value.
-                            let value = MatchScrutinee::classify(value);
-                            if matches!(&value, MatchScrutinee::RecursiveBackedge) {
-                                let forwarded = RoutedAnswer::forward(
-                                    value.into_operand(),
-                                    incoming_route,
-                                    incoming_role,
-                                );
-                                control.continuation = *next;
-                                #[cfg(any(
-                                    test,
-                                    feature = "checked-ih-realization-observation"
-                                ))]
-                                record_checked_ih_realization_observation(
-                                    CheckedIhRealizationObservation::SourceMatchBackedgeForward {
-                                        route_kind: match forwarded.route {
-                                            SourceComputationalAnswerRoute::DirectScrutinee => {
-                                                "DirectScrutinee"
-                                            }
-                                            SourceComputationalAnswerRoute::
-                                                CheckedSelectedRecursor => {
-                                                    "CheckedSelectedRecursor"
-                                                }
-                                        },
-                                        role_kind: match forwarded.role {
-                                            EliminatorRole::Scrutinee => "Scrutinee",
-                                            EliminatorRole::AnswerAfterComputationalFrame { .. } =>
-                                                "AnswerAfterComputationalFrame",
-                                        },
-                                        continuation_kinds: rt_continuation_kinds(
-                                            &control.continuation,
-                                        ),
-                                    },
-                                );
-                                break 'match_scrutinee SourceMachineState::Value {
-                                    value: forwarded,
-                                    control,
-                                };
-                            }
-                            #[cfg(any(
-                                test,
-                                feature = "checked-ih-realization-observation"
-                            ))]
-                            record_checked_ih_realization_observation(
-                                CheckedIhRealizationObservation::
-                                    SourceMatchOccurrencePlanEntryAttempt {
-                                        operand_kind: value.observation_kind(),
-                                    },
-                            );
-                            self.enter_source_occurrence_plan(static_origin)?;
+                        } => {
                             control.continuation = *next;
-                            match value {
-                                MatchScrutinee::BoundedNat(nat) => {
-                                    return self.lower_source_bounded_nat_match(
-                                        builder,
-                                        nat,
-                                        false,
-                                        &cases,
-                                        &default,
-                                        static_origin,
-                                        &env,
-                                        control,
-                                    ).map(SourceMachineExit::Complete);
-                                }
-                                MatchScrutinee::StructuralNat(nat) => {
-                                    return self.lower_source_bounded_nat_match(
-                                        builder,
-                                        BoundedNatV1::derived_from_validated(nat.value),
-                                        true,
-                                        &cases,
-                                        &default,
-                                        static_origin,
-                                        &env,
-                                        control,
-                                    ).map(SourceMachineExit::Complete);
-                                }
-                                MatchScrutinee::Bool { value, known } => {
-                                    let true_case = cases.iter().enumerate().find(|(_, case)| {
-                                        case.binders == 0
-                                            && case.constructor.ends_with("::Bool::True")
-                                    });
-                                    let false_case = cases.iter().enumerate().find(|(_, case)| {
-                                        case.binders == 0
-                                            && case.constructor.ends_with("::Bool::False")
-                                    });
-                                    let (Some(true_case), Some(false_case)) =
-                                        (true_case, false_case)
-                                    else {
-                                        return Err(unsupported(LoweringCause::Fragment,
-                                            "Match",
-                                            "Bool match requires zero-binder True and False cases",
-                                        ));
-                                    };
-                                    if let Some(selected) = known {
-                                        let (index, case) =
-                                            if selected { true_case } else { false_case };
-                                        self.disposition_statically_unselected_match_cases(
-                                            static_origin,
-                                            Some(index),
-                                        )?;
-                                        SourceMachineState::Eval {
-                                            expr: self.owned_case_body_occurrence(
-                                                static_origin,
-                                                index,
-                                                case.body.clone(),
-                                            )?,
-                                            env,
-                                            control,
-                                        }
-                                    } else {
-                                        let (true_index, true_case) = true_case;
-                                        let (false_index, false_case) = false_case;
-                                        let true_body = self.case_body_occurrence(
-                                            static_origin,
-                                            true_index,
-                                            &true_case.body,
-                                        )?;
-                                        let false_body = self.case_body_occurrence(
-                                            static_origin,
-                                            false_index,
-                                            &false_case.body,
-                                        )?;
-                                        return self.lower_source_dynamic_bool_match(
-                                            builder,
-                                            value,
-                                            true_body,
-                                            false_body,
-                                            static_origin,
-                                            &env,
-                                            control,
-                                        ).map(SourceMachineExit::Complete);
-                                    }
-                                }
-                                MatchScrutinee::HostResult {
-                                    success,
-                                    error,
-                                    ok,
-                                    err_constructor,
-                                    ok_constructor,
-                                } => {
-                                    return self.lower_source_dynamic_host_result_match(
-                                        builder,
-                                        success,
-                                        *error,
-                                        *ok,
-                                        &err_constructor,
-                                        &ok_constructor,
-                                        &cases,
-                                        default,
-                                        static_origin,
-                                        &env,
-                                        control,
-                                    ).map(SourceMachineExit::Complete);
-                                }
-                                MatchScrutinee::DynamicConstructor(dynamic) => {
-                                    return self.lower_source_dynamic_constructor_match(
-                                        builder,
-                                        dynamic,
-                                        &cases,
-                                        &default,
-                                        static_origin,
-                                        &env,
-                                        control,
-                                    ).map(SourceMachineExit::Complete);
-                                }
-                                MatchScrutinee::Constructor {
-                                    constructor,
-                                    args,
-                                    ..
-                                } => {
-                                    let Some((case_index, case)) = cases
-                                        .iter()
-                                        .enumerate()
-                                        .find(|(_, case)| case.constructor == constructor)
-                                    else {
-                                        self.disposition_statically_unselected_match_cases(
-                                            static_origin,
-                                            None,
-                                        )?;
-                                        return Ok(SourceMachineExit::Complete(LoweringOperand::Specialized(Lowered::Trap(default))));
-                                    };
-                                    self.disposition_statically_unselected_match_cases(
-                                        static_origin,
-                                        Some(case_index),
-                                    )?;
-                                    if case.binders != args.len() {
-                                        return Err(unsupported(LoweringCause::PlannerInvariant,
-                                            "Match",
-                                            format!(
-                                    "case {} expects {} binders but constructor has {} args",
-                                    case.constructor,
-                                    case.binders,
-                                    args.len()
-                                ),
-                                        ));
-                                    }
-                                    #[cfg(test)]
-                                    record_d2k_owner_event(D2kOwnerEvent::StaticMatchBinderDescent {
-                    site: "bound_constructor_fields@source-machine",
-                    eliminated_origin: static_origin,
-                });
-                                    let mut case_env = self.bound_constructor_fields(&args, &[])?;
-                                    case_env.extend(env);
-                                    SourceMachineState::Eval {
-                                        expr: self.owned_case_body_occurrence(
-                                            static_origin,
-                                            case_index,
-                                            case.body.clone(),
-                                        )?,
-                                        env: case_env,
-                                        control,
-                                    }
-                                }
-                                // A runtime boundary word has no compile-time
-                                // template, so it is classified by PHASE before
-                                // any arm asks for a `Lowered` shape. Without
-                                // this arm it fell past every shape test onto
-                                // the refusal below -- a true sentence about the
-                                // wrong thing, naming a cause that is not the
-                                // cause: the value is fine, the question is.
-                                //
-                                // The generic `lower_expr` `Match` emitter and
-                                // the source machine's
-                                // `ComputationalMatchScrutinee` both already
-                                // carry this arm. This seat was the only one of
-                                // the three missing it.
-                                //
-                                // It does NOT delegate to the generic seat's
-                                // `lower_carried_match`: that helper returns a
-                                // value to its caller, while this seat owns a
-                                // continuation, so each case body is lowered
-                                // under the match's original `next` through its
-                                // own source predecessor edge.
-                                //
-                                // Taken as an explicit arm rather than a
-                                // fallback, so this match is exhaustive over
-                                // `LoweringOperand` and a third variant is a
-                                // compile error here rather than a silent
-                                // refusal.
-                                MatchScrutinee::Residual(residual) => {
-                                    let child = self.decode_residual_child(builder, residual)?;
-                                    return self.lower_source_carried_match(
-                                        builder, child, &cases, &default, static_origin,
-                                        &env, control,
-                                    ).map(SourceMachineExit::Complete);
-                                }
-                                MatchScrutinee::Carried(word) => {
-                                    // Family 5 control seam. The operand is
-                                    // already classified `Carried` here, so a
-                                    // refusal below is evidence about the real
-                                    // dispatch decision and nothing else.
-                                    #[cfg(test)]
-                                    if let Some(refusal) = source_carried_control_refusal(
-                                        SourceCarriedControlMutation::RefuseClassifiedCarried,
-                                        "Match",
-                                        "scrutinee is not a constructor value",
-                                    ) {
-                                        return Err(refusal);
-                                    }
-                                    return self.lower_source_carried_match(
-                                        builder,
-                                        word,
-                                        &cases,
-                                        &default,
-                                        static_origin,
-                                        &env,
-                                        control,
-                                    ).map(SourceMachineExit::Complete);
-                                }
-                                _refused @ (MatchScrutinee::RecursiveBackedge
-                                | MatchScrutinee::BorrowedOption { .. }
-                                | MatchScrutinee::BorrowedNativeValue { .. }
-                                | MatchScrutinee::ProcessExitStatus { .. }
-                                | MatchScrutinee::Opaque(_)) => {
-                                    #[cfg(any(
-                                        test,
-                                        feature = "checked-ih-realization-observation"
-                                    ))]
-                                    record_checked_ih_realization_observation(
-                                        CheckedIhRealizationObservation::MatchRefusal {
-                                            site: CheckedIhMatchRefusalSite::SourceMachineSelector,
-                                            operand_kind: _refused.observation_kind(),
-                                        },
-                                    );
-                                    return Err(unsupported(LoweringCause::Fragment,
-                                        "Match",
-                                        "scrutinee is not a constructor value",
+                            match self.prepare_source_match(
+                                builder, value, incoming_route, incoming_role, cases,
+                                default, env, static_origin, control,
+                            )? {
+                                SourceMatchStep::Continue(state) => state,
+                                SourceMatchStep::Trap(trap) => {
+                                    return Ok(SourceMachineExit::Complete(
+                                        LoweringOperand::Specialized(Lowered::Trap(trap)),
                                     ));
+                                }
+                                SourceMatchStep::Lower(input) => {
+                                    return self.lower_prepared_source_match(builder, input)
+                                        .map(SourceMachineExit::Complete);
                                 }
                             }
                         }
@@ -2418,311 +2197,24 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                                     ));
                                 }
                             };
-                            let retained = MatchScrutinee::Constructor {
-                                constructor: constructor.clone(),
-                                synthesized_identity,
-                                occurrence,
-                                args: args.clone(),
-                            }.into_operand();
-                            #[cfg(test)]
-                            let actual_constructor = Some(constructor.clone());
-                            let selected = cases.iter().enumerate().find(|(_, case)| case.constructor == constructor);
-                            let (case_index, case) = if let Some(selected) = selected {
-                                self.record_source_machine_computational_match_selection(
-                                    static_origin,
-                                    Some(selected.0),
-                                )?;
-                                selected
-                            } else if answer_route
-                                == SourceComputationalAnswerRoute::CheckedSelectedRecursor
-                                && px8tr_deforested_answer_route_enabled()
-                            {
-                                let mut returns = cases.iter().enumerate().filter(|(_, case)| {
-                                    case.argument_binders == 1
-                                        && case.constructor == self.process_symbols.itree_ret
-                                });
-                                let return_case = returns.next();
-                                let exact_return = returns.next().is_none();
-                                let mut visible = cases
-                                    .iter()
-                                    .filter(|case| case.constructor == self.process_symbols.itree_vis);
-                                let exact_visible = visible.next().is_some()
-                                    && visible.next().is_none()
-                                    && cases.len() == 2;
-                                let Some((return_index, return_case)) =
-                                    return_case.filter(|(_, return_case)| {
-                                        exact_return
-                                            && exact_visible
-                                            && source_case_has_no_checked_control_markers(
-                                                &return_case.body,
-                                            )
-                                    })
-                                else {
-                                    self.record_source_machine_computational_match_selection(
-                                        static_origin,
-                                        None,
-                                    )?;
-                                    #[cfg(test)]
-                                    px8tr_record_trap_provenance(
-                                        Px8trTrapProvenanceEvent::CheckedRecursorDefault {
-                                            checked_frame_id: checked_frame_id.expect(
-                                                "checked answer routes carry exact frame ids",
-                                            ),
-                                            actual_constructor,
-                                            trap: default.clone(),
-                                        },
-                                    );
-                                    return Ok(SourceMachineExit::Complete(LoweringOperand::Specialized(Lowered::Trap(default))));
-                                };
-                                #[cfg(test)]
-                                px8tr_record_trap_provenance(
-                                    Px8trTrapProvenanceEvent::DeforestedAnswerResumed {
-                                        checked_frame_id: checked_frame_id
-                                            .expect("checked answer routes carry exact frame ids"),
-                                        actual_constructor,
-                                        return_constructor: return_case.constructor.clone(),
-                                    },
-                                );
-                                self.record_source_machine_computational_match_selection(
-                                    static_origin,
-                                    Some(return_index),
-                                )?;
-                                let case_env = env_with_operands([retained], &env);
-                                control.continuation = *next;
-                                let body = self.owned_case_body_occurrence(
-                                    static_origin,
-                                    return_index,
-                                    return_case.body.clone(),
-                                )?;
-                                return self.lower_source_machine_with_continuation(
-                                    builder,
-                                    body,
-                                    case_env,
-                                    control,
-                                ).map(SourceMachineExit::Complete);
-                            } else {
-                                self.record_source_machine_computational_match_selection(
-                                    static_origin,
-                                    None,
-                                )?;
-                                #[cfg(test)]
-                                if answer_route
-                                    == SourceComputationalAnswerRoute::CheckedSelectedRecursor
-                                {
-                                    px8tr_record_trap_provenance(
-                                        Px8trTrapProvenanceEvent::CheckedRecursorDefault {
-                                            checked_frame_id: checked_frame_id.expect(
-                                                "checked answer routes carry exact frame ids",
-                                            ),
-                                            actual_constructor,
-                                            trap: default.clone(),
-                                        },
-                                    );
-                                }
-                                return Ok(SourceMachineExit::Complete(LoweringOperand::Specialized(Lowered::Trap(default))));
-                            };
-                            if case.argument_binders != args.len() {
-                                return Err(unsupported(LoweringCause::PlannerInvariant,
-                                    "ComputationalMatch",
-                                    format!(
-                                        "case {} expects {} constructor arguments but value has {}",
-                                        case.constructor,
-                                        case.argument_binders,
-                                        args.len()
-                                    ),
-                                ));
-                            }
-                            let mut seen = BTreeSet::new();
-                            for position in case.recursive_positions.iter().copied() {
-                                if !seen.insert(position) || position >= args.len() {
-                                    return Err(unsupported(LoweringCause::PlannerInvariant,
-                                        "ComputationalMatch",
-                                        format!(
-                                            "case {} has malformed recursive position {position}",
-                                            case.constructor
-                                        ),
+                            control.continuation = *next;
+                            match self.prepare_source_computational_constructor(
+                                builder, constructor, synthesized_identity, occurrence, args,
+                                cases, default, env, static_origin, provenance,
+                                checked_frame_id, answer_route, control,
+                            )? {
+                                SourceComputationalConstructorStep::Continue(state) => state,
+                                SourceComputationalConstructorStep::Trap(trap) => {
+                                    return Ok(SourceMachineExit::Complete(
+                                        LoweringOperand::Specialized(Lowered::Trap(trap)),
                                     ));
                                 }
-                            }
-                            let frame = ComputationalEliminatorFrame {
-                                cases: &cases,
-                                default: &default,
-                                env: &env,
-                                static_origin,
-                                retained_scrutinee_index: None,
-                                deferred_constructor_case: None,
-                                provenance,
-                                checked_frame_id,
-                                checked_invocation_id: checked_frame_id.map(|_| {
-                                    self.active_recursive_invocations
-                                        .last()
-                                        .map_or(0, |instance| instance.invocation_instance_id)
-                                }),
-                                checked_invocation_source: self
-                                    .active_recursive_invocations
-                                    .last()
-                                    .map(|instance| instance.source),
-                                checked_invocation_depth: self
-                                    .active_recursive_invocations
-                                    .last()
-                                    .map_or(0, |instance| instance.semantic_depth),
-                                // `D6a` -- the same source continuation's fact. The
-                                // specialized arm above already consumed it for its own
-                                // selection; a nested CARRIED resumption of this frame must
-                                // see the same route rather than a weaker one.
-                                answer_route,
-                            };
-                            let activation = self.mint_continuation_activation();
-                            let cursor = self.mint_continuation_cursor();
-                            let mut ancestry = control.selected.selected_ancestry.clone();
-                            ancestry.push(provenance);
-                            let mut induction_hypotheses =
-                                Vec::with_capacity(case.recursive_positions.len());
-                            let ih_slots =
-                                self.computational_ih_slots_for_case(case, frame.checked_frame_id)?;
-                            let producer_origin = self.mint_recursor_producer_origin();
-                            #[cfg(test)]
-                            px8j_record_source_event(Px8jSourceTraceEvent::Mint {
-                                path: Px8jProducerPath::SourceMachine,
-                                origin: producer_origin,
-                                cursor,
-                                siblings: case.recursive_positions.len(),
-                                parent_scope: control
-                                    .selected
-                                    .selected_scope
-                                    .as_ref()
-                                    .map(|scope| scope.scope_origin),
-                            });
-                            let parent = control.selected.parent;
-                            {
-                                let qold = control.selected.as_active(&control.selected_lineage);
-                                for position in case.recursive_positions.iter().rev().copied() {
-                                    let slot_template_id = case
-                                        .recursive_positions
-                                        .iter()
-                                        .position(|candidate| *candidate == position)
-                                        .and_then(|index| ih_slots[index]);
-                                    let induction_hypothesis = self.make_computational_recursor(
-                                        LoweringOperand::Specialized(
-                                            args[position]
-                                                .specialized_at(
-                                                    "a source-machine computational recursor's \
-                                                     selected recursive argument",
-                                                )?
-                                                .clone(),
-                                        ),
-                                        cases.clone(),
-                                        default.clone(),
-                                        env.clone(),
-                                        static_origin,
-                                        provenance,
-                                        frame.checked_frame_id,
-                                        slot_template_id,
-                                        producer_origin,
-                                        position,
-                                        RecursorLayerRole::SelectsOccurrence {
-                                            origin: producer_origin,
-                                        },
-                                        activation,
-                                        cursor,
-                                        Some(&qold),
-                                        Some((
-                                            &control.selected,
-                                            control.selected_lineage.as_slice(),
-                                        )),
-                                        None,
-                                    )?;
-                                    #[cfg(test)]
-                                    px8j_record_recursor_carrier(
-                                        Px8jProducerPath::SourceMachine,
-                                        &induction_hypothesis,
-                                    );
-                                    induction_hypotheses.push(LoweringEnvironmentBinding::Value(induction_hypothesis));
+                                SourceComputationalConstructorStep::Reenter(reentry) => {
+                                    let SourceMatchReentry { expr, env, control } = *reentry;
+                                    return self.lower_source_machine_with_continuation(
+                                        builder, expr, env, control,
+                                    ).map(SourceMachineExit::Complete);
                                 }
-                            }
-                            let frame_env = match self.materialize_eliminator_frame_env(
-                                builder,
-                                EliminatorFrame::Computational(frame),
-                                retained.specialized_ref_at("an eliminator frame's scrutinee")?,
-                            )? {
-                                Ok(frame_env) => frame_env,
-                                Err(trap) => return Ok(SourceMachineExit::Complete(LoweringOperand::Specialized(Lowered::Trap(trap)))),
-                            };
-                            let mut case_env = induction_hypotheses;
-                            #[cfg(test)]
-                            record_d2k_owner_event(D2kOwnerEvent::StaticMatchBinderDescent {
-                    site: "extend_constructor_fields@source-machine-composed",
-                    eliminated_origin: frame.static_origin,
-                });
-                            self.extend_constructor_fields(&mut case_env, &args)?;
-                            case_env.extend(frame_env);
-                            let previous_selected = control.selected.clone();
-                            let pending = std::mem::take(&mut control.selected.pending);
-                            let selected_scope = OwnedSelectedScope {
-                                scope_origin: producer_origin,
-                                parent_scope: control
-                                    .selected
-                                    .selected_scope
-                                    .as_ref()
-                                    .map(|scope| scope.scope_origin),
-                                frame: ComputationalRecursorFramePayload {
-                                    cases: cases.clone(),
-                                    default: default.clone(),
-                                    outer_env: env.clone(),
-                                    static_origin,
-                                    provenance,
-                                    checked_frame_id: frame.checked_frame_id,
-                                    checked_invocation_id: frame.checked_invocation_id,
-                                    checked_invocation_source: frame.checked_invocation_source,
-                                    checked_invocation_depth: frame.checked_invocation_depth,
-                                },
-                            };
-                            #[cfg(test)]
-                            let selected_scope =
-                                (!PX8J_DELETE_OWNED_SELECTED_SCOPE.get()).then_some(selected_scope);
-                            #[cfg(not(test))]
-                            let selected_scope = Some(selected_scope);
-                            control.continuation = if frame.checked_frame_id.is_some() {
-                                let selected_scope_ref =
-                                    selected_scope.as_ref().ok_or_else(|| {
-                                        unsupported(LoweringCause::PlannerInvariant,
-                                            "OrientedSubcontinuationPlanV1",
-                                            "checked selection has no owned open-control obligation",
-                                        )
-                                    })?;
-                                SourceContinuation::ReturnFromSelectedCase {
-                                    delimiter: SelectedCaseReturnDelimiter {
-                                        activation,
-                                        cursor,
-                                        scope_origin: selected_scope_ref.scope_origin,
-                                        frame_id: selected_scope_ref.frame.checked_frame_id,
-                                        invocation_id: selected_scope_ref
-                                            .frame
-                                            .checked_invocation_id,
-                                    },
-                                    next,
-                                }
-                            } else {
-                                *next
-                            };
-                            control.selected = SourceSelectedContinuation {
-                                activation,
-                                cursor,
-                                parent,
-                                pending,
-                                selected_ancestry: ancestry,
-                                selected_scope,
-                            };
-                            control.selected_lineage.push(previous_selected);
-                            let body = self.owned_case_body_occurrence(
-                                static_origin,
-                                case_index,
-                                case.body.clone(),
-                            )?;
-                            SourceMachineState::Eval {
-                                expr: body,
-                                env: case_env,
-                                control,
                             }
                         }
                         SourceContinuation::CallCallee {
@@ -2897,6 +2389,614 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     }
                 }
             };
+        }
+    }
+
+    // Resolve the constructor and prepare its environment before re-entry.
+    #[inline(never)]
+    fn prepare_source_computational_constructor<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        constructor: String,
+        synthesized_identity: Option<ConstructorIdentity>,
+        occurrence: Option<AggregateOccurrenceId>,
+        args: Vec<ConstructorField>,
+        cases: Vec<crate::RuntimeComputationalMatchCase>,
+        default: RuntimeTrap,
+        env: Vec<LoweringEnvironmentBinding>,
+        static_origin: StaticOriginId,
+        provenance: RecursorFrameProvenance,
+        checked_frame_id: Option<u64>,
+        answer_route: SourceComputationalAnswerRoute,
+        mut control: SourceControl<'b>,
+    ) -> Result<SourceComputationalConstructorStep<'b>, CraneliftBackendError> {
+        let next = Box::new(std::mem::replace(
+            &mut control.continuation,
+            SourceContinuation::Terminal(SourceContinuationTerminal::ReturnValue),
+        ));
+        let retained = MatchScrutinee::Constructor {
+            constructor: constructor.clone(),
+            synthesized_identity,
+            occurrence,
+            args: args.clone(),
+        }.into_operand();
+        #[cfg(test)]
+        let actual_constructor = Some(constructor.clone());
+        let selected = cases.iter().enumerate().find(|(_, case)| case.constructor == constructor);
+        let (case_index, case) = if let Some(selected) = selected {
+            self.record_source_machine_computational_match_selection(
+                static_origin,
+                Some(selected.0),
+            )?;
+            selected
+        } else if answer_route
+            == SourceComputationalAnswerRoute::CheckedSelectedRecursor
+            && px8tr_deforested_answer_route_enabled()
+        {
+            let mut returns = cases.iter().enumerate().filter(|(_, case)| {
+                case.argument_binders == 1
+                    && case.constructor == self.process_symbols.itree_ret
+            });
+            let return_case = returns.next();
+            let exact_return = returns.next().is_none();
+            let mut visible = cases
+                .iter()
+                .filter(|case| case.constructor == self.process_symbols.itree_vis);
+            let exact_visible = visible.next().is_some()
+                && visible.next().is_none()
+                && cases.len() == 2;
+            let Some((return_index, return_case)) =
+                return_case.filter(|(_, return_case)| {
+                    exact_return
+                        && exact_visible
+                        && source_case_has_no_checked_control_markers(
+                            &return_case.body,
+                        )
+                })
+            else {
+                self.record_source_machine_computational_match_selection(
+                    static_origin,
+                    None,
+                )?;
+                #[cfg(test)]
+                px8tr_record_trap_provenance(
+                    Px8trTrapProvenanceEvent::CheckedRecursorDefault {
+                        checked_frame_id: checked_frame_id.expect(
+                            "checked answer routes carry exact frame ids",
+                        ),
+                        actual_constructor,
+                        trap: default.clone(),
+                    },
+                );
+                return Ok(SourceComputationalConstructorStep::Trap(default));
+            };
+            #[cfg(test)]
+            px8tr_record_trap_provenance(
+                Px8trTrapProvenanceEvent::DeforestedAnswerResumed {
+                    checked_frame_id: checked_frame_id
+                        .expect("checked answer routes carry exact frame ids"),
+                    actual_constructor,
+                    return_constructor: return_case.constructor.clone(),
+                },
+            );
+            self.record_source_machine_computational_match_selection(
+                static_origin,
+                Some(return_index),
+            )?;
+            let case_env = env_with_operands([retained], &env);
+            control.continuation = *next;
+            let body = self.owned_case_body_occurrence(
+                static_origin,
+                return_index,
+                return_case.body.clone(),
+            )?;
+            return Ok(SourceComputationalConstructorStep::Reenter(Box::new(
+                    SourceMatchReentry { expr: body, env: case_env, control },
+                )));
+        } else {
+            self.record_source_machine_computational_match_selection(
+                static_origin,
+                None,
+            )?;
+            #[cfg(test)]
+            if answer_route
+                == SourceComputationalAnswerRoute::CheckedSelectedRecursor
+            {
+                px8tr_record_trap_provenance(
+                    Px8trTrapProvenanceEvent::CheckedRecursorDefault {
+                        checked_frame_id: checked_frame_id.expect(
+                            "checked answer routes carry exact frame ids",
+                        ),
+                        actual_constructor,
+                        trap: default.clone(),
+                    },
+                );
+            }
+            return Ok(SourceComputationalConstructorStep::Trap(default));
+        };
+        if case.argument_binders != args.len() {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "ComputationalMatch",
+                format!(
+                    "case {} expects {} constructor arguments but value has {}",
+                    case.constructor,
+                    case.argument_binders,
+                    args.len()
+                ),
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for position in case.recursive_positions.iter().copied() {
+            if !seen.insert(position) || position >= args.len() {
+                return Err(unsupported(LoweringCause::PlannerInvariant,
+                    "ComputationalMatch",
+                    format!(
+                        "case {} has malformed recursive position {position}",
+                        case.constructor
+                    ),
+                ));
+            }
+        }
+        let frame = ComputationalEliminatorFrame {
+            cases: &cases,
+            default: &default,
+            env: &env,
+            static_origin,
+            retained_scrutinee_index: None,
+            deferred_constructor_case: None,
+            provenance,
+            checked_frame_id,
+            checked_invocation_id: checked_frame_id.map(|_| {
+                self.active_recursive_invocations
+                    .last()
+                    .map_or(0, |instance| instance.invocation_instance_id)
+            }),
+            checked_invocation_source: self
+                .active_recursive_invocations
+                .last()
+                .map(|instance| instance.source),
+            checked_invocation_depth: self
+                .active_recursive_invocations
+                .last()
+                .map_or(0, |instance| instance.semantic_depth),
+            // `D6a` -- the same source continuation's fact. The
+            // specialized arm above already consumed it for its own
+            // selection; a nested CARRIED resumption of this frame must
+            // see the same route rather than a weaker one.
+            answer_route,
+        };
+        let activation = self.mint_continuation_activation();
+        let cursor = self.mint_continuation_cursor();
+        let mut ancestry = control.selected.selected_ancestry.clone();
+        ancestry.push(provenance);
+        let mut induction_hypotheses =
+            Vec::with_capacity(case.recursive_positions.len());
+        let ih_slots =
+            self.computational_ih_slots_for_case(case, frame.checked_frame_id)?;
+        let producer_origin = self.mint_recursor_producer_origin();
+        #[cfg(test)]
+        px8j_record_source_event(Px8jSourceTraceEvent::Mint {
+            path: Px8jProducerPath::SourceMachine,
+            origin: producer_origin,
+            cursor,
+            siblings: case.recursive_positions.len(),
+            parent_scope: control
+                .selected
+                .selected_scope
+                .as_ref()
+                .map(|scope| scope.scope_origin),
+        });
+        let parent = control.selected.parent;
+        {
+            let qold = control.selected.as_active(&control.selected_lineage);
+            for position in case.recursive_positions.iter().rev().copied() {
+                let slot_template_id = case
+                    .recursive_positions
+                    .iter()
+                    .position(|candidate| *candidate == position)
+                    .and_then(|index| ih_slots[index]);
+                let induction_hypothesis = self.make_computational_recursor(
+                    LoweringOperand::Specialized(
+                        args[position]
+                            .specialized_at(
+                                "a source-machine computational recursor's \
+                                 selected recursive argument",
+                            )?
+                            .clone(),
+                    ),
+                    cases.clone(),
+                    default.clone(),
+                    env.clone(),
+                    static_origin,
+                    provenance,
+                    frame.checked_frame_id,
+                    slot_template_id,
+                    producer_origin,
+                    position,
+                    RecursorLayerRole::SelectsOccurrence {
+                        origin: producer_origin,
+                    },
+                    activation,
+                    cursor,
+                    Some(&qold),
+                    Some((
+                        &control.selected,
+                        control.selected_lineage.as_slice(),
+                    )),
+                    None,
+                )?;
+                #[cfg(test)]
+                px8j_record_recursor_carrier(
+                    Px8jProducerPath::SourceMachine,
+                    &induction_hypothesis,
+                );
+                induction_hypotheses.push(LoweringEnvironmentBinding::Value(induction_hypothesis));
+            }
+        }
+        let frame_env = match self.materialize_eliminator_frame_env(
+            builder,
+            EliminatorFrame::Computational(frame),
+            retained.specialized_ref_at("an eliminator frame's scrutinee")?,
+        )? {
+            Ok(frame_env) => frame_env,
+            Err(trap) => return Ok(SourceComputationalConstructorStep::Trap(trap)),
+        };
+        let mut case_env = induction_hypotheses;
+        #[cfg(test)]
+        record_d2k_owner_event(D2kOwnerEvent::StaticMatchBinderDescent {
+site: "extend_constructor_fields@source-machine-composed",
+eliminated_origin: frame.static_origin,
+                });
+        self.extend_constructor_fields(&mut case_env, &args)?;
+        case_env.extend(frame_env);
+        let previous_selected = control.selected.clone();
+        let pending = std::mem::take(&mut control.selected.pending);
+        let selected_scope = OwnedSelectedScope {
+            scope_origin: producer_origin,
+            parent_scope: control
+                .selected
+                .selected_scope
+                .as_ref()
+                .map(|scope| scope.scope_origin),
+            frame: ComputationalRecursorFramePayload {
+                cases: cases.clone(),
+                default: default.clone(),
+                outer_env: env.clone(),
+                static_origin,
+                provenance,
+                checked_frame_id: frame.checked_frame_id,
+                checked_invocation_id: frame.checked_invocation_id,
+                checked_invocation_source: frame.checked_invocation_source,
+                checked_invocation_depth: frame.checked_invocation_depth,
+            },
+        };
+        #[cfg(test)]
+        let selected_scope =
+            (!PX8J_DELETE_OWNED_SELECTED_SCOPE.get()).then_some(selected_scope);
+        #[cfg(not(test))]
+        let selected_scope = Some(selected_scope);
+        control.continuation = if frame.checked_frame_id.is_some() {
+            let selected_scope_ref =
+                selected_scope.as_ref().ok_or_else(|| {
+                    unsupported(LoweringCause::PlannerInvariant,
+                        "OrientedSubcontinuationPlanV1",
+                        "checked selection has no owned open-control obligation",
+                    )
+                })?;
+            SourceContinuation::ReturnFromSelectedCase {
+                delimiter: SelectedCaseReturnDelimiter {
+                    activation,
+                    cursor,
+                    scope_origin: selected_scope_ref.scope_origin,
+                    frame_id: selected_scope_ref.frame.checked_frame_id,
+                    invocation_id: selected_scope_ref
+                        .frame
+                        .checked_invocation_id,
+                },
+                next,
+            }
+        } else {
+            *next
+        };
+        control.selected = SourceSelectedContinuation {
+            activation,
+            cursor,
+            parent,
+            pending,
+            selected_ancestry: ancestry,
+            selected_scope,
+        };
+        control.selected_lineage.push(previous_selected);
+        let body = self.owned_case_body_occurrence(
+            static_origin,
+            case_index,
+            case.body.clone(),
+        )?;
+        Ok(SourceComputationalConstructorStep::Continue(SourceMachineState::Eval {
+            expr: body,
+            env: case_env,
+            control,
+        }))
+    }
+
+    // Resolve and validate the selector before any branch lowers recursively.
+    #[inline(never)]
+    fn prepare_source_match<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        value: LoweringOperand,
+        incoming_route: SourceComputationalAnswerRoute,
+        incoming_role: EliminatorRole,
+        cases: Vec<crate::RuntimeMatchCase>,
+        default: RuntimeTrap,
+        env: Vec<LoweringEnvironmentBinding>,
+        static_origin: StaticOriginId,
+        control: SourceControl<'b>,
+    ) -> Result<SourceMatchStep<'b>, CraneliftBackendError> {
+        // A realized recursive edge has already emitted its CFG jump. It is
+        // a protocol marker, not a scrutinee value, so this enclosing Match
+        // forwards it without entering the Match occurrence or selecting a
+        // case. Preserve the exact predecessor route and role: resetting
+        // either would silently turn propagation into a new value.
+        let value = MatchScrutinee::classify(value);
+        if matches!(&value, MatchScrutinee::RecursiveBackedge) {
+            let forwarded = RoutedAnswer::forward(
+                value.into_operand(),
+                incoming_route,
+                incoming_role,
+            );
+            #[cfg(any(
+                test,
+                feature = "checked-ih-realization-observation"
+            ))]
+            record_checked_ih_realization_observation(
+                CheckedIhRealizationObservation::SourceMatchBackedgeForward {
+                    route_kind: match forwarded.route {
+                        SourceComputationalAnswerRoute::DirectScrutinee => {
+                            "DirectScrutinee"
+                        }
+                        SourceComputationalAnswerRoute::
+                            CheckedSelectedRecursor => {
+                                "CheckedSelectedRecursor"
+                            }
+                    },
+                    role_kind: match forwarded.role {
+                        EliminatorRole::Scrutinee => "Scrutinee",
+                        EliminatorRole::AnswerAfterComputationalFrame { .. } =>
+                            "AnswerAfterComputationalFrame",
+                    },
+                    continuation_kinds: rt_continuation_kinds(
+                        &control.continuation,
+                    ),
+                },
+            );
+            return Ok(SourceMatchStep::Continue(SourceMachineState::Value {
+                value: forwarded,
+                control,
+            }));
+        }
+        #[cfg(any(
+            test,
+            feature = "checked-ih-realization-observation"
+        ))]
+        record_checked_ih_realization_observation(
+            CheckedIhRealizationObservation::
+                SourceMatchOccurrencePlanEntryAttempt {
+                    operand_kind: value.observation_kind(),
+                },
+        );
+        self.enter_source_occurrence_plan(static_origin)?;
+        let selection = match value {
+            MatchScrutinee::BoundedNat(nat) => {
+                SourceMatchSelection::Nat { nat, structural: false }
+            }
+            MatchScrutinee::StructuralNat(nat) => {
+                SourceMatchSelection::Nat { nat: BoundedNatV1::derived_from_validated(nat.value), structural: true }
+            }
+            MatchScrutinee::Bool { value, known } => {
+                let true_case = cases.iter().enumerate().find(|(_, case)| {
+                    case.binders == 0
+                        && case.constructor.ends_with("::Bool::True")
+                });
+                let false_case = cases.iter().enumerate().find(|(_, case)| {
+                    case.binders == 0
+                        && case.constructor.ends_with("::Bool::False")
+                });
+                let (Some(true_case), Some(false_case)) =
+                    (true_case, false_case)
+                else {
+                    return Err(unsupported(LoweringCause::Fragment,
+                        "Match",
+                        "Bool match requires zero-binder True and False cases",
+                    ));
+                };
+                if let Some(selected) = known {
+                    let (index, case) =
+                        if selected { true_case } else { false_case };
+                    self.disposition_statically_unselected_match_cases(
+                        static_origin,
+                        Some(index),
+                    )?;
+                    return Ok(SourceMatchStep::Continue(SourceMachineState::Eval {
+                        expr: self.owned_case_body_occurrence(
+                            static_origin,
+                            index,
+                            case.body.clone(),
+                        )?,
+                        env,
+                        control,
+                    }));
+                } else {
+                    let (true_index, _) = true_case;
+                    let (false_index, _) = false_case;
+                    SourceMatchSelection::Bool { value, true_index, false_index }
+                }
+            }
+            MatchScrutinee::HostResult {
+                success,
+                error,
+                ok,
+                err_constructor,
+                ok_constructor,
+            } => {
+                SourceMatchSelection::HostResult { success, error, ok, err_constructor, ok_constructor }
+            }
+            MatchScrutinee::DynamicConstructor(dynamic) => {
+                SourceMatchSelection::DynamicConstructor(dynamic)
+            }
+            MatchScrutinee::Constructor {
+                constructor,
+                args,
+                ..
+            } => {
+                let Some((case_index, case)) = cases
+                    .iter()
+                    .enumerate()
+                    .find(|(_, case)| case.constructor == constructor)
+                else {
+                    self.disposition_statically_unselected_match_cases(
+                        static_origin,
+                        None,
+                    )?;
+                    return Ok(SourceMatchStep::Trap(default));
+                };
+                self.disposition_statically_unselected_match_cases(
+                    static_origin,
+                    Some(case_index),
+                )?;
+                if case.binders != args.len() {
+                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                        "Match",
+                        format!(
+                "case {} expects {} binders but constructor has {} args",
+                case.constructor,
+                case.binders,
+                args.len()
+            ),
+                    ));
+                }
+                #[cfg(test)]
+                record_d2k_owner_event(D2kOwnerEvent::StaticMatchBinderDescent {
+site: "bound_constructor_fields@source-machine",
+eliminated_origin: static_origin,
+                });
+                let mut case_env = self.bound_constructor_fields(&args, &[])?;
+                case_env.extend(env);
+                return Ok(SourceMatchStep::Continue(SourceMachineState::Eval {
+                    expr: self.owned_case_body_occurrence(
+                        static_origin,
+                        case_index,
+                        case.body.clone(),
+                    )?,
+                    env: case_env,
+                    control,
+                }));
+            }
+            // A runtime boundary word has no compile-time
+            // template, so it is classified by PHASE before
+            // any arm asks for a `Lowered` shape. Without
+            // this arm it fell past every shape test onto
+            // the refusal below -- a true sentence about the
+            // wrong thing, naming a cause that is not the
+            // cause: the value is fine, the question is.
+            //
+            // The generic `lower_expr` `Match` emitter and
+            // the source machine's
+            // `ComputationalMatchScrutinee` both already
+            // carry this arm. This seat was the only one of
+            // the three missing it.
+            //
+            // It does NOT delegate to the generic seat's
+            // `lower_carried_match`: that helper returns a
+            // value to its caller, while this seat owns a
+            // continuation, so each case body is lowered
+            // under the match's original `next` through its
+            // own source predecessor edge.
+            //
+            // Taken as an explicit arm rather than a
+            // fallback, so this match is exhaustive over
+            // `LoweringOperand` and a third variant is a
+            // compile error here rather than a silent
+            // refusal.
+            MatchScrutinee::Residual(residual) => {
+                let child = self.decode_residual_child(builder, residual)?;
+                SourceMatchSelection::Carried(child)
+            }
+            MatchScrutinee::Carried(word) => {
+                // Family 5 control seam. The operand is
+                // already classified `Carried` here, so a
+                // refusal below is evidence about the real
+                // dispatch decision and nothing else.
+                #[cfg(test)]
+                if let Some(refusal) = source_carried_control_refusal(
+                    SourceCarriedControlMutation::RefuseClassifiedCarried,
+                    "Match",
+                    "scrutinee is not a constructor value",
+                ) {
+                    return Err(refusal);
+                }
+                SourceMatchSelection::Carried(word)
+            }
+            _refused @ (MatchScrutinee::RecursiveBackedge
+            | MatchScrutinee::BorrowedOption { .. }
+            | MatchScrutinee::BorrowedNativeValue { .. }
+            | MatchScrutinee::ProcessExitStatus { .. }
+            | MatchScrutinee::Opaque(_)) => {
+                #[cfg(any(
+                    test,
+                    feature = "checked-ih-realization-observation"
+                ))]
+                record_checked_ih_realization_observation(
+                    CheckedIhRealizationObservation::MatchRefusal {
+                        site: CheckedIhMatchRefusalSite::SourceMachineSelector,
+                        operand_kind: _refused.observation_kind(),
+                    },
+                );
+                return Err(unsupported(LoweringCause::Fragment,
+                    "Match",
+                    "scrutinee is not a constructor value",
+                ));
+            }
+        };
+        Ok(SourceMatchStep::Lower(Box::new(SourceMatchInput {
+            selection,
+            cases,
+            default,
+            env,
+            static_origin,
+            control,
+        })))
+    }
+
+    fn lower_prepared_source_match<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        input: Box<SourceMatchInput<'b>>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let SourceMatchInput { selection, cases, default, env, static_origin, control } = *input;
+        match selection {
+            SourceMatchSelection::Nat { nat, structural } => self.lower_source_bounded_nat_match(
+                builder, nat, structural, &cases, &default, static_origin, &env, control,
+            ),
+            SourceMatchSelection::Bool { value, true_index, false_index } => {
+                let true_body = self.case_body_occurrence(static_origin, true_index, &cases[true_index].body)?;
+                let false_body = self.case_body_occurrence(static_origin, false_index, &cases[false_index].body)?;
+                self.lower_source_dynamic_bool_match(
+                    builder, value, true_body, false_body, static_origin, &env, control,
+                )
+            }
+            SourceMatchSelection::HostResult { success, error, ok, err_constructor, ok_constructor } => {
+                self.lower_source_dynamic_host_result_match(
+                    builder, success, *error, *ok, &err_constructor, &ok_constructor,
+                    &cases, default, static_origin, &env, control,
+                )
+            }
+            SourceMatchSelection::DynamicConstructor(dynamic) => self.lower_source_dynamic_constructor_match(
+                builder, dynamic, &cases, &default, static_origin, &env, control,
+            ),
+            SourceMatchSelection::Carried(word) => self.lower_source_carried_match(
+                builder, word, &cases, &default, static_origin, &env, control,
+            ),
         }
     }
 
@@ -4015,6 +4115,171 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         env: &[LoweringEnvironmentBinding],
         suffix_control: SourceControl<'b>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let SourceCarriedMatchSetup {
+            carried_leaves,
+            borrowed_leaves,
+            default_block,
+            source_prefix_template,
+            target,
+            completion,
+        } = self.setup_source_carried_match(
+            builder,
+            scrutinee,
+            cases,
+            static_origin,
+            suffix_control.continuation,
+            &suffix_control.selected,
+            &suffix_control.selected_lineage,
+            suffix_control.terminal_outer,
+        )?;
+        let arm_selected = suffix_control.selected.clone();
+        let arm_lineage = suffix_control.selected_lineage.clone();
+        let arm_outer = suffix_control.terminal_outer;
+
+        // ── PHASE 3 — LOWER ONLY THE PREALLOCATED SEMANTIC LEAVES ──
+        let mut frame_scope =
+            CheckedFrameBranchScope::capture(&self.consumed_subcontinuation_frames);
+
+        for (index, leaf) in carried_leaves {
+            builder.switch_to_block(leaf);
+            let bindings: Vec<_> = builder
+                .block_params(leaf)
+                .to_vec()
+                .into_iter()
+                .map(|word| LoweringOperand::Carried(CarriedBoundaryWord { word }))
+                .collect();
+            let edge = self.mint_source_predecessor(target.clone());
+            let continuation =
+                Self::instantiate_source_prefix_template(&source_prefix_template, edge)?;
+            let branch_control = SourceControl {
+                continuation,
+                selected: arm_selected.clone(),
+                selected_lineage: arm_lineage.clone(),
+                terminal_outer: arm_outer,
+            };
+            self.lower_source_carried_leaf(
+                builder,
+                &mut frame_scope,
+                static_origin,
+                index,
+                cases[index].body.clone(),
+                bindings,
+                env,
+                branch_control,
+            )?;
+        }
+
+        for (index, leaf) in borrowed_leaves {
+            builder.switch_to_block(leaf);
+            let bindings: Vec<_> = builder
+                .block_params(leaf)
+                .to_vec()
+                .into_iter()
+                .map(|pointer| {
+                    LoweringOperand::Specialized(Lowered::BorrowedNativeValue { pointer })
+                })
+                .collect();
+            let edge = self.mint_source_predecessor(target.clone());
+            let continuation =
+                Self::instantiate_source_prefix_template(&source_prefix_template, edge)?;
+            let branch_control = SourceControl {
+                continuation,
+                selected: arm_selected.clone(),
+                selected_lineage: arm_lineage.clone(),
+                terminal_outer: arm_outer,
+            };
+            self.lower_source_carried_leaf(
+                builder,
+                &mut frame_scope,
+                static_origin,
+                index,
+                cases[index].body.clone(),
+                bindings,
+                env,
+                branch_control,
+            )?;
+        }
+
+        // The shared semantic default, lowered exactly once. `default` is an
+        // ATOM of the match occurrence rather than a child of it, so the honest
+        // origin for this synthesized term is the match occurrence's own;
+        // `Trap` is a leaf, so no child is derived from it. Do not mint an
+        // origin here.
+        builder.switch_to_block(default_block);
+        let edge = self.mint_source_predecessor(target.clone());
+        let continuation = Self::instantiate_source_prefix_template(&source_prefix_template, edge)?;
+        let default_control = SourceControl {
+            continuation,
+            selected: arm_selected.clone(),
+            selected_lineage: arm_lineage.clone(),
+            terminal_outer: arm_outer,
+        };
+        let lowered = self.lower_forked_branch(
+            builder,
+            &mut frame_scope,
+            OwnedSourceOccurrence {
+                expr: RuntimeExpr::Trap(default.clone()),
+                static_origin,
+            },
+            env.to_vec(),
+            default_control,
+        )?;
+        if !self.seal_source_trap_branch(builder, &lowered)?
+            && !match &lowered {
+                LoweringOperand::Specialized(Lowered::RecursiveBackedge) => true,
+                LoweringOperand::Residual(_) => false,
+                LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => false,
+            }
+        {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "NativeJoinPlanV1",
+                "carried-match default predecessor did not seal its distinct affine join edge",
+            ));
+        }
+
+        // ── PHASE 4 — UNION ONCE, FINISH ONCE ──
+        self.consumed_subcontinuation_frames = frame_scope.finish();
+        let Some(SourceCarriedMatchCompletion {
+            merge, suffix_pending, required_kind, root_authority,
+        }) = completion
+        else {
+            return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
+        };
+        let merged = self.finish_planned_join(
+            builder,
+            merge,
+            target.join_plan.as_ref(),
+            Some(required_kind),
+            "NativeJoinPlanV1",
+        );
+        let suffix_active = ActiveContinuationFrame {
+            activation: suffix_control.selected.activation,
+            cursor: suffix_control.selected.cursor,
+            parent: suffix_control.selected.parent,
+            pending: &suffix_pending,
+            selected_ancestry: &suffix_control.selected.selected_ancestry,
+            source_lineage: &suffix_control.selected_lineage,
+            source_selected_cursor: Some(suffix_control.selected.cursor),
+            selected_scope: suffix_control.selected.selected_scope.as_ref(),
+        };
+        self.restore_root_terminal_authority(root_authority, suffix_control.terminal_outer)?;
+        self.resume_active_continuation(builder, merged?, suffix_active)
+    }
+
+    // Selector construction finishes before any recursive lowering of a leaf.
+    #[inline(never)]
+    #[track_caller]
+    fn setup_source_carried_match<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        scrutinee: CarriedBoundaryWord,
+        cases: &[crate::RuntimeMatchCase],
+        static_origin: StaticOriginId,
+        continuation: SourceContinuation<'b>,
+        selected: &'b SourceSelectedContinuation<'b>,
+        selected_lineage: &'b [SourceSelectedContinuation<'b>],
+        terminal_outer: ContinuationCursorId,
+    ) -> Result<SourceCarriedMatchSetup<'b>, CraneliftBackendError> {
         // ── PHASE 0 — PREVALIDATE, BEFORE A SINGLE BLOCK EXISTS ──
         //
         // A malformed table must fail as an `Err`, not as half an emitted
@@ -4073,7 +4338,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         }
 
         let (source_prefix_template, terminal) =
-            Self::split_source_prefix(suffix_control.continuation)?;
+            Self::split_source_prefix(continuation)?;
         let mut local_completion = None;
         let target = match terminal {
             SourcePrefixTerminal::Join(inherited_edge) => {
@@ -4091,10 +4356,8 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 inherited_edge.target
             }
             SourcePrefixTerminal::ResumeOuter { root_authority } => {
-                let active = suffix_control
-                    .selected
-                    .as_active(&suffix_control.selected_lineage);
-                let (prefix, suffix_pending, required_kind, site_id) =
+                let active = selected.as_active(selected_lineage);
+                let (prefix, suffix_pending, required_kind, _) =
                     self.planned_active_scalar_cut(active)?;
                 let join_id = self.next_source_join;
                 self.next_source_join = self
@@ -4104,17 +4367,16 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 let join_plan = std::rc::Rc::new(self.consumed_join_plan_token(static_origin)?);
                 let merge = builder.create_block();
                 self.append_planned_join_params(builder, merge, join_plan.as_ref());
-                local_completion = Some((
+                local_completion = Some(SourceCarriedMatchCompletion {
                     merge,
-                    suffix_pending.to_vec(),
+                    suffix_pending: suffix_pending.to_vec(),
                     required_kind,
-                    site_id,
                     root_authority,
-                ));
+                });
                 SourceJoinTarget {
                     join_id,
                     block: merge,
-                    expected_outer: suffix_control.terminal_outer,
+                    expected_outer: terminal_outer,
                     required_kind,
                     join_plan,
                     result_origin: static_origin,
@@ -4122,10 +4384,6 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 }
             }
         };
-        let arm_selected = suffix_control.selected.clone();
-        let arm_lineage = suffix_control.selected_lineage.clone();
-        let arm_outer = suffix_control.terminal_outer;
-
         // ── PHASE 1 — ALLOCATE EVERY BLOCK ──
         //
         // Leaves take their bindings as BLOCK PARAMETERS. That is what makes
@@ -4374,133 +4632,14 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         builder.ins().return_(&[mismatch]);
         self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
 
-        // ── PHASE 3 — LOWER ONLY THE PREALLOCATED SEMANTIC LEAVES ──
-        let mut frame_scope =
-            CheckedFrameBranchScope::capture(&self.consumed_subcontinuation_frames);
-
-        for (index, leaf) in carried_leaves {
-            builder.switch_to_block(leaf);
-            let bindings: Vec<_> = builder
-                .block_params(leaf)
-                .to_vec()
-                .into_iter()
-                .map(|word| LoweringOperand::Carried(CarriedBoundaryWord { word }))
-                .collect();
-            let edge = self.mint_source_predecessor(target.clone());
-            let continuation =
-                Self::instantiate_source_prefix_template(&source_prefix_template, edge)?;
-            let branch_control = SourceControl {
-                continuation,
-                selected: arm_selected.clone(),
-                selected_lineage: arm_lineage.clone(),
-                terminal_outer: arm_outer,
-            };
-            self.lower_source_carried_leaf(
-                builder,
-                &mut frame_scope,
-                static_origin,
-                index,
-                cases[index].body.clone(),
-                bindings,
-                env,
-                branch_control,
-            )?;
-        }
-
-        for (index, leaf) in borrowed_leaves {
-            builder.switch_to_block(leaf);
-            let bindings: Vec<_> = builder
-                .block_params(leaf)
-                .to_vec()
-                .into_iter()
-                .map(|pointer| {
-                    LoweringOperand::Specialized(Lowered::BorrowedNativeValue { pointer })
-                })
-                .collect();
-            let edge = self.mint_source_predecessor(target.clone());
-            let continuation =
-                Self::instantiate_source_prefix_template(&source_prefix_template, edge)?;
-            let branch_control = SourceControl {
-                continuation,
-                selected: arm_selected.clone(),
-                selected_lineage: arm_lineage.clone(),
-                terminal_outer: arm_outer,
-            };
-            self.lower_source_carried_leaf(
-                builder,
-                &mut frame_scope,
-                static_origin,
-                index,
-                cases[index].body.clone(),
-                bindings,
-                env,
-                branch_control,
-            )?;
-        }
-
-        // The shared semantic default, lowered exactly once. `default` is an
-        // ATOM of the match occurrence rather than a child of it, so the honest
-        // origin for this synthesized term is the match occurrence's own;
-        // `Trap` is a leaf, so no child is derived from it. Do not mint an
-        // origin here.
-        builder.switch_to_block(default_block);
-        let edge = self.mint_source_predecessor(target.clone());
-        let continuation = Self::instantiate_source_prefix_template(&source_prefix_template, edge)?;
-        let default_control = SourceControl {
-            continuation,
-            selected: arm_selected.clone(),
-            selected_lineage: arm_lineage.clone(),
-            terminal_outer: arm_outer,
-        };
-        let lowered = self.lower_forked_branch(
-            builder,
-            &mut frame_scope,
-            OwnedSourceOccurrence {
-                expr: RuntimeExpr::Trap(default.clone()),
-                static_origin,
-            },
-            env.to_vec(),
-            default_control,
-        )?;
-        if !self.seal_source_trap_branch(builder, &lowered)?
-            && !match &lowered {
-                LoweringOperand::Specialized(Lowered::RecursiveBackedge) => true,
-                LoweringOperand::Residual(_) => false,
-                LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => false,
-            }
-        {
-            return Err(unsupported(LoweringCause::PlannerInvariant,
-                "NativeJoinPlanV1",
-                "carried-match default predecessor did not seal its distinct affine join edge",
-            ));
-        }
-
-        // ── PHASE 4 — UNION ONCE, FINISH ONCE ──
-        self.consumed_subcontinuation_frames = frame_scope.finish();
-        let Some((merge, suffix_pending, required_kind, _site_id, root_authority)) =
-            local_completion
-        else {
-            return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
-        };
-        let merged = self.finish_planned_join(
-            builder,
-            merge,
-            target.join_plan.as_ref(),
-            Some(required_kind),
-            "NativeJoinPlanV1",
-        );
-        let suffix_active = ActiveContinuationFrame {
-            activation: suffix_control.selected.activation,
-            cursor: suffix_control.selected.cursor,
-            parent: suffix_control.selected.parent,
-            pending: &suffix_pending,
-            selected_ancestry: &suffix_control.selected.selected_ancestry,
-            source_lineage: &suffix_control.selected_lineage,
-            source_selected_cursor: Some(suffix_control.selected.cursor),
-            selected_scope: suffix_control.selected.selected_scope.as_ref(),
-        };
-        self.restore_root_terminal_authority(root_authority, suffix_control.terminal_outer)?;
-        self.resume_active_continuation(builder, merged?, suffix_active)
+        Ok(SourceCarriedMatchSetup {
+            carried_leaves,
+            borrowed_leaves,
+            default_block,
+            source_prefix_template,
+            target,
+            completion: local_completion,
+        })
     }
 
     fn lower_source_dynamic_constructor_match<'b>(
