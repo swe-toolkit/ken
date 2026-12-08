@@ -323,15 +323,23 @@ fn cites(term: &Term, dependency: GlobalId) -> bool {
     false
 }
 
-fn is_identifier(spelling: &str) -> bool {
+/// Spec 32's `global_name`, the only form an import or export list can name:
+/// `ident` `[a-z_][A-Za-z0-9_']*`, `ConId` `[A-Z][A-Za-z0-9_']*` (spec 31 §2),
+/// or a generic `operator`, a run over `+ - * / % = < > | \ :`. An attached
+/// `owner::name` spelling is none of these, so no list can export it.
+fn is_global_name(spelling: &str) -> bool {
     let mut chars = spelling.chars();
-    matches!(chars.next(), Some(head) if head.is_alphabetic() || head == '_')
-        && chars.all(|c| c.is_alphanumeric() || c == '_')
+    let word_tail = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '\'';
+    match chars.next() {
+        Some(head) if head.is_ascii_alphabetic() || head == '_' => chars.all(word_tail),
+        Some(_) => spelling.chars().all(|c| "+-*/%=<>|\\:".contains(c)),
+        None => false,
+    }
 }
 
 /// The bare spellings of everything `module` declares: each owned global and
 /// each constructor of an owned data type, keyed on checked identity. Fails
-/// closed if one has no `module.`-qualified identifier spelling, because the
+/// closed if one has no `module.`-qualified `global_name` spelling, because the
 /// surface probe below could not reach it.
 fn declared_surface(env: &ElabEnv, module: &str, owned: &[GlobalId]) -> BTreeSet<String> {
     let mut ids = owned.to_vec();
@@ -348,17 +356,17 @@ fn declared_surface(env: &ElabEnv, module: &str, owned: &[GlobalId]) -> BTreeSet
                 .iter()
                 .filter(|(_, global)| **global == id)
                 .filter_map(|(key, _)| key.strip_prefix(&qualifier))
-                .filter(|bare| is_identifier(bare))
+                .filter(|bare| is_global_name(bare))
                 .collect();
             let [bare] = spellings.as_slice() else {
-                panic!("{id:?} must have exactly one {module} identifier spelling: {spellings:?}");
+                panic!("{id:?} must have exactly one {module} global-name spelling: {spellings:?}");
             };
             bare.to_string()
         })
         .collect()
 }
 
-/// Probes `import module (x)` for every identifier spelling in the loaded
+/// Probes `import module (x)` for every `global_name` spelling in the loaded
 /// environment: the package's own declarations and constructors, and every
 /// provider and compiler-base name that was in scope when it was checked, so
 /// a stray `pub` and an in-scope re-export are both reached. Returns the
@@ -369,7 +377,7 @@ fn importable_surface(env: &mut ElabEnv, module: &str) -> (BTreeSet<String>, usi
         .globals
         .keys()
         .filter_map(|key| key.rsplit('.').next())
-        .filter(|bare| is_identifier(bare))
+        .filter(|bare| is_global_name(bare))
         .map(str::to_string)
         .collect();
     let mut importable = BTreeSet::new();
@@ -420,14 +428,17 @@ fn assert_public_surface(env: &mut ElabEnv, module: &str, owned: &[GlobalId], pu
 /// operations and three laws are owned and Transparent; each law cites its
 /// ruled private route. The same holds for `decode_within` and the three
 /// capped laws of §1.6, each citing its private `bound_*` lemma. Of every
-/// identifier spelling in the loaded environment (Varint's declarations and
+/// `global_name` spelling in the loaded environment (Varint's declarations and
 /// constructors, and every provider and compiler-base name in scope), the
 /// importable ones through Varint are exactly `PUBLIC`.
 /// CLAIMED: all six Completion laws are checked without trust growth, and the
 /// package exports its public surface and nothing else.
-/// THE GAP: provider and prelude trust is inherited. Non-identifier
-/// spellings (operators, attached `::` names) are not probed; Varint declares
-/// none, which `declared_surface` enforces.
+/// THE GAP: provider and prelude trust is inherited. The probe covers every
+/// spelling an import or export list can name (identifiers and constructor
+/// names with primes, and operators); it skips only attached `owner::name`
+/// spellings, which spec 32's `global_name` cannot express and so no list can
+/// export. Varint's own names all have a `global_name` spelling, which
+/// `declared_surface` enforces.
 #[test]
 fn laws_are_owned_checked_and_trust_neutral() {
     on_stated_stack(|| {
