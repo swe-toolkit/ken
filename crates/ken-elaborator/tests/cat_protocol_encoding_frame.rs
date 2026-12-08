@@ -390,18 +390,20 @@ fn cites(term: &Term, dependency: GlobalId) -> bool {
     false
 }
 
-/// Spec 32's `global_name`, the only form an import or export list can name:
-/// `ident` `[a-z_][A-Za-z0-9_']*`, `ConId` `[A-Z][A-Za-z0-9_']*` (spec 31 §2),
-/// or a generic `operator`, a run over `+ - * / % = < > | \ :`. An attached
-/// `owner::name` spelling is none of these, so no list can export it.
+/// Whether an import or export list can name `spelling`, decided by the
+/// production parser rather than a copy of spec 32's `global_name`: identifiers
+/// and constructor names with primes, generic operators and the reserved
+/// infix glyphs all qualify, and an attached `owner::name` does not. A
+/// spelling an export list accepts but an import list rejects fails closed,
+/// because the import probe could not reach it.
 fn is_global_name(spelling: &str) -> bool {
-    let mut chars = spelling.chars();
-    let word_tail = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '\'';
-    match chars.next() {
-        Some(head) if head.is_ascii_alphabetic() || head == '_' => chars.all(word_tail),
-        Some(_) => spelling.chars().all(|c| "+-*/%=<>|\\:".contains(c)),
-        None => false,
-    }
+    let imports = parse_decls(&format!("import M ({spelling})")).is_ok();
+    let exports = parse_decls(&format!("export {spelling}")).is_ok();
+    assert!(
+        imports || !exports,
+        "{spelling:?} is exportable but cannot be probed by import"
+    );
+    imports
 }
 
 /// The bare spellings of everything `module` declares: each owned global and
@@ -505,10 +507,11 @@ fn assert_public_surface(env: &mut ElabEnv, module: &str, owned: &[GlobalId], pu
 /// without a change to an existing Varint export or law, and the package
 /// exports its public surface and nothing else.
 /// THE GAP: provider and prelude trust is inherited. The probe covers every
-/// spelling an import or export list can name (identifiers and constructor
-/// names with primes, and operators); it skips only attached `owner::name`
-/// spellings, which spec 32's `global_name` cannot express and so no list can
-/// export. Frame's own names all have a `global_name` spelling, which
+/// spelling the production parser accepts in an import list (identifiers and
+/// constructor names with primes, generic operators and the reserved infix
+/// glyphs), and fails closed on one an export list accepts but an import
+/// list does not. On this tree the parser rejects only attached
+/// `owner::name` spellings. Frame's own names are all probed, which
 /// `declared_surface` enforces.
 #[test]
 fn laws_are_owned_checked_and_trust_neutral() {
