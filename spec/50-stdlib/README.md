@@ -1025,6 +1025,12 @@ selector is specified in §1.4, not §2.
   with sufficient allowance, early allowance refusal, and the length
   declared in a serialized response. There is no transfer coding or
   connection policy in this package.
+- [Application stream-service lifecycle](76-application-stream-service-lifecycle.md)
+  specifies `Application.Service.Connection` for pure per-peer framing and
+  ordered replies, and `Application.Service.Lifecycle` for readiness, peer
+  closure and shutdown. Both compose existing framing and HostIO operations;
+  neither needs a built-in. The completion laws do not establish chunking
+  independence for arbitrary HTTP inputs.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
