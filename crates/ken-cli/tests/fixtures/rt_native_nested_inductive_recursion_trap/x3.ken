@@ -1,0 +1,31 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+fn code (n : Nat) : UInt8 =
+  match n {
+    Zero |-> (10 : UInt8);
+    Suc a |-> match a {
+      Zero |-> (11 : UInt8);
+      Suc b |-> match b {
+        Zero |-> (12 : UInt8);
+        Suc c |-> match c {
+          Zero |-> (13 : UInt8);
+          Suc d |-> match d { Zero |-> (14 : UInt8); Suc _e |-> (15 : UInt8) }
+        }
+      }
+    }
+  }
+data M : Type where { Leaf : Nat -> M; Wrap : M -> M; Node : M -> List M -> M }
+fn f0 (m : M) : Nat = match m { Leaf n |-> n; Wrap u |-> Suc (f0 u); Node a _ks |-> f0 a }
+fn bumpm (update : M -> M) (kids : List M) : List M =
+  match kids {
+    Nil |-> Cons M (update (Leaf Zero)) (Nil M);
+    Cons k rest |-> match rest {
+      Nil |-> Cons M (update k) (Nil M);
+      Cons _j _more |-> Cons M k (bumpm update rest)
+    }
+  }
+fn lastl (ks : List M) : Nat = match ks { Nil |-> Zero; Cons k rest |-> match rest { Nil |-> f0 k; Cons _j _more |-> lastl rest } }
+fn f (m : M) : Nat = match m { Leaf n |-> lastl (bumpm (\x. Wrap x) (Cons M (Leaf n) (Cons M (Leaf n) (Nil M)))); Wrap u |-> Suc (f u); Node a _ks |-> f a }
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code (f (Wrap (Node (Leaf Zero) (Nil M))))))

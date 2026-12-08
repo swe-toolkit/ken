@@ -89,6 +89,14 @@ fn ta_lifted_binder_use_executes_with_interpreter_exit_twelve() {
     assert_native_parity("ta.ken", 12);
 }
 
+// Durable invariant: a checked caller's IH plans do not change how its
+// recursive callee receives a lexical argument. The linked starter, not
+// successful preparation alone, is compared to the interpreter.
+#[test]
+fn x3_planned_caller_preserves_recursive_callee_and_executes() {
+    assert_native_parity("x3.ken", 12);
+}
+
 #[test]
 fn t2e_eta_control_executes_with_interpreter_exit_twelve() {
     assert_native_parity("t2e.ken", 12);

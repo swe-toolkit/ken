@@ -3868,14 +3868,13 @@ fn lower_body_term_with_plans(
                 erased_parameters.push(*erased_parameter);
                 body = inner;
             }
-            // A checked-IH template is bound to its declaring symbol and its
-            // Runtime marker locations. Inlining that declaration here would
-            // transplant the same checked occurrence into the caller while the
-            // standalone declaration is also emitted, giving one affine
-            // template two declaration owners. Keep the complete application
-            // as a declaration call; no operand or call identity is inferred.
+            // Recursion admission belongs to the callee, independently of
+            // whether it owns an IH template or this walk carries plans. A
+            // template-owning callee also keeps its separate emission so its
+            // affine Runtime markers do not move into the caller.
+            let recursive_callee = admitted_recursive_member(semantic, symbol);
             if erased_parameters.len() == arguments.len()
-                && native_plans.owner_has_computational_ih(symbol)
+                && (recursive_callee || native_plans.owner_has_computational_ih(symbol))
             {
                 let mut args = Vec::with_capacity(arguments.len());
                 for (index, (argument, erased)) in
@@ -3913,9 +3912,7 @@ fn lower_body_term_with_plans(
                     args,
                 });
             }
-            if erased_parameters.len() == arguments.len()
-                && !admitted_recursive_member(semantic, symbol)
-            {
+            if erased_parameters.len() == arguments.len() {
                 if stack.contains(symbol) {
                     return Err(expression_lowering_error(
                         root,
@@ -6550,7 +6547,8 @@ fn lower_body_term_inner(
                 body = inner;
             }
             if erased_parameters.len() == arguments.len() {
-                if stack.contains(symbol) {
+                let recursive_callee = admitted_recursive_member(semantic, symbol);
+                if !recursive_callee && stack.contains(symbol) {
                     return Err(expression_lowering_error(
                         root_symbol,
                         "direct_call_cycle",
@@ -6578,6 +6576,14 @@ fn lower_body_term_inner(
                             branch_remap,
                         )?);
                     }
+                }
+                if recursive_callee {
+                    return Ok(RuntimeExpr::Call {
+                        callee: Box::new(RuntimeExpr::DeclarationRef {
+                            symbol: symbol.to_string(),
+                        }),
+                        args: values,
+                    });
                 }
                 let mut inner_remap = branch_remap.cloned().unwrap_or_default();
                 for erased in &erased_parameters {
@@ -6654,6 +6660,11 @@ fn lower_body_term_inner(
         ))),
         CheckedCoreBodyTerm::DirectDeclarationCall { symbol, level_args } => {
             reject_level_args(root_symbol, level_args)?;
+            if admitted_recursive_member(semantic, symbol) && declarations.contains_key(symbol) {
+                return Ok(RuntimeExpr::DeclarationRef {
+                    symbol: symbol.to_string(),
+                });
+            }
             if stack.contains(symbol) {
                 return Err(expression_lowering_error(
                     root_symbol,
