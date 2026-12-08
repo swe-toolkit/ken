@@ -2104,8 +2104,9 @@ impl ComputationalIHTemplateCollector<'_> {
                         .zip(&inductive.constructors)
                         .enumerate()
                 {
-                    let method_type = ken_kernel::inductive::method_type(
+                    let method_type = crate::omega_erasure::method_type_node(
                         self.env,
+                        context,
                         inductive,
                         branch_ordinal,
                         motive,
