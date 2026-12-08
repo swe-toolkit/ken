@@ -152,3 +152,7 @@ spec change.
   the five I rows on chronology only. No named row is claimed to witness the
   expression route, and the route is not claimed dead. The T rows are parity
   witnesses only; they stay green under both reverts.
+- Static selection excludes S2570 case 1, S2045 case 1, and S4090/S4793
+  case 0 on both measured tips, while live lowering emits under each case.
+  The discrepancy is unexplained; these cases are not claimed dead.
+  See the Architect ruling `evt_wn7h8375fr6f`.
