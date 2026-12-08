@@ -609,16 +609,29 @@ are pinned by known answers instead, as the validation in §7 describes.
    `crc32_value`; and two checked laws, `crc32_update_append` and
    `crc32_append`. The bit and octet steps and the Boolean and integer
    helpers are private.
-2. **Derivation.** `Bool`, `List`, `Int` and Varint's `Octet` are
+2. **Source map.**
+
+   | Reader task | Section |
+   |---|---|
+   | Read the register and its bit order | [The register](#the-register) |
+   | Check the bit step against the polynomial | [Bit and octet steps](#bit-and-octet-steps) |
+   | Compute a checksum in one shot or in chunks | [Computing a checksum](#computing-a-checksum), [§3](#3-using-it) |
+   | Store or compare a checksum | [Reading a checksum](#reading-a-checksum), [§3](#3-using-it) |
+   | Read the two laws | [The laws](#the-laws) |
+   | Follow the proofs | [§4](#4-laws--proofs) |
+   | See why the register is Boolean | [§5](#5-design-notes) |
+   | Check trust and validation | [§7](#7-trust--derivation), items 4 and 5 |
+
+3. **Derivation.** `Bool`, `List`, `Int` and Varint's `Octet` are
    existing carriers. The register update is structural recursion on the
    input list over the private Boolean step. `crc32_value` uses the
    built-in `add_int` and `mul_int`. The proofs use `Refl`, the recursive
    law and `cong` only; the usage example also uses `trans`.
-3. **Trusted-base delta.** Zero: both laws have checked proof bodies, and
+4. **Trusted-base delta.** Zero: both laws have checked proof bodies, and
    the package adds no `Axiom`, postulate, primitive or foreign
    operation. Inherited trust from the prelude and the providers stays
    distinct from local trust.
-4. **Validation.** The
+5. **Validation.** The
    [CRC-32 seed](../../../../conformance/stdlib/protocol-encoding/seed-crc32.md)
    states four known answers: the empty input, the `123456789` check value
    and its stored octets, a pair of inputs that differ in one bit, and a
