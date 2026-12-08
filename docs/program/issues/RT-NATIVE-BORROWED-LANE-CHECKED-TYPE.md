@@ -126,3 +126,15 @@ the borrowed table outside `lower_borrowed_match`.
   routed through 801. **New stop C-d:** with the field implemented,
   either counterexample still refuses (the Architect names the other Trap
   producer), or either mutation reddens no row.
+- **D-a disposed under D-b; m1 struck** (Architect `evt_4genxgq8v8j8n`,
+  adopted). AC-2 no longer requires m1 to redden a row, and stop C-d no
+  longer applies to m1. The `source.rs:4533` conjunct stays in the patch,
+  fail-closed. m2, m3, m4, the off-by-one control and the erasure pin are
+  still owed. **GAP-BL1** (verbatim): "source.rs:4533 conjunct: P1
+  reached the source carried reader 1,330 times across 89
+  rt_parity_native tests, only with effect-operation dispatch families
+  (Coproduct, FSOp, ConsoleOp, ClockOp, EntropyOp), none with a borrowed
+  constructor identity, so no admission depends on it. A `List Bool`
+  witness at a process-object shape routes to joins.rs:801 (origin 787).
+  The conjunct is retained fail-closed; no executable witness pins it."
+  GAP-BL1 does not hold landing.
