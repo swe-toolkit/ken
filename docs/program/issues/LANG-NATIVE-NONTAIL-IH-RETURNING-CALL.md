@@ -61,21 +61,30 @@ never a jump back to the loop.
 - **AC-0 (D0, Architect, before code).** Rule the callable target: where
   the entry continuation is recorded, the call and return ABI of the
   recursor, and how a returning call composes with the active frame.
-  Before that ruling, Spec and Language establish one checked spelling of
-  the AC-2 fold (below). If none checks, stop and return to the Steward.
+  Before that ruling, Language and Spec build the AC-2 witness and
+  measure its discrimination on the pre-NONTAIL base (AC-2 item 3).
 - **AC-1.** The ten px10 tests in the rescope list pass as they did
   before C (14/14), and P2 and P9 native-build and print 12, byte-equal
   to `ken run` in stdout, stderr and status.
-- **AC-2 (Research's witness).** The argv_pipe drain shape with an
-  op-logging fold that is not a monad morphism between the recursion and
-  the driver. Native output equals `ken run`, and the full op log
-  survives. **Settled input, not yet met:** no checked spelling of a
-  logging, resuming fold exists at `f7ac`. Spec found none
-  (`evt_4thf238x2kcjt`). Language's three probes failed with E0012
-  (`elim_ITree` unbound), E0016 (StructuralResultOutOfScope) and K0014
-  (SCT idempotent self-loop) (`evt_zy8jnh4k0m7h`). This row also takes
-  over A+C's partner row and its M-k mutation, which left A+C as GAP-3
-  (no fold-preservation witness; Steward `evt_5rq42f1j4c7tp`).
+- **AC-2 (Research's witness; Architect `evt_1qj5r6xg6gk3j`).** The
+  checked fold is the fuel form `fold_log_fuel` in that ruling (`ken
+  check` rc 0 at `fc2960e97`). It applies `k r` and recurses on the
+  `Nat` fuel, so it needs no selector for `k` and no elaborator change.
+  1. The witness is the argv_pipe drain recursion over a user effect
+     tree `ITree DrainOp drain_response A`, sequenced with `bind` so the
+     carried IH sits in a `bind`-rebuilt Vis (origin 1720). A fold of
+     that shape consumes it, with fuel of at least the op count plus 1,
+     before the host driver.
+  2. Pass: native equals `ken run` in stdout, stderr and status, with
+     every log line present and in order.
+  3. Discrimination (AC-0, unmeasured): on the pre-NONTAIL base the
+     witness reaches C's refusal (`core.rs:16322`, or the re-anchored
+     site) with no artifact. A witness that native-builds on base is not
+     evidence; change its shape until it refuses there.
+  4. A fuel-starved control (fuel below the op count) prints a
+     truncated log under both `ken run` and native.
+  This row also takes over A+C's partner row and its M-k mutation (A+C
+  GAP-3; Steward `evt_5rq42f1j4c7tp`).
 - **AC-3.** Reverting the returning call puts the AC-1 rows back to C's
   refusal at `core.rs:16322` with no artifact, and the AC-2 row does not
   pass. Restore byte-identically.
