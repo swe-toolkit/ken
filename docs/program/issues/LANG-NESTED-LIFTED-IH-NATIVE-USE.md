@@ -90,3 +90,156 @@ change.
     the Match "scrutinee is not a constructor value" emission refusal
     turned into runs or ruled boundaries;
   - C1 relation 6 and the IH-marker sentinel, under both selections.
+- **Route and increments** (Architect D0 `evt_2gcxmqj3nztbc`, D1
+  `evt_n1m9r9ca7rx2`, D2 `evt_616x9e343ec1k`; adopted by the Steward).
+  Direct elimination; mixed constructors admitted (Adversary repro at
+  12). Increment A: rules 1, 1b and 2, per-binder slot retention, the
+  mixed-constructor row; a reached rule-3 leaf still refuses E0074.
+  Increment B: the lifted-host re-entry slot carrier, with r3in at 17,
+  r3in-swap at 99, and C2, R2 and tl where they reach a rule-3 leaf,
+  plus the leaf, wrong-frame and wrong-element mutation controls.
+- **Ownership of increment B** (Steward, on D2). Language builds both
+  increments on this WP, native lowering half included. Runtime QA
+  reviews the ken-runtime native lowering half (the guard and the
+  lifted-host seating) at the exact tip, in addition to Language QA. No
+  Runtime child.
+- **Protocol-only child propagation** (Architect evt_5gegr0d0kd024;
+  Steward evt_676401fapk23e). The tl stop is a pre-existing ken-runtime
+  defect. A strict consumer materializes a protocol-only child operand
+  (Trap or backedge) instead of propagating it. The fix is a single
+  `protocol_only_child` helper, keyed on `boundary_disposition() ==
+  ProtocolOnly` and applied at every strict consumer before transfer.
+  It lands as the separate first commit of increment A, under the same
+  split: Language builds it, and Runtime QA reads it at A's tip. New
+  rows:
+  - D3 and D5 each reach native 12, matching the interpreter. Both are
+    shown red at f076261ed.
+  - Removing the helper at the Call site reddens D3; removing it at the
+    Construct site reddens D5.
+  - A named no-mask control still traps natively.
+  - `abort_borrowed_match` is unchanged.
+  - All 18 `transfer_into_carrier` sites are classified in the handoff.
+
+  The §1a count stays at 1.
+- **N0003 is a correct refusal; fail closed on the invocation leak**
+  (Architect evt_342jen8fjrskt). A source machine that exits through a
+  `Complete` path with a recursive invocation it entered still open
+  leaks it onto `active_recursive_invocations`. The same leak makes
+  checkpoint b861b0b8f miscompile M4 (native 10, interpreter 12), so
+  b861b0b8f is not handed off as is. The withdrawn transport candidate
+  (make the IH layer copy the frame tuple) is not applied. Increment A
+  adds the ruled depth guard at both machine entries
+  (`lower_source_machine` and the direct entry near source.rs:3625; not
+  the re-entry near 2505). Acceptance for A:
+  - Each of the 16 probes is refused or gives native equal to the
+    interpreter. M4 is among them, with native 12 or a refusal.
+  - Removing the guard brings M4 back to native 10.
+
+  The positive fix is the next increment and is ruled from the M4 trace
+  of the leaking `Complete` exit. It must not change either invocation
+  stamp. The §1a count goes from 1 to 2.
+- **§1b inventory** (Architect D2; fires at the third entry):
+  1. Rule 3 leaf cannot be seated: slot identity is keyed on
+     (own-frame case, position), and the leaf needs element-from-G with
+     target-frame-F.
+  2. Host-member attempt mutated shared native plans, then fell back
+     without them. Keyed on attempt-path plan state
+     (evt_342jen8fjrskt).
+  3. Source machine exits through a `Complete` path with an entered
+     recursive invocation still open, so its return continuation is
+     never walked and the invocation stack stays polluted. Keyed on
+     which exit the machine takes, not on the invocation's dynamic
+     extent (evt_342jen8fjrskt).
+  4. Non-tail recursive call under a lifted-constructor arm, reached
+     through a resumed direct call, emitted as a tail backedge. Keyed on
+     the producer's tail classification, not the consumer's position
+     (P2/P9; Architect evt_3p1c2gjysvda8).
+  5. Plans-path first-unfolding inline of a callee that owns no
+     template leaves a recursive self-call whose closure argument cannot
+     be resolved (t2e N0001, onset b861b0b8f). Keyed on whether plans are
+     present, not on whether the member owns a template (Architect
+     evt_1hpms4130qjdp).
+
+  §1b fired at three entries (Architect evt_5py00sv9b5xf5). Entries 2
+  and 3 share one predicate: lowering state that is shared across a
+  lowering attempt is changed on a path, and restoring it is tied to one
+  exit of that path instead of the path's whole extent. Entry 1 is
+  independent (static code identity) and stays with increment B,
+  unchanged.
+- **Increment A recut: one closure over every `Complete` exit**
+  (Architect evt_5py00sv9b5xf5). A source machine leaves
+  `active_recursive_invocations` exactly as it found it on every exit.
+  The guard at `1544d8906` stays as written. The positive fix sends all
+  `SourceMachineExit::Complete` returns through one helper. When the
+  pending continuation holds a `CheckedRecursiveInvocationReturn`, the
+  helper either lowers through that frame or refuses; the class trace
+  chooses which. A scope-guard pop or truncate back to the entry depth
+  is forbidden. Acceptance adds two rows to the A rows above:
+  - Every `Complete` site the trace shows leaking has a probe that
+    reaches it and gives native equal to the interpreter, or a refusal.
+  - Reverting the helper at any one of those sites brings back the guard
+    refusal or a wrong value.
+
+  Everything already proved stays: the protocol-only child helper, the
+  transactional fallback, the guard and the moved rows. A later stop on
+  another `Complete` exit falls under this closure and is not a fourth
+  inventory entry; a stop on a different mechanism is. The §1a count
+  stays at 2.
+- **Increment A positive fix ruled** (Architect evt_3p1c2gjysvda8), on
+  `1544d8906`, `source.rs` only, guard kept:
+  - `SourceCallOutcome::resume_with_value` replaces the three
+    call-outcome `Complete(called)` returns in `source_call_state`. The
+    transport arms are unchanged.
+  - A `RecursiveBackedge` that reaches `ConstructArgument` refuses
+    (PlannerInvariant) instead of being forwarded.
+
+  Acceptance: M0, M4, M5, P1 and P3 give native 12; P2 and P9 refuse
+  with the new diagnostic and produce no artifact; the other nine rows
+  are byte-identical. Reverting the helper at 5211 brings M4 back to the
+  N0003 refusal. Restoring the forward brings back P2 11 and P9 10. The
+  scoped lowering unit tests run, and a test that reaches the new
+  refusal is a stop for the Architect, not a reason to relax it.
+- **Increment C (Steward, entry 4).** Its own increment after B, built
+  by Language with Runtime QA reading the native half. It does not ride
+  with B, because B seats entry 1's slot identity and entry 4 is a
+  producer tail classification; one candidate would carry two
+  mechanisms. C opens with a trace of the emission that mints the
+  `RecursiveBackedge` arriving at `Suc` origins 16 and 17, and the
+  Architect rules the fix from that trace. Until C lands, P2 and P9
+  refuse. §1b next fires at entry 6.
+- **t2e stop** (Architect evt_1hpms4130qjdp): onset b861b0b8f, not the A
+  positive fix `33f9ad64a`, which is kept as is. The Architect measures a
+  candidate (fallback uses the plans path only when the member owns a
+  computational-IH template) before ruling. The §1a count goes from 2
+  to 3. The third-stop research read goes to the Research seat, which is
+  required (operator 2026-12-08); it is not discharged by the
+  Architect's own read.
+- **t2e ruled** (Architect evt_2vfae9ws8n9t8, with Research advisory
+  evt_5a9rvfevq2njj): one hunk on `33f9ad64a` in `erasure.rs`
+  `lower_host_closure`, fallback arm. The plans walk runs only when
+  `plans.owner_has_computational_ih(&symbol)`; every other member takes
+  `lower_symbol`, as before b861b0b8f. The trial copy, its commit-on-Ok
+  and `source.rs` are unchanged. Acceptance: t2e native 12; the 16 A
+  rows and the named rows unchanged (P2 and P9 refuse with the ConstructArgument
+  N0003); dropping the guard brings back the t2e N0001. The §1a count
+  stays at 3; the next re-trigger is at 6.
+
+  §1b reading adopted from Research: three predicates, not one.
+  P-attempt (entry 2) is closed by the transaction. P-route (entry 5)
+  is independent: the inline-or-call choice is keyed on which walk
+  runs, not on the callee. P-terminal (entries 3 and 4) is plausibly one
+  predicate; C's opening trace decides whether the `RecursiveBackedge`
+  mint reads the composed continuation, and if not, C's fix is one
+  terminal-decision seam with the ConstructArgument refusal kept as the
+  guard.
+- **Increment D (Steward, probe X3, P-route on the plans walk).** Its
+  own increment after C, built by Language with Runtime QA reading the
+  native half. X3 (`/workspaces/ken/tmp/architect-x1/X3.ken`) is a
+  template-owning member that reaches the plans walk's first-unfolding
+  inline of the recursive, template-less `bumpm`; the interpreter gives
+  12, native refuses with the `ClosureArgument` N0001. It is not a
+  regression and A does not own it. The fix makes inline-or-call a
+  property of the callee, decided the same way on every walk: a
+  recursive callee is never first-unfolded. Acceptance: X3 native 12;
+  t2e and the A rows unchanged. It stays out of C because C is
+  P-terminal and D is P-route; one candidate would carry two mechanisms.

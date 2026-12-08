@@ -16,12 +16,15 @@ origin: "Operator 2026-12-06: \"we do need to support full floating point in JSO
 
 ## Objective
 
-`Data.Serialization.Json` represents every finite JSON number: integers
-as today, and fractional or exponent numbers as IEEE binary64 `Float`.
-Two platform conversions, text to `Float` and `Float` to text, become
-registered primitives that the trusted base names. `JsonCodec`'s laws
-stay proved at zero trust over the extended carrier. Client witness:
-`kv_service` JSON bodies, through the JSON text codec.
+`Data.Serialization.Json` represents integers as it does today, and
+represents fractional or exponent numbers as IEEE binary64 `Float`
+whenever the value rounds to a finite binary64. Text whose value falls
+outside that range, such as `1e400`, gets the out-of-range result that
+AC-0 rules. It never becomes a JSON number. Two platform conversions,
+text to `Float` and `Float` to text, become registered primitives that
+the trusted base names. `JsonCodec`'s laws stay proved at zero trust over
+the extended carrier. Downstream client, not acceptance: `kv_service`
+JSON bodies, once a later WP bridges the octet text codec to `Json`.
 
 ## Settled inputs (main `93570cfe8`)
 
@@ -39,8 +42,14 @@ stay proved at zero trust over the extended carrier. Client witness:
 - **The carrier.** `JsonNumber : Int` is the only number constructor
   (`spec/50-stdlib/71-serialization.md` §1.1). The token codec treats
   number payloads as opaque, so a float payload adds no proof
-  obligation that inspects it. The JSON character layer, including
-  number-text conversion, is deferred (§1, `:194`).
+  obligation that inspects it.
+- **The octet text codec is landed and out of scope** (Steward
+  amendment, 12-08, on spec-leader evt_4pszbzj56h3dd). `JsonText`
+  (`catalog/packages/Data/Serialization/JsonText.ken.md`, main
+  `b46fb87b9`) has its own carrier, `TextNumber : List Octet`. It admits
+  integral spellings only and does not convert to or from `Json` (spec
+  71 §2). This WP does not touch it. A later WP will admit fractional
+  and exponent spellings there and bridge them to `Json`.
 - **Known consumers of the carrier:** `JsonCodec.ken.md`,
   `conformance/stdlib/serialization/seed-json-token-codec.md`,
   `crates/ken-elaborator/src/r_layer_tests/cat_tier_e_json_import.rs`.

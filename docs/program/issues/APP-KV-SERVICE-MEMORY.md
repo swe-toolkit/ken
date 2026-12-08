@@ -36,7 +36,9 @@ Client: the stateful-service half of the practical client pair.
   `RefusedBodyTooLarge`) and `render_response r ok`. `response_ok`
   depends only on status, reason and fields, not the body, and each
   conjunct is `IsTrue b = Equal Bool b True`, so a fixed status, reason
-  and field list is discharged by `refl` once for every body.
+  and field list is discharged once for every body by the closed
+  reflexivity proof `Proved`, not the kernel `Refl` (Steward amendment
+  evt_1mxr2sezdr9ch).
 - **JSON.** `Data.Serialization.JsonText` (lands with the JSON-TEXT
   catalog child) exports `read : List Octet → Result TextError (Pair
   JsonText (List Octet))` and `render`. Numbers keep integral spellings;
@@ -105,8 +107,9 @@ scanner of its own.
 
 - The glue needs a law, or a law in the example needs a trusted fact
   about `UInt8`: that is TCB growth for the operator.
-- A fixed response's `response_ok` does not reduce to `refl`, or the
-  service needs a host operation `line_service` does not use.
+- A fixed response's `response_ok` needs anything but `Proved` in each
+  conjunct, or the service needs a host operation `line_service` does
+  not use.
 
 Checks: 4 fired: wrote the two obligations the slice needs at
 `6dc437073`. `response_ok` (Message `:137`) has no body conjunct and
