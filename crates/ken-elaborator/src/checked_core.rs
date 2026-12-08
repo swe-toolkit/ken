@@ -4613,6 +4613,11 @@ fn term_has_dependent_sigma(cursor: &mut CanonicalCursor<'_>) -> Result<bool, St
             cursor.read_u64()?;
             Ok(false)
         }
+        "int_lit" => {
+            let len = cursor.read_len()?;
+            cursor.read_exact(len)?;
+            Ok(false)
+        }
         "const" | "ind_former" | "constructor_ref" => {
             decode_stable_symbol(cursor)?;
             skip_levels(cursor)?;
@@ -5567,6 +5572,11 @@ fn term_contains_free_var(cursor: &mut CanonicalCursor<'_>, target: usize) -> Re
                 .map_err(|_| format!("variable index {raw} does not fit usize"))?;
             Ok(index == target)
         }
+        "int_lit" => {
+            let len = cursor.read_len()?;
+            cursor.read_exact(len)?;
+            Ok(false)
+        }
         "const" | "ind_former" | "constructor_ref" => {
             decode_stable_symbol(cursor)?;
             skip_levels(cursor)?;
@@ -6071,6 +6081,36 @@ mod tests {
         let second = decode_int_lit(&mut cursor).expect("second literal must decode cleanly");
         assert_eq!(second, BigInt::from(-7));
         assert_eq!(cursor.remaining(), 0);
+    }
+
+    // Durable invariant: each walker consumes a whole literal, but not the
+    // following term, and reports no variable or dependent sigma in the leaf.
+    fn assert_int_lit_walk(walk: impl Fn(&mut CanonicalCursor<'_>) -> Result<bool, String>) {
+        let table = StableSymbolTable::new();
+        for n in [BigInt::from(0), BigInt::from(-1) << 130] {
+            let mut out = CanonicalSink::new();
+            encode_term(&Term::IntLit(n), &table, &mut out).unwrap();
+            let mut bytes = out.finish();
+            let literal_len = bytes.len();
+            assert!(walk(&mut CanonicalCursor::new(&bytes[..literal_len - 1])).is_err());
+
+            let mut tail = CanonicalSink::new();
+            encode_term(&Term::var(0), &table, &mut tail).unwrap();
+            bytes.extend(tail.finish());
+            let mut cursor = CanonicalCursor::new(&bytes);
+            assert_eq!(walk(&mut cursor), Ok(false));
+            assert_eq!(cursor.pos, literal_len);
+        }
+    }
+
+    #[test]
+    fn free_var_walk_consumes_int_lit_as_closed_leaf() {
+        assert_int_lit_walk(|cursor| term_contains_free_var(cursor, 0));
+    }
+
+    #[test]
+    fn dependent_sigma_walk_consumes_int_lit_as_non_sigma_leaf() {
+        assert_int_lit_walk(term_has_dependent_sigma);
     }
 
     fn decl_symbol(name: &str) -> StableSymbol {
