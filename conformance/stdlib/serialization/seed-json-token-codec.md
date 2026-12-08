@@ -3,18 +3,21 @@
 Format: `../../README.md`.
 Spec: `spec/50-stdlib/71-serialization.md` §1.
 
-These authored source-shaped cases target the prospective
-`Data.Serialization.JsonCodec` module. They cover all six `Json`
+These authored source-shaped cases are structured expectations for the
+catalog module `Data.Serialization.JsonCodec`
+(`catalog/packages/Data/Serialization/JsonCodec.ken.md`), over the
+`Data.Serialization.Json` carrier whose numbers are the tagged
+`JsonNumeric` payload of spec 71 §1.1. They cover all six `Json`
 constructors, ordered array and object token output, duplicate object
 members, the four generic laws, and typed malformed-input results. A
 closed law application exercises a public theorem; it does not replace
 its generic proof.
 
-Architect D0 `evt_yttamsdpp9nh` reports that its development and seed
-controls checked in scratch. That is Architect-reported evidence, not
-execution of this seed against a shipped module. The codec is not
-claimed as a catalog delivery, and no Cargo test, CI result, publication,
-or `trusted_base()` measurement is claimed here.
+The conformance corpus has no executable seed runner, and no execution
+of this seed is claimed here. Architect D0 `evt_yttamsdpp9nh` reported
+that the codec's development and these seed controls checked in
+scratch; that is reported evidence, not a seed execution. No Cargo test,
+CI result, publication, or `trusted_base()` measurement is claimed here.
 
 ## Shared fixtures and positive assertions
 
