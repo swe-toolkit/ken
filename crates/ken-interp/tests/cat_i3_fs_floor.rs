@@ -172,7 +172,6 @@ fn full_authority_drives_virtual_fs_path_arms_with_exact_state_and_trace() {
             EvalVal::Ctor {
                 id: env.fs.create_new_id,
                 args: Default::default(),
-                slot: 0,
             },
             bytes(b"one"),
         ],
@@ -221,7 +220,6 @@ fn full_authority_drives_virtual_fs_path_arms_with_exact_state_and_trace() {
             EvalVal::Ctor {
                 id: env.console.false_id,
                 args: Default::default(),
-                slot: 0,
             },
             bytes(b"root/sub"),
         ],
@@ -288,7 +286,6 @@ fn named_errors_and_write_gate_are_total_and_discriminating() {
             EvalVal::Ctor {
                 id: env.fs.create_new_id,
                 args: Default::default(),
-                slot: 0,
             },
             bytes(b"new"),
         ],
@@ -304,7 +301,6 @@ fn named_errors_and_write_gate_are_total_and_discriminating() {
             EvalVal::Ctor {
                 id: env.console.false_id,
                 args: Default::default(),
-                slot: 0,
             },
             bytes(b"root/nonempty"),
         ],
@@ -322,7 +318,6 @@ fn named_errors_and_write_gate_are_total_and_discriminating() {
             EvalVal::Ctor {
                 id: env.fs.create_new_id,
                 args: Default::default(),
-                slot: 0,
             },
             bytes(b"no"),
         ],

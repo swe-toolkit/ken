@@ -1,7 +1,8 @@
 //! Reference interpreter: core terms → values (`spec/40-runtime/42-evaluation.md`).
 //!
-//! Strategy: environment-based CBV with sharing via the K3 content-addressed
-//! store. Reduction rules per §1: β, Σ-β, ι, δ, obs (cast/Eq/quotient), prim.
+//! Strategy: environment-based CBV with shared evaluator values. K3 interning
+//! is explicit at publication. Reduction rules per §1: β, Σ-β, ι, δ, obs
+//! (cast/Eq/quotient), prim.
 //! Branch laziness: eliminator methods held unevaluated; only the scrutinee-
 //! selected method (ι) fires.
 //!
@@ -14,7 +15,8 @@
 //!   but its store image (`Value::BigInt { sign, limbs }`) is a K3-interned
 //!   compound (content-addressed like `Ctor`/`Pair`), not an immediate; `to_rt`
 //!   bridges the two representations.
-//! - Compound data (`Ctor`, `Pair`, `Closure`) — K3-interned, carry a `SlotId`.
+//! - Compound data (`Ctor`, `Pair`) — no slot during evaluation; interning
+//!   happens only on publication. `Closure` values cannot be published.
 //! - Type-former values (`TypeUniverse`, `OmegaUniverse`, `PiTy`, `SigmaTy`,
 //!   `QuotTy`, `IndFormerVal`, `IndTypeApp`, `OpaquePrimType`) — not K3-interned; type
 //!   equality is limited to canonical values admitted by C5.
@@ -73,7 +75,22 @@ use num_traits::ToPrimitive;
 
 // Re-export the slot-id type used by the K3 store.
 pub type SlotId = u64;
-const NULL_SLOT: SlotId = 0;
+
+/// Outcome of publishing an evaluated value to the K3 store
+/// (41 §2.1, §3b; 44 §2). The only site where an interpreter
+/// value acquires a slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Publication {
+    /// A closure-free compound: its whole-value canonical bytes occupy one slot.
+    Slot(SlotId),
+    /// A scalar immediate: representable, but it has no slot.
+    Immediate,
+    /// Not publishable: a closure anywhere in the graph (41 §2.1), or
+    /// Unknown, Neutral or a type value. Refused before any byte, hash or slot.
+    Refused,
+    /// The declared K3 limit was hit (44 §2). Also recorded in `capacity_error`.
+    CapacityExhausted { limit: u64, current: u64 },
+}
 
 /// Erased transparent bodies classified during one outermost [`eval`].
 ///
@@ -111,7 +128,7 @@ pub struct EvalStore {
     /// Maps opaque postulate GlobalId → the EvalVal it represents.
     /// Filled by tests/driver that have access to ElabEnv.num_values.
     pub num_values: HashMap<GlobalId, EvalVal>,
-    /// Propagates a `CapacityExhausted` error from the intern helper (`44 §2`).
+    /// Records a `CapacityExhausted` error from `publish` (`44 §2`).
     /// Set when the store's soft limit is hit; callers must not silently drop it.
     pub capacity_error: Option<(u64, u64)>,
     /// Generic `List` constructor IDs needed by the `String ↔ List Char`
@@ -173,6 +190,22 @@ impl EvalStore {
     pub fn intern(&mut self, v: &RtValue) -> InternResult {
         self.k3.intern(v)
     }
+
+    pub fn publish(&mut self, val: &EvalVal) -> Publication {
+        let Some(rt) = to_rt(val) else {
+            return Publication::Refused;
+        };
+        if !rt.is_compound() {
+            return Publication::Immediate;
+        }
+        match self.k3.intern(&rt) {
+            InternResult::New(s) | InternResult::Hit(s) => Publication::Slot(s),
+            InternResult::CapacityExhausted { limit, current } => {
+                self.capacity_error = Some((limit, current));
+                Publication::CapacityExhausted { limit, current }
+            }
+        }
+    }
 }
 
 /// An evaluation environment: values indexed by de Bruijn depth.
@@ -223,21 +256,19 @@ pub enum EvalVal {
     // value over two `Int`/`BigInt` fields, not a scalar immediate — no
     // `DecimalVal` case here anymore (the native primitive was removed).
 
-    // --- Compound data values (K3-interned; slot_id uniquely identifies content) ---
-    /// Fully-applied constructor: `cₖ v̄`.  `args` holds ALL applied arguments
-    /// (params then ctor-specific); `slot` is the K3 store slot id.
+    // --- Compound evaluator values (no K3 identity during evaluation) ---
+    /// Fully-applied constructor: `cₖ v̄`. `args` holds ALL applied arguments
+    /// (params then ctor-specific).
     Ctor {
         id: GlobalId,
         args: Rc<Vec<EvalVal>>,
-        slot: SlotId,
     },
-    /// Dependent pair `(v₁, v₂)` (Σ-type intro); K3-interned.
+    /// Dependent pair `(v₁, v₂)` (Σ-type intro).
     Pair {
         fst: Rc<EvalVal>,
         snd: Rc<EvalVal>,
-        slot: SlotId,
     },
-    /// Closure `⟨λ(x:A).t ; ρ⟩`; K3-interned by `(code_id, captured_env_slots)`.
+    /// Ordinary closure `⟨λ(x:A).t ; ρ⟩`; refused at publication.
     /// `code_id` is assigned by `EvalStore::assign_code_id` — a sequential integer
     /// keyed on the body `Term` by structural equality, so distinct bodies always
     /// produce distinct ids with no collision (not a digest/hash of Debug output).
@@ -245,7 +276,6 @@ pub enum EvalVal {
         body: Rc<Term>,
         captured: Rc<Env>,
         code_id: u64,
-        slot: SlotId,
     },
     /// K1.5 W-style (Π-bound) recursive-position IH, deferred until applied to
     /// its `nb` branch arguments. The kernel's term-level IH for such a
@@ -368,9 +398,8 @@ fn to_rt(val: &EvalVal) -> Option<RtValue> {
         // ⛔ **A closure is REFUSED, transitively and unconditionally.**
         // `spec/40-runtime/41-values.md §2.1`: an ordinary closure is not
         // persistable, and refusal must happen **before** canonical bytes, a
-        // digest, or a slot exist. `None` is that refusal — the caller maps it
-        // to `NULL_SLOT`, i.e. *no slot was minted*, which is an absence rather
-        // than an identity.
+        // digest, or a slot exist. `None` becomes `Publication::Refused`;
+        // no slot was minted.
         //
         // ⛔ Note what is deliberately NOT here: no `code_id` is emitted as a
         // stand-in, no captured environment is interned on its own, and no
@@ -381,7 +410,7 @@ fn to_rt(val: &EvalVal) -> Option<RtValue> {
         // ⚠ Refusing the whole closure — rather than its unrepresentable
         // captures — is what makes this transitive: a closure nested as a
         // record field or constructor argument fails its parent's
-        // `cap_fields.len() == args.len()` check above, so the parent is refused
+        // `fields.len() == args.len()` check above, so the parent is refused
         // too. The recursion carries the refusal outward without a second
         // mechanism.
         EvalVal::Closure { .. } => None,
@@ -548,79 +577,29 @@ mod nfc_construction_tests {
     }
 }
 
-/// Intern a K3-compatible `EvalVal` and return its slot id.
-/// Returns `NULL_SLOT` if the value is not internable (type values, etc.).
-/// On `CapacityExhausted`, records the error in `store.capacity_error` (44 §2
-/// loud-never-silent) instead of silently collapsing to `NULL_SLOT`.
-fn intern(val: &EvalVal, store: &mut EvalStore) -> SlotId {
-    let rt = match to_rt(val) {
-        Some(r) => r,
-        None => return NULL_SLOT,
-    };
-    if !rt.is_compound() {
-        return NULL_SLOT;
-    }
-    match store.k3.intern(&rt) {
-        InternResult::New(s) | InternResult::Hit(s) => s,
-        InternResult::CapacityExhausted { limit, current } => {
-            store.capacity_error = Some((limit, current));
-            NULL_SLOT
-        }
-    }
-}
-
-/// Build a fully-applied `Ctor` value and intern it.
-fn make_ctor(id: GlobalId, args: Vec<EvalVal>, store: &mut EvalStore) -> EvalVal {
-    let slot = intern(
-        &EvalVal::Ctor {
-            id,
-            args: Rc::new(args.clone()),
-            slot: NULL_SLOT,
-        },
-        store,
-    );
+/// Build a fully-applied constructor without publishing it.
+fn make_ctor(id: GlobalId, args: Vec<EvalVal>, _store: &mut EvalStore) -> EvalVal {
     EvalVal::Ctor {
         id,
         args: Rc::new(args),
-        slot,
     }
 }
 
-/// Build a `Pair` value and intern it.
-fn make_pair(fst: EvalVal, snd: EvalVal, store: &mut EvalStore) -> EvalVal {
-    let slot = intern(
-        &EvalVal::Pair {
-            fst: Rc::new(fst.clone()),
-            snd: Rc::new(snd.clone()),
-            slot: NULL_SLOT,
-        },
-        store,
-    );
+/// Build a pair without publishing it.
+fn make_pair(fst: EvalVal, snd: EvalVal, _store: &mut EvalStore) -> EvalVal {
     EvalVal::Pair {
         fst: Rc::new(fst),
         snd: Rc::new(snd),
-        slot,
     }
 }
 
-/// Build a `Closure` value, assign a unique `code_id` for its body Term, and
-/// intern the result in the K3 store.
+/// Build a closure with a `code_id` for its body Term, for evaluator use only.
 fn make_closure(body: Rc<Term>, captured: Rc<Env>, store: &mut EvalStore) -> EvalVal {
     let code_id = store.assign_code_id(&body);
-    let slot = intern(
-        &EvalVal::Closure {
-            body: body.clone(),
-            captured: captured.clone(),
-            code_id,
-            slot: NULL_SLOT,
-        },
-        store,
-    );
     EvalVal::Closure {
         body,
         captured,
         code_id,
-        slot,
     }
 }
 
@@ -1751,7 +1730,6 @@ mod ds5b_cast_regular_tests {
         EvalVal::Ctor {
             id: GlobalId(18),
             args: Rc::new(vec![]),
-            slot: NULL_SLOT,
         }
     }
 
@@ -1759,7 +1737,6 @@ mod ds5b_cast_regular_tests {
         EvalVal::Ctor {
             id: GlobalId(19),
             args: Rc::new(vec![index]),
-            slot: NULL_SLOT,
         }
     }
 
@@ -1985,7 +1962,6 @@ mod primitive_type_cast_tests {
         let true_ctor = EvalVal::Ctor {
             id: GlobalId(504),
             args: Rc::new(vec![]),
-            slot: NULL_SLOT,
         };
         assert_eq!(cast_index(EvalVal::Bool(true), true_ctor), EvalVal::Unknown);
     }
@@ -2247,7 +2223,6 @@ mod primitive_type_cast_tests {
         assert!(to_rt(&EvalVal::Pair {
             fst: Rc::new(opaque(int_id.0)),
             snd: Rc::new(EvalVal::Int(0)),
-            slot: NULL_SLOT,
         })
         .is_none());
     }
@@ -2380,12 +2355,11 @@ impl From<BigInt> for EvalVal {
 /// (`18a §5.6.1`) — from a `(coeff, exp)` pair. Used by literal-conversion
 /// call sites outside this crate (`ken-cli`, elaborator test drivers) that
 /// turn an elaborated `NumericLitVal::Decimal` into its `EvalVal`; not
-/// interned here (callers intern via the store when needed).
+/// interned here (callers may publish via the store when needed).
 pub fn decimal_value(mkdecimalpair_id: GlobalId, coeff: BigInt, exp: i32) -> EvalVal {
     EvalVal::Ctor {
         id: mkdecimalpair_id,
         args: Rc::new(vec![EvalVal::from(coeff), EvalVal::Int(exp as i64)]),
-        slot: NULL_SLOT,
     }
 }
 
@@ -3108,7 +3082,6 @@ fn eval_in_erasure_scope(
             EvalVal::Ctor {
                 id: GlobalId(QUOT_CLASS_TYPE_ID),
                 args: Rc::new(vec![tv]),
-                slot: NULL_SLOT,
             }
         }
 
@@ -8142,7 +8115,6 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                                 return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
                                     id,
                                     args,
-                                    slot: NULL_SLOT,
                                 }));
                             }
                         };
@@ -8152,7 +8124,6 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                                 return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
                                     id,
                                     args: Rc::new(vec![op]),
-                                    slot: NULL_SLOT,
                                 }));
                             }
                         };
@@ -8337,7 +8308,6 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                         return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
                             id,
                             args,
-                            slot: NULL_SLOT,
                         }));
                     }
                 }
@@ -11348,9 +11318,7 @@ mod px5b_effect_observation_tests {
             args: Rc::new(vec![EvalVal::Ctor {
                 id: clock.mk_monotonic_instant_id,
                 args: Rc::new(vec![bigint_to_int_val(value)]),
-                slot: NULL_SLOT,
             }]),
-            slot: NULL_SLOT,
         };
         let max = BigInt::from(u64::MAX);
         assert_eq!(decode_deadline(&deadline(max.clone()), &clock), Some(u64::MAX));
@@ -11380,7 +11348,6 @@ mod px5b_effect_observation_tests {
         let ctor = |id: GlobalId, args: Vec<EvalVal>| EvalVal::Ctor {
             id,
             args: Rc::new(args),
-            slot: NULL_SLOT,
         };
         let instant = |args: Vec<EvalVal>| ctor(clock.mk_monotonic_instant_id, args);
         let cancellation = EvalVal::Int(1);
@@ -11476,9 +11443,7 @@ mod px5b_effect_observation_tests {
             args: Rc::new(vec![EvalVal::Ctor {
                 id: inner,
                 args: Rc::new(vec![EvalVal::Int(77)]),
-                slot: NULL_SLOT,
             }]),
-            slot: NULL_SLOT,
         };
 
         // POSITIVE CONTROL: a genuine Deadline decodes.
@@ -11580,9 +11545,7 @@ mod px5b_effect_observation_tests {
             args: Rc::new(vec![EvalVal::Ctor {
                 id: success_id,
                 args: Rc::new(Vec::new()),
-                slot: NULL_SLOT,
             }]),
-            slot: NULL_SLOT,
         };
         let mut host = CaptureHost::new(Vec::new());
         let mut store = EvalStore::new();
@@ -11621,17 +11584,14 @@ mod px5b_effect_observation_tests {
         let returned = |value| EvalVal::Ctor {
             id: ids.ret_id,
             args: Rc::new(vec![value]),
-            slot: NULL_SLOT,
         };
         let success = returned(EvalVal::Ctor {
             id: success_id,
             args: Rc::new(Vec::new()),
-            slot: NULL_SLOT,
         });
         let failure = returned(EvalVal::Ctor {
             id: failure_id,
             args: Rc::new(vec![EvalVal::Int(7)]),
-            slot: NULL_SLOT,
         });
 
         for (tree, expected) in [
@@ -11732,9 +11692,23 @@ mod capacity_tests {
     use super::*;
     use ken_kernel::term::GlobalId;
 
+    #[test]
+    fn immediate_and_refused_publications_do_not_intern() {
+        let mut store = EvalStore::with_capacity_limit(0);
+        let before = store.stats();
+        assert_eq!(store.publish(&EvalVal::Int(1)), Publication::Immediate);
+        assert_eq!(store.publish(&EvalVal::Unknown), Publication::Refused);
+        assert_eq!(store.publish(&EvalVal::Neutral), Publication::Refused);
+        assert_eq!(
+            store.publish(&EvalVal::TypeUniverse(Level::zero())),
+            Publication::Refused
+        );
+        assert_eq!(store.stats().total_interns, before.total_interns);
+        assert_eq!(store.take_capacity_error(), None);
+    }
+
     // conformance: runtime/capacity/loud-at-limit-raises-not-silent (interp layer)
-    // The store's CapacityExhausted must propagate via store.capacity_error —
-    // the silent NULL_SLOT collapse is the bug this guards against (44 §2).
+    // The store's CapacityExhausted must be returned and recorded (44 §2).
     #[test]
     fn interp_loud_capacity_error_not_silent() {
         let mut store = EvalStore::with_capacity_limit(2);
@@ -11742,15 +11716,13 @@ mod capacity_tests {
         let v1 = EvalVal::Ctor {
             id: GlobalId(1),
             args: Rc::new(vec![EvalVal::Int(1)]),
-            slot: NULL_SLOT,
         };
         let v2 = EvalVal::Ctor {
             id: GlobalId(1),
             args: Rc::new(vec![EvalVal::Int(2)]),
-            slot: NULL_SLOT,
         };
-        intern(&v1, &mut store);
-        intern(&v2, &mut store);
+        assert!(matches!(store.publish(&v1), Publication::Slot(_)));
+        assert!(matches!(store.publish(&v2), Publication::Slot(_)));
         assert!(
             store.capacity_error.is_none(),
             "no error expected before limit"
@@ -11760,21 +11732,19 @@ mod capacity_tests {
         let v3 = EvalVal::Ctor {
             id: GlobalId(1),
             args: Rc::new(vec![EvalVal::Int(3)]),
-            slot: NULL_SLOT,
         };
-        intern(&v3, &mut store);
-        let err = store.take_capacity_error();
-        assert!(
-            err.is_some(),
-            "CapacityExhausted must be recorded, not silently dropped (44 §2)"
+        assert_eq!(
+            store.publish(&v3),
+            Publication::CapacityExhausted {
+                limit: 2,
+                current: 2,
+            }
         );
-        let (limit, current) = err.unwrap();
-        assert_eq!(limit, 2);
-        assert_eq!(current, 2);
+        assert_eq!(store.take_capacity_error(), Some((2, 2)));
     }
 
     // conformance: runtime/capacity/at-limit-repeat-does-not-trip (interp layer)
-    // A repeat value must return Hit (not CapacityExhausted) even at the limit —
+    // A repeat must publish to its existing slot even at the limit —
     // the dedup path short-circuits before the limit check (44 §2, §6).
     #[test]
     fn interp_at_limit_repeat_does_not_trip() {
@@ -11782,17 +11752,16 @@ mod capacity_tests {
         let v1 = EvalVal::Ctor {
             id: GlobalId(1),
             args: Rc::new(vec![EvalVal::Int(1)]),
-            slot: NULL_SLOT,
         };
         let v2 = EvalVal::Ctor {
             id: GlobalId(1),
             args: Rc::new(vec![EvalVal::Int(2)]),
-            slot: NULL_SLOT,
         };
-        intern(&v1, &mut store);
-        intern(&v2, &mut store);
-        // At limit: re-interning an existing value must NOT trigger capacity error.
-        intern(&v1, &mut store);
+        let first = store.publish(&v1);
+        assert!(matches!(first, Publication::Slot(_)));
+        assert!(matches!(store.publish(&v2), Publication::Slot(_)));
+        // At limit: publishing an existing value must NOT trigger capacity error.
+        assert_eq!(store.publish(&v1), first);
         assert!(
             store.capacity_error.is_none(),
             "repeat must not trip CapacityExhausted (44 §6 fixed-point partner)"
@@ -11802,7 +11771,7 @@ mod capacity_tests {
 
 // ── F1 bignum conformance tests (`conformance/surface/numbers/seed-f1-bignum-int.md`) ──
 //
-// AC3 (store round-trip) needs the private `to_rt`/`intern` producer, so these
+// AC3 (store round-trip) inspects the private `to_rt` conversion, so these
 // live here rather than in an external `tests/` file (which can only see the
 // `pub` surface). AC1/AC2 (no-wrap totality / independent oracle) are covered
 // externally in `tests/f1_bignum_acceptance.rs` against `prim_reduce`.
