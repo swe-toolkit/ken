@@ -16,9 +16,10 @@ gate.
 Behavior:
   * doc-only: merge immediately.
   * non-doc: if the PR already existed and its latest CI run for this head
-    failed or was cancelled, re-trigger a fresh run. Wait for the latest
-    successful full CI run's duration + 10%, then poll PR checks until they
-    complete. Merge only when the PR's latest CI run is
+    failed or was cancelled, re-trigger a fresh run. Wait briefly
+    (PUBLISHER_FIRST_WAIT_S, default 60s), then poll PR checks every 15s
+    until they complete; stop on the first failing check. Merge only when
+    the PR's latest CI run is
     green AND tested a merge commit whose first parent is the current
     origin/main tip and whose second parent is the routed head. If main has
     moved since that run, close and reopen the PR to re-trigger CI and wait
@@ -774,47 +775,6 @@ retrigger_if_latest_run_red() {
   retrigger_ci_by_reopen "$run_id"
 }
 
-# Size the first wait from the latest successful PR run that lasted at least ten
-# minutes. Cancelled and failed runs stop early or hang, and a doc-mode run is
-# done in about two minutes, so the latest completed run of any kind misjudges
-# a full run (measured: first waits of 121s and 8144s). Too short a wait costs
-# only polls, so with no such run the wait falls back to 60s.
-ci_wait_seconds() {
-  local longest
-  longest="$(gh run list --workflow CI --status success --event pull_request \
-      --limit 20 --json createdAt,updatedAt 2>/dev/null |
-    jq '[.[] | ((.updatedAt | fromdateiso8601) - (.createdAt | fromdateiso8601))
-         | select(. >= 600)] | first // 0' 2>/dev/null)" || longest=0
-  case "$longest" in ''|*[!0-9]*) longest=0 ;; esac
-  if [ "$longest" -gt 0 ]; then
-    printf '%s\n' "$(( (longest * 110 + 99) / 100 ))"
-  else
-    printf '60\n'
-  fi
-}
-
-# The first wait depends on what CI will run. ci.yml classifies the PR's
-# changed paths with scripts/ci-doc-only.py, and a doc-only PR runs only the
-# doc-mode jobs, in about three minutes. Sized from a full run, a doc-only
-# PR's first wait is about an hour of a green PR left unmerged. Prints
-# doc-only or full. Anything it cannot classify is full, which costs only a
-# longer wait.
-pr_change_class() {
-  local classifier base paths_json class
-  classifier="${PUBLISHER_DOC_CLASSIFIER:-$(git rev-parse --show-toplevel 2>/dev/null)/scripts/ci-doc-only.py}"
-  base="$(git merge-base origin/main "$head_sha" 2>/dev/null)" || { printf 'full\n'; return 0; }
-  paths_json="$(mktemp)" || { printf 'full\n'; return 0; }
-  if git diff --name-only "$base" "$head_sha" 2>/dev/null |
-      python3 -c 'import json,sys; json.dump(sys.stdin.read().split(), open(sys.argv[1], "w"))' \
-        "$paths_json" 2>/dev/null; then
-    class="$(python3 "$classifier" "$paths_json" 2>/dev/null)" || class=full
-  else
-    class=full
-  fi
-  rm -f "$paths_json"
-  case "$class" in doc-only) printf 'doc-only\n' ;; *) printf 'full\n' ;; esac
-}
-
 # Checks attach to the commit, not to a run. When a reopen starts a second CI
 # run, the superseded run's cancelled checks stay on the head and read as a
 # failure on every later poll of that SHA. Drop the checks that belong to an
@@ -879,20 +839,42 @@ pending_check_runs_state() {
 # that has just finished.
 STUCK_CHECK_POLLS="${PUBLISHER_STUCK_CHECK_POLLS:-4}"
 
+# After a short first wait, CI may not have posted any check yet, and
+# `gh pr checks` then exits 1 with "no checks reported" (or lists none). Polls
+# of that state
+# to see before giving up: at 15s a poll, forty is ten minutes.
+NO_CHECKS_POLLS="${PUBLISHER_NO_CHECKS_POLLS:-40}"
+
 # Poll the PR's checks until none is pending. Dies on any failing or cancelled
 # check of the latest CI run or of another workflow, after printing the failing
 # jobs' logs (drop_superseded_run_checks). A check that stays pending
 # after its run has completed green ends the wait (pending_check_runs_state).
+# A PR with no checks yet is polled again, up to NO_CHECKS_POLLS times.
 wait_for_green_checks() {
-  local checks_json checks_status pending_count failing failing_count
-  local run_state stuck_polls=0
+  local checks_json checks_status checks_err pending_count failing failing_count
+  local run_state stuck_polls=0 no_checks_polls=0 err_file
   while :; do
     refresh_gh_token
+    err_file="$(mktemp)"
     set +e
-    checks_json="$(gh pr checks "$pr_number" --json name,bucket,state,link)"
+    checks_json="$(gh pr checks "$pr_number" --json name,bucket,state,link 2>"$err_file")"
     checks_status=$?
     set -e
+    checks_err="$(cat "$err_file")"
+    rm -f "$err_file"
+    if { [ "$checks_status" -ne 0 ] && [ "$checks_status" -ne 8 ] &&
+           grep -q 'no checks reported' <<<"$checks_err"; } ||
+       { [ "$checks_status" -eq 0 ] &&
+           [ "$(printf '%s\n' "$checks_json" | jq 'length' 2>/dev/null)" = 0 ]; }; then
+      no_checks_polls=$((no_checks_polls + 1))
+      [ "$no_checks_polls" -lt "$NO_CHECKS_POLLS" ] ||
+        die "PR #$pr_number has no CI checks after $no_checks_polls polls; CI did not start. Not merging."
+      printf 'PR #%s has no checks yet; polling again in 15s.\n' "$pr_number"
+      sleep 15
+      continue
+    fi
     if [ "$checks_status" -ne 0 ] && [ "$checks_status" -ne 8 ]; then
+      printf '%s\n' "$checks_err" >&2
       die "could not read checks for PR #$pr_number"
     fi
     checks_json="$(drop_superseded_run_checks "$checks_json")"
@@ -1164,11 +1146,15 @@ if [ -n "$existing_pr" ]; then
   retrigger_if_latest_run_red
 fi
 
-if [ "$(pr_change_class)" = doc-only ]; then
-  wait_seconds=60
-else
-  wait_seconds="$(ci_wait_seconds)"
-fi
+# A short first wait, then polling. CI's earliest jobs fail within minutes,
+# and wait_for_green_checks stops on the first failing check, so a red run is
+# reported promptly. A first wait sized from a full run (about an hour) held
+# every red candidate that long before anyone saw it. Polling a run that is
+# still going costs only polls.
+wait_seconds="${PUBLISHER_FIRST_WAIT_S:-60}"
+case "$wait_seconds" in ''|*[!0-9]*)
+  die "PUBLISHER_FIRST_WAIT_S must be a whole number of seconds" ;;
+esac
 
 max_retriggers="${PUBLISHER_MAX_CI_RETRIGGERS:-3}"
 retriggers=0

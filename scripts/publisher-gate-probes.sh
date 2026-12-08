@@ -118,11 +118,9 @@ list_ci_runs_for_head|probe 13 (run selection, through a stubbed gh)
 classify_tested_run|probe 13 (current, stale, pending, and each fail-closed refusal)
 retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
-ci_wait_seconds|probe 14 (sized from the latest successful full run only)
-pr_change_class|probe 16 (doc-only paths classify doc-only; code, mixed or unclassifiable paths are full)
 drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the latest run's and other workflows' are kept)
 pending_check_runs_state|probe 15 (running, finished and failed runs behind a pending check)
-wait_for_green_checks|probe 15 (a check stuck pending on a green run ends the wait; a live run does not)
+wait_for_green_checks|probe 15 (a check stuck pending on a green run ends the wait; a live run does not; no checks yet is polled, then refused)
 sync_primary_checkout|EXCLUDED: writes to the real primary checkout at /workspaces/ken, unsafe to drive here
 "
 declared_cov="$(printf '%s' "$COVERAGE" | sed '/^$/d' | cut -d'|' -f1 | sort -u)"
@@ -624,7 +622,7 @@ else
   bad "a failed reopen was not reported: $out"
 fi
 
-head_ "Probe 14 -- an unchanged-SHA re-route gets a fresh run; the wait ignores non-full runs"
+head_ "Probe 14 -- an unchanged-SHA re-route gets a fresh run"
 build_sandbox
 red_case() {
   run_gate "$TESTED_STUB"'
@@ -647,25 +645,6 @@ for c in "T_CONCLUSION=success" "T_STATUS=in_progress" "T_IDS=[]"; do
   fi
 done
 
-wait_case() {
-  run_gate "$TESTED_STUB"'
-  echo "WAIT=$(ci_wait_seconds)"'
-}
-runs() {  # newest first, as gh run list returns them; durations in seconds
-  local t0=1761652800 out="[" sep="" d
-  for d in "$@"; do
-    out="$out$sep{\"createdAt\":\"$(date -u -d "@$t0" +%FT%TZ)\",\"updatedAt\":\"$(date -u -d "@$((t0 + d))" +%FT%TZ)\"}"
-    sep=","
-  done
-  printf '%s]' "$out"
-}
-out="$(T_RUNLIST="$(runs 121 2400 2700)" wait_case)"
-if grep -q 'WAIT=2640$' <<<"$out"; then ok "a short doc-mode success is skipped; the latest full run sizes the wait"; else bad "wait not sized from the latest full run: $out"; fi
-out="$(T_RUNLIST="$(runs 121 130)" wait_case)"
-if grep -q 'WAIT=60$' <<<"$out"; then ok "with no full successful run the wait falls back to 60s"; else bad "fallback wait wrong: $out"; fi
-out="$(T_RUNLIST='not json' wait_case)"
-if grep -q 'WAIT=60$' <<<"$out"; then ok "an unreadable run list falls back to 60s"; else bad "unreadable run list not handled: $out"; fi
-
 # ---------------------------------------------------------------------------
 # PROBE 15 -- a check stuck at pending after its run finished (PR #5441,
 # 2026-11-22: run 45015302548 completed green, its "build + test" check-run
@@ -684,7 +663,13 @@ STUCK_STUB='
     case "$1 $2" in
       "pr checks")
         n=$(( $(cat "$S_POLLS_FILE") + 1 )); echo "$n" > "$S_POLLS_FILE"
-        if [ -n "${S_CLEARS_AFTER:-}" ] && [ "$n" -gt "$S_CLEARS_AFTER" ]; then
+        if [ -n "${S_NOCHECKS_UNTIL:-}" ] && [ "$n" -le "$S_NOCHECKS_UNTIL" ]; then
+          echo "no checks reported on the '"'"'wp/x'"'"' branch" >&2; return 1
+        elif [ -n "${S_EMPTY_UNTIL:-}" ] && [ "$n" -le "$S_EMPTY_UNTIL" ]; then
+          printf "%s\n" "[]"
+        elif [ -n "${S_OTHER_ERR:-}" ]; then
+          echo "HTTP 502: Bad Gateway" >&2; return 1
+        elif [ -n "${S_CLEARS_AFTER:-}" ] && [ "$n" -gt "$S_CLEARS_AFTER" ]; then
           printf "%s\n" "[{\"name\":\"build + test\",\"bucket\":\"pass\",\"state\":\"SUCCESS\",\"link\":\"$S_LINK\"}]"
         else
           printf "%s\n" "[{\"name\":\"shard\",\"bucket\":\"pass\",\"state\":\"SUCCESS\",\"link\":\"x\"},{\"name\":\"build + test\",\"bucket\":\"pending\",\"state\":\"IN_PROGRESS\",\"link\":\"$S_LINK\"}]"
@@ -735,30 +720,36 @@ else
   bad "a live run did not wait until its checks passed: $out"
 fi
 
-# ---------------------------------------------------------------------------
-# PROBE 16 -- the first wait follows what CI will run. A doc-only PR is
-# classified by the same scripts/ci-doc-only.py ci.yml uses; anything else, or
-# anything unclassifiable, is full and keeps the long wait.
-# ---------------------------------------------------------------------------
-head_ "Probe 16 -- a doc-only PR is classified doc-only for the first wait"
-build_sandbox
-class_case() {  # $1: paths to add on a fresh branch off origin/main
-  run_gate '
-  export PUBLISHER_DOC_CLASSIFIER="'"${2:-$REPO_ROOT/scripts/ci-doc-only.py}"'"
-  git checkout -q -B probe16 origin/main
-  for f in '"$1"'; do mkdir -p "$(dirname "$f")"; echo x > "$f"; done
-  git add -A && git -c user.email=p@x -c user.name=p commit -q -m p16
-  head_sha="$(git rev-parse HEAD)"
-  echo "CLASS=$(pr_change_class)"'
+# A short first wait can poll before CI has posted any check.
+wait_case15n() {
+  run_gate "$STUCK_STUB"'
+  STUCK_CHECK_POLLS=4 NO_CHECKS_POLLS=5
+  wait_for_green_checks && echo "RETURNED polls=$(cat "$S_POLLS_FILE")"'
 }
-out="$(class_case 'docs/program/a.md agent/b.md')"
-if grep -q 'CLASS=doc-only$' <<<"$out"; then ok "docs/ and agent/ paths classify doc-only"; else bad "doc paths not doc-only: $out"; fi
-out="$(class_case 'docs/a.md crates/x/src/lib.rs')"
-if grep -q 'CLASS=full$' <<<"$out"; then ok "a doc path mixed with crates/ is full"; else bad "mixed paths not full: $out"; fi
-out="$(class_case 'scripts/run.sh')"
-if grep -q 'CLASS=full$' <<<"$out"; then ok "a scripts/ path is full"; else bad "scripts path not full: $out"; fi
-out="$(class_case 'docs/a.md' /nonexistent/ci-doc-only.py)"
-if grep -q 'CLASS=full$' <<<"$out"; then ok "a missing classifier fails closed to full"; else bad "missing classifier not full: $out"; fi
+out="$(S_RUN='in_progress null' S_NOCHECKS_UNTIL=3 S_CLEARS_AFTER=5 wait_case15n 2>&1)"
+if grep -q 'has no checks yet' <<<"$out" && grep -q 'RETURNED polls=6$' <<<"$out"; then
+  ok "no checks reported yet is polled again, then the checks are waited out"
+else
+  bad "no-checks-yet was not polled through: $out"
+fi
+out="$(S_RUN='in_progress null' S_EMPTY_UNTIL=3 S_CLEARS_AFTER=5 wait_case15n 2>&1)"
+if grep -q 'has no checks yet' <<<"$out" && grep -q 'RETURNED polls=6$' <<<"$out"; then
+  ok "an empty check list is polled again, not read as all passed"
+else
+  bad "an empty check list was not polled through: $out"
+fi
+out="$(S_NOCHECKS_UNTIL=999 wait_case15n 2>&1)"
+if grep -q 'no CI checks after 5 polls' <<<"$out" && ! grep -q RETURNED <<<"$out"; then
+  ok "a PR whose CI never posts a check is refused after NO_CHECKS_POLLS polls"
+else
+  bad "a PR with no checks ever was not refused: $out"
+fi
+out="$(S_OTHER_ERR=1 wait_case15n 2>&1)"
+if grep -q 'could not read checks' <<<"$out" && grep -q 'HTTP 502' <<<"$out" && ! grep -q 'no checks yet' <<<"$out"; then
+  ok "control: any other checks-read error still stops at once, with its message"
+else
+  bad "another checks-read error was not refused at once: $out"
+fi
 
 # ---------------------------------------------------------------------------
 # PROBE 17 -- checks of a superseded CI run do not fail the poll. Run 500 is
