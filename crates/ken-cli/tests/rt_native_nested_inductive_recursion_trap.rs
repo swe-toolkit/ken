@@ -64,8 +64,8 @@ fn assert_lifted_ih_refusal(file: &str, owner: &str) {
 
 // Durable invariant. MEASURED: the same program exits with the specified code
 // and identical streams through the interpreter and the linked native binary.
-// CLAIMED: removing unused binders preserves the admitted programs' behavior.
-// THE GAP: parity here does not establish support for a live lifted IH.
+// CLAIMED: native lowering preserves the admitted fixtures' behavior.
+// THE GAP: parity is specific to these inputs, not a general lifted-IH result.
 fn assert_native_parity(file: &str, expected: i32) {
     let source = fixture(file);
     let interpreted = interpret(&source, expected);
@@ -97,13 +97,13 @@ fn ta_lifted_binder_use_refuses_at_leftmost() {
 }
 
 #[test]
-fn t2e_eta_control_still_refuses_at_leftmost() {
-    assert_lifted_ih_refusal("t2e.ken", "leftmost");
+fn t2e_eta_control_executes_with_interpreter_exit_twelve() {
+    assert_native_parity("t2e.ken", 12);
 }
 
 #[test]
-fn tl_graft_argument_still_refuses_at_leftmost() {
-    assert_lifted_ih_refusal("tl.ken", "leftmost");
+fn tl_graft_argument_executes_with_interpreter_exit_twelve() {
+    assert_native_parity("tl.ken", 12);
 }
 
 #[test]
