@@ -27,7 +27,7 @@ fn infer_node(env: &GlobalEnv, ctx: &Context, t: &Term) -> Result<Term, KernelEr
 /// re-ascribed copy. The kernel checks the ascription, so the hint can refuse
 /// but never admit; the copy only supplies the expected method type, and the
 /// original method is what is visited and counted.
-fn method_type_node(
+pub(crate) fn method_type_node(
     env: &GlobalEnv,
     ctx: &Context,
     ind: &InductiveDecl,
