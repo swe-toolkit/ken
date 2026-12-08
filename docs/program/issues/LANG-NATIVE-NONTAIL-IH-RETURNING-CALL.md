@@ -111,6 +111,32 @@ never a jump back to the loop.
   dispatch_fusion and `resume_active_continuation`), which A+C cannot
   measure because the sealed field is never built there.
 
+## Item 3 measured (Architect `evt_13mh864nrpwkf`, adopted)
+
+Item 3 is a MISS for source `e9b5b1f2`: it never reaches the recursive
+call. The witness is variant e (`/workspaces/ken/tmp/architect-nontail-item3-e.ken`,
+SHA-256 `9303111f...e403`): a monomorphic `DrainScript` with a
+first-order fold. It refuses on main and on A+C `c868d2192` alike, at
+the recursive call, with N0003 `OrientedSubcontinuationPlanV1: recursive
+invocation marker was not consumed by its call` (c868
+`lowering/mod.rs:13343`). That is neither C arm. The AC-0 callable-target
+ruling targets that consumer. The green AC-2 witness takes variant e's
+shape, and EOF must yield a distinct success result that `child_body`
+checks, with read/freeze error and fuel exhaustion exiting nonzero.
+
+Pre-existing native gaps on main, upstream of the fold. They are not in
+scope and do not block this WP:
+- **NONTAIL-GAP-1.** A program-local dependent record (`resp : op →
+  Type`): E0075 `stale_field_identity_order`, "pair body has no
+  package-owned expected record/Sigma type".
+- **NONTAIL-GAP-2.** A type-level `match` response family: E0075
+  `unsupported_dependent_motive`.
+- **NONTAIL-GAP-3.** A user `ITree` over a host op type: E0079
+  `[host_coproduct_identity]`, "HostIO coproduct constructor identity
+  changed".
+- **NONTAIL-GAP-4.** Procedures passed as values: N0003
+  `StaticWorkerBinding`.
+
 ## Stop conditions
 
 - The design needs a kernel, surface or durable-format change.
