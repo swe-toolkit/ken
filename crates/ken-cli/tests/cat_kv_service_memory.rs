@@ -12,8 +12,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
+// `ken run` loads and checks the catalog before printing `serving`.
+// The debug row that timed out in CI run 48051154314 reached that handshake
+// locally in 154.637 s alone and 154.938 s with three shard-13 siblings on
+// four CPUs. Allow twice the slower sample, rounded up to a whole minute;
+// the CI timeout at 240 s did not measure its actual time to readiness.
+const START: Duration = Duration::from_secs(360);
 // Watchdogs fail the row; a timeout is never an EOF, reset, or reply.
-const START: Duration = Duration::from_secs(240);
 const IO: Duration = Duration::from_secs(30);
 
 fn example() -> PathBuf {
