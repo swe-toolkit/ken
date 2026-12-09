@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 import statistics
 
-from ci_read_sets import ROOTS, missing_reads, owners_for, read_inventory, valid_path
+from ci_read_sets import ROOTS, missing_reads, owners_for, read_inventory, valid_path, validate_inventory
 from ci_shard_lanes import binary_lane, test_lane
 
 z3 = importlib.import_module("ci-z3-relevant")
@@ -188,11 +188,10 @@ def classify(root, paths, metadata, *, verify_sources=True):
         for src, entries in inventory.items():
             if not (root / src).is_file():
                 raise ValueError(f"read-set source absent: {src}")
-            if any(owner not in targets and owner not in {"-", *('@' + pkg for pkg in closures)}
-                   for _, owner in entries):
-                raise ValueError(f"unknown target owner for {src}")
+        validate_inventory(inventory, targets, closures, package_dirs)
         if verify_sources:
-            missing = list(missing_reads(root, dirs, inventory))
+            by_dir = {directory: closures[pkg] for pkg, directory in package_dirs.items()}
+            missing = list(missing_reads(root, dirs, inventory, by_dir))
             if missing:
                 raise ValueError(f"unregistered crate reads: {missing}")
         layer = projection.language_layer(root)

@@ -4,11 +4,9 @@ Inventory rows bind a source file, a repo-relative file/directory prefix, and
 an owner: a nextest binary ID, or @PACKAGE for a crate build input. Directory
 prefixes end in '/'. Multiple sources can testify to the same ownership.
 
-The source check is a conservative census of literal paths on repository I/O
-surfaces (includes, path construction, and directory walks). It also follows
-literal path fragments across chained joins. It is not a Rust dataflow
-analysis: computed paths, imported helpers, and paths read by child processes
-must be recorded at their actual target owners during review.
+The pre-run source check covers literal paths only: includes, path joins and
+walks can expose literals, but do not provide Rust dataflow. The runtime and
+rustc dep-info audits in ci_read_audit.py check the actual inputs reached in CI.
 """
 from collections import defaultdict
 from pathlib import Path, PurePosixPath
@@ -18,6 +16,7 @@ import re
 ROOTS = ("spec/", "conformance/", "examples/", "library/",
          "crates/ken-cli/tests/fixtures/", "catalog/")
 INVENTORY = "scripts/ci-read-sets.tsv"
+CENSUS_ROOTS = (*ROOTS, "crates/")
 
 
 def valid_path(path):
@@ -40,7 +39,8 @@ def read_inventory(root):
             source, prefix, owner = line.rstrip("\n").split("\t")
             if (not valid_path(source) or not source.startswith("crates/")
                     or not source.endswith(".rs") or not valid_path(prefix.removesuffix("/"))
-                    or not any(prefix.startswith(base) for base in ROOTS)
+                    or not any(prefix.startswith(base) for base in CENSUS_ROOTS)
+                    or Path(prefix.rstrip("/")).name == "Cargo.toml"
                     or not (owner == "-" or re.fullmatch(r"@?[\w-]+(?:::(?:bin/)?[\w-]+)?", owner))
                     or (owner.startswith("@") and "::" in owner)):
                 raise ValueError(f"invalid read-set row: {line.rstrip()}")
@@ -50,6 +50,25 @@ def read_inventory(root):
             seen.add(item)
             inventory[source].add((prefix, owner))
     return dict(inventory)
+
+
+def validate_inventory(inventory, targets, closures, package_dirs):
+    for source, entries in inventory.items():
+        for path, owner in entries:
+            if owner == "-":
+                package = next((pkg for pkg, directory in package_dirs.items()
+                                if covers(directory + "/", source)), None)
+            elif owner.startswith("@"):
+                package = owner[1:]
+            else:
+                package = targets[owner][0]
+            if package not in closures:
+                raise ValueError(f"unknown read-set owner {owner}: {source}")
+            if path.startswith("crates/"):
+                if not any(path.startswith(directory + "/") for directory in package_dirs.values()):
+                    raise ValueError(f"cross-crate row must name a member input: {path}")
+                if any(covers(directory + "/", path.rstrip("/")) for directory in closures[package]):
+                    raise ValueError(f"read-set row inside {owner} package closure: {path}")
 
 
 # Tokenize comments, Rust literals, identifiers, and punctuation before
@@ -99,7 +118,7 @@ def string(token):
                   lambda m: chr(int(m[1] or m[2], 16)), text)
 
 
-def candidates(path, source):
+def candidates(path, source, closure=(), members=()):
     """Return candidate read paths, bound to this source (never to cwd)."""
     parts = PurePosixPath(path).parts
     if not PATH_CHARS.fullmatch(path) or len(parts) < 4:
@@ -145,12 +164,15 @@ def candidates(path, source):
             aliases += [value.lstrip("./")]
         for alias in aliases:
             clean = posixpath.normpath(alias)
-            if any(covers(base, clean) for base in ROOTS):
+            if ((any(covers(base, clean) for base in ROOTS)
+                    or any(covers(directory + "/", clean) for directory in members))
+                    and not any(covers(directory + "/", clean) for directory in closure)
+                    and Path(clean).name != "Cargo.toml"):
                 result.add(clean)
     return result
 
 
-def source_inputs(root, source_dirs):
+def source_inputs(root, source_dirs, closures_by_dir=None):
     """Scan crate source and test files, including test-support modules."""
     for directory in sorted(source_dirs):
         crate = root / directory
@@ -163,13 +185,14 @@ def source_inputs(root, source_dirs):
             if file.is_symlink():
                 raise ValueError(f"symlink at source input: {file}")
             path = file.relative_to(root).as_posix()
-            paths = candidates(path, file.read_text(encoding="utf-8"))
+            closure = (closures_by_dir or {}).get(directory, ())
+            paths = candidates(path, file.read_text(encoding="utf-8"), closure, source_dirs)
             if paths:
                 yield path, paths
 
 
-def missing_reads(root, source_dirs, inventory):
-    for source, paths in source_inputs(root, source_dirs):
+def missing_reads(root, source_dirs, inventory, closures_by_dir=None):
+    for source, paths in source_inputs(root, source_dirs, closures_by_dir):
         for path in sorted(paths):
             if not any(covers(prefix, path) for prefix, _ in inventory.get(source, ())):
                 yield source, path

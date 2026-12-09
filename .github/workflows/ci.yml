@@ -62,6 +62,7 @@ jobs:
           python3 scripts/test-ci-catalog-only.py
           python3 scripts/test-ci-tested-merge.py
           python3 scripts/test-ci-group-selection.py cargo-metadata.json
+          python3 scripts/test-ci-read-audit.py
       # Required, not best effort: the publisher will not merge on a run that
       # has no record of its tested base, so a recording failure fails the run.
       - name: Record tested merge tree
@@ -156,9 +157,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Record checkout end
         run: echo "CI_PHASE_TIMING shard=${{ matrix.shard }} phase=checkout event=end unix_s=$(date -u +%s.%N)"
+      - name: Snapshot candidate tree for read audit
+        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
       - name: Project the language checkout
         if: env.CI_SHARD_LANE == 'language'
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
+      - name: Install and initialize file read audit
+        run: bash scripts/ci-read-audit-setup.sh
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -389,6 +394,8 @@ jobs:
           set -euo pipefail
           part=${{ matrix.catalog_part }}
           parts=${{ matrix.catalog_parts }}
+          export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/catalog"
+          mkdir -p "$KEN_READ_AUDIT_DIR"
           filter=$(python3 scripts/ci-catalog-unit-scope.py filter)
           time cargo nextest list --locked -p ken-elaborator --lib \
             --message-format json > catalog-unit-off.json
@@ -427,6 +434,34 @@ jobs:
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
         run: python3 scripts/ci-resource-monitor.py finish
+      - name: Audit executed test reads and build inputs
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        run: |
+          # Collect both build and runtime evidence before failing the job.
+          rc=0
+          builds=(--listing unfiltered-inventory.json)
+          for listing in catalog-unit-off.json catalog-unit-on.json; do
+            if [ -f "$listing" ]; then builds+=(--listing "$listing"); fi
+          done
+          python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/workspace-build.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps "${builds[@]}" || rc=1
+          python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/workspace-runtime.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" runtime "selected-${{ matrix.shard }}.json" "$KEN_READ_AUDIT_DIR" || rc=1
+          if [ "${{ matrix.catalog_part }}" -gt 0 ]; then
+            python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/catalog-lib-runtime.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" runtime catalog-unit-selected.json "$KEN_READ_AUDIT_HOME/catalog" || rc=1
+          fi
+          exit "$rc"
+      - name: Upload observed read-set evidence
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-audit-workspace-${{ matrix.shard }}
+          path: ${{ env.KEN_READ_AUDIT_HOME }}/evidence/
+          if-no-files-found: warn
       - name: Snapshot disk and memory on failure
         if: failure()
         run: |
@@ -455,8 +490,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Snapshot candidate tree for read audit
+        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
       - name: Project the language checkout
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
+      - name: Install and initialize file read audit
+        run: bash scripts/ci-read-audit-setup.sh
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -493,13 +532,46 @@ jobs:
       # the tracked empty-state behavior; they never suppress a failing test.
       - name: Test write partition
         if: contains(fromJSON(needs.classify-paths.outputs.selection).write, 'ken-verify::px8f_write_partition')
-        run: cargo nextest run --locked -p ken-verify --test px8f_write_partition --no-tests=pass
+        run: |
+          export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/px8f_write_partition"
+          mkdir -p "$KEN_READ_AUDIT_DIR"
+          cargo nextest list --locked -p ken-verify --test px8f_write_partition --message-format json > px8f_write_partition.json
+          cargo nextest run --locked -p ken-verify --test px8f_write_partition --no-tests=pass
       - name: Test buffer partition
         if: contains(fromJSON(needs.classify-paths.outputs.selection).write, 'ken-cli::px8f_buffer_native')
-        run: cargo nextest run --locked -p ken-cli --test px8f_buffer_native --no-tests=pass
+        run: |
+          export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/px8f_buffer_native"
+          mkdir -p "$KEN_READ_AUDIT_DIR"
+          cargo nextest list --locked -p ken-cli --test px8f_buffer_native --message-format json > px8f_buffer_native.json
+          cargo nextest run --locked -p ken-cli --test px8f_buffer_native --no-tests=pass
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
         run: python3 scripts/ci-resource-monitor.py finish
+      - name: Audit executed test reads and build inputs
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        run: |
+          # Collect both build and runtime evidence before failing the job.
+          rc=0
+          builds=()
+          for target in px8f_write_partition px8f_buffer_native; do
+            if [ -f "$target.json" ]; then
+              builds+=(--listing "$target.json")
+              python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/$target-runtime.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" runtime "$target.json" "$KEN_READ_AUDIT_HOME/$target" || rc=1
+            fi
+          done
+          python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/native-write-build.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps "${builds[@]}" || rc=1
+          exit "$rc"
+      - name: Upload observed read-set evidence
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-audit-native-write
+          path: ${{ env.KEN_READ_AUDIT_HOME }}/evidence/
+          if-no-files-found: warn
       - name: Snapshot disk and memory on failure
         if: failure()
         run: |
@@ -529,8 +601,12 @@ jobs:
         shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
+      - name: Snapshot candidate tree for read audit
+        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
       - name: Project the language checkout
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
+      - name: Install and initialize file read audit
+        run: bash scripts/ci-read-audit-setup.sh
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
@@ -596,6 +672,25 @@ jobs:
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
         run: python3 scripts/ci-resource-monitor.py finish
+      - name: Audit executed test reads and build inputs
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        run: |
+          # Collect both build and runtime evidence before failing the job.
+          rc=0
+          python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/parity-build.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps --listing "rt-parity-shard-${{ matrix.shard }}/inventory.json" || rc=1
+          python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/parity-runtime.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" runtime "rt-parity-shard-${{ matrix.shard }}/selected-${{ matrix.shard }}.json" "$KEN_READ_AUDIT_DIR" || rc=1
+          exit "$rc"
+      - name: Upload observed read-set evidence
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-audit-parity-${{ matrix.shard }}
+          path: ${{ env.KEN_READ_AUDIT_HOME }}/evidence/
+          if-no-files-found: warn
       - name: Snapshot disk and memory on failure
         if: failure()
         run: |
@@ -630,22 +725,28 @@ jobs:
     container: ghcr.io/swe-toolkit/ken/ci-z3@sha256:4043afa445489c19fa9b6628258134225953354e2bf1766d996558cdf73e38da
     steps:
       - uses: actions/checkout@v4
+      - name: Snapshot candidate tree for read audit
+        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
       - name: Project the language checkout
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
+      - name: Install and initialize file read audit
+        run: bash scripts/ci-read-audit-setup.sh
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
       - name: Verify Z3
         run: z3 -version
-      - name: Test feature-on adapter
-        if: matrix.part == 1
-        run: >-
-          cargo test --locked -p ken-elaborator --features z3-process
-          --test v3_z3_process_adapter
       - name: Install cargo-nextest
         uses: taiki-e/install-action@a6b2e2dcd845ddd7f509ce4f3ed3d922b80cc5d9 # v2.84.0
         with:
           tool: nextest
+      - name: Test feature-on adapter
+        if: matrix.part == 1
+        run: |
+          export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/z3-adapter"
+          mkdir -p "$KEN_READ_AUDIT_DIR"
+          cargo nextest list --locked -p ken-elaborator --features z3-process --test v3_z3_process_adapter --message-format json > z3-adapter.json
+          cargo test --locked -p ken-elaborator --features z3-process --test v3_z3_process_adapter
       - name: Check exact Z3 lib selection and run feature-on tests
         shell: bash
         run: |
@@ -673,6 +774,32 @@ jobs:
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
         run: python3 scripts/ci-resource-monitor.py finish
+      - name: Audit executed test reads and build inputs
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        run: |
+          # Collect both build and runtime evidence before failing the job.
+          rc=0
+          builds=(--listing z3-lib-full.json)
+          if [ "${{ matrix.part }}" = 1 ]; then
+            builds+=(--listing z3-adapter.json)
+            python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/z3-adapter-runtime.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" runtime z3-adapter.json "$KEN_READ_AUDIT_HOME/z3-adapter" || rc=1
+          fi
+          python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/z3-lib-build.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps "${builds[@]}" || rc=1
+          python3 scripts/ci_read_audit.py \
+            --report "$KEN_READ_AUDIT_HOME/evidence/z3-lib-runtime.tsv" \
+            "$KEN_READ_AUDIT_HOME/metadata.json" runtime z3-lib-selected.json "$KEN_READ_AUDIT_DIR" || rc=1
+          exit "$rc"
+      - name: Upload observed read-set evidence
+        if: always() && env.KEN_READ_AUDIT_HOME != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: read-audit-z3-${{ matrix.part }}
+          path: ${{ env.KEN_READ_AUDIT_HOME }}/evidence/
+          if-no-files-found: warn
       - name: Snapshot disk and memory on failure
         if: failure()
         run: |
