@@ -1,0 +1,2 @@
+# exact nextest binary ID	reason	measured evidence
+ken-cli::signal_group_late_copy	ptrace changes group-stop observation	Hosted run 48285923430 job 148240771632: group_copy_does_not_outlive_release fails waiting for T. Named local nextest 0.9.140: traced rc 100 (5/7 failed; 28 signal/stop records), untraced rc 0 (7/7 passed).
