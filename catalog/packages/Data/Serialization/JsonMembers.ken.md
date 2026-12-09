@@ -33,11 +33,12 @@ refusal to its own.
 
 The package reads documents with `Data.Serialization.JsonText` and compares
 names with Varint's shared `octet_eq`. `is_white` is JsonText's test for
-the four JSON whitespace octets. `IsTrue` and `bool_not` come from the
-lawful classes, `list_eq` compares names, and `sym` carries the proofs.
+the four JSON whitespace octets. `IsTrue`, `bool_not`, `bool_or`, `or_left`
+and `or_right` come from the lawful classes, `list_eq` compares names, and
+`sym` carries the proofs.
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, bool_not)
+import Core.Classes.LawfulClasses (IsTrue, bool_not, bool_or, or_left, or_right)
 
 import Core.Logic.Compare (list_eq)
 
@@ -379,13 +380,7 @@ fn spec_name (s : MemberSpec) : Name =
 fn declared (k : Name) (specs : List MemberSpec) : Bool =
   match specs {
     Nil ↦ False;
-    Cons s rest ↦ or_step (name_eq k (spec_name s)) (declared k rest)
-  }
-
-fn or_step (first : Bool) (later : Bool) : Bool =
-  match first {
-    True ↦ True;
-    False ↦ later
+    Cons s rest ↦ bool_or (name_eq k (spec_name s)) (declared k rest)
   }
 
 fn undeclared (specs : List MemberSpec) (ms : List Member) : Option Name =
@@ -578,7 +573,7 @@ fn spec_requires (k : Name) (s : MemberSpec) : Bool =
 fn declared_required (k : Name) (specs : List MemberSpec) : Bool =
   match specs {
     Nil ↦ False;
-    Cons s rest ↦ or_step (spec_requires k s) (declared_required k rest)
+    Cons s rest ↦ bool_or (spec_requires k s) (declared_required k rest)
   }
 
 fn rejects_step (fits : Bool) (named : Bool) : Bool =
@@ -595,7 +590,7 @@ fn spec_rejects (k : Name) (v : JsonText) (s : MemberSpec) : Bool =
 fn rejected (k : Name) (v : JsonText) (specs : List MemberSpec) : Bool =
   match specs {
     Nil ↦ False;
-    Cons s rest ↦ or_step (spec_rejects k v s) (rejected k v rest)
+    Cons s rest ↦ bool_or (spec_rejects k v s) (rejected k v rest)
   }
 
 fn rejected_by (k : Name) (specs : List MemberSpec) (w : JsonText) : Omega =
@@ -866,8 +861,8 @@ theorem refusal_later
     BodyTrailing ↦ λh. h;
     BodyNotObject ↦ λh. h;
     MemberUndeclared k ↦ λh. h;
-    MemberDuplicate k ↦ λh. (h.1, or_later (name_eq k (spec_name s)) (declared k rest) h.2);
-    MemberMissing k ↦ λh. (h.1, or_later (spec_requires k s) (declared_required k rest) h.2);
+    MemberDuplicate k ↦ λh. (h.1, or_right (name_eq k (spec_name s)) (declared k rest) h.2);
+    MemberMissing k ↦ λh. (h.1, or_right (spec_requires k s) (declared_required k rest) h.2);
     MemberWrongShape k ↦
       λh.
         sole_map
@@ -882,7 +877,7 @@ theorem refusal_later
 theorem rejected_later
       (k : Name) (s : MemberSpec) (rest : List MemberSpec) (w : JsonText)
     : rejected_by k rest w → rejected_by k (Cons MemberSpec s rest) w =
-  or_later (spec_rejects k w s) (rejected k w rest)
+  or_right (spec_rejects k w s) (rejected k w rest)
 
 theorem one_sound
       (ms : List Member)
@@ -899,12 +894,12 @@ theorem one_sound
         MemberRequired ↦
           λh.
             (h,
-              or_first (name_eq name name) (declared_required name rest) (octets_eq_self name));
+              or_left (name_eq name name) (declared_required name rest) (octets_eq_self name));
         MemberOptional ↦ λh. (h, Proved)
       };
     OneMember v ↦ λh. shape_sound ms name presence shape rest v (shape_ok shape v) Refl h;
     ManyMembers ↦
-      λh. (h, or_first (name_eq name name) (declared name rest) (octets_eq_self name))
+      λh. (h, or_left (name_eq name name) (declared name rest) (octets_eq_self name))
   }
 
 theorem shape_sound
@@ -936,7 +931,7 @@ theorem shape_sound
                       name
                       (Cons MemberSpec (MkMemberSpec name presence shape) rest)
                       x)
-                  (or_first
+                  (or_left
                     (spec_rejects name v (MkMemberSpec name presence shape))
                     (rejected name v rest)
                     (J
@@ -1095,17 +1090,6 @@ theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs
         (octets_eq_self rest)
         (sym Bool (octet_eq x x) True (octet_eq_self x))
   }
-
-theorem or_later (first : Bool) (later : Bool) : IsTrue later → IsTrue (or_step first later) =
-  match first {
-    True ↦ λh. Proved;
-    False ↦ λh. h
-  }
-
-theorem or_first
-      (first : Bool) (later : Bool) (h : IsTrue first)
-    : IsTrue (or_step first later) =
-  J (λb _. IsTrue (or_step b later)) Proved (sym Bool first True h)
 
 theorem some_later (hit : Bool) (later : Omega) : later → some_step hit later =
   match hit {
