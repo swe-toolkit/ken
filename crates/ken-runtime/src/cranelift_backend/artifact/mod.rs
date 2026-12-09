@@ -173,7 +173,7 @@ fn compile_program_expr(
     program: &RuntimeProgram,
     expr: &RuntimeExpr,
     seed_env: &NativeSeedEnvironment,
-    authority: &crate::NativeProcessSymbols,
+    admitted: crate::AdmittedNativeCompilation<'_>,
 ) -> Result<CompiledExpr, CraneliftBackendError> {
     let mut source_exprs = BTreeMap::new();
     compile_with_scalar_join_feedback(|forced, refused| {
@@ -190,7 +190,8 @@ fn compile_program_expr(
                 .collect(),
             None,
             false,
-            authority,
+            admitted.authority(),
+            admitted.binder_ih_fields(),
             None,
             None,
             forced,
@@ -235,7 +236,7 @@ fn compile_program_expr_object(
     expr: &RuntimeExpr,
     seed_env: &NativeSeedEnvironment,
     entry_symbol: &str,
-    authority: &crate::NativeProcessSymbols,
+    admitted: crate::AdmittedNativeCompilation<'_>,
 ) -> Result<CompiledModule<ObjectModule>, CraneliftBackendError> {
     let native_join_plan = native_join_plan_for_program(program)?;
     let oriented_subcontinuation_plan = oriented_subcontinuation_plan_for_program(program)?;
@@ -254,7 +255,8 @@ fn compile_program_expr_object(
                 .collect(),
             None,
             false,
-            authority,
+            admitted.authority(),
+            admitted.binder_ih_fields(),
             native_join_plan.clone(),
             oriented_subcontinuation_plan.clone(),
             forced,

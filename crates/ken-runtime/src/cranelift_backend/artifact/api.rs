@@ -364,7 +364,7 @@ pub(crate) fn emit_runtime_ir_object_with_authority(
         &example.ir,
         env,
         &entry_symbol,
-        admitted.authority(),
+        admitted,
     )?;
     let verifier_passed = compiled.verifier_passed;
     // `RT-DYNAMIC-ARM-SCALAR-MERGE` `D1b-role-c1` — the emitted object rests on
@@ -402,6 +402,7 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
 ) -> Result<CraneliftObjectArtifact, CraneliftBackendError> {
     let entry_symbol = entry_symbol.into();
     reject_program_blockers(program)?;
+    let binder_ih_fields = crate::CheckedBinderIhFields::for_program(program);
     let native_join_plan = native_join_plan_for_program(program)?;
     let oriented_subcontinuation_plan = oriented_subcontinuation_plan_for_program(program)?;
     let mut source_exprs = BTreeMap::new();
@@ -422,6 +423,7 @@ pub(crate) fn emit_bound_process_program_object_with_cranelift(
             None,
             true,
             symbols,
+            &binder_ih_fields,
             native_join_plan.clone(),
             oriented_subcontinuation_plan.clone(),
             forced,
@@ -950,7 +952,7 @@ fn run_example_native(
 ) -> Result<CraneliftRunReport, CraneliftBackendError> {
     let compiled = match program {
         Some((program, admitted)) => {
-            compile_program_expr(program, &example.ir, env, admitted.authority())?
+            compile_program_expr(program, &example.ir, env, admitted)?
         }
         None => compile_expr(&example.ir, env)?,
     };

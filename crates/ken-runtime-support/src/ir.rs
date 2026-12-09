@@ -394,6 +394,7 @@ pub struct RuntimeConstructorAuditMetadata {
     pub argument_count: usize,
     pub target_index_count: usize,
     pub recursive_positions: Vec<usize>,
+    pub binder_ih_positions: Vec<usize>,
     pub lowerability: RuntimeLowerabilityStatus,
 }
 

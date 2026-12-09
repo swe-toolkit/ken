@@ -801,6 +801,14 @@ enum Px8jSourceTraceEvent {
     },
 }
 #[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CarriedLoopEdgeClassification {
+    Initial,
+    TailAdmitted,
+    Composed,
+}
+
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Px8trTrapProvenanceEvent {
     CheckedRecursorDefault {
@@ -839,8 +847,14 @@ pub(crate) enum Px8trTrapProvenanceEvent {
     CarriedLoopHeaderEdgeEmitted {
         checked_frame_id: Option<u64>,
         edge: CarriedComputationalLoopEdge,
+        classification: CarriedLoopEdgeClassification,
         authored_control_word: i64,
         emitted_control_word: i64,
+    },
+    CarriedLoopBinderFieldSealed {
+        checked_frame_id: Option<u64>,
+        origin: String,
+        field: usize,
     },
     FinalProcessObjectTrap {
         trap: RuntimeTrap,
@@ -3140,6 +3154,38 @@ enum CarriedRetSinkAuthority {
     DriveFedCheckedAnswer,
 }
 
+/// LIFTED-IH C: what the caller still owes on a carried elimination's result.
+/// A self-resumption is emitted as a jump to the active header, which discards
+/// every pending frame, so only `TailAdmitted` may jump.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CarriedSelfResumption {
+    /// Every pending frame before the terminal hands the value through unchanged.
+    TailAdmitted,
+    /// The caller still owes work on the result; `frame` names the first such frame.
+    LiveSuffix { frame: &'static str },
+    /// The first pending frame fills a checked Pi-shaped recursive field.
+    BinderField { origin: StaticOriginId, field: usize },
+    /// Composed caller: its continuation is `remaining_eliminators`, not a source
+    /// continuation. Not classified by C; behaviour unchanged.
+    Composed,
+}
+
+/// Evidence that the matching ConstructArgument's self-resumption emitted a trap,
+/// not a jump. Consumed by the matching constructor step only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SealedBinderFieldTrap {
+    pub(super) origin: StaticOriginId,
+    pub(super) field: usize,
+    pub(super) sealed_block: cranelift_codegen::ir::Block,
+}
+
+/// First live suffix that cannot be resumed. A pending token prevents the
+/// compilation from returning a module even if downstream validation succeeds.
+pub(super) struct DeferredCarriedSelfResumption {
+    pub(super) origin: StaticOriginId,
+    pub(super) frame: &'static str,
+}
+
 /// One active carried computational elimination and its optional strict `Ret`
 /// sink. The sink is installed exactly once after the shared block is created.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3615,6 +3661,9 @@ struct Lowering<'a> {
     defining_unit: Option<PredeclaredFunctionId>,
     process_object: bool,
     process_symbols: crate::NativeProcessSymbols,
+    binder_ih_fields: crate::CheckedBinderIhFields,
+    sealed_binder_field_trap: Option<SealedBinderFieldTrap>,
+    deferred_carried_self_resumption: Option<DeferredCarriedSelfResumption>,
     #[cfg(test)]
     native_int_mutation: NativeIntLoweringMutation,
     #[cfg(test)]
@@ -4900,6 +4949,19 @@ enum LoweringOperand {
     Carried(CarriedBoundaryWord),
     /// An issued recursive-position record with its producer's slot key.
     Residual(CarriedResidualWord),
+}
+
+/// A trapped child terminates its enclosing strict expression: the trap
+/// word is written and the block is sealed, so the rest is dead. Propagate it.
+/// `RecursiveBackedge` is deliberately NOT propagated here: in an argument it
+/// means a self-resumption was emitted from non-tail position, and each site
+/// keeps its pre-A handling (refusal at transfer, or the explicit Construct
+/// propagation in `lower_expr`).
+fn protocol_only_child(op: &LoweringOperand) -> Option<LoweringOperand> {
+    match op {
+        LoweringOperand::Specialized(Lowered::Trap(_)) => Some(op.clone()),
+        LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) | LoweringOperand::Residual(_) => None,
+    }
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -11865,6 +11927,8 @@ pub struct CheckedIhFreshResultRouteEmissionObservation {
     pub source_order: Option<usize>,
     pub active_edge_order: Option<usize>,
     pub ret_input_order: Option<usize>,
+    pub sealed_binder_field: Option<usize>,
+    pub sealed_order: Option<usize>,
 }
 
 /// The substantive legs of the dynamic fresh-result pairing predicate.
@@ -11925,10 +11989,27 @@ impl CheckedIhFreshResultRouteEmissionObservation {
         self.source_emitted
             && self.source_result_value.is_some()
             && self.header_input_value.is_some()
+            && self.sealed_binder_field.is_none()
             && CheckedIhFreshResultRoutePairingLeg::ALL
                 .iter()
                 .copied()
                 .all(|leg| self.pairing_leg_holds(leg))
+    }
+
+    pub fn is_sealed_binder_field(&self) -> bool {
+        self.source_emitted
+            && self.source_result_value.is_some()
+            && self.sealed_binder_field.is_some()
+            && matches!((self.source_order, self.sealed_order),
+                (Some(source), Some(sealed)) if self.selected_order < source && source < sealed)
+            && self.active_edge_value.is_none()
+            && self.active_answer_route.is_none()
+            && self.header_block.is_none()
+            && self.header_input_value.is_none()
+            && self.ret_input_value.is_none()
+            && self.actual_ret_case_body_origin.is_none()
+            && self.active_edge_order.is_none()
+            && self.ret_input_order.is_none()
     }
 
     pub fn pairing_seats_are_coemitted(&self) -> bool {
@@ -11945,17 +12026,19 @@ impl CheckedIhFreshResultRouteEmissionObservation {
     }
 }
 
-/// Observer-side controls. `CoEmissionOnly` preserves its landed behavior;
-/// `PairingLegOnly` keeps every seat present while breaking exactly one
-/// substantive identity selected from the predicate's derived inventory.
-/// Call sites vary typed recorder inputs; each recorder unconditionally renders
-/// and stores the same argument path for exact and controlled observations.
+/// Suppress only the observer's seal evidence, never the emitted trap.
 #[cfg(feature = "px8-ds-test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckedIhFreshResultRouteObservationMutation {
     Exact,
-    CoEmissionOnly,
-    PairingLegOnly(CheckedIhFreshResultRoutePairingLeg),
+    SealSuppressed,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+struct FreshResultRouteObservationRow {
+    frame_origin: StaticOriginId,
+    classification: Option<CarriedSelfResumption>,
+    observation: CheckedIhFreshResultRouteEmissionObservation,
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -11968,42 +12051,8 @@ thread_local! {
     static FRESH_RESULT_ROUTE_OBSERVATION_SEQUENCE: std::cell::Cell<usize> =
         const { std::cell::Cell::new(0) };
     static FRESH_RESULT_ROUTE_OBSERVATIONS:
-        std::cell::RefCell<Vec<CheckedIhFreshResultRouteEmissionObservation>> =
+        std::cell::RefCell<Vec<FreshResultRouteObservationRow>> =
         const { std::cell::RefCell::new(Vec::new()) };
-}
-
-#[cfg(feature = "px8-ds-test-support")]
-fn fresh_result_route_observation_breaks(leg: CheckedIhFreshResultRoutePairingLeg) -> bool {
-    FRESH_RESULT_ROUTE_OBSERVATION_MUTATION.with(|mutation| {
-        matches!(
-            mutation.get(),
-            CheckedIhFreshResultRouteObservationMutation::PairingLegOnly(active)
-                if active == leg
-        )
-    })
-}
-
-#[cfg(feature = "px8-ds-test-support")]
-fn checked_ih_fresh_result_route_active_edge_observer_inputs(
-    value: cranelift_codegen::ir::Value,
-    alternate_value: cranelift_codegen::ir::Value,
-    answer_route: SourceComputationalAnswerRoute,
-) -> (cranelift_codegen::ir::Value, SourceComputationalAnswerRoute) {
-    let value = if fresh_result_route_observation_breaks(
-        CheckedIhFreshResultRoutePairingLeg::SourceToActiveEdge,
-    ) {
-        alternate_value
-    } else {
-        value
-    };
-    let answer_route = if fresh_result_route_observation_breaks(
-        CheckedIhFreshResultRoutePairingLeg::ActiveAnswerRoute,
-    ) {
-        SourceComputationalAnswerRoute::DirectScrutinee
-    } else {
-        answer_route
-    };
-    (value, answer_route)
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -12039,7 +12088,12 @@ pub fn with_checked_ih_fresh_result_route_emission_observations<T>(
     let _restore = Restore;
     let result = f();
     FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(|active| active.set(false));
-    let rows = FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| std::mem::take(&mut *rows.borrow_mut()));
+    let rows = FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
+        std::mem::take(&mut *rows.borrow_mut())
+            .into_iter()
+            .map(|row| row.observation)
+            .collect()
+    });
     (result, rows)
 }
 
@@ -12061,8 +12115,10 @@ pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_selecte
         return;
     };
     FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
-        rows.borrow_mut()
-            .push(CheckedIhFreshResultRouteEmissionObservation {
+        rows.borrow_mut().push(FreshResultRouteObservationRow {
+            frame_origin: active_frame_origin,
+            classification: None,
+            observation: CheckedIhFreshResultRouteEmissionObservation {
                 invocation_origin: format!("{invocation_origin:?}"),
                 call_origin: format!("{call_origin:?}"),
                 callee_origin: format!("{callee_origin:?}"),
@@ -12080,7 +12136,10 @@ pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_selecte
                 source_order: None,
                 active_edge_order: None,
                 ret_input_order: None,
-            });
+                sealed_binder_field: None,
+                sealed_order: None,
+            },
+        });
     });
 }
 
@@ -12092,80 +12151,22 @@ fn record_checked_ih_fresh_result_route_source(
     if !FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(std::cell::Cell::get) {
         return;
     }
-    let rendered = format!("{value:?}");
-    let rendered_frame = format!("{frame_origin:?}");
     let order = next_fresh_result_route_observation_order();
-    let coemission_only = FRESH_RESULT_ROUTE_OBSERVATION_MUTATION.with(|mutation| {
-        mutation.get() == CheckedIhFreshResultRouteObservationMutation::CoEmissionOnly
-    });
     FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
-        if let Some(row) = rows
-            .borrow_mut()
-            .iter_mut()
-            .rev()
-            .find(|row| row.active_frame_origin == rendered_frame && !row.source_emitted)
-        {
-            row.source_emitted = true;
-            row.source_order = Some(order);
-            if !coemission_only {
-                row.source_result_value = Some(rendered);
-            }
+        if let Some(row) = rows.borrow_mut().iter_mut().rev().find(|row| {
+            row.frame_origin == frame_origin && !row.observation.source_emitted
+        }) {
+            row.observation.source_emitted = true;
+            row.observation.source_order = Some(order);
+            row.observation.source_result_value = Some(format!("{value:?}"));
         }
     });
 }
 
 #[cfg(feature = "px8-ds-test-support")]
-fn checked_ih_fresh_result_route_ret_input_observer_inputs(
-    frame_origin: StaticOriginId,
-    ret_case_body_origin: StaticOriginId,
-    header: cranelift_codegen::ir::Block,
-    value: cranelift_codegen::ir::Value,
-    alternate_value: cranelift_codegen::ir::Value,
-) -> (StaticOriginId, cranelift_codegen::ir::Value, usize) {
-    let order = if FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(std::cell::Cell::get) {
-        next_fresh_result_route_observation_order()
-    } else {
-        0
-    };
-    let ret_case_body_origin = if fresh_result_route_observation_breaks(
-        CheckedIhFreshResultRoutePairingLeg::RetCaseBodyOrigin,
-    ) {
-        frame_origin
-    } else {
-        ret_case_body_origin
-    };
-    let value = if fresh_result_route_observation_breaks(
-        CheckedIhFreshResultRoutePairingLeg::HeaderToRetInput,
-    ) {
-        alternate_value
-    } else {
-        value
-    };
-    let order = if fresh_result_route_observation_breaks(
-        CheckedIhFreshResultRoutePairingLeg::ForwardEmissionOrder,
-    ) {
-        let rendered_frame = format!("{frame_origin:?}");
-        let rendered_header = format!("{header:?}");
-        FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
-            rows.borrow()
-                .iter()
-                .rev()
-                .find(|row| {
-                    row.active_frame_origin == rendered_frame
-                        && row.header_block.as_deref() == Some(rendered_header.as_str())
-                })
-                .and_then(|row| row.active_edge_order)
-                .unwrap_or(order)
-        })
-    } else {
-        order
-    };
-    (ret_case_body_origin, value, order)
-}
-
-#[cfg(feature = "px8-ds-test-support")]
 fn record_checked_ih_fresh_result_route_active_edge(
     frame_origin: StaticOriginId,
+    classification: CarriedSelfResumption,
     value: cranelift_codegen::ir::Value,
     header: cranelift_codegen::ir::Block,
     header_input: cranelift_codegen::ir::Value,
@@ -12174,30 +12175,60 @@ fn record_checked_ih_fresh_result_route_active_edge(
     if !FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(std::cell::Cell::get) {
         return;
     }
+    match classification {
+        CarriedSelfResumption::TailAdmitted | CarriedSelfResumption::Composed => {}
+        CarriedSelfResumption::LiveSuffix { .. } | CarriedSelfResumption::BinderField { .. } => {
+            return;
+        }
+    }
     let rendered = format!("{value:?}");
-    let rendered_frame = format!("{frame_origin:?}");
     let order = next_fresh_result_route_observation_order();
     FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
         let mut rows = rows.borrow_mut();
-        let index = rows
-            .iter()
-            .rposition(|row| {
-                row.active_frame_origin == rendered_frame
-                    && row.active_edge_value.is_none()
-                    && row.source_result_value.as_deref() == Some(rendered.as_str())
-            })
-            .or_else(|| {
-                rows.iter().rposition(|row| {
-                    row.active_frame_origin == rendered_frame && row.active_edge_value.is_none()
-                })
-            });
+        let available = |row: &FreshResultRouteObservationRow| {
+            row.frame_origin == frame_origin && row.classification.is_none()
+        };
+        let index = rows.iter().rposition(|row| {
+            available(row) && row.observation.source_result_value.as_deref() == Some(rendered.as_str())
+        }).or_else(|| rows.iter().rposition(available));
         if let Some(index) = index {
             let row = &mut rows[index];
-            row.active_edge_value = Some(rendered);
-            row.active_answer_route = Some(format!("{answer_route:?}"));
-            row.header_block = Some(format!("{header:?}"));
-            row.header_input_value = Some(format!("{header_input:?}"));
-            row.active_edge_order = Some(order);
+            row.classification = Some(classification);
+            row.observation.active_edge_value = Some(rendered);
+            row.observation.active_answer_route = Some(format!("{answer_route:?}"));
+            row.observation.header_block = Some(format!("{header:?}"));
+            row.observation.header_input_value = Some(format!("{header_input:?}"));
+            row.observation.active_edge_order = Some(order);
+        }
+    });
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_sealed_binder_field(
+    frame_origin: StaticOriginId,
+    token: SealedBinderFieldTrap,
+) {
+    if !FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(std::cell::Cell::get) {
+        return;
+    }
+    let order = next_fresh_result_route_observation_order();
+    if FRESH_RESULT_ROUTE_OBSERVATION_MUTATION.with(std::cell::Cell::get)
+        == CheckedIhFreshResultRouteObservationMutation::SealSuppressed
+    {
+        return;
+    }
+    FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
+        if let Some(row) = rows.borrow_mut().iter_mut().rev().find(|row| {
+            row.frame_origin == frame_origin
+                && row.classification.is_none()
+                && row.observation.source_emitted
+        }) {
+            row.classification = Some(CarriedSelfResumption::BinderField {
+                origin: token.origin,
+                field: token.field,
+            });
+            row.observation.sealed_binder_field = Some(token.field);
+            row.observation.sealed_order = Some(order);
         }
     });
 }
@@ -12208,29 +12239,61 @@ fn record_checked_ih_fresh_result_route_ret_input(
     ret_case_body_origin: StaticOriginId,
     header: cranelift_codegen::ir::Block,
     value: cranelift_codegen::ir::Value,
-    order: usize,
 ) {
     if !FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(std::cell::Cell::get) {
         return;
     }
-    let rendered_frame = format!("{frame_origin:?}");
+    let order = next_fresh_result_route_observation_order();
     let header = format!("{header:?}");
     FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
         for row in rows.borrow_mut().iter_mut().filter(|row| {
-            row.active_frame_origin == rendered_frame
-                && row.header_block.as_deref() == Some(header.as_str())
-                && row.ret_input_value.is_none()
+            row.frame_origin == frame_origin
+                && matches!(row.classification, Some(CarriedSelfResumption::TailAdmitted | CarriedSelfResumption::Composed))
+                && row.observation.header_block.as_deref() == Some(header.as_str())
+                && row.observation.ret_input_value.is_none()
         }) {
-            row.actual_ret_case_body_origin = Some(format!("{ret_case_body_origin:?}"));
-            row.ret_input_value = Some(format!("{value:?}"));
-            row.ret_input_order = Some(order);
+            row.observation.actual_ret_case_body_origin = Some(format!("{ret_case_body_origin:?}"));
+            row.observation.ret_input_value = Some(format!("{value:?}"));
+            row.observation.ret_input_order = Some(order);
         }
     });
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+fn d1_active_route_control_targets(
+    mode: &str,
+    checked_frame_id: Option<u64>,
+    authored_route: SourceComputationalAnswerRoute,
+) -> bool {
+    checked_frame_id == Some(1)
+        && match mode {
+            "active-checked-to-direct" | "active-checked-to-unknown" => {
+                authored_route == SourceComputationalAnswerRoute::CheckedSelectedRecursor
+            }
+            "active-direct-to-checked" => {
+                authored_route == SourceComputationalAnswerRoute::DirectScrutinee
+            }
+            _ => false,
+        }
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) fn observe_d1_route_control_sealed(
+    checked_frame_id: Option<u64>,
+    authored_route: SourceComputationalAnswerRoute,
+) {
+    let Ok(mode) = std::env::var("KEN_RT_ITREE_D1_ROUTE_CONTROL") else {
+        return;
+    };
+    if d1_active_route_control_targets(&mode, checked_frame_id, authored_route) {
+        eprintln!("RT_ITREE_D1_CONTROL_SEALED mode={mode} frame=1 edge=binder-field");
+    }
 }
 
 fn carried_computational_loop_control_word(
     checked_frame_id: Option<u64>,
     edge: CarriedComputationalLoopEdge,
+    #[cfg(test)] classification: CarriedLoopEdgeClassification,
     authored_route: SourceComputationalAnswerRoute,
 ) -> i64 {
     let authored = authored_route.control_word();
@@ -12246,32 +12309,27 @@ fn carried_computational_loop_control_word(
         Err(std::env::VarError::NotUnicode(_)) => {
             panic!("KEN_RT_ITREE_D1_ROUTE_CONTROL must be Unicode")
         }
-        Ok("active-checked-to-direct")
-            if checked_frame_id == Some(1)
-                && edge == CarriedComputationalLoopEdge::ActiveSelfResumption
-                && authored_route
-                    == SourceComputationalAnswerRoute::CheckedSelectedRecursor =>
+        Ok(mode @ "active-checked-to-direct")
+            if edge == CarriedComputationalLoopEdge::ActiveSelfResumption
+                && d1_active_route_control_targets(mode, checked_frame_id, authored_route) =>
         {
             eprintln!(
                 "RT_ITREE_D1_CONTROL_APPLIED mode=active-checked-to-direct frame=1 edge=active"
             );
             SourceComputationalAnswerRoute::DIRECT_CONTROL_WORD
         }
-        Ok("active-direct-to-checked")
-            if checked_frame_id == Some(1)
-                && edge == CarriedComputationalLoopEdge::ActiveSelfResumption
-                && authored_route == SourceComputationalAnswerRoute::DirectScrutinee =>
+        Ok(mode @ "active-direct-to-checked")
+            if edge == CarriedComputationalLoopEdge::ActiveSelfResumption
+                && d1_active_route_control_targets(mode, checked_frame_id, authored_route) =>
         {
             eprintln!(
                 "RT_ITREE_D1_CONTROL_APPLIED mode=active-direct-to-checked frame=1 edge=active"
             );
             SourceComputationalAnswerRoute::CHECKED_CONTROL_WORD
         }
-        Ok("active-checked-to-unknown")
-            if checked_frame_id == Some(1)
-                && edge == CarriedComputationalLoopEdge::ActiveSelfResumption
-                && authored_route
-                    == SourceComputationalAnswerRoute::CheckedSelectedRecursor =>
+        Ok(mode @ "active-checked-to-unknown")
+            if edge == CarriedComputationalLoopEdge::ActiveSelfResumption
+                && d1_active_route_control_targets(mode, checked_frame_id, authored_route) =>
         {
             eprintln!(
                 "RT_ITREE_D1_CONTROL_APPLIED mode=active-checked-to-unknown frame=1 edge=active"
@@ -12311,6 +12369,7 @@ fn carried_computational_loop_control_word(
     px8tr_record_trap_provenance(Px8trTrapProvenanceEvent::CarriedLoopHeaderEdgeEmitted {
         checked_frame_id,
         edge,
+        classification,
         authored_control_word: authored,
         emitted_control_word: emitted,
     });

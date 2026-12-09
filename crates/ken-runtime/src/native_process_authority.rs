@@ -33,6 +33,7 @@ use crate::ir::{
     RuntimeProgram, RuntimeSymbol,
 };
 use crate::NativeProcessSymbols;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Why a package-backed compile was refused its authority.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,6 +241,7 @@ impl std::fmt::Display for NativeTrustError {
 #[derive(Clone, Debug)]
 pub struct NativeProgramAdmission {
     authority: NativeProcessSymbols,
+    binder_ih_fields: CheckedBinderIhFields,
     admitted_trust: std::collections::BTreeSet<RuntimeSymbol>,
 }
 
@@ -262,6 +264,7 @@ impl NativeProgramAdmission {
     pub(crate) fn compilation(&self) -> AdmittedNativeCompilation<'_> {
         AdmittedNativeCompilation {
             authority: &self.authority,
+            binder_ih_fields: &self.binder_ih_fields,
             admitted_trust: &self.admitted_trust,
         }
     }
@@ -292,12 +295,17 @@ static NO_ADMITTED_TRUST: std::collections::BTreeSet<RuntimeSymbol> =
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AdmittedNativeCompilation<'a> {
     authority: &'a NativeProcessSymbols,
+    binder_ih_fields: &'a CheckedBinderIhFields,
     admitted_trust: &'a std::collections::BTreeSet<RuntimeSymbol>,
 }
 
 impl<'a> AdmittedNativeCompilation<'a> {
     pub(crate) fn authority(&self) -> &'a NativeProcessSymbols {
         self.authority
+    }
+
+    pub(crate) fn binder_ih_fields(&self) -> &'a CheckedBinderIhFields {
+        self.binder_ih_fields
     }
 
     /// The assumption identities that must reach the emitted trust report.
@@ -314,6 +322,7 @@ pub(crate) fn synthetic_admitted_compilation(
 ) -> AdmittedNativeCompilation<'_> {
     AdmittedNativeCompilation {
         authority,
+        binder_ih_fields: &NO_BINDER_IH_FIELDS,
         admitted_trust: &NO_ADMITTED_TRUST,
     }
 }
@@ -344,6 +353,7 @@ pub fn native_program_admission(
         validate_native_trust(program).map_err(NativeAuthorityError::UntrustedProgram)?;
     Ok(NativeProgramAdmission {
         authority,
+        binder_ih_fields: CheckedBinderIhFields::for_program(program),
         admitted_trust,
     })
 }
@@ -524,6 +534,34 @@ fn validate_native_trust(
     }
 
     Ok(metadata.assumptions.keys().cloned().collect())
+}
+
+/// Checked binder-shaped recursive fields, indexed by exact constructor and field.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CheckedBinderIhFields(BTreeMap<RuntimeSymbol, BTreeSet<usize>>);
+
+#[cfg(test)]
+static NO_BINDER_IH_FIELDS: CheckedBinderIhFields = CheckedBinderIhFields(BTreeMap::new());
+
+impl CheckedBinderIhFields {
+    pub(crate) fn for_program(program: &RuntimeProgram) -> Self {
+        let mut fields = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        for family in program.erased_core.metadata.checked_core.data_metadata.values() {
+            for ctor in &family.constructors {
+                if !seen.insert(&ctor.symbol) {
+                    fields.remove(&ctor.symbol); // Ambiguous, including an empty duplicate.
+                } else if !ctor.binder_ih_positions.is_empty() {
+                    fields.insert(ctor.symbol.clone(), ctor.binder_ih_positions.iter().copied().collect());
+                }
+            }
+        }
+        Self(fields)
+    }
+
+    pub(crate) fn contains(&self, constructor: &str, field: usize) -> bool {
+        self.0.get(constructor).is_some_and(|fields| fields.contains(&field))
+    }
 }
 
 /// Derive the validated native authority for a package-backed compile.

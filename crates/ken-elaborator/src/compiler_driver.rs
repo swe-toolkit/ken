@@ -1855,7 +1855,8 @@ impl ComputationalIHTemplateCollector<'_> {
         match_ordinal: u64,
         branch_ordinal: usize,
         constructor: &ken_kernel::ConstructorDecl,
-        recursive_positions: &[usize],
+        source_constructor: &crate::checked_core::CheckedCoreConstructorView,
+        runtime_constructor: &crate::checked_core::CheckedCoreConstructorView,
         method: &'a Term,
         checked_method: &'a CheckedCoreBodyTerm,
         method_type: &Term,
@@ -1863,7 +1864,9 @@ impl ComputationalIHTemplateCollector<'_> {
         bindings: &[Option<ComputationalIHBinding>],
     ) -> Result<PreparedComputationalIHMethod<'a>, CompilerDriverError> {
         let argument_count = constructor.args.len();
-        let total_binders = argument_count + recursive_positions.len();
+        let positions = source_constructor.ih_positions();
+        let total_binders = argument_count + positions.len();
+        let mut runtime_positions = runtime_constructor.recursive_positions.iter().copied();
         let mut method = method;
         let mut checked_method = checked_method;
         let mut method_type = method_type.clone();
@@ -1892,31 +1895,26 @@ impl ComputationalIHTemplateCollector<'_> {
                     symbol: owner.clone(),
                 });
             };
-            let binding = if binder_ordinal >= argument_count {
-                let method_binder_ordinal = binder_ordinal - argument_count;
-                let recursive_position = *recursive_positions
-                    .get(method_binder_ordinal)
-                    .ok_or_else(|| CompilerDriverError::MissingClosureMetadata {
-                        section: "checked computational IH recursive position",
-                        symbol: owner.clone(),
-                    })?;
+            let direct_ordinal = binder_ordinal.checked_sub(argument_count).filter(|ordinal| {
+                source_constructor.recursive_positions.contains(&positions[*ordinal])
+            });
+            let binding = if let Some(method_binder_ordinal) = direct_ordinal {
+                let recursive_position = runtime_positions.next().ok_or_else(|| {
+                    Self::runtime_shape_mismatch(owner, "checked computational IH runtime position")
+                })?;
                 let slot_template_id = self.next_slot_template_id;
                 self.next_slot_template_id = self
                     .next_slot_template_id
                     .checked_add(1)
                     .expect("compiler-private computational IH slot identity exhausted");
                 let ih_type = ken_kernel::normalize(self.env, &context, &expected_domain);
-                let constructor_symbol =
-                    self.symbols.get(&constructor.id).cloned().ok_or_else(|| {
-                        CompilerDriverError::MissingStableSymbol { id: constructor.id }
-                    })?;
                 self.slots
                     .push(crate::erasure::CheckedComputationalIHSlotSeed {
                         slot_template_id,
                         owner: owner.clone(),
                         match_ordinal,
                         branch_ordinal,
-                        constructor: constructor_symbol,
+                        constructor: runtime_constructor.symbol.clone(),
                         recursive_position,
                         method_binder_ordinal,
                         local_telescope: self
@@ -2090,34 +2088,7 @@ impl ComputationalIHTemplateCollector<'_> {
                         "checked computational IH runtime branch count",
                     ));
                 }
-                let recursive_positions_by_constructor = inductive
-                    .constructors
-                    .iter()
-                    .map(|constructor| {
-                        ken_kernel::inductive::recursive_args(
-                            constructor,
-                            inductive.id,
-                            inductive.params.len(),
-                        )
-                        .into_iter()
-                        .map(|(position, _, _)| position)
-                        .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>();
                 let runtime_match_ordinal = self.consume_runtime_match_occurrence(owner)?;
-                if recursive_positions_by_constructor.iter().all(Vec::is_empty) {
-                    if runtime_match_ordinal.is_some() {
-                        return Err(Self::runtime_shape_mismatch(
-                            owner,
-                            "checked computational IH nonrecursive match census",
-                        ));
-                    }
-                    self.visit(owner, scrut, &view.scrutinee, context, bindings, false)?;
-                    for (method, branch) in methods.iter().zip(&view.branches) {
-                        self.visit(owner, method, &branch.method, context, bindings, false)?;
-                    }
-                    return Ok(());
-                }
                 let Some(match_ordinal) = runtime_match_ordinal else {
                     self.visit(owner, scrut, &view.scrutinee, context, bindings, false)?;
                     for (method, branch) in methods.iter().zip(&view.branches) {
@@ -2126,16 +2097,16 @@ impl ComputationalIHTemplateCollector<'_> {
                     return Ok(());
                 };
                 let mut prepared_methods = Vec::with_capacity(methods.len());
-                for (branch_ordinal, (((method, branch), constructor), recursive_positions)) in
+                for (branch_ordinal, ((method, branch), constructor)) in
                     methods
                         .iter()
                         .zip(&view.branches)
                         .zip(&inductive.constructors)
-                        .zip(&recursive_positions_by_constructor)
                         .enumerate()
                 {
-                    let method_type = ken_kernel::inductive::method_type(
+                    let method_type = crate::omega_erasure::method_type_node(
                         self.env,
+                        context,
                         inductive,
                         branch_ordinal,
                         motive,
@@ -2150,7 +2121,8 @@ impl ComputationalIHTemplateCollector<'_> {
                         match_ordinal,
                         branch_ordinal,
                         constructor,
-                        recursive_positions,
+                        &branch.constructor,
+                        view.runtime_constructor(branch_ordinal),
                         method,
                         &branch.method,
                         &method_type,
@@ -2314,13 +2286,15 @@ fn checked_computational_ih_templates(
         calls: Vec::new(),
     };
     for (owner, body) in bodies {
-        let runtime_body =
+        let mut runtime_body =
             checked_core_declaration_body_view(checked_package, body_view_selection, owner)
                 .map_err(|error| CompilerDriverError::CheckedCoreBodyView {
                     section: "checked computational IH authoritative runtime body",
                     symbol: owner.clone(),
                     error,
                 })?;
+        crate::checked_core::project_lifted_ih_uses(&mut runtime_body.body, &checked_package.artifact.semantic)
+            .map_err(|_| ComputationalIHTemplateCollector::runtime_shape_mismatch(owner, "nested_lifted_ih_use"))?;
         let census = crate::checked_core::checked_runtime_match_census(&runtime_body.body)
             .map_err(|error| CompilerDriverError::MissingClosureMetadata {
                 section: match error {
@@ -5765,21 +5739,27 @@ fn add_data_metadata(
                         is_recursive_constructor_arg(arg, ind.id).then_some(position)
                     })
                     .collect();
-                let shape_positions: Option<Vec<usize>> = ken_kernel::inductive::recursive_shapes(
+                let shapes = ken_kernel::inductive::recursive_shapes(
                     &env.env, constructor, ind.id, ind.params.len(),
-                )
-                .ok()
-                .map(|shapes| shapes.into_iter().map(|shape| shape.position).collect());
-                let (lifted_ih_positions, lowerability) = match shape_positions {
+                ).ok();
+                let shape_positions: Option<Vec<usize>> = shapes.as_ref()
+                    .map(|shapes| shapes.iter().map(|shape| shape.position).collect());
+                let binder_positions = shapes.as_ref().map(|shapes| shapes.iter()
+                    .filter(|shape| matches!(shape.shape, ken_kernel::inductive::RecursiveShape::Pi { .. }))
+                    .map(|shape| shape.position)
+                    .collect()).unwrap_or_default();
+                let (lifted_ih_positions, binder_ih_positions, lowerability) = match shape_positions {
                     Some(shape_positions)
                         if recursive_positions.iter().all(|p| shape_positions.contains(p)) =>
                     {
                         (
                             shape_positions.into_iter().filter(|p| !recursive_positions.contains(p)).collect(),
+                            binder_positions,
                             LowerabilityStatus::Supported,
                         )
                     }
                     _ => (
+                        Vec::new(),
                         Vec::new(),
                         LowerabilityStatus::Unsupported {
                             reason: "kernel recursive shapes disagree with direct recursive positions".to_string(),
@@ -5796,6 +5776,7 @@ fn add_data_metadata(
                     target_index_count: constructor.target_indices.len(),
                     recursive_positions,
                     lifted_ih_positions,
+                    binder_ih_positions,
                     lowerability,
                 })
             })
@@ -7887,7 +7868,30 @@ proc main
         assert_eq!(node.argument_count, 2);
         assert!(node.recursive_positions.is_empty());
         assert_eq!(node.lifted_ih_positions, [1]);
+        assert!(node.binder_ih_positions.is_empty());
         assert_eq!(node.lowerability, LowerabilityStatus::Supported);
+    }
+
+    // Durable invariant: the emitted field metadata distinguishes a recursive
+    // continuation from an eager recursive argument. This does not test native
+    // trap execution or the lookup at a particular constructor occurrence.
+    #[test]
+    fn recursive_pi_field_metadata_excludes_direct_fields() {
+        let env = ElabEnv::new().expect("complete pre-source registration");
+        let (symbols, _) = stable_symbols_for_env("binder-field-metadata", &env, true).unwrap();
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        add_data_metadata(&env, &symbols, &BTreeSet::new(), &mut semantic);
+        let constructor = |family, leaf| {
+            let family = &symbols[&family];
+            let target = StableSymbol::constructor(family, leaf);
+            semantic.data_metadata[family].constructors.iter()
+                .find(|ctor| ctor.symbol == target).expect("checked constructor")
+        };
+        let vis = constructor(env.globals["ITree"], "Vis");
+        assert_eq!(vis.binder_ih_positions, [1]);
+        let suc = constructor(env.prelude_env.nat_id, "Suc");
+        assert_eq!(suc.recursive_positions, [0]);
+        assert!(suc.binder_ih_positions.is_empty());
     }
 
     /// Transition sentinel (`spec/10-kernel/14-inductive.md` §3.2):
@@ -7995,6 +7999,7 @@ proc main
             let branch = &data.constructors[1];
             assert_eq!(data.parameter_count, 2);
             assert_eq!(branch.lifted_ih_positions, [0]);
+            assert!(branch.binder_ih_positions.is_empty());
             assert!(branch.recursive_positions.is_empty());
 
             let outcome = erase_checked_core_package_for_target(&package, [&target]);
@@ -8255,6 +8260,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             }],
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
+            support_elimination: None,
         }
     }
 
@@ -8417,6 +8423,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             ],
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
+            support_elimination: None,
         };
         let runtime_body = CheckedCoreBodyTerm::Let {
             value_type: canonical_term_bytes(&erased_whole_match, &symbol_table)
@@ -8688,6 +8695,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             ],
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
+            support_elimination: None,
         });
         let census = crate::checked_core::checked_runtime_match_census(&runtime).unwrap();
         let mut collector = ComputationalIHTemplateCollector {
