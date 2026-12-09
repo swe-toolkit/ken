@@ -41,6 +41,7 @@ pub data VarintResult : Type where {
 export VarintValue, VarintIncomplete, VarintMalformed
 
 pub fn octet_value (octet : Octet) : Int
+pub fn octet_eq (x : Octet) (y : Octet) : Bool
 pub fn encode (n : Nat) : List Octet
 pub fn decode (input : List Octet) : VarintResult
 ```
@@ -58,6 +59,11 @@ for `False` at bit `i`. The result is
 `d_0 + 2*d_1 + 4*d_2 + 8*d_3 + 16*d_4 + 32*d_5 + 64*d_6 + 128*d_7`,
 in `0..255`. This operation counts bit 7 with weight 128; it does not
 interpret it as a varint continuation or convert to host `UInt8`.
+
+`octet_eq x y` is `True` exactly when all eight corresponding bits agree,
+including bit 7. It compares the structural bits, not their numeric values
+or a host representation. This is the shared comparison for routing
+(chapter 75 §2), HTTP/1.1 framing, RecordLog, and JsonText.
 
 ### 1.2 Encoding and decoding
 
@@ -92,12 +98,12 @@ or an arithmetic proof about `UInt8`.
 
 ### 1.3 Completion laws
 
-The uncapped contract requires all three public theorems below to have
-checked bodies in the catalog without adding to the exact trusted
-identity set. `list_append` is the public operation from
-`Data.Collections.Derived`. State the public declarations in order:
-`Octet`, `VarintResult`, `encode`, `decode` and these laws, before the
-private proof and codec machinery.
+The uncapped contract requires the public theorems below to have checked
+bodies in the catalog without adding to the exact trusted identity set.
+`list_append` is the public operation from `Data.Collections.Derived`.
+State the public declarations in order: `Octet`, `VarintResult`,
+`octet_value`, `octet_eq`, `encode`, `decode`, and these laws, before
+the private proof and codec machinery.
 
 1. `decode_encode` gives a reader the value just written and the
    unchanged suffix, so reading a record length does not consume its
@@ -142,6 +148,18 @@ continuation octets propagate the incomplete result from empty input. The
 Varint load left the exact trusted `GlobalId` set unchanged. This is a
 claim about prefixes of `encode n`, not a guarantee about extending
 arbitrary malformed inputs.
+
+4. `octet_eq_self` lets Route accept a literal method or prefix compared
+   with the same octets, by applying the reflexivity result at each position.
+5. `octet_eq_sound` lets Route turn a successful bit comparison into the
+   octet equality used in its exact method and target decomposition laws.
+
+```ken
+pub theorem octet_eq_self (x : Octet) : Equal Bool (octet_eq x x) True
+
+pub theorem octet_eq_sound (x : Octet)
+  : (y : Octet) → Equal Bool (octet_eq x y) True → Equal Octet x y
+```
 
 ### 1.4 Examples and proof evidence
 
