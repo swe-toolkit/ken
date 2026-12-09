@@ -1,7 +1,7 @@
 ---
 id: APP-SERVICE-LIFECYCLE-IDLE-DEADLINE
 title: "A client that opens a connection to kv_service or file_service and sends part of a request, or nothing, holds its socket, readiness registration and pending octets until the whole service shuts down: the shared service shell waits on readiness with a forever deadline and has no per-peer idle limit. Close a peer that has received no octets for the application's idle allowance"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

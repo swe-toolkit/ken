@@ -1,7 +1,7 @@
 ---
 id: LANG-NESTED-LIFTED-IH-NATIVE-USE
 title: "A nested-field match inside a computational Tree match elaborates through the lifted IH, which native-build refuses with E0074 nested_lifted_ih_use (rows t0, ta, t2e, tl). Rule between runtime lowering of the lifted IH and direct elimination, and build it"
-status: ready
+status: active
 owner: language
 size: M
 tier: T1

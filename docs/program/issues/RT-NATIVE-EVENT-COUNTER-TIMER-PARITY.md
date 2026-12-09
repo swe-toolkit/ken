@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-EVENT-COUNTER-TIMER-PARITY
 title: "The three event-counter and four monotonic-timer operations stay RepresentedUnavailable, so a native build of any program that opens a counter or arms a timer refuses N0001 while it runs on the interpreter, and the datagram probe exit program cannot run native. Lower the seven operations natively, so a counter-and-timer readiness loop built natively reports exactly what the interpreter reports"
-status: active
+status: merged
 owner: runtime
 size: L
 tier: T1
@@ -106,4 +106,7 @@ code.
 
 - **B r2 landed** as squash
   `4075e8a2e6c999bf198d9178ad5316c024d76c3f` after DURABLE on
-  2026-12-09. The issue remains active; C r1 is still pending.
+  2026-12-09.
+- **C r1 landed** as squash
+  `7d345c4850d6e60ebc67fd5890486cd51bc7c1c9` on 2026-12-09; the node is
+  complete.

@@ -1,7 +1,7 @@
 ---
 id: APP-SERVICE-LIFECYCLE-CHUNKED-SEND
 title: "file_service closes the connection without a reply for any existing file over about 2 KiB: the shared service shell thaws the whole reply into its 2048-octet send buffer, the over-capacity thaw fails, and the peer sees EOF with zero bytes. Send replies larger than the buffer in buffer-sized chunks"
-status: ready
+status: merged
 owner: ergo
 size: S
 tier: T2
