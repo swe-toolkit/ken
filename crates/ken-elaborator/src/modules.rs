@@ -11448,7 +11448,7 @@ mod cat_protocol_encoding_public_export_tests {
     /// The owning file's captured public tables and the resolver's export
     /// table for `module` both list exactly `expected`, and the file declares
     /// no other public module.
-    fn assert_export_tables(env: &ElabEnv, module: &str, expected: &[&str]) {
+    pub(super) fn assert_export_tables(env: &ElabEnv, module: &str, expected: &[&str]) {
         let expected = expected.iter().copied().collect::<BTreeSet<_>>();
         let tables = env
             .module_state
@@ -11513,6 +11513,7 @@ mod cat_protocol_encoding_public_export_tests {
                 "VarintBounded",
                 "VarintWithin",
                 "VarintOverCap",
+                "octet_value",
                 "encode",
                 "decode",
                 "decode_within",
@@ -11614,6 +11615,101 @@ mod cat_protocol_encoding_public_export_tests {
                 "recover",
                 "recover_encode_log",
                 "recover_torn_tail",
+            ],
+        );
+    }
+}
+
+#[cfg(all(test, feature = "catalog-unit-tests"))]
+mod cat_serialization_public_export_tests {
+    use std::path::PathBuf;
+
+    use super::cat_protocol_encoding_public_export_tests::assert_export_tables;
+    use crate::ElabEnv;
+
+    const JSON_TEXT: &str = "Data.Serialization.JsonText";
+    const JSON_NUMBER_TEXT: &str = "Data.Serialization.JsonNumberText";
+
+    fn load(module: &str) -> ElabEnv {
+        let mut env = ElabEnv::new().expect("compiler base");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        env.elaborate_module_from_roots(&[root], module)
+            .unwrap_or_else(|error| panic!("{module} and its providers roots-load: {error:?}"));
+        env
+    }
+
+    /// SOURCE: spec/50-stdlib/71-serialization.md §2.1, §2.3 and §2.4 (the
+    /// public names; `TextFraction`, `TextExponent` and the three
+    /// `read_refuses_*` theorems retire under SPEC-JSON-TEXT-FLOAT-BRIDGE).
+    /// PROMISE CLASS: transition sentinel; a future JsonText API change must
+    /// update this roster with the deliberate new names.
+    /// MEASURED: after roots-loading JsonText, its owning-file public table
+    /// and resolver export table list exactly the §2 names, and the file
+    /// declares no other public module.
+    /// CLAIMED: no retired refusal, phase table, scanner step, proof helper,
+    /// re-export or export alias is published by JsonText.
+    /// THE GAP: the cat_serialization_json_text integration test separately
+    /// checks the client imports, the owned checked laws and the seed rows.
+    #[test]
+    fn json_text_export_table_is_exactly_the_public_api() {
+        let env = load(JSON_TEXT);
+        assert_export_tables(
+            &env,
+            JSON_TEXT,
+            &[
+                "JsonText",
+                "TextNull",
+                "TextBool",
+                "TextNumber",
+                "TextString",
+                "TextArray",
+                "TextObject",
+                "TextError",
+                "TextIncomplete",
+                "TextUnexpected",
+                "read",
+                "render",
+                "text_well_formed",
+                "text_is_composite",
+                "text_suffix_ok",
+                "number_has_marker",
+                "ensure_fraction",
+                "read_render",
+                "read_render_incomplete_prefix",
+                "ensure_fraction_marked",
+            ],
+        );
+    }
+
+    /// SOURCE: spec/50-stdlib/71-serialization.md §3.1 and §3.2 (the public
+    /// names and `export NumberMalformed, NumberNotFinite`; the gate, the
+    /// character views and the result tags are private).
+    /// PROMISE CLASS: transition sentinel; a future number-bridge API
+    /// extension must update this roster with the deliberate new names.
+    /// MEASURED: after roots-loading JsonNumberText, its owning-file public
+    /// table and resolver export table list exactly the §3 names, and the
+    /// file declares no other public module.
+    /// CLAIMED: no private view, gate, tag, proof lemma, re-export or export
+    /// alias is published by JsonNumberText.
+    /// THE GAP: the cat_serialization_json_number_text integration test
+    /// separately checks the client imports, the owned checked laws and the
+    /// §3.3 rows.
+    #[test]
+    fn json_number_text_export_table_is_exactly_the_public_api() {
+        let env = load(JSON_NUMBER_TEXT);
+        assert_export_tables(
+            &env,
+            JSON_NUMBER_TEXT,
+            &[
+                "NumberError",
+                "NumberMalformed",
+                "NumberNotFinite",
+                "text_number_to_json",
+                "json_float_to_text",
+                "text_number_to_json_malformed",
+                "text_number_to_json_marked",
+                "text_number_to_json_unmarked",
+                "json_float_to_text_spelling",
             ],
         );
     }

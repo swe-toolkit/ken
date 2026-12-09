@@ -516,10 +516,12 @@ proof nonzero_invalid_digit_refusal for parse_nat_chars
 The format direction uses an explicit digit carrier. This makes its verified
 round trip a purely structural `List DecimalDigit`/`List Char` theorem. The
 String-facing wrapper remains only a function; no universal String bijection
-law is asserted. A total `show_int : Int → String` is a named fast-follow:
-opaque `Int` has no division, remainder, destructor, or `Int → Nat` bridge, so
-CC2 does not fake that missing operation with a bounded table or a
-non-structural loop.
+law is asserted. A total `show_int : Int → String` is a named fast-follow.
+The prelude's `div_int` and `mod_int` now divide opaque `Int`, and the bounded
+`render_decimal` below uses them, but `Int` still has no destructor or
+`Int → Nat` bridge to drive a structural loop over all of its values. CC2 does
+not fake that missing operation with a bounded table or a non-structural
+loop.
 
 ```ken
 data DecimalDigit : Type where {

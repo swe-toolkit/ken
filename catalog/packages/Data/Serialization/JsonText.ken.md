@@ -1,4 +1,4 @@
-# `JsonText` — integral JSON text over octets
+# `JsonText` — JSON text over octets
 
 Read one JSON value from body octets and render a value to compact JSON text.
 
@@ -16,16 +16,19 @@ Read one JSON value from body octets and render a value to compact JSON text.
 
 A caller such as a key/value service receives body bytes, not JSON tokens.
 This codec works on the same structural `Octet` as the HTTP/1 reader. Its
-number leaves keep integral spellings, and its strings and keys keep octets
-rather than opaque `String` values. It neither changes `Json` nor goes
-through `JsonCodec`.
+number leaves keep their exact RFC 8259 spellings, fractions and exponents
+included, and its strings and keys keep octets rather than opaque `String`
+values. It neither changes `Json` nor goes through `JsonCodec`, and it never
+converts a number: `Data.Serialization.JsonNumberText` maps one number leaf
+to `Json`'s numeric carrier.
 
 ## Definition
 
-The public carrier, `read`, `render` and the law predicates come first. The
-octet constants, the renderer's pieces and the byte scanner follow, and the
-completion proofs follow the scanner. All modes, slots, transition functions
-and proof helpers are private.
+The public carrier, `read`, `render`, the law predicates and the two
+number-spelling helpers come first. The octet constants, the number phase
+table, the renderer's pieces and the byte scanner follow, and the completion
+proofs follow the scanner. All phases, modes, slots, transition functions and
+proof helpers are private.
 
 ```ken
 import Protocol.Encoding.Varint (Octet, MkOctet)
@@ -49,12 +52,10 @@ export TextNull, TextBool, TextNumber, TextString, TextArray, TextObject
 
 pub data TextError : Type where {
   TextIncomplete : TextError;
-  TextUnexpected : Octet → TextError;
-  TextFraction : TextError;
-  TextExponent : TextError
+  TextUnexpected : Octet → TextError
 }
 
-export TextIncomplete, TextUnexpected, TextFraction, TextExponent
+export TextIncomplete, TextUnexpected
 
 pub fn read (input : List Octet) : Result TextError (Pair JsonText (List Octet)) =
   observe (scan input initial)
@@ -106,7 +107,7 @@ pub fn text_well_formed (v : JsonText) : Bool =
     TextNull ↦ True;
     TextBool b ↦ True;
     TextString s ↦ True;
-    TextNumber ds ↦ integral ds;
+    TextNumber ds ↦ number_spelling ds;
     TextArray xs ↦
       match xs {
         Nil ↦ True;
@@ -131,17 +132,27 @@ pub fn text_is_composite (v : JsonText) : Bool =
 
 pub fn text_suffix_ok (v : JsonText) (rest : List Octet) : Bool =
   match v {
-    TextNumber ds ↦
-      match rest {
-        Nil ↦ True;
-        Cons o tail ↦ number_boundary (number_byte o)
-      };
+    TextNumber ds ↦ number_suffix rest;
     TextNull ↦ True;
     TextBool b ↦ True;
     TextString xs ↦ True;
     TextArray xs ↦ True;
     TextObject ms ↦ True
   }
+
+pub fn number_has_marker (spelling : List Octet) : Bool =
+  match spelling {
+    Nil ↦ False;
+    Cons o rest ↦ bool_or (is_marker o) (number_has_marker rest)
+  }
+
+pub fn ensure_fraction (spelling : List Octet) : List Octet =
+  mark_unless (number_has_marker spelling) spelling
+
+pub theorem ensure_fraction_marked
+      (spelling : List Octet)
+    : Equal Bool (number_has_marker (ensure_fraction spelling)) True =
+  mark_unless_marked (number_has_marker spelling) spelling Refl
 
 const quote : Octet = MkOctet False True False False False True False False
 
@@ -168,6 +179,8 @@ const lower_e : Octet = MkOctet True False True False False True True False
 const upper_e : Octet = MkOctet True False True False False False True False
 
 const minus : Octet = MkOctet True False True True False True False False
+
+const plus : Octet = MkOctet True True False True False True False False
 
 const zero : Octet = MkOctet False False False False True True False False
 
@@ -247,6 +260,7 @@ data NumberByte : Type where {
   ZeroDigit : NumberByte;
   OtherDigit : NumberByte;
   SignByte : NumberByte;
+  PlusByte : NumberByte;
   FractionByte : NumberByte;
   ExponentByte : NumberByte;
   OtherByte : NumberByte
@@ -263,67 +277,144 @@ fn number_byte (o : Octet) : NumberByte =
       match byte_eq o minus {
         True ↦ SignByte;
         False ↦
-          match byte_eq o dot {
-            True ↦ FractionByte;
+          match byte_eq o plus {
+            True ↦ PlusByte;
             False ↦
-              match bool_or (byte_eq o lower_e) (byte_eq o upper_e) {
-                True ↦ ExponentByte;
-                False ↦ OtherByte
+              match byte_eq o dot {
+                True ↦ FractionByte;
+                False ↦
+                  match bool_or (byte_eq o lower_e) (byte_eq o upper_e) {
+                    True ↦ ExponentByte;
+                    False ↦ OtherByte
+                  }
               }
           }
       }
   }
 
-fn decimal_byte (b : NumberByte) : Bool =
-  match b {
-    ZeroDigit ↦ True;
-    OtherDigit ↦ True;
-    SignByte ↦ False;
-    FractionByte ↦ False;
-    ExponentByte ↦ False;
-    OtherByte ↦ False
+-- A number is read by one phase table. The phase after a spelling's last
+-- octet decides whether EOF accepts it. `Finish` means the octet is not part
+-- of a complete number and starts what follows it; `Reject` is a numeric
+-- syntax error at that octet.
+data NumberPhase : Type where {
+  AfterSign : NumberPhase;
+  LeadZero : NumberPhase;
+  IntDigits : NumberPhase;
+  FracStart : NumberPhase;
+  FracDigits : NumberPhase;
+  ExpStart : NumberPhase;
+  ExpSign : NumberPhase;
+  ExpDigits : NumberPhase
+}
+
+data NumberMove : Type where {
+  Continue : NumberPhase → NumberMove;
+  Finish : NumberMove;
+  Reject : NumberMove
+}
+
+fn phase_accepting (p : NumberPhase) : Bool =
+  match p {
+    AfterSign ↦ False;
+    LeadZero ↦ True;
+    IntDigits ↦ True;
+    FracStart ↦ False;
+    FracDigits ↦ True;
+    ExpStart ↦ False;
+    ExpSign ↦ False;
+    ExpDigits ↦ True
   }
 
-fn number_digits (ds : List Octet) : Bool =
-  match ds {
-    Nil ↦ True;
-    Cons o rest ↦ bool_and (decimal_byte (number_byte o)) (number_digits rest)
+-- After a complete prefix, a digit, `.`, `e` or `E` continues the number or
+-- is an error. Every other octet finishes it.
+fn complete_step
+      (b : NumberByte)
+      (zero_digit : NumberMove)
+      (other_digit : NumberMove)
+      (fraction : NumberMove)
+      (exponent : NumberMove)
+    : NumberMove =
+  match b {
+    ZeroDigit ↦ zero_digit;
+    OtherDigit ↦ other_digit;
+    FractionByte ↦ fraction;
+    ExponentByte ↦ exponent;
+    SignByte ↦ Finish;
+    PlusByte ↦ Finish;
+    OtherByte ↦ Finish
   }
 
-fn unsigned_head (b : NumberByte) (tail : List Octet) : Bool =
+-- Where a digit is still required, only a digit (or, after an exponent
+-- marker, a sign) continues; every other octet is an error.
+fn pending_step (b : NumberByte) (digit : NumberMove) (sign : NumberMove) : NumberMove =
   match b {
-    ZeroDigit ↦
-      match tail {
-        Nil ↦ True;
-        Cons h t ↦ False
+    ZeroDigit ↦ digit;
+    OtherDigit ↦ digit;
+    SignByte ↦ sign;
+    PlusByte ↦ sign;
+    FractionByte ↦ Reject;
+    ExponentByte ↦ Reject;
+    OtherByte ↦ Reject
+  }
+
+fn phase_step (p : NumberPhase) (b : NumberByte) : NumberMove =
+  match p {
+    AfterSign ↦
+      match b {
+        ZeroDigit ↦ Continue LeadZero;
+        OtherDigit ↦ Continue IntDigits;
+        SignByte ↦ Reject;
+        PlusByte ↦ Reject;
+        FractionByte ↦ Reject;
+        ExponentByte ↦ Reject;
+        OtherByte ↦ Reject
       };
-    OtherDigit ↦ number_digits tail;
-    SignByte ↦ False;
-    FractionByte ↦ False;
-    ExponentByte ↦ False;
-    OtherByte ↦ False
+    LeadZero ↦ complete_step b Reject Reject (Continue FracStart) (Continue ExpStart);
+    IntDigits ↦
+      complete_step
+        b
+        (Continue IntDigits)
+        (Continue IntDigits)
+        (Continue FracStart)
+        (Continue ExpStart);
+    FracStart ↦ pending_step b (Continue FracDigits) Reject;
+    FracDigits ↦
+      complete_step b (Continue FracDigits) (Continue FracDigits) Reject (Continue ExpStart);
+    ExpStart ↦ pending_step b (Continue ExpDigits) (Continue ExpSign);
+    ExpSign ↦ pending_step b (Continue ExpDigits) Reject;
+    ExpDigits ↦ complete_step b (Continue ExpDigits) (Continue ExpDigits) Reject Reject
   }
 
-fn unsigned_number (ds : List Octet) : Bool =
-  match ds {
-    Nil ↦ False;
-    Cons o rest ↦ unsigned_head (number_byte o) rest
-  }
-
-fn integral_head (b : NumberByte) (tail : List Octet) : Bool =
+fn start_phase (b : NumberByte) : NumberMove =
   match b {
-    SignByte ↦ unsigned_number tail;
-    ZeroDigit ↦ unsigned_head ZeroDigit tail;
-    OtherDigit ↦ number_digits tail;
-    FractionByte ↦ False;
-    ExponentByte ↦ False;
-    OtherByte ↦ False
+    SignByte ↦ Continue AfterSign;
+    ZeroDigit ↦ Continue LeadZero;
+    OtherDigit ↦ Continue IntDigits;
+    PlusByte ↦ Reject;
+    FractionByte ↦ Reject;
+    ExponentByte ↦ Reject;
+    OtherByte ↦ Reject
   }
 
-fn integral (ds : List Octet) : Bool =
+fn move_ok (m : NumberMove) (k : NumberPhase → Bool) : Bool =
+  match m {
+    Continue q ↦ k q;
+    Finish ↦ False;
+    Reject ↦ False
+  }
+
+-- The grammar check runs the same table over a whole spelling. It accepts
+-- exactly when every octet continues and the final phase is accepting.
+fn number_from (ds : List Octet) : NumberPhase → Bool =
+  match ds {
+    Nil ↦ phase_accepting;
+    Cons o rest ↦ λp. move_ok (phase_step p (number_byte o)) (number_from rest)
+  }
+
+fn number_spelling (ds : List Octet) : Bool =
   match ds {
     Nil ↦ False;
-    Cons o rest ↦ integral_head (number_byte o) rest
+    Cons o rest ↦ move_ok (start_phase (number_byte o)) (number_from rest)
   }
 
 fn number_boundary (b : NumberByte) : Bool =
@@ -331,9 +422,25 @@ fn number_boundary (b : NumberByte) : Bool =
     ZeroDigit ↦ False;
     OtherDigit ↦ False;
     SignByte ↦ True;
+    PlusByte ↦ True;
     FractionByte ↦ False;
     ExponentByte ↦ False;
     OtherByte ↦ True
+  }
+
+fn number_suffix (rest : List Octet) : Bool =
+  match rest {
+    Nil ↦ True;
+    Cons o tail ↦ number_boundary (number_byte o)
+  }
+
+fn is_marker (o : Octet) : Bool =
+  bool_or (byte_eq o dot) (bool_or (byte_eq o lower_e) (byte_eq o upper_e))
+
+fn mark_unless (marked : Bool) (spelling : List Octet) : List Octet =
+  match marked {
+    True ↦ spelling;
+    False ↦ list_append Octet spelling (Cons Octet dot (one zero))
   }
 
 -- Four bits, least significant first as in MkOctet. Fixed-width fields avoid
@@ -719,8 +826,7 @@ data State : Type where {
   InGap : Gap → State;
   InLiteral : List Octet → JsonText → Slot → State;
   InQuotes : QuotedMode → List Octet → QuoteSlot → State;
-  NeedDigit : Octet → Slot → State;
-  InDigits : Bool → List Octet → Slot → State
+  InNumber : NumberPhase → List Octet → Slot → State
 }
 
 data Advance : Type where {
@@ -821,19 +927,6 @@ fn quoted_step (o : Octet) (mode : QuotedMode) (xs : List Octet) (slot : QuoteSl
     LowU hi ↦ expect_byte o lower_u (in_quotes (Hex0 hi) xs slot)
   }
 
-fn digits_more (leading_zero : Bool) (ds : List Octet) (slot : Slot) : Advance =
-  More (InDigits leading_zero ds slot)
-
-fn first_digit (b : NumberByte) (sign : Octet) (o : Octet) (slot : Slot) : Advance =
-  match b {
-    ZeroDigit ↦ digits_more True (Cons Octet o (one sign)) slot;
-    OtherDigit ↦ digits_more False (Cons Octet o (one sign)) slot;
-    SignByte ↦ bad o;
-    FractionByte ↦ bad o;
-    ExponentByte ↦ bad o;
-    OtherByte ↦ bad o
-  }
-
 fn begin_other (o : Octet) (slot : Slot) : Advance =
   match byte_eq o quote {
     True ↦ raw_quotes (Nil Octet) (StringSlot slot);
@@ -883,10 +976,11 @@ fn value_slot (slot : Slot) (first_array : Bool) : Slot =
 
 fn begin_value (b : NumberByte) (o : Octet) (slot : Slot) (first_array : Bool) : Advance =
   match b {
-    SignByte ↦ More (NeedDigit o (value_slot slot first_array));
-    ZeroDigit ↦ digits_more True (one o) (value_slot slot first_array);
-    OtherDigit ↦ digits_more False (one o) (value_slot slot first_array);
+    SignByte ↦ More (InNumber AfterSign (one o) (value_slot slot first_array));
+    ZeroDigit ↦ More (InNumber LeadZero (one o) (value_slot slot first_array));
+    OtherDigit ↦ More (InNumber IntDigits (one o) (value_slot slot first_array));
     OtherByte ↦ begin_structural o slot first_array;
+    PlusByte ↦ begin_structural o slot first_array;
     FractionByte ↦ bad o;
     ExponentByte ↦ bad o
   }
@@ -966,22 +1060,11 @@ fn after_number (o : Octet) (ds : List Octet) (slot : Slot) : Advance =
           parent)
   }
 
-fn extend_digits (o : Octet) (leading_zero : Bool) (ds : List Octet) (slot : Slot) : Advance =
-  match leading_zero {
-    True ↦ bad o;
-    False ↦ digits_more False (Cons Octet o ds) slot
-  }
-
-fn digit_step
-      (b : NumberByte) (o : Octet) (leading_zero : Bool) (ds : List Octet) (slot : Slot)
-    : Advance =
-  match b {
-    ZeroDigit ↦ extend_digits o leading_zero ds slot;
-    OtherDigit ↦ extend_digits o leading_zero ds slot;
-    FractionByte ↦ Refuse TextFraction;
-    ExponentByte ↦ Refuse TextExponent;
-    SignByte ↦ after_number o ds slot;
-    OtherByte ↦ after_number o ds slot
+fn number_advance (m : NumberMove) (o : Octet) (ds : List Octet) (slot : Slot) : Advance =
+  match m {
+    Continue q ↦ More (InNumber q (Cons Octet o ds) slot);
+    Finish ↦ after_number o ds slot;
+    Reject ↦ bad o
   }
 
 fn on_literal (o : Octet) (chars : List Octet) (v : JsonText) (slot : Slot) : Advance =
@@ -1002,8 +1085,7 @@ fn step (o : Octet) (s : State) : Advance =
     InGap g ↦ gap_step o g;
     InLiteral chars v slot ↦ on_literal o chars v slot;
     InQuotes mode xs slot ↦ quoted_step o mode xs slot;
-    NeedDigit sign slot ↦ first_digit (number_byte o) sign o slot;
-    InDigits leading_zero ds slot ↦ digit_step (number_byte o) o leading_zero ds slot
+    InNumber p ds slot ↦ number_advance (phase_step p (number_byte o)) o ds slot
   }
 
 data Scan : Type where {
@@ -1013,7 +1095,7 @@ data Scan : Type where {
 }
 
 -- EOF policy is not part of step. Scanning a prefix can end in a state that
--- remains live on extension, even if EOF would accept it as a root integer.
+-- remains live on extension, even if EOF would accept it as a root number.
 fn scan (input : List Octet) (state : State) : Scan =
   match input {
     Nil ↦ Awaiting state;
@@ -1050,16 +1132,27 @@ fn ok_at
 fn err_at (error : TextError) : Result TextError (Pair JsonText (List Octet)) =
   Err TextError (Pair JsonText (List Octet)) error
 
+-- EOF completes only a root number whose phase is accepting. A number in a
+-- composite still needs the composite's closing syntax.
+fn number_at_end
+      (p : NumberPhase) (ds : List Octet) (slot : Slot)
+    : Result TextError (Pair JsonText (List Octet)) =
+  match slot {
+    RootSlot ↦
+      match phase_accepting p {
+        True ↦ ok_at (TextNumber (reverse_onto Octet ds (Nil Octet))) (Nil Octet);
+        False ↦ err_at TextIncomplete
+      };
+    ArraySlot xs parent ↦ err_at TextIncomplete;
+    ObjectSlot key ms parent ↦ err_at TextIncomplete
+  }
+
 fn at_end (s : State) : Result TextError (Pair JsonText (List Octet)) =
   match s {
-    InDigits leading_zero ds RootSlot ↦
-      ok_at (TextNumber (reverse_onto Octet ds (Nil Octet))) (Nil Octet);
-    InDigits leading_zero ds (ArraySlot xs slot) ↦ err_at TextIncomplete;
-    InDigits leading_zero ds (ObjectSlot key ms slot) ↦ err_at TextIncomplete;
+    InNumber p ds slot ↦ number_at_end p ds slot;
     InGap g ↦ err_at TextIncomplete;
     InLiteral chars v slot ↦ err_at TextIncomplete;
-    InQuotes mode xs slot ↦ err_at TextIncomplete;
-    NeedDigit sign slot ↦ err_at TextIncomplete
+    InQuotes mode xs slot ↦ err_at TextIncomplete
   }
 
 fn observe (scan_result : Scan) : Result TextError (Pair JsonText (List Octet)) =
@@ -1107,94 +1200,6 @@ theorem reverse_onto_finished
     (reverse_onto_twice a xs (Nil a) (Nil a))
     ((proof right_unit for list_append) a xs)
 
-theorem scan_digits_step
-      (b : NumberByte) (o : Octet) (tail : List Octet) (ds : List Octet) (slot : Slot)
-    : IsTrue (decimal_byte b)
-      → Equal Scan
-        (resume (digit_step b o False ds slot) o tail)
-        (scan tail (InDigits False (Cons Octet o ds) slot)) =
-  match b {
-    ZeroDigit ↦ λp. Refl;
-    OtherDigit ↦ λp. Refl;
-    SignByte ↦ λp. absurd p;
-    FractionByte ↦ λp. absurd p;
-    ExponentByte ↦ λp. absurd p;
-    OtherByte ↦ λp. absurd p
-  }
-
-theorem scan_digits
-      (xs : List Octet) (rest : List Octet) (acc : List Octet) (slot : Slot)
-    : IsTrue (number_digits xs)
-      → Equal Scan
-        (scan (list_append Octet xs rest) (InDigits False acc slot))
-        (scan rest (InDigits False (reverse_onto Octet xs acc) slot)) =
-  match xs {
-    Nil ↦ λok. Refl;
-    Cons o tail ↦
-      λok.
-        let
-          b = number_byte o;
-          next = Cons Octet o acc;
-          input = list_append Octet tail rest;
-          head_ok = (proof left for bool_and) (decimal_byte b) (number_digits tail) ok;
-          tail_ok = (proof right for bool_and) (decimal_byte b) (number_digits tail) ok
-        in
-          trans
-            Scan
-            (scan (Cons Octet o input) (InDigits False acc slot))
-            (scan input (InDigits False next slot))
-            (scan rest (InDigits False (reverse_onto Octet tail next) slot))
-            (scan_digits_step b o input acc slot head_ok)
-            (scan_digits tail rest next slot tail_ok)
-  }
-
-fn ready_zero (b : NumberByte) : Bool =
-  match b {
-    ZeroDigit ↦ True;
-    OtherDigit ↦ False;
-    SignByte ↦ False;
-    FractionByte ↦ False;
-    ExponentByte ↦ False;
-    OtherByte ↦ False
-  }
-
-fn zero_of_unsigned (ds : List Octet) : Bool =
-  match ds {
-    Nil ↦ False;
-    Cons o tail ↦ ready_zero (number_byte o)
-  }
-
-fn zero_of_integral (b : NumberByte) (tail : List Octet) : Bool =
-  match b {
-    SignByte ↦ zero_of_unsigned tail;
-    ZeroDigit ↦ True;
-    OtherDigit ↦ False;
-    FractionByte ↦ False;
-    ExponentByte ↦ False;
-    OtherByte ↦ False
-  }
-
--- Scan the tail after the first digit. A leading zero permits only an empty
--- tail. Other first digits use the general digit induction above.
-theorem scan_after_first
-      (b : NumberByte) (ds : List Octet) (rest : List Octet) (acc : List Octet) (slot : Slot)
-    : IsTrue (unsigned_head b ds)
-      → Equal Scan
-        (scan (list_append Octet ds rest) (InDigits (ready_zero b) acc slot))
-        (scan rest (InDigits (ready_zero b) (reverse_onto Octet ds acc) slot)) =
-  match b {
-    ZeroDigit ↦
-      match ds {
-        Nil ↦ λok. Refl;
-        Cons h tail ↦ λok. absurd ok
-      };
-    OtherDigit ↦ scan_digits ds rest acc slot;
-    SignByte ↦ λok. absurd ok;
-    FractionByte ↦ λok. absurd ok;
-    ExponentByte ↦ λok. absurd ok;
-    OtherByte ↦ λok. absurd ok
-  }
-
 fn variant_gap (slot : Slot) (first_array : Bool) : Gap =
   match first_array {
     True ↦ ArrayStart slot;
@@ -1211,135 +1216,6 @@ theorem step_begin
     False ↦ Refl
   }
 
-theorem scan_sign_digit
-      (b : NumberByte)
-      (sign : Octet)
-      (o : Octet)
-      (tail : List Octet)
-      (rest : List Octet)
-      (slot : Slot)
-    : Equal NumberByte (number_byte o) b
-      → IsTrue (unsigned_head b tail)
-      → Equal Scan
-        (scan (Cons Octet o (list_append Octet tail rest)) (NeedDigit sign slot))
-        (scan
-          rest
-          (InDigits (ready_zero b) (reverse_onto Octet tail (Cons Octet o (one sign))) slot)) =
-  λkind ok.
-    let
-      input = list_append Octet tail rest;
-      s = NeedDigit sign slot;
-      adv = first_digit b sign o slot
-    in
-      trans
-        Scan
-        (scan (Cons Octet o input) s)
-        (resume adv o input)
-        (scan
-          rest
-          (InDigits (ready_zero b) (reverse_onto Octet tail (Cons Octet o (one sign))) slot))
-        (scan_step
-          o
-          input
-          s
-          adv
-          (cong NumberByte Advance (number_byte o) b (λx. first_digit x sign o slot) kind))
-        (scan_sign_start b sign o tail rest slot ok)
-
-theorem scan_sign_start
-      (b : NumberByte)
-      (sign : Octet)
-      (o : Octet)
-      (tail : List Octet)
-      (rest : List Octet)
-      (slot : Slot)
-    : IsTrue (unsigned_head b tail)
-      → Equal Scan
-        (resume (first_digit b sign o slot) o (list_append Octet tail rest))
-        (scan
-          rest
-          (InDigits (ready_zero b) (reverse_onto Octet tail (Cons Octet o (one sign))) slot)) =
-  match b {
-    ZeroDigit ↦ λok. scan_after_first ZeroDigit tail rest (Cons Octet o (one sign)) slot ok;
-    OtherDigit ↦ λok. scan_after_first OtherDigit tail rest (Cons Octet o (one sign)) slot ok;
-    SignByte ↦ λok. absurd ok;
-    FractionByte ↦ λok. absurd ok;
-    ExponentByte ↦ λok. absurd ok;
-    OtherByte ↦ λok. absurd ok
-  }
-
-theorem scan_start_digits
-      (b : NumberByte)
-      (o : Octet)
-      (tail : List Octet)
-      (rest : List Octet)
-      (slot : Slot)
-      (first_array : Bool)
-    : IsTrue (integral_head b tail)
-      → Equal Scan
-        (resume (begin_value b o slot first_array) o (list_append Octet tail rest))
-        (scan
-          rest
-          (InDigits
-            (zero_of_integral b tail)
-            (reverse_onto Octet tail (one o))
-            (value_slot slot first_array))) =
-  match b {
-    ZeroDigit ↦
-      λok. scan_after_first ZeroDigit tail rest (one o) (value_slot slot first_array) ok;
-    OtherDigit ↦ λok. scan_digits tail rest (one o) (value_slot slot first_array) ok;
-    SignByte ↦
-      match tail {
-        Nil ↦ λok. absurd ok;
-        Cons d ds ↦
-          λok. scan_sign_digit (number_byte d) o d ds rest (value_slot slot first_array) Refl ok
-      };
-    FractionByte ↦ λok. absurd ok;
-    ExponentByte ↦ λok. absurd ok;
-    OtherByte ↦ λok. absurd ok
-  }
-
-theorem scan_integral
-      (digits : List Octet) (rest : List Octet) (slot : Slot) (first_array : Bool)
-    : IsTrue (integral digits)
-      → Equal Scan
-        (scan (list_append Octet digits rest) (InGap (variant_gap slot first_array)))
-        (scan
-          rest
-          (InDigits
-            (integral_leading_zero digits)
-            (reverse_onto Octet digits (Nil Octet))
-            (value_slot slot first_array))) =
-  match digits {
-    Nil ↦ λok. absurd ok;
-    Cons o tail ↦
-      λok.
-        let
-          b = number_byte o;
-          input = list_append Octet tail rest;
-          s = InGap (variant_gap slot first_array);
-          a = begin_value b o slot first_array
-        in
-          trans
-            Scan
-            (scan (Cons Octet o input) s)
-            (resume a o input)
-            (scan
-              rest
-              (InDigits
-                (zero_of_integral b tail)
-                (reverse_onto Octet tail (one o))
-                (value_slot slot first_array)))
-            (scan_step o input s a (step_begin o slot first_array))
-            (scan_start_digits b o tail rest slot first_array ok)
-  }
-
-fn integral_leading_zero (ds : List Octet) : Bool =
-  match ds {
-    Nil ↦ False;
-    Cons o tail ↦ zero_of_integral (number_byte o) tail
-  }
-
 theorem digit_resume
       (o : Octet) (tail : List Octet) (ds : List Octet) (slot : Slot)
     : Equal Scan
@@ -1353,166 +1229,282 @@ theorem digit_resume
     ObjectSlot key ms parent ↦ Refl
   }
 
-theorem observe_digit_boundary
+-- A boundary octet after an accepting phase finishes the number.
+theorem complete_finish
       (b : NumberByte)
-      (o : Octet)
-      (tail : List Octet)
-      (lz : Bool)
-      (ds : List Octet)
-      (slot : Slot)
+      (zero_digit : NumberMove)
+      (other_digit : NumberMove)
+      (fraction : NumberMove)
+      (exponent : NumberMove)
     : IsTrue (number_boundary b)
-      → Equal TextReadResult
-        (observe (resume (digit_step b o lz ds slot) o tail))
-        (returned (TextNumber (reverse_onto Octet ds (Nil Octet))) slot (Cons Octet o tail)) =
+      → Equal NumberMove (complete_step b zero_digit other_digit fraction exponent) Finish =
   match b {
-    SignByte ↦
-      λok.
-        cong
-          Scan
-          TextReadResult
-          (resume (after_number o ds slot) o tail)
-          (after_value
-            (accept (TextNumber (reverse_onto Octet ds (Nil Octet))) slot)
-            (Cons Octet o tail))
-          observe
-          (digit_resume o tail ds slot);
-    OtherByte ↦
-      λok.
-        cong
-          Scan
-          TextReadResult
-          (resume (after_number o ds slot) o tail)
-          (after_value
-            (accept (TextNumber (reverse_onto Octet ds (Nil Octet))) slot)
-            (Cons Octet o tail))
-          observe
-          (digit_resume o tail ds slot);
+    SignByte ↦ λok. Proved;
+    PlusByte ↦ λok. Proved;
+    OtherByte ↦ λok. Proved;
     ZeroDigit ↦ λok. absurd ok;
     OtherDigit ↦ λok. absurd ok;
     FractionByte ↦ λok. absurd ok;
     ExponentByte ↦ λok. absurd ok
   }
 
-theorem observe_digit_eof
-      (lz : Bool) (ds : List Octet) (slot : Slot)
-    : Equal TextReadResult
-        (at_end (InDigits lz ds slot))
-        (returned (TextNumber (reverse_onto Octet ds (Nil Octet))) slot (Nil Octet)) =
-  match slot {
-    RootSlot ↦ Refl;
-    ArraySlot xs parent ↦ Proved;
-    ObjectSlot key ms parent ↦ Proved
+theorem finish_step
+      (p : NumberPhase) (b : NumberByte)
+    : IsTrue (phase_accepting p)
+      → IsTrue (number_boundary b)
+      → Equal NumberMove (phase_step p b) Finish =
+  match p {
+    LeadZero ↦ λa. complete_finish b Reject Reject (Continue FracStart) (Continue ExpStart);
+    IntDigits ↦
+      λa.
+        complete_finish
+          b
+          (Continue IntDigits)
+          (Continue IntDigits)
+          (Continue FracStart)
+          (Continue ExpStart);
+    FracDigits ↦
+      λa.
+        complete_finish
+          b
+          (Continue FracDigits)
+          (Continue FracDigits)
+          Reject
+          (Continue ExpStart);
+    ExpDigits ↦ λa. complete_finish b (Continue ExpDigits) (Continue ExpDigits) Reject Reject;
+    AfterSign ↦ λa. absurd a;
+    FracStart ↦ λa. absurd a;
+    ExpStart ↦ λa. absurd a;
+    ExpSign ↦ λa. absurd a
   }
 
-theorem observe_digits
-      (rest : List Octet) (lz : Bool) (ds : List Octet) (slot : Slot)
-    : IsTrue (text_suffix_ok (TextNumber (reverse_onto Octet ds (Nil Octet))) rest)
+theorem number_eof
+      (slot : Slot) (p : NumberPhase) (acc : List Octet)
+    : IsTrue (phase_accepting p)
       → Equal TextReadResult
-        (read_from rest (InDigits lz ds slot))
-        (returned (TextNumber (reverse_onto Octet ds (Nil Octet))) slot rest) =
+        (at_end (InNumber p acc slot))
+        (returned (TextNumber (reverse_onto Octet acc (Nil Octet))) slot (Nil Octet)) =
+  match slot {
+    RootSlot ↦
+      match p {
+        LeadZero ↦ λa. Refl;
+        IntDigits ↦ λa. Refl;
+        FracDigits ↦ λa. Refl;
+        ExpDigits ↦ λa. Refl;
+        AfterSign ↦ λa. absurd a;
+        FracStart ↦ λa. absurd a;
+        ExpStart ↦ λa. absurd a;
+        ExpSign ↦ λa. absurd a
+      };
+    ArraySlot xs parent ↦ λa. Proved;
+    ObjectSlot key ms parent ↦ λa. Proved
+  }
+
+-- After the last octet of the spelling: EOF, or an admissible boundary octet.
+theorem number_end
+      (rest : List Octet) (acc : List Octet) (slot : Slot) (p : NumberPhase)
+    : IsTrue (phase_accepting p)
+      → IsTrue (number_suffix rest)
+      → Equal TextReadResult
+        (read_from rest (InNumber p acc slot))
+        (returned (TextNumber (reverse_onto Octet acc (Nil Octet))) slot rest) =
   match rest {
-    Nil ↦ λok. observe_digit_eof lz ds slot;
-    Cons o tail ↦ λok. observe_digit_boundary (number_byte o) o tail lz ds slot ok
+    Nil ↦ λa suffix. number_eof slot p acc a;
+    Cons o tail ↦
+      λa suffix.
+        trans
+          TextReadResult
+          (observe (resume (number_advance (phase_step p (number_byte o)) o acc slot) o tail))
+          (observe (resume (after_number o acc slot) o tail))
+          (returned (TextNumber (reverse_onto Octet acc (Nil Octet))) slot (Cons Octet o tail))
+          (cong
+            NumberMove
+            TextReadResult
+            (phase_step p (number_byte o))
+            Finish
+            (λm. observe (resume (number_advance m o acc slot) o tail))
+            (finish_step p (number_byte o) a suffix))
+          (cong
+            Scan
+            TextReadResult
+            (resume (after_number o acc slot) o tail)
+            (after_value
+              (accept (TextNumber (reverse_onto Octet acc (Nil Octet))) slot)
+              (Cons Octet o tail))
+            observe
+            (digit_resume o tail acc slot))
+  }
+
+theorem number_move
+      (m : NumberMove)
+      (o : Octet)
+      (tail : List Octet)
+      (rest : List Octet)
+      (acc : List Octet)
+      (slot : Slot)
+    : ((q : NumberPhase)
+        → (next : List Octet)
+        → IsTrue
+        (number_from tail q)
+        → Equal
+        TextReadResult
+        (read_from (list_append Octet tail rest) (InNumber q next slot))
+        (returned
+          (TextNumber (reverse_onto Octet (reverse_onto Octet tail next) (Nil Octet)))
+          slot
+          rest))
+      → IsTrue (move_ok m (number_from tail))
+      → Equal TextReadResult
+        (observe (resume (number_advance m o acc slot) o (list_append Octet tail rest)))
+        (returned
+          (TextNumber
+            (reverse_onto Octet (reverse_onto Octet tail (Cons Octet o acc)) (Nil Octet)))
+          slot
+          rest) =
+  match m {
+    Continue q ↦ λih ok. ih q (Cons Octet o acc) ok;
+    Finish ↦ λih ok. absurd ok;
+    Reject ↦ λih ok. absurd ok
+  }
+
+-- The number induction: scanning a spelling accepted from phase `p` reads
+-- through its last octet and then returns the whole leaf at its slot.
+theorem read_number
+      (xs : List Octet)
+    : (rest : List Octet)
+      → (acc : List Octet)
+      → (slot : Slot)
+      → (p : NumberPhase)
+      → IsTrue (number_from xs p)
+      → IsTrue (number_suffix rest)
+      → Equal TextReadResult
+        (read_from (list_append Octet xs rest) (InNumber p acc slot))
+        (returned
+          (TextNumber (reverse_onto Octet (reverse_onto Octet xs acc) (Nil Octet)))
+          slot
+          rest) =
+  match xs {
+    Nil ↦ λrest acc slot p ok suffix. number_end rest acc slot p ok suffix;
+    Cons o tail ↦
+      λrest acc slot p ok suffix.
+        number_move
+          (phase_step p (number_byte o))
+          o
+          tail
+          rest
+          acc
+          slot
+          (λq next tail_ok. read_number tail rest next slot q tail_ok suffix)
+          ok
+  }
+
+theorem read_number_start
+      (b : NumberByte)
+      (o : Octet)
+      (tail : List Octet)
+      (rest : List Octet)
+      (slot : Slot)
+      (first_array : Bool)
+    : IsTrue (move_ok (start_phase b) (number_from tail))
+      → IsTrue (number_suffix rest)
+      → Equal TextReadResult
+        (observe (resume (begin_value b o slot first_array) o (list_append Octet tail rest)))
+        (returned
+          (TextNumber (reverse_onto Octet (reverse_onto Octet tail (one o)) (Nil Octet)))
+          (value_slot slot first_array)
+          rest) =
+  match b {
+    SignByte ↦ read_number tail rest (one o) (value_slot slot first_array) AfterSign;
+    ZeroDigit ↦ read_number tail rest (one o) (value_slot slot first_array) LeadZero;
+    OtherDigit ↦ read_number tail rest (one o) (value_slot slot first_array) IntDigits;
+    PlusByte ↦ λok. absurd ok;
+    FractionByte ↦ λok. absurd ok;
+    ExponentByte ↦ λok. absurd ok;
+    OtherByte ↦ λok. absurd ok
   }
 
 theorem number_round_trip
       (digits : List Octet) (rest : List Octet) (slot : Slot) (first_array : Bool)
-    : IsTrue (integral digits)
-      → IsTrue (text_suffix_ok (TextNumber digits) rest)
+    : IsTrue (number_spelling digits)
+      → IsTrue (number_suffix rest)
       → Equal TextReadResult
         (read_from (list_append Octet digits rest) (InGap (variant_gap slot first_array)))
         (returned (TextNumber digits) (value_slot slot first_array) rest) =
-  λvalid suffix.
-    let
-      a = scan (list_append Octet digits rest) (InGap (variant_gap slot first_array));
-      lz = integral_leading_zero digits;
-      dest = value_slot slot first_array;
-      rev = reverse_onto Octet digits (Nil Octet);
-      b = scan rest (InDigits lz rev dest)
-    in
-      trans
-        TextReadResult
-        (observe a)
-        (observe b)
-        (returned (TextNumber digits) dest rest)
-        (cong
-          Scan
-          TextReadResult
-          a
-          b
-          observe
-          (scan_integral digits rest slot first_array valid))
-        (trans
-          TextReadResult
-          (observe b)
-          (returned (TextNumber (reverse_onto Octet rev (Nil Octet))) dest rest)
-          (returned (TextNumber digits) dest rest)
-          (observe_digits rest lz rev dest suffix)
-          (cong
-            (List Octet)
+  match digits {
+    Nil ↦ λvalid. absurd valid;
+    Cons o tail ↦
+      λvalid suffix.
+        let
+          input = list_append Octet tail rest;
+          dest = value_slot slot first_array;
+          spelled = reverse_onto Octet (reverse_onto Octet tail (one o)) (Nil Octet)
+        in
+          trans
             TextReadResult
-            (reverse_onto Octet rev (Nil Octet))
-            digits
-            (λxs. returned (TextNumber xs) dest rest)
-            (reverse_onto_finished Octet digits)))
+            (observe (resume (step o (InGap (variant_gap slot first_array))) o input))
+            (observe (resume (begin_value (number_byte o) o slot first_array) o input))
+            (returned (TextNumber (Cons Octet o tail)) dest rest)
+            (cong
+              Advance
+              TextReadResult
+              (step o (InGap (variant_gap slot first_array)))
+              (begin_value (number_byte o) o slot first_array)
+              (λa. observe (resume a o input))
+              (step_begin o slot first_array))
+            (trans
+              TextReadResult
+              (observe (resume (begin_value (number_byte o) o slot first_array) o input))
+              (returned (TextNumber spelled) dest rest)
+              (returned (TextNumber (Cons Octet o tail)) dest rest)
+              (read_number_start (number_byte o) o tail rest slot first_array valid suffix)
+              (cong
+                (List Octet)
+                TextReadResult
+                spelled
+                (Cons Octet o tail)
+                (λxs. returned (TextNumber xs) dest rest)
+                (reverse_onto_finished Octet (Cons Octet o tail))))
+  }
 
-pub theorem read_refuses_fraction
-      (spelling : List Octet) (tail : List Octet)
-    : Equal Bool (text_well_formed (TextNumber spelling)) True
-      → Equal TextReadResult
-        (read (list_append Octet spelling (Cons Octet dot tail)))
-        (err_at TextFraction) =
-  λgood. observe_number_marker spelling dot tail TextFraction good Proved
+-- Every spelling the marker test admits still has a marker after `.0` is
+-- appended where none was present.
+theorem or_true (b : Bool) : Equal Bool (bool_or b True) True =
+  match b {
+    True ↦ Proved;
+    False ↦ Proved
+  }
 
-pub theorem read_refuses_lower_exponent
-      (spelling : List Octet) (tail : List Octet)
-    : Equal Bool (text_well_formed (TextNumber spelling)) True
-      → Equal TextReadResult
-        (read (list_append Octet spelling (Cons Octet lower_e tail)))
-        (err_at TextExponent) =
-  λgood. observe_number_marker spelling lower_e tail TextExponent good Proved
+theorem marker_after
+      (xs : List Octet) (tail : List Octet)
+    : Equal Bool (number_has_marker (list_append Octet xs (Cons Octet dot tail))) True =
+  match xs {
+    Nil ↦ Proved;
+    Cons o rest ↦
+      trans
+        Bool
+        (bool_or
+          (is_marker o)
+          (number_has_marker (list_append Octet rest (Cons Octet dot tail))))
+        (bool_or (is_marker o) True)
+        True
+        (cong
+          Bool
+          Bool
+          (number_has_marker (list_append Octet rest (Cons Octet dot tail)))
+          True
+          (λz. bool_or (is_marker o) z)
+          (marker_after rest tail))
+        (or_true (is_marker o))
+  }
 
-pub theorem read_refuses_upper_exponent
-      (spelling : List Octet) (tail : List Octet)
-    : Equal Bool (text_well_formed (TextNumber spelling)) True
-      → Equal TextReadResult
-        (read (list_append Octet spelling (Cons Octet upper_e tail)))
-        (err_at TextExponent) =
-  λgood. observe_number_marker spelling upper_e tail TextExponent good Proved
-
-theorem observe_number_marker
-      (ds : List Octet) (marker : Octet) (tail : List Octet) (e : TextError)
-    : IsTrue (integral ds)
-      → Equal Advance
-        (digit_step
-          (number_byte marker)
-          marker
-          (integral_leading_zero ds)
-          (reverse_onto Octet ds (Nil Octet))
-          RootSlot)
-        (Refuse e)
-      → Equal TextReadResult (read (list_append Octet ds (Cons Octet marker tail))) (err_at e) =
-  λok marker_step.
-    let
-      lz = integral_leading_zero ds;
-      rest = Cons Octet marker tail;
-      a = scan (list_append Octet ds rest) initial;
-      rev = reverse_onto Octet ds (Nil Octet);
-      b = scan rest (InDigits lz rev RootSlot)
-    in
-      cong
-        Scan
-        TextReadResult
-        a
-        (ScanError e)
-        observe
-        (trans
-          Scan
-          a
-          b
-          (ScanError e)
-          (scan_integral ds rest RootSlot False ok)
-          (scan_step marker tail (InDigits lz rev RootSlot) (Refuse e) marker_step))
+theorem mark_unless_marked
+      (marked : Bool) (spelling : List Octet)
+    : Equal Bool (number_has_marker spelling) marked
+      → Equal Bool (number_has_marker (mark_unless marked spelling)) True =
+  match marked {
+    True ↦ λhas. has;
+    False ↦ λhas. marker_after spelling (one zero)
+  }
 
 theorem hex_ascii_decodes
       (lo : Nibble)
@@ -2526,60 +2518,67 @@ theorem no_true_if_false (b : Bool) : Equal Bool b False → IsTrue b → Bottom
     True ↦ λeq ok. eq
   }
 
-theorem forbid_root_digit_advance
-      (b : NumberByte) (o : Octet) (tail : List Octet) (lz : Bool) (ds : List Octet)
-    : Equal Bool
-        (complete_composite (read_from tail (InDigits False (Cons Octet o ds) RootSlot)))
-        False
-      → Equal Bool
-        (complete_composite (observe (resume (digit_step b o lz ds RootSlot) o tail)))
-        False =
-  match b {
-    SignByte ↦ λih. Proved;
-    FractionByte ↦ λih. Proved;
-    ExponentByte ↦ λih. Proved;
-    OtherByte ↦ λih. Proved;
-    ZeroDigit ↦
-      match lz {
-        True ↦ λih. Proved;
-        False ↦ λih. ih
-      };
-    OtherDigit ↦
-      match lz {
-        True ↦ λih. Proved;
-        False ↦ λih. ih
-      }
+theorem root_number_eof
+      (p : NumberPhase) (ds : List Octet)
+    : Equal Bool (complete_composite (at_end (InNumber p ds RootSlot))) False =
+  match p {
+    AfterSign ↦ Proved;
+    LeadZero ↦ Proved;
+    IntDigits ↦ Proved;
+    FracStart ↦ Proved;
+    FracDigits ↦ Proved;
+    ExpStart ↦ Proved;
+    ExpSign ↦ Proved;
+    ExpDigits ↦ Proved
   }
 
+theorem forbid_number_move
+      (m : NumberMove) (o : Octet) (tail : List Octet) (ds : List Octet)
+    : ((q : NumberPhase)
+        → (next : List Octet)
+        → Equal
+        Bool
+        (complete_composite (read_from tail (InNumber q next RootSlot)))
+        False)
+      → Equal Bool
+        (complete_composite (observe (resume (number_advance m o ds RootSlot) o tail)))
+        False =
+  match m {
+    Continue q ↦ λih. ih q (Cons Octet o ds);
+    Finish ↦ λih. Proved;
+    Reject ↦ λih. Proved
+  }
+
+-- A pending root number can finish only as a scalar or fail; it never
+-- yields a completed composite.
 theorem root_number_stays_scalar
       (input : List Octet)
-    : (lz : Bool)
+    : (p : NumberPhase)
       → (ds : List Octet)
-      → Equal Bool (complete_composite (read_from input (InDigits lz ds RootSlot))) False =
+      → Equal Bool (complete_composite (read_from input (InNumber p ds RootSlot))) False =
   match input {
-    Nil ↦ λlz ds. Proved;
+    Nil ↦ λp ds. root_number_eof p ds;
     Cons o tail ↦
-      λlz ds.
-        forbid_root_digit_advance
-          (number_byte o)
+      λp ds.
+        forbid_number_move
+          (phase_step p (number_byte o))
           o
           tail
-          lz
           ds
-          (root_number_stays_scalar tail False (Cons Octet o ds))
+          (λq next. root_number_stays_scalar tail q next)
   }
 
-theorem pending_digits_incomplete
-      (slot : Slot) (lz : Bool) (ds : List Octet) (extra : List Octet)
-    : IsTrue (complete_composite (read_from extra (InDigits lz ds slot)))
-      → Equal TextReadResult (at_end (InDigits lz ds slot)) (err_at TextIncomplete) =
+theorem pending_number_incomplete
+      (slot : Slot) (p : NumberPhase) (ds : List Octet) (extra : List Octet)
+    : IsTrue (complete_composite (read_from extra (InNumber p ds slot)))
+      → Equal TextReadResult (at_end (InNumber p ds slot)) (err_at TextIncomplete) =
   match slot {
     RootSlot ↦
       λok.
         absurd
           (no_true_if_false
-            (complete_composite (read_from extra (InDigits lz ds RootSlot)))
-            (root_number_stays_scalar extra lz ds)
+            (complete_composite (read_from extra (InNumber p ds RootSlot)))
+            (root_number_stays_scalar extra p ds)
             ok);
     ArraySlot xs parent ↦ λok. Proved;
     ObjectSlot key ms parent ↦ λok. Proved
@@ -2593,8 +2592,7 @@ theorem pending_incomplete
     InGap g ↦ λok. Proved;
     InLiteral lit v slot ↦ λok. Proved;
     InQuotes mode acc slot ↦ λok. Proved;
-    NeedDigit sign slot ↦ λok. Proved;
-    InDigits lz ds slot ↦ pending_digits_incomplete slot lz ds extra
+    InNumber p ds slot ↦ pending_number_incomplete slot p ds extra
   }
 
 theorem proper_prefix_incomplete
@@ -2711,27 +2709,35 @@ with spelling `31`, leaving `2C 00` in the remainder. To require a whole
 JSON body, also check that the returned remainder contains only JSON
 whitespace. The codec does not inspect the suffix of a completed value.
 
+A number leaf keeps its spelling exactly: `1E+2` reads as the four octets
+`31 45 2B 32` and renders back to them, and `-0.0` stays distinct from `0`.
+A cut spelling such as `1.` or `1e+` at the end of input is incomplete,
+while `.5`, `01.5` and `1.e5` are unexpected at the first bad octet.
+
 Rendering `TextString` with the single octet `00` emits `"\u0000"`.
 Rendering a number keeps its bytes even if the caller supplied an invalid
 number spelling. Use `text_well_formed` to test the domain of the laws.
+`number_has_marker` tells an integral spelling from one with a fraction or
+exponent, and `ensure_fraction` appends `.0` to a spelling that has neither;
+neither helper validates its input.
 
 ## Laws & proofs
 
 - `read_render`: for a structurally well-formed value and an admissible
   suffix, reading the rendering followed by that suffix returns the exact
   value and suffix. The proof simulates the scanner at a general return
-  slot. It uses structural induction on arrays and ordered member lists
-  and a separate induction on the emitted pieces of a quoted string.
+  slot. It uses structural induction on arrays and ordered member lists,
+  a separate induction on the emitted pieces of a quoted string, and one
+  induction over a number spelling through the phase table.
 - `read_render_incomplete_prefix`: every strict prefix of a rendered
   well-formed composite is incomplete. Splitting the scan at the cut
   shows that early success would leave at least the missing tail and an
-  earlier error would persist. A pending root number can complete only
-  as a scalar, so that EOF exception cannot explain a composite success.
-- `read_refuses_fraction`, `read_refuses_lower_exponent`, and
-  `read_refuses_upper_exponent`: a valid integral spelling followed by
-  any of these markers gives the designated refusal, irrespective of the
-  bytes after the marker. The number induction identifies the exact state
-  immediately before the marker.
+  earlier error would persist. A pending root number, in any phase, can
+  complete only as a scalar, so that EOF exception cannot explain a
+  composite success.
+- `ensure_fraction_marked`: the output of `ensure_fraction` always has a
+  marker. An appended `.0` supplies one, by induction over the spelling
+  in front of it.
 
 ## Design notes
 
@@ -2739,7 +2745,14 @@ Each transition consumes one octet or finishes the scan. A boundary octet
 following a nested number is interpreted by the enclosing structural state
 in the same transition. At the root a regular number boundary is retained.
 The reader distinguishes its lexical modes from its container slots so EOF
-can accept a root integer without accepting a cut composite.
+can accept a root number without accepting a cut composite.
+
+The number grammar is one private table from a phase and an octet class to
+the next phase, a finish or a refusal. The scanner steps through it, and
+`text_well_formed` runs the same table over a whole leaf, so the proof of
+`read_render` needs one number induction rather than one per grammar part.
+A `+` is a number octet only directly after an exponent marker; elsewhere,
+like `-` after a complete number, it ends the number.
 
 A Unicode escape uses four structural nibbles. The decoder selects the
 shortest byte shape for a non-surrogate scalar. For a surrogate pair it
@@ -2752,13 +2765,13 @@ UTF-8 validation claim.
 
 ## References
 
-- [Ken specification, §71.2](../../../../spec/50-stdlib/71-serialization.md#2-integral-json-text-codec)
-  — the integral byte-plane contract and its completion laws.
+- [Ken specification, §71.2](../../../../spec/50-stdlib/71-serialization.md#2-json-text-codec)
+  — the byte-plane contract, the number grammar and the completion laws.
 - [JSON text conformance seed](../../../../conformance/stdlib/serialization/seed-json-text.md)
   — byte-level reader and writer controls.
 - [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259) — the JSON grammar and
-  string escape spellings. The Ken contract narrows the number grammar and
-  interprets unescaped strings as octets.
+  string escape spellings. The Ken contract interprets unescaped strings as
+  octets.
 
 ## Trust & derivation
 
@@ -2767,7 +2780,7 @@ use structural data, list append, Boolean operations, and equality transport.
 Loading the codec adds no trusted identity after its providers are loaded.
 The [elaborator checks](../../../../crates/ken-elaborator/tests/cat_serialization_json_text.rs)
 compare those exact identity sets, walk the checked bodies and transitive
-constant dependencies of all five theorems, and reject a control proof that
+constant dependencies of all three theorems, and reject a control proof that
 reaches the inherited String retraction through a helper. Neither that axiom
 nor the inherited `ord_int_*` axioms are dependencies of the public laws.
 The same test target also checks the open law signatures and exercises the

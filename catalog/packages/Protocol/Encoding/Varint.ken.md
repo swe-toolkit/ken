@@ -56,11 +56,17 @@ length at most the cap gives the value with the untouched remainder, and
 a larger one gives `VarintOverCap` with no value or remainder. The cap of
 zero admits only a canonical zero.
 
+`octet_value` reads all eight bits of an octet as an unsigned `Int` in
+`0..255`: bit `i` contributes `2^i` when it is set. Bit 7 counts 128 here;
+this is not a varint digit and not a host `UInt8` conversion. Byte-level
+consumers such as the CRC-32 and JSON number bridges share this one copy.
+
 The public declarations lead the source: `Octet`, `VarintResult`,
-`encode`, `decode`, then `decode_encode`, `encode_decode` and
+`octet_value`, `encode`, `decode`, then `decode_encode`, `encode_decode` and
 `incomplete_prefix`, then `VarintBounded`, `decode_within` and its laws
 `decode_within_agrees`, `decode_within_refuses` and `decode_within_fits`.
-The private codec follows: a canonical binary carrier (`BinPos`,
+The private code follows: the bit helpers `push_bit` and `bit_int` behind
+`octet_value`, then a canonical binary carrier (`BinPos`,
 `BinNat`) with no leading zero bits, the reader result `Step`, the
 seven-bit accumulator `Partial`, the reader and writer functions, and the
 capped reader `bound`, `admit`, `fits`, `pos_dec` and `odd_of`. The proof
@@ -98,6 +104,18 @@ pub data VarintResult : Type where {
 }
 
 export VarintValue, VarintIncomplete, VarintMalformed
+
+pub fn octet_value (octet : Octet) : Int =
+  match octet {
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
+      push_bit
+        b0
+        (push_bit
+          b1
+          (push_bit
+            b2
+            (push_bit b3 (push_bit b4 (push_bit b5 (push_bit b6 (push_bit b7 (0 : Int))))))))
+  }
 
 pub fn encode (n : Nat) : List Octet = octets_of P0 (bin_of_nat n)
 
@@ -184,6 +202,15 @@ pub theorem decode_within_fits
       (λres _. Equal Bool (leq_nat (bounded_value res) cap) True)
       (bound_fits cap (read input))
       admitted
+
+-- `push_bit b higher` places `b` below the bits already read into `higher`.
+fn push_bit (b : Bool) (higher : Int) : Int = add_int (bit_int b) (mul_int (2 : Int) higher)
+
+fn bit_int (b : Bool) : Int =
+  match b {
+    True ↦ (1 : Int);
+    False ↦ (0 : Int)
+  }
 
 data BinPos : Type where {
   PosOne : BinPos;
@@ -1166,8 +1193,9 @@ the interpreter.
 
 1. **Public API.** `Octet` with `MkOctet`, `VarintResult` with
    `VarintValue`, `VarintIncomplete` and `VarintMalformed`,
-   `VarintBounded` with `VarintWithin` and `VarintOverCap`, the three
-   operations `encode`, `decode` and `decode_within`, and six checked
+   `VarintBounded` with `VarintWithin` and `VarintOverCap`, the octet
+   reader `octet_value`, the three operations `encode`, `decode` and
+   `decode_within`, and six checked
    laws: `decode_encode`, `encode_decode`, `incomplete_prefix`,
    `decode_within_agrees`, `decode_within_refuses` and
    `decode_within_fits`.
@@ -1175,6 +1203,8 @@ the interpreter.
    private binary carrier, reader, writer and capped comparison are
    structural recursion; the proofs use `cong`, `sym`, `trans`, `J` and
    `absurd` only, and `leq_nat` is the provider's order test.
+   `octet_value` folds the eight bits with the prelude's `add_int` and
+   `mul_int`; no law mentions it.
 3. **Trusted-base delta.** Zero: all six laws have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
    operation. Inherited trust from the prelude and the three providers

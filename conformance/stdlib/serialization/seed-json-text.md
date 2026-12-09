@@ -3,7 +3,8 @@
 Format: `../../README.md`.
 Spec: `spec/50-stdlib/71-serialization.md` §§2.1–2.5.
 Package: `Data.Serialization.JsonText`.
-Frame: `SPEC-SERIALIZATION-JSON-TEXT-CODEC` AC-2.
+Frame: `SPEC-SERIALIZATION-JSON-TEXT-CODEC` AC-2; the number spelling
+cases follow `SPEC-JSON-TEXT-FLOAT-BRIDGE` AC-1.
 Spec child: `1d0c483def6bf9ec008c0eb67f98107c64293933`.
 
 These are black-box input/output expectations, not executed cases. The
@@ -134,7 +135,7 @@ gate; these cases do not claim that gate has run.
 - why: the same `x` is a valid returned remainder only after root
   completion; in the array it is an unexpected structural input.
 
-## Integral numbers and typed float refusals
+## Number spellings
 
 ### stdlib/serialization/json-text-integral-spelling-and-leading-zero
 
@@ -167,26 +168,62 @@ gate; these cases do not claim that gate has run.
 - why: only one digit differs, and both observations must leave the same
   comma.
 
-### stdlib/serialization/json-text-fraction-and-exponent-refusals
+### stdlib/serialization/json-text-fraction-and-exponent-spellings
 
-- spec: §2.2, §2.4 and §2.5.
+- spec: §2.2, §2.3 and §2.5.
 - promise class: durable invariant.
-- given: roots `1.5`, `1.`, `1e2`, `1E2`, `1e` and `1E`; nested
-  inputs `[1.]`, `[1e]` and `{"n":1E}`.
-- expect: every dot case is `Err(TextFraction)`; every `e` or `E`
-  case is `Err(TextExponent)`, including markers at EOF and after a
-  nested integer.
-- false twins: accepting a fractional/exponent `TextNumber`, returning
-  the integral prefix `N("1")` with the marker in the remainder, or
-  classifying the marker as a generic structural error is rejected.
-- measured: the marker immediately after an integral spelling, at root
-  and in a composite.
-- claimed: only integral leaves are accepted; `.` and `e`/`E` have
-  their typed refusals, even without a marker suffix.
-- gap: no floating-point representation or later float extension is
-  specified by these cases.
-- why: an overbroad numeric parser changes each typed marker result or
-  returns a successful prefix where the spec requires refusal.
+- given: roots `1.5`, `-0.0` and `1E+2`; the nested input `[1e-3]`;
+  and the root `1.5e0,`.
+- expect: `Ok(N("1.5"), [])`, `Ok(N("-0.0"), [])`, `Ok(N("1E+2"), [])`
+  and `Ok(A[N("1e-3")], [])`; `render` of each value gives back the
+  input octets exactly. `1.5e0,` is `Ok(N("1.5e0"), [0x2C])`.
+- false twins: returning the integral prefix `N("1")` with the marker
+  in the remainder, normalizing the exponent case or sign, or dropping
+  the `-` of `-0.0` is rejected.
+- measured: the whole leaf octets and the exact remainder after a
+  fraction, an exponent with each sign, and an upper-case marker.
+- claimed: a number leaf keeps its complete RFC 8259 spelling, and the
+  octet after a complete number is left for what follows it.
+- gap: one spelling per grammar position, not every spelling.
+- why: a reader that stops at the marker, or a writer that rewrites the
+  spelling, changes a leaf or a remainder that these rows fix.
+
+### stdlib/serialization/json-text-cut-number-is-incomplete
+
+- spec: §2.2 and §2.5.
+- promise class: durable invariant.
+- given: roots `1.`, `1e`, `1E`, `1e+`, `1e-` and `1.5e`, each at end
+  of input.
+- expect: each is `Err(TextIncomplete)`.
+- false twin: accepting a shorter number such as `N("1")` or
+  `N("1.5")`, or reporting `TextUnexpected`, is rejected.
+- measured: end of input in every position where the grammar still
+  needs a digit.
+- claimed: once a digit is required, end of input is incomplete, not an
+  accepted shorter value.
+- gap: these are root inputs; inside a composite a cut is also
+  incomplete by the composite rule.
+- why: each input is a proper prefix of a valid number, so more input
+  could still complete it.
+
+### stdlib/serialization/json-text-malformed-number-is-unexpected
+
+- spec: §2.2 and §2.5.
+- promise class: durable invariant.
+- given: `1.x`, `1ex`, `1.e5`, `.5`, `-.5`, `01.5`, `1.5.3`, `1e5.`
+  and `1e5e` as root inputs.
+- expect: `Err(TextUnexpected o)` with `o` respectively `x` (0x78),
+  `x`, `e` (0x65), `.` (0x2E), `.`, `1` (0x31), `.`, `.` and `e`.
+- false twins: accepting a prefix and leaving the bad octet in the
+  remainder, or reporting the error at a different octet, is rejected.
+- measured: the first octet that can neither continue the number nor
+  end it, after a decimal point, after an exponent marker, before an
+  integer part and after a complete fraction or exponent.
+- claimed: a digit, `.`, `e` or `E` after a complete numeric prefix is
+  a continuation or an error, never a delimiter.
+- gap: one octet per refusal position.
+- why: the carried octet distinguishes these refusals from each other
+  and from a structural error after a number.
 
 ## Composite prefixes and structural errors
 
@@ -410,10 +447,10 @@ gate; these cases do not claim that gate has run.
 ## Coverage and trust boundary
 
 This seed covers AC-2's three positive examples and refused twins, plus
-§2.5's selected whitespace, literal, integer, prefix, escape, control,
-surrogate, remainder, and float-marker distinctions. The cases do not
-prove the generic completion laws or measure the catalog package's
+§2.5's selected whitespace, literal, number, prefix, escape, control,
+surrogate, remainder, fraction and exponent distinctions. The cases do
+not prove the generic completion laws or measure the catalog package's
 trusted identity set. Raw UTF-8 validation beyond byte preservation,
-conversion to `Char` or `String`, a bridge to `Json`, fractional and
-exponent numbers, and complete malformed-input classification remain
-outside this seed's claims. No seed execution or CI is claimed.
+conversion to `Char` or `String`, number conversion and the §3 bridge to
+`Json`, and complete malformed-input classification remain outside this
+seed's claims. No seed execution or CI is claimed.
