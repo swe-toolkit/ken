@@ -59,9 +59,50 @@ report it.
   byte-identically. `1.`, `.5`, `1e` and `01.5` are refused.
 - **AC-2.** The bridge maps `2.5` to `JsonNumber (JsonFloat 2.5)` and
   `9007199254740993` to `JsonNumber (JsonInt 9007199254740993)`.
-  `1e400` gets the ruled refusal, never a JSON number. Refused twin: a
+  `1e400` gives `Err NumberNotFinite`, never a JSON number. Refused twin: a
   bridge that sends `2.5` to `JsonInt 2`.
 - **AC-3.** The `kv_service` witness above, on the interpreter.
+
+## AC-0 ruling (Architect `evt_76x7h8b0as4t8`, adopted `evt_3rgq67y3f94mw`)
+
+- **Module.** New `Data.Serialization.JsonNumberText` (imports
+  `JsonText`, `Json`, `Capability.Parsing.Numeric`). `JsonText` stays
+  Json-free, Float-free, String-free and zero-trust.
+- **API.** `NumberError = NumberMalformed | NumberNotFinite`;
+  `text_number_to_json : List Octet → Result NumberError JsonNumeric`;
+  `json_float_to_text : Float → Result NumberError (List Octet)`. The
+  forward gate `text_well_formed` runs before any primitive. Bodies and
+  helper placement are as ruled: `number_has_marker` and
+  `ensure_fraction` public in `JsonText`; `octet_int` promoted from
+  `Crc32.ken.md:310` to a public `octet_value` in
+  `Protocol.Encoding.Varint` (one copy); integral parsing reuses
+  `parse_int_chars` (Numeric:137).
+- **Integral policy.** A spelling with no marker maps to `JsonInt`
+  exactly at spec Int semantics; `-0` maps to `JsonInt 0`. Any marker
+  goes through `string_to_float`. AC rows stay inside 2^63.
+- **Reverse keeps the tag.** `ensure_fraction` appends `.0` when the
+  printer emits no marker (2.0 → `2.0`, -0.0 → `-0.0`), and the output
+  is gated through `text_well_formed`.
+- **Grammar.** `-? (0|[1-9][0-9]*) (\.[0-9]+)? ([eE][+-]?[0-9]+)?`.
+  `TextFraction`, `TextExponent` and the three `read_refuses_*` theorems
+  retire; `TextError` is `TextIncomplete | TextUnexpected Octet`. A
+  proper prefix of a valid number at EOF (`1.`, `1e`, `1e+`, `1.5e`) is
+  `TextIncomplete`; `.5`, `-.5`, `01.5`, `1.e5`, `1.5.3`, `1e5.` and
+  `1e5e` are `TextUnexpected` at the first bad octet. `read_render` and
+  `read_render_incomplete_prefix` stay proved at zero trust.
+- **No round-trip fact.** The five bridge laws in the ruling
+  (`ensure_fraction_marked`, `text_number_to_json_malformed`, `_marked`,
+  `_unmarked`, `json_float_to_text_spelling`) are structural.
+- **Consumers that move:** `cat_serialization_json_text.rs` (lines
+  26-28, 185-188, 240-242, 506-514), `seed-json-text.md:176`, spec 71
+  §2.1, §2.2, §2.4, and `kv_service.ken:462` `replacement`, which must
+  also require `number_has_marker = False` (a fractional version is a
+  bad request). The implementing pass also corrects the stale "no
+  division, remainder" clause at `Numeric.ken.md:519`.
+- **Non-goals, no node.** A `JsonInt` reverse renderer (needs the
+  Int-destruction substrate `show_int` waits on) and a whole-value
+  `JsonText ↔ Json` bridge. Each earns a node when an application needs
+  it.
 
 ## Stop conditions
 
