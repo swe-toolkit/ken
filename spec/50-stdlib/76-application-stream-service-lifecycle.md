@@ -151,16 +151,22 @@ pub proc serve
       (refuse : r → Wire)
       (start : s)
       (budget : Nat)
+      (idle_allowance : Int)
       (cap : Cap a) (address : SocketAddress)
     : HostIO a ExitCode
-    visits [FS, Net, Console]
+    visits [FS, Net, Clock, Console]
 ```
 
-`serve` is parametric in the authority index. It uses only authority-parametric
-socket, buffer, readiness, signal and console operations and adds no authority.
-The program's declaration fixes `a`: `kv_service` instantiates `AFull` (its
-Unix listener requires `FS AFull`), and `file_service` instantiates `APartial`
-with `Net Loopback`.
+`serve` is parametric in the authority index. It uses authority-parametric
+socket, buffer, readiness, signal, clock and console operations and adds
+no authority. The program's declaration fixes `a`: `kv_service` instantiates
+`AFull` (its Unix listener requires `FS AFull`), and `file_service`
+instantiates `APartial` with `Net Loopback`. Reading the monotonic clock
+requires no additional program capability.
+
+The caller supplies a nonnegative `idle_allowance` in nanoseconds. Each
+peer deadline `d`, its receipt instant plus `idle_allowance`, must satisfy
+`0 ≤ d < 2^64`, the readiness deadline domain (chapter 38 §1.16.3).
 
 Each application keeps argument parsing and usage exit 2 in its own `main`.
 `serve` prints `serving` once, after the listener has been registered. It
@@ -195,8 +201,24 @@ Receive EOF, a receive error or a freeze error closes only that peer and drops
 its pending octets, with no reply. An accept failure is skipped. A peer close
 removes the peer's readiness registration; it does not close other peers.
 
-On signal (SIGTERM or SIGINT), budget exhaustion or readiness expiry, the
-shell shuts down. Shutdown closes the listener and every peer and drops all
+The readiness wait uses the earliest peer deadline, or `forever` when
+there are no peers. `forever` is the monotonic deadline at `2^63 - 1`
+nanoseconds. After any successful wait the shell reads `monotonic_now`
+once. Use that reading as the receipt instant for an accept or a read
+returning one or more octets in that iteration. A peer keeps its receipt
+instant until such a read.
+
+Before dispatch, close every peer whose deadline is at or before the clock
+reading, except peers with a `MemberReady` event anywhere in this outcome,
+including in the tail. Drop the closed peers' pending octets without a
+reply, leaving the other peers and handler state unchanged by the sweep.
+For `ReadinessReady`, dispatch only the head event as before. For
+`ReadinessExpired`, no peer is exempt: perform the sweep only, then
+continue the loop. Expiry consumes one budget event like any other wait
+outcome.
+
+On signal (SIGTERM or SIGINT) or budget exhaustion, the shell shuts down.
+Shutdown closes the listener and every peer and drops all
 pending octets. The result is `ExitCode.Success` after the brackets settle on
 such a stop, or `ExitCode.Failure 70` if a bracket fails to establish or settle
 or the `UInt16` peer tag space runs out.
