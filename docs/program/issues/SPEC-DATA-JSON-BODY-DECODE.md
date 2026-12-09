@@ -85,14 +85,18 @@ with APP-KV-SERVICE-DURABLE: whichever lands second rebases.
   - kv_service defines no `whitespace_only`, `put_fields` or
     `member_named`. Its existing memory, float and stale-write rows
     pass unchanged.
-  - Each of these bodies is refused at the decoder, and its row shows
-    the application's status:
-    - `{"version":"1"}`, missing `value`;
-    - `{"version":"1","value":2,"extra":3}`;
-    - `{"version":-1,"value":2}`;
-    - a valid object followed by `x`.
+  - The PUT member is `replace` (`kv_service.ken:140`), not `version`;
+    `version` appears only in responses (Architect
+    `evt_6e4avjk26f68d`). Each of these bodies is refused at the
+    decoder with the named refusal and answers 400 (all four are 400
+    on the base too):
+    - `{"replace":0}`: `MemberMissing value`;
+    - `{"replace":0,"value":2,"extra":3}` on a fresh key:
+      `MemberUndeclared extra`;
+    - `{"replace":-1,"value":2}`: `MemberWrongShape replace`;
+    - `{"replace":0,"value":2}x`: `BodyTrailing`.
   - Mutation: making the decoder accept an undeclared member turns the
-    `extra` row red.
+    `extra` row red (the mutant answers 200 on the fresh key).
   - Named test binaries only (`COORDINATION.md §12`).
 
 ## Stop conditions
