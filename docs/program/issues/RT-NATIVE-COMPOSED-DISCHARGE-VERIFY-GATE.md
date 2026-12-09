@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-COMPOSED-DISCHARGE-VERIFY-GATE
 title: "Native lowering may push a composed-discharge claim in a declare_in_func pass that never runs verify_recorded_composed_discharges, and two readers trust pending claims before verification. Admit the push only in verifying passes"
-status: ready
+status: merged
 owner: runtime
 size: S
 tier: T1
