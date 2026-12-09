@@ -124,6 +124,8 @@ pub struct EvalStore {
     next_code_id: u64,
     /// Checked erased bodies, live only inside one outermost [`eval`].
     erasure_scope: Option<ErasureScope>,
+    #[cfg(test)]
+    watched_term: Option<(Term, usize)>,
     /// Numeric literal values registered by the elaborator.
     /// Maps opaque postulate GlobalId → the EvalVal it represents.
     /// Filled by tests/driver that have access to ElabEnv.num_values.
@@ -145,6 +147,8 @@ impl EvalStore {
             code_ids: HashMap::new(),
             next_code_id: 1,
             erasure_scope: None,
+            #[cfg(test)]
+            watched_term: None,
             num_values: HashMap::new(),
             capacity_error: None,
             list_char_ids: None,
@@ -158,10 +162,29 @@ impl EvalStore {
             code_ids: HashMap::new(),
             next_code_id: 1,
             erasure_scope: None,
+            #[cfg(test)]
+            watched_term: None,
             num_values: HashMap::new(),
             capacity_error: None,
             list_char_ids: None,
         }
+    }
+
+    /// Count entries to a structurally equal term during this test evaluation.
+    /// Pick a term unique to the method under test: this observes evaluations,
+    /// not source occurrences or whether an evaluated lambda was then applied.
+    #[cfg(test)]
+    pub(super) fn eval_counting_entries(
+        &mut self,
+        term: &Term,
+        watched: &Term,
+        globals: &GlobalEnv,
+    ) -> (EvalVal, usize) {
+        assert!(self.watched_term.is_none());
+        self.watched_term = Some((watched.clone(), 0));
+        let value = eval(&[], term, globals, self);
+        let (_, visits) = self.watched_term.take().unwrap();
+        (value, visits)
     }
 
     /// Consume and return any recorded capacity error (`44 §2` loud propagation).
@@ -2870,6 +2893,12 @@ fn eval_in_erasure_scope(
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> EvalVal {
+    #[cfg(test)]
+    if let Some((watched, visits)) = &mut store.watched_term {
+        if &*watched == term {
+            *visits += 1;
+        }
+    }
     match term {
         // --- Var: environment lookup ---
         Term::Var(i) => env_lookup(env, *i),
