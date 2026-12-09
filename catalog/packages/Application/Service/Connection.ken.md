@@ -29,7 +29,7 @@ import Data.Numeric.Nat.Arithmetic (add)
 
 import Core.Classes.LawfulClasses (leq_nat)
 
-import Protocol.Encoding.Varint (Octet, MkOctet)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_value)
 
 import Data.Numeric.FixedWidth (intToUInt8)
 
@@ -227,7 +227,7 @@ pub fn to_host (wire : Wire) : Option (List UInt8) =
   match wire {
     Nil ↦ Some (List UInt8) (Nil UInt8);
     Cons octet rest ↦
-      match intToUInt8 (octet_code octet) {
+      match intToUInt8 (octet_value octet) {
         None ↦ None (List UInt8);
         Some byte ↦
           match to_host rest {
@@ -257,33 +257,10 @@ pub fn octet_of_code (number : Int) : Octet =
   in
     MkOctet b0 b1 b2 b3 b4 b5 b6 b7
 
-pub fn octet_code (o : Octet) : Int =
-  match o {
-    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
-      add_int
-        (weighted b0 1)
-        (add_int
-          (weighted b1 2)
-          (add_int
-            (weighted b2 4)
-            (add_int
-              (weighted b3 8)
-              (add_int
-                (weighted b4 16)
-                (add_int (weighted b5 32) (add_int (weighted b6 64) (weighted b7 128)))))))
-  }
-
 fn remainder (take : Bool) (number : Int) (weight : Int) : Int =
   match take {
     True ↦ sub_int number weight;
     False ↦ number
-  }
-
--- Pure adapter only: low bit first, just as MkOctet is defined.
-fn weighted (b : Bool) (weight : Int) : Int =
-  match b {
-    False ↦ 0;
-    True ↦ weight
   }
 
 pub theorem pipelining
@@ -864,30 +841,23 @@ theorem chunk_fueled
                                             Nil ↦
                                               λfirst.
                                                 λwhole.
-                                                  let
-                                                    bg2 =
-                                                      (proof trans for leq_nat)
-                                                        (Suc (length Octet ys))
-                                                        (length Octet joined)
-                                                        other
-                                                        (p joined item ys whole)
-                                                        bg;
-                                                    id_batch : (b : (Drained q r))
-                                                      → Equal
-                                                      (Drained q r)
-                                                      (prepend q r (Nil q) b)
-                                                      b =
-                                                      λb.
-                                                        match b {
-                                                          MkDrained items stop ↦ Refl
-                                                        }
+                                                  let bg2 =
+                                                    (proof trans for leq_nat)
+                                                      (Suc (length Octet ys))
+                                                      (length Octet joined)
+                                                      other
+                                                      (p joined item ys whole)
+                                                      bg
                                                   in
                                                     trans
                                                       (Drained q r)
                                                       (prepend q r (Nil q) (drain q r rd h ys))
                                                       (drain q r rd h ys)
                                                       (drain_after q r rd other ys)
-                                                      (id_batch (drain q r rd h ys))
+                                                      (prepend_nil_drained
+                                                        q
+                                                        r
+                                                        (drain q r rd h ys))
                                                       (chunk_after_empty
                                                         q
                                                         r

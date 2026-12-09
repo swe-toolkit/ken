@@ -1,23 +1,23 @@
-//! Interpreter socket acceptance for the in-memory versioned KV example.
+//! Interpreter socket and restart acceptance for the versioned KV example.
 #![cfg(target_os = "linux")]
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 // `ken run` loads and checks the catalog before printing `serving`.
-// The debug row that timed out in CI run 48051154314 reached that handshake
-// locally in 154.637 s alone and 154.938 s with three shard-13 siblings on
-// four CPUs. Allow twice the slower sample, rounded up to a whole minute;
-// the CI timeout at 240 s did not measure its actual time to readiness.
-const START: Duration = Duration::from_secs(360);
+// Loading RecordLog and checking the replay laws took about 205 s to
+// readiness with three local service starts. Round twice that sample up
+// to a whole minute. This watchdog applies per start, not per test.
+const START: Duration = Duration::from_secs(480);
 // Watchdogs fail the row; a timeout is never an EOF, reset, or reply.
 const IO: Duration = Duration::from_secs(30);
 
@@ -27,19 +27,23 @@ fn example() -> PathBuf {
 
 struct Run {
     cli: Child,
-    root: TempDir,
+    root: Arc<TempDir>,
     status: Option<ExitStatus>,
 }
 
 impl Run {
-    fn spawn(root: TempDir, args: &[&Path]) -> Self {
-        Self::spawn_program(root, Path::new(env!("CARGO_BIN_EXE_ken")), args)
-    }
-
-    fn spawn_program(root: TempDir, executable: &Path, args: &[&Path]) -> Self {
-        let mut command = Command::new(executable);
+    fn spawn(root: Arc<TempDir>, size_limit: Option<libc::rlim_t>) -> Self {
+        let socket = root.path().join("service.sock");
+        let log_path = Path::new("writes.log");
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
         command
-            .args(args)
+            .args([
+                Path::new("run"),
+                &example(),
+                Path::new("--"),
+                &socket,
+                log_path,
+            ])
             .current_dir(root.path())
             .env_remove("RUST_MIN_STACK")
             .process_group(0)
@@ -49,7 +53,18 @@ impl Run {
         // SAFETY: Only the forked CLI's launch posture is changed, using
         // async-signal-safe calls before it execs. The test runner is untouched.
         unsafe {
-            command.pre_exec(|| {
+            command.pre_exec(move || {
+                if let Some(limit) = size_limit {
+                    let cap = libc::rlimit {
+                        rlim_cur: limit,
+                        rlim_max: limit,
+                    };
+                    if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR
+                        || libc::setrlimit(libc::RLIMIT_FSIZE, &cap) != 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
                 for signal in [libc::SIGTERM, libc::SIGINT] {
                     if libc::signal(signal, libc::SIG_DFL) == libc::SIG_ERR {
                         return Err(io::Error::last_os_error());
@@ -77,6 +92,10 @@ impl Run {
 
     fn log(&self, file: &str) -> String {
         fs::read_to_string(self.root.path().join(file)).unwrap()
+    }
+
+    fn data(&self) -> PathBuf {
+        self.root.path().join("writes.log")
     }
 
     fn try_wait(&mut self) -> Option<ExitStatus> {
@@ -134,13 +153,13 @@ impl Run {
     fn start() -> Self {
         // With no explicit FS root the CLI's execution-start cwd is the
         // authority root. Use a private, short, absolute path beneath it.
-        let root = tempfile::tempdir_in("/tmp").unwrap();
-        let socket = root.path().join("service.sock");
-        let mut run = Self::spawn(
-            root,
-            &[Path::new("run"), &example(), Path::new("--"), &socket],
-        );
-        let deadline = Instant::now() + START;
+        Self::start_in(Arc::new(tempfile::tempdir_in("/tmp").unwrap()), None)
+    }
+
+    fn start_in(root: Arc<TempDir>, size_limit: Option<libc::rlim_t>) -> Self {
+        let start = Instant::now();
+        let mut run = Self::spawn(root, size_limit);
+        let deadline = start + START;
         while !run.log("stdout").lines().any(|line| line == "serving") {
             assert!(
                 run.try_wait().is_none() && Instant::now() < deadline,
@@ -150,7 +169,26 @@ impl Run {
             );
             thread::sleep(Duration::from_millis(20));
         }
+        eprintln!(
+            "kv_service readiness: {:?} (watchdog {START:?})",
+            start.elapsed()
+        );
         run
+    }
+
+    fn restart(self) -> Self {
+        let root = Arc::clone(&self.root);
+        assert_eq!(self.status.and_then(|status| status.code()), Some(0));
+        let socket = self.socket();
+        drop(self);
+        // Listener release closes the fd, not the pathname. The test owns
+        // this private directory; preserve the log but free the socket name.
+        match fs::remove_file(socket) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => panic!("remove the stopped service's socket: {e}"),
+        }
+        Self::start_in(root, None)
     }
 
     fn client(&self) -> Peer {
@@ -274,8 +312,12 @@ const GET_V1: &[u8] = br#"{"version":1,"value":{"z":[true,"a"],"z":-0}}"#;
 const EMPTY: &[u8] = b"{}";
 
 fn put(body: &[u8]) -> Vec<u8> {
+    put_to("/kv/a", body)
+}
+
+fn put_to(path: &str, body: &[u8]) -> Vec<u8> {
     let mut wire = format!(
-        "PUT /kv/a HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+        "PUT {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
         body.len()
     )
     .into_bytes();
@@ -327,7 +369,12 @@ fn put_one_kib_body_and_read_back() {
         .get_ref()
         .set_read_timeout(Some(put_reply_budget))
         .unwrap();
+    let sent = Instant::now();
     peer.ask(&put(body.as_bytes()), 200, V1);
+    eprintln!(
+        "1 KiB PUT reply: {:?} (watchdog {put_reply_budget:?})",
+        sent.elapsed()
+    );
     peer.0.get_ref().set_read_timeout(Some(IO)).unwrap();
     let expected = format!(r#"{{"version":1,"value":"{value}"}}"#);
     peer.ask(GET_A, 200, expected.as_bytes());
@@ -348,7 +395,17 @@ fn rejected_writes_leave_existing_value_unchanged() {
     let mut peer = run.client();
     peer.ask(&put(FIRST), 200, V1);
     let before = peer.ask(GET_A, 200, GET_V1).raw;
+    let log_before = fs::read(run.data()).unwrap();
+    assert!(
+        !log_before.is_empty(),
+        "acknowledged control must change the log"
+    );
     peer.ask(&put(br#"{"replace":0,"value":true}"#), 409, V1);
+    assert_eq!(
+        fs::read(run.data()).unwrap(),
+        log_before,
+        "stale PUT appended"
+    );
     assert_eq!(peer.ask(GET_A, 200, GET_V1).raw, before);
     for invalid in [
         br#"{"replace":1,"value":true} []"#.as_slice(),
@@ -358,8 +415,19 @@ fn rejected_writes_leave_existing_value_unchanged() {
         br#"{"replace":1e0,"value":true}"#,
     ] {
         peer.ask(&put(invalid), 400, EMPTY);
+        assert_eq!(
+            fs::read(run.data()).unwrap(),
+            log_before,
+            "malformed PUT appended"
+        );
         assert_eq!(peer.ask(GET_A, 200, GET_V1).raw, before);
     }
+    peer.ask(&put_to("/outside", FIRST), 404, EMPTY);
+    assert_eq!(
+        fs::read(run.data()).unwrap(),
+        log_before,
+        "route miss appended"
+    );
     peer.ask(GET_B, 404, EMPTY);
     peer.finish();
     run.stop(libc::SIGTERM);
@@ -397,5 +465,128 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
     }
     assert_eq!(b.ask(GET_A, 200, GET_V1).raw, before);
     b.finish();
+    run.stop(libc::SIGTERM);
+}
+
+const PUT_TRUE: &[u8] = br#"{"replace":0,"value":true}"#;
+const PUT_NULL: &[u8] = br#"{"replace":0,"value":null}"#;
+const REPLACE_FALSE: &[u8] = br#"{"replace":1,"value":false}"#;
+const A_TRUE: &[u8] = br#"{"version":1,"value":true}"#;
+const B_NULL: &[u8] = br#"{"version":1,"value":null}"#;
+
+/// MEASURED: acknowledgements 1, 1, 2 and both keyed values after clean restart.
+/// CLAIMED: acknowledged effects replay in write order, with per-key versions.
+/// GAP: normal process restart on this filesystem, not power-loss simulation.
+#[test]
+fn acknowledged_writes_replay_at_their_versions() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    peer.ask(&put(PUT_TRUE), 200, V1);
+    peer.ask(&put_to("/kv/b", PUT_NULL), 200, V1);
+    peer.ask(&put(REPLACE_FALSE), 200, V2);
+    peer.finish();
+    run.stop(libc::SIGTERM);
+
+    let mut run = run.restart();
+    let mut peer = run.client();
+    peer.ask(GET_A, 200, br#"{"version":2,"value":false}"#);
+    peer.ask(GET_B, 200, B_NULL);
+    peer.finish();
+    run.stop(libc::SIGTERM);
+}
+
+/// MEASURED: strict cut is removed; prefix bytes, values and versions survive;
+/// a new write appends to that exact prefix and survives the second restart.
+/// CLAIMED: restart discards a torn record and resumes at the valid offset.
+/// GAP: the cut is a fixture for one record, not a real process crash.
+#[test]
+fn torn_tail_is_truncated_before_the_next_append() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    peer.ask(&put(PUT_TRUE), 200, V1);
+    peer.ask(&put_to("/kv/b", PUT_NULL), 200, V1);
+    peer.finish();
+    run.stop(libc::SIGTERM);
+
+    // RecordLog frame of payload 01 61 followed by JSON `"torn"`;
+    // body length 12 and little-endian CRC-32 D8512632. Omit the last octet.
+    let third = b"\x0c\x32\x26\x51\xd8\x01a\"torn\"";
+    let prefix = fs::read(run.data()).unwrap();
+    assert!(!prefix.is_empty());
+    let cut = &third[..third.len() - 1];
+    OpenOptions::new()
+        .append(true)
+        .open(run.data())
+        .unwrap()
+        .write_all(cut)
+        .unwrap();
+    assert_eq!(
+        fs::read(run.data()).unwrap(),
+        [prefix.as_slice(), cut].concat()
+    );
+
+    let mut run = run.restart();
+    assert_eq!(
+        fs::read(run.data()).unwrap(),
+        prefix,
+        "not truncated at readiness"
+    );
+    let mut peer = run.client();
+    peer.ask(GET_A, 200, A_TRUE);
+    peer.ask(GET_B, 200, B_NULL);
+    peer.ask(&put(REPLACE_FALSE), 200, V2);
+    let appended = fs::read(run.data()).unwrap();
+    assert!(appended.len() > prefix.len() && appended.starts_with(&prefix));
+    peer.finish();
+    run.stop(libc::SIGTERM);
+
+    let mut run = run.restart();
+    let mut peer = run.client();
+    peer.ask(GET_A, 200, br#"{"version":2,"value":false}"#);
+    peer.ask(GET_B, 200, B_NULL);
+    assert_eq!(fs::read(run.data()).unwrap(), appended);
+    peer.finish();
+    run.stop(libc::SIGTERM);
+}
+
+/// MEASURED: a real short-write-then-error refuses 500, GET still returns
+/// the committed value, and a smaller PUT that would fit in the file limit
+/// also refuses without modifying any log bytes.
+/// CLAIMED: a live append failure latches writes off without changing memory.
+/// GAP: exercises writeAll failure via Linux's per-process file-size limit;
+/// sync failure shares the same return path but is not forced by this row.
+#[test]
+fn write_error_latches_put_without_another_append() {
+    // Both payloads consist of a one-octet key frame prefix, one key octet,
+    // and four JSON octets. The outer frame adds one octet and four CRC octets.
+    let tiny_record_len = 1 + 4 + 1 + 1 + b"true".len();
+    let limit = tiny_record_len + tiny_record_len;
+    let root = Arc::new(tempfile::tempdir_in("/tmp").unwrap());
+    let mut run = Run::start_in(root, Some(limit as libc::rlim_t));
+    let mut peer = run.client();
+    peer.ask(&put(PUT_TRUE), 200, V1);
+    let committed = fs::read(run.data()).unwrap();
+    assert_eq!(committed.len(), tiny_record_len);
+
+    let long = br#"{"replace":1,"value":"longer than the remaining space"}"#;
+    peer.ask(&put(long), 500, EMPTY);
+    let partial = fs::read(run.data()).unwrap();
+    assert_eq!(
+        partial.len(),
+        limit,
+        "did not reach a short write before the error"
+    );
+    assert!(partial.starts_with(&committed));
+    peer.ask(GET_A, 200, A_TRUE);
+
+    peer.ask(&put_to("/kv/b", PUT_NULL), 500, EMPTY);
+    assert_eq!(
+        fs::read(run.data()).unwrap(),
+        partial,
+        "latched PUT wrote bytes"
+    );
+    peer.ask(GET_A, 200, A_TRUE);
+    peer.ask(GET_B, 404, EMPTY);
+    peer.finish();
     run.stop(libc::SIGTERM);
 }
