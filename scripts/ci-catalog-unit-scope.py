@@ -21,6 +21,7 @@ PRIVATE_TESTS = frozenset({
     "modules::cat_protocol_http1_route_public_export_tests::route_export_table_is_exactly_the_public_api",
     "modules::cat_serialization_public_export_tests::json_text_export_table_is_exactly_the_public_api",
     "modules::cat_serialization_public_export_tests::json_number_text_export_table_is_exactly_the_public_api",
+    "modules::cat_serialization_public_export_tests::json_members_export_table_is_exactly_the_public_api",
     "seal2_tests::producer_closure::catalog_source_root_confinement_certificate",
 })
 PARTITION_PINS = frozenset({
@@ -94,7 +95,7 @@ def assert_rejected(action):
 def self_test():
     base = {f"{BINARY} language_test"}
     gated = identities(CATALOG)
-    assert len(gated) == 15 and len(ALWAYS) == 12
+    assert len(gated) == 16 and len(ALWAYS) == 13
     on = base | gated
     for relevant in (False, True):
         expected = identities(selected_rows(relevant))

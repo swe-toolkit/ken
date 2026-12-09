@@ -11687,6 +11687,7 @@ mod cat_serialization_public_export_tests {
 
     const JSON_TEXT: &str = "Data.Serialization.JsonText";
     const JSON_NUMBER_TEXT: &str = "Data.Serialization.JsonNumberText";
+    const JSON_MEMBERS: &str = "Data.Serialization.JsonMembers";
 
     fn load(module: &str) -> ElabEnv {
         let mut env = ElabEnv::new().expect("compiler base");
@@ -11698,7 +11699,8 @@ mod cat_serialization_public_export_tests {
 
     /// SOURCE: spec/50-stdlib/71-serialization.md §2.1, §2.3 and §2.4 (the
     /// public names; `TextFraction`, `TextExponent` and the three
-    /// `read_refuses_*` theorems retire under SPEC-JSON-TEXT-FLOAT-BRIDGE).
+    /// `read_refuses_*` theorems retire under SPEC-JSON-TEXT-FLOAT-BRIDGE),
+    /// and §4.3 (`json_blank` is stated over `JsonText.is_white`).
     /// PROMISE CLASS: transition sentinel; a future JsonText API change must
     /// update this roster with the deliberate new names.
     /// MEASURED: after roots-loading JsonText, its owning-file public table
@@ -11732,9 +11734,68 @@ mod cat_serialization_public_export_tests {
                 "text_suffix_ok",
                 "number_has_marker",
                 "ensure_fraction",
+                "is_white",
                 "read_render",
                 "read_render_incomplete_prefix",
                 "ensure_fraction_marked",
+            ],
+        );
+    }
+
+    /// SOURCE: spec/50-stdlib/71-serialization.md §4.1 and §4.3 (the public
+    /// types, `export` lists, `decode_body`, the law vocabulary and the two
+    /// completion laws; `Member` is not an export, and the decoder, private
+    /// predicates, proof steps and witnesses are private).
+    /// PROMISE CLASS: transition sentinel; a future member-decoding API
+    /// extension must update this roster with the deliberate new names.
+    /// MEASURED: after roots-loading JsonMembers, its owning-file public
+    /// table and resolver export table list exactly the §4 names, and the
+    /// file declares no other public module.
+    /// CLAIMED: no decoder step, occurrence, private predicate, proof
+    /// lemma, witness, octet constant, re-export of an imported provider
+    /// name or export alias is published by JsonMembers.
+    /// THE GAP: the cat_serialization_json_members integration test
+    /// separately checks the client imports, the owned checked laws and the
+    /// §4.4 rows.
+    #[test]
+    fn json_members_export_table_is_exactly_the_public_api() {
+        let env = load(JSON_MEMBERS);
+        assert_export_tables(
+            &env,
+            JSON_MEMBERS,
+            &[
+                "MemberPresence",
+                "MemberRequired",
+                "MemberOptional",
+                "MemberShape",
+                "ShapeAny",
+                "ShapeNatural",
+                "ShapeNumber",
+                "ShapeString",
+                "ShapeBool",
+                "ShapeArray",
+                "ShapeObject",
+                "MemberSpec",
+                "MkMemberSpec",
+                "Decoded",
+                "Present",
+                "Absent",
+                "BodyRefusal",
+                "BodyMalformed",
+                "BodyTrailing",
+                "BodyNotObject",
+                "MemberUndeclared",
+                "MemberDuplicate",
+                "MemberMissing",
+                "MemberWrongShape",
+                "Decoding",
+                "decode_body",
+                "json_blank",
+                "all_declared",
+                "agree",
+                "body_law",
+                "decode_body_sound",
+                "decode_body_complete",
             ],
         );
     }
