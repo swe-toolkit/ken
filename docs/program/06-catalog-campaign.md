@@ -466,7 +466,8 @@ are provisional; the Architect rules each one in the package's AC-0.
 | Protocol | checksummed record log with torn-tail recovery | `kv_service` persistence | next |
 | Protocol | HTTP/1.1 request framing and responses | `kv_service` endpoint | ready, L3b (`SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING`) |
 | Application | stream service lifecycle (`Application.Service`) | `kv_service`, `file_service` | with `SPEC-APPLICATION-STREAM-SERVICE-LIFECYCLE` |
-| Protocol | HTTP/1.1 request routing | `kv_service`, `file_service` | next (`SPEC-PROTOCOL-HTTP1-ROUTING`) |
+| Protocol | HTTP/1.1 request routing | `kv_service`, `file_service` | active (`SPEC-PROTOCOL-HTTP1-ROUTING`) |
+| Data | typed JSON request-body decoding | `kv_service` PUT | next (`SPEC-DATA-JSON-BODY-DECODE`) |
 
 A new driving application adds rows; it does not reorder the Sections.
 
