@@ -379,6 +379,7 @@ const IDLE_ALLOWANCE: Duration = Duration::from_secs(2);
 const IDLE_CLOSE_BOUND: Duration = IDLE_ALLOWANCE.saturating_add(Duration::from_secs(4));
 const IDLE_READ_WATCHDOG: Duration = Duration::from_secs(8);
 const IDLE_PART_GAP: Duration = Duration::from_millis(900);
+const IDLE_PRE_WRITE: Duration = Duration::from_millis(1500);
 
 fn idle_fixture() -> Run {
     let fixture = tempfile::tempdir().unwrap();
@@ -438,8 +439,9 @@ fn partial_head_expires_without_closing_the_service() {
 /// MEASURED: spaced write gaps below the allowance, total span above it,
 /// followed by the completed request's 200 (wire syntax is a compatibility
 /// vector). CLAIMED (durable invariant): new octets extend the idle deadline.
-/// GAP: TCP does not time server reads; an accept-only control must fail the
-/// final status assertion to show these writes reached distinct loop turns.
+/// GAP: survival is latency-conditional; an accept-only mutant passes when the
+/// shell's per-piece dispatch exceeds the gap. The mutation is carried by
+/// idle_close_counts_from_the_last_receipt.
 #[test]
 fn partial_reads_refresh_the_idle_deadline() {
     let mut run = idle_fixture();
@@ -487,6 +489,38 @@ fn partial_reads_refresh_the_idle_deadline() {
     eprintln!(
         "spaced writes {span:?}; reply after {:?} (per-read watchdog {IO:?})",
         previous.elapsed()
+    );
+    run.stop();
+}
+
+/// MEASURED: a peer silent for IDLE_PRE_WRITE after connect, then one partial
+/// head, reads EOF no earlier than the allowance after that write began.
+/// CLAIMED (durable invariant): the idle deadline counts from the last
+/// receipt, never from accept. The bound is one-sided: the receipt is stamped
+/// after the read, so host slowness only delays the close.
+/// GAP: an accept-only mutant is caught only while the shell's dispatch of the
+/// partial piece is shorter than the allowance; times are client-observed.
+#[test]
+fn idle_close_counts_from_the_last_receipt() {
+    let mut run = idle_fixture();
+    let mut peer = run.connect();
+    peer.get_ref().set_read_timeout(Some(IO)).unwrap();
+    thread::sleep(IDLE_PRE_WRITE);
+    let written = Instant::now();
+    send(&mut peer, b"GET /files/");
+    let received = peer.read(&mut [0]);
+    let close = written.elapsed();
+    eprintln!(
+        "idle EOF {close:?} after the partial write (allowance {IDLE_ALLOWANCE:?}, read watchdog {IO:?})"
+    );
+    assert_eq!(
+        received.ok(),
+        Some(0),
+        "partial peer must reach EOF without a reply"
+    );
+    assert!(
+        close >= IDLE_ALLOWANCE,
+        "idle EOF {close:?} after the last write is earlier than the allowance"
     );
     run.stop();
 }
