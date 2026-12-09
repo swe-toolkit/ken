@@ -167,33 +167,42 @@ def directory_open(read):
             and {"O_RDONLY", "O_DIRECTORY"} <= read.flags <= DIRECTORY_OPEN_FLAGS)
 
 
-def forget_fds(table, syscall, argtext, result):
+ALL_FDS = (0, (1 << 32) - 1)
+
+
+def invalidated_fds(syscall, argtext, *, unfinished):
     if syscall == "io_uring_setup":
-        if result is None or fd_number(result) is not None:
-            table.clear()
-            table[None] = None  # opaque fd operations may now occur in this table
-        return
+        return ALL_FDS
     args = arguments(argtext)
-    first = fd_number(next(args))
-    if syscall == "close":
-        table.pop(first, None)
-    elif syscall in {"dup2", "dup3"}:
-        table.pop(fd_number(next(args)), None)
-    elif syscall == "close_range":
-        last = next(args)
-        end = (1 << 32) - 1 if last == "~0U" else fd_number(last)
-        if first is None or end is None:
-            table.clear()
+    try:
+        first = fd_number(next(args))
+        if syscall == "close_range":
+            last = next(args)
+            end = ALL_FDS[1] if last == "~0U" else fd_number(last)
         else:
-            for fd in tuple(table):
-                if first <= fd <= end:
-                    del table[fd]
+            if syscall in {"dup2", "dup3"}:
+                first = fd_number(next(args))
+            end = first
+    except (AuditError, StopIteration):
+        if not unfinished:
+            raise
+        return ALL_FDS
+    if first is None or end is None:
+        return ALL_FDS if unfinished or syscall == "close_range" else (1, 0)
+    return first, end
+
+
+def forget_fds(table, span):
+    first, end = span
+    for fd in tuple(table):
+        if fd is not None and first <= fd <= end:
+            del table[fd]
 
 
 def trace_records(lines):
     # Hold records behind an unfinished creation. A child can report calls
-    # before the parent's clone result names its TID. Other pending calls do
-    # not block delivery; their resolved paths are evaluated at completion.
+    # before the parent's clone result names its TID. Emit fd invalidators at
+    # entry too; ordinary unfinished reads still resolve at completion or EOF.
     pending = {}
     queued = {}
     creations = set()
@@ -209,6 +218,10 @@ def trace_records(lines):
             if syscall in CREATION:
                 queued[index] = None
                 creations.add(index)
+            elif syscall in FD_INVALIDATORS:
+                queued[index] = (pid, syscall, prefix.rstrip(), None, line)
+                while queued and (first := next(iter(queued))) not in creations:
+                    yield queued.pop(first)
             continue
         if match := RESUME.fullmatch(line):
             pid, syscall, suffix = match.groups()
@@ -233,7 +246,7 @@ def trace_records(lines):
         record = (pid, syscall, prefix, None, line)
         if index in creations:
             queued[index] = record
-        else:
+        elif syscall not in FD_INVALIDATORS:
             unfinished.append(record)
     yield from queued.values()
     yield from unfinished
@@ -250,17 +263,29 @@ def trace_body(lines):
 def trace_events(lines, initial_cwd, *, root=None):
     cwds, images, parents = {}, {}, {}
     fd_tables = {}
+    pending_fds = {}
     lines, traced = trace_body(lines)
     fd_protocol = FD_PROOF_SYSCALLS <= traced
     for pid, syscall, args, result, line in trace_records(lines):
         try:
             table = fd_tables.get(pid)
             if syscall in FD_INVALIDATORS:
-                if table is None:
-                    for known in fd_tables.values():
-                        forget_fds(known, syscall, args, result)
+                # Keep the table identity from entry to resume. A sibling may
+                # reopen an affected fd while this call is still in flight.
+                span = invalidated_fds(syscall, args, unfinished=result is None)
+                if (pending := pending_fds.pop(pid, None)) is not None:
+                    tables, _ = pending
+                elif table is not None:
+                    tables = (table,)
                 else:
-                    forget_fds(table, syscall, args, result)
+                    tables = tuple({id(known): known for known in fd_tables.values()}.values())
+                if result is None:
+                    pending_fds[pid] = (tables, span)
+                if result is None or syscall != "io_uring_setup" or fd_number(result) is not None:
+                    for affected in tables:
+                        forget_fds(affected, span)
+                        if syscall == "io_uring_setup" and result is not None:
+                            affected[None] = None  # opaque fd operations may now occur
                 continue
             for read in record_reads(pid, syscall, args, result, cwds, initial_cwd, root):
                 if syscall in EXECS and result == "0":
@@ -270,7 +295,10 @@ def trace_events(lines, initial_cwd, *, root=None):
                     fd_tables[pid] = {None: None} if table is not None and None in table else {}
                 if table is not None and read.fd is not None and syscall in {"open", "openat", "openat2"}:
                     table.pop(read.fd, None)
-                    if fd_protocol and None not in table and directory_open(read):
+                    if fd_protocol and None not in table and directory_open(read) and not any(
+                        first <= read.fd <= end and any(affected is table for affected in tables)
+                        for tables, (first, end) in pending_fds.values()
+                    ):
                         table[read.fd] = read.path
                 yield replace(read, pid=pid, image=images.get(pid), parents=parents.get(pid, ()),
                               from_directory_open=(table is not None and read.fd_path is not None

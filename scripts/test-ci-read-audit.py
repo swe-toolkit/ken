@@ -394,6 +394,47 @@ class PolicyTests(unittest.TestCase):
         self.assertFalse(policy.membership_handle('probe', 'probe', read))
         self.assertEqual(fixture(untracked), {})  # ordinary output handling
 
+    def test_pending_fd_invalidation_precedes_shared_table_reads(self):
+        policy = self.policy()
+        policy.membership['probe'] = {'crates'}
+        header = '# ken-read-trace: %file,%process,fstat,close,close_range,dup2,dup3,io_uring_setup\n'
+        start = '1 execve("/checkout/target/debug/probe-123", [], 0x1) = 0\n'
+        opened = '1 openat(AT_FDCWD</checkout>, "crates", O_RDONLY|O_DIRECTORY) = 7</checkout/crates>\n'
+        clone = '1 clone(child_stack=NULL, flags=CLONE_FILES) = 2\n'
+        sibling_open = opened.replace('1 openat', '2 openat')
+        sibling_stat = '2 fstat(7</checkout/crates>, {st_mode=S_IFDIR|0755}) = 0\n'
+        prefix = header + start + opened + clone
+        missing_proof = {('unmapped read root', 'probe', 'crates'): {('fstat', 'ok')}}
+
+        def check(name, seq, fstat_proofs):
+            with self.subTest(case=name):
+                self.assertEqual([r.from_directory_open for r in trace_events(seq.splitlines(), '/checkout')
+                                  if r.syscall == 'fstat'], fstat_proofs)
+                self.assertEqual(self.structural_fixture(seq, policy=policy)[0],
+                                 missing_proof if False in fstat_proofs else {})
+
+        setup = '1 io_uring_setup(16,  <unfinished ...>\n'
+        failed = '1 <... io_uring_setup resumed>0x1) = -1 ENOSYS (Function not implemented)\n'
+        check('live control', prefix + sibling_stat, [True])
+        check('completed success', prefix + '1 io_uring_setup(16, {}) = 8\n' + sibling_stat, [False])
+        check('unfinished at EOF', prefix + setup + sibling_stat, [False])
+        check('resumed success', prefix + setup + sibling_stat + '1 <... io_uring_setup resumed>{}) = 8\n'
+              + sibling_open + sibling_stat, [False, False])
+        check('failed setup releases hold but does not restore stale or intervening open',
+              prefix + setup + sibling_open + sibling_stat + failed + sibling_stat + sibling_open + sibling_stat,
+              [False, False, True])
+        # The child appears before the producer has emitted the parent clone result.
+        check('pending invalidator queued behind creation', header + start + opened
+              + '1 clone(child_stack=NULL, flags=CLONE_FILES <unfinished ...>\n'
+              + '2 io_uring_setup(16,  <unfinished ...>\n'
+              + '1 <... clone resumed>) = 2\n' + sibling_stat.replace('2 fstat', '1 fstat'), [False])
+        for syscall in ('close(7</checkout/crates>', 'close_range(7, ~0U, CLOSE_RANGE_CLOEXEC',
+                        'dup2(4, 7', 'dup3(4, 7, O_CLOEXEC'):
+            check(syscall, prefix + '1 ' + syscall + ' <unfinished ...>\n' + sibling_stat
+                  + sibling_open + sibling_stat, [False, False])
+        check('unrelated fd stays live', prefix + sibling_open.replace('= 7<', '= 6<')
+              + '1 close(7</checkout/crates> <unfinished ...>\n' + sibling_stat.replace('7<', '6<'), [True])
+
     def test_module_key_keeps_alternate_paths_but_not_listing_or_neighbor(self):
         policy = self.policy()
         policy.prefixes['probe'].add('catalog/packages/Acme/S.ken.md')
