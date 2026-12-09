@@ -267,6 +267,10 @@ jobs:
           phase_timestamp nextest-list start
           cargo nextest list --workspace --locked --message-format json > unfiltered-inventory.json
           phase_timestamp nextest-list end
+          KEN_READ_AUDIT_PROJECTED=$([ "$CI_SHARD_LANE" = language ] && echo 1 || echo 0) \
+            python3 scripts/ci_read_audit.py "$KEN_READ_AUDIT_HOME/metadata.json" \
+              untraced-paths unfiltered-inventory.json > "$KEN_READ_AUDIT_HOME/untraced-paths"
+          echo "KEN_READ_AUDIT_UNTRACED=$KEN_READ_AUDIT_HOME/untraced-paths" >> "$GITHUB_ENV"
           phase_timestamp project-filtered start
           python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE"
           phase_timestamp project-filtered end
@@ -446,30 +450,36 @@ jobs:
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         env:
           KEN_READ_AUDIT_PROJECTED: ${{ matrix.lane == 'language' && '1' || '0' }}
+        shell: bash
         run: |
-          # Collect both build and runtime evidence before failing the job.
-          rc=0
-          builds=(--listing unfiltered-inventory.json)
-          for listing in catalog-unit-off.json catalog-unit-on.json; do
-            if [ -f "$listing" ]; then builds+=(--listing "$listing"); fi
-          done
-          python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/workspace-build.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps "${builds[@]}" || rc=1
-          python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/workspace-runtime.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" runtime "selected-${{ matrix.shard }}.json" "$KEN_READ_AUDIT_DIR" || rc=1
-          if [ "${{ matrix.catalog_part }}" -gt 0 ]; then
+          (
+            python3 scripts/ci-audit-test-failures.py workspace-nextest-*.log catalog-unit-nextest.log doctest.log \
+              > "$KEN_READ_AUDIT_HOME/evidence/failed-tests.tsv"
+            # Collect both build and runtime evidence before failing the job.
+            rc=0
+            builds=(--listing unfiltered-inventory.json)
+            for listing in catalog-unit-off.json catalog-unit-on.json; do
+              if [ -f "$listing" ]; then builds+=(--listing "$listing"); fi
+            done
             python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/catalog-lib-runtime.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" runtime catalog-unit-selected.json "$KEN_READ_AUDIT_HOME/catalog" || rc=1
-          fi
-          if [ "$CI_SHARD_LANE" = language ] && [ "${{ matrix.shard }}" = 1 ]; then
+              --report "$KEN_READ_AUDIT_HOME/evidence/workspace-build.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" build debug "${builds[@]}" || rc=1
             python3 scripts/ci_read_audit.py \
-              --report "$KEN_READ_AUDIT_HOME/evidence/doctest-runtime.tsv" \
-              "$KEN_READ_AUDIT_HOME/metadata.json" doctest doctest-packages.txt doctest.log "$KEN_READ_AUDIT_HOME/doc" || rc=1
-          fi
-          exit "$rc"
+              --report "$KEN_READ_AUDIT_HOME/evidence/workspace-runtime.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" runtime "selected-${{ matrix.shard }}.json" "$KEN_READ_AUDIT_DIR" \
+              --scope-listing unfiltered-inventory.json || rc=1
+            if [ "${{ matrix.catalog_part }}" -gt 0 ]; then
+              python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/catalog-lib-runtime.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" runtime catalog-unit-selected.json "$KEN_READ_AUDIT_HOME/catalog" || rc=1
+            fi
+            if [ "$CI_SHARD_LANE" = language ] && [ "${{ matrix.shard }}" = 1 ]; then
+              python3 scripts/ci_read_audit.py \
+                --report "$KEN_READ_AUDIT_HOME/evidence/doctest-runtime.tsv" \
+                "$KEN_READ_AUDIT_HOME/metadata.json" doctest doctest-packages.txt doctest.log "$KEN_READ_AUDIT_HOME/doc" || rc=1
+            fi
+            exit "$rc"
+          ) 2>&1 | tee "$KEN_READ_AUDIT_HOME/evidence/audit.log"
       - name: Upload observed read-set evidence
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         uses: actions/upload-artifact@v4
@@ -549,18 +559,20 @@ jobs:
       # the tracked empty-state behavior; they never suppress a failing test.
       - name: Test write partition
         if: contains(fromJSON(needs.classify-paths.outputs.selection).write, 'ken-verify::px8f_write_partition')
+        shell: bash
         run: |
           export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/px8f_write_partition"
           mkdir -p "$KEN_READ_AUDIT_DIR"
           cargo nextest list --locked -p ken-verify --test px8f_write_partition --message-format json > px8f_write_partition.json
-          cargo nextest run --locked -p ken-verify --test px8f_write_partition --no-tests=pass
+          cargo nextest run --locked -p ken-verify --test px8f_write_partition --no-tests=pass 2>&1 | tee px8f-write-nextest.log
       - name: Test buffer partition
         if: contains(fromJSON(needs.classify-paths.outputs.selection).write, 'ken-cli::px8f_buffer_native')
+        shell: bash
         run: |
           export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/px8f_buffer_native"
           mkdir -p "$KEN_READ_AUDIT_DIR"
           cargo nextest list --locked -p ken-cli --test px8f_buffer_native --message-format json > px8f_buffer_native.json
-          cargo nextest run --locked -p ken-cli --test px8f_buffer_native --no-tests=pass
+          cargo nextest run --locked -p ken-cli --test px8f_buffer_native --no-tests=pass 2>&1 | tee px8f-buffer-nextest.log
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
         run: python3 scripts/ci-resource-monitor.py finish
@@ -568,22 +580,27 @@ jobs:
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         env:
           KEN_READ_AUDIT_PROJECTED: '1'
+        shell: bash
         run: |
-          # Collect both build and runtime evidence before failing the job.
-          rc=0
-          builds=()
-          for target in px8f_write_partition px8f_buffer_native; do
-            if [ -f "$target.json" ]; then
-              builds+=(--listing "$target.json")
-              python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/$target-runtime.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" runtime "$target.json" "$KEN_READ_AUDIT_HOME/$target" || rc=1
-            fi
-          done
-          python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/native-write-build.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps "${builds[@]}" || rc=1
-          exit "$rc"
+          (
+            python3 scripts/ci-audit-test-failures.py px8f-*-nextest.log \
+              > "$KEN_READ_AUDIT_HOME/evidence/failed-tests.tsv"
+            # Collect both build and runtime evidence before failing the job.
+            rc=0
+            builds=()
+            for target in px8f_write_partition px8f_buffer_native; do
+              if [ -f "$target.json" ]; then
+                builds+=(--listing "$target.json")
+                python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/$target-runtime.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" runtime "$target.json" "$KEN_READ_AUDIT_HOME/$target" || rc=1
+              fi
+            done
+            python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/native-write-build.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" build debug "${builds[@]}" || rc=1
+            exit "$rc"
+          ) 2>&1 | tee "$KEN_READ_AUDIT_HOME/evidence/audit.log"
       - name: Upload observed read-set evidence
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         uses: actions/upload-artifact@v4
@@ -679,10 +696,11 @@ jobs:
       - name: Test
         env:
           SHARD: ${{ matrix.shard }}
+        shell: bash
         run: |
           filter=$(<rt-parity-artifact/filter.txt)
           cargo nextest run --locked -p ken-cli --test rt_parity_native \
-            -E "$filter"
+            -E "$filter" 2>&1 | tee parity-nextest.log
       - name: Upload realized parity selection
         if: always()
         uses: actions/upload-artifact@v4
@@ -697,16 +715,21 @@ jobs:
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         env:
           KEN_READ_AUDIT_PROJECTED: '1'
+        shell: bash
         run: |
-          # Collect both build and runtime evidence before failing the job.
-          rc=0
-          python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/parity-build.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps --listing "rt-parity-shard-${{ matrix.shard }}/inventory.json" || rc=1
-          python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/parity-runtime.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" runtime "rt-parity-shard-${{ matrix.shard }}/selected-${{ matrix.shard }}.json" "$KEN_READ_AUDIT_DIR" || rc=1
-          exit "$rc"
+          (
+            python3 scripts/ci-audit-test-failures.py parity-nextest.log \
+              > "$KEN_READ_AUDIT_HOME/evidence/failed-tests.tsv"
+            # Collect both build and runtime evidence before failing the job.
+            rc=0
+            python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/parity-build.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" build debug --listing rt-parity-artifact/inventory.json || rc=1
+            python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/parity-runtime.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" runtime "rt-parity-artifact/selected-${{ matrix.shard }}.json" "$KEN_READ_AUDIT_DIR" || rc=1
+            exit "$rc"
+          ) 2>&1 | tee "$KEN_READ_AUDIT_HOME/evidence/audit.log"
       - name: Upload observed read-set evidence
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         uses: actions/upload-artifact@v4
@@ -767,17 +790,20 @@ jobs:
           tool: nextest
       - name: Test feature-on adapter
         if: matrix.part == 1
+        shell: bash
         run: |
           export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/z3-adapter"
           mkdir -p "$KEN_READ_AUDIT_DIR"
           cargo nextest list --locked -p ken-elaborator --features z3-process --test v3_z3_process_adapter --message-format json > z3-adapter.json
-          cargo test --locked -p ken-elaborator --features z3-process --test v3_z3_process_adapter
+          cargo test --locked -p ken-elaborator --features z3-process --test v3_z3_process_adapter 2>&1 | tee z3-adapter-tests.log
       - name: Check exact Z3 lib selection and run feature-on tests
         shell: bash
         run: |
           if [ "${{ matrix.part }}" = 1 ]; then
             python3 scripts/test-ci-z3-lib-scope.py
-            python3 scripts/test-ci-z3-lib-filter.py
+            # This self-test builds a different, isolated workspace with a
+            # same-named lib. Its binaries are not in the product listing.
+            env -u CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER python3 scripts/test-ci-z3-lib-filter.py
           fi
           filter=$(python3 scripts/ci-z3-lib-scope.py filter)
           cargo nextest list --locked -p ken-elaborator --features z3-process --lib \
@@ -805,22 +831,26 @@ jobs:
         env:
           KEN_READ_AUDIT_PROJECTED: '1'
         run: |
-          # Collect both build and runtime evidence before failing the job.
-          rc=0
-          builds=(--listing z3-lib-full.json)
-          if [ "${{ matrix.part }}" = 1 ]; then
-            builds+=(--listing z3-adapter.json)
+          (
+            python3 scripts/ci-audit-test-failures.py z3-lib-nextest.log z3-adapter-tests.log \
+              > "$KEN_READ_AUDIT_HOME/evidence/failed-tests.tsv"
+            # Collect both build and runtime evidence before failing the job.
+            rc=0
+            builds=(--listing z3-lib-full.json)
+            if [ "${{ matrix.part }}" = 1 ]; then
+              builds+=(--listing z3-adapter.json)
+              python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/z3-adapter-runtime.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" runtime z3-adapter.json "$KEN_READ_AUDIT_HOME/z3-adapter" || rc=1
+            fi
             python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/z3-adapter-runtime.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" runtime z3-adapter.json "$KEN_READ_AUDIT_HOME/z3-adapter" || rc=1
-          fi
-          python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/z3-lib-build.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" build target/debug/deps "${builds[@]}" || rc=1
-          python3 scripts/ci_read_audit.py \
-            --report "$KEN_READ_AUDIT_HOME/evidence/z3-lib-runtime.tsv" \
-            "$KEN_READ_AUDIT_HOME/metadata.json" runtime z3-lib-selected.json "$KEN_READ_AUDIT_DIR" || rc=1
-          exit "$rc"
+              --report "$KEN_READ_AUDIT_HOME/evidence/z3-lib-build.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" build debug "${builds[@]}" || rc=1
+            python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/z3-lib-runtime.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" runtime z3-lib-selected.json "$KEN_READ_AUDIT_DIR" || rc=1
+            exit "$rc"
+          ) 2>&1 | tee "$KEN_READ_AUDIT_HOME/evidence/audit.log"
       - name: Upload observed read-set evidence
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         uses: actions/upload-artifact@v4

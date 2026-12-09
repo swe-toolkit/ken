@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 import statistics
 
+from ci_audit_exclusions import read_exclusions, validate_exclusions
 from ci_read_sets import ROOTS, missing_reads, owners_for, read_inventory, valid_path, validate_inventory
 from ci_shard_lanes import binary_lane, test_lane
 
@@ -196,19 +197,24 @@ def classify(root, paths, metadata, *, verify_sources=True):
                 raise ValueError(f"unregistered crate reads: {missing}")
         layer = projection.language_layer(root)
         selected = path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs)
-        if not selected:
-            if doc.classify(paths) != "doc-only":
-                raise ValueError("no target reached")
-            return {"mode": "doc-only", "reason": "documentation allowlist", "targets": {},
-                    "pools": [], "parity": False, "write": [], "z3": False,
-                    "fallback": False, "matrix": matrix((), catalog_unit=False)}
-        weights, pools = measured_weights(root, targets, selected)
+        if not selected and doc.classify(paths) != "doc-only":
+            raise ValueError("no target reached")
+        # Keep the changed-input classification distinct from the mandatory
+        # untraced language rows; neither doc nor catalog inputs trigger Z3.
+        _, changed_pools = measured_weights(root, targets, selected) if selected else ({}, set())
         parity = PARITY in selected
         write = sorted(WRITE & selected.keys())
+        if not selected:
+            mode = "doc-only"
+        else:
+            mode = "catalog-only" if changed_pools == {"catalog"} and not (parity or write) else "scoped"
+        z3_relevant = mode == "scoped" and z3.classify(paths, metadata)[0]
+        untraced = read_exclusions(root)
+        validate_exclusions(untraced, targets, layer, projection.excluded, binary_lane)
+        selected.update(dict.fromkeys(untraced, "all"))
+        weights, pools = measured_weights(root, targets, selected) if selected else ({}, set())
         if parity or write:
             pools.add("cli")
-        mode = "catalog-only" if pools == {"catalog"} else "scoped"
-        z3_relevant = mode != "catalog-only" and z3.classify(paths, metadata)[0]
         groups, fallback, projected = allocate(weights, 5 * parity + 2 * z3_relevant)
         return {"mode": mode, "reason": "selected targets", "targets": selected,
                 "pools": sorted(pools), "parity": parity, "write": write,

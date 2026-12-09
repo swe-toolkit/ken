@@ -12,8 +12,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from ci_audit_exclusions import INVENTORY as UNTRACED_INVENTORY
 from ci_group_selection import projection
-from ci_read_audit import AuditError, Policy, audit_build, audit_runtime, dep_inputs, main, tracked_inputs, trace_paths
+from ci_read_audit import (AuditError, Policy, audit_build, audit_runtime, dep_inputs, main,
+                           root_fd_probe, tracked_inputs, trace_events, trace_paths)
 
 
 class ParserTests(unittest.TestCase):
@@ -48,6 +50,18 @@ class ParserTests(unittest.TestCase):
         with self.assertRaisesRegex(AuditError, "undecoded dirfd"):
             self.read('1 openat(AT_FDCWD, "examples/relative", O_RDONLY) = 4')
 
+    def test_known_non_file_records_only(self):
+        self.assertEqual(self.read('''
+1 --- SIGCHLD {si_signo=SIGCHLD} ---
+2 --- stopped by SIGSTOP ---
+[pid 2] +++ killed by SIGKILL +++
++++ exited with 1 +++
+'''), [])
+        for line in ('1 --- stopped by SIGSTOP --- other', '1 --- SIGSTOP ---',
+                     '1 +++ exited unknown +++'):
+            with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'unrecognized strace record'):
+                self.read(line)
+
     def test_dependency_escapes_and_continuations(self):
         self.assertEqual(dep_inputs('target/out.d: crates/q/src/lib.rs library/a\\ b \\\n library/c\n\nlib.rs:\n'),
                          ['crates/q/src/lib.rs', 'library/a b', 'library/c'])
@@ -58,6 +72,8 @@ class PolicyTests(unittest.TestCase):
         policy = Policy.__new__(Policy)
         policy.root = Path("/checkout")
         policy.target = Path("/checkout/target")
+        policy.build = Path("/checkout/intermediates")
+        policy.untraced = set()
         policy.closures = {"probe": {"crates/probe", "crates/dep"}}
         policy.manifests = set()
         policy.targets = {"probe": ("probe", "probe", "crates/probe/src/lib.rs")}
@@ -153,13 +169,83 @@ class PolicyTests(unittest.TestCase):
     def test_test_artifact_accepts_binary_owner_but_normal_library_does_not(self):
         policy = self.policy()
         with tempfile.TemporaryDirectory() as d:
-            (Path(d) / "probe-123.d").write_text(
+            policy.target = Path(d) / "target"
+            policy.build = Path(d) / "separate"
+            legacy = policy.target / "debug/deps"
+            modern = policy.build / "debug/build/probe/aabb/out"
+            legacy.mkdir(parents=True)
+            modern.mkdir(parents=True)
+            (modern / "probe-123.d").write_text(
                 "target/probe-123: crates/probe/src/lib.rs library/covered/data\n")
-            (Path(d) / "probe-lib.d").write_text(
+            (legacy / "probe-lib.d").write_text(
                 "target/libprobe.rlib: crates/probe/src/lib.rs library/covered/data\n")
-            findings, kept = audit_build(policy, d, [self.listing()])
+            findings, kept = audit_build(policy, 'debug', [self.listing()])
         self.assertEqual(kept, {("probe", "library/covered/data"), ("@probe", "library/covered/data")})
         self.assertEqual(findings, {("uncovered read", "@probe", "library/covered/data")})
+
+    def test_root_open_requires_input_fd_identity_and_read_only_flags(self):
+        def line(path, flags, result):
+            return f'1 openat(AT_FDCWD</checkout/crates/probe>, "{path}", {flags}) = {result}'
+
+        ordinary = 'O_RDONLY|O_CLOEXEC'
+        good = next(trace_events([line('../..', ordinary, '3</checkout>')], '/checkout'))
+        self.assertTrue(root_fd_probe(good, '/checkout'))
+        for row in (
+            line('/checkout-sibling', ordinary, '3</checkout>'),
+            line('/checkout/..', ordinary, '3</>'),
+            line('/checkout/../', ordinary, '3</>'),
+            line('/checkout', ordinary, '3</elsewhere>'),
+            line('/checkout', ordinary, '-1 EACCES (Permission denied)'),
+            line('/checkout', 'O_WRONLY', '3</checkout>'),
+            line('/checkout', 'O_RDONLY|O_CREAT', '3</checkout>'),
+            line('/checkout', 'O_RDONLY|O_LARGEFILE', '3</checkout>'),
+        ):
+            with self.subTest(row=row):
+                read = next(trace_events([row], '/checkout', root='/checkout'))
+                self.assertFalse(root_fd_probe(read, '/checkout'))
+
+    def test_root_fd_metadata_is_not_a_directory_listing(self):
+        findings, log = self.structural_fixture('''
+1 fstat(3</checkout>, {st_mode=S_IFDIR|0755}) = 0
+1 statx(3</checkout>, "", AT_EMPTY_PATH, STATX_ALL, {}) = 0
+1 newfstatat(3</checkout>, "", {st_mode=S_IFDIR|0755}, AT_EMPTY_PATH) = 0
+1 getdents64(3</checkout>, /* 2 entries */, 32768) = 48
+''')
+        self.assertEqual(len(log), 3)
+        self.assertEqual(findings, {('unmapped read root', 'probe', '.')})
+
+    def test_getdents_requires_a_directory_prefix(self):
+        policy = self.policy()
+        policy.prefixes['probe'].add('catalog')
+        listing = '1 getdents64(3</checkout/catalog>, /* 2 entries */, 32768) = 48\n'
+        findings, _ = self.structural_fixture(listing, policy=policy)
+        self.assertEqual(findings, {('uncovered read', 'probe', 'catalog/')})
+        policy.prefixes['probe'].add('catalog/')
+        self.assertEqual(self.structural_fixture(listing, policy=policy)[0], set())
+
+    def test_trace_contract_for_untraced_binary_and_traced_sibling(self):
+        policy = self.policy()
+        candidate = 'probe::untraced'
+        policy.untraced = {candidate}
+        policy.targets[candidate] = ('probe', 'untraced', 'crates/probe/tests/untraced.rs')
+        source = self.listing()
+        suite = dict(source['rust-suites']['probe'], **{
+            'binary-id': candidate, 'binary-path': '/checkout/target/debug/untraced-234'})
+        source['rust-suites'][candidate] = suite
+        with tempfile.TemporaryDirectory() as d:
+            trace = Path(d) / 'probe-123.42'
+            trace.write_text('1 access("/checkout/Cargo.lock", R_OK) = 0\n')
+            self.assertEqual(audit_runtime(policy, source, d, scope=source), (set(), set()))
+            extra = Path(d) / 'untraced-234.43'
+            extra.write_bytes(trace.read_bytes())
+            with self.assertRaisesRegex(AuditError, 'unexpected trace for untraced binary'):
+                audit_runtime(policy, source, d, scope=source)
+            extra.unlink()
+            trace.unlink()
+            with self.assertRaisesRegex(AuditError, 'missing trace for executed binaries: probe$'):
+                audit_runtime(policy, source, d, scope=source)
+            with self.assertRaisesRegex(AuditError, 'missing or ambiguous untraced binary'):
+                audit_runtime(policy, source, d, scope=self.listing())
 
     def test_missing_trace_for_executed_binary_fails_closed(self):
         with tempfile.TemporaryDirectory() as d:
@@ -239,6 +325,33 @@ test lib.rs - h (line 3) ... ignored
         self.assertEqual(self.doctest_case(filename="doctest.probe.42", mode="runtime"),
                          (2, ["CI_READ_AUDIT error: unknown trace basename: doctest.probe.42"], []))
 
+    def test_runner_bypasses_only_the_resolved_path_and_inventory_listing(self):
+        runner = Path(__file__).with_name("ci-read-audit-run")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            stub = root / 'strace'
+            stub.write_text('#!/bin/sh\nexit 72\n')
+            stub.chmod(0o755)
+            program = root / 'libtest'
+            program.write_text('#!/bin/sh\nexit 37\n')
+            program.chmod(0o755)
+            sibling = root / 'other' / 'libtest'
+            sibling.parent.mkdir()
+            sibling.symlink_to(program)
+            paths = root / 'untraced'
+            paths.write_text(f'{program}\n')
+            env = {**os.environ, 'PATH': d + os.pathsep + os.defpath,
+                   'KEN_READ_AUDIT_DIR': d, 'KEN_READ_AUDIT_UNTRACED': str(paths)}
+            for binary, args, rc in (
+                (program, ['--exact', 'real_test'], 37),  # own failure propagates
+                (sibling, ['--exact', 'real_test'], 72),  # same basename stays traced
+                (sibling, ['--list', '--format', 'terse'], 37),
+                (sibling, ['--list', '--format', 'terse', '--ignored'], 37),
+                (sibling, ['--list', '--format', 'terse', 'other'], 72),
+            ):
+                with self.subTest(binary=binary, args=args):
+                    self.assertEqual(subprocess.run([runner, binary, *args], env=env).returncode, rc)
+
     def test_runner_doctest_without_package_returns_98(self):
         runner = Path(__file__).with_name("ci-read-audit-run")
         with tempfile.TemporaryDirectory() as d:
@@ -293,6 +406,7 @@ class ProjectedPolicyTests(unittest.TestCase):
             (self.root / directory).mkdir()
         self.put(self.input_path, "")
         self.rows = self.root / "scripts/ci-read-sets.tsv"
+        (self.root / UNTRACED_INVENTORY).write_text("# No exclusions in this fixture.\n")
         self.rows.write_text(f"{self.catalog}\t{self.input_path}\t{self.catalog_owner}\n"
                              f"{self.shared}\tcatalog/packages/\t{self.catalog_owner}\n"
                              f"{self.shared}\t{self.input_path}\t{self.language_owner}\n")
