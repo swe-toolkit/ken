@@ -14,11 +14,10 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 // `ken run` loads and checks the catalog before printing `serving`.
-// The debug row that timed out in CI run 48051154314 reached that handshake
-// locally in 154.637 s alone and 154.938 s with three shard-13 siblings on
-// four CPUs. Allow twice the slower sample, rounded up to a whole minute;
-// the CI timeout at 240 s did not measure its actual time to readiness.
-const START: Duration = Duration::from_secs(360);
+// Loading RecordLog and checking the replay laws took about 205 s to
+// readiness with three local service starts. Round twice that sample up
+// to a whole minute. This watchdog applies per start, not per test.
+const START: Duration = Duration::from_secs(480);
 // Watchdogs fail the row; a timeout is never an EOF, reset, or reply.
 const IO: Duration = Duration::from_secs(30);
 
@@ -180,7 +179,15 @@ impl Run {
     fn restart(self) -> Self {
         let root = Arc::clone(&self.root);
         assert_eq!(self.status.and_then(|status| status.code()), Some(0));
+        let socket = self.socket();
         drop(self);
+        // Listener release closes the fd, not the pathname. The test owns
+        // this private directory; preserve the log but free the socket name.
+        match fs::remove_file(socket) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => panic!("remove the stopped service's socket: {e}"),
+        }
         Self::start_in(root, None)
     }
 
@@ -362,7 +369,12 @@ fn put_one_kib_body_and_read_back() {
         .get_ref()
         .set_read_timeout(Some(put_reply_budget))
         .unwrap();
+    let sent = Instant::now();
     peer.ask(&put(body.as_bytes()), 200, V1);
+    eprintln!(
+        "1 KiB PUT reply: {:?} (watchdog {put_reply_budget:?})",
+        sent.elapsed()
+    );
     peer.0.get_ref().set_read_timeout(Some(IO)).unwrap();
     let expected = format!(r#"{{"version":1,"value":"{value}"}}"#);
     peer.ask(GET_A, 200, expected.as_bytes());

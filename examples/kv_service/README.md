@@ -8,7 +8,8 @@ ken run examples/kv_service/kv_service.ken -- "$PWD/kv.sock" kv.log
 ```
 
 The log is created if absent. Reuse the log path on restart; do not share
-one log between concurrently running services.
+one log between concurrently running services. Choose a fresh socket path,
+or remove the old socket pathname after the previous process has stopped.
 
 Wait for `serving`, then connect a Unix-stream client. A key is the nonempty
 path after `/kv/`, compared as raw bytes (no percent decoding). Query and
