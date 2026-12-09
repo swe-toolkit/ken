@@ -304,6 +304,7 @@ impl StaticTransitionPlan<'_> {
                             | AbiUnitDefinition::CallableDeclaration { .. }
                             | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                             | AbiUnitDefinition::ContinuationSpecialization { .. }
+                            | AbiUnitDefinition::CarriedRecursor { .. }
                             | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
                         })
                         .ok_or_else(|| {
@@ -429,7 +430,7 @@ impl StaticTransitionPlan<'_> {
         &self,
     ) -> Result<Vec<EmittableUnit<'_>>, CraneliftBackendError> {
         let dispositions = self.body_dispositions()?;
-        Ok(self
+        let mut executable = self
             .emittable_units()?
             .into_iter()
             // The disposition map is keyed by BODY origin — `D5a`'s candidates
@@ -438,7 +439,17 @@ impl StaticTransitionPlan<'_> {
             // axis, exactly as `unit.body_occurrence()` does.
             .filter(|unit| !self.closure_arguments.static_declarations.contains(&unit.function())
                 && !dispositions.contains_key(&unit.body_occurrence()))
-            .collect())
+            .collect::<Vec<_>>();
+        executable.extend(self.carried_recursor_units()?);
+        Ok(executable)
+    }
+
+    pub(in crate::cranelift_backend) fn carried_recursor_units(
+        &self,
+    ) -> Result<Vec<EmittableUnit<'_>>, CraneliftBackendError> {
+        self.abi.carried_recursor_descriptors.iter()
+            .map(|descriptor| self.project_emittable_unit(descriptor))
+            .collect()
     }
 
     /// **`D5a` checkpoint 1 — the call edges that survive the retarget.**
@@ -506,26 +517,31 @@ impl StaticTransitionPlan<'_> {
             .descriptors
             .iter()
             .chain(&self.abi.closure_argument_descriptors)
-            .map(|descriptor| {
-                let start = descriptor.slots.start as usize;
-                let end = start
-                    .checked_add(descriptor.slots.len as usize)
-                    .ok_or_else(|| planner_error("abi slot range overflows"))?;
-                let slots = self
-                    .abi
-                    .slots
-                    .get(start..end)
-                    .ok_or_else(|| planner_error("abi slot range is outside the plane"))?;
-                Ok(EmittableUnit {
-                    function: descriptor.function,
-                    body_occurrence: descriptor.body_occurrence,
-                    planned_node: descriptor.planned_node,
-                    definition: descriptor.definition,
-                    header: descriptor.header,
-                    slots,
-                })
-            })
+            .map(|descriptor| self.project_emittable_unit(descriptor))
             .collect()
+    }
+
+    fn project_emittable_unit(
+        &self,
+        descriptor: &super::abi::AbiDescriptor,
+    ) -> Result<EmittableUnit<'_>, CraneliftBackendError> {
+        let start = descriptor.slots.start as usize;
+        let end = start
+            .checked_add(descriptor.slots.len as usize)
+            .ok_or_else(|| planner_error("abi slot range overflows"))?;
+        let slots = self
+            .abi
+            .slots
+            .get(start..end)
+            .ok_or_else(|| planner_error("abi slot range is outside the plane"))?;
+        Ok(EmittableUnit {
+            function: descriptor.function,
+            body_occurrence: descriptor.body_occurrence,
+            planned_node: descriptor.planned_node,
+            definition: descriptor.definition,
+            header: descriptor.header,
+            slots,
+        })
     }
 }
 
@@ -1020,6 +1036,7 @@ mod tests {
                 | AbiUnitDefinition::CallableDeclaration { .. }
                 | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
+                | AbiUnitDefinition::CarriedRecursor { .. }
                 | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
             })
             .flat_map(|descriptor| {

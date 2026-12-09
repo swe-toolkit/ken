@@ -113,6 +113,7 @@ pub use lowering::{
     composed_return_ret_sink_mutation_is_exact,
     with_checked_ih_direct_application_mutation,
     with_checked_ih_fresh_result_route_emission_observations,
+    with_carried_binder_field_seals, CarriedBinderFieldSeal,
     with_composed_return_ret_assessments, with_composed_return_ret_sink_mutation,
     with_px8ds_retired_flat_order,
     CheckedIhDirectApplicationMutation, CheckedIhDirectApplicationObservation,

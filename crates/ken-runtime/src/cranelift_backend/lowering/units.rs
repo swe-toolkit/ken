@@ -1928,6 +1928,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
 #[derive(Debug, Default)]
 pub(in crate::cranelift_backend) struct CheckedCallLedger {
     planned: BTreeSet<(PredeclaredFunctionId, u64)>,
+    carried_delegations: BTreeSet<(RecursiveCallKey, RecursiveCallKey)>,
     emitted: BTreeMap<RecursiveCallKey, (CheckedCallRecord, BTreeSet<cranelift_codegen::ir::Inst>)>,
 }
 
@@ -1982,6 +1983,32 @@ impl CheckedCallLedger {
         Ok(ledger)
     }
 
+    fn record_carried_delegations(
+        &mut self,
+        plan: &StaticTransitionPlan<'_>,
+        caller: PredeclaredFunctionId,
+        delegated: &BTreeSet<StaticOriginId>,
+    ) -> Result<(), CraneliftBackendError> {
+        if delegated.is_empty() || self.planned.is_empty() {
+            return Ok(());
+        }
+        for unit in plan.carried_recursor_units()? {
+            if unit.function() == caller || !delegated.contains(&unit.body_occurrence()) {
+                continue;
+            }
+            for origin in plan.emission_source_origins(unit.function(), unit.body_occurrence())? {
+                if let RuntimeExpr::CheckedRecursiveInvocation { call_template_id, .. } = plan.source_occurrence(origin)? {
+                    let original = (caller, *call_template_id);
+                    let replacement = (unit.function(), *call_template_id);
+                    if self.planned.contains(&original) && self.planned.contains(&replacement) {
+                        self.carried_delegations.insert((original, replacement));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Record one emitted checked call. ⛔ Called only **after** the `Inst`
     /// exists, so a template reaches this set only once its call is real.
     pub(in crate::cranelift_backend) fn record_emitted(
@@ -2014,10 +2041,20 @@ impl CheckedCallLedger {
     /// `consumed` is the affine marker machinery's own set, passed in rather
     /// than mirrored here, so the two cannot drift.
     pub(in crate::cranelift_backend) fn close(
-        self,
+        mut self,
         consumed: &BTreeSet<(PredeclaredFunctionId, u64)>,
     ) -> Result<(), CraneliftBackendError> {
         let emitted = self.emitted.keys().copied().collect::<BTreeSet<_>>();
+        // An inline specialization can still consume the template. Otherwise
+        // the recorded delegation can discharge the caller only if its exact
+        // replacement consumed and emitted the same checked template.
+        for (original, replacement) in self.carried_delegations {
+            if !consumed.contains(&original) && !emitted.contains(&original)
+                && consumed.contains(&replacement) && emitted.contains(&replacement)
+            {
+                self.planned.remove(&original);
+            }
+        }
         for (name, set) in [("consumed", consumed), ("emitted", &emitted)] {
             if *set != self.planned {
                 let missing = self.planned.difference(set).count();
@@ -5676,6 +5713,8 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         let mut func = Function::with_name_signature(UserFuncName::user(5, id.as_u32()), sig);
         compiler.begin_transfer_helpers(func.name.clone());
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
+        function_local.carried_recursor_calls =
+            declare_carried_recursor_calls(module, &mut func, &compiler.static_transition_plan, bundle)?;
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::Response(emission.owner.id()));
         let declared_calls =
@@ -6924,6 +6963,8 @@ pub(super) fn stage_continuation_bodies<M: Module>(
             })?;
 
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
+        function_local.carried_recursor_calls =
+            declare_carried_recursor_calls(module, &mut func, &compiler.static_transition_plan, bundle)?;
         function_local.grafted_spine_scope = Some(GraftedSpineFunctionScope::Continuation(unit.id));
         // ONE lawful declaration per continuation `Function`, retained whole
         // and seated in BOTH existing roles. The worker constructor validates
@@ -7623,6 +7664,8 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         compiler.begin_transfer_helpers(func.name.clone());
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
         function_local.verifies_recorded_discharges = true;
+        function_local.carried_recursor_calls =
+            declare_carried_recursor_calls(module, &mut func, &compiler.static_transition_plan, bundle)?;
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::ContinuationContext(context.id));
         // The raw body's OWN call edges, declared into this function. They are
@@ -8325,6 +8368,8 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         compiler.begin_transfer_helpers(func.name.clone());
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
         function_local.verifies_recorded_discharges = true;
+        function_local.carried_recursor_calls =
+            declare_carried_recursor_calls(module, &mut func, &compiler.static_transition_plan, bundle)?;
         function_local.grafted_spine_scope = Some(GraftedSpineFunctionScope::Fusion(fusion.id));
         // The PRODUCER's own call edges, declared into this function. This is
         // what carries the inherited producer edge: the producer's body still
@@ -11233,6 +11278,37 @@ pub(in crate::cranelift_backend) fn declare_context_calls_in_func<M: Module>(
     Ok(calls)
 }
 
+fn declare_carried_recursor_calls<M: Module>(
+    module: &mut M,
+    func: &mut Function,
+    plan: &StaticTransitionPlan<'_>,
+    bundle: &UnitBundle,
+) -> Result<BTreeMap<super::super::planning::CarriedRecursorKey, DeclaredUnitCall>, CraneliftBackendError> {
+    let mut calls = BTreeMap::new();
+    for unit in plan.carried_recursor_units()? {
+        let AbiUnitDefinition::CarriedRecursor { key } = unit.definition() else { unreachable!() };
+        let callee = bundle.function(unit.function()).ok_or_else(|| {
+            backend_module(LoweringCause::PlannerInvariant, "missing declared carried recursor".into())
+        })?;
+        let (offsets, _) = unit.slot_offsets()?;
+        let target = DeclaredUnitCall {
+            function: module.declare_func_in_func(callee, func),
+            frame_owner: None,
+            origin: unit.entry_origin(),
+            call_site_origin: key.origin,
+            header: unit.header(),
+            slots: unit.slots().to_vec(),
+            offsets,
+            result_contract: None,
+        };
+        if calls.insert(key, target).is_some() {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "duplicate declared carried recursor".into()));
+        }
+    }
+    Ok(calls)
+}
+
 pub(super) fn define_unit_bodies<M: Module>(
     module: &mut M,
     compiler: &mut Lowering<'_>,
@@ -11458,7 +11534,8 @@ pub(in crate::cranelift_backend) fn source_body_binding_order(
         | AbiUnitDefinition::ClosureBody { .. }
         | AbiUnitDefinition::ClosureArgumentSpecialization { .. } => true,
         AbiUnitDefinition::SchedulingEntry { .. }
-        | AbiUnitDefinition::ContinuationSpecialization { .. } => false,
+        | AbiUnitDefinition::ContinuationSpecialization { .. }
+        | AbiUnitDefinition::CarriedRecursor { .. } => false,
         AbiUnitDefinition::StaticContinuationFusion { .. } => {
             return Err(unsupported(
                 LoweringCause::PlannerInvariant,
@@ -11597,9 +11674,21 @@ fn define_unit_body<M: Module>(
     if super::d8j_mutation() == super::D8jMutation::ClaimInNonVerifyingPass {
         function_local.verifies_recorded_discharges = false;
     }
+    function_local.carried_recursor_calls =
+        declare_carried_recursor_calls(module, &mut func, &compiler.static_transition_plan, bundle)?;
+    let recursor = match unit.definition {
+        AbiUnitDefinition::CarriedRecursor { key } => Some(key),
+        _ => None,
+    };
+    function_local.carried_recursor_body = recursor;
+    let source_owner = if let Some(key) = recursor {
+        compiler.static_transition_plan.carried_recursor_source_owner(key)?
+    } else {
+        unit.function
+    };
     function_local.grafted_spine_scope =
         Some(GraftedSpineFunctionScope::Predeclared(unit.function));
-    let declared_calls = call_edges.declare_in_func(unit.function, module, &mut func)?;
+    let declared_calls = call_edges.declare_in_func(source_owner, module, &mut func)?;
     // `D3` — this ordinary Function declares its OWN `FuncRef` for every causal
     // token it owns, keyed by the four-field identity. Minted here, into this
     // `Function`; never passed across functions.
@@ -12058,10 +12147,17 @@ fn define_unit_body<M: Module>(
             compiler.function_local.terminal_result_origins = Default::default();
         }
         let previous_clause_body = compiler.bracket_clause_body.replace(body_origin);
-        let lowered = compiler.lower_expr(&mut builder, body, &env);
+        let lowered = match recursor {
+            Some(key) => compiler.lower_carried_recursor_unit_body(&mut builder, key, body.expr, &env),
+            None => compiler.lower_expr(&mut builder, body, &env),
+        };
         compiler.bracket_clause_body = previous_clause_body;
         let lowered = lowered?;
         compiler.validate_join_plan_consumption(unit.function, unit.body_occurrence)?;
+        if let Some(ledger) = compiler.checked_call_ledger.as_mut() {
+            ledger.record_carried_delegations(&compiler.static_transition_plan, unit.function,
+                &compiler.function_local.delegated_carried_recursors)?;
+        }
         let (result, outcome) = if is_root {
             let lowered = match lowered {
                 LoweringOperand::Residual(residual) => LoweringOperand::Carried(

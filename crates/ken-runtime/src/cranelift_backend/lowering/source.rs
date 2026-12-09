@@ -2229,7 +2229,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                 let next = &control.continuation;
                 let self_resumption = carried_self_resumption_class(next, &self.binder_ih_fields);
                 let eliminated = self.lower_carried_computational_match(
-                    builder, word, frame, &[], self_resumption,
+                    builder, word, frame, &[], &control.selected.pending, self_resumption, &mut false,
                 )?;
                 Ok(SourceCallOutcome::Continue(SourceMachineState::Value {
                     value: RoutedAnswer::direct(eliminated),
@@ -2265,7 +2265,7 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
             value
         } else {
             let mut prefix = edge.target.terminal_active_prefix;
-            prefix.push(EliminatorFrame::InvocationReturn);
+            prefix.push(EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary()));
             self.lower_computational_match_value_composed(
                 builder, RoutedAnswer { value, route: incoming_route, role: incoming_role }, &prefix,
             )?
@@ -7102,7 +7102,7 @@ impl<'a> Lowering<'a> {
     > {
         for (index, frame) in active.pending.iter().copied().enumerate() {
             if let Some(site) = self.planned_join_site_for_frame(frame)? {
-                let prefix_end = if matches!(frame, EliminatorFrame::InvocationReturn) {
+                let prefix_end = if matches!(frame, EliminatorFrame::InvocationReturn(_)) {
                     index
                 } else {
                     index + 1
@@ -7116,8 +7116,9 @@ impl<'a> Lowering<'a> {
             }
         }
         if active.pending.is_empty() {
+            let probe = EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary());
             if let Some(site) =
-                self.planned_join_site_for_frame(EliminatorFrame::InvocationReturn)?
+                self.planned_join_site_for_frame(probe)?
             {
                 return Ok((
                     Vec::new(),

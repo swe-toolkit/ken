@@ -2953,6 +2953,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     }
     let mut fusion_claims = FusionRegionClaimLedger::preflight(&static_transition_plan)?;
     static_transition_plan.install_fusion_owned_bodies(&mut fusion_claims)?;
+    static_transition_plan.install_carried_recursors(oriented_subcontinuation_plan.as_ref())?;
     // Fusion and selected-pending-call records use checked metadata only
     // available at this last planning boundary, still before IR emission.
     static_transition_plan.validate_closure_argument_owners()?;
@@ -3202,6 +3203,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         next_recursor_producer_origin: 0,
         next_continuation_activation: 0,
         next_continuation_cursor: 0,
+        next_invocation_return_boundary: 0,
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
@@ -3558,6 +3560,17 @@ impl<'a> Lowering<'a> {
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         #[cfg(test)]
         super::source::q1_record_terminal_resume(self.live_source_continuations);
+        if let Some(key) = self.function_local.carried_recursor_body {
+            let local = if let Some(scope) = active.selected_scope {
+                self.static_transition_plan.carried_recursor_owns_scope(key, scope.frame.static_origin)?
+            } else {
+                false
+            };
+            if !local {
+                return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                    "a carried recursor cannot resume an active continuation outside its body"));
+            }
+        }
         let Some((head, tail)) = active.pending.split_first() else {
             return Ok(value);
         };
@@ -3954,7 +3967,7 @@ impl<'a> Lowering<'a> {
         // plan-wide "has transports" test would route the ordinary producer
         // through tree decomposition (where, for example, ProcessExitStatus is
         // not a constructor scrutinee).
-        if matches!(eliminators[0], EliminatorFrame::InvocationReturn) {
+        if matches!(eliminators[0], EliminatorFrame::InvocationReturn(_)) {
             let producer_has_transport = match self.defining_emission_owner {
                 Some(owner) => self
                     .static_transition_plan
@@ -4405,7 +4418,7 @@ impl<'a> Lowering<'a> {
                                 },
                             ));
                             composed.extend(frames);
-                            composed.push(EliminatorFrame::InvocationReturn);
+                            composed.push(EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary()));
                             self.enter_oriented_semantic_region(installed.checked);
                             let value = self.child_occurrence(static_origin, 0, value)?;
                             let returned = self.lower_computational_producer_expr(
@@ -4881,14 +4894,14 @@ impl<'a> Lowering<'a> {
                 self.enter_source_occurrence_plan(frame.static_origin)?;
             }
             EliminatorFrame::PendingLet(_)
-            | EliminatorFrame::InvocationReturn
+            | EliminatorFrame::InvocationReturn(_)
             | EliminatorFrame::Active(_) => {}
         }
         // ⭐ The forwarding arm comes FIRST and stays phase-preserving: an
         // invocation return hands the operand straight back, so a `Carried`
         // survives it untouched. Only the composition path below reads a
         // compile-time template, so only that path takes the boundary.
-        if matches!(eliminator, EliminatorFrame::InvocationReturn) {
+        if matches!(eliminator, EliminatorFrame::InvocationReturn(_)) {
             return Ok(ProducerTrampolineStep::ordinary(scrutinee));
         }
         #[cfg(test)]
@@ -4902,7 +4915,7 @@ impl<'a> Lowering<'a> {
                     EliminatorFrame::Computational(f) => ("Computational", Some(f.static_origin)),
                     EliminatorFrame::Ordinary(f) => ("Ordinary", Some(f.static_origin)),
                     EliminatorFrame::PendingLet(_) => ("PendingLet", None),
-                    EliminatorFrame::InvocationReturn => ("InvocationReturn", None),
+                    EliminatorFrame::InvocationReturn(_) => ("InvocationReturn", None),
                     EliminatorFrame::Active(_) => ("Active", None),
                 })
                 .collect::<Vec<_>>(),
@@ -4934,10 +4947,17 @@ impl<'a> Lowering<'a> {
                         frame_field,
                         joined: frame.answer_route,
                     });
-                    this.lower_carried_computational_match(
-                        builder, word, frame, &eliminators[1..], CarriedSelfResumption::Composed,
-                    )
-                    .map(ProducerTrampolineStep::ordinary)
+                    let remaining = &eliminators[1..];
+                    let mut returned_from_unit = false;
+                    let result = this.lower_carried_computational_match(
+                        builder, word, frame, remaining, &[], CarriedSelfResumption::Composed,
+                        &mut returned_from_unit,
+                    )?;
+                    Ok(if returned_from_unit && !remaining.is_empty() {
+                        this.continue_composed_value(RoutedAnswer::direct(result), remaining)
+                    } else {
+                        ProducerTrampolineStep::ordinary(result)
+                    })
                 }
                 // ── RT-PRODUCER-MATCH-PORT `D2` — THE CELL IS NOW LIVE ──────
                 //
@@ -5121,7 +5141,7 @@ impl<'a> Lowering<'a> {
                 )),
                 // Answered above, before this match; spelled so the frame set
                 // stays wildcard-free.
-                EliminatorFrame::InvocationReturn => Ok(ProducerTrampolineStep::ordinary(
+                EliminatorFrame::InvocationReturn(_) => Ok(ProducerTrampolineStep::ordinary(
                     LoweringOperand::Carried(word),
                 )),
             }
@@ -5964,11 +5984,12 @@ impl<'a> Lowering<'a> {
                 let lowered = if case.ih_binder_count() != 0 || self.is_lifted_host_target(eliminator.checked_frame_id) {
                     self.lower_source_machine(builder, case_body, &case_env, &active_state)
                 } else if remaining_eliminators.is_empty() {
+                    let invocation_return = EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary());
                     self.lower_computational_producer_expr(
                         builder,
                         case_body,
                         &case_env,
-                        &[EliminatorFrame::InvocationReturn],
+                        &[invocation_return],
                     )
                 } else {
                     self.lower_computational_producer_expr(
@@ -6042,7 +6063,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations are consumed before value composition")
             }
-            EliminatorFrame::InvocationReturn => {
+            EliminatorFrame::InvocationReturn(_) => {
                 unreachable!("invocation returns are consumed before value composition")
             }
             EliminatorFrame::Active(active) => {
@@ -6056,11 +6077,12 @@ impl<'a> Lowering<'a> {
             }
         };
         if remaining_eliminators.is_empty() {
+            let invocation_return = EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary());
             self.lower_computational_producer_expr(
                 builder,
                 body,
                 &case_env,
-                &[EliminatorFrame::InvocationReturn],
+                &[invocation_return],
             )
         } else {
             self.lower_computational_producer_expr(builder, body, &case_env, remaining_eliminators)
@@ -7103,7 +7125,7 @@ impl<'a> Lowering<'a> {
                     dynamic_splice_edges,
                 )?;
                 let mut composed = installed_oriented_eliminator_frames(&installed);
-                composed.push(EliminatorFrame::InvocationReturn);
+                composed.push(EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary()));
                 // ⭐⭐ `AC-C4` — the carried residual resumes the SAME
                 // computational eliminator over the carried word, under
                 // the same semantic-region bracket the specialized
@@ -7729,13 +7751,13 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations are consumed before dispatch")
             }
-            EliminatorFrame::InvocationReturn => false,
+            EliminatorFrame::InvocationReturn(_) => false,
             EliminatorFrame::Active(_) => false,
         };
         if terminal_exit && itree_frame {
             return self.lower_producer_terminal_exit(builder, static_origin, constructor, args, producer_env);
         }
-        if matches!(eliminator, EliminatorFrame::InvocationReturn) {
+        if matches!(eliminator, EliminatorFrame::InvocationReturn(_)) {
             return self.lower_producer_invocation_result(builder, static_origin, constructor, args, producer_env);
         }
         if let EliminatorFrame::Active(active) = eliminator {
@@ -7838,7 +7860,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations are consumed before dispatch")
             }
-            EliminatorFrame::InvocationReturn => {
+            EliminatorFrame::InvocationReturn(_) => {
                 unreachable!("invocation returns are consumed before dispatch")
             }
             EliminatorFrame::Active(_) => {
@@ -8567,7 +8589,7 @@ impl<'a> Lowering<'a> {
         eliminators: &[EliminatorFrame<'_>],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         let eliminator = eliminators[0];
-        if matches!(eliminator, EliminatorFrame::InvocationReturn) {
+        if matches!(eliminator, EliminatorFrame::InvocationReturn(_)) {
             return Ok(if structural {
                 LoweringOperand::Specialized(Lowered::StructuralNat(StructuralNatV1 {
                     value: nat.value,
@@ -8635,7 +8657,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations are consumed before Nat composition")
             }
-            EliminatorFrame::InvocationReturn => {
+            EliminatorFrame::InvocationReturn(_) => {
                 unreachable!("invocation returns are consumed before Nat composition")
             }
             EliminatorFrame::Active(_) => {
@@ -8646,7 +8668,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::Computational(frame) => frame.static_origin,
             EliminatorFrame::Ordinary(frame) => frame.static_origin,
             EliminatorFrame::PendingLet(_)
-            | EliminatorFrame::InvocationReturn
+            | EliminatorFrame::InvocationReturn(_)
             | EliminatorFrame::Active(_) => {
                 unreachable!("non-join eliminators returned before bounded-Nat emission")
             }
@@ -9001,7 +9023,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations do not materialize environments")
             }
-            EliminatorFrame::InvocationReturn => {
+            EliminatorFrame::InvocationReturn(_) => {
                 unreachable!("invocation returns do not materialize environments")
             }
             EliminatorFrame::Active(_) => {
@@ -9257,7 +9279,7 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::PendingLet(_) => {
                 unreachable!("pending Let continuations cannot be deferred constructor frames")
             }
-            EliminatorFrame::InvocationReturn => {
+            EliminatorFrame::InvocationReturn(_) => {
                 unreachable!("invocation returns cannot be deferred constructor frames")
             }
             EliminatorFrame::Active(_) => {
@@ -16486,7 +16508,7 @@ impl<'a> Lowering<'a> {
                     .iter()
                     .rev()
                     .find(|active| active.active_frame_origin == sink.active_frame_origin)
-                    .copied()
+                    .cloned()
                     .expect("the sink was installed into one exact active frame");
                 self.active_carried_computational_eliminations
                     .push(duplicate);
@@ -16563,7 +16585,9 @@ impl<'a> Lowering<'a> {
         scrutinee: CarriedBoundaryWord,
         eliminator: ComputationalEliminatorFrame<'_>,
         remaining_eliminators: &[EliminatorFrame<'_>],
+        source_pending: &[EliminatorFrame<'_>],
         self_resumption: CarriedSelfResumption,
+        returned_from_unit: &mut bool,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         // ⛔⛔ TERMINATION — refused BEFORE any block is created, so a hang can
         // never be half-emitted. See
@@ -16575,27 +16599,30 @@ impl<'a> Lowering<'a> {
         // its IH over the carried child, still puts it in `case_env`, and still
         // eliminates — everything below runs. Only re-entering *this same*
         // eliminator refuses.
-        if let Some(header) = self
+        if let Some(active) = self
             .active_carried_computational_eliminations
             .iter()
             .rev()
-            .find(|active| active.active_frame_origin == eliminator.static_origin)
-            .map(|active| active.header)
+            .find(|active| active.active_frame_origin == eliminator.static_origin
+                && active.checked_frame_id == eliminator.checked_frame_id)
         {
+            let header = active.header;
             const CARRIED_BINDER_FIELD_TRAP_CODE: u8 = 77;
             match self_resumption {
                 CarriedSelfResumption::LiveSuffix { frame } => {
-                    self.deferred_carried_self_resumption.get_or_insert(
-                        DeferredCarriedSelfResumption { origin: eliminator.static_origin, frame },
-                    );
-                    // Keep the terminal marker for downstream validation, but
-                    // never jump across the live suffix.
-                    builder.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(
-                        CARRIED_BINDER_FIELD_TRAP_CODE + 1,
-                    ));
-                    let unreachable = builder.create_block();
-                    builder.switch_to_block(unreachable);
-                    return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
+                    if self.carried_recursor_keeps_inline(eliminator)? {
+                        self.deferred_carried_self_resumption.get_or_insert(
+                            DeferredCarriedSelfResumption { origin: eliminator.static_origin, frame },
+                        );
+                        // Keep the terminal marker for downstream validation, but
+                        // never jump across the live suffix.
+                        builder.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(
+                            CARRIED_BINDER_FIELD_TRAP_CODE + 1,
+                        ));
+                        let unreachable = builder.create_block();
+                        builder.switch_to_block(unreachable);
+                        return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
+                    }
                 }
                 CarriedSelfResumption::BinderField { origin, field } => {
                     if self.sealed_binder_field_trap.is_some() {
@@ -16636,8 +16663,11 @@ impl<'a> Lowering<'a> {
                 }
                 CarriedSelfResumption::TailAdmitted | CarriedSelfResumption::Composed => {}
             }
+            let returns = !self.carried_recursor_keeps_inline(eliminator)?
+                && (matches!(self_resumption, CarriedSelfResumption::LiveSuffix { .. })
+                    || carried_entry_pending(remaining_eliminators, source_pending)? != active.entry_pending);
             #[cfg(feature = "px8-ds-test-support")]
-            {
+            if !returns {
                 record_checked_ih_fresh_result_route_active_edge(
                     eliminator.static_origin,
                     self_resumption,
@@ -16654,22 +16684,22 @@ impl<'a> Lowering<'a> {
                 match self_resumption {
                     CarriedSelfResumption::TailAdmitted => CarriedLoopEdgeClassification::TailAdmitted,
                     CarriedSelfResumption::Composed => CarriedLoopEdgeClassification::Composed,
-                    CarriedSelfResumption::BinderField { .. } | CarriedSelfResumption::LiveSuffix { .. } => {
-                        unreachable!("only a proceeding classification can reach the active jump")
-                    }
+                    CarriedSelfResumption::LiveSuffix { .. } => CarriedLoopEdgeClassification::Composed,
+                    CarriedSelfResumption::BinderField { .. } => unreachable!("BinderField already sealed"),
                 },
                 eliminator.answer_route,
             );
             let route_control = builder.ins().iconst(types::I64, route_control_word);
+            if returns {
+                *returned_from_unit = true;
+                return self.call_carried_recursor(builder, scrutinee, route_control, eliminator);
+            }
             builder.ins().jump(header, &[scrutinee.word, route_control]);
             let unreachable = builder.create_block();
             builder.switch_to_block(unreachable);
             return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
         }
 
-        let header = builder.create_block();
-        builder.append_block_param(header, types::I64);
-        builder.append_block_param(header, types::I64);
         let route_control_word = carried_computational_loop_control_word(
             eliminator.checked_frame_id,
             CarriedComputationalLoopEdge::Initial,
@@ -16678,34 +16708,161 @@ impl<'a> Lowering<'a> {
             eliminator.answer_route,
         );
         let route_control = builder.ins().iconst(types::I64, route_control_word);
+        if self.has_carried_recursor(eliminator) {
+            *returned_from_unit = true;
+            return self.call_carried_recursor(builder, scrutinee, route_control, eliminator);
+        }
+        self.lower_carried_computational_header(
+            builder, scrutinee, route_control, eliminator, remaining_eliminators,
+            source_pending, CarriedRetSinkAuthority::Assessed,
+        )
+    }
+
+    fn carried_recursor_keeps_inline(
+        &self,
+        eliminator: ComputationalEliminatorFrame<'_>,
+    ) -> Result<bool, CraneliftBackendError> {
+        let ineligible = eliminator.checked_frame_id.is_some_and(|frame| {
+            self.static_transition_plan.carried_recursor_is_ineligible(
+                super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
+            )
+        });
+        if ineligible && self.function_local.carried_recursor_body.is_some() {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                "an ineligible carried recursor reached a separately defined body"));
+        }
+        Ok(ineligible)
+    }
+
+    fn has_carried_recursor(&self, eliminator: ComputationalEliminatorFrame<'_>) -> bool {
+        eliminator.checked_frame_id.is_some_and(|frame| {
+            self.function_local.carried_recursor_calls.contains_key(
+                &super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
+            )
+        })
+    }
+
+    fn call_carried_recursor(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        scrutinee: CarriedBoundaryWord,
+        route_control: cranelift_codegen::ir::Value,
+        eliminator: ComputationalEliminatorFrame<'_>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let target = eliminator.checked_frame_id.and_then(|frame| {
+            self.function_local.carried_recursor_calls.get(
+                &super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
+            )
+        }).cloned().ok_or_else(|| unsupported(
+            LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+            "non-tail carried resumption has no planner-declared recursor target",
+        ))?;
+        if eliminator.retained_scrutinee_index.is_some() || eliminator.deferred_constructor_case.is_some() {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                "a callable carried recursor cannot reconstruct a retained scrutinee or deferred case"));
+        }
+        let mut inputs = vec![LoweringOperand::Carried(scrutinee),
+            LoweringOperand::Carried(CarriedBoundaryWord { word: route_control })];
+        for binding in eliminator.env {
+            inputs.push(binding.value_at("carried recursor capture")?.clone());
+        }
+        if eliminator.env.len() != target.header.captures as usize {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                format!("recursor capture run at {:?} has {} values; the planner declared {}",
+                    eliminator.static_origin, eliminator.env.len(), target.header.captures)));
+        }
+        let expected = target.function;
+        let (result, call) = self.call_declared_unit_target(
+            builder, target, &inputs, None, #[cfg(test)] None,
+        )?;
+        let cranelift_codegen::ir::InstructionData::Call { func_ref, .. } = builder.func.dfg.insts[call] else {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "returning recursor edge did not emit a direct call".into()));
+        };
+        if func_ref != expected {
+            return Err(backend_module(LoweringCause::PlannerInvariant,
+                "returning recursor call disagrees with its checked target".into()));
+        }
+        self.function_local.delegated_carried_recursors.insert(eliminator.static_origin);
+        Ok(result)
+    }
+
+    fn lower_carried_computational_header(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        scrutinee: CarriedBoundaryWord,
+        route_control: cranelift_codegen::ir::Value,
+        eliminator: ComputationalEliminatorFrame<'_>,
+        remaining_eliminators: &[EliminatorFrame<'_>],
+        source_pending: &[EliminatorFrame<'_>],
+        sink_authority: CarriedRetSinkAuthority,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let entry_pending = if self.carried_recursor_keeps_inline(eliminator)? {
+            Vec::new()
+        } else {
+            carried_entry_pending(remaining_eliminators, source_pending)?
+        };
+        let header = builder.create_block();
+        builder.append_block_param(header, types::I64);
+        builder.append_block_param(header, types::I64);
         builder.ins().jump(header, &[scrutinee.word, route_control]);
         builder.switch_to_block(header);
-        let scrutinee = CarriedBoundaryWord {
-            word: builder.block_params(header)[0],
-        };
+        let scrutinee = CarriedBoundaryWord { word: builder.block_params(header)[0] };
         let route_control = builder.block_params(header)[1];
-        self.active_carried_computational_eliminations.push(
-            ActiveCarriedComputationalElimination {
-                active_frame_origin: eliminator.static_origin,
-                header,
-                ret_sink: None,
-            },
-        );
+        self.active_carried_computational_eliminations.push(ActiveCarriedComputationalElimination {
+            active_frame_origin: eliminator.static_origin,
+            checked_frame_id: eliminator.checked_frame_id,
+            entry_pending,
+            header,
+            ret_sink: None,
+        });
         let lowered = self.lower_carried_computational_match_inner(
-            builder,
-            scrutinee,
-            route_control,
-            eliminator,
-            remaining_eliminators,
-            CarriedRetSinkAuthority::Assessed,
+            builder, scrutinee, route_control, eliminator, remaining_eliminators, sink_authority,
         );
         let popped = self.active_carried_computational_eliminations.pop();
-        debug_assert_eq!(
-            popped.map(|active| (active.active_frame_origin, active.header)),
-            Some((eliminator.static_origin, header)),
-            "the carried elimination stack must unwind in the order it was pushed"
-        );
+        debug_assert_eq!(popped.map(|active| active.header), Some(header));
         lowered
+    }
+
+    pub(super) fn lower_carried_recursor_unit_body(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        key: super::super::planning::CarriedRecursorKey,
+        body: &RuntimeExpr,
+        inputs: &[LoweringEnvironmentBinding],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let RuntimeExpr::ComputationalMatch { cases, default, .. } = body else {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                "planned carried recursor body is not a computational match"));
+        };
+        let [scrutinee, route, env @ ..] = inputs else {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                "planned carried recursor body is missing its parameters"));
+        };
+        let LoweringOperand::Carried(scrutinee) = scrutinee.value_at("carried recursor scrutinee")? else {
+            unreachable!("unit parameters are loaded as carried words");
+        };
+        let LoweringOperand::Carried(route) = route.value_at("carried recursor route")? else {
+            unreachable!("unit parameters are loaded as words");
+        };
+        if !self.active_carried_computational_eliminations.is_empty() {
+            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                "recursor unit body cannot inherit an active elimination"));
+        }
+        let boundary = self.mint_invocation_return_boundary();
+        let eliminator = ComputationalEliminatorFrame {
+            cases, default, env, static_origin: key.origin,
+            retained_scrutinee_index: None, deferred_constructor_case: None,
+            provenance: self.mint_recursor_frame_provenance(),
+            checked_frame_id: Some(key.frame), checked_invocation_id: Some(0),
+            checked_invocation_source: None, checked_invocation_depth: 0,
+            answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
+        };
+        self.enter_source_occurrence_plan(key.origin)?;
+        self.lower_carried_computational_header(
+            builder, *scrutinee, route.word, eliminator, &[EliminatorFrame::InvocationReturn(boundary)],
+            &[], CarriedRetSinkAuthority::Assessed,
+        )
     }
 
     fn lower_carried_computational_match_with_control(
@@ -16717,13 +16874,17 @@ impl<'a> Lowering<'a> {
         remaining_eliminators: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        if let Some(header) = self
-            .active_carried_computational_eliminations
-            .iter()
-            .rev()
-            .find(|active| active.active_frame_origin == eliminator.static_origin)
-            .map(|active| active.header)
-        {
+        let active = self.active_carried_computational_eliminations.iter().rev().find(|active|
+            active.active_frame_origin == eliminator.static_origin
+                && active.checked_frame_id == eliminator.checked_frame_id);
+        if let Some(active) = active {
+            let header = active.header;
+            if !self.carried_recursor_keeps_inline(eliminator)?
+                && carried_entry_pending(remaining_eliminators, &[])? != active.entry_pending
+            {
+                let returned = self.call_carried_recursor(builder, scrutinee, route_control, eliminator)?;
+                return self.resume_carried_recursor_result(builder, returned, remaining_eliminators);
+            }
             let header_width = builder.block_params(header).len();
             let mut arguments = vec![scrutinee.word, route_control];
             arguments.extend((2..header_width).map(|_| builder.ins().iconst(types::I64, 0)));
@@ -16732,39 +16893,28 @@ impl<'a> Lowering<'a> {
             builder.switch_to_block(unreachable);
             return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
         }
-        let header = builder.create_block();
-        builder.append_block_param(header, types::I64);
-        builder.append_block_param(header, types::I64);
-        builder
-            .ins()
-            .jump(header, &[scrutinee.word.into(), route_control.into()]);
-        builder.switch_to_block(header);
-        let scrutinee = CarriedBoundaryWord {
-            word: builder.block_params(header)[0],
-        };
-        let route_control = builder.block_params(header)[1];
-        self.active_carried_computational_eliminations.push(
-            ActiveCarriedComputationalElimination {
-                active_frame_origin: eliminator.static_origin,
-                header,
-                ret_sink: None,
-            },
-        );
-        let lowered = self.lower_carried_computational_match_inner(
-            builder,
-            scrutinee,
-            route_control,
-            eliminator,
-            remaining_eliminators,
-            sink_authority,
-        );
-        let popped = self.active_carried_computational_eliminations.pop();
-        debug_assert_eq!(
-            popped.map(|active| (active.active_frame_origin, active.header)),
-            Some((eliminator.static_origin, header)),
-            "the carried elimination stack must unwind in the order it was pushed"
-        );
-        lowered
+        if self.has_carried_recursor(eliminator) {
+            let returned = self.call_carried_recursor(builder, scrutinee, route_control, eliminator)?;
+            return self.resume_carried_recursor_result(builder, returned, remaining_eliminators);
+        }
+        self.lower_carried_computational_header(
+            builder, scrutinee, route_control, eliminator, remaining_eliminators, &[], sink_authority,
+        )
+    }
+
+    fn resume_carried_recursor_result(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        returned: LoweringOperand,
+        remaining: &[EliminatorFrame<'_>],
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        if remaining.is_empty() {
+            Ok(returned)
+        } else {
+            self.lower_computational_match_value_composed(
+                builder, RoutedAnswer::direct(returned), remaining,
+            )
+        }
     }
 
     fn lower_carried_computational_match_inner(
@@ -18914,7 +19064,7 @@ impl<'a> Lowering<'a> {
                     dynamic_splice_edges,
                 )?;
                 let mut frames = installed_oriented_eliminator_frames(&installed);
-                frames.push(EliminatorFrame::InvocationReturn);
+                frames.push(EliminatorFrame::InvocationReturn(self.mint_invocation_return_boundary()));
                 // ⭐⭐ `AC-C4` — the carried residual on the direct
                 // `lower_expr` call route.
                 if let LoweringOperand::Carried(word) = base {
