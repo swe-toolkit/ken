@@ -32,7 +32,8 @@ fragment suffixes are not accepted. For example, `/kv/a` names key `a`.
   These application errors do not close the connection.
 - Any other method on a valid key returns 400 with `{}`. A path outside
   `/kv/`, or a key that is empty or carries a query or fragment, returns 404
-  with `{}` whatever the method.
+  with `{}` whatever the method, except that a latched service (G4 below)
+  answers every PUT with 500.
 
 The program uses `Protocol.Http1.Message` for HTTP framing and responses,
 `Protocol.Http1.Route` to dispatch GET and PUT under `/kv/`, and

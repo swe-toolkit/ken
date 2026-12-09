@@ -586,8 +586,11 @@ fn torn_tail_is_truncated_before_the_next_append() {
 
 /// MEASURED: a real short-write-then-error refuses 500, GET still returns
 /// the committed value, and a smaller PUT that would fit in the file limit
-/// also refuses without modifying any log bytes.
-/// CLAIMED: a live append failure latches writes off without changing memory.
+/// also refuses without modifying any log bytes. While latched, PUTs to
+/// `/other/a` and `/kv/` also answer 500, and `DELETE /kv/a` still answers
+/// 400.
+/// CLAIMED: a live append failure latches writes off without changing memory;
+/// the latch refuses every PUT before routing, and other methods still route.
 /// GAP: exercises writeAll failure via Linux's per-process file-size limit;
 /// sync failure shares the same return path but is not forced by this row.
 #[test]
@@ -615,6 +618,9 @@ fn write_error_latches_put_without_another_append() {
     peer.ask(GET_A, 200, A_TRUE);
 
     peer.ask(&put_to("/kv/b", PUT_NULL), 500, EMPTY);
+    peer.ask(&put_to("/other/a", PUT_NULL), 500, EMPTY);
+    peer.ask(&put_to("/kv/", PUT_NULL), 500, EMPTY);
+    peer.ask(b"DELETE /kv/a HTTP/1.1\r\n\r\n", 400, EMPTY);
     assert_eq!(
         fs::read(run.data()).unwrap(),
         partial,
