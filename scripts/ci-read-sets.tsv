@@ -1,6 +1,7 @@
 # source file	input file or directory prefix (trailing slash)	nextest binary ID / @build-package
 # A dash marks a reviewed non-read. Readers of dynamic inputs must have explicit rows.
 crates/ken-cli/src/lib.rs	catalog/packages/	ken-cli
+crates/ken-cli/tests/abi_s5_terminal_signal_disposition.rs	catalog/packages/	ken-cli::abi_s5_terminal_signal_disposition
 crates/ken-cli/tests/abi_s6_mapping_file_backed_cow_native.rs	catalog/packages/	ken-cli::abi_s6_mapping_file_backed_cow_native
 crates/ken-cli/tests/abi_s6_mapping_file_backed_native.rs	catalog/packages/	ken-cli::abi_s6_mapping_file_backed_native
 crates/ken-cli/tests/abi_s6_mapping_surface_native.rs	catalog/packages/	ken-cli::abi_s6_mapping_surface_native
@@ -835,14 +836,14 @@ crates/ken-elaborator/tests/verify_package_boundary_header_order.rs	catalog/pack
 crates/ken-interp/src/proof_erasure_checker.rs	catalog/packages/Tooling/Verification/ProofErasureBoundaryChecker.ken	@ken-interp
 crates/ken-interp/tests/b3_acceptance.rs	catalog/packages/	ken-interp::b3_acceptance
 crates/ken-interp/tests/cat_i3_fs_floor.rs	catalog/packages/Capability/Filesystem/Errors.ken.md	ken-interp::cat_i3_fs_floor
-crates/ken-interp/tests/fs_driver_build_acceptance.rs	conformance/fs/fixtures/	ken-interp::fs_driver_build_acceptance
+crates/ken-interp/tests/fs_driver_build_acceptance.rs	conformance/	ken-interp::fs_driver_build_acceptance
 crates/ken-interp/tests/fs_driver_build_capability_acceptance.rs	conformance/fs/fixtures/	ken-interp::fs_driver_build_capability_acceptance
 crates/ken-interp/tests/l1_acceptance.rs	catalog/packages/	ken-interp::l1_acceptance
 crates/ken-interp/tests/px7f_system_resource.rs	catalog/packages/	ken-interp::px7f_system_resource
 crates/ken-interp/tests/px7f_system_resource.rs	conformance/fs/fixtures/three-lines.txt	ken-interp::px7f_system_resource
 crates/ken-interp/tests/px8p_checked_buffer.rs	catalog/packages/	ken-interp::px8p_checked_buffer
 crates/ken-interp/tests/px8x_single_schema_observation.rs	catalog/packages/	ken-interp::px8x_single_schema_observation
-crates/ken-interp/tests/rt_c5_host_response_result_slots.rs	conformance/fs/fixtures/	ken-interp::rt_c5_host_response_result_slots
+crates/ken-interp/tests/rt_c5_host_response_result_slots.rs	conformance/	ken-interp::rt_c5_host_response_result_slots
 crates/ken-interp/tests/rtp1_elim_reduce_ih_perf_acceptance.rs	catalog/packages/	ken-interp::rtp1_elim_reduce_ih_perf_acceptance
 crates/ken-interp/tests/support/catalog_roots.rs	catalog/packages/	ken-interp::i2_console_floor
 crates/ken-runtime/src/executable_artifact_contract.rs	spec/40-runtime/48-executable-artifact-contract.md	-
