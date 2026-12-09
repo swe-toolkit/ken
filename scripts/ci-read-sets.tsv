@@ -111,6 +111,7 @@ crates/ken-cli/tests/rt_native_exitcode_nonterminal_unit_result.rs	catalog/packa
 crates/ken-cli/tests/rt_native_generated_context_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_generated_context_bytes_to_list
 crates/ken-cli/tests/rt_native_invocation_arena_cost.rs	catalog/packages/	ken-cli::rt_native_invocation_arena_cost
 crates/ken-cli/tests/rt_native_nested_match_bound_value.rs	catalog/packages/	ken-cli::rt_native_nested_match_bound_value
+crates/ken-cli/tests/rt_native_nested_outcome_order.rs	catalog/packages/	ken-cli::rt_native_nested_outcome_order
 crates/ken-cli/tests/rt_native_pipe_early_close_settlement.rs	catalog/packages/	ken-cli::rt_native_pipe_early_close_settlement
 crates/ken-cli/tests/rt_native_result_join_phase.rs	catalog/	ken-cli::rt_native_result_join_phase
 crates/ken-cli/tests/rt_native_settlement_placement_key.rs	catalog/packages/	ken-cli::rt_native_settlement_placement_key
@@ -129,6 +130,7 @@ crates/ken-cli/tests/rt_selected_pending_call_admission.rs	catalog/packages/	ken
 crates/ken-cli/tests/rt_span_prov_native.rs	catalog/packages/	ken-cli::rt_span_prov_native
 crates/ken-cli/tests/rt_static_unselected_call_disposition.rs	catalog/packages/	ken-cli::rt_static_unselected_call_disposition
 crates/ken-cli/tests/support/catalog_roots.rs	catalog/packages/	ken-cli::i8_clock_effect
+crates/ken-cli/tests/support/rt_native_nested_outcome_archived.rs	catalog/packages/	ken-cli::rt_native_nested_outcome_order
 crates/ken-cli/tests/support/rt_performing_mixed_owner_relay.rs	catalog/packages/	ken-cli::rt_performing_mixed_owner
 crates/ken-cli/tests/verify_example_boundary_header_isolation.rs	catalog/packages/	ken-cli::verify_example_boundary_header_isolation
 crates/ken-cli/tests/verify_example_main_not_entrypoint.rs	catalog/packages/	ken-cli::verify_example_main_not_entrypoint
