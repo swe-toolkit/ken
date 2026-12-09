@@ -1,11 +1,14 @@
-# In-memory versioned key-value service
+# Durable versioned key-value service
 
-From the repository root, run the interpreter with an unused absolute Unix
-socket path beneath the current directory:
+From the repository root, pass an unused Unix socket path and a log path
+relative to the current directory (the default filesystem root):
 
 ```sh
-ken run examples/kv_service/kv_service.ken -- "$PWD/kv.sock"
+ken run examples/kv_service/kv_service.ken -- "$PWD/kv.sock" kv.log
 ```
+
+The log is created if absent. Reuse the log path on restart; do not share
+one log between concurrently running services.
 
 Wait for `serving`, then connect a Unix-stream client. A key is the nonempty
 path after `/kv/`, compared as raw bytes (no percent decoding). Query and
@@ -40,10 +43,36 @@ for frozen reads and short-write-complete replies. Each read takes up to 128
 bytes; an incomplete HTTP request stays with its own peer. The backing buffer
 is 2048 bytes so a read-back reply has room for the version and HTTP headers.
 The service stops on SIGTERM, SIGINT, or after 128 readiness
-iterations. Use a short run; there is no idle timeout. State lives in that
-process only. This is not a persistence or load benchmark.
+iterations. There is no idle timeout. This example is not a load benchmark.
+
+## Recovery contract
+
+The log uses `Protocol.Encoding.RecordLog`. Each record contains a framed
+raw key followed by the canonical rendering of its `JsonText` value. No
+version is stored: replay assigns versions in log order using the same
+update as a live PUT.
+
+- **G1.** A write answered 200 survives restart at the acknowledged version.
+  The service sends 200 only after `writeAll` and `sync` succeed.
+- **G2.** A write not answered 200 is indeterminate: after restart it is
+  either fully applied at the version it would have received live, or
+  absent, never partially applied. This includes a crash after `sync` but
+  before reply, and a `sync` error after a complete record was written.
+- **G3.** A pre-log refusal (409, 400, or a route miss) never applies. A
+  record too large for the log write buffer returns 500 without writing
+  or changing memory.
+- **G4.** A `writeAll` or `sync` error returns 500, keeps memory unchanged,
+  and latches the service read-only. Later PUTs return 500 without writing;
+  GETs still serve memory. Only restart clears the latch. Startup reads to
+  EOF, recovers and replays the longest valid prefix, cuts the log to that
+  prefix, and syncs before listening. The next PUT starts at that offset.
+
+A well-framed, checksummed record that does not decode as a key and exactly
+one JSON value fails startup, rather than being skipped. A startup I/O
+failure also exits with code 2 before listening. The contract assumes the
+same log on restart and a filesystem that honors successful `sync` calls;
+it does not cover external log changes or loss of the log file itself.
 
 The association list compares keys with `Core.Logic.Compare.list_eq`. The
-acceptance cases exercise one stored key and a distinct absent lookup; they
-show no measured need for a map. Linear lookup and replacement are deliberate
-limits of this slice.
+service keeps the recovered log in memory during startup. Linear lookup and
+replacement and startup replay of the whole log are deliberate limits.

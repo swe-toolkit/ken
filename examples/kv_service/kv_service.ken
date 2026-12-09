@@ -1,20 +1,46 @@
 program capabilities FS AFull, Net Loopback Unix
 
-import Application.Service.Connection (Wire, http1_reader, octet_code, octet_of_code)
+import Application.Service.Connection (Wire, from_host, http1_reader, octet_of_code, to_host)
 
 import Application.Service.Lifecycle (serve)
 
-import Capability.Net.Stream (socket_unix_path)
+import Capability.Filesystem.Authority (file_metadata)
 
-import Capability.Process.Exit (host_pure)
+import Capability.Net.Stream (SocketAddress, socket_unix_path)
+
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+
+import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze, thaw, transfer_count_int)
+
+import Capability.System.IO (readAt, setLength, sync, writeAll)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError,
+    withBuffer,
+    withResource)
 
 import Core.Classes.LawfulClasses (charToInt)
 
 import Core.Logic.Compare (list_eq)
 
+import Core.Logic.Conjunction (And)
+
+import Core.Logic.Transport (cong, trans)
+
+import Data.Collections.Derived (list_append)
+
+import Data.Collections.List (length)
+
 import Capability.Parsing.Numeric (render_decimal)
 
-import Data.Numeric.Nat.Arithmetic (add)
+import Data.Numeric.Nat.Arithmetic (add, mul)
 
 import Data.Serialization.JsonText
   (JsonText,
@@ -24,11 +50,18 @@ import Data.Serialization.JsonText
     TextNumber,
     TextArray,
     TextObject,
+    TextError,
     read,
     render,
     number_has_marker)
 
-import Protocol.Encoding.Varint (Octet, MkOctet)
+import Protocol.Encoding.Frame
+  (FrameResult, FrameValue, FrameIncomplete, FrameMalformed, frame, unframe, unframe_frame)
+
+import Protocol.Encoding.RecordLog
+  (Recovery, Recovered, encode_record, encode_log, recover, recover_torn_tail)
+
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_value)
 
 import Protocol.Http1.Message
   (Field,
@@ -232,7 +265,7 @@ const body_allowance : Nat = add n512 n512
 
 const allowance : Allowance = MkAllowance head_allowance body_allowance
 
-data Status = Success | BadRequest | Missing | Stale | BodyTooLarge | HeadTooLarge
+data Status = Success | BadRequest | Missing | Stale | BodyTooLarge | HeadTooLarge | LogFailure
 
 -- The response check is independent of the body. All four closed
 -- conjuncts for each fixed status and header list compute to truth.
@@ -265,6 +298,14 @@ fn reply (status : Status) (body : Wire) : Wire =
           empty
           json_fields
           body)
+        (Proved, (Proved, (Proved, Proved)));
+    LogFailure ↦
+      render_response
+        (MkResponse
+          (add n256 (add n128 (add n64 (add n32 (add n16 n4)))))
+          empty
+          json_fields
+          body)
         (Proved, (Proved, (Proved, Proved)))
   }
 
@@ -274,7 +315,7 @@ fn decimal_wire (digits : List Char) : Wire =
     Cons c rest ↦ Cons Octet (octet_of_code (charToInt c)) (decimal_wire rest)
   }
 
-fn octet_eq (a : Octet) (b : Octet) : Bool = eq_int (octet_code a) (octet_code b)
+fn octet_eq (a : Octet) (b : Octet) : Bool = eq_int (octet_value a) (octet_value b)
 
 fn wire_eq (a : Wire) (b : Wire) : Bool = list_eq Octet octet_eq a b
 
@@ -297,10 +338,10 @@ fn key_path (input : Wire) : Bool =
   match input {
     Nil ↦ True;
     Cons o tail ↦
-      match eq_int (octet_code o) (63 : Int) {
+      match eq_int (octet_value o) (63 : Int) {
         True ↦ False;
         False ↦
-          match eq_int (octet_code o) (35 : Int) {
+          match eq_int (octet_value o) (35 : Int) {
             True ↦ False;
             False ↦ key_path tail
           }
@@ -322,7 +363,7 @@ fn route (target : Wire) : Option Wire =
 -- remain; the decoder itself owns all JSON grammar and spelling decisions.
 fn json_space (o : Octet) : Bool =
   let code =
-    octet_code o
+    octet_value o
   in
     match eq_int code (32 : Int) {
       True ↦ True;
@@ -362,7 +403,7 @@ fn replacement (version : JsonText) (value : JsonText) : Option Replacement =
           match digits {
             Nil ↦ None Replacement;
             Cons first rest ↦
-              match eq_int (octet_code first) (45 : Int) {
+              match eq_int (octet_value first) (45 : Int) {
                 True ↦ None Replacement;
                 False ↦ Some Replacement (Replace digits value)
               }
@@ -458,19 +499,17 @@ fn version_body (version : Int) (fields : List Member) : Wire =
   render
     (TextObject (Cons Member (member version_key (TextNumber (version_text version))) fields))
 
-data Answer = Respond Status Wire Store
+data Answer = Respond Status Wire | Commit Wire JsonText
 
-fn error_answer (status : Status) (entries : Store) : Answer =
-  Respond status (render (TextObject (Nil Member))) entries
+const error_body : Wire = render (TextObject (Nil Member))
+
+fn error_answer (status : Status) : Answer = Respond status error_body
 
 fn get_key (key : Wire) (entries : Store) : Answer =
   match find_key key entries {
-    None ↦ error_answer Missing entries;
+    None ↦ error_answer Missing;
     Some (MkEntry _ version value) ↦
-      Respond
-        Success
-        (version_body version (Cons Member (member value_key value) (Nil Member)))
-        entries
+      Respond Success (version_body version (Cons Member (member value_key value) (Nil Member)))
   }
 
 fn current_version (key : Wire) (entries : Store) : Int =
@@ -479,42 +518,253 @@ fn current_version (key : Wire) (entries : Store) : Int =
     Some (MkEntry _ version _) ↦ version
   }
 
+fn apply_write (key : Wire) (value : JsonText) (entries : Store) : Store =
+  set_key key (MkEntry key (add_int (current_version key entries) (1 : Int)) value) entries
+
 fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
   match read_put wire {
-    None ↦ error_answer BadRequest entries;
+    None ↦ error_answer BadRequest;
     Some (Replace expected value) ↦
       let current =
         current_version key entries
       in
         match wire_eq expected (version_text current) {
-          False ↦ Respond Stale (version_body current (Nil Member)) entries;
-          True ↦
-            let new_version =
-              add_int current (1 : Int)
-            in
-              Respond
-                Success
-                (version_body new_version (Nil Member))
-                (set_key key (MkEntry key new_version value) entries)
+          False ↦ Respond Stale (version_body current (Nil Member));
+          True ↦ Commit key value
         }
   }
 
-fn answer_request (request : Request) (entries : Store) : Answer =
+fn answer_request (request : Request) (entries : Store) (latched : Bool) : Answer =
   match request {
     MkRequest method target _ body ↦
-      match route target {
-        None ↦ error_answer Missing entries;
-        Some key ↦
-          match wire_eq method get_method {
-            True ↦ get_key key entries;
+      match wire_eq method put_method {
+        True ↦
+          match latched {
+            True ↦ error_answer LogFailure;
             False ↦
-              match wire_eq method put_method {
-                True ↦ put_key key body entries;
-                False ↦ error_answer BadRequest entries
+              match route target {
+                None ↦ error_answer Missing;
+                Some key ↦ put_key key body entries
+              }
+          };
+        False ↦
+          match route target {
+            None ↦ error_answer Missing;
+            Some key ↦
+              match wire_eq method get_method {
+                True ↦ get_key key entries;
+                False ↦ error_answer BadRequest
               }
           }
       }
   }
+
+const Write : Type = Pair Wire JsonText
+
+const FramedValue : Type = Pair Wire Wire
+
+const ParsedValue : Type = Result TextError (Pair JsonText Wire)
+
+fn encode_write (key : Wire) (value : JsonText) : Wire =
+  list_append Octet (frame key) (render value)
+
+fn decode_write (payload : Wire) : Option FramedValue = pick_frame (unframe payload)
+
+fn pick_frame (framed : FrameResult) : Option FramedValue =
+  match framed {
+    FrameValue key rest ↦ Some FramedValue (mk_pair Wire Wire key rest);
+    FrameIncomplete ↦ None FramedValue;
+    FrameMalformed ↦ None FramedValue
+  }
+
+fn replay (records : List Wire) (entries : Store) : Option Store =
+  match records {
+    Nil ↦ Some Store entries;
+    Cons payload rest ↦ replay_decoded (decode_write payload) rest entries
+  }
+
+fn replay_decoded
+      (decoded : Option FramedValue) (rest : List Wire) (entries : Store)
+    : Option Store =
+  match decoded {
+    None ↦ None Store;
+    Some p ↦ replay_read (pair_fst Wire Wire p) (read (pair_snd Wire Wire p)) rest entries
+  }
+
+fn replay_read
+      (key : Wire) (parsed : ParsedValue) (rest : List Wire) (entries : Store)
+    : Option Store =
+  match parsed {
+    Err _ ↦ None Store;
+    Ok p ↦
+      match pair_snd JsonText Wire p {
+        Nil ↦ replay rest (apply_write key (pair_fst JsonText Wire p) entries);
+        Cons _ _ ↦ None Store
+      }
+  }
+
+const Replayed : Type = Pair Store Nat
+
+fn replay_recovered (recovered : Recovery) (entries : Store) : Option Replayed =
+  match recovered {
+    Recovered records valid ↦ at_offset valid (replay records entries)
+  }
+
+fn restart (log : Wire) (entries : Store) : Option Replayed =
+  replay_recovered (recover log) entries
+
+-- The checked replay laws concern canonical values that read back exactly.
+-- JsonText.read_render supplies this premise for well-formed values, with
+-- its suffix condition at Nil and list_append::right_unit.
+fn restored (value : JsonText) : Prop =
+  Equal
+    ParsedValue
+    (read (render value))
+    (Ok TextError (Pair JsonText Wire) (mk_pair JsonText Wire value empty))
+
+fn all_restore (writes : List Write) : Prop =
+  match writes {
+    Nil ↦ Top;
+    Cons w rest ↦ And (restored (pair_snd Wire JsonText w)) (all_restore rest)
+  }
+
+fn encode_writes (writes : List Write) : List Wire =
+  match writes {
+    Nil ↦ Nil Wire;
+    Cons w rest ↦
+      Cons
+        Wire
+        (encode_write (pair_fst Wire JsonText w) (pair_snd Wire JsonText w))
+        (encode_writes rest)
+  }
+
+fn apply_all (writes : List Write) (entries : Store) : Store =
+  match writes {
+    Nil ↦ entries;
+    Cons w rest ↦
+      apply_all rest (apply_write (pair_fst Wire JsonText w) (pair_snd Wire JsonText w) entries)
+  }
+
+theorem decode_encode_write
+      (key : Wire) (value : Wire)
+    : Equal
+        (Option FramedValue)
+        (decode_write (list_append Octet (frame key) value))
+        (Some FramedValue (mk_pair Wire Wire key value)) =
+  cong
+    FrameResult
+    (Option FramedValue)
+    (unframe (list_append Octet (frame key) value))
+    (FrameValue key value)
+    pick_frame
+    (unframe_frame key value)
+
+theorem replay_write
+      (key : Wire) (value : JsonText) (records : List Wire) (entries : Store)
+    : restored value
+      → Equal
+        (Option Store)
+        (replay (Cons Wire (encode_write key value) records) entries)
+        (replay records (apply_write key value entries)) =
+  λsame.
+    trans
+      (Option Store)
+      (replay (Cons Wire (encode_write key value) records) entries)
+      (replay_read key (read (render value)) records entries)
+      (replay records (apply_write key value entries))
+      (cong
+        (Option FramedValue)
+        (Option Store)
+        (decode_write (encode_write key value))
+        (Some FramedValue (mk_pair Wire Wire key (render value)))
+        (λd. replay_decoded d records entries)
+        (decode_encode_write key (render value)))
+      (cong
+        ParsedValue
+        (Option Store)
+        (read (render value))
+        (Ok TextError (Pair JsonText Wire) (mk_pair JsonText Wire value empty))
+        (λp. replay_read key p records entries)
+        same)
+
+theorem replay_writes
+      (writes : List Write)
+    : (entries : Store)
+      → all_restore writes
+      → Equal
+        (Option Store)
+        (replay (encode_writes writes) entries)
+        (Some Store (apply_all writes entries)) =
+  match writes {
+    Nil ↦ λentries _. Refl;
+    Cons w rest ↦
+      λentries good.
+        let
+          key = pair_fst Wire JsonText w;
+          value = pair_snd Wire JsonText w;
+          updated = apply_write key value entries
+        in
+          trans
+            (Option Store)
+            (replay (encode_writes (Cons Write w rest)) entries)
+            (replay (encode_writes rest) updated)
+            (Some Store (apply_all rest updated))
+            (replay_write key value (encode_writes rest) entries good.1)
+            (replay_writes rest updated good.2)
+  }
+
+fn at_offset (valid : Nat) (decoded : Option Store) : Option Replayed =
+  match decoded {
+    None ↦ None Replayed;
+    Some updated ↦ Some Replayed (mk_pair Store Nat updated valid)
+  }
+
+-- The prefix may be empty (a clean restart). The length is the same length
+-- startup passes to setLength and uses as its next append offset.
+theorem restart_torn_tail
+      (writes : List Write)
+      (entries : Store)
+      (payload : Wire)
+      (pre : Wire)
+      (o : Octet)
+      (post : Wire)
+    : all_restore writes
+      → Equal Wire (list_append Octet pre (Cons Octet o post)) (encode_record payload)
+      → Equal
+        (Option Replayed)
+        (restart (list_append Octet (encode_log (encode_writes writes)) pre) entries)
+        (Some
+          Replayed
+          (mk_pair
+            Store
+            Nat
+            (apply_all writes entries)
+            (length Octet (encode_log (encode_writes writes))))) =
+  λgood cut.
+    let
+      records = encode_writes writes;
+      log = encode_log records;
+      valid = length Octet log
+    in
+      trans
+        (Option Replayed)
+        (restart (list_append Octet log pre) entries)
+        (replay_recovered (Recovered records valid) entries)
+        (Some Replayed (mk_pair Store Nat (apply_all writes entries) valid))
+        (cong
+          Recovery
+          (Option Replayed)
+          (recover (list_append Octet log pre))
+          (Recovered records valid)
+          (λr. replay_recovered r entries)
+          (recover_torn_tail records payload pre o post cut))
+        (cong
+          (Option Store)
+          (Option Replayed)
+          (replay records entries)
+          (Some Store (apply_all writes entries))
+          (at_offset valid)
+          (replay_writes writes entries good))
 
 fn refusal_wire (refusal : Refusal) : Wire =
   let status =
@@ -526,11 +776,351 @@ fn refusal_wire (refusal : Refusal) : Wire =
   in
     reply status (render (TextObject (Nil Member)))
 
-fn handle (entries : Store) (request : Request) : HostIO AFull (Pair Store Wire) =
-  match answer_request request entries {
-    Respond status payload updated ↦
-      host_pure AFull (Pair Store Wire) (mk_pair Store Wire updated (reply status payload))
+const File : Type = Resource ResourceKind.FsHandle
+
+const log_capacity : Int = 2048
+
+const ReadLog : Type = ResourceBodyResult Unit Wire
+
+fn read_fuel (digits : List Char) (acc : Nat) : Nat =
+  match digits {
+    Nil ↦ Suc acc;
+    Cons digit rest ↦
+      read_fuel rest (add (mul acc (add n8 n2)) (decimal_digit (charToInt digit) n8))
   }
+
+fn decimal_digit (code : Int) (remaining : Nat) : Nat =
+  match remaining {
+    Zero ↦
+      match eq_int code (48 : Int) {
+        True ↦ Zero;
+        False ↦ n1
+      };
+    Suc more ↦
+      match eq_int code (48 : Int) {
+        True ↦ Zero;
+        False ↦ Suc (decimal_digit (sub_int code (1 : Int)) more)
+      }
+  }
+
+fn gather_log (chunks : List Wire) (tail : Wire) : Wire =
+  match chunks {
+    Nil ↦ tail;
+    Cons chunk rest ↦ gather_log rest (list_append Octet chunk tail)
+  }
+
+proc read_chunks
+      (file : File) (buffer : BufferHandle) (offset : Int) (chunks : List Wire) (fuel : Nat)
+    : HostIO AFull ReadLog
+    visits [FS] =
+  match fuel {
+    Zero ↦ host_pure AFull ReadLog (ResourceBodyErr Unit Wire MkUnit);
+    Suc more ↦
+      host_bind
+        AFull
+        (Result ResourceError ReadProgress)
+        ReadLog
+        (readAt AFull file offset buffer (MkBufferWindow (0 : Int) log_capacity))
+        (λobserved.
+          match observed {
+            Err _ ↦ host_pure AFull ReadLog (ResourceBodyErr Unit Wire MkUnit);
+            Ok ReadProgress.ReadEof ↦
+              host_pure AFull ReadLog (ResourceBodyOk Unit Wire (gather_log chunks empty));
+            Ok (ReadProgress.ReadSome span count) ↦
+              host_bind
+                AFull
+                (Result ResourceError Bytes)
+                ReadLog
+                (freeze AFull buffer span)
+                (λfrozen.
+                  match frozen {
+                    Err _ ↦ host_pure AFull ReadLog (ResourceBodyErr Unit Wire MkUnit);
+                    Ok bytes ↦
+                      read_chunks
+                        file
+                        buffer
+                        (add_int offset (transfer_count_int count))
+                        (Cons Wire (from_host (bytes_to_list bytes)) chunks)
+                        more
+                  })
+          })
+  }
+
+-- Each positive read advances at least one octet. File length plus one
+-- permits short reads and the final EOF under single-writer use.
+proc read_log
+      (file : File) (buffer : BufferHandle) (size : Int)
+    : HostIO AFull ReadLog
+    visits [FS] =
+  read_chunks file buffer (0 : Int) (Nil Wire) (read_fuel (render_decimal size) Zero)
+
+proc append_synced
+      (file : File) (buffer : BufferHandle) (offset : Int) (bytes : Bytes)
+    : HostIO AFull Bool
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError BufferSpan)
+    Bool
+    (thaw AFull buffer (0 : Int) bytes)
+    (λstaged.
+      match staged {
+        Err _ ↦ host_pure AFull Bool False;
+        Ok span ↦
+          host_bind
+            AFull
+            (Result ResourceError Unit)
+            Bool
+            (writeAll AFull file offset buffer span)
+            (λwritten.
+              match written {
+                Err _ ↦ host_pure AFull Bool False;
+                Ok _ ↦
+                  host_bind
+                    AFull
+                    (Result ResourceError Unit)
+                    Bool
+                    (sync AFull file)
+                    (λsynced.
+                      match synced {
+                        Err _ ↦ host_pure AFull Bool False;
+                        Ok _ ↦ host_pure AFull Bool True
+                      })
+              })
+      })
+
+data ServiceState = Running Store Int Bool
+
+const Handled : Type = Pair ServiceState Wire
+
+fn respond (state : ServiceState) (status : Status) (payload : Wire) : HostIO AFull Handled =
+  host_pure AFull Handled (mk_pair ServiceState Wire state (reply status payload))
+
+-- Pre-log refusals never call append_synced. A write or sync failure keeps
+-- the old entries and offset and gates every later PUT in this run.
+proc commit
+      (file : File)
+      (buffer : BufferHandle)
+      (entries : Store)
+      (offset : Int)
+      (key : Wire)
+      (value : JsonText)
+    : HostIO AFull Handled
+    visits [FS] =
+  match to_host (encode_record (encode_write key value)) {
+    None ↦ respond (Running entries offset False) LogFailure error_body;
+    Some octets ↦
+      let
+        bytes = list_to_bytes octets;
+        size = bytes_length bytes
+      in
+        match leq_int size log_capacity {
+          False ↦ respond (Running entries offset False) LogFailure error_body;
+          True ↦
+            host_bind
+              AFull
+              Bool
+              Handled
+              (append_synced file buffer offset bytes)
+              (λdurable.
+                match durable {
+                  False ↦ respond (Running entries offset True) LogFailure error_body;
+                  True ↦
+                    let updated =
+                      apply_write key value entries
+                    in
+                      respond
+                        (Running updated (add_int offset size) False)
+                        Success
+                        (version_body (current_version key updated) (Nil Member))
+                })
+        }
+  }
+
+proc handle
+      (file : File) (buffer : BufferHandle) (state : ServiceState) (request : Request)
+    : HostIO AFull Handled
+    visits [FS] =
+  match state {
+    Running entries offset latched ↦
+      match answer_request request entries latched {
+        Respond status payload ↦ respond state status payload;
+        Commit key value ↦ commit file buffer entries offset key value
+      }
+  }
+
+const Session : Type = ResourceBodyResult Unit ExitCode
+
+const startup_error : HostIO AFull Session =
+  host_pure AFull Session (ResourceBodyErr Unit ExitCode MkUnit)
+
+fn exit_from_bracket (b : ResourceBracketResult Unit ExitCode) : ExitCode =
+  match b {
+    ResourceBracketOk code ↦ code;
+    ResourceBracketBodyError _ ↦ ExitCode.Failure 2;
+    ResourceBracketReleaseError _ ↦ ExitCode.Failure 2;
+    ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 2
+  }
+
+fn nat_offset (n : Nat) (offset : Int) : Int =
+  match n {
+    Zero ↦ offset;
+    Suc rest ↦ nat_offset rest (add_int offset (1 : Int))
+  }
+
+proc start_recovered
+      (cap : Cap AFull)
+      (address : SocketAddress)
+      (file : File)
+      (buffer : BufferHandle)
+      (entries : Store)
+      (offset : Int)
+    : HostIO AFull Session
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Session
+    (setLength AFull file offset)
+    (λtruncated.
+      match truncated {
+        Err _ ↦ startup_error;
+        Ok _ ↦
+          host_bind
+            AFull
+            (Result ResourceError Unit)
+            Session
+            (sync AFull file)
+            (λsynced.
+              match synced {
+                Err _ ↦ startup_error;
+                Ok _ ↦
+                  host_bind
+                    AFull
+                    ExitCode
+                    Session
+                    (serve
+                      AFull
+                      ServiceState
+                      Request
+                      Refusal
+                      (http1_reader allowance)
+                      (handle file buffer)
+                      refusal_wire
+                      (Running entries offset False)
+                      n128
+                      cap
+                      address)
+                    (λcode. host_pure AFull Session (ResourceBodyOk Unit ExitCode code))
+              })
+      })
+
+proc open_reader
+      (cap : Cap AFull)
+      (log : Bytes)
+      (address : SocketAddress)
+      (file : File)
+      (buffer : BufferHandle)
+      (size : Int)
+    : HostIO AFull Session
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Unit Wire))
+    Session
+    (withResource
+      AFull
+      Unit
+      Wire
+      cap
+      log
+      ResourceOpenMode.ResourceRead
+      (λreader. read_log reader buffer size))
+    (λopened.
+      match opened {
+        Err _ ↦ startup_error;
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketOk wire ↦
+              match restart wire (Nil Entry) {
+                None ↦ startup_error;
+                Some recovered ↦
+                  start_recovered
+                    cap
+                    address
+                    file
+                    buffer
+                    (pair_fst Store Nat recovered)
+                    (nat_offset (pair_snd Store Nat recovered) (0 : Int))
+              };
+            ResourceBracketBodyError _ ↦ startup_error;
+            ResourceBracketReleaseError _ ↦ startup_error;
+            ResourceBracketBodyAndReleaseError _ _ ↦ startup_error
+          }
+      })
+
+-- The read resource grants transfer, not metadata. Sample size using the
+-- existing root capability after CreateOrKeep and before opening the reader.
+proc read_sized_log
+      (cap : Cap AFull)
+      (log : Bytes)
+      (address : SocketAddress)
+      (file : File)
+      (buffer : BufferHandle)
+    : HostIO AFull Session
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result FileError FileMetadata)
+    Session
+    (host_fs AFull (Result FileError FileMetadata) (file_metadata AFull cap log))
+    (λobserved.
+      match observed {
+        Err _ ↦ startup_error;
+        Ok (FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _) ↦
+          open_reader cap log address file buffer size
+      })
+
+proc open_buffer
+      (cap : Cap AFull) (log : Bytes) (address : SocketAddress) (file : File)
+    : HostIO AFull Session
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit ExitCode))
+    Session
+    (withBuffer AFull Unit ExitCode log_capacity (read_sized_log cap log address file))
+    (λallocated.
+      match allocated {
+        Err _ ↦ startup_error;
+        Ok bracket ↦
+          host_pure AFull Session (ResourceBodyOk Unit ExitCode (exit_from_bracket bracket))
+      })
+
+proc run_service
+      (cap : Cap AFull) (log : Bytes) (address : SocketAddress)
+    : HostIO AFull ExitCode
+    visits [FS, Net, Console] =
+  host_bind
+    AFull
+    (Result FileError (ResourceBracketResult Unit ExitCode))
+    ExitCode
+    (withResource
+      AFull
+      Unit
+      ExitCode
+      cap
+      log
+      (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep)
+      (open_buffer cap log address))
+    (λopened.
+      host_pure
+        AFull
+        ExitCode
+        (match opened {
+          Err _ ↦ ExitCode.Failure 2;
+          Ok bracket ↦ exit_from_bracket bracket
+        }))
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
@@ -541,24 +1131,13 @@ proc main
       match input {
         MkProcessInput arguments _ _ ↦
           match arguments {
-            Cons path Nil ↦
+            Cons path (Cons log Nil) ↦
               match socket_unix_path path {
                 Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
-                Ok address ↦
-                  serve
-                    AFull
-                    Store
-                    Request
-                    Refusal
-                    (http1_reader allowance)
-                    handle
-                    refusal_wire
-                    (Nil Entry)
-                    n128
-                    cap
-                    address
+                Ok address ↦ run_service cap log address
               };
-            Cons _ (Cons _ _) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            Cons _ Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
+            Cons _ (Cons _ (Cons _ _)) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
             Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
           }
       }
