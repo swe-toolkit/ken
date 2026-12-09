@@ -3179,6 +3179,13 @@ pub(super) struct SealedBinderFieldTrap {
     pub(super) sealed_block: cranelift_codegen::ir::Block,
 }
 
+/// First live suffix that cannot be resumed. A pending token prevents the
+/// compilation from returning a module even if downstream validation succeeds.
+pub(super) struct DeferredCarriedSelfResumption {
+    pub(super) origin: StaticOriginId,
+    pub(super) frame: &'static str,
+}
+
 /// One active carried computational elimination and its optional strict `Ret`
 /// sink. The sink is installed exactly once after the shared block is created.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3656,6 +3663,7 @@ struct Lowering<'a> {
     process_symbols: crate::NativeProcessSymbols,
     binder_ih_fields: crate::CheckedBinderIhFields,
     sealed_binder_field_trap: Option<SealedBinderFieldTrap>,
+    deferred_carried_self_resumption: Option<DeferredCarriedSelfResumption>,
     #[cfg(test)]
     native_int_mutation: NativeIntLoweringMutation,
     #[cfg(test)]

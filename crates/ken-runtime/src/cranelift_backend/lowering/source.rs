@@ -2426,7 +2426,8 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                         && sealed.sealed_block == current
                         && builder.func.layout.last_inst(current).is_none()
                 }
-                _ => false,
+                (None, _) => self.deferred_carried_self_resumption.is_some(),
+                (Some(_), None) => false,
             };
             if !admitted {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -2434,8 +2435,8 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
                     "a recursive backedge reached a constructor argument: a non-tail call was emitted as a tail jump",
                 ));
             }
-            // This field ended in a trap, not a jump. Propagate the terminal
-            // marker without emitting a constructor on the sealed path.
+            // Propagate the terminal marker without emitting a constructor.
+            // The sealed field is trapped; a deferred refusal prevents commit.
             control.continuation = *next;
             return Ok(SourceMachineState::Value {
                 value: RoutedAnswer { value, route: incoming_route, role: incoming_role },

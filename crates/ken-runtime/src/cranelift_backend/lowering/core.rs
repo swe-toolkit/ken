@@ -3225,6 +3225,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         process_symbols: process_symbols.clone(),
         binder_ih_fields: binder_ih_fields.clone(),
         sealed_binder_field_trap: None,
+        deferred_carried_self_resumption: None,
         #[cfg(test)]
         native_int_mutation: NATIVE_INT_LOWERING_MUTATION.with(std::cell::Cell::get),
         #[cfg(test)]
@@ -3449,6 +3450,22 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     };
     let trap_catalog = compiler.static_transition_plan.trap_catalog();
     let carrier_identity_catalog = compiler.static_transition_plan.carrier_identity_catalog()?;
+    debug_assert!(compiler.sealed_binder_field_trap.is_none());
+    // Existing lowering and closeout errors take precedence. Even if they all
+    // succeed, a non-tail self-resumption cannot commit an artifact.
+    if let Some(DeferredCarriedSelfResumption { origin: _origin, frame }) =
+        compiler.deferred_carried_self_resumption.take()
+    {
+        return Err(unsupported(
+            LoweringCause::Fragment,
+            "CarriedSelfResumption",
+            format!(
+                "a carried induction hypothesis is used in non-tail position \
+                 (pending {frame}); a jump to the active header would discard \
+                 that work, and no callable recursor target exists"
+            ),
+        ));
+    }
     let compiled = CompiledModule::from_parts(
         module,
         func_id,
@@ -16450,14 +16467,17 @@ impl<'a> Lowering<'a> {
             const CARRIED_BINDER_FIELD_TRAP_CODE: u8 = 77;
             match self_resumption {
                 CarriedSelfResumption::LiveSuffix { frame } => {
-                    return Err(unsupported(LoweringCause::Fragment,
-                        "CarriedSelfResumption",
-                        format!(
-                            "a carried induction hypothesis is used in non-tail position \
-                             (pending {frame}); a jump to the active header would discard \
-                             that work, and no callable recursor target exists"
-                        ),
+                    self.deferred_carried_self_resumption.get_or_insert(
+                        DeferredCarriedSelfResumption { origin: eliminator.static_origin, frame },
+                    );
+                    // Keep the terminal marker for downstream validation, but
+                    // never jump across the live suffix.
+                    builder.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(
+                        CARRIED_BINDER_FIELD_TRAP_CODE + 1,
                     ));
+                    let unreachable = builder.create_block();
+                    builder.switch_to_block(unreachable);
+                    return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
                 }
                 CarriedSelfResumption::BinderField { origin, field } => {
                     if self.sealed_binder_field_trap.is_some() {
