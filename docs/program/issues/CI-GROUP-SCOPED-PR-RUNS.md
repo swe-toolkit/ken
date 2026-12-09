@@ -68,6 +68,18 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   read performed in a CI run. Unexecuted env-gated, ignored, filtered
   or cfg-only reads are outside it; the main backstop audits all targets
   after landing.
+- **Doctests (Architect `evt_6ph506vsb3ftg`, D3b `evt_3t39bf6fc9jt`).**
+  Doctest executions are inside the runtime audit. The owner of package
+  P's doctests is lib binary-id P, taken from cargo's `CARGO_PKG_NAME`
+  and checked against metadata, never from the `rust_out` trace
+  basename. The runner names the trace `doctest.<package>.<pid>`; a new
+  `doctest` audit mode maps `Doc-tests` sections through metadata lib
+  names and fails closed on an unknown trace, a missing trace for an
+  executed section, or an unmapped section. Controls D1-D8, D3b and R6
+  plus the three mutations and the live probe are in the ruling.
+  Residual: compile-time inputs of doctest code (rustdoc emits no
+  dep-info); population measured zero at `d1d32d3ee`, and one needs a
+  hand row if it appears.
 - **Budget (Steward `evt_7hz1wat8q6wcr`, amended by Architect
   `evt_3tp23ehavyry6` and `evt_e403he5vwdb9`).** Full mode: 13 shards
   (core 4, cli 6, catalog 3) plus 7 fixed jobs. Scoped mode: F counts
@@ -119,12 +131,14 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
 
 ## Hard stops
 
-§1a count 1 (next trigger at 3). Symptom inventory:
+§1a count 2 (next trigger at 3). Symptom inventory:
 
 1. computed path construction evades the literal read census; keyed on
    the source spelling of the path.
+2. doctest execution has no nextest binary-id; keyed on test-harness
+   identity (trace basename).
 
-§1b count 1 of 3.
+§1b count 2 of 3.
 
 ## Stop conditions
 
