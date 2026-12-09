@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -470,11 +471,32 @@ fn routing_refusals_keep_the_status_policy() {
     run.stop(libc::SIGTERM);
 }
 
+/// Hold `peer` inside its idle allowance while other peers are served; see
+/// the file-service heartbeat. Key b is never written in the rows using it.
+const HEARTBEAT: Duration = Duration::from_millis(250);
+
+fn heartbeat(mut peer: Peer) -> (Arc<AtomicBool>, thread::JoinHandle<(Peer, usize, Duration)>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let worker = thread::spawn(move || {
+        let (mut exchanges, mut longest) = (0, Duration::ZERO);
+        while !stopped.load(Ordering::SeqCst) {
+            let started = Instant::now();
+            peer.ask(GET_B, 404, EMPTY);
+            longest = longest.max(started.elapsed());
+            exchanges += 1;
+            thread::sleep(HEARTBEAT);
+        }
+        (peer, exchanges, longest)
+    });
+    (stop, worker)
+}
+
 /// MEASURED: split writes, one pipelined write, ordered replies and EOFs.
 /// CLAIMED: incomplete and refused input is local to its connection.
 /// GAP: sends are observed, not individual kernel receive chunk boundaries.
-/// Each surviving-peer silence spans one other exchange, which must stay
-/// inside the 2 s allowance under the test build; the span is logged.
+/// GAP: the heartbeat keeps b inside the allowance, so this row does not
+/// observe b's idle expiry; AC-1 rows own expiry.
 #[test]
 fn split_pipeline_and_head_refusal_isolate_connections() {
     let mut run = Run::start();
@@ -484,14 +506,12 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
     let before = b.ask(GET_A, 200, GET_V1).raw;
     a.send(b"GET /kv/a HTTP/1.1\r\n\r");
     b.ask(GET_B, 404, EMPTY);
+    let (stop, held) = heartbeat(b);
     a.ask(b"\n", 200, GET_V1);
-    b.ask(GET_B, 404, EMPTY); // keep b inside its idle allowance
     let pipeline = [GET_B, GET_A].concat();
     assert_eq!(a.0.get_mut().write(&pipeline).unwrap(), pipeline.len());
     a.reply(404, EMPTY);
     a.reply(200, GET_V1);
-    b.ask(GET_B, 404, EMPTY); // keep b inside its idle allowance
-    let b_replied = Instant::now();
     a.finish(); // no extra split or pipeline response
 
     let mut c = run.client();
@@ -505,7 +525,11 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
         Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
         other => panic!("expected closure after exactly one refusal, got {other:?}"),
     }
-    eprintln!("KV surviving peer silence: {:?}", b_replied.elapsed());
+    stop.store(true, Ordering::SeqCst);
+    let (mut b, exchanges, longest) = held
+        .join()
+        .expect("b must stay served while a and c are refused");
+    eprintln!("KV surviving peer: {exchanges} heartbeat exchanges, longest wait {longest:?}");
     assert_eq!(b.ask(GET_A, 200, GET_V1).raw, before);
     b.finish();
     run.stop(libc::SIGTERM);

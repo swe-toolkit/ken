@@ -9,6 +9,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -205,6 +209,38 @@ fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel
     assert!(!raw.windows(sentinel.len()).any(|window| window == sentinel));
 }
 
+/// Hold `peer` inside its idle allowance while other peers are served. Each
+/// exchange is a 404 on a missing file followed by a HEARTBEAT pause, well
+/// under the 2 s allowance. While a request is outstanding the peer holds
+/// unread octets, so a boundary reports it ready and the sweep exempts it;
+/// after its reply it is silent for at most HEARTBEAT. Its silence therefore
+/// never depends on how long another peer's dispatch takes in this build.
+const HEARTBEAT: Duration = Duration::from_millis(250);
+
+fn heartbeat(
+    mut peer: BufReader<TcpStream>,
+    sentinel: &'static [u8],
+) -> (
+    Arc<AtomicBool>,
+    thread::JoinHandle<(BufReader<TcpStream>, usize, Duration)>,
+) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let worker = thread::spawn(move || {
+        let (mut exchanges, mut longest) = (0, Duration::ZERO);
+        while !stopped.load(Ordering::SeqCst) {
+            let started = Instant::now();
+            send(&mut peer, b"GET /files/missing HTTP/1.1\r\n\r\n");
+            reply(&mut peer, 404, b"", sentinel);
+            longest = longest.max(started.elapsed());
+            exchanges += 1;
+            thread::sleep(HEARTBEAT);
+        }
+        (peer, exchanges, longest)
+    });
+    (stop, worker)
+}
+
 /// MEASURED: exact replies across a split, a pipeline, path refusals, and
 /// a framing refusal with another already-used connection still open; then
 /// on that connection `PUT /files/blob` and `GET /other/blob` answer 400 and
@@ -212,8 +248,8 @@ fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel
 /// CLAIMED: §76 framing, file bytes, and per-peer isolation on this client.
 /// GAP: TCP writes do not reveal the shell's receive boundaries; the
 /// separate AC-4 checked proof mutation targets the continuation directly.
-/// GAP: each surviving-peer silence spans one other exchange, which must
-/// stay inside the 2 s allowance under the test build; the span is logged.
+/// GAP: the heartbeat keeps b inside the allowance, so this row does not
+/// observe b's idle expiry; AC-1 rows own expiry.
 #[test]
 fn file_bytes_relative_paths_and_peer_lifetime() {
     let fixture = tempfile::tempdir().unwrap();
@@ -233,16 +269,12 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
     send(&mut a, b"GET /files/blob HTTP/1.1\r\n\r");
     send(&mut b, b"GET /files/missing HTTP/1.1\r\n\r\n");
     reply(&mut b, 404, b"", sentinel); // b is accepted before the refusal on a
+    let (stop, held) = heartbeat(b, sentinel);
     send(&mut a, b"\nGET /files/../outside HTTP/1.1\r\n\r\n");
     reply(&mut a, 200, blob, sentinel);
     reply(&mut a, 400, b"", sentinel);
-    send(&mut b, b"GET /files/missing HTTP/1.1\r\n\r\n");
-    reply(&mut b, 404, b"", sentinel); // keep b inside its idle allowance
     send(&mut a, absolute.as_bytes());
     reply(&mut a, 400, b"", sentinel);
-    send(&mut b, b"GET /files/missing HTTP/1.1\r\n\r\n");
-    reply(&mut b, 404, b"", sentinel); // keep b inside its idle allowance
-    let b_replied = Instant::now();
     send(
         &mut a,
         b"GET /files/blob HTTP/1.1\r\nContent-Length: 1\r\n\r\nx",
@@ -253,7 +285,9 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
         Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
         other => panic!("only a must close after the refusal; got {other:?}"),
     }
-    eprintln!("file surviving peer silence: {:?}", b_replied.elapsed());
+    stop.store(true, Ordering::SeqCst);
+    let (mut b, exchanges, longest) = held.join().expect("b must stay served while a is refused");
+    eprintln!("file surviving peer: {exchanges} heartbeat exchanges, longest wait {longest:?}");
     send(&mut b, b"GET /files/blob HTTP/1.1\r\n\r\n");
     reply(&mut b, 200, blob, sentinel);
     // Spec 75 §2.3: a wrong method on a routed path and an unknown path are
