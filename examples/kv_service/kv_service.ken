@@ -59,7 +59,16 @@ import Data.Numeric.FixedWidth (intToUInt8, intToUInt16)
 import Data.Numeric.Nat.Arithmetic (add)
 
 import Data.Serialization.JsonText
-  (JsonText, TextNull, TextBool, TextString, TextNumber, TextArray, TextObject, read, render)
+  (JsonText,
+    TextNull,
+    TextBool,
+    TextString,
+    TextNumber,
+    TextArray,
+    TextObject,
+    read,
+    render,
+    number_has_marker)
 
 import Protocol.Encoding.Varint (Octet, MkOctet)
 
@@ -459,15 +468,21 @@ const Member : Type = Pair Wire JsonText
 
 data Replacement = Replace Wire JsonText
 
+-- A version is an unsigned integral spelling. A sign, fraction or exponent
+-- makes the request malformed, not stale.
 fn replacement (version : JsonText) (value : JsonText) : Option Replacement =
   match version {
     TextNumber digits ↦
-      match digits {
-        Nil ↦ None Replacement;
-        Cons first rest ↦
-          match eq_int (octet_code first) (45 : Int) {
-            True ↦ None Replacement;
-            False ↦ Some Replacement (Replace digits value)
+      match number_has_marker digits {
+        True ↦ None Replacement;
+        False ↦
+          match digits {
+            Nil ↦ None Replacement;
+            Cons first rest ↦
+              match eq_int (octet_code first) (45 : Int) {
+                True ↦ None Replacement;
+                False ↦ Some Replacement (Replace digits value)
+              }
           }
       };
     TextNull ↦ None Replacement;

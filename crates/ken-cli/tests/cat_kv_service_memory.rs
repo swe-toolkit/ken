@@ -269,6 +269,7 @@ const FIRST: &[u8] = br#"{"replace":0,"value":{"z":[true,"\u0061"],"z":-0}}"#;
 const VALUE: &[u8] = br#"{"z":[true,"a"],"z":-0}"#;
 const V1: &[u8] = br#"{"version":1}"#;
 const V2: &[u8] = br#"{"version":2}"#;
+const V3: &[u8] = br#"{"version":3}"#;
 const GET_V1: &[u8] = br#"{"version":1,"value":{"z":[true,"a"],"z":-0}}"#;
 const EMPTY: &[u8] = b"{}";
 
@@ -282,9 +283,13 @@ fn put(body: &[u8]) -> Vec<u8> {
     wire
 }
 
-/// MEASURED: response bodies and lengths over one socket at versions 1 and 2.
-/// CLAIMED: versioned replacement preserves the catalog-rendered value.
-/// GAP: the expected render bytes are a known answer for this one value.
+/// MEASURED: response bodies and lengths over one socket at versions 1 to 3.
+/// CLAIMED: versioned replacement preserves the catalog-rendered value, and
+/// a fractional number value (SPEC-JSON-TEXT-FLOAT-BRIDGE AC-3) is accepted
+/// and read back with its exact spelling.
+/// GAP: the expected render bytes are known answers for these values; the
+/// service stores `JsonText`, so the `2.5` row exercises the reader's grammar
+/// and spelling retention, not a conversion to `JsonFloat`.
 #[test]
 fn versioned_round_trip() {
     let mut run = Run::start();
@@ -295,6 +300,8 @@ fn versioned_round_trip() {
     assert_eq!(&got.body[prefix.len()..got.body.len() - 1], VALUE);
     peer.ask(&put(b"{\"value\":false,\"replace\":1}\t\r\n "), 200, V2);
     peer.ask(GET_A, 200, br#"{"version":2,"value":false}"#);
+    peer.ask(&put(br#"{"replace":2,"value":2.5}"#), 200, V3);
+    peer.ask(GET_A, 200, br#"{"version":3,"value":2.5}"#);
     peer.finish();
     run.stop(libc::SIGTERM);
 }
@@ -329,7 +336,11 @@ fn put_one_kib_body_and_read_back() {
 }
 
 /// MEASURED: exact stale/trailing/wrong-shape refusals and unchanged GET wire.
-/// CLAIMED: these refusals do not replace the entry or increment its version.
+/// A `replace` of `1.0` or `1e0` at current version 1 is 400, where a version
+/// guard without the marker check would compare the spelling with `1` and
+/// answer 409.
+/// CLAIMED: these refusals do not replace the entry or increment its version,
+/// and a fractional or exponent version is a bad request, not a stale one.
 /// GAP: a GET observes externally visible state for the exercised key only.
 #[test]
 fn rejected_writes_leave_existing_value_unchanged() {
@@ -343,6 +354,8 @@ fn rejected_writes_leave_existing_value_unchanged() {
         br#"{"replace":1,"value":true} []"#.as_slice(),
         br#"{"replace":1,"value":true,"value":false}"#,
         br#"{"replace":-1,"value":true}"#,
+        br#"{"replace":1.0,"value":true}"#,
+        br#"{"replace":1e0,"value":true}"#,
     ] {
         peer.ask(&put(invalid), 400, EMPTY);
         assert_eq!(peer.ask(GET_A, 200, GET_V1).raw, before);

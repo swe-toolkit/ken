@@ -58,7 +58,7 @@ import Core.Logic.Transport (cong)
 
 import Data.Collections.Derived (list_append)
 
-import Protocol.Encoding.Varint (Octet, MkOctet)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_value)
 ```
 
 ### The register
@@ -294,9 +294,8 @@ pub fn crc32_octets (value : Crc32) : List Octet =
 when it is set. It reads the stored octets as a little-endian number, so
 the two views always agree. Bit 31 is an ordinary bit, not a sign, and
 the result is never negative. `little_endian_int` weights each octet by
-256 per position, `octet_int` reads one octet from bit 7 down to bit 0,
-and `push_bit b higher` places `b` below the bits already read into
-`higher`.
+256 per position, and `octet_value` from `Protocol.Encoding.Varint` reads
+one octet's eight bits as an unsigned value.
 
 ```ken
 pub fn crc32_value (value : Crc32) : Int = little_endian_int (crc32_octets value)
@@ -304,27 +303,7 @@ pub fn crc32_value (value : Crc32) : Int = little_endian_int (crc32_octets value
 fn little_endian_int (octets : List Octet) : Int =
   match octets {
     Nil ↦ (0 : Int);
-    Cons octet rest ↦ add_int (octet_int octet) (mul_int (256 : Int) (little_endian_int rest))
-  }
-
-fn octet_int (octet : Octet) : Int =
-  match octet {
-    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
-      push_bit
-        b0
-        (push_bit
-          b1
-          (push_bit
-            b2
-            (push_bit b3 (push_bit b4 (push_bit b5 (push_bit b6 (push_bit b7 (0 : Int))))))))
-  }
-
-fn push_bit (b : Bool) (higher : Int) : Int = add_int (bit_int b) (mul_int (2 : Int) higher)
-
-fn bit_int (b : Bool) : Int =
-  match b {
-    True ↦ (1 : Int);
-    False ↦ (0 : Int)
+    Cons octet rest ↦ add_int (octet_value octet) (mul_int (256 : Int) (little_endian_int rest))
   }
 ```
 

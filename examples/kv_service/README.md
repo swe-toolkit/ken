@@ -15,13 +15,16 @@ fragment suffixes are not accepted. For example, `/kv/a` names key `a`.
   key, or 404 with `{}` if the key is absent.
 - `PUT /kv/a` takes a JSON object with exactly two members: `replace`, a
   nonnegative integral version, and `value`, any value supported by
-  `JsonText`. Member order does not matter. The absent version is 0. If the
+  `JsonText`, including a fractional or exponent number such as `2.5`, which
+  is stored and returned with its exact spelling. Member order does not
+  matter. The absent version is 0. If the
   version matches, the service replaces the value and returns 200 with the
   next version, e.g. `{"version":1}`. A stale replacement returns 409 with
   the current version and changes nothing.
 - A PUT body must be one whole JSON value of that shape. Trailing JSON
   whitespace is allowed, but other trailing bytes, missing or duplicate
-  members, and a negative `replace` (including `-0`) return 400 with `{}`.
+  members, a negative `replace` (including `-0`), and a `replace` with a
+  fraction or exponent (such as `1.0` or `1e0`) return 400 with `{}`.
   These application errors do not close the connection.
 
 The program uses `Protocol.Http1.Message` for HTTP framing and responses and

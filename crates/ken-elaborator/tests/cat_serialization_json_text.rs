@@ -8,9 +8,11 @@ use ken_interp::eval::{eval, EvalStore, EvalVal};
 use ken_kernel::{Decl, GlobalEnv, GlobalId, Term};
 
 // The new wire vectors overflow the default 2 MiB test stack in interpreter
-// erasure during evaluation, not in the loader or checker. The two behavior
-// rows complete at 4 MiB on the debug build; give that bound 2× headroom.
-// Only evaluation and comparison use this stack.
+// erasure during evaluation, not in the loader or checker. The behavior rows,
+// the fraction and exponent rows included, complete at 4 MiB on the debug
+// build (re-measured with those rows: 2 MiB overflows at
+// `short_escapes_in_key_and_value`); give that bound 2× headroom. Only
+// evaluation and comparison use this stack.
 const EVAL_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 const PACKAGE: &str = "Data.Serialization.JsonText";
@@ -23,9 +25,7 @@ const PROVIDERS: &[&str] = &[
 const LAWS: &[&str] = &[
     "read_render",
     "read_render_incomplete_prefix",
-    "read_refuses_fraction",
-    "read_refuses_lower_exponent",
-    "read_refuses_upper_exponent",
+    "ensure_fraction_marked",
 ];
 
 fn with_providers() -> ElabEnv {
@@ -182,10 +182,10 @@ theorem mutated (s : String) : Equal String s s = helper s
 const CODEC_IMPORTS: &str = r#"
 import Data.Serialization.JsonText
   (JsonText, TextNull, TextBool, TextNumber, TextString, TextArray, TextObject,
-   TextError, TextIncomplete, TextUnexpected, TextFraction, TextExponent,
+   TextError, TextIncomplete, TextUnexpected,
    read, render, text_well_formed, text_is_composite, text_suffix_ok,
-   read_render, read_render_incomplete_prefix, read_refuses_fraction,
-   read_refuses_lower_exponent, read_refuses_upper_exponent)
+   number_has_marker, ensure_fraction,
+   read_render, read_render_incomplete_prefix, ensure_fraction_marked)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 import Data.Collections.Derived (list_append)
 const JtReading : Type = Result TextError (Pair JsonText (List Octet))
@@ -205,6 +205,10 @@ theorem open_prefix (v : JsonText) (prefix : List Octet) (next : Octet) (tail : 
       (split : Equal (List Octet) (list_append Octet prefix (Cons Octet next tail)) (render v))
     : Equal JtReading (read prefix) (Err TextError (Pair JsonText (List Octet)) TextIncomplete) =
   read_render_incomplete_prefix v prefix next tail valid composite split
+
+theorem open_marked (spelling : List Octet)
+    : Equal Bool (number_has_marker (ensure_fraction spelling)) True =
+  ensure_fraction_marked spelling
 "#;
 
 // Durable invariant. The body traversal sees checked constant references,
@@ -235,24 +239,7 @@ fn completion_laws_check_at_exact_inherited_trust() {
     }
     env.elaborate_file(CODEC_IMPORTS)
         .expect("public codec imports");
-    let mut clients = OPEN_CLIENTS.to_owned();
-    for (law, marker, error) in [
-        ("read_refuses_fraction", b'.', "TextFraction"),
-        ("read_refuses_lower_exponent", b'e', "TextExponent"),
-        ("read_refuses_upper_exponent", b'E', "TextExponent"),
-    ] {
-        clients.push_str(&format!(
-            r#"
-theorem open_{law} (spelling : List Octet) (tail : List Octet)
-      (valid : Equal Bool (text_well_formed (TextNumber spelling)) True)
-    : Equal JtReading (read (list_append Octet spelling (Cons Octet {} tail)))
-        (Err TextError (Pair JsonText (List Octet)) {error}) =
-  {law} spelling tail valid
-"#,
-            octet(marker)
-        ));
-    }
-    env.elaborate_file(&clients)
+    env.elaborate_file(OPEN_CLIENTS)
         .expect("all exact open law signatures");
     assert_eq!(before, trusted(&env), "clients add no trust");
 }
@@ -429,7 +416,7 @@ fn render_exact(env: &mut ElabEnv, label: &str, value: &str, expected: &[u8]) {
 }
 
 // Seed invariant: structure and unconsumed octets are independently observed;
-// the typed integral boundary is a §2.2 compatibility vector for this codec.
+// the integer-part boundary rows are §2.2 compatibility vectors for this codec.
 #[test]
 fn seed_structure_numbers_and_prefixes() {
     let mut env = codec();
@@ -502,19 +489,6 @@ fn seed_structure_numbers_and_prefixes() {
     unexpected(&mut env, "signed_leading_zero", b"-01", b'1');
     unexpected(&mut env, "minus_before_dot", b"-.", b'.');
     unexpected(&mut env, "minus_before_e", b"-e", b'e');
-    for (bytes, error) in [
-        (&b"1.5"[..], "TextFraction"),
-        (b"1.", "TextFraction"),
-        (b"[1.]", "TextFraction"),
-        (b"1e2", "TextExponent"),
-        (b"1E2", "TextExponent"),
-        (b"1e", "TextExponent"),
-        (b"1E", "TextExponent"),
-        (b"[1e]", "TextExponent"),
-        (br#"{"n":1E}"#, "TextExponent"),
-    ] {
-        read_err(&mut env, &format!("float marker {bytes:?}"), bytes, error);
-    }
 
     for (bytes, val) in [
         (&br#"{"k":1}"#[..], integer.as_str()),
@@ -593,6 +567,158 @@ fn seed_structure_numbers_and_prefixes() {
             "Bool",
             &format!("text_suffix_ok {one} {}", wire(&[suffix])),
             "False",
+        );
+    }
+}
+
+// SOURCE: spec 71 §2.2 number grammar and the §2.5 fraction/exponent rows.
+// PROMISE CLASS: normative compatibility vectors. The accepted spellings,
+// the refusal class at EOF, and the octet carried by each TextUnexpected are
+// the §2.5 contract; a grammar change must change the spec first.
+// MEASURED: `read` on literal octets against independently written leaves,
+// remainders and errors; `render` against the input octets; the two public
+// spelling helpers against hand-written outputs.
+// CLAIMED: the reader admits exactly the RFC 8259 number grammar, keeps the
+// spelling verbatim, and refuses a cut or malformed number at the first octet
+// that cannot continue it.
+// THE GAP: one row per grammar position, not an exhaustive census of
+// spellings; the general round trip is `read_render`, checked above.
+#[test]
+fn seed_fraction_and_exponent_grammar() {
+    let mut env = codec();
+    for spelling in [
+        &b"1.5"[..],
+        b"-0.0",
+        b"1E+2",
+        b"1e-3",
+        b"0e0",
+        b"-12.250E-07",
+    ] {
+        let leaf = number(spelling);
+        read_ok(&mut env, "root_number_spelling", spelling, &leaf, b"");
+        render_exact(&mut env, "render_number_spelling", &leaf, spelling);
+    }
+    let nested = array(&[&number(b"1e-3")]);
+    read_ok(&mut env, "nested_exponent", b"[1e-3]", &nested, b"");
+    render_exact(&mut env, "render_nested_exponent", &nested, b"[1e-3]");
+    read_ok(
+        &mut env,
+        "exponent_then_comma",
+        b"1.5e0,",
+        &number(b"1.5e0"),
+        b",",
+    );
+    // A sign is part of a number only directly after an exponent marker.
+    read_ok(&mut env, "plus_after_number", b"1+", &number(b"1"), b"+");
+    read_ok(
+        &mut env,
+        "minus_after_fraction",
+        b"1.5-",
+        &number(b"1.5"),
+        b"-",
+    );
+    unexpected(&mut env, "leading_plus", b"+1", b'+');
+    unexpected(&mut env, "plus_after_sign", b"-+1", b'+');
+    read_ok(
+        &mut env,
+        "member_with_fraction",
+        br#"{"n":2.5}"#,
+        &object(&[(b"n", &number(b"2.5"))]),
+        b"",
+    );
+
+    for bytes in [&b"1."[..], b"1e", b"1E", b"1e+", b"1e-", b"1.5e", b"-0."] {
+        read_err(
+            &mut env,
+            &format!("cut number {bytes:?}"),
+            bytes,
+            "TextIncomplete",
+        );
+    }
+    for (bytes, byte) in [
+        (&b"1.x"[..], b'x'),
+        (b"1ex", b'x'),
+        (b"1.e5", b'e'),
+        (b".5", b'.'),
+        (b"-.5", b'.'),
+        (b"01.5", b'1'),
+        (b"1.5.3", b'.'),
+        (b"1e5.", b'.'),
+        (b"1e5e", b'e'),
+        (b"1e+-2", b'-'),
+        (b"[1.]", b']'),
+        (b"[1e]", b']'),
+        (br#"{"n":1E}"#, b'}'),
+    ] {
+        unexpected(&mut env, &format!("bad number {bytes:?}"), bytes, byte);
+    }
+
+    let fraction = array(&[&number(b"-1.5e-3")]);
+    let bytes = b"[-1.5e-3]";
+    read_ok(&mut env, "completed_fraction_array", bytes, &fraction, b"");
+    for cut in 0..bytes.len() {
+        read_err(
+            &mut env,
+            &format!("fraction array at {cut}"),
+            &bytes[..cut],
+            "TextIncomplete",
+        );
+    }
+
+    for (spelling, valid) in [
+        (&b"1.5e-3"[..], "True"),
+        (b"-0.0", "True"),
+        (b"1.", "False"),
+        (b".5", "False"),
+        (b"1e", "False"),
+        (b"+1", "False"),
+        (b"01.5", "False"),
+    ] {
+        eval_row(
+            &mut env,
+            &format!("well_formed {spelling:?}"),
+            "Bool",
+            &format!("text_well_formed {}", number(spelling)),
+            valid,
+        );
+    }
+    for suffix in [b'+', b'-', b','] {
+        eval_row(
+            &mut env,
+            "number_boundary_suffix",
+            "Bool",
+            &format!("text_suffix_ok {} {}", number(b"1"), wire(&[suffix])),
+            "True",
+        );
+    }
+    for (spelling, marked) in [
+        (&b"12"[..], "False"),
+        (b"-0", "False"),
+        (b"1.5", "True"),
+        (b"1e3", "True"),
+        (b"1E3", "True"),
+    ] {
+        eval_row(
+            &mut env,
+            &format!("marker {spelling:?}"),
+            "Bool",
+            &format!("number_has_marker {}", wire(spelling)),
+            marked,
+        );
+    }
+    for (spelling, out) in [
+        (&b"2"[..], &b"2.0"[..]),
+        (b"-0", b"-0.0"),
+        (b"1.5", b"1.5"),
+        (b"1e3", b"1e3"),
+        (b"", b".0"),
+    ] {
+        eval_row(
+            &mut env,
+            &format!("ensure_fraction {spelling:?}"),
+            "List Octet",
+            &format!("ensure_fraction {}", wire(spelling)),
+            &wire(out),
         );
     }
 }

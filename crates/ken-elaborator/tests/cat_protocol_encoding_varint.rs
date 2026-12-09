@@ -20,7 +20,7 @@ const CAPPED_LAWS: [&str; 3] = [
     "decode_within_fits",
 ];
 /// The client-visible surface, exactly (spec 73 §§1.1 and 1.5).
-const PUBLIC: [&str; 18] = [
+const PUBLIC: [&str; 19] = [
     "Octet",
     "MkOctet",
     "VarintResult",
@@ -30,6 +30,7 @@ const PUBLIC: [&str; 18] = [
     "VarintBounded",
     "VarintWithin",
     "VarintOverCap",
+    "octet_value",
     "encode",
     "decode",
     "decode_within",

@@ -28,7 +28,7 @@ const IMPORTS: &str = r#"
 import Protocol.Encoding.Crc32
   (Crc32, MkCrc32, crc32_init, crc32_update, crc32_final, crc32,
    crc32_octets, crc32_value, crc32_update_append, crc32_append)
-import Protocol.Encoding.Varint (Octet, MkOctet)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_value)
 import Data.Collections.Derived (list_append)
 "#;
 
@@ -422,4 +422,29 @@ fn seed_crc32_two_chunk_agrees_with_one_shot() {
         &format!("crc32_final (crc32_update crc32_init {ys})"),
         0x131D_A070,
     );
+}
+
+/// Spec 73 §1.1 `octet_value`, which `crc32_value` reads each stored octet
+/// with since it moved from a private Crc32 helper to Varint. Promise class:
+/// normative compatibility vector.
+///
+/// MEASURED: `octet_value` evaluates in the interpreter to the unsigned value
+/// of each octet, computed here from the byte literal, for the extremes, each
+/// single bit, and a mixed octet. CLAIMED: all eight bits count, bit `i` with
+/// weight `2^i` and bit 7 with 128, never as a sign or continuation flag.
+/// THE GAP: eleven of 256 octets; the CRC value rows above observe the same
+/// reader on the stored octets of every seed checksum.
+#[test]
+fn octet_value_reads_all_eight_bits() {
+    let mut env = package();
+    let singles = (0..8).map(|i| 1u8 << i);
+    for byte in [0x00, 0xFF, 0xCB].into_iter().chain(singles) {
+        eval_row(
+            &mut env,
+            &format!("octet_value {byte:#04x}"),
+            "Int",
+            &format!("octet_value {}", octet(byte)),
+            &format!("({byte} : Int)"),
+        );
+    }
 }
