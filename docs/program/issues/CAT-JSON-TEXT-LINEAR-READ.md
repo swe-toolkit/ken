@@ -1,7 +1,7 @@
 ---
 id: CAT-JSON-TEXT-LINEAR-READ
 title: "Data.Serialization.JsonText read costs at least quadratic time in the length of a string, number or member list, because every accumulator appends at the tail with push; a 1000-octet string body takes about 7 minutes in the interpreter. Make read linear in its input with its laws kept, and let kv_service accept a 1 KiB body"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T1

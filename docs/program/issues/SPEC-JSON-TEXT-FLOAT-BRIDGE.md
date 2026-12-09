@@ -1,7 +1,7 @@
 ---
 id: SPEC-JSON-TEXT-FLOAT-BRIDGE
 title: "JsonText refuses 1.5 and 1e2, and nothing maps a JsonText value to a Json value, so a kv_service body or a configuration file with a fractional number cannot be read. Admit RFC 8259 fractional and exponent spellings in JsonText and add the JsonText-to-Json bridge over the landed binary64 text primitives"
-status: ready
+status: merged
 owner: spec
 size: L
 tier: T1

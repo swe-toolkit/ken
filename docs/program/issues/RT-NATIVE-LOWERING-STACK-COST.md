@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LOWERING-STACK-COST
 title: "Native lowering's recursive dispatchers keep every arm's locals live across the recursive call, so computed_bracket_exit_keeps_both_statuses overflows the default 2 MiB test stack on main. Cut the per-level stack cost so the four witnesses pass at default stacks, with no stack tuning"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

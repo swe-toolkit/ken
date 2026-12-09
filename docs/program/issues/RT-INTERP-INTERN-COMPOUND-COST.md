@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-INTERN-COMPOUND-COST
 title: "The interpreter interns every constructor application by canonically encoding the whole value and keeping those bytes in the arena on a miss, so building a k-element structure one step at a time costs O(k^2) time and O(k^2) retained memory; JsonText reads a 1000-element array at 148 times a plain walk. Make interning cost independent of the size of reachable substructure"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T1

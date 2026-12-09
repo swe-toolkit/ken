@@ -1,7 +1,7 @@
 ---
 id: SPEC-PROTOCOL-HTTP1-ROUTING
 title: "Each HTTP endpoint hand-writes its own routing: kv_service and file_service each define strip_prefix, compare method octets and return Option from a local route function, and neither can tell an unknown path from a known path with the wrong method. Specify a route table over Protocol.Http1 requests with lookup laws, and migrate both endpoints onto it"
-status: ready
+status: active
 owner: spec
 size: L
 tier: T1
@@ -13,6 +13,12 @@ origin: "Operator 2026-12-09: Foundation continues adding catalog packages along
 ---
 
 # Route table for HTTP/1.1 requests
+
+## Landed partial
+
+AC-1 /spec merged on 2026-12-09 as squash `c1457c2ce`, from candidate
+`4063c80982256f9d3ee83c9d749afa0238c4b744`. The Foundation catalog child
+started at `evt_54vc7gmhw6dr0`; AC-2 remains active.
 
 ## Objective
 

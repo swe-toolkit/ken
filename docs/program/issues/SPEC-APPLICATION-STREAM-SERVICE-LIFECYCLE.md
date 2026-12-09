@@ -1,7 +1,7 @@
 ---
 id: SPEC-APPLICATION-STREAM-SERVICE-LIFECYCLE
 title: "Every stream service re-implements its connection lifecycle: kv_service spends about 500 of its 1146 lines on a peer table, per-peer buffering, pipelined dispatch, refusal-closes-one-connection and shutdown, and line_service carries the same helpers. Deliver a catalog package whose pure connection-step core has chunking, pipelining and refusal laws, with kv_service migrated and a second HTTP endpoint built on it"
-status: ready
+status: merged
 owner: spec
 size: L
 tier: T1

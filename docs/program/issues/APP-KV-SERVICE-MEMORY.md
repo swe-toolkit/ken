@@ -1,7 +1,7 @@
 ---
 id: APP-KV-SERVICE-MEMORY
 title: "kv_service does not exist: the catalog now reads HTTP/1.1 requests and JSON text over List Octet, but no program composes them into a service. Build the first kv_service slice, an in-memory versioned key-value API over HTTP/1.1 with JSON bodies on a Unix stream socket, grown from examples/line_service, where a stale write is refused and changes nothing"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T1

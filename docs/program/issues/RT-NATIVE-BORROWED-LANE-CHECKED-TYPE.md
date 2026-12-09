@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BORROWED-LANE-CHECKED-TYPE
 title: "Native lowering admits a match onto the borrowed process-input lane from its case set's constructor names alone, so a list of any element type gets a borrowed leaf, and a nested match on an element constructor outside the four-row borrowed table refuses at native-build although provenance makes that leaf unreachable. Key the admission on the scrutinee's checked type, carried as an explicit field on the runtime Match, with today's rule kept wherever the type is not rigidly visible"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1

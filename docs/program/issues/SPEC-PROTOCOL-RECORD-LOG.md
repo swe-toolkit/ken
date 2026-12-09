@@ -1,7 +1,7 @@
 ---
 id: SPEC-PROTOCOL-RECORD-LOG
 title: "kv_service has no durable form: the catalog can frame and checksum octets (spec 73 §2, §3) but has no record log that appends checksummed records and, on recovery, keeps the longest valid prefix and drops a torn or corrupted tail. Specify that log over List Octet with its recovery laws"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

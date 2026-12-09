@@ -1,7 +1,7 @@
 ---
 id: CAT-PROTOCOL-ENCODING-RECORD-LOG
 title: "Spec 73 §4 specifies a checksummed record log with prefix recovery and two completion laws, but no catalog package implements it, so kv_service still cannot persist its state. Deliver Protocol.Encoding.RecordLog with both laws proved at exact inherited trust and the seven seed rows running in the interpreter"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2
