@@ -4904,6 +4904,128 @@ fn run_fs_open_fixture(
     Ok((result.unwrap(), probe))
 }
 
+#[derive(Default)]
+struct SleepDeadlineProbe {
+    calls: usize,
+    deadline: Option<u64>,
+}
+
+extern "C" fn sleep_deadline_probe_dispatch(
+    host_context: *const std::ffi::c_void,
+    operation: i64,
+    request: *const std::ffi::c_void,
+    request_size: i64,
+    _reply: *mut std::ffi::c_void,
+) -> i64 {
+    let target = ken_host::HostOpV1::ClockSleepUntil;
+    if operation != target as i64 {
+        return -1;
+    }
+    // SAFETY: the invocation owns the live probe until the native run returns.
+    let probe = unsafe { &mut *host_context.cast_mut().cast::<SleepDeadlineProbe>() };
+    probe.calls += 1;
+    let wire = ken_host::host_effect_wire_layout_v1(target).unwrap();
+    if request_size == i64::from(wire.request_size) && !request.is_null() {
+        // SAFETY: field 0 is the deadline word of the size-checked wire record.
+        probe.deadline = Some(unsafe {
+            request.cast::<u8>().add(wire.request_offsets[0] as usize)
+                .cast::<u64>().read_unaligned()
+        });
+    }
+    -1
+}
+
+fn clock_sleep_carried_deadline_fixture(
+    symbols: &crate::NativeProcessSymbols,
+    outer: &str,
+) -> RuntimeExpr {
+    let deadline = |outer: &str| RuntimeExpr::Construct {
+        constructor: outer.to_string(),
+        args: vec![RuntimeExpr::Construct {
+            constructor: symbols.mk_monotonic_instant.clone(),
+            args: vec![RuntimeExpr::Value(RuntimeValue::Int(42.into()))],
+        }],
+    };
+    RuntimeExpr::Call {
+        callee: Box::new(RuntimeExpr::LexicalClosure {
+            captures: vec![RuntimeExpr::Var(1)],
+            params: vec!["deadline".to_string()],
+            // Supply the exact Deadline identity without dispatching a request.
+            body: Box::new(RuntimeExpr::Let {
+                value: Box::new(deadline(&symbols.mk_deadline)),
+                body: Box::new(RuntimeExpr::Let {
+                    value: Box::new(RuntimeExpr::Effect {
+                        bracket_acquire: None,
+                        family: "Clock".to_string(),
+                        operation: ken_host::HostOpV1::ClockSleepUntil,
+                        capability: None,
+                        // The seed is index 0 and the parameter is index 1.
+                        args: vec![RuntimeExpr::Var(1)],
+                    }),
+                    body: Box::new(RuntimeExpr::Construct {
+                        constructor: crate::EXIT_SUCCESS_CONSTRUCTOR.to_string(),
+                        args: Vec::new(),
+                    }),
+                }),
+            }),
+        }),
+        args: vec![deadline(outer)],
+    }
+}
+
+fn run_sleep_deadline_fixture(
+    symbols: &crate::NativeProcessSymbols,
+    outer: &str,
+) -> Result<(i64, SleepDeadlineProbe), CraneliftBackendError> {
+    let mut builder = JITBuilder::with_isa(native_isa().unwrap(), default_libcall_names());
+    builder.symbol("ken_host_dispatch_v1", sleep_deadline_probe_dispatch as *const u8);
+    let profile = crate::boundary_resource_profile::starter_smoke_profile();
+    let compiled = compile_expr_into_module(
+        JITModule::new(builder),
+        "clock_sleep_deadline_dispatch",
+        Linkage::Local,
+        &clock_sleep_carried_deadline_fixture(symbols, outer),
+        &NativeSeedEnvironment::empty(profile.clone()),
+        BTreeMap::new(),
+        None,
+        true,
+        Some(symbols),
+        Some(test_only_distinguished_root_join_plan()),
+        None,
+    )?;
+    let input = BorrowedFixtureValue {
+        kind: 1,
+        tag: 0,
+        data: std::ptr::null(),
+        len: 0,
+    };
+    let mut probe = SleepDeadlineProbe::default();
+    let invocation = RootIngressFixture {
+        process_input: &input,
+        host_context: (&mut probe as *mut SleepDeadlineProbe).cast(),
+        capability: 1_u64 << 32,
+    };
+    let (_, result) = compiled
+        .run_with_profile(Some((&invocation as *const RootIngressFixture).cast()), profile)
+        .unwrap();
+    Ok((result.unwrap(), probe))
+}
+
+/// Durable invariant: ClockSleepUntil dispatches an exact carried Deadline,
+/// but refuses the otherwise identical unary wrapper before host dispatch.
+#[test]
+fn clock_sleep_refuses_wrong_carried_deadline_before_dispatch() {
+    let symbols = crate::NativeProcessSymbols::legacy_prelude();
+    let valid = run_sleep_deadline_fixture(&symbols, &symbols.mk_deadline);
+    let wrong = run_sleep_deadline_fixture(&symbols, "ctor:test::OtherDeadline::Wrap");
+    let (_, valid_probe) = valid.expect("valid Deadline twin must compile");
+    assert_eq!(valid_probe.calls, 1);
+    assert_eq!(valid_probe.deadline, Some(42));
+    let (result, wrong_probe) = wrong.expect("wrong outer tag must reach native execution");
+    assert_eq!(result, -1);
+    assert_eq!(wrong_probe.calls, 0, "wrong outer tag must not dispatch");
+}
+
 /// Deliver an open mode through a closure parameter. The closure captures the
 /// real process capability, while the inner `Let` contributes the expected
 /// `CreatePolicy` identity to the artifact-static table without a host call.
