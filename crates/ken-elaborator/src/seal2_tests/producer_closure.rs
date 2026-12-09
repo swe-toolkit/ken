@@ -340,11 +340,24 @@ fn decoder_surface() -> ElabEnv {
 }
 
 #[cfg(feature = "catalog-unit-tests")]
+fn lifecycle_surface() -> ElabEnv {
+    let mut env = ElabEnv::new().expect("Lifecycle dependency environment");
+    env.elaborate_module_from_roots(&[catalog_packages_dir()], "Application.Service.Lifecycle")
+        .expect("Lifecycle must load with its known dependency environment");
+    env
+}
+
+#[cfg(feature = "catalog-unit-tests")]
 const ENUMERATED_CARRIER_ENVIRONMENTS: &[EnumeratedCarrierEnvironment] = &[
     EnumeratedCarrierEnvironment {
         roots: &["Application/Configuration/Decoder.ken.md"],
         load: decoder_surface,
         loaded_witnesses: &["Application.Configuration.Decoder.decode_config_entries"],
+    },
+    EnumeratedCarrierEnvironment {
+        roots: &["Application/Service/Lifecycle.ken.md"],
+        load: lifecycle_surface,
+        loaded_witnesses: &["Application.Service.Lifecycle.serve"],
     },
     EnumeratedCarrierEnvironment {
         roots: &[
