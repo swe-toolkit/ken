@@ -131,8 +131,8 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
 
 ## Hard stops
 
-§1a count 3 (next trigger at 6; Research called, Architect direction held,
-`evt_2jhs5crdpq570`). Symptom inventory:
+§1a count 4 (next trigger at 6; Research called, Architect direction held,
+`evt_2jhs5crdpq570`; count ruling `evt_pedzd15tby16`). Symptom inventory:
 
 1. computed path construction evades the literal read census; keyed on
    the source spelling of the path.
@@ -141,8 +141,18 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
 3. nested cargo under the inherited target runner (ptrace EPERM) and a
    signal-killed child's exit record rejected by the parser; keyed on the
    traced process tree and strace's record grammar.
+4. hosted tests read inputs that `scripts/ci-read-sets.tsv` does not
+   register (run 48351202504 on `0d5e682f0`; for example
+   `ken-elaborator::r3_c2_source_mixed_branch` reading `crates/ken-runtime`
+   and `crates/ken-cli`); keyed on the read inventory.
 
-§1b count 3 of 3.
+§1b count 4. Shared predicate for entries 3 and 4: the admission data
+(trace grammar, read inventory) was enumerated from the population local
+runs observe, and the audit judges it against the population the hosted
+runner reaches. Closure: measure the inventory against the hosted logs,
+never against local QA. Steps that a red `Test` skips (catalog-unit,
+`Doctests`) contribute no reads to that run's audit, so a run certifies
+the inventory only for the steps that ran.
 
 ## Stop conditions
 
