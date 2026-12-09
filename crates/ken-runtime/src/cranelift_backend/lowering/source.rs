@@ -2831,7 +2831,7 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
         let mut ancestry = control.selected.selected_ancestry.clone();
         ancestry.push(provenance);
         let mut induction_hypotheses =
-            Vec::with_capacity(case.recursive_positions.len());
+            Vec::with_capacity(case.ih_binder_count());
         let ih_slots =
             self.computational_ih_slots_for_case(case, frame.checked_frame_id)?;
         let producer_origin = self.mint_recursor_producer_origin();
@@ -2840,7 +2840,7 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
             path: Px8jProducerPath::SourceMachine,
             origin: producer_origin,
             cursor,
-            siblings: case.recursive_positions.len(),
+            siblings: case.ih_binder_count(),
             parent_scope: control
                 .selected
                 .selected_scope
@@ -2850,12 +2850,8 @@ layer_origin={:?} layer_role={:?} next_top={:?}",
         let parent = control.selected.parent;
         {
             let qold = control.selected.as_active(&control.selected_lineage);
-            for position in case.recursive_positions.iter().rev().copied() {
-                let slot_template_id = case
-                    .recursive_positions
-                    .iter()
-                    .position(|candidate| *candidate == position)
-                    .and_then(|index| ih_slots[index]);
+            for (slot_index, position) in (0..case.ih_binder_count()).rev().zip(case.ih_positions().rev()) {
+                let slot_template_id = ih_slots[slot_index];
                 let induction_hypothesis = self.make_computational_recursor(
                     LoweringOperand::Specialized(
                         args[position]
@@ -3211,6 +3207,7 @@ eliminated_origin: static_origin,
                 record_checked_ih_realization_observation(
                     CheckedIhRealizationObservation::MatchRefusal {
                         site: CheckedIhMatchRefusalSite::SourceMachineSelector,
+                        origin_ordinal: Some(static_origin.observation_ordinal()),
                         operand_kind: _refused.observation_kind(),
                     },
                 );

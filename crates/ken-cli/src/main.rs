@@ -285,6 +285,50 @@ mod capacity_profile_tests {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod borrowed_selector_transition_tests {
+    use super::*;
+    use ken_runtime::{
+        CheckedIhMatchRefusalSite, CheckedIhRealizationObservation,
+        checked_ih_realization_observation_scope,
+    };
+
+    // Transition sentinel (evt_1926189q92qg5). Retire when the borrowed
+    // selector prerequisite lands. The companion CLI integration test pins
+    // the diagnostic, not the operand or the selector occurrence.
+    #[test]
+    fn r3in_refuses_borrowed_native_value_at_exact_source_selector() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/rt_native_nested_inductive_recursion_trap");
+        let out = tempfile::tempdir().expect("temporary native output directory");
+        let scope = checked_ih_realization_observation_scope();
+        let code = native_build_file(
+            Some(fixture.join("r3in.ken").as_os_str()),
+            Some(out.path().as_os_str()),
+            Some(fixture.join("profile.json").as_os_str()),
+            false,
+            None,
+        );
+        let refusals = scope
+            .finish()
+            .into_iter()
+            .filter(|event| matches!(event, CheckedIhRealizationObservation::MatchRefusal { .. }))
+            .collect::<Vec<_>>();
+        assert_eq!(code, 1);
+        assert_eq!(
+            refusals,
+            [CheckedIhRealizationObservation::MatchRefusal {
+                site: CheckedIhMatchRefusalSite::SourceMachineSelector,
+                // D changes the lowered tree's preorder by retaining recursive
+                // calls. This is the same List match formerly at origin 294.
+                origin_ordinal: Some(203),
+                operand_kind: "BorrowedNativeValue",
+            }],
+        );
+        assert!(out.path().read_dir().unwrap().next().is_none());
+    }
+}
+
 fn native_build_file(
     path: Option<&OsStr>,
     output_dir: Option<&OsStr>,

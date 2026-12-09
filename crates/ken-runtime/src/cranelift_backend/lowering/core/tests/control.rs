@@ -2276,12 +2276,14 @@ fn nested_computational_inner_missing_selects_exact_inner_default() {
         constructor: "ctor:fixture::Inner::Hit".to_string(),
         argument_binders: 0,
         recursive_positions: Vec::new(),
+        lifted_host_positions: Vec::new(),
         body: RuntimeExpr::Value(RuntimeValue::Int((1).into())),
     }];
     let outer_cases = vec![crate::RuntimeComputationalMatchCase {
         constructor: "ctor:fixture::Outer::Hit".to_string(),
         argument_binders: 0,
         recursive_positions: Vec::new(),
+        lifted_host_positions: Vec::new(),
         body: RuntimeExpr::Value(RuntimeValue::Int((2).into())),
     }];
     let inner_default = RuntimeTrap {
@@ -2414,6 +2416,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_scope_chain_observation_resul
                     constructor: tree_constructor(layer, "Node"),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Construct {
                         constructor: tree_constructor(layer + 1, "Node"),
                         args: vec![RuntimeExpr::Var(0)],
@@ -2423,6 +2426,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_scope_chain_observation_resul
                     constructor: tree_constructor(layer, "Leaf"),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Construct {
                         constructor: tree_constructor(layer + 1, "Leaf"),
                         args: Vec::new(),
@@ -2442,6 +2446,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_scope_chain_observation_resul
                 constructor: tree_constructor(transform_layers, "Node"),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Let {
                     value: Box::new(RuntimeExpr::Call {
                         callee: Box::new(RuntimeExpr::Var(0)),
@@ -2464,6 +2469,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_scope_chain_observation_resul
                 constructor: tree_constructor(transform_layers, "Leaf"),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: tree_constructor(transform_layers, "Leaf"),
                     args: Vec::new(),
@@ -2515,6 +2521,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_recursive_sibling_result(
                 constructor: node.to_string(),
                 argument_binders: siblings,
                 recursive_positions: (0..siblings).collect(),
+                lifted_host_positions: Vec::new(),
                 body: if siblings == 1 {
                     RuntimeExpr::Call {
                         callee: Box::new(RuntimeExpr::Var(0)),
@@ -2546,6 +2553,7 @@ pub(in crate::cranelift_backend::lowering) fn px8j_recursive_sibling_result(
                 constructor: leaf.to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: leaf_body,
             },
         ],
@@ -2644,12 +2652,14 @@ fn nested_computational_outer_missing_selects_exact_outer_default() {
         constructor: "ctor:fixture::Inner::Hit".to_string(),
         argument_binders: 0,
         recursive_positions: Vec::new(),
+        lifted_host_positions: Vec::new(),
         body: RuntimeExpr::Value(RuntimeValue::Int((1).into())),
     }];
     let outer_cases = vec![crate::RuntimeComputationalMatchCase {
         constructor: "ctor:fixture::Outer::Hit".to_string(),
         argument_binders: 0,
         recursive_positions: Vec::new(),
+        lifted_host_positions: Vec::new(),
         body: RuntimeExpr::Value(RuntimeValue::Int((2).into())),
     }];
     let inner_default = RuntimeTrap {
@@ -3698,6 +3708,7 @@ fn computational_match_declaration_ref_emits_and_runs_the_declaration_owned_unit
             constructor: "ctor:fixture::Row2::Node".to_string(),
             argument_binders: 1,
             recursive_positions: Vec::new(),
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::DeclarationRef {
                 symbol: symbol.clone(),
             },
@@ -4088,6 +4099,7 @@ fn d1_ret_vis_producer(captures: Vec<RuntimeExpr>) -> RuntimeExpr {
             constructor: vis.to_string(),
             argument_binders: 2,
             recursive_positions: vec![1],
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Var(0),
         }],
         default: RuntimeTrap {
@@ -4180,12 +4192,14 @@ fn a_direct_source_of_another_constructor_is_outside_the_selected_bucket() {
                 constructor: "ctor:fixture::ITree::Ret".to_string(),
                 argument_binders: 1,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Var(0),
             },
             crate::RuntimeComputationalMatchCase {
                 constructor: "ctor:fixture::ITree::Vis".to_string(),
                 argument_binders: 2,
                 recursive_positions: vec![1],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Var(0),
             },
         ],

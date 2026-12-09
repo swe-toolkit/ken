@@ -33,7 +33,9 @@
 //!   exercises a pure recursive closure passed to a recursive higher-order helper.
 //! - **Refusal rows**: `o1` pins N0001 for the residual where the recursive
 //!   callee's emission arity is smaller than its checked arity. Hand-eta `o1e`
-//!   reaches N0003 for the two-argument call to a unary emission. `h1`–`h3`,
+//!   reaches the same refusal: no recursive callee is first-unfolded, so the
+//!   eta spelling does not change the call in `main`. `e0_three` is the
+//!   two-parameter emission-arity control. `h1`–`h3`,
 //!   `j1`, and `l1` pin E0079 `[host_computation_argument]`; `h6` pins E0079
 //!   `[host_answer_member_not_performed]` without an argument that performs.
 //!
@@ -69,9 +71,6 @@ use std::process::{Command, Output};
 const FIRST_ARGUMENT: &str = "abcd";
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
-
-const EMISSION_ARITY_REFUSAL: &str = "ObjectEmission/checked_process_object: unsupported \
-    runtime-IR lowering: Call: closure expects 1 args but call provides 2";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -314,10 +313,11 @@ fn o1_overapplied_suc() {
     assert_build_refuses("o1_overapplied_suc", "N0001", "Call: callee is not a closure", 3, "w");
 }
 
-/// Promise class: transition sentinel, retired by native emission-arity
-/// over-application. Writing the eta lambda explicitly exposes a two-argument
-/// call to the unary emission; native lowering still refuses that call.
+/// Promise class: transition sentinel, retired by native over-application
+/// of an emission-saturated call. No recursive callee is first-unfolded, so
+/// the eta spelling leaves the call in `main` unchanged and reaches o1's
+/// refusal. `e0_three` is the emission-arity control, not the N0001 text.
 #[test]
 fn o1e_hand_eta_control() {
-    assert_build_refuses("o1e_hand_eta_control", "N0003", EMISSION_ARITY_REFUSAL, 3, "w");
+    assert_build_refuses("o1e_hand_eta_control", "N0001", "Call: callee is not a closure", 3, "w");
 }

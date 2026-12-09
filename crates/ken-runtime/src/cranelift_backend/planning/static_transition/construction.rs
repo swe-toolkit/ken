@@ -972,7 +972,7 @@ impl<'src> Planner<'src> {
                     .map(|case| {
                         (
                             &case.body,
-                            case.argument_binders + case.recursive_positions.len(),
+                            case.argument_binders + case.ih_binder_count(),
                         )
                     })
                     .collect::<Vec<_>>();

@@ -1470,6 +1470,7 @@ pub(crate) struct CheckedComputationalIHSlotSeed {
     pub constructor: StableSymbol,
     pub recursive_position: usize,
     pub method_binder_ordinal: usize,
+    pub target: ken_runtime::CheckedComputationalIHSlotTarget,
     pub local_telescope: Vec<ken_runtime::CheckedAnswerInterfaceV1>,
     pub ih_interface: ken_runtime::CheckedAnswerInterfaceV1,
 }
@@ -2066,6 +2067,7 @@ impl NativeLoweringPlanCollector {
                 })?;
                 if seed.constructor != branch.constructor.symbol
                     || seed.recursive_position != recursive_position
+                    || seed.target != ken_runtime::CheckedComputationalIHSlotTarget::SameFrame
                 {
                     return Err(expression_lowering_error(
                         owner,
@@ -2097,14 +2099,11 @@ impl NativeLoweringPlanCollector {
             .checked_add(1)
             .expect("compiler-private computational match ordinal exhausted");
         let mut result = Vec::with_capacity(view.branches.len());
-        for (branch_ordinal, branch) in view.branches.iter().enumerate() {
+        for branch_ordinal in 0..view.branches.len() {
             let runtime_constructor = view.runtime_constructor(branch_ordinal);
             let mut branch_slots = Vec::with_capacity(runtime_constructor.recursive_positions.len());
-            let source_ordinals = branch.constructor.ih_positions().into_iter().enumerate()
-                .filter(|(_, p)| branch.constructor.recursive_positions.contains(p))
-                .map(|(ordinal, _)| ordinal);
-            for (method_binder_ordinal, recursive_position) in source_ordinals
-                .zip(runtime_constructor.recursive_positions.iter().copied())
+            for (method_binder_ordinal, recursive_position, target) in
+                view.computational_slots(branch_ordinal, owner)
             {
                 let key = (
                     owner.clone(),
@@ -2127,6 +2126,7 @@ impl NativeLoweringPlanCollector {
                 })?;
                 if seed.constructor != runtime_constructor.symbol
                     || seed.recursive_position != recursive_position
+                    || seed.target != target
                 {
                     return Err(expression_lowering_error(
                         owner,
@@ -2360,6 +2360,7 @@ struct OrientedSubcontinuationPlanCollector {
 
 struct PendingOrientedFrame {
     frame_id: u64,
+    host_match_ordinal: Option<u64>,
     segment_site_id: u64,
     declaration: String,
     checked_occurrence_path: Vec<u64>,
@@ -2400,6 +2401,7 @@ impl OrientedSubcontinuationPlanCollector {
             .insert(frame_id, input_interface.clone());
         Ok(Some(PendingOrientedFrame {
             frame_id,
+            host_match_ordinal: view.lifted_host_match_ordinal,
             segment_site_id,
             declaration: owner.to_string(),
             checked_occurrence_path: path.to_vec(),
@@ -2434,6 +2436,7 @@ impl OrientedSubcontinuationPlanCollector {
             declaration: pending.declaration,
             checked_occurrence_path: pending.checked_occurrence_path,
             semantic_position,
+            host_match_ordinal: pending.host_match_ordinal,
             input_interface: pending.input_interface,
             output_interface: pending.output_interface,
             runtime_frame_fingerprint,
@@ -2575,6 +2578,13 @@ impl OrientedSubcontinuationPlanCollector {
                 .iter()
                 .find(|frame| frame.frame_id == frame_id)
                 .expect("computational IH slot frame exists");
+            let callee = match &seed.target {
+                ken_runtime::CheckedComputationalIHSlotTarget::SameFrame => frame,
+                ken_runtime::CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
+                    ken_runtime::compiler_private_lifted_host_frame(&self.frames, frame_id, owner, *host_match_ordinal)
+                        .unwrap_or(frame) // Plan validation rejects an unresolved lexical target.
+                }
+            };
             let mut slot = ken_runtime::CheckedComputationalIHSlotTemplateV1 {
                 slot_template_id: seed.slot_template_id,
                 declaration: seed.owner.to_string(),
@@ -2584,12 +2594,13 @@ impl OrientedSubcontinuationPlanCollector {
                 constructor: seed.constructor.to_string(),
                 recursive_position: seed.recursive_position as u64,
                 method_binder_ordinal: seed.method_binder_ordinal as u64,
+                target: seed.target,
                 local_telescope: seed.local_telescope,
                 ih_interface: seed.ih_interface,
                 segment_site_id: frame.segment_site_id,
-                frame_templates: vec![frame_id],
-                input_interface: frame.input_interface.clone(),
-                output_interface: frame.output_interface.clone(),
+                frame_templates: vec![callee.frame_id],
+                input_interface: callee.input_interface.clone(),
+                output_interface: callee.output_interface.clone(),
                 runtime_marker_locations: Vec::new(),
                 occurrence_binding_fingerprint: 0,
             };
@@ -3857,14 +3868,13 @@ fn lower_body_term_with_plans(
                 erased_parameters.push(*erased_parameter);
                 body = inner;
             }
-            // A checked-IH template is bound to its declaring symbol and its
-            // Runtime marker locations. Inlining that declaration here would
-            // transplant the same checked occurrence into the caller while the
-            // standalone declaration is also emitted, giving one affine
-            // template two declaration owners. Keep the complete application
-            // as a declaration call; no operand or call identity is inferred.
+            // Recursion admission belongs to the callee, independently of
+            // whether it owns an IH template or this walk carries plans. A
+            // template-owning callee also keeps its separate emission so its
+            // affine Runtime markers do not move into the caller.
+            let recursive_callee = admitted_recursive_member(semantic, symbol);
             if erased_parameters.len() == arguments.len()
-                && native_plans.owner_has_computational_ih(symbol)
+                && (recursive_callee || native_plans.owner_has_computational_ih(symbol))
             {
                 let mut args = Vec::with_capacity(arguments.len());
                 for (index, (argument, erased)) in
@@ -3902,9 +3912,7 @@ fn lower_body_term_with_plans(
                     args,
                 });
             }
-            if erased_parameters.len() == arguments.len()
-                && !admitted_recursive_member(semantic, symbol)
-            {
+            if erased_parameters.len() == arguments.len() {
                 if stack.contains(symbol) {
                     return Err(expression_lowering_error(
                         root,
@@ -4329,10 +4337,11 @@ fn lower_body_term_with_plans(
                     .into_iter()
                     .map(|(_, path)| path)
                     .collect::<Vec<_>>();
-                let (method, source_binders, mut remap) = enter_match_branch(
+                let (method, source_binders, mut remap) = enter_match_branch_with_lifted_positions(
                     &branch.method,
                     &branch.constructor,
                     constructor,
+                    view.lifted_host_positions(branch_index),
                     computational,
                     slot_templates.clone(),
                     view.convoy_erased_proof_binder,
@@ -4374,7 +4383,7 @@ fn lower_body_term_with_plans(
                         body: Box::new(body),
                     }
                 };
-                cases.push((constructor, body));
+                cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &owner), body));
             }
             let default = RuntimeTrap {
                 code: RuntimeTrapCode::PatternMatchFailure,
@@ -4385,10 +4394,11 @@ fn lower_body_term_with_plans(
                     scrutinee,
                     cases: cases
                         .into_iter()
-                        .map(|(constructor, body)| RuntimeComputationalMatchCase {
+                        .map(|(constructor, lifted_host_positions, body)| RuntimeComputationalMatchCase {
                             constructor: constructor.symbol.to_string(),
                             argument_binders: constructor.argument_count,
                             recursive_positions: constructor.recursive_positions.clone(),
+                            lifted_host_positions,
                             body,
                         })
                         .collect(),
@@ -4399,7 +4409,7 @@ fn lower_body_term_with_plans(
                     scrutinee,
                     cases: cases
                         .into_iter()
-                        .map(|(constructor, body)| RuntimeMatchCase {
+                        .map(|(constructor, _, body)| RuntimeMatchCase {
                             constructor: constructor.symbol.to_string(),
                             binders: constructor.argument_count,
                             body,
@@ -4748,10 +4758,11 @@ fn lower_checked_host_computation(
                 .into_iter()
                 .map(|(_, path)| path)
                 .collect::<Vec<_>>();
-            let (method, source_binders, remap) = enter_match_branch(
+            let (method, source_binders, remap) = enter_match_branch_with_lifted_positions(
                 &branch.method,
                 &branch.constructor,
                 constructor,
+                view.lifted_host_positions(branch_index),
                 computational,
                 slot_templates.clone(),
                 view.convoy_erased_proof_binder,
@@ -4784,7 +4795,7 @@ fn lower_checked_host_computation(
                     body: Box::new(body),
                 }
             };
-            cases.push((constructor, body));
+            cases.push((constructor, runtime_lifted_host_positions(view, branch_index, &owner), body));
         }
         let default = RuntimeTrap {
             code: RuntimeTrapCode::PatternMatchFailure,
@@ -4795,10 +4806,11 @@ fn lower_checked_host_computation(
                 scrutinee: Box::new(scrutinee),
                 cases: cases
                     .into_iter()
-                    .map(|(constructor, body)| RuntimeComputationalMatchCase {
+                    .map(|(constructor, lifted_host_positions, body)| RuntimeComputationalMatchCase {
                         constructor: constructor.symbol.to_string(),
                         argument_binders: constructor.argument_count,
                         recursive_positions: constructor.recursive_positions.clone(),
+                        lifted_host_positions,
                         body,
                     })
                     .collect(),
@@ -4809,7 +4821,7 @@ fn lower_checked_host_computation(
                 scrutinee: Box::new(scrutinee),
                 cases: cases
                     .into_iter()
-                    .map(|(constructor, body)| RuntimeMatchCase {
+                    .map(|(constructor, _, body)| RuntimeMatchCase {
                         constructor: constructor.symbol.to_string(),
                         binders: constructor.argument_count,
                         body,
@@ -6535,7 +6547,8 @@ fn lower_body_term_inner(
                 body = inner;
             }
             if erased_parameters.len() == arguments.len() {
-                if stack.contains(symbol) {
+                let recursive_callee = admitted_recursive_member(semantic, symbol);
+                if !recursive_callee && stack.contains(symbol) {
                     return Err(expression_lowering_error(
                         root_symbol,
                         "direct_call_cycle",
@@ -6563,6 +6576,14 @@ fn lower_body_term_inner(
                             branch_remap,
                         )?);
                     }
+                }
+                if recursive_callee {
+                    return Ok(RuntimeExpr::Call {
+                        callee: Box::new(RuntimeExpr::DeclarationRef {
+                            symbol: symbol.to_string(),
+                        }),
+                        args: values,
+                    });
                 }
                 let mut inner_remap = branch_remap.cloned().unwrap_or_default();
                 for erased in &erased_parameters {
@@ -6639,6 +6660,11 @@ fn lower_body_term_inner(
         ))),
         CheckedCoreBodyTerm::DirectDeclarationCall { symbol, level_args } => {
             reject_level_args(root_symbol, level_args)?;
+            if admitted_recursive_member(semantic, symbol) && declarations.contains_key(symbol) {
+                return Ok(RuntimeExpr::DeclarationRef {
+                    symbol: symbol.to_string(),
+                });
+            }
             if stack.contains(symbol) {
                 return Err(expression_lowering_error(
                     root_symbol,
@@ -7115,6 +7141,7 @@ fn shift_runtime_vars(expr: RuntimeExpr, by: u32, cutoff: u32) -> RuntimeExpr {
                         constructor: case.constructor,
                         argument_binders: case.argument_binders,
                         recursive_positions: case.recursive_positions,
+                        lifted_host_positions: case.lifted_host_positions,
                         body: shift_runtime_vars(case.body, by, cutoff + binders as u32),
                     }
                 })
@@ -8141,6 +8168,18 @@ fn checked_match_borrowed_lane(
     Ok(BorrowedLaneAdmission::ByCaseFamily)
 }
 
+fn runtime_lifted_host_positions(
+    view: &checked_core::CheckedCoreMatchView,
+    branch: usize,
+    owner: &StableSymbol,
+) -> Vec<ken_runtime::RuntimeLiftedHostPosition> {
+    view.lifted_host_positions(branch).iter().map(|leaf| ken_runtime::RuntimeLiftedHostPosition {
+        source_position: leaf.source_position,
+        owner: owner.to_string(),
+        host_match_ordinal: leaf.host_match_ordinal,
+    }).collect()
+}
+
 fn lower_match_view(
     view: &checked_core::CheckedCoreMatchView,
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
@@ -8182,10 +8221,11 @@ fn lower_match_view(
             &constructor.constructor_lowerability,
             "constructor_lowerability_blocked",
         )?;
-        let (body, source_binder_count, mut remap) = enter_match_branch(
+        let (body, source_binder_count, mut remap) = enter_match_branch_with_lifted_positions(
             &branch.method,
             &branch.constructor,
             constructor,
+            view.lifted_host_positions(branch_index),
             computational,
             Vec::new(),
             view.convoy_erased_proof_binder,
@@ -8203,6 +8243,7 @@ fn lower_match_view(
         }
         cases.push((
             constructor,
+            runtime_lifted_host_positions(view, branch_index, stack.last().unwrap_or(root_symbol)),
             lower_body_term_inner(
                 body,
                 declarations,
@@ -8223,10 +8264,11 @@ fn lower_match_view(
             scrutinee,
             cases: cases
                 .into_iter()
-                .map(|(constructor, body)| RuntimeComputationalMatchCase {
+                .map(|(constructor, lifted_host_positions, body)| RuntimeComputationalMatchCase {
                     constructor: constructor.symbol.to_string(),
                     argument_binders: constructor.argument_count,
                     recursive_positions: constructor.recursive_positions.clone(),
+                    lifted_host_positions,
                     body,
                 })
                 .collect(),
@@ -8237,7 +8279,7 @@ fn lower_match_view(
             scrutinee,
             cases: cases
                 .into_iter()
-                .map(|(constructor, body)| RuntimeMatchCase {
+                .map(|(constructor, _, body)| RuntimeMatchCase {
                     constructor: constructor.symbol.to_string(),
                     binders: constructor.argument_count,
                     body,
@@ -8325,10 +8367,26 @@ fn peel_match_branch_method<'a>(
 /// and its methods' binders for them alias those slots. Any other method with
 /// too few binders keeps the arity refusal. Returns the body, the number of
 /// source binders peeled, and the remap for the body.
+#[cfg(test)]
 fn enter_match_branch<'a>(
     method: &'a CheckedCoreBodyTerm,
     constructor: &checked_core::CheckedCoreConstructorView,
     runtime_constructor: &checked_core::CheckedCoreConstructorView,
+    computational: bool,
+    recursive_slot_templates: Vec<u64>,
+    convoy: bool,
+    branch_remap: Option<&BranchBinderRemap>,
+    root_symbol: &StableSymbol,
+) -> Result<(&'a CheckedCoreBodyTerm, usize, BranchBinderRemap), ErasureError> {
+    enter_match_branch_with_lifted_positions(method, constructor, runtime_constructor, &[], computational,
+        recursive_slot_templates, convoy, branch_remap, root_symbol)
+}
+
+fn enter_match_branch_with_lifted_positions<'a>(
+    method: &'a CheckedCoreBodyTerm,
+    constructor: &checked_core::CheckedCoreConstructorView,
+    runtime_constructor: &checked_core::CheckedCoreConstructorView,
+    lifted: &[checked_core::CheckedLiftedHostPosition],
     computational: bool,
     recursive_slot_templates: Vec<u64>,
     convoy: bool,
@@ -8390,17 +8448,24 @@ fn enter_match_branch<'a>(
     }
     let source_fields = peeled.min(argument_count);
     let mut next_runtime = 0;
-    let recursive_ordinals = constructor.ih_positions().iter().map(|position| {
+    let suffix_start = if lifted.is_empty() { argument_count } else { runtime_constructor.argument_count };
+    let mut evidence_ordinals = vec![None; argument_count - suffix_start];
+    let direct_ordinals = constructor.ih_positions().iter().map(|position| {
         (computational && constructor.recursive_positions.contains(position)).then(|| {
             let ordinal = next_runtime;
             next_runtime += 1;
             ordinal
         })
-    }).collect();
+    }).collect::<Vec<_>>();
+    for leaf in lifted {
+        evidence_ordinals[leaf.evidence_binder - suffix_start] = Some(next_runtime);
+        next_runtime += 1;
+    }
+    evidence_ordinals.extend(direct_ordinals);
     let remap = base.enter_match_fields(
-        if peeled < binders { source_fields } else { argument_count },
+        if peeled < binders { source_fields } else { suffix_start },
         runtime_constructor.argument_count,
-        recursive_ordinals,
+        evidence_ordinals,
         recursive_slot_templates,
     );
     let runtime_binders = runtime_constructor.argument_count + next_runtime;
@@ -9635,6 +9700,7 @@ mod px7l_tests {
             constructor,
             recursive_position: 0,
             method_binder_ordinal: 0,
+            target: ken_runtime::CheckedComputationalIHSlotTarget::SameFrame,
             local_telescope: Vec::new(),
             ih_interface: test_answer_interface(),
         };
@@ -9722,6 +9788,7 @@ mod px7l_tests {
             constructor,
             recursive_position: 0,
             method_binder_ordinal: 0,
+            target: ken_runtime::CheckedComputationalIHSlotTarget::SameFrame,
             local_telescope: Vec::new(),
             ih_interface: test_answer_interface(),
         };
@@ -9751,6 +9818,7 @@ mod px7l_tests {
                 declaration: owner.to_string(),
                 checked_occurrence_path: vec![0],
                 semantic_position: 0,
+                host_match_ordinal: None,
                 input_interface: test_answer_interface(),
                 output_interface: test_answer_interface(),
                 runtime_frame_fingerprint: 0,
@@ -9955,6 +10023,7 @@ mod px7l_tests {
             constructor: constructor.clone(),
             argument_binders: 1,
             recursive_positions: vec![0],
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::CheckedComputationalIHSlots {
                 slot_template_ids: vec![7],
                 checked_occurrence_paths: vec![vec![0]],
@@ -10376,6 +10445,7 @@ mod px7l_tests {
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         }
     }
 
@@ -10483,6 +10553,7 @@ mod px7l_tests {
             target_index_count: 0,
             recursive_positions: Vec::new(),
             lifted_ih_positions: Vec::new(),
+            support_evidence: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         }
@@ -10810,6 +10881,7 @@ mod px7l_tests {
             computational_recursive_hypotheses: false,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         })
     }
 

@@ -852,8 +852,36 @@ pub struct RuntimeComputationalMatchCase {
     pub constructor: RuntimeSymbol,
     pub argument_binders: usize,
     pub recursive_positions: Vec<usize>,
+    pub lifted_host_positions: Vec<RuntimeLiftedHostPosition>,
     pub body: RuntimeExpr,
 }
+
+/// Compiler-only target identity; this is not a runtime value or an ABI word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckedComputationalIHSlotTarget {
+    SameFrame,
+    LiftedHost { owner: RuntimeSymbol, host_match_ordinal: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuntimeLiftedHostPosition {
+    pub source_position: usize,
+    pub owner: RuntimeSymbol,
+    pub host_match_ordinal: u64,
+}
+
+impl RuntimeComputationalMatchCase {
+    pub fn ih_binder_count(&self) -> usize {
+        self.recursive_positions.len() + self.lifted_host_positions.len()
+    }
+
+    pub fn ih_positions(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+        self.recursive_positions.iter().copied().chain(
+            self.lifted_host_positions.iter().map(|leaf| leaf.source_position),
+        )
+    }
+}
+
 
 /// The closure-free **header** of one ordinary eliminator case.
 ///
@@ -884,6 +912,7 @@ pub struct ComputationalFrameHeader<'a> {
     pub constructor: &'a RuntimeSymbol,
     pub argument_binders: usize,
     pub recursive_positions: &'a [usize],
+    pub lifted_host_positions: &'a [RuntimeLiftedHostPosition],
 }
 
 /// The fingerprint core's **only** input shape, and its explicit
@@ -1041,6 +1070,15 @@ pub fn compiler_private_match_frame_header_fingerprint(
                 for position in header.recursive_positions {
                     push_u64(&mut encoded, *position as u64);
                 }
+                if !header.lifted_host_positions.is_empty() {
+                    push_len_prefixed(&mut encoded, b"lifted_host_positions");
+                    push_u64(&mut encoded, header.lifted_host_positions.len() as u64);
+                    for position in header.lifted_host_positions {
+                        push_u64(&mut encoded, position.source_position as u64);
+                        push_len_prefixed(&mut encoded, position.owner.as_bytes());
+                        push_u64(&mut encoded, position.host_match_ordinal);
+                    }
+                }
             }
         }
     }
@@ -1089,6 +1127,7 @@ pub fn compiler_private_computational_match_frame_fingerprint(
             constructor: &case.constructor,
             argument_binders: case.argument_binders,
             recursive_positions: &case.recursive_positions,
+            lifted_host_positions: &case.lifted_host_positions,
         })
         .collect::<Vec<_>>();
     compiler_private_match_frame_header_fingerprint(
@@ -1469,6 +1508,7 @@ mod tests {
             constructor: constructor.to_string(),
             argument_binders,
             recursive_positions,
+            lifted_host_positions: Vec::new(),
             body,
         }
     }

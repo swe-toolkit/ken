@@ -413,6 +413,7 @@ fn d8m_witness(frame_id: u64) -> RuntimeExpr {
                 constructor: constructor.to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(4)),
                     args: vec![RuntimeExpr::Var(1)],
@@ -440,12 +441,14 @@ fn d8m_witness(frame_id: u64) -> RuntimeExpr {
                 constructor: wrap.to_string(),
                 argument_binders: 2,
                 recursive_positions: vec![1],
+                lifted_host_positions: Vec::new(),
                 body: marked_bridge,
             },
             crate::RuntimeComputationalMatchCase {
                 constructor: done.to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: unit(),
             },
         ],
@@ -478,6 +481,7 @@ fn d8m_plan(expr: &RuntimeExpr, frame_id: u64) -> crate::OrientedSubcontinuation
         declaration: "<entry>".to_string(),
         checked_occurrence_path: vec![frame_id],
         semantic_position: 0,
+        host_match_ordinal: None,
         input_interface: oriented_test_interface(1),
         output_interface: oriented_test_interface(2),
         runtime_frame_fingerprint:
@@ -734,6 +738,7 @@ fn strip_bridge_marker(expr: &RuntimeExpr, wrap_nonmatch: bool) -> RuntimeExpr {
         constructor: cases[0].constructor.clone(),
         argument_binders: cases[0].argument_binders,
         recursive_positions: cases[0].recursive_positions.clone(),
+        lifted_host_positions: cases[0].lifted_host_positions.clone(),
         body: rebuilt,
     };
     RuntimeExpr::Let {
@@ -799,6 +804,7 @@ fn add_ih_slot_markers_with(
             constructor: case.constructor.clone(),
             argument_binders: case.argument_binders,
             recursive_positions: case.recursive_positions.clone(),
+            lifted_host_positions: case.lifted_host_positions.clone(),
             body: RuntimeExpr::CheckedComputationalIHSlots {
                 slot_template_ids: vec![slot_template_id],
                 checked_occurrence_paths: vec![vec![checked_occurrence_tag]],
@@ -811,6 +817,7 @@ fn add_ih_slot_markers_with(
         constructor: cases[0].constructor.clone(),
         argument_binders: cases[0].argument_binders,
         recursive_positions: cases[0].recursive_positions.clone(),
+        lifted_host_positions: cases[0].lifted_host_positions.clone(),
         body: RuntimeExpr::CheckedSubcontinuationFrame {
             frame_id: *frame_id,
             body: Box::new(RuntimeExpr::ComputationalMatch {
@@ -880,6 +887,7 @@ pub(in crate::cranelift_backend::lowering) fn d8n_compile() -> Option<CraneliftB
         constructor: "ctor:prelude::Result::Ok".to_string(),
         recursive_position: 0,
         method_binder_ordinal: 4,
+        target: crate::CheckedComputationalIHSlotTarget::SameFrame,
         local_telescope: Vec::new(),
         ih_interface: oriented_test_interface(1),
         segment_site_id: 9,
@@ -1851,6 +1859,7 @@ fn d8m_two_occurrence_plan(
                 declaration: D8M2_SYMBOL.to_string(),
                 checked_occurrence_path: vec![occurrence.frame_id],
                 semantic_position: position as u64,
+                host_match_ordinal: None,
                 input_interface: oriented_test_interface(1),
                 output_interface: oriented_test_interface(2),
                 runtime_frame_fingerprint:
@@ -1874,6 +1883,7 @@ fn d8m_two_occurrence_plan(
             constructor: "ctor:prelude::Result::Ok".to_string(),
             recursive_position: 0,
             method_binder_ordinal: 4,
+            target: crate::CheckedComputationalIHSlotTarget::SameFrame,
             local_telescope: Vec::new(),
             ih_interface: oriented_test_interface(1),
             // The segment of the frame this slot binds to, not of the occurrence
@@ -2007,6 +2017,7 @@ fn d8m_reshape_second_bridge(body: &RuntimeExpr) -> RuntimeExpr {
         constructor: cases[0].constructor.clone(),
         argument_binders: cases[0].argument_binders,
         recursive_positions: cases[0].recursive_positions.clone(),
+        lifted_host_positions: cases[0].lifted_host_positions.clone(),
         body: RuntimeExpr::CheckedSubcontinuationFrame {
             frame_id: *frame_id,
             body: Box::new(RuntimeExpr::ComputationalMatch {
@@ -2697,6 +2708,7 @@ fn d8m_ordinary_bridge_witness() -> RuntimeExpr {
         constructor: cases[0].constructor.clone(),
         argument_binders: cases[0].argument_binders,
         recursive_positions: cases[0].recursive_positions.clone(),
+        lifted_host_positions: cases[0].lifted_host_positions.clone(),
         body: ordinary,
     };
     RuntimeExpr::Let {
@@ -5401,6 +5413,7 @@ fn d8f_witness_with(with_ordinary_call: bool, perturbation: D8fPerturbation) -> 
                 constructor: case.constructor.clone(),
                 argument_binders: case.argument_binders,
                 recursive_positions: case.recursive_positions.clone(),
+                lifted_host_positions: case.lifted_host_positions.clone(),
                 body: RuntimeExpr::CheckedComputationalIHSlots {
                     slot_template_ids: slot_template_ids.clone(),
                     checked_occurrence_paths: checked_occurrence_paths.clone(),
@@ -5419,6 +5432,7 @@ fn d8f_witness_with(with_ordinary_call: bool, perturbation: D8fPerturbation) -> 
         constructor: cases[0].constructor.clone(),
         argument_binders: cases[0].argument_binders,
         recursive_positions: cases[0].recursive_positions.clone(),
+        lifted_host_positions: cases[0].lifted_host_positions.clone(),
         body: RuntimeExpr::CheckedSubcontinuationFrame {
             frame_id: *frame_id,
             body: Box::new(RuntimeExpr::ComputationalMatch {
@@ -5626,6 +5640,7 @@ fn d8f_plan_with(
         constructor: "ctor:prelude::Result::Ok".to_string(),
         recursive_position: 0,
         method_binder_ordinal: 4,
+        target: crate::CheckedComputationalIHSlotTarget::SameFrame,
         local_telescope: Vec::new(),
         ih_interface: oriented_test_interface(1),
         segment_site_id: 9,

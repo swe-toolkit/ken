@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::fnv1a_64;
+use crate::{fnv1a_64, CheckedComputationalIHSlotTarget};
 
 pub const ORIENTED_SUBCONTINUATION_PLAN_V1_HEADER: &[u8] = b"OrientedSubcontinuationPlanV1\0";
 pub const CHECKED_ANSWER_INTERFACE_V1_HEADER: &[u8] = b"CheckedAnswerInterfaceV1\0";
@@ -45,6 +45,7 @@ pub struct OrientedSubcontinuationFramePlanV1 {
     pub declaration: String,
     pub checked_occurrence_path: Vec<u64>,
     pub semantic_position: u64,
+    pub host_match_ordinal: Option<u64>,
     pub input_interface: CheckedAnswerInterfaceV1,
     pub output_interface: CheckedAnswerInterfaceV1,
     pub runtime_frame_fingerprint: u64,
@@ -88,6 +89,7 @@ pub struct CheckedComputationalIHSlotTemplateV1 {
     pub constructor: String,
     pub recursive_position: u64,
     pub method_binder_ordinal: u64,
+    pub target: CheckedComputationalIHSlotTarget,
     pub local_telescope: Vec<CheckedAnswerInterfaceV1>,
     pub ih_interface: CheckedAnswerInterfaceV1,
     pub segment_site_id: u64,
@@ -182,7 +184,7 @@ impl OrientedSubcontinuationPlanV1 {
     /// A `4`-encoded plan does not carry that length prefix, so decoding one
     /// under these rules would read the following field as a count. The version
     /// is what turns that into a refusal instead of a misparse.
-    pub const REPRESENTATION_RULE_VERSION: u32 = 5;
+    pub const REPRESENTATION_RULE_VERSION: u32 = 6;
 
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut out = ORIENTED_SUBCONTINUATION_PLAN_V1_HEADER.to_vec();
@@ -197,6 +199,7 @@ impl OrientedSubcontinuationPlanV1 {
                 put_u64(&mut out, *value);
             }
             put_u64(&mut out, frame.semantic_position);
+            put_host_match_ordinal(&mut out, frame.host_match_ordinal);
             put_bytes(&mut out, &frame.input_interface.canonical);
             put_bytes(&mut out, &frame.output_interface.canonical);
             put_u64(&mut out, frame.runtime_frame_fingerprint);
@@ -253,6 +256,7 @@ impl OrientedSubcontinuationPlanV1 {
             put_bytes(&mut out, slot.constructor.as_bytes());
             put_u64(&mut out, slot.recursive_position);
             put_u64(&mut out, slot.method_binder_ordinal);
+            put_ih_slot_target(&mut out, &slot.target);
             put_u64(&mut out, slot.local_telescope.len() as u64);
             for entry in &slot.local_telescope {
                 put_bytes(&mut out, &entry.canonical);
@@ -327,6 +331,11 @@ impl OrientedSubcontinuationPlanV1 {
                 checked_occurrence_path.push(take_u64(&mut bytes)?);
             }
             let semantic_position = take_u64(&mut bytes)?;
+            let host_match_ordinal = match take_plan_tag(&mut bytes)? {
+                0 => None,
+                1 => Some(take_u64(&mut bytes)?),
+                _ => return Err("invalid checked host match ordinal tag"),
+            };
             let input_interface = CheckedAnswerInterfaceV1::new(take_bytes(&mut bytes)?.to_vec())?;
             let output_interface = CheckedAnswerInterfaceV1::new(take_bytes(&mut bytes)?.to_vec())?;
             let runtime_frame_fingerprint = take_u64(&mut bytes)?;
@@ -346,6 +355,7 @@ impl OrientedSubcontinuationPlanV1 {
                 declaration,
                 checked_occurrence_path,
                 semantic_position,
+                host_match_ordinal,
                 input_interface,
                 output_interface,
                 runtime_frame_fingerprint,
@@ -440,6 +450,15 @@ impl OrientedSubcontinuationPlanV1 {
                 .map_err(|_| "computational IH slot constructor is not UTF-8")?;
             let recursive_position = take_u64(&mut bytes)?;
             let method_binder_ordinal = take_u64(&mut bytes)?;
+            let target = match take_plan_tag(&mut bytes)? {
+                0 => CheckedComputationalIHSlotTarget::SameFrame,
+                1 => CheckedComputationalIHSlotTarget::LiftedHost {
+                    owner: String::from_utf8(take_bytes(&mut bytes)?.to_vec())
+                        .map_err(|_| "checked lifted host owner is not UTF-8")?,
+                    host_match_ordinal: take_u64(&mut bytes)?,
+                },
+                _ => return Err("invalid checked computational IH slot target tag"),
+            };
             let telescope_len = usize::try_from(take_u64(&mut bytes)?)
                 .map_err(|_| "computational IH slot telescope length overflows usize")?;
             let mut local_telescope = Vec::with_capacity(telescope_len);
@@ -469,6 +488,7 @@ impl OrientedSubcontinuationPlanV1 {
                 constructor,
                 recursive_position,
                 method_binder_ordinal,
+                target,
                 local_telescope,
                 ih_interface,
                 segment_site_id,
@@ -617,10 +637,23 @@ impl OrientedSubcontinuationPlanV1 {
             if !slot_ids.insert(slot.slot_template_id) {
                 return Err("OrientedSubcontinuationPlanV1 repeats a computational IH slot");
             }
-            if slot.frame_templates.is_empty()
-                || !slot.frame_templates.contains(&slot.frame_template_id)
-            {
-                return Err("computational IH slot has no exact frame template");
+            match &slot.target {
+                CheckedComputationalIHSlotTarget::SameFrame => {
+                    if !slot.frame_templates.contains(&slot.frame_template_id) {
+                        return Err("computational IH slot has no exact frame template");
+                    }
+                }
+                CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
+                    if slot.declaration != *owner {
+                        return Err("lifted-host IH slot names a foreign checked owner");
+                    }
+                    let host = compiler_private_lifted_host_frame(
+                        &self.frames, slot.frame_template_id, owner, *host_match_ordinal,
+                    ).ok_or("lifted-host IH slot has no exact lexical host frame")?;
+                    if slot.frame_templates != [host.frame_id] {
+                        return Err("lifted-host IH slot frame sequence is inconsistent");
+                    }
+                }
             }
             validate_marker_locations(&slot.declaration, &slot.runtime_marker_locations)?;
             if slot.occurrence_binding_fingerprint
@@ -819,6 +852,37 @@ impl OrientedSubcontinuationPlanV1 {
     }
 }
 
+/// Resolve the checked owner-local identity along the emitting frame's
+/// checked control path. An identical occurrence in a different inlining is
+/// not an ancestor and must not supply a target.
+#[doc(hidden)]
+pub fn compiler_private_lifted_host_frame<'a>(
+    frames: &'a [OrientedSubcontinuationFramePlanV1],
+    emitting_frame_id: u64,
+    owner: &str,
+    host_match_ordinal: u64,
+) -> Option<&'a OrientedSubcontinuationFramePlanV1> {
+    let emitting = frames.iter().find(|frame| frame.frame_id == emitting_frame_id)?;
+    let mut witness = &emitting.control_witness;
+    let mut target = None;
+    let mut seen = BTreeSet::from([emitting_frame_id]);
+    while let OrientedControlWitnessV1::ParentFrame(id) = witness {
+        if !seen.insert(*id) {
+            return None;
+        }
+        let ancestor = frames.iter().find(|frame| frame.frame_id == *id)?;
+        if ancestor.declaration == owner && ancestor.host_match_ordinal == Some(host_match_ordinal) {
+            let suffix = emitting.checked_occurrence_path.strip_prefix(ancestor.checked_occurrence_path.as_slice())?;
+            if target.is_some() || !matches!(suffix, [20 | 1, _, ..]) {
+                return None;
+            }
+            target = Some(ancestor);
+        }
+        witness = &ancestor.control_witness;
+    }
+    target
+}
+
 #[doc(hidden)]
 pub fn compiler_private_computational_ih_slot_binding_fingerprint(
     slot: &CheckedComputationalIHSlotTemplateV1,
@@ -834,6 +898,7 @@ pub fn compiler_private_computational_ih_slot_binding_fingerprint(
     put_bytes(&mut bytes, slot.constructor.as_bytes());
     put_u64(&mut bytes, slot.recursive_position);
     put_u64(&mut bytes, slot.method_binder_ordinal);
+    put_ih_slot_target(&mut bytes, &slot.target);
     for entry in &slot.local_telescope {
         put_bytes(&mut bytes, &entry.canonical);
     }
@@ -930,6 +995,7 @@ pub fn compiler_private_oriented_occurrence_binding_fingerprint(
         put_u64(&mut bytes, *value);
     }
     put_u64(&mut bytes, frame.semantic_position);
+    put_host_match_ordinal(&mut bytes, frame.host_match_ordinal);
     put_bytes(&mut bytes, &frame.input_interface.canonical);
     put_bytes(&mut bytes, &frame.output_interface.canonical);
     put_u64(&mut bytes, frame.runtime_frame_fingerprint);
@@ -945,6 +1011,33 @@ pub fn compiler_private_oriented_occurrence_binding_fingerprint(
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_be_bytes());
+}
+
+fn take_plan_tag(bytes: &mut &[u8]) -> Result<u8, &'static str> {
+    let (tag, rest) = bytes.split_first().ok_or("truncated checked plan tag")?;
+    *bytes = rest;
+    Ok(*tag)
+}
+
+fn put_host_match_ordinal(bytes: &mut Vec<u8>, ordinal: Option<u64>) {
+    match ordinal {
+        None => bytes.push(0),
+        Some(ordinal) => {
+            bytes.push(1);
+            put_u64(bytes, ordinal);
+        }
+    }
+}
+
+fn put_ih_slot_target(bytes: &mut Vec<u8>, target: &CheckedComputationalIHSlotTarget) {
+    match target {
+        CheckedComputationalIHSlotTarget::SameFrame => bytes.push(0),
+        CheckedComputationalIHSlotTarget::LiftedHost { owner, host_match_ordinal } => {
+            bytes.push(1);
+            put_bytes(bytes, owner.as_bytes());
+            put_u64(bytes, *host_match_ordinal);
+        }
+    }
 }
 
 fn put_u64(out: &mut Vec<u8>, value: u64) {
@@ -1191,6 +1284,7 @@ mod tests {
             declaration: "pkg::main".to_string(),
             checked_occurrence_path: vec![id],
             semantic_position: id,
+            host_match_ordinal: None,
             input_interface: interface(&[id as u8]),
             output_interface: interface(&[id as u8 + 1]),
             runtime_frame_fingerprint: id + 20,
@@ -1220,6 +1314,7 @@ mod tests {
                 constructor: format!("Ctor{frame_id}"),
                 recursive_position: 0,
                 method_binder_ordinal: 0,
+                target: CheckedComputationalIHSlotTarget::SameFrame,
                 local_telescope: Vec::new(),
                 ih_interface: interface(&[frame_id as u8]),
                 segment_site_id: 10,

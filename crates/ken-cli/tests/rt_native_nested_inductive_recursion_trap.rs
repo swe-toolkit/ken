@@ -53,6 +53,66 @@ fn assert_native_parity(file: &str, expected: i32) {
     assert_eq!(native.stderr, interpreted.stderr, "{file}: stderr");
 }
 
+// Transition sentinel: retire when source-machine Match admits borrowed
+// scrutinees under their own continuations (Architect evt_1926189q92qg5).
+// MEASURED: exact input-dependent r3in reaches ObjectEmission and refuses
+// without an artifact. CLAIMED: the checked transport no longer refuses in
+// erasure. THE GAP: only the selector observation identifies the borrowed
+// List operand; this CLI test does not exercise lifted-host re-entry.
+#[test]
+fn r3in_reaches_object_emission_but_refuses_borrowed_list_selection() {
+    let source = fixture("r3in.ken");
+    let out = tempfile::tempdir().unwrap();
+    let built = build(&source, out.path());
+    assert_eq!(built.status.code(), Some(1), "{built:?}");
+    assert!(built.stdout.is_empty(), "{built:?}");
+    assert_eq!(
+        String::from_utf8(built.stderr).unwrap().lines().last().unwrap(),
+        "error[N0001]: ken native-build: ObjectEmission/checked_process_object: unsupported \
+         runtime-IR lowering: Match: scrutinee is not a constructor value",
+    );
+    assert!(out.path().read_dir().unwrap().next().is_none());
+}
+
+// Transition sentinel: NONTAIL replaces this refusal with linked execution.
+// Pin the whole outcome: a different refusal or an emitted artifact is not
+// equivalent. This does not claim parity for programs refused by the backend.
+fn assert_live_suffix_refusal(file: &str) {
+    const DIAGNOSTIC: &str = "error[N0001]: ken native-build: ObjectEmission/checked_process_object: \
+        unsupported runtime-IR lowering: CarriedSelfResumption: a carried induction hypothesis \
+        is used in non-tail position (pending ConstructArgument); a jump to the active header \
+        would discard that work, and no callable recursor target exists";
+    let out = tempfile::tempdir().unwrap();
+    let built = build(&fixture(file), out.path());
+    let mut artifacts = out
+        .path()
+        .read_dir()
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect::<Vec<_>>();
+    artifacts.sort();
+    assert_eq!(
+        (built.status.code(), built.stdout.as_slice(), artifacts.as_slice()),
+        (Some(1), &[][..], &[][..]),
+        "{file}: stderr={}",
+        String::from_utf8_lossy(&built.stderr),
+    );
+    // The planner may emit informational records before the one refusal.
+    let stderr = std::str::from_utf8(&built.stderr).unwrap();
+    let errors: Vec<_> = stderr.lines().filter(|line| line.starts_with("error[")).collect();
+    assert_eq!(errors, [DIAGNOSTIC], "{file}: stderr={stderr}");
+}
+
+#[test]
+fn p2_carried_ih_with_live_constructor_suffix_refuses_before_emission() {
+    assert_live_suffix_refusal("p2.ken");
+}
+
+#[test]
+fn p9_carried_ih_with_live_constructor_suffix_refuses_before_emission() {
+    assert_live_suffix_refusal("p9.ken");
+}
+
 #[test]
 fn a8_auxiliary_match_scrutinee_executes_with_interpreter_exit_twelve() {
     assert_native_parity("a8.ken", 12);
@@ -66,6 +126,14 @@ fn t0_lifted_binder_use_executes_with_interpreter_exit_twelve() {
 #[test]
 fn ta_lifted_binder_use_executes_with_interpreter_exit_twelve() {
     assert_native_parity("ta.ken", 12);
+}
+
+// Durable invariant: a checked caller's IH plans do not change how its
+// recursive callee receives a lexical argument. The linked starter, not
+// successful preparation alone, is compared to the interpreter.
+#[test]
+fn x3_planned_caller_preserves_recursive_callee_and_executes() {
+    assert_native_parity("x3.ken", 12);
 }
 
 #[test]

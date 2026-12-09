@@ -177,10 +177,10 @@ pub(super) fn derive_occurrence_lifetime(
             let mut lifetime = PlannedReferentLifetime::Persistent;
             for (index, case) in cases.iter().enumerate() {
                 let mut nested = Vec::with_capacity(
-                    case.argument_binders + case.recursive_positions.len() + environment.len(),
+                    case.argument_binders + case.ih_binder_count() + environment.len(),
                 );
                 nested.extend(
-                    (0..case.recursive_positions.len())
+                    (0..case.ih_binder_count())
                         .map(|_| PlannedReferentLifetime::ActivationOwned),
                 );
                 nested.extend((0..case.argument_binders).map(|_| scrutinee));
@@ -1287,6 +1287,7 @@ mod tests {
                 constructor: "ctor:fixture::SeedChildren::Case".to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Value(RuntimeValue::Bool(true)),
             }],
             default: trap("seed-child origin default"),

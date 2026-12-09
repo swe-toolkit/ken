@@ -5790,6 +5790,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
                         constructor: "ctor:fixture::CallInput::Wrap".to_string(),
                         argument_binders: 1,
                         recursive_positions: vec![0],
+                        lifted_host_positions: Vec::new(),
                         body: RuntimeExpr::Call {
                             callee: Box::new(RuntimeExpr::DeclarationRef {
                                 symbol: D7_PAIR_CALLEE.to_string(),
@@ -5801,6 +5802,7 @@ pub(in crate::cranelift_backend::lowering) mod tests {
                         constructor: "ctor:fixture::CallInput::Seed".to_string(),
                         argument_binders: 0,
                         recursive_positions: Vec::new(),
+                        lifted_host_positions: Vec::new(),
                         body: RuntimeExpr::Construct {
                             constructor: crate::EXIT_SUCCESS_CONSTRUCTOR.to_string(),
                             args: Vec::new(),
@@ -5894,12 +5896,14 @@ pub(in crate::cranelift_backend::lowering) mod tests {
                         constructor: "ctor:fixture::CallInput::Wrap".to_string(),
                         argument_binders: 1,
                         recursive_positions: vec![0],
+                        lifted_host_positions: Vec::new(),
                         body,
                     },
                     crate::RuntimeComputationalMatchCase {
                         constructor: "ctor:fixture::CallInput::Seed".to_string(),
                         argument_binders: 0,
                         recursive_positions: Vec::new(),
+                        lifted_host_positions: Vec::new(),
                         body: RuntimeExpr::Construct {
                             constructor: crate::EXIT_SUCCESS_CONSTRUCTOR.to_string(),
                             args: Vec::new(),

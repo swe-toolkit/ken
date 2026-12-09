@@ -464,6 +464,7 @@ fn rtfp_cases(body: i64) -> Vec<crate::RuntimeComputationalMatchCase> {
         constructor: "ctor:fixture::Succ".to_string(),
         argument_binders: 1,
         recursive_positions: vec![0],
+        lifted_host_positions: Vec::new(),
         // ⭐ The ONLY field that differs between the two frames.
         body: RuntimeExpr::Value(RuntimeValue::Int(body.into())),
     }]
@@ -491,6 +492,7 @@ fn rtfp_frame(
         declaration: RTFP_DECLARATION.to_string(),
         checked_occurrence_path: vec![frame_id],
         semantic_position,
+        host_match_ordinal: None,
         input_interface: oriented_test_interface(input),
         output_interface: oriented_test_interface(output),
         // ⭐ Identical for both frames — computed from the shared header, never
@@ -2108,6 +2110,7 @@ fn d8_source_machine_with_match(body: RuntimeExpr) -> RuntimeExpr {
             constructor: "ctor:fixture::D8::Node".to_string(),
             argument_binders: 1,
             recursive_positions: vec![0],
+            lifted_host_positions: Vec::new(),
             body,
         }],
         default: RuntimeTrap {
@@ -3025,6 +3028,7 @@ fn d7_two_same_shaped_targets_in_one_population() -> RuntimeExpr {
                     constructor: "ctor:fixture::d7::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Call {
                         callee: Box::new(RuntimeExpr::Var(0)),
                         args: vec![d7_ctor("ctor:prelude::Unit::MkUnit")],
@@ -3034,12 +3038,14 @@ fn d7_two_same_shaped_targets_in_one_population() -> RuntimeExpr {
                     constructor: "ctor:fixture::d7::Alpha".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: d7_ctor("ctor:fixture::d7::Alpha"),
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::d7::Beta".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: d7_ctor("ctor:fixture::d7::Beta"),
                 },
             ],
@@ -3327,6 +3333,7 @@ fn rt_closed_active_recursor() -> RuntimeExpr {
                 constructor: "ctor:fixture::rt::Node".to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Call {
                     callee: Box::new(RuntimeExpr::Var(0)),
                     args: vec![RuntimeExpr::Construct {
@@ -3339,6 +3346,7 @@ fn rt_closed_active_recursor() -> RuntimeExpr {
                 constructor: "ctor:fixture::rt::Leaf".to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: "ctor:fixture::rt::Leaf".to_string(),
                     args: Vec::new(),
@@ -3875,6 +3883,7 @@ fn d5_mutual_frame_carrier() -> RuntimeDeclaration {
                         constructor: "ctor:fixture::D5::Only".to_string(),
                         argument_binders: 1,
                         recursive_positions: Vec::new(),
+                        lifted_host_positions: Vec::new(),
                         body: inner,
                     }],
                     default: d5_default(),
@@ -3897,6 +3906,7 @@ fn d5_mutual_frame(frame_id: u64, declaration: &str, segment: u64, cases_of_oute
                 constructor: "ctor:fixture::D5::Only".to_string(),
                 argument_binders: 1,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::CheckedSubcontinuationFrame {
                     frame_id: D5_MUTUAL_B_FRAME,
                     body: Box::new(RuntimeExpr::ComputationalMatch {
@@ -3920,6 +3930,7 @@ fn d5_mutual_frame(frame_id: u64, declaration: &str, segment: u64, cases_of_oute
         declaration: declaration.to_string(),
         checked_occurrence_path: vec![frame_id],
         semantic_position: frame_id,
+        host_match_ordinal: None,
         input_interface: oriented_test_interface(1),
         output_interface: oriented_test_interface(2),
         runtime_frame_fingerprint: crate::compiler_private_computational_match_frame_fingerprint(

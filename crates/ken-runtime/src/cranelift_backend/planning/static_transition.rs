@@ -1842,6 +1842,7 @@ pub(in crate::cranelift_backend) fn governed_nested_resource_bracket_answering(
             constructor: "ctor:fixture::Bracket::Scope".to_string(),
             argument_binders: 1,
             recursive_positions: vec![0],
+            lifted_host_positions: Vec::new(),
             body: RuntimeExpr::Call {
                 callee: Box::new(bracket_case_scope.var(BinderRole::InductionHypothesis)),
                 args: vec![bracket_case_scope.var(BinderRole::AllocatedBuffer)],
@@ -1982,6 +1983,7 @@ mod tests {
                         constructor: "ctor:fixture::D2gIn::Node".to_string(),
                         argument_binders: 1,
                         recursive_positions: vec![0],
+                        lifted_host_positions: Vec::new(),
                         // THE PRODUCER: the hypothesis lands in field 0.
                         body: slots(
                             D2G_INNER_SLOT,
@@ -1996,6 +1998,7 @@ mod tests {
                         constructor: "ctor:fixture::D2gIn::Leaf".to_string(),
                         argument_binders: 0,
                         recursive_positions: Vec::new(),
+                        lifted_host_positions: Vec::new(),
                         body: RuntimeExpr::Construct {
                             constructor: "ctor:fixture::D2gOut::Leaf".to_string(),
                             args: Vec::new(),
@@ -2022,6 +2025,7 @@ mod tests {
                         constructor: "ctor:fixture::D2gOut::Node".to_string(),
                         argument_binders: 1,
                         recursive_positions: vec![0],
+                        lifted_host_positions: Vec::new(),
                         // THE IH-CONSUMING CALL, under its slot and invocation
                         // markers in the checked form.
                         body: {
@@ -2044,6 +2048,7 @@ mod tests {
                         constructor: "ctor:fixture::D2gOut::Leaf".to_string(),
                         argument_binders: 0,
                         recursive_positions: Vec::new(),
+                        lifted_host_positions: Vec::new(),
                         body: {
                             let ok = RuntimeExpr::Construct {
                                 constructor: "ctor:prelude::Result::Ok".to_string(),
@@ -2210,6 +2215,7 @@ mod tests {
                 declaration: D2G_DECLARATION.to_string(),
                 checked_occurrence_path: vec![10, frame_id],
                 semantic_position,
+                host_match_ordinal: None,
                 input_interface: d2g_interface(frame_id as u8),
                 output_interface: d2g_interface(frame_id as u8 + 1),
                 runtime_frame_fingerprint: d2g_frame_fingerprint(&body, frame_id),
@@ -2254,6 +2260,7 @@ mod tests {
                 constructor: constructor.to_string(),
                 recursive_position: 0,
                 method_binder_ordinal: 0,
+                target: crate::CheckedComputationalIHSlotTarget::SameFrame,
                 local_telescope: Vec::new(),
                 ih_interface: d2g_interface(frame_template_id as u8),
                 segment_site_id: 9,
@@ -2662,6 +2669,7 @@ mod tests {
                 declaration: D2J_DECLARATION.to_string(),
                 checked_occurrence_path: vec![10, frame_id],
                 semantic_position,
+                host_match_ordinal: None,
                 input_interface: d2g_interface(frame_id as u8),
                 output_interface: d2g_interface(frame_id as u8 + 1),
                 runtime_frame_fingerprint: d2g_frame_fingerprint(&body, frame_id),
@@ -2702,6 +2710,7 @@ mod tests {
                 constructor: constructor.to_string(),
                 recursive_position: 0,
                 method_binder_ordinal: 0,
+                target: crate::CheckedComputationalIHSlotTarget::SameFrame,
                 local_telescope: Vec::new(),
                 ih_interface: d2g_interface(frame_template_id as u8),
                 segment_site_id: 9,
@@ -3013,11 +3022,13 @@ mod tests {
             constructor,
             argument_binders: 1,
             recursive_positions,
+            lifted_host_positions,
             body: case_body,
         } = &cases[0]
         else {
             panic!("recursive Scope arm changed binder arity");
         };
+        assert!(lifted_host_positions.is_empty());
         assert_eq!(constructor, "ctor:fixture::Bracket::Scope");
         assert_eq!(recursive_positions, &[0]);
         let RuntimeExpr::Call { callee, args } = case_body else {
@@ -3249,6 +3260,7 @@ mod tests {
                 constructor: "ctor:fixture::B2AC::Node".to_string(),
                 argument_binders: 1,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body,
             }],
             default: trap(),
@@ -3436,12 +3448,14 @@ mod tests {
                     constructor: "ctor:fixture::Contspec::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: RuntimeExpr::Var(0),
                 },
                 crate::RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::Contspec::Leaf".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 },
             ],
@@ -3481,12 +3495,14 @@ mod tests {
                     constructor: "ctor:fixture::Contspec::Leaf".to_string(),
                     argument_binders: 0,
                     recursive_positions: Vec::new(),
+                    lifted_host_positions: Vec::new(),
                     body: unit(),
                 },
                 RuntimeComputationalMatchCase {
                     constructor: "ctor:fixture::Contspec::Node".to_string(),
                     argument_binders: 1,
                     recursive_positions: vec![0],
+                    lifted_host_positions: Vec::new(),
                     body: case_body,
                 },
             ],
@@ -3536,6 +3552,7 @@ mod tests {
                 constructor: "ctor:fixture::Contspec::Node".to_string(),
                 argument_binders: 1,
                 recursive_positions: vec![0],
+                lifted_host_positions: Vec::new(),
                 body: contspec_parameter_match(RuntimeExpr::Var(3)),
             }],
             default: trap("d2 ih and argument"),

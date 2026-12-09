@@ -20,7 +20,7 @@ use crate::checked_core::{
     AssumptionTrustMetadata, BodyTypeArguments, CanonicalEncodingError, CheckedCoreArtifactInputs,
     CheckedCoreBodyTerm, CheckedCoreBodyViewError, CheckedCoreBodyViewSelection,
     CheckedCorePackage, CheckedCorePackageError, CheckedCorePackageHeader,
-    CheckedCoreSemanticInputs, ConstructorMetadata, DataMetadata, LowerabilityStatus,
+    CheckedCoreSemanticInputs, ConstructorMetadata, DataMetadata, LowerabilityStatus, SupportEvidence,
     ObligationMetadata, ObligationStatus, PartialityMetadata, PrimitiveMetadata,
     PrimitiveReductionMetadata, RecursionAdmission, RecursionMetadata, StableSymbol,
     StableSymbolTable, SymbolNamespace, ValidatedCheckedCorePackage,
@@ -1855,18 +1855,23 @@ impl ComputationalIHTemplateCollector<'_> {
         match_ordinal: u64,
         branch_ordinal: usize,
         constructor: &ken_kernel::ConstructorDecl,
-        source_constructor: &crate::checked_core::CheckedCoreConstructorView,
-        runtime_constructor: &crate::checked_core::CheckedCoreConstructorView,
+        view: &crate::checked_core::CheckedCoreMatchView,
         method: &'a Term,
         checked_method: &'a CheckedCoreBodyTerm,
         method_type: &Term,
         context: &Context,
         bindings: &[Option<ComputationalIHBinding>],
     ) -> Result<PreparedComputationalIHMethod<'a>, CompilerDriverError> {
+        let source_constructor = &view.branches[branch_ordinal].constructor;
+        let runtime_constructor = view.runtime_constructor(branch_ordinal);
         let argument_count = constructor.args.len();
-        let positions = source_constructor.ih_positions();
-        let total_binders = argument_count + positions.len();
-        let mut runtime_positions = runtime_constructor.recursive_positions.iter().copied();
+        let total_binders = argument_count + source_constructor.ih_binder_count();
+        let suffix_start = if view.lifted_host_positions(branch_ordinal).is_empty() {
+            argument_count
+        } else {
+            runtime_constructor.argument_count
+        };
+        let slots = view.computational_slots(branch_ordinal, owner);
         let mut method = method;
         let mut checked_method = checked_method;
         let mut method_type = method_type.clone();
@@ -1895,13 +1900,9 @@ impl ComputationalIHTemplateCollector<'_> {
                     symbol: owner.clone(),
                 });
             };
-            let direct_ordinal = binder_ordinal.checked_sub(argument_count).filter(|ordinal| {
-                source_constructor.recursive_positions.contains(&positions[*ordinal])
-            });
-            let binding = if let Some(method_binder_ordinal) = direct_ordinal {
-                let recursive_position = runtime_positions.next().ok_or_else(|| {
-                    Self::runtime_shape_mismatch(owner, "checked computational IH runtime position")
-                })?;
+            let binding = if let Some((method_binder_ordinal, recursive_position, target)) =
+                slots.iter().find(|(ordinal, ..)| suffix_start + ordinal == binder_ordinal)
+            {
                 let slot_template_id = self.next_slot_template_id;
                 self.next_slot_template_id = self
                     .next_slot_template_id
@@ -1915,8 +1916,9 @@ impl ComputationalIHTemplateCollector<'_> {
                         match_ordinal,
                         branch_ordinal,
                         constructor: runtime_constructor.symbol.clone(),
-                        recursive_position,
-                        method_binder_ordinal,
+                        recursive_position: *recursive_position,
+                        method_binder_ordinal: *method_binder_ordinal,
+                        target: target.clone(),
                         local_telescope: self
                             .checked_telescope(&context, b"computational-ih-local-telescope")?,
                         ih_interface: checked_answer_interface_from_term(
@@ -2121,8 +2123,7 @@ impl ComputationalIHTemplateCollector<'_> {
                         match_ordinal,
                         branch_ordinal,
                         constructor,
-                        &branch.constructor,
-                        view.runtime_constructor(branch_ordinal),
+                        view,
                         method,
                         &branch.method,
                         &method_type,
@@ -5726,10 +5727,12 @@ fn add_data_metadata(
             .entry(family.clone())
             .or_insert(LowerabilityStatus::Supported);
 
+        let support_origin = env.env.all_support_origin(ind.id);
         let constructors = ind
             .constructors
             .iter()
-            .filter_map(|constructor| {
+            .enumerate()
+            .filter_map(|(ordinal, constructor)| {
                 let symbol = symbols.get(&constructor.id).cloned()?;
                 let recursive_positions: Vec<usize> = constructor
                     .args
@@ -5748,7 +5751,7 @@ fn add_data_metadata(
                     .filter(|shape| matches!(shape.shape, ken_kernel::inductive::RecursiveShape::Pi { .. }))
                     .map(|shape| shape.position)
                     .collect()).unwrap_or_default();
-                let (lifted_ih_positions, binder_ih_positions, lowerability) = match shape_positions {
+                let (lifted_ih_positions, binder_ih_positions, mut lowerability) = match shape_positions {
                     Some(shape_positions)
                         if recursive_positions.iter().all(|p| shape_positions.contains(p)) =>
                     {
@@ -5766,6 +5769,34 @@ fn add_data_metadata(
                         },
                     ),
                 };
+                let mut support_evidence = Vec::new();
+                if support_origin.is_some() {
+                    let evidence = ken_kernel::inductive::all_support_evidence_positions(
+                        &env.env, ind.id, ordinal,
+                    )
+                    .ok()
+                    .and_then(|positions| {
+                        let fields = constructor.args.len().checked_sub(positions.len())?;
+                        positions.into_iter().enumerate().map(|(k, source_position)| {
+                            if source_position >= fields {
+                                return None;
+                            }
+                            let binder = fields + k;
+                            // The predicate is the last support parameter. The
+                            // Direct carrier applies it to the exact source field.
+                            let direct_leaf = matches!(&constructor.args[binder],
+                                Term::App(f, a) if matches!(**f, Term::Var(i) if i == binder)
+                                    && matches!(**a, Term::Var(j) if j == binder - 1 - source_position));
+                            Some(SupportEvidence { source_position, direct_leaf })
+                        }).collect::<Option<Vec<_>>>()
+                    });
+                    match evidence {
+                        Some(evidence) => support_evidence = evidence,
+                        None => lowerability = LowerabilityStatus::Unsupported {
+                            reason: "kernel support evidence positions disagree with the constructor telescope".into(),
+                        },
+                    }
+                }
                 semantic
                     .lowerability
                     .entry(symbol.clone())
@@ -5777,6 +5808,7 @@ fn add_data_metadata(
                     recursive_positions,
                     lifted_ih_positions,
                     binder_ih_positions,
+                    support_evidence,
                     lowerability,
                 })
             })
@@ -5792,7 +5824,7 @@ fn add_data_metadata(
                 lowerability: LowerabilityStatus::Supported,
             },
         );
-        if let Some((origin, _, _)) = env.env.all_support_origin(ind.id) {
+        if let Some((origin, _, _)) = support_origin {
             if let Some(origin) = symbols.get(&origin) {
                 semantic.all_support_origins.insert(family, origin.clone());
             }
@@ -8236,6 +8268,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             target_index_count: 0,
             recursive_positions: vec![0],
             lifted_ih_positions: Vec::new(),
+            support_evidence: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };
@@ -8261,6 +8294,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         }
     }
 
@@ -8385,6 +8419,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 target_index_count: 0,
                 recursive_positions,
                 lifted_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8424,6 +8459,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         };
         let runtime_body = CheckedCoreBodyTerm::Let {
             value_type: canonical_term_bytes(&erased_whole_match, &symbol_table)
@@ -8620,6 +8656,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 target_index_count: 1,
                 recursive_positions,
                 lifted_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             }
@@ -8669,6 +8706,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
                 target_index_count: 0,
                 recursive_positions: vec![],
                 lifted_ih_positions: Vec::new(),
+                support_evidence: Vec::new(),
                 constructor_lowerability: LowerabilityStatus::Supported,
                 family_lowerability: LowerabilityStatus::Supported,
             },
@@ -8696,6 +8734,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             computational_recursive_hypotheses: true,
             convoy_erased_proof_binder: false,
             support_elimination: None,
+            lifted_host_match_ordinal: None,
         });
         let census = crate::checked_core::checked_runtime_match_census(&runtime).unwrap();
         let mut collector = ComputationalIHTemplateCollector {
@@ -8768,6 +8807,7 @@ fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
             target_index_count: 0,
             recursive_positions: Vec::new(),
             lifted_ih_positions: Vec::new(),
+            support_evidence: Vec::new(),
             constructor_lowerability: LowerabilityStatus::Supported,
             family_lowerability: LowerabilityStatus::Supported,
         };

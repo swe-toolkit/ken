@@ -6366,6 +6366,7 @@ mod tests {
                 constructor: "ctor:fixture::ITree::Vis".to_string(),
                 argument_binders: 2,
                 recursive_positions: vec![1],
+                lifted_host_positions: Vec::new(),
                 body,
             }],
             default: trap(),
@@ -6431,6 +6432,7 @@ mod tests {
                 constructor: "ctor:fixture::ITree::Vis".into(),
                 argument_binders: 2,
                 recursive_positions: vec![1],
+                lifted_host_positions: Vec::new(),
                 body: host_response_root(constructor),
             }],
             default: trap(),
@@ -6494,6 +6496,7 @@ mod tests {
                     constructor: "ctor:fixture::ITree::Vis".to_string(),
                     argument_binders: 2,
                     recursive_positions: vec![1],
+                    lifted_host_positions: Vec::new(),
                     body: host_response_root(constructor),
                 }],
                 default: trap(),
@@ -6543,6 +6546,7 @@ mod tests {
                 constructor: "ctor:fixture::ITree::Vis".to_string(),
                 argument_binders: 2,
                 recursive_positions: vec![1],
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::If {
                     scrutinee: Box::new(RuntimeExpr::Var(0)),
                     then_expr: Box::new(host_response_root(constructor)),
@@ -6569,6 +6573,7 @@ mod tests {
                 constructor: "ctor:fixture::Tag::Only".to_string(),
                 argument_binders: 0,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::Construct {
                     constructor: "ctor:fixture::ITree::Vis".to_string(),
                     args: vec![
@@ -6770,6 +6775,7 @@ mod tests {
                             constructor: "ctor:fixture::N::Z".to_string(),
                             argument_binders: 0,
                             recursive_positions: Vec::new(),
+                            lifted_host_positions: Vec::new(),
                             body: RuntimeExpr::Construct {
                                 constructor: "ctor:fixture::ITree::Ret".to_string(),
                                 args: vec![RuntimeExpr::Var(0)],

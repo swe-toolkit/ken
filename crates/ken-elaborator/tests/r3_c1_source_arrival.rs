@@ -1,15 +1,11 @@
 //! `RT-LEXICAL-R3` **C1-source-arrival** — the ordinary front end retains
 //! checked selector occurrences in the generated lifted-family match.
 //!
-//! Architect `evt_10ayk8fbjsz74` released the checker-to-Runtime-IR arrival
-//! control. Since NI, Runtime IR arrival is refused at `nested_lifted_ih_use`;
-//! relations 1–5 still pin checker-side production. The positive Runtime IR
-//! arrival and the plain-entry no-IH-marker sentinel move to
-//! `LANG-NESTED-LIFTED-IH-NATIVE-USE`.
-//!
-//! The checker-side relations are durable invariants. The exact erasure
-//! refusal is a transition sentinel, not evidence about fusion-plan population
-//! or arrival at the `R3` composed seat.
+//! MEASURED: both selections retain the checked Join occurrences and plain
+//! Runtime IR carries the same two recursive fields in `liftSize`'s Bag
+//! match. CLAIMED: the nested-result producer survives checked erasure.
+//! THE GAP: plain arrival does not arm native realization. The no-IH-marker
+//! sentinel is retired if this entry starts issuing native slot authority.
 //!
 //! ## The discriminator was RUN, and it names which assertion carries the row
 //!
@@ -35,7 +31,7 @@ use ken_elaborator::compiler_driver::{
     compile_ken_package_sources, CompilerManifest, CompilerSource, CompilerTargetKind,
     TargetSelector,
 };
-use ken_elaborator::erasure::{erase_checked_core_package_for_target, ErasureError};
+use ken_elaborator::erasure::erase_checked_core_package_for_target;
 
 /// Unchanged in substance from `nc14_data_match_lowering.rs`, which already runs
 /// it through elaboration, kernel checking, erasure and the interpreter. The
@@ -136,6 +132,103 @@ fn find_matches<'a>(term: &'a CheckedCoreBodyTerm, out: &mut Vec<&'a CheckedCore
             }
         }
         _ => {}
+    }
+}
+
+#[derive(Default)]
+struct RuntimeCensus {
+    join_positions: Vec<Vec<usize>>,
+    ih_slots: usize,
+    ih_invocations: usize,
+}
+
+fn walk_runtime(expr: &ken_runtime::RuntimeExpr, join: &str, c: &mut RuntimeCensus) {
+    use ken_runtime::RuntimeExpr;
+    match expr {
+        RuntimeExpr::ComputationalMatch {
+            scrutinee, cases, ..
+        } => {
+            walk_runtime(scrutinee, join, c);
+            for case in cases {
+                if case.constructor == join {
+                    c.join_positions
+                        .push(case.recursive_positions.clone());
+                }
+                walk_runtime(&case.body, join, c);
+            }
+        }
+        RuntimeExpr::Match {
+            scrutinee, cases, ..
+        } => {
+            walk_runtime(scrutinee, join, c);
+            for case in cases {
+                walk_runtime(&case.body, join, c);
+            }
+        }
+        RuntimeExpr::CheckedComputationalIHSlots { body, .. } => {
+            c.ih_slots += 1;
+            walk_runtime(body, join, c);
+        }
+        RuntimeExpr::CheckedComputationalIHInvocation { body, .. } => {
+            c.ih_invocations += 1;
+            walk_runtime(body, join, c);
+        }
+        RuntimeExpr::CheckedBracketFinalizer { body, .. }
+        | RuntimeExpr::CheckedJoinSite { body, .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
+        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
+        | RuntimeExpr::Closure { body, .. }
+        | RuntimeExpr::Project { record: body, .. } => walk_runtime(body, join, c),
+        RuntimeExpr::LexicalClosure { body, captures, .. } => {
+            for capture in captures {
+                walk_runtime(capture, join, c);
+            }
+            walk_runtime(body, join, c);
+        }
+        RuntimeExpr::Let { value, body } => {
+            walk_runtime(value, join, c);
+            walk_runtime(body, join, c);
+        }
+        RuntimeExpr::If {
+            scrutinee,
+            then_expr,
+            else_expr,
+        } => {
+            walk_runtime(scrutinee, join, c);
+            walk_runtime(then_expr, join, c);
+            walk_runtime(else_expr, join, c);
+        }
+        RuntimeExpr::PrimitiveCall { args, .. } | RuntimeExpr::Construct { args, .. } => {
+            for a in args {
+                walk_runtime(a, join, c);
+            }
+        }
+        RuntimeExpr::Record { fields } => {
+            for (_, v) in fields {
+                walk_runtime(v, join, c);
+            }
+        }
+        RuntimeExpr::Call { callee, args } => {
+            walk_runtime(callee, join, c);
+            for a in args {
+                walk_runtime(a, join, c);
+            }
+        }
+        RuntimeExpr::Effect {
+            capability, args, ..
+        } => {
+            if let Some(cap) = capability {
+                walk_runtime(&cap.value, join, c);
+            }
+            for a in args {
+                walk_runtime(a, join, c);
+            }
+        }
+        RuntimeExpr::Value(_)
+        | RuntimeExpr::Var(_)
+        | RuntimeExpr::DeclarationRef { .. }
+        | RuntimeExpr::ImportedDeclarationRef { .. }
+        | RuntimeExpr::Trap(_) => {}
     }
 }
 
@@ -260,22 +353,32 @@ fn assert_nested_result_producer_arrives(package_name: &str, kind: CompilerTarge
         );
     }
 
-    // RELATION 6 — MEASURED: plain erasure refuses liftSize at LiftNode.
-    // CLAIMED: the One arm's live lifted IH does not become an ordinary
-    // runtime binder. THE GAP: the retained ComputationalMatch, Join run,
-    // and plain-entry IH-marker sentinel are not measured by this refusal.
-    // Re-derive those when LANG-NESTED-LIFTED-IH-NATIVE-USE admits liftSize.
-    match erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter()) {
-        Err(ErasureError::ExpressionLowering { symbol, lane, reason }) => {
-            assert_eq!(symbol, target, "{label}");
-            assert_eq!(lane, "nested_lifted_ih_use", "{label}");
-            assert_eq!(reason, format!(
-                "branch for constructor ctor:{package_name}::LiftRose::LiftNode uses an IH in a lifted method telescope"
-            ), "{label}");
+    // RELATION 6 — the selector's recursive positions survive in the exact
+    // producing declaration. Runtime positions index retained fields; the
+    // checked method's positions include the two leading binders above.
+    let program = erase_checked_core_package_for_target(
+        &out.package,
+        closure.reachable_declarations.iter(),
+    )
+    .expect("the selected closure erases");
+    let symbol = target.to_string();
+    let join = StableSymbol::constructor(&decl_symbol(package_name, "Bag"), "Join").to_string();
+    let mut producer = RuntimeCensus::default();
+    let mut whole_package = RuntimeCensus::default();
+    for declaration in &program.declarations {
+        if let ken_runtime::RuntimeDeclarationKind::Transparent { body } = &declaration.kind {
+            walk_runtime(body, &join, &mut whole_package);
+            if declaration.symbol == symbol {
+                walk_runtime(body, &join, &mut producer);
+            }
         }
-        Err(other) => panic!("{label}: unexpected erasure error: {other:?}"),
-        Ok(_) => panic!("{label}: plain erasure admitted a live lifted IH"),
     }
+    assert_eq!(producer.join_positions, [vec![0, 1]], "{label}: retained Join IHs");
+    assert_eq!(
+        (whole_package.ih_slots, whole_package.ih_invocations),
+        (0, 0),
+        "{label}: plain erasure emits no native IH authority",
+    );
 }
 
 #[test]

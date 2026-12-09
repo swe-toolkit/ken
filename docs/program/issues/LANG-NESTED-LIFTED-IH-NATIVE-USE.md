@@ -191,6 +191,13 @@ change.
      continuation
      (Architect evt_28v9vwwqfhe2w, amended evt_48hyc2mfaf0f5; §1a count
      6).
+  9. r3in native: the source-machine selector refuses a borrowed native
+     List scrutinee that the generic Match emitter admits. Keyed on
+     which lowering seat the Match reaches, not on the operand's
+     lowered variant.
+
+  §1a advances from 6 to 7 (Architect evt_1926189q92qg5); the next
+  trigger remains the ninth stop.
 
   §1b predicate named early (evt_48hyc2mfaf0f5): entries 6, 7 and 8
   decide tail position from the local source continuation's spelling,

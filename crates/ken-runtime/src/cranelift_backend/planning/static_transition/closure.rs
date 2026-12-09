@@ -5086,6 +5086,7 @@ mod tests {
                 constructor: "ctor:fixture::Row2::Node".to_string(),
                 argument_binders: 1,
                 recursive_positions: Vec::new(),
+                lifted_host_positions: Vec::new(),
                 body: RuntimeExpr::DeclarationRef {
                     symbol: symbol.clone(),
                 },
@@ -6961,12 +6962,14 @@ mod tests {
                         constructor: "ctor:fixture::Contspec::Node".to_string(),
                         argument_binders: 1,
                         recursive_positions: vec![0],
+                        lifted_host_positions: Vec::new(),
                         body: RuntimeExpr::Var(0),
                     },
                     crate::RuntimeComputationalMatchCase {
                         constructor: "ctor:fixture::Contspec::Leaf".to_string(),
                         argument_binders: 0,
                         recursive_positions: Vec::new(),
+                        lifted_host_positions: Vec::new(),
                         body: unit(),
                     },
                 ],
