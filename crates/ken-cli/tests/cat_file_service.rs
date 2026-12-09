@@ -9,6 +9,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -205,6 +209,38 @@ fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel
     assert!(!raw.windows(sentinel.len()).any(|window| window == sentinel));
 }
 
+/// Hold `peer` inside its idle allowance while other peers are served. Each
+/// exchange is a 404 on a missing file followed by a HEARTBEAT pause, well
+/// under the 2 s allowance. While a request is outstanding the peer holds
+/// unread octets, so a boundary reports it ready and the sweep exempts it;
+/// after its reply it is silent for at most HEARTBEAT. Its silence therefore
+/// never depends on how long another peer's dispatch takes in this build.
+const HEARTBEAT: Duration = Duration::from_millis(250);
+
+fn heartbeat(
+    mut peer: BufReader<TcpStream>,
+    sentinel: &'static [u8],
+) -> (
+    Arc<AtomicBool>,
+    thread::JoinHandle<(BufReader<TcpStream>, usize, Duration)>,
+) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let worker = thread::spawn(move || {
+        let (mut exchanges, mut longest) = (0, Duration::ZERO);
+        while !stopped.load(Ordering::SeqCst) {
+            let started = Instant::now();
+            send(&mut peer, b"GET /files/missing HTTP/1.1\r\n\r\n");
+            reply(&mut peer, 404, b"", sentinel);
+            longest = longest.max(started.elapsed());
+            exchanges += 1;
+            thread::sleep(HEARTBEAT);
+        }
+        (peer, exchanges, longest)
+    });
+    (stop, worker)
+}
+
 /// MEASURED: exact replies across a split, a pipeline, path refusals, and
 /// a framing refusal with another already-used connection still open; then
 /// on that connection `PUT /files/blob` and `GET /other/blob` answer 400 and
@@ -212,6 +248,8 @@ fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel
 /// CLAIMED: §76 framing, file bytes, and per-peer isolation on this client.
 /// GAP: TCP writes do not reveal the shell's receive boundaries; the
 /// separate AC-4 checked proof mutation targets the continuation directly.
+/// GAP: the heartbeat keeps b inside the allowance, so this row does not
+/// observe b's idle expiry; AC-1 rows own expiry.
 #[test]
 fn file_bytes_relative_paths_and_peer_lifetime() {
     let fixture = tempfile::tempdir().unwrap();
@@ -231,6 +269,7 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
     send(&mut a, b"GET /files/blob HTTP/1.1\r\n\r");
     send(&mut b, b"GET /files/missing HTTP/1.1\r\n\r\n");
     reply(&mut b, 404, b"", sentinel); // b is accepted before the refusal on a
+    let (stop, held) = heartbeat(b, sentinel);
     send(&mut a, b"\nGET /files/../outside HTTP/1.1\r\n\r\n");
     reply(&mut a, 200, blob, sentinel);
     reply(&mut a, 400, b"", sentinel);
@@ -246,6 +285,9 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
         Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
         other => panic!("only a must close after the refusal; got {other:?}"),
     }
+    stop.store(true, Ordering::SeqCst);
+    let (mut b, exchanges, longest) = held.join().expect("b must stay served while a is refused");
+    eprintln!("file surviving peer: {exchanges} heartbeat exchanges, longest wait {longest:?}");
     send(&mut b, b"GET /files/blob HTTP/1.1\r\n\r\n");
     reply(&mut b, 200, blob, sentinel);
     // Spec 75 §2.3: a wrong method on a routed path and an unknown path are
@@ -329,6 +371,158 @@ fn file_reply_fills_one_send_buffer() {
 #[test]
 fn file_reply_exceeds_one_send_buffer_by_one_octet() {
     serves_sized_reply(2049 - success_head(2000).len(), Some(2049));
+}
+
+// The production example chooses two seconds. The extra time is for host
+// dispatch and scheduling on a shared runner, not part of the allowance.
+const IDLE_ALLOWANCE: Duration = Duration::from_secs(2);
+const IDLE_CLOSE_BOUND: Duration = IDLE_ALLOWANCE.saturating_add(Duration::from_secs(4));
+const IDLE_READ_WATCHDOG: Duration = Duration::from_secs(8);
+const IDLE_PART_GAP: Duration = Duration::from_millis(900);
+const IDLE_PRE_WRITE: Duration = Duration::from_millis(1500);
+
+fn idle_fixture() -> Run {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("root");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("empty"), b"").unwrap();
+    Run::start(fixture)
+}
+
+/// MEASURED: a second peer's 200 while the partial peer is still open, then
+/// EOF without any bytes on the partial peer, then a new peer's 200.
+/// CLAIMED (durable invariant): idle close is local and has no refusal reply.
+/// GAP: times are client-observed, not timestamps of individual shell reads.
+#[test]
+fn partial_head_expires_without_closing_the_service() {
+    let mut run = idle_fixture();
+    let mut partial = run.connect();
+    partial
+        .get_ref()
+        .set_read_timeout(Some(IDLE_READ_WATCHDOG))
+        .unwrap();
+    let first = Instant::now();
+    send(&mut partial, b"GET /files/empty HTTP/1.1\r\n\r");
+
+    let mut second = run.connect();
+    send(&mut second, b"GET /files/empty HTTP/1.1\r\n\r\n");
+    reply(&mut second, 200, b"", b"unservable sentinel");
+    partial.get_ref().set_nonblocking(true).unwrap();
+    let still_open = partial.get_ref().peek(&mut [0]);
+    partial.get_ref().set_nonblocking(false).unwrap();
+    assert!(
+        matches!(still_open, Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+        "the partial peer must still be open without a reply after the second peer's 200"
+    );
+    eprintln!("second peer's 200 at {:?}", first.elapsed());
+    drop(second);
+
+    assert_eq!(
+        partial
+            .read(&mut [0])
+            .expect("idle partial peer must reach EOF, not a read timeout"),
+        0,
+        "idle close must not send a reply"
+    );
+    let close = first.elapsed();
+    eprintln!(
+        "idle EOF {close:?} (bound {IDLE_CLOSE_BOUND:?}, read watchdog {IDLE_READ_WATCHDOG:?})"
+    );
+    assert!(close <= IDLE_CLOSE_BOUND, "late idle EOF: {close:?}");
+
+    let mut third = run.connect();
+    send(&mut third, b"GET /files/empty HTTP/1.1\r\n\r\n");
+    reply(&mut third, 200, b"", b"unservable sentinel");
+    run.stop();
+}
+
+/// MEASURED: spaced write gaps below the allowance, total span above it,
+/// followed by the completed request's 200 (wire syntax is a compatibility
+/// vector). CLAIMED (durable invariant): new octets extend the idle deadline.
+/// GAP: survival is latency-conditional; an accept-only mutant passes when the
+/// shell's per-piece dispatch exceeds the gap. The mutation is carried by
+/// idle_close_counts_from_the_last_receipt.
+#[test]
+fn partial_reads_refresh_the_idle_deadline() {
+    let mut run = idle_fixture();
+    let mut peer = run.connect();
+    let first = Instant::now();
+    let mut previous = first;
+    send(&mut peer, b"GET /files/");
+    for (idx, piece) in [b"empty ".as_slice(), b"HTTP/1.1\r\n", b"\r\n"]
+        .into_iter()
+        .enumerate()
+    {
+        thread::sleep(IDLE_PART_GAP);
+        let sent_at = Instant::now();
+        let gap = sent_at.duration_since(previous);
+        assert!(
+            gap < IDLE_ALLOWANCE,
+            "fixture gap {gap:?} exceeds allowance"
+        );
+        // A closed peer can fail at the socket write as well as the read.
+        // On Linux the first post-FIN write normally succeeds; still report
+        // the exact observation if it fails instead of hiding it.
+        peer.get_mut()
+            .write_all(piece)
+            .unwrap_or_else(|error| panic!("write piece {idx}: {error}"));
+        previous = sent_at;
+    }
+    let span = previous.duration_since(first);
+    assert!(
+        span > IDLE_ALLOWANCE,
+        "fixture span {span:?} must exceed allowance"
+    );
+    let mut status_line = Vec::new();
+    let received = peer.read_until(b'\n', &mut status_line);
+    assert_eq!(
+        (received.ok(), status_line.as_slice()),
+        (
+            Some(b"HTTP/1.1 200 \r\n".len()),
+            b"HTTP/1.1 200 \r\n".as_slice()
+        ),
+        "spaced partial reads must keep this peer for the completed request's HTTP 200"
+    );
+    let mut rest = [0; b"Content-Length: 0\r\n\r\n".len()];
+    peer.read_exact(&mut rest).unwrap();
+    assert_eq!(&rest, b"Content-Length: 0\r\n\r\n");
+    eprintln!(
+        "spaced writes {span:?}; reply after {:?} (per-read watchdog {IO:?})",
+        previous.elapsed()
+    );
+    run.stop();
+}
+
+/// MEASURED: a peer silent for IDLE_PRE_WRITE after connect, then one partial
+/// head, reads EOF no earlier than the allowance after that write began.
+/// CLAIMED (durable invariant): the idle deadline counts from the last
+/// receipt, never from accept. The bound is one-sided: the receipt is stamped
+/// after the read, so host slowness only delays the close.
+/// GAP: an accept-only mutant is caught only while the shell's dispatch of the
+/// partial piece is shorter than the allowance; times are client-observed.
+#[test]
+fn idle_close_counts_from_the_last_receipt() {
+    let mut run = idle_fixture();
+    let mut peer = run.connect();
+    peer.get_ref().set_read_timeout(Some(IO)).unwrap();
+    thread::sleep(IDLE_PRE_WRITE);
+    let written = Instant::now();
+    send(&mut peer, b"GET /files/");
+    let received = peer.read(&mut [0]);
+    let close = written.elapsed();
+    eprintln!(
+        "idle EOF {close:?} after the partial write (allowance {IDLE_ALLOWANCE:?}, read watchdog {IO:?})"
+    );
+    assert_eq!(
+        received.ok(),
+        Some(0),
+        "partial peer must reach EOF without a reply"
+    );
+    assert!(
+        close >= IDLE_ALLOWANCE,
+        "idle EOF {close:?} after the last write is earlier than the allowance"
+    );
+    run.stop();
 }
 
 /// MEASURED: load both packages from real roots, with the providers already

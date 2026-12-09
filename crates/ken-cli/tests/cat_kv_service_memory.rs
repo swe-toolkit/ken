@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -376,6 +377,8 @@ fn put_one_kib_body_and_read_back() {
         sent.elapsed()
     );
     peer.0.get_ref().set_read_timeout(Some(IO)).unwrap();
+    // Wait half the idle allowance after the long PUT dispatch before GET.
+    thread::sleep(Duration::from_secs(1));
     let expected = format!(r#"{{"version":1,"value":"{value}"}}"#);
     peer.ask(GET_A, 200, expected.as_bytes());
     peer.finish();
@@ -468,9 +471,32 @@ fn routing_refusals_keep_the_status_policy() {
     run.stop(libc::SIGTERM);
 }
 
+/// Hold `peer` inside its idle allowance while other peers are served; see
+/// the file-service heartbeat. Key b is never written in the rows using it.
+const HEARTBEAT: Duration = Duration::from_millis(250);
+
+fn heartbeat(mut peer: Peer) -> (Arc<AtomicBool>, thread::JoinHandle<(Peer, usize, Duration)>) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = Arc::clone(&stop);
+    let worker = thread::spawn(move || {
+        let (mut exchanges, mut longest) = (0, Duration::ZERO);
+        while !stopped.load(Ordering::SeqCst) {
+            let started = Instant::now();
+            peer.ask(GET_B, 404, EMPTY);
+            longest = longest.max(started.elapsed());
+            exchanges += 1;
+            thread::sleep(HEARTBEAT);
+        }
+        (peer, exchanges, longest)
+    });
+    (stop, worker)
+}
+
 /// MEASURED: split writes, one pipelined write, ordered replies and EOFs.
 /// CLAIMED: incomplete and refused input is local to its connection.
 /// GAP: sends are observed, not individual kernel receive chunk boundaries.
+/// GAP: the heartbeat keeps b inside the allowance, so this row does not
+/// observe b's idle expiry; AC-1 rows own expiry.
 #[test]
 fn split_pipeline_and_head_refusal_isolate_connections() {
     let mut run = Run::start();
@@ -480,6 +506,7 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
     let before = b.ask(GET_A, 200, GET_V1).raw;
     a.send(b"GET /kv/a HTTP/1.1\r\n\r");
     b.ask(GET_B, 404, EMPTY);
+    let (stop, held) = heartbeat(b);
     a.ask(b"\n", 200, GET_V1);
     let pipeline = [GET_B, GET_A].concat();
     assert_eq!(a.0.get_mut().write(&pipeline).unwrap(), pipeline.len());
@@ -498,12 +525,57 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
         Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
         other => panic!("expected closure after exactly one refusal, got {other:?}"),
     }
+    stop.store(true, Ordering::SeqCst);
+    let (mut b, exchanges, longest) = held
+        .join()
+        .expect("b must stay served while a and c are refused");
+    eprintln!("KV surviving peer: {exchanges} heartbeat exchanges, longest wait {longest:?}");
     assert_eq!(b.ask(GET_A, 200, GET_V1).raw, before);
     b.finish();
     run.stop(libc::SIGTERM);
 }
 
 const PUT_TRUE: &[u8] = br#"{"replace":0,"value":true}"#;
+/// MEASURED: EOF with no HTTP bytes on an idle Unix client, then exact GET on
+/// a fresh client of the same process. CLAIMED (durable invariant): idle
+/// close neither shuts down KV nor changes its live state. GAP: this observes
+/// one key and client elapsed time, not server-side timestamps.
+#[test]
+fn partial_request_idle_close_preserves_kv_state() {
+    let mut run = Run::start();
+    let mut writer = run.client();
+    writer.ask(&put(PUT_TRUE), 200, V1);
+    writer.finish();
+
+    // The KV example's allowance is 2 s; add 4 s for dispatch/scheduling.
+    const BOUND: Duration = Duration::from_secs(6);
+    const WATCHDOG: Duration = Duration::from_secs(8);
+    let mut partial = run.client();
+    partial
+        .0
+        .get_ref()
+        .set_read_timeout(Some(WATCHDOG))
+        .unwrap();
+    let first = Instant::now();
+    partial.send(b"GET /kv/a HTTP/1.1\r\n\r");
+    assert_eq!(
+        partial
+            .0
+            .read(&mut [0])
+            .expect("idle KV peer must reach EOF, not a timeout"),
+        0,
+        "idle close must not send a reply"
+    );
+    let close = first.elapsed();
+    eprintln!("KV idle EOF {close:?} (bound {BOUND:?}, read watchdog {WATCHDOG:?})");
+    assert!(close <= BOUND, "late KV idle EOF: {close:?}");
+
+    let mut next = run.client();
+    next.ask(GET_A, 200, A_TRUE);
+    next.finish();
+    run.stop(libc::SIGTERM);
+}
+
 const PUT_NULL: &[u8] = br#"{"replace":0,"value":null}"#;
 const REPLACE_FALSE: &[u8] = br#"{"replace":1,"value":false}"#;
 const A_TRUE: &[u8] = br#"{"version":1,"value":true}"#;

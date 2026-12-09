@@ -965,6 +965,8 @@ proc handle
       }
   }
 
+const idle_allowance_ns : Int = 2000000000
+
 const Session : Type = ResourceBodyResult Unit ExitCode
 
 const startup_error : HostIO AFull Session =
@@ -992,7 +994,7 @@ proc start_recovered
       (entries : Store)
       (offset : Int)
     : HostIO AFull Session
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     AFull
     (Result ResourceError Unit)
@@ -1025,6 +1027,7 @@ proc start_recovered
                       refusal_wire
                       (Running entries offset False)
                       n128
+                      idle_allowance_ns
                       cap
                       address)
                     (λcode. host_pure AFull Session (ResourceBodyOk Unit ExitCode code))
@@ -1039,7 +1042,7 @@ proc open_reader
       (buffer : BufferHandle)
       (size : Int)
     : HostIO AFull Session
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     AFull
     (Result FileError (ResourceBracketResult Unit Wire))
@@ -1084,7 +1087,7 @@ proc read_sized_log
       (file : File)
       (buffer : BufferHandle)
     : HostIO AFull Session
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     AFull
     (Result FileError FileMetadata)
@@ -1100,7 +1103,7 @@ proc read_sized_log
 proc open_buffer
       (cap : Cap AFull) (log : Bytes) (address : SocketAddress) (file : File)
     : HostIO AFull Session
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     AFull
     (Result ResourceError (ResourceBracketResult Unit ExitCode))
@@ -1116,7 +1119,7 @@ proc open_buffer
 proc run_service
       (cap : Cap AFull) (log : Bytes) (address : SocketAddress)
     : HostIO AFull ExitCode
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     AFull
     (Result FileError (ResourceBracketResult Unit ExitCode))
@@ -1141,7 +1144,7 @@ proc run_service
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
     : HostIO AFull ExitCode
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {

@@ -29,7 +29,7 @@ import Capability.Net.Stream
     send_socket,
     close_socket)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Process.Exit (host_bind, host_clock, host_console, host_pure)
 
 import Capability.System.Buffer
   (BufferHandle,
@@ -50,6 +50,7 @@ import Capability.System.Readiness
     readiness_deregister,
     readiness_wait,
     ReadinessOutcome,
+    ReadinessEvent,
     ReadinessReady,
     ReadinessExpired,
     MemberReady,
@@ -67,6 +68,8 @@ import Capability.System.Resource
     ResourceBracketReleaseError,
     ResourceBracketBodyAndReleaseError,
     withBuffer)
+
+import Capability.Time.Monotonic (monotonic_now)
 
 import Application.Service.Connection
   (Wire, Frame, Ending, Hold, Close, Drained, MkDrained, step, from_host, to_host)
@@ -87,10 +90,11 @@ pub proc serve
       (refuse : r → Wire)
       (start : s)
       (budget : Nat)
+      (idle_allowance : Int)
       (cap : Cap a)
       (address : SocketAddress)
     : HostIO a ExitCode
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     a
     (Result ResourceError (ResourceBracketResult Unit Unit))
@@ -100,7 +104,7 @@ pub proc serve
       Unit
       Unit
       (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
-      (serve_claim a s q r reader handler refuse start budget cap address))
+      (serve_claim a s q r reader handler refuse start budget idle_allowance cap address))
     (λanswer.
       match settled answer {
         True ↦ host_pure a ExitCode ExitCode.Success;
@@ -117,11 +121,12 @@ proc serve_claim
       (refuse : r → Wire)
       (start : s)
       (budget : Nat)
+      (idle_allowance : Int)
       (cap : Cap a)
       (address : SocketAddress)
       (claim : Claim)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     a
     (Result ResourceError (ResourceBracketResult Unit Unit))
@@ -130,7 +135,7 @@ proc serve_claim
       a
       Unit
       Unit
-      (serve_set a s q r reader handler refuse start budget cap address claim))
+      (serve_set a s q r reader handler refuse start budget idle_allowance cap address claim))
     (λanswer.
       match settled answer {
         True ↦ passed a;
@@ -147,12 +152,13 @@ proc serve_set
       (refuse : r → Wire)
       (start : s)
       (budget : Nat)
+      (idle_allowance : Int)
       (cap : Cap a)
       (address : SocketAddress)
       (claim : Claim)
       (set : Set)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     a
     (Result ResourceError Unit)
@@ -178,7 +184,21 @@ proc serve_set
               Unit
               Unit
               (2048 : Int)
-              (serve_buffer a s q r reader handler refuse start budget cap address set claim))
+              (serve_buffer
+                a
+                s
+                q
+                r
+                reader
+                handler
+                refuse
+                start
+                budget
+                idle_allowance
+                cap
+                address
+                set
+                claim))
             (λanswer.
               match settled answer {
                 True ↦ passed a;
@@ -196,13 +216,14 @@ proc serve_buffer
       (refuse : r → Wire)
       (start : s)
       (budget : Nat)
+      (idle_allowance : Int)
       (cap : Cap a)
       (address : SocketAddress)
       (set : Set)
       (claim : Claim)
       (buffer : BufferHandle)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     a
     (Result ResourceError (ResourceBracketResult Unit Unit))
@@ -213,7 +234,20 @@ proc serve_buffer
       Unit
       cap
       address
-      (serve_listener a s q r reader handler refuse start budget set claim buffer))
+      (serve_listener
+        a
+        s
+        q
+        r
+        reader
+        handler
+        refuse
+        start
+        budget
+        idle_allowance
+        set
+        claim
+        buffer))
     (λanswer.
       match settled answer {
         True ↦ passed a;
@@ -230,12 +264,13 @@ proc serve_listener
       (refuse : r → Wire)
       (start : s)
       (budget : Nat)
+      (idle_allowance : Int)
       (set : Set)
       (claim : Claim)
       (buffer : BufferHandle)
       (listener : Listener)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   host_bind
     a
     (Result ResourceError Unit)
@@ -271,6 +306,7 @@ proc serve_listener
                 listener
                 buffer
                 budget
+                idle_allowance
                 start
                 (Nil Peer)
                 (2 : Int))
@@ -289,50 +325,93 @@ proc serve_loop
       (listener : Listener)
       (buffer : BufferHandle)
       (fuel : Nat)
+      (idle_allowance : Int)
       (entries : s)
       (peers : Peers)
       (index : Int)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match fuel {
     Zero ↦ passed a;
     Suc more ↦
-      let next =
-        serve_loop a s q r reader handler refuse set claim listener buffer more
-      in
-        host_bind
-          a
-          (Result ResourceError ReadinessOutcome)
-          Body
-          (readiness_wait a set forever)
-          (λanswer.
-            match answer {
-              Ok (ReadinessReady event _) ↦
-                match event {
-                  MemberReady tag _ ↦
-                    dispatch
-                      a
-                      s
-                      q
-                      r
-                      reader
-                      handler
-                      refuse
-                      set
-                      claim
-                      listener
-                      buffer
-                      tag
-                      entries
-                      peers
-                      index
-                      next;
-                  MemberReleased _ ↦ next entries peers index
-                };
-              Ok ReadinessExpired ↦ passed a;
-              Err _ ↦ failed a
-            })
+      host_bind
+        a
+        (Result ResourceError ReadinessOutcome)
+        Body
+        (readiness_wait a set (wait_deadline idle_allowance peers))
+        (λanswer.
+          match answer {
+            Ok outcome ↦
+              let
+                next =
+                  serve_loop
+                    a
+                    s
+                    q
+                    r
+                    reader
+                    handler
+                    refuse
+                    set
+                    claim
+                    listener
+                    buffer
+                    more
+                    idle_allowance;
+                on_ready = dispatch a s q r reader handler refuse set claim listener buffer
+              in
+                after_wait a s set idle_allowance entries peers index outcome on_ready next;
+            Err _ ↦ failed a
+          })
   }
+
+proc after_wait
+      (a : Auth)
+      (s : Type)
+      (set : Set)
+      (idle_allowance : Int)
+      (entries : s)
+      (peers : Peers)
+      (index : Int)
+      (outcome : ReadinessOutcome)
+      (on_ready : Int → UInt16 → s → Peers → Int → Next a s → HostIO a Body)
+      (next : Next a s)
+    : HostIO a Body
+    visits [FS, Net, Clock] =
+  host_bind
+    a
+    MonotonicInstant
+    Body
+    (host_clock a MonotonicInstant monotonic_now)
+    (λinstant.
+      match instant {
+        MonotonicInstant.MkMonotonicInstant now ↦
+          let due =
+            sub_int now idle_allowance
+          in
+            match outcome {
+              ReadinessExpired ↦
+                sweep_peers
+                  a
+                  set
+                  due
+                  (Nil ReadinessEvent)
+                  peers
+                  (λkept. next entries kept index);
+              ReadinessReady head tail ↦
+                sweep_peers
+                  a
+                  set
+                  due
+                  (Cons ReadinessEvent head tail)
+                  peers
+                  (λkept.
+                    match head {
+                      MemberReady tag _ ↦ on_ready now tag entries kept index next;
+                      MemberReleased _ ↦ next entries kept index
+                    })
+            }
+      })
 
 proc dispatch
       (a : Auth)
@@ -346,13 +425,14 @@ proc dispatch
       (claim : Claim)
       (listener : Listener)
       (buffer : BufferHandle)
+      (now : Int)
       (tag : UInt16)
       (entries : s)
       (peers : Peers)
       (index : Int)
       (next : Next a s)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match tag_is tag (0 : Int) {
     True ↦
       host_bind
@@ -368,7 +448,8 @@ proc dispatch
           });
     False ↦
       match tag_is tag (1 : Int) {
-        True ↦ accept_peer a s q r reader handler refuse set listener entries peers index next;
+        True ↦
+          accept_peer a s q r reader handler refuse set listener now entries peers index next;
         False ↦
           match peer_with tag peers {
             None ↦ next entries peers index;
@@ -402,6 +483,7 @@ proc accept_peer
       (refuse : r → Wire)
       (set : Set)
       (listener : Listener)
+      (now : Int)
       (entries : s)
       (peers : Peers)
       (index : Int)
@@ -438,7 +520,7 @@ proc accept_peer
                   Ok _ ↦
                     next
                       entries
-                      (Cons Peer (MkPeer tag stream (Nil Octet)) peers)
+                      (Cons Peer (MkPeer tag stream (Nil Octet) now) peers)
                       (add_int index (1 : Int));
                   Err _ ↦ failed a
                 })))
@@ -468,9 +550,9 @@ proc receive_from
       (index : Int)
       (next : Next a s)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match peer {
-    MkPeer tag stream pending ↦
+    MkPeer tag stream pending _ ↦
       let
         others = without_peer tag peers;
         ended : Unit → HostIO a Body = λ_. next entries others index
@@ -535,7 +617,7 @@ proc drive_peer
       (index : Int)
       (next : Next a s)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match step q r reader pending bytes {
     MkDrained items ending ↦
       drive
@@ -554,7 +636,20 @@ proc drive_peer
           λkeep.
             match keep {
               None ↦ close_peer a set tag stream (λ_. next updated others index);
-              Some suffix ↦ next updated (Cons Peer (MkPeer tag stream suffix) others) index
+              Some suffix ↦
+                host_bind
+                  a
+                  MonotonicInstant
+                  Body
+                  (host_clock a MonotonicInstant monotonic_now)
+                  (λdone.
+                    match done {
+                      MonotonicInstant.MkMonotonicInstant finished ↦
+                        next
+                          updated
+                          (Cons Peer (MkPeer tag stream suffix finished) others)
+                          index
+                    })
             })
   }
 
@@ -635,6 +730,70 @@ proc close_peer
     (readiness_deregister a set tag)
     (λ_. host_bind a (Result ResourceError Unit) Body (close_socket a stream) (λ_. next MkUnit))
 
+-- `cutoff` is now minus the allowance: a receipt at or before it is due.
+-- Inspect the entire outcome even though dispatch only handles the head.
+proc sweep_peers
+      (a : Auth)
+      (set : Set)
+      (cutoff : Int)
+      (ready : List ReadinessEvent)
+      (peers : Peers)
+      (next : Peers → HostIO a Body)
+    : HostIO a Body
+    visits [FS, Net] =
+  match peers {
+    Nil ↦ next (Nil Peer);
+    Cons peer rest ↦
+      match peer {
+        MkPeer tag stream _ receipt ↦
+          let keep : Peers → HostIO a Body =
+            λkept. next (Cons Peer peer kept)
+          in
+            match leq_int receipt cutoff {
+              False ↦ sweep_peers a set cutoff ready rest keep;
+              True ↦
+                match reported_ready tag ready {
+                  True ↦ sweep_peers a set cutoff ready rest keep;
+                  False ↦
+                    close_peer a set tag stream (λ_. sweep_peers a set cutoff ready rest next)
+                }
+            }
+      }
+  }
+
+fn reported_ready (tag : UInt16) (events : List ReadinessEvent) : Bool =
+  match events {
+    Nil ↦ False;
+    Cons event rest ↦
+      match event {
+        MemberReady found _ ↦
+          match tag_is tag (uint16_to_int found) {
+            True ↦ True;
+            False ↦ reported_ready tag rest
+          };
+        MemberReleased _ ↦ reported_ready tag rest
+      }
+  }
+
+fn wait_deadline (idle_allowance : Int) (peers : Peers) : Deadline =
+  match peers {
+    Nil ↦ forever;
+    Cons (MkPeer _ _ _ receipt) rest ↦
+      Deadline.MkDeadline
+        (MonotonicInstant.MkMonotonicInstant
+          (add_int (earliest_receipt rest receipt) idle_allowance))
+  }
+
+fn earliest_receipt (peers : Peers) (earliest : Int) : Int =
+  match peers {
+    Nil ↦ earliest;
+    Cons (MkPeer _ _ _ receipt) rest ↦
+      match leq_int receipt earliest {
+        True ↦ earliest_receipt rest receipt;
+        False ↦ earliest_receipt rest earliest
+      }
+  }
+
 fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : Bool =
   match answer {
     Ok (ResourceBracketOk _) ↦ True;
@@ -653,7 +812,7 @@ fn peer_with (tag : UInt16) (peers : Peers) : Option Peer =
     Nil ↦ None Peer;
     Cons peer tail ↦
       match peer {
-        MkPeer found _ _ ↦
+        MkPeer found _ _ _ ↦
           match tag_is tag (uint16_to_int found) {
             True ↦ Some Peer peer;
             False ↦ peer_with tag tail
@@ -666,7 +825,7 @@ fn without_peer (tag : UInt16) (peers : Peers) : Peers =
     Nil ↦ Nil Peer;
     Cons peer tail ↦
       match peer {
-        MkPeer found _ _ ↦
+        MkPeer found _ _ _ ↦
           match tag_is tag (uint16_to_int found) {
             True ↦ tail;
             False ↦ Cons Peer peer (without_peer tag tail)
@@ -680,7 +839,8 @@ fn Next (a : Auth) (s : Type) : Type = s → Peers → Int → HostIO a Body
 
 const Peers : Type = List Peer
 
-data Peer = MkPeer UInt16 Stream Wire
+-- The final field is the monotonic receipt instant in nanoseconds.
+data Peer = MkPeer UInt16 Stream Wire Int
 
 proc send_all
       (a : Auth) (stream : Stream) (buffer : BufferHandle) (bytes : List UInt8) (fuel : Nat)
@@ -784,9 +944,10 @@ const Stream : Type = Resource ResourceKind.SocketStream
 
 ## 3. Using it
 
-The application supplies a reader, handler, refusal reply and initial state.
-`serve` is parametric in the authority index. It uses only authority-parametric
-socket, buffer, readiness, signal and console operations and adds no authority.
+The application supplies a reader, handler, refusal reply, initial state,
+event budget and an idle allowance in nanoseconds. `serve` is parametric in
+the authority index. Its socket, buffer, readiness, signal, clock and console
+operations add no authority.
 The program's declaration fixes `a`: `kv_service` instantiates `AFull` (its
 Unix listener requires `FS AFull`), and `file_service` instantiates `APartial`
 with `Net Loopback`.

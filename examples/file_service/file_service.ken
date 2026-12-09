@@ -200,12 +200,14 @@ fn port_number (raw : Bytes) : Option UInt16 =
       }
   }
 
+const idle_allowance_ns : Int = 2000000000
+
 const usage : HostIO APartial ExitCode = host_pure APartial ExitCode (ExitCode.Failure 2)
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
     : HostIO APartial ExitCode
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {
@@ -225,6 +227,7 @@ proc main
                     refusal_wire
                     MkUnit
                     n128
+                    idle_allowance_ns
                     cap
                     (listen_address port)
               };
