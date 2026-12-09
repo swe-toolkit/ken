@@ -3457,6 +3457,38 @@ fn decode_supported_body_term(
     )
 }
 
+// Keep the application-argument decoder's scratch out of the shared recursive
+// tag frame. Otherwise even non-application nodes reserve space for the Pi
+// lookup and argument decode at every level (the socket bracket row overflows
+// the default test stack).
+#[inline(never)]
+fn decode_supported_body_application_argument(
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
+    selection: &CheckedCoreBodyViewSelection,
+    owner: &StableSymbol,
+    type_context: &[Vec<u8>],
+    plan: Option<&ErasureDecodeContext<'_>>,
+    function_start: usize,
+) -> Result<Box<CheckedCoreBodyTerm>, CheckedCoreBodyViewError> {
+    let mut peek = *cursor;
+    let expected = if peek.read_tag_ref().map_err(|e| malformed_body(owner, e))? == "pair" {
+        pair_argument_expected_type(semantic, &cursor.bytes[function_start..cursor.pos])
+            .map_err(|e| malformed_body(owner, e))?
+    } else {
+        None
+    };
+    Ok(Box::new(decode_supported_body_term(
+        cursor,
+        semantic,
+        selection,
+        owner,
+        type_context,
+        expected.as_deref(),
+        plan,
+    )?))
+}
+
 fn decode_supported_body_term_after_tag(
     tag: String,
     cursor: &mut CanonicalCursor<'_>,
@@ -3654,22 +3686,15 @@ fn decode_supported_body_term_after_tag(
             {
                 Box::new(CheckedCoreBodyTerm::CarriedTypeArgument { term })
             } else {
-                let mut peek = *cursor;
-                let expected = if peek.read_tag_ref().map_err(|e| malformed_body(owner, e))? == "pair" {
-                    pair_argument_expected_type(semantic, &cursor.bytes[function_start..cursor.pos])
-                        .map_err(|e| malformed_body(owner, e))?
-                } else {
-                    None
-                };
-                Box::new(decode_supported_body_term(
+                decode_supported_body_application_argument(
                     cursor,
                     semantic,
                     selection,
                     owner,
                     type_context,
-                    expected.as_deref(),
                     plan,
-                )?)
+                    function_start,
+                )?
             };
             if let CheckedCoreBodyTerm::PrimitiveApplication(mut view) = *function {
                 view.arguments.push(*argument);
