@@ -420,16 +420,22 @@ jobs:
           if-no-files-found: error
       - name: Doctests
         if: env.CI_SHARD_LANE == 'language' && matrix.shard == 1
+        shell: bash
         run: |
+          set -euo pipefail
+          export KEN_READ_AUDIT_DIR="$KEN_READ_AUDIT_HOME/doc"
+          mkdir -p "$KEN_READ_AUDIT_DIR"
+          : > doctest.log
           if [ '${{ needs.classify-paths.outputs.mode }}' = full ]; then
-            cargo test --workspace --doc --locked
+            echo '*' > doctest-packages.txt
+            cargo test --workspace --doc --locked 2>&1 | tee doctest.log
           else
-            packages=$(python3 -c 'import json,os; print("\n".join(k for k,v in json.loads(os.environ["CI_GROUP_SELECTION"])["targets"].items() if "::" not in k and v == "all"))')
+            python3 -c 'import json,os; print("\n".join(k for k,v in json.loads(os.environ["CI_GROUP_SELECTION"])["targets"].items() if "::" not in k and v == "all"))' > doctest-packages.txt
             args=()
             while read -r package; do
               if [ -n "$package" ]; then args+=(-p "$package"); fi
-            done <<< "$packages"
-            if (( ${#args[@]} )); then cargo test "${args[@]}" --doc --locked; fi
+            done < doctest-packages.txt
+            if (( ${#args[@]} )); then cargo test "${args[@]}" --doc --locked 2>&1 | tee doctest.log; fi
           fi
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
@@ -453,6 +459,11 @@ jobs:
             python3 scripts/ci_read_audit.py \
             --report "$KEN_READ_AUDIT_HOME/evidence/catalog-lib-runtime.tsv" \
             "$KEN_READ_AUDIT_HOME/metadata.json" runtime catalog-unit-selected.json "$KEN_READ_AUDIT_HOME/catalog" || rc=1
+          fi
+          if [ "$CI_SHARD_LANE" = language ] && [ "${{ matrix.shard }}" = 1 ]; then
+            python3 scripts/ci_read_audit.py \
+              --report "$KEN_READ_AUDIT_HOME/evidence/doctest-runtime.tsv" \
+              "$KEN_READ_AUDIT_HOME/metadata.json" doctest doctest-packages.txt doctest.log "$KEN_READ_AUDIT_HOME/doc" || rc=1
           fi
           exit "$rc"
       - name: Upload observed read-set evidence

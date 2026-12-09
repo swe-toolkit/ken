@@ -288,6 +288,66 @@ def audit_runtime(policy, listing, directory, expected=None):
     return findings, kept
 
 
+DOCTEST_HEADER = re.compile(r"^\s*Doc-tests (\S+)$")
+DOCTEST_RESULT = re.compile(r"^test (.+) \.\.\. (ok|FAILED)$")
+
+
+def doctest_executions(policy, log):
+    """Packages whose doctest section ran at least one doctest binary."""
+    by_lib = {}
+    for binary, (package, name, _) in policy.targets.items():
+        if binary == package:
+            by_lib.setdefault(name.replace("-", "_"), set()).add(package)
+    executed, section = set(), None
+    for line in log.splitlines():
+        if m := DOCTEST_HEADER.match(line):
+            owners = by_lib.get(m.group(1), set())
+            if len(owners) != 1:
+                raise AuditError(f"unmapped doctest section: {m.group(1)}")
+            section = next(iter(owners))
+        elif (m := DOCTEST_RESULT.match(line)) and section is not None:
+            # no_run and compile_fail doctests never execute a binary.
+            if not m.group(1).endswith((" - compile", " - compile fail")):
+                executed.add(section)
+    return executed
+
+
+def audit_doctest(policy, packages_file, log_file, directory):
+    requested = Path(packages_file).read_text(encoding="utf-8").split()
+    libs = {binary for binary, (package, _, _) in policy.targets.items() if binary == package}
+    ran = libs if requested == ["*"] else set(requested)
+    if not ran <= libs:
+        raise AuditError("doctest package without a lib target: " + ", ".join(sorted(ran - libs)))
+    executed = doctest_executions(policy, Path(log_file).read_text(encoding="utf-8"))
+    if not executed <= ran:
+        raise AuditError("doctest section outside the requested packages: " + ", ".join(sorted(executed - ran)))
+    observed, kept, findings = set(), set(), set()
+    for trace in sorted(Path(directory).iterdir()):
+        stem, sep, pid = trace.name.rpartition(".")
+        prefix, dot, package = stem.partition(".")
+        if not sep or not pid.isdecimal() or prefix != "doctest" or not dot or package not in executed:
+            raise AuditError(f"unknown doctest trace: {trace.name}")
+        cwd = (policy.root / policy.members[package]).as_posix()
+        with trace.open(encoding="utf-8") as lines:
+            saw_call = False
+            for syscall, absolute_path, result in trace_events(lines, cwd):
+                saw_call = True
+                if policy.structural(package, package, syscall, absolute_path, result):
+                    continue
+                path = policy.input(absolute_path, package)
+                if path is None:
+                    continue
+                kept.add((package, path))
+                if kind := policy.uncovered(path, (package, "@" + package)):
+                    findings.add((kind, package, path))
+        if not saw_call:
+            raise AuditError(f"empty syscall trace for doctest of {package}: {trace.name}")
+        observed.add(package)
+    if missing := executed - observed:
+        raise AuditError("doctest trace missing for: " + ", ".join(sorted(missing)))
+    return findings, kept
+
+
 MAKE_TOKEN = re.compile(r"(?:\\.|[^\s\\])+")
 
 
@@ -356,11 +416,17 @@ def main(argv=None):
     build = sub.add_parser("build")
     build.add_argument("dep_dir")
     build.add_argument("--listing", action="append", default=[])
+    doctest = sub.add_parser("doctest")
+    doctest.add_argument("packages")
+    doctest.add_argument("log")
+    doctest.add_argument("trace_dir")
     args = parser.parse_args(argv)
     try:
         policy = Policy(args.root, z3.load(args.metadata), args.tree.read_bytes() if args.tree else None)
         if args.mode == "runtime":
             findings, kept = audit_runtime(policy, z3.load(args.listing), args.trace_dir)
+        elif args.mode == "doctest":
+            findings, kept = audit_doctest(policy, args.packages, args.log, args.trace_dir)
         else:
             findings, kept = audit_build(policy, args.dep_dir, [z3.load(path) for path in args.listing])
         if args.report:
