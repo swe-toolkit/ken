@@ -719,6 +719,20 @@ mod tests {
     }
 
     // ── CAN3 — branch laziness ─────────────────────────────────────────────────
+    // Durable invariant: evaluating an eliminator must not enter an untaken
+    // method. The fixture makes that term structurally distinct from the terms
+    // evaluated on the taken path; even evaluating a clone counts as an entry.
+    fn eval_watching_method(
+        term: &Term,
+        untaken: usize,
+        env: &GlobalEnv,
+        store: &mut EvalStore,
+    ) -> (EvalVal, usize) {
+        let Term::Elim { methods, .. } = term else {
+            panic!("expected an eliminator fixture");
+        };
+        store.eval_counting_entries(term, &methods[untaken], env)
+    }
 
     /// `runtime/evaluation/lazy-if-taken-arm-only` (oracle)
     #[test]
@@ -738,13 +752,18 @@ mod tests {
         };
         let mut store = mk_store();
 
-        // if true then zero else Y (Y = suc^3 zero).
-        // Branch laziness: only the true-branch fires; Y's value is never interned.
+        // if true then zero else Y (Y = suc^3 zero). Only the true arm fires.
         let if_t = Term::Elim {
             fam: bool_,
             level_args: vec![],
             params: vec![],
-            motive: Box::new(Term::Lam(Box::new(nat_ty()), Box::new(nat_ty()))),
+            motive: Box::new(Term::Lam(
+                Box::new(Term::IndFormer {
+                    id: bool_,
+                    level_args: vec![],
+                }),
+                Box::new(nat_ty()),
+            )),
             methods: vec![
                 Term::Constructor {
                     id: zero,
@@ -759,33 +778,14 @@ mod tests {
             }),
         };
 
-        let result = eval(&[], &if_t, &env, &mut store);
+        let (result, else_entries) = eval_watching_method(&if_t, 1, &env, &mut store);
         assert!(
             matches!(&result, EvalVal::Ctor { id, args, .. } if *id == zero && args.is_empty()),
             "if true then zero else Y must be zero; got {:?}",
             result
         );
 
-        // Assert the untaken branch value suc^3(zero) was NEVER interned.
-        // If it had been evaluated, its top-level Ctor would be in the store (a
-        // Hit); a New result proves it was never interned.
-        let suc3 = ken_runtime::Value::Record {
-            type_id: suc.0,
-            fields: vec![ken_runtime::Value::Record {
-                type_id: suc.0,
-                fields: vec![ken_runtime::Value::Record {
-                    type_id: suc.0,
-                    fields: vec![ken_runtime::Value::Record {
-                        type_id: zero.0,
-                        fields: vec![],
-                    }],
-                }],
-            }],
-        };
-        assert!(
-            matches!(store.intern(&suc3), ken_runtime::InternResult::New(_)),
-            "untaken branch suc^3(zero) must be absent from store (branch laziness)"
-        );
+        assert_eq!(else_entries, 0, "if: untaken else method was evaluated");
     }
 
     /// `runtime/evaluation/lazy-match-taken-branch-only` (oracle)
@@ -839,15 +839,26 @@ mod tests {
             level_args: vec![Level::zero()],
             params: vec![nat_ty.clone(), nat_ty.clone()],
             motive: Box::new(Term::Lam(
-                Box::new(nat_ty.clone()),
-                Box::new(nat_ty.clone()),
+                Box::new(Term::app(
+                    Term::app(
+                        Term::IndFormer {
+                            id: sum,
+                            level_args: vec![Level::zero()],
+                        },
+                        nat_ty.clone(),
+                    ),
+                    nat_ty.clone(),
+                )),
+                Box::new(nat_ty),
             )),
             methods: vec![inl_method, inr_method],
             indices: vec![],
             scrut: Box::new(scrut),
         };
 
-        let result = eval(&[], &match_t, &env, &mut store);
+        // Observe the inr lambda itself. A strict evaluator can form that
+        // closure without ever evaluating its body.
+        let (result, inr_entries) = eval_watching_method(&match_t, 1, &env, &mut store);
         assert_eq!(
             nat_val(&result, zero, suc),
             Some(1),
@@ -855,25 +866,7 @@ mod tests {
             result
         );
 
-        // Assert the untaken branch value suc^3(zero) was never interned.
-        // suc^3(zero)'s canonical RT value (its top-level node):
-        let suc3 = ken_runtime::Value::Record {
-            type_id: suc.0,
-            fields: vec![ken_runtime::Value::Record {
-                type_id: suc.0,
-                fields: vec![ken_runtime::Value::Record {
-                    type_id: suc.0,
-                    fields: vec![ken_runtime::Value::Record {
-                        type_id: zero.0,
-                        fields: vec![],
-                    }],
-                }],
-            }],
-        };
-        assert!(
-            matches!(store.intern(&suc3), ken_runtime::InternResult::New(_)),
-            "inr branch suc^3(zero) must be absent from store (branch laziness)"
-        );
+        assert_eq!(inr_entries, 0, "match: untaken inr lambda was evaluated");
     }
 
     /// `runtime/evaluation/shortcircuit-and-or` (oracle)
@@ -899,20 +892,13 @@ mod tests {
         };
         let mut store = mk_store();
 
-        // Untaken-branch witness: suc^3(zero) — a value that can only appear
-        // in the store if the untaken branch was evaluated.
-        let suc3_rt = || ken_runtime::Value::Record {
-            type_id: suc.0,
-            fields: vec![ken_runtime::Value::Record {
-                type_id: suc.0,
-                fields: vec![ken_runtime::Value::Record {
-                    type_id: suc.0,
-                    fields: vec![ken_runtime::Value::Record {
-                        type_id: zero.0,
-                        fields: vec![],
-                    }],
-                }],
-            }],
+        let rhs = |id| Term::Let {
+            ty: Box::new(nat_ty()),
+            val: Box::new(nat_term(3, zero, suc)),
+            body: Box::new(Term::Constructor {
+                id,
+                level_args: vec![],
+            }),
         };
 
         // false ∧ Y: if false then Y else false  → false  (Y not evaluated)
@@ -920,9 +906,9 @@ mod tests {
             fam: bool_,
             level_args: vec![],
             params: vec![],
-            motive: Box::new(Term::Lam(Box::new(nat_ty()), Box::new(bool_ty()))),
+            motive: Box::new(Term::Lam(Box::new(bool_ty()), Box::new(bool_ty()))),
             methods: vec![
-                nat_term(3, zero, suc), // true-arm = Y (must not fire)
+                rhs(true_), // true-arm = Y (must not fire)
                 Term::Constructor {
                     id: false_,
                     level_args: vec![],
@@ -934,15 +920,11 @@ mod tests {
                 level_args: vec![],
             }),
         };
-        let r = eval(&[], &and_t, &env, &mut store);
+        let (r, and_rhs_entries) = eval_watching_method(&and_t, 0, &env, &mut store);
         assert!(
             matches!(&r, EvalVal::Ctor { id, .. } if *id == false_),
             "false ∧ Y must be false; got {:?}",
             r
-        );
-        assert!(
-            matches!(store.intern(&suc3_rt()), ken_runtime::InternResult::New(_)),
-            "Y (suc^3 zero) must be absent from store after false ∧ Y"
         );
 
         // true ∨ Y: if true then true else Y → true  (Y not evaluated)
@@ -950,13 +932,13 @@ mod tests {
             fam: bool_,
             level_args: vec![],
             params: vec![],
-            motive: Box::new(Term::Lam(Box::new(nat_ty()), Box::new(bool_ty()))),
+            motive: Box::new(Term::Lam(Box::new(bool_ty()), Box::new(bool_ty()))),
             methods: vec![
                 Term::Constructor {
                     id: true_,
                     level_args: vec![],
                 }, // true-arm
-                nat_term(3, zero, suc), // false-arm = Y (must not fire)
+                rhs(false_), // false-arm = Y (must not fire)
             ],
             indices: vec![],
             scrut: Box::new(Term::Constructor {
@@ -964,28 +946,14 @@ mod tests {
                 level_args: vec![],
             }),
         };
-        let r2 = eval(&[], &or_t, &env, &mut store);
+        let (r2, or_rhs_entries) = eval_watching_method(&or_t, 1, &env, &mut store);
         assert!(
             matches!(&r2, EvalVal::Ctor { id, .. } if *id == true_),
             "true ∨ Y must be true; got {:?}",
             r2
         );
-        // After true ∨ Y, check suc^3(zero) still absent.
-        // Note: the previous intern above added suc3 itself, so check a fresh one
-        // that goes deeper - or we verify the false-arm method term was not reached.
-        // We use a sentinel value that's definitely not produced by true/false eval:
-        // suc^5(zero) — not produced anywhere in these tests.
-        let suc5_rt = ken_runtime::Value::Record {
-            type_id: suc.0,
-            fields: vec![ken_runtime::Value::Record {
-                type_id: suc.0,
-                fields: vec![suc3_rt()],
-            }],
-        };
-        assert!(
-            matches!(store.intern(&suc5_rt), ken_runtime::InternResult::New(_)),
-            "Y-arm suc^5(zero) must be absent from store after true ∨ Y"
-        );
+        assert_eq!(and_rhs_entries, 0, "false ∧ Y: untaken Y was evaluated");
+        assert_eq!(or_rhs_entries, 0, "true ∨ Y: untaken Y was evaluated");
     }
 
     // ── CAN4 — unknown propagation ─────────────────────────────────────────────
