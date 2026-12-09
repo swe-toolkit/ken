@@ -99,12 +99,23 @@ fn trusted(env: &ElabEnv) -> BTreeSet<GlobalId> {
     env.env.trusted_base().into_iter().collect()
 }
 
-/// Provisioning a baseline (stated-stacks act 2): the Message provider and the
-/// Route proofs are checked on this thread, as in the sibling
-/// cat_protocol_http1_message target, which states the same 256 MiB.
+/// Provisioning a baseline (stated-stacks act 2). Each test loads the
+/// providers and checks Route and its rows on one spawned thread.
+///
+/// MEASURED on the debug test profile, one test per process, with
+/// `RUST_MIN_STACK` unset and the thread size overridden for the run only: all
+/// three tests overflow at 1472 KiB and pass at 1536 KiB, so the peak lies
+/// between the two. At 1024 KiB and below they also overflow, and at 2, 8, 32
+/// and 128 MiB they pass. Each overflow happens within the first second of an
+/// otherwise roughly 80 s run.
+///
+/// HEADROOM: the stated 16 MiB is about 10.7 times the 1536 KiB passing size.
+/// The size is fixed so the outcome does not depend on the ambient stack.
+const STACK_BYTES: usize = 16 * 1024 * 1024;
+
 fn check_rows(body: impl FnOnce(&mut ElabEnv) + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(256 * 1024 * 1024)
+        .stack_size(STACK_BYTES)
         .spawn(move || {
             let roots = roots();
             let mut env = ElabEnv::new().expect("base environment");
