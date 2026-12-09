@@ -130,8 +130,34 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(sum(count for _, _, count in groups_used), 13)
 
     def test_workspace_read_set_inventory_covers_observed_read_mechanisms(self):
-        _, _, _, crate_dirs, _ = groups.metadata_targets(METADATA)
-        self.assertEqual(list(reads.missing_reads(ROOT, crate_dirs, reads.read_inventory(ROOT))), [])
+        targets, closures, packages, crate_dirs, _ = groups.metadata_targets(METADATA)
+        individual = {directory: closures[pkg] for pkg, directory in packages.items()}
+        inventory = reads.read_inventory(ROOT)
+        reads.validate_inventory(inventory, targets, closures, packages)
+        self.assertEqual(list(reads.missing_reads(ROOT, crate_dirs, inventory, individual)), [])
+
+    def test_cross_crate_input_selects_reader_and_owning_crate(self):
+        result = self.select("crates/ken-verify/src/scenario/tests/directory_stream.ken")
+        self.assertIn("ken-elaborator", result["targets"])
+        self.assertIn("ken-verify", result["targets"])
+        self.assertNotIn("ken-elaborator::cat_protocol_encoding_crc32", result["targets"])
+        inc3a = self.select("crates/ken-cli/tests/rt_plain_match_layout.ken")
+        self.assertIn("ken-elaborator::lang_strict_isolated_routes_inc3a", inc3a["targets"])
+
+    def test_redundant_closure_prefix_and_global_manifest_row_rejected(self):
+        targets, closures, packages, _, _ = groups.metadata_targets(METADATA)
+        source = "crates/ken-elaborator/src/lib.rs"
+        with self.assertRaisesRegex(ValueError, "inside ken-elaborator package closure"):
+            reads.validate_inventory({source: {("crates/ken-runtime/src/lib.rs", "ken-elaborator")}},
+                                     targets, closures, packages)
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            inventory = root / reads.INVENTORY
+            inventory.parent.mkdir()
+            inventory.write_text(f"{source}\tcrates/ken-runtime/Cargo.toml\tken-elaborator\n")
+            with self.assertRaisesRegex(ValueError, "invalid read-set row"):
+                reads.read_inventory(root)
+        self.assert_full(self.select("crates/ken-runtime/Cargo.toml"), "global input")
 
     def test_unregistered_sources_hit_include_join_and_walk_detectors(self):
         with tempfile.TemporaryDirectory() as scratch:
