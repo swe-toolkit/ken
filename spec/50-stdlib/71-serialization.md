@@ -880,6 +880,7 @@ separate competing outcomes under the same declarations.
 | `{"a":1}x` | `Err BodyTrailing` |
 | `1` | `Err BodyNotObject` |
 | `{"a":` | `Err (BodyMalformed TextIncomplete)` |
+| `{k:1}` | `Err (BodyMalformed (TextUnexpected k))`, with the offending octet `k` (`0x6B`), not `TextIncomplete`. |
 | `{"b":null,"a":0}` followed by SPACE, TAB, LF and CR | `Ok [Present 0, Present TextNull]`, not document order or absence. |
 | `{"a":1}` followed by vertical tab (`0x0B`) | `Err BodyTrailing`, not blank. |
 | `1 x` | `Err BodyTrailing`, not `BodyNotObject`. |
@@ -887,6 +888,22 @@ separate competing outcomes under the same declarations.
 | `{"y":0,"x":1,"y":2}` | `Err (MemberUndeclared y)`, before a missing `a` and from the first undeclared member. |
 | `{"b":1,"b":2}` | `Err (MemberMissing a)`, before the later declaration's duplicate. |
 | `{"a":-0}`, `{"a":1.0}`, `{"a":1e0}` | `Err (MemberWrongShape a)` in each case. |
+
+For each body below, use a single required declaration for `v`. Try
+`ShapeAny` and each of `ShapeNumber`, `ShapeString`, `ShapeBool`,
+`ShapeArray` and `ShapeObject`. `ShapeAny` and the specialized shape
+listed in the row must return `Ok [Present value]` with the indicated
+value unchanged. Every other shape in this matrix must return
+`Err (MemberWrongShape v)` with the name octets for `v`.
+
+| Body | Value carried by `Present` | Specialized shape that accepts |
+|---|---|---|
+| `{"v":null}` | `TextNull` | None |
+| `{"v":-1.5e0}` | `TextNumber` with the exact spelling `-1.5e0` | `ShapeNumber` |
+| `{"v":"s"}` | `TextString` containing the octet `s` | `ShapeString` |
+| `{"v":true}` | `TextBool True` | `ShapeBool` |
+| `{"v":[null]}` | `TextArray` containing only `TextNull` | `ShapeArray` |
+| `{"v":{"n":false}}` | `TextObject` with one member, name `n` and value `TextBool False` | `ShapeObject` |
 
 For `kv_service` PUT bodies, declare `replace` as required `ShapeNatural`
 and `value` as required `ShapeAny`, in that order. The request member is
