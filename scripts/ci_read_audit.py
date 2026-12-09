@@ -138,6 +138,7 @@ class Read:
     image: str | None = None
     parents: tuple = ()
     is_dir: bool = False
+    empty_path: bool = False
 
 
 FD_READS = {"fstat", "getdents", "getdents64"}
@@ -280,7 +281,7 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
             flags = frozenset(args[flag_arg].split("|"))
             fd_path = descriptor_path(descriptor)
             is_dir = bool(re.search(r"\bstx?_mode=S_IFDIR\b", args[data]))
-        yield Read(syscall, resolved, result, flags, fd_path, is_dir=is_dir)
+        yield Read(syscall, resolved, result, flags, fd_path, is_dir=is_dir, empty_path=not path)
         if syscall == "chdir" and result == "0":
             cwds[pid] = resolved
 
@@ -306,7 +307,7 @@ def root_fd_probe(read, root):
     if read.result != "0":
         return False
     return (read.syscall == "fstat" or
-            read.syscall in {"statx", "newfstatat"} and "AT_EMPTY_PATH" in read.flags)
+            read.syscall in {"statx", "newfstatat"} and read.empty_path and "AT_EMPTY_PATH" in read.flags)
 
 
 def git_tree(root):
@@ -427,11 +428,11 @@ class Policy:
                                               for prefix in self.read_prefixes(binary, package)))
 
     def runtime_input(self, binary, package, read, *, executable=None, listings=()):
+        if root_fd_probe(read, self.root):
+            print(f"CI_READ_AUDIT checkout root identity: {binary}\t{read.syscall}")
+            return None
         if role := self.root_probe_role(binary, read, executable):
             print(f"CI_READ_AUDIT checkout root {role}: {binary}\t{read.syscall}\t{read.image}")
-            return None
-        if read.syscall not in {"statx", "newfstatat"} and root_fd_probe(read, self.root):
-            print(f"CI_READ_AUDIT checkout root identity: {binary}\t{read.syscall}")
             return None
         # Keep the existing structural readlink proof at the root; it is
         # independent of the new fd admission and does not reveal entries.

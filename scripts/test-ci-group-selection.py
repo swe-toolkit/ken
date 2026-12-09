@@ -184,6 +184,20 @@ class SelectionTests(unittest.TestCase):
         reads.validate_inventory(inventory, targets, closures, packages)
         self.assertEqual(list(reads.missing_reads(ROOT, crate_dirs, inventory, individual)), [])
 
+    def test_cli_entry_input_selects_integration_executor_but_not_unlinked_crate(self):
+        path = 'examples/entry-owned.ken'
+        args = groups.metadata_targets(METADATA)
+        targets, closures, packages, dirs, manifests = args
+        inventory = {'crates/ken-cli/src/main.rs': {(path, 'ken-cli::bin/ken')}}
+        result = groups.path_targets([path], targets, closures, packages, manifests, inventory,
+                                     groups.projection.language_layer(ROOT), dirs, set())
+        self.assertEqual(result['ken-cli::lang_strict_isolated_routes_inc2_run'], 'all')
+        self.assertNotIn('ken-elaborator::lifted_host_checked_transport', result)
+        inventory = {'crates/ken-cli/tests/console_exec.rs': {(path, 'ken-cli::bin/ken')}}
+        result = groups.path_targets([path], targets, closures, packages, manifests, inventory,
+                                     groups.projection.language_layer(ROOT), dirs, set())
+        self.assertNotIn('ken-cli::lang_strict_isolated_routes_inc2_run', result)
+
     def test_cross_crate_input_selects_reader_and_owning_crate(self):
         result = self.select("crates/ken-verify/src/scenario/tests/directory_stream.ken")
         self.assertIn("ken-elaborator", result["targets"])

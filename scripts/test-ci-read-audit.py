@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Targeted durable tests for file-syscall and dep-info audit boundaries."""
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import json
 from io import StringIO
@@ -10,13 +11,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
 from ci_audit_exclusions import INVENTORY as UNTRACED_INVENTORY
 from ci_group_selection import projection
-from ci_read_audit import (AuditError, Policy, audit_build, audit_runtime, dep_inputs, main,
-                           root_fd_probe, tracked_inputs, trace_events, trace_paths)
+from ci_read_audit import (AuditError, Policy, Read, RuntimeFindings, audit_build, audit_runtime, dep_inputs,
+                           emit_findings, main, root_fd_probe, tracked_inputs, trace_events, trace_paths)
 
 
 class ParserTests(unittest.TestCase):
@@ -44,6 +46,18 @@ class ParserTests(unittest.TestCase):
 2 openat(AT_FDCWD</checkout>, "examples/b", O_RDONLY) = 4
 1 <... openat resumed>) = 3
 '''), ["/checkout/examples/b", "/checkout/examples/a"])
+
+    def test_unfinished_exec_keeps_path_and_unknown_syntax_fails_closed(self):
+        pending = '1 execve("/snap/bin/sleep"  <unfinished ...>'
+        killed = '1 <... execve resumed> <unfinished ...>) = ?'
+        for lines in ([pending], [pending, killed]):
+            reads = list(trace_events(lines, '/checkout'))
+            self.assertEqual([(r.syscall, r.path, r.result) for r in reads],
+                             [('execve', '/snap/bin/sleep', '?')])
+        bad = '1 execve(0x123 <unfinished ...>'
+        with self.assertRaises(AuditError) as error:
+            self.read(bad)
+        self.assertIn(bad, str(error.exception))
 
     def test_escaped_path_and_unresolved_descriptor(self):
         self.assertEqual(self.read(r'1 openat(AT_FDCWD</checkout>, "examples/a\011b", O_RDONLY) = 4'),
@@ -289,6 +303,88 @@ class PolicyTests(unittest.TestCase):
 ''')
         self.assertEqual(len(log), 3)
         self.assertEqual(set(findings), {('unmapped read root', 'probe', '.')})
+
+    def test_path_based_root_identifies_inherited_thread_and_cargo_images(self):
+        policy = self.policy()
+        policy.consumers.add('probe')
+        root_stat = 'statx(AT_FDCWD</checkout>, ".", AT_STATX_SYNC_AS_STAT, STATX_ALL, {stx_mode=S_IFDIR}) = 0'
+        seq = f'''1 execve("/checkout/target/debug/probe-123", [], 0x1) = 0
+1 clone3({{flags=CLONE_THREAD}} <unfinished ...>
+2 {root_stat}
+1 <... clone3 resumed>, 88) = 2
+1 clone(child_stack=NULL, flags=SIGCHLD) = 3
+3 execve("/toolchains/current/bin/cargo", [], 0x1) = 0
+3 clone(child_stack=NULL, flags=SIGCHLD) = 4
+4 {root_stat}
+5 {root_stat}
+6 execve("/usr/bin/cargo-other", [], 0x1) = 0
+6 {root_stat}
+'''
+        findings, log = self.structural_fixture(seq, policy=policy)
+        self.assertEqual(log, ["CI_READ_AUDIT checkout root R: probe\tstatx\t/checkout/target/debug/probe-123",
+                               "CI_READ_AUDIT checkout root W: probe\tstatx\t/toolchains/current/bin/cargo"])
+        key = ("unmapped read root", "probe", ".")
+        self.assertEqual(findings, {key: {("statx", "ok")}})
+        self.assertEqual({(row[2], row[3]) for row in findings.provenance[key]},
+                         {("5", None), ("6", "/usr/bin/cargo-other")})
+
+    def test_ancestor_open_requires_completed_identity_and_no_listing(self):
+        policy = self.policy()
+        policy.prefixes['probe'].add('examples/real.ken')
+        opened = '1 openat(AT_FDCWD</checkout>, "examples", O_RDONLY|O_NOFOLLOW|O_DIRECTORY|O_LARGEFILE'
+        full = opened + ') = 3</checkout/examples>\n'
+        self.assertEqual(self.structural_fixture(full, policy=policy)[0], {})
+        actual, _ = self.structural_fixture(full + '2 getdents64(3</checkout/examples>, [], 32768) = 0\n',
+                                           policy=policy)
+        self.assertEqual(actual, {('uncovered read', 'probe', 'examples'): {('openat', 'ok')},
+                                  ('uncovered read', 'probe', 'examples/'): {('getdents64', 'ok')}})
+        actual, _ = self.structural_fixture(opened + ' <unfinished ...>\n', policy=policy)
+        self.assertEqual(actual, {('uncovered read', 'probe', 'examples'): {('openat', 'attempted')}})
+
+    def test_module_key_keeps_alternate_paths_but_not_listing_or_neighbor(self):
+        policy = self.policy()
+        policy.prefixes['probe'].add('catalog/packages/Acme/S.ken.md')
+        rows = ''.join(f'1 stat("/checkout/catalog/packages/Acme/{name}", 0x1) = -1 ENOENT\n'
+                       for name in ('S', 'S.ken', 'S/x.ken.md', 'Sibling.ken'))
+        rows += '1 getdents64(3</checkout/catalog/packages/Acme/S>, [], 32768) = 0\n'
+        findings, _ = self.structural_fixture(rows, policy=policy)
+        self.assertEqual(findings, {('uncovered read', 'probe', 'catalog/packages/Acme/Sibling.ken'): {('stat', 'ENOENT')},
+                                    ('uncovered read', 'probe', 'catalog/packages/Acme/S/'): {('getdents64', 'ok')}})
+
+    def test_two_writers_keep_each_parsed_finding_intact(self):
+        rd, wr = os.pipe()
+        rendezvous = Barrier(2, timeout=5)
+        real_write = os.write
+
+        def interleave(fd, payload):
+            written = real_write(fd, payload)
+            rendezvous.wait()
+            return written
+
+        def writer(index):
+            findings = RuntimeFindings()
+            for result in ('0', '-1 ENOENT'):
+                findings.record(('uncovered read', f'probe-{index}', f'catalog/input-{index}'),
+                                Read('statx', f'/checkout/catalog/input-{index}', result, pid=str(index),
+                                     image=f'/checkout/target/probe-{index}', fd_path='/checkout'))
+            emit_findings(wr, findings)
+
+        try:
+            with ThreadPoolExecutor(max_workers=2) as workers, patch('ci_read_audit.os.write', interleave):
+                list(workers.map(writer, (1, 2)))
+            os.close(wr)
+            wr = None
+            with os.fdopen(rd) as stream:
+                rd = None
+                parsed = [line.rstrip('\n').split('\t') for line in stream]
+            self.assertEqual(len(parsed), 4)
+            self.assertEqual({(reason, path, op, json.loads(detail)['pid']) for reason, path, op, detail in parsed},
+                             {(f'CI_READ_AUDIT uncovered read: probe-{i}', f'catalog/input-{i}', f'statx={result}', str(i))
+                              for i in (1, 2) for result in ('ok', 'ENOENT')})
+        finally:
+            for fd in (rd, wr):
+                if fd is not None:
+                    os.close(fd)
 
     def test_getdents_requires_a_directory_prefix(self):
         policy = self.policy()
