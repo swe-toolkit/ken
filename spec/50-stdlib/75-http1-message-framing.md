@@ -601,19 +601,21 @@ results and conversion or path-check refusals answer `BadRequest`. It does not
 strip the prefix again. In particular, the router does not turn a `?` in a
 file name into a query separator.
 
-The following are conformance requirements, not executed results. For the
-first four rows, each listed route has a distinct tag. Use literal octets and
-compare the result arm, tag, suffix, and allowed list independently.
+The following are conformance requirements, not executed results. Give
+routes distinct tags within each fixture. Use literal octets and compare
+applicable result arms, tags, suffixes, and allowed lists independently.
 
 | Probe | Required distinction |
 |---|---|
+| Single GET route with an empty prefix; request `GET /a/b` | `Matched` with the route's tag and the complete target `/a/b` as the suffix. |
+| Empty route table; request `GET /a/b` | `NoRoute`. |
 | Routes `PUT /a/`, `GET /a/`, `GET /a/b`; request `GET /a/bc` | `Matched` with the second tag and `bc`, neither the first prefix hit nor the longest prefix. |
 | Routes `PUT /a/`, `GET /a/b`, `PUT /a/`, `PATCH /z/`; request `DELETE /a/bc` | `NotAllowed` with the first tag, `bc`, and `[PUT, GET, PUT]` in that order. |
 | Route `GET /a/`; requests `GET /a/` and `get /a/` | `Matched` with empty suffix for `GET`; `NotAllowed` with empty suffix and `[GET]` for `get`. |
 | Route `GET /a/`; request `GET /z/` | `NoRoute`, not `NotAllowed`. |
 | `DELETE /kv/a`, `DELETE /kv/`, `DELETE /kv/a?x`, `DELETE /kv/a#x` | The lookup gives `NotAllowed` in each case; the application answers `BadRequest` only for the first and `Missing` for the rest. |
 | `GET /files/<name>`, `GET /files/../x`, `PUT /files/x` | A safe existing file is served; the traversal suffix matches but the application refuses it; the PUT reports `NotAllowed` at lookup and `BadRequest` at the application. |
-| `octet_eq` on `0x01` against `0x01` and `0x81` | `True` for the identical bits and `False` when only bit 7 differs. |
+| `octet_eq` on `0x01` against itself, then against `0x00`, `0x03`, `0x05`, `0x09`, `0x11`, `0x21`, `0x41`, and `0x81` | `True` for the identity case; `False` for each of the eight comparisons, which differ at exactly one bit position, from bit 0 to bit 7 respectively. |
 
 Architect AC-0 (`evt_4pjrczga4q83b`) reports `ken check` rc 0 on
 `2e7778ecf` for the scratch development at
