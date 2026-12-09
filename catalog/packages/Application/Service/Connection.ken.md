@@ -830,7 +830,7 @@ theorem chunk_fueled
                                           match batch {
                                             MkDrained items stop ↦ Refl
                                           }
-                                      in
+                                        in
                                         same (right (rd joined)))
                                       (sym
                                         (Drained q r)
