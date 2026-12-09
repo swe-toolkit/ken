@@ -40,6 +40,7 @@ pub data VarintResult : Type where {
 
 export VarintValue, VarintIncomplete, VarintMalformed
 
+pub fn octet_value (octet : Octet) : Int
 pub fn encode (n : Nat) : List Octet
 pub fn decode (input : List Octet) : VarintResult
 ```
@@ -50,6 +51,13 @@ flag: `True` means another digit follows, `False` marks the final octet.
 Hex notation below denotes these bit patterns, not primitive `UInt8`
 values. The result constructors are prefixed with `Varint` to avoid
 collisions with other decoder and protocol results.
+
+`octet_value` returns the unsigned value of all eight bits as an `Int`.
+For `MkOctet b0 b1 b2 b3 b4 b5 b6 b7`, let `d_i` be 1 for `True` and 0
+for `False` at bit `i`. The result is
+`d_0 + 2*d_1 + 4*d_2 + 8*d_3 + 16*d_4 + 32*d_5 + 64*d_6 + 128*d_7`,
+in `0..255`. This operation counts bit 7 with weight 128; it does not
+interpret it as a varint continuation or convert to host `UInt8`.
 
 ### 1.2 Encoding and decoding
 
