@@ -105,6 +105,7 @@ class PolicyTests(unittest.TestCase):
         policy.cargo = frozenset({"/toolchains/current/bin/cargo", "/proxy/bin/cargo"})
         policy.rustc = frozenset({"/toolchains/current/bin/rustc"})
         policy.inherited = {}
+        policy.membership = {}
         policy.closures = {"probe": {"crates/probe", "crates/dep"}}
         policy.manifests = set()
         policy.targets = {"probe": ("probe", "probe", "crates/probe/src/lib.rs")}
@@ -194,7 +195,7 @@ class PolicyTests(unittest.TestCase):
 1 getdents64(5</checkout>, [], 32768) = 0
 '''
         findings, log = self.structural_fixture(lines, policy=policy)
-        self.assertEqual(findings, {("unmapped read root", "probe", "."): {("getdents64", "ok")},
+        self.assertEqual(findings, {("uncovered listing", "probe", "."): {("getdents64", "ok")},
                                     ("uncovered read", "probe", "catalog"): {("chdir", "EACCES")}})
         self.assertEqual(log, ["CI_READ_AUDIT checkout root identity: probe\tchdir",
                                "CI_READ_AUDIT structural: probe\tchdir\tcatalog"])
@@ -302,7 +303,7 @@ class PolicyTests(unittest.TestCase):
 1 getdents64(3</checkout>, /* 2 entries */, 32768) = 48
 ''')
         self.assertEqual(len(log), 3)
-        self.assertEqual(set(findings), {('unmapped read root', 'probe', '.')})
+        self.assertEqual(set(findings), {('uncovered listing', 'probe', '.')})
 
     def test_path_based_root_identifies_inherited_thread_and_cargo_images(self):
         policy = self.policy()
@@ -328,7 +329,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual({(row[2], row[3]) for row in findings.provenance[key]},
                          {("5", None), ("6", "/usr/bin/cargo-other")})
 
-    def test_ancestor_open_requires_completed_identity_and_no_listing(self):
+    def test_ancestor_open_requires_identity_and_listing_has_separate_ownership(self):
         policy = self.policy()
         policy.prefixes['probe'].add('examples/real.ken')
         opened = '1 openat(AT_FDCWD</checkout>, "examples", O_RDONLY|O_NOFOLLOW|O_DIRECTORY|O_LARGEFILE'
@@ -336,8 +337,13 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(self.structural_fixture(full, policy=policy)[0], {})
         actual, _ = self.structural_fixture(full + '2 getdents64(3</checkout/examples>, [], 32768) = 0\n',
                                            policy=policy)
-        self.assertEqual(actual, {('uncovered read', 'probe', 'examples'): {('openat', 'ok')},
-                                  ('uncovered read', 'probe', 'examples/'): {('getdents64', 'ok')}})
+        self.assertEqual(actual, {('uncovered listing', 'probe', 'examples'): {('getdents64', 'ok')}})
+        policy.membership['probe'] = {'examples'}
+        self.assertEqual(self.structural_fixture(full + '2 getdents64(3</checkout/examples>, [], 32768) = 0\n',
+                                                 policy=policy)[0], {})
+        missing = full + '2 openat(3</checkout/examples>, "other", O_RDONLY) = 5</checkout/examples/other>\n'
+        self.assertEqual(self.structural_fixture(missing, policy=policy)[0],
+                         {('uncovered read', 'probe', 'examples/other'): {('openat', 'ok')}})
         actual, _ = self.structural_fixture(opened + ' <unfinished ...>\n', policy=policy)
         self.assertEqual(actual, {('uncovered read', 'probe', 'examples'): {('openat', 'attempted')}})
 
@@ -349,7 +355,7 @@ class PolicyTests(unittest.TestCase):
         rows += '1 getdents64(3</checkout/catalog/packages/Acme/S>, [], 32768) = 0\n'
         findings, _ = self.structural_fixture(rows, policy=policy)
         self.assertEqual(findings, {('uncovered read', 'probe', 'catalog/packages/Acme/Sibling.ken'): {('stat', 'ENOENT')},
-                                    ('uncovered read', 'probe', 'catalog/packages/Acme/S/'): {('getdents64', 'ok')}})
+                                    ('uncovered listing', 'probe', 'catalog/packages/Acme/S'): {('getdents64', 'ok')}})
 
     def test_two_writers_keep_each_parsed_finding_intact(self):
         rd, wr = os.pipe()
@@ -391,7 +397,7 @@ class PolicyTests(unittest.TestCase):
         policy.prefixes['probe'].add('catalog')
         listing = '1 getdents64(3</checkout/catalog>, /* 2 entries */, 32768) = 48\n'
         findings, _ = self.structural_fixture(listing, policy=policy)
-        self.assertEqual(set(findings), {('uncovered read', 'probe', 'catalog/')})
+        self.assertEqual(set(findings), {('uncovered listing', 'probe', 'catalog')})
         policy.prefixes['probe'].add('catalog/')
         self.assertEqual(self.structural_fixture(listing, policy=policy)[0], {})
 
@@ -742,6 +748,22 @@ class ProjectedPolicyTests(unittest.TestCase):
         self.assertEqual(self.audit(projected=False), (0, "", f"{self.language_owner}\t{self.input_path}\n"))
         (self.root / self.catalog).unlink()
         self.assertEqual(self.audit(projected=False), (2, f"CI_READ_AUDIT error: {self.catalog_owner!r}\n", ""))
+
+    def test_consumer_requires_root_membership_even_without_any_listing(self):
+        self.put('scripts/ci-workspace-consumers.tsv', f'{self.language_owner}\tfixture\tfixture\n')
+        content = self.rows.read_text() + f'{self.language}\tmembership:crates\t{self.language_owner}\n'
+        root_row = f'{self.language}\tmembership:.\t{self.language_owner}\n'
+        trace = self.trace_dir / 'probe.42'
+        original = trace.read_text()
+        for listing in ('', f'1 getdents64(3<{self.root}>, [], 32768) = 0\n'):
+            trace.write_text(original + listing)
+            self.rows.write_text(content + root_row)
+            rc, err, report = self.audit(projected=False)
+            self.assertEqual((rc, err), (0, ''))
+            self.assertEqual(f'{self.language_owner}\tmembership:.\n' in report, bool(listing))
+            self.rows.write_text(content)
+            self.assertEqual(self.audit(projected=False),
+                             (2, f'CI_READ_AUDIT error: missing membership rows for {self.language_owner}: .\n', ''))
 
     def test_projected_mode_requires_both_snapshots(self):
         self.project()

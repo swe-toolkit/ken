@@ -16,6 +16,7 @@ import re
 ROOTS = ("spec/", "conformance/", "examples/", "library/",
          "crates/ken-cli/tests/fixtures/", "catalog/")
 INVENTORY = "scripts/ci-read-sets.tsv"
+MEMBERSHIP = "membership:"
 CENSUS_ROOTS = (*ROOTS, "crates/")
 
 
@@ -38,6 +39,8 @@ def module_key(path, stem=None):
 
 
 def covers(prefix, path):
+    if prefix.startswith(MEMBERSHIP):
+        return False
     if prefix.endswith("/"):
         return path == prefix[:-1] or path.startswith(prefix)
     stem = module_key(prefix)
@@ -75,10 +78,15 @@ def read_inventory(root):
             if not line.strip() or line.startswith("#"):
                 continue
             source, prefix, owner = line.rstrip("\n").split("\t")
+            if prefix.startswith(MEMBERSHIP):
+                directory = prefix.removeprefix(MEMBERSHIP)
+                valid_input = (directory == "." or valid_path(directory)) and owner not in {"-", ""} and not owner.startswith("@")
+            else:
+                valid_input = (valid_path(prefix.removesuffix("/"))
+                               and any(prefix.startswith(base) for base in CENSUS_ROOTS)
+                               and Path(prefix.rstrip("/")).name != "Cargo.toml")
             if (not valid_path(source) or not source.startswith("crates/")
-                    or not source.endswith(".rs") or not valid_path(prefix.removesuffix("/"))
-                    or not any(prefix.startswith(base) for base in CENSUS_ROOTS)
-                    or Path(prefix.rstrip("/")).name == "Cargo.toml"
+                    or not source.endswith(".rs") or not valid_input
                     or not (owner == "-" or re.fullmatch(r"@?[\w-]+(?:::(?:bin/)?[\w-]+)?", owner))
                     or (owner.startswith("@") and "::" in owner)):
                 raise ValueError(f"invalid read-set row: {line.rstrip()}")
@@ -102,11 +110,29 @@ def validate_inventory(inventory, targets, closures, package_dirs):
                 package = targets[owner][0]
             if package not in closures:
                 raise ValueError(f"unknown read-set owner {owner}: {source}")
+            if path.startswith(MEMBERSHIP) and targets[owner][2] != source:
+                raise ValueError(f"membership row does not name {owner}'s target source: {source}")
             if path.startswith("crates/"):
                 if not any(path.startswith(directory + "/") for directory in package_dirs.values()):
                     raise ValueError(f"cross-crate row must name a member input: {path}")
                 if any(covers(directory + "/", path.rstrip("/")) for directory in closures[package]):
                     raise ValueError(f"read-set row inside {owner} package closure: {path}")
+
+
+def membership_rows(inventory):
+    rows = defaultdict(set)
+    for entries in inventory.values():
+        for prefix, owner in entries:
+            if prefix.startswith(MEMBERSHIP):
+                rows[owner].add(prefix.removeprefix(MEMBERSHIP))
+    return dict(rows)
+
+
+def validate_consumer_membership(rows, consumers, package_dirs):
+    required = {str(parent) for directory in package_dirs for parent in PurePosixPath(directory).parents}
+    for owner in sorted(consumers):
+        if missing := required - rows.get(owner, set()):
+            raise ValueError(f"missing membership rows for {owner}: {', '.join(sorted(missing))}")
 
 
 # Tokenize comments, Rust literals, identifiers, and punctuation before

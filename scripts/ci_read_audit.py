@@ -22,7 +22,8 @@ import tempfile
 from ci_audit_exclusions import read_exclusions, validate_exclusions
 from ci_group_selection import (GLOBAL, binary_lane, full_run_input, metadata_targets,
                                 projection, workspace_consumers, z3)
-from ci_read_sets import ROOTS, artifact_declarations, covers, executor_owners, read_inventory, validate_inventory
+from ci_read_sets import (MEMBERSHIP, ROOTS, artifact_declarations, covers, executor_owners, membership_rows,
+                          read_inventory, validate_consumer_membership, validate_inventory)
 
 
 class AuditError(ValueError):
@@ -344,6 +345,8 @@ class Policy:
         validate_inventory(self.inventory, full_targets, full_closures, full_members)
         self.layer = layer = projection.language_layer(self.root)
         self.consumers = workspace_consumers(self.root, full_targets)
+        self.membership = membership_rows(self.inventory)
+        validate_consumer_membership(self.membership, self.consumers, full_members.values())
         self.cargo = frozenset(os.getenv("KEN_READ_AUDIT_CARGO", "").splitlines())
         self.rustc = frozenset(os.getenv("KEN_READ_AUDIT_RUSTC", "").splitlines())
         self.untraced = read_exclusions(self.root)
@@ -364,7 +367,8 @@ class Policy:
         self.prefixes = collections.defaultdict(set)
         for entries in self.inventory.values():
             for prefix, owner in entries:
-                self.prefixes[owner].add(prefix)
+                if not prefix.startswith(MEMBERSHIP):
+                    self.prefixes[owner].add(prefix)
         declarations = artifact_declarations(self.inventory, self.targets)
         edges = executor_owners(self.targets, self.closures, self.members)
         self.inherited = {owner: set().union(*(declarations[artifact] for artifact in artifacts))
@@ -416,8 +420,8 @@ class Policy:
                 return "W"
         return None
 
-    def ancestor_open(self, binary, package, read, listings):
-        if (read.syscall != "openat" or read.fd_path != read.path or read.path in listings
+    def ancestor_open(self, binary, package, read):
+        if (read.syscall != "openat" or read.fd_path != read.path
                 or "O_RDONLY" not in read.flags or not read.flags <= READ_ONLY_FLAGS | {"O_LARGEFILE"}):
             return False
         p = Path(read.path)
@@ -427,7 +431,7 @@ class Policy:
         return (relative in self.trees and any(prefix.startswith(relative + "/") and prefix != relative + "/"
                                               for prefix in self.read_prefixes(binary, package)))
 
-    def runtime_input(self, binary, package, read, *, executable=None, listings=()):
+    def runtime_input(self, binary, package, read, *, executable=None):
         if root_fd_probe(read, self.root):
             print(f"CI_READ_AUDIT checkout root identity: {binary}\t{read.syscall}")
             return None
@@ -440,13 +444,19 @@ class Policy:
                 and read.syscall not in LISTINGS
                 and self.structural(binary, package, read.syscall, read.path, read.result)):
             return None
-        if self.ancestor_open(binary, package, read, listings):
+        if self.ancestor_open(binary, package, read):
             return None
-        path = self.input(read.path, package)
-        if path is not None and read.syscall in LISTINGS:
-            # Always require a directory-prefix owner, not an exact-file row.
-            return (None if binary in self.untraced else path) if path == "." else path + "/"
-        return path
+        return self.input(read.path, package)
+
+    def listing_covered(self, binary, package, directory):
+        # Scope to directory membership; an exact membership row never
+        # authorizes the contents of an entry opened by the reader.
+        path = directory + "/"
+        return (directory in self.membership.get(binary, ())
+                or (binary in self.consumers and z3.under(path, self.members.values())
+                    and not projection.excluded(directory, self.layer, directory=True))
+                or any(prefix.endswith("/") and covers(prefix, path)
+                       for prefix in self.read_prefixes(binary, package)))
 
     def structural(self, binary, package, syscall, path, result):
         if syscall not in PROBES or (syscall == "chdir" and result != "0"):
@@ -470,7 +480,7 @@ class Policy:
         print(f"CI_READ_AUDIT structural: {binary}\t{syscall}\t{relative}")
         return True
 
-    def uncovered(self, path, owners, *, inherited=(), listing=False):
+    def uncovered(self, path, owners, *, inherited=()):
         if full_run_input(path, self.members.values()):
             return None
         if (any(owner in self.consumers for owner in owners)
@@ -478,7 +488,7 @@ class Policy:
                 and not projection.excluded(path.rstrip("/"), self.layer)):
             return None
         prefixes = itertools.chain(inherited, *(self.prefixes[owner] for owner in owners))
-        if any((not listing or prefix.endswith("/")) and covers(prefix, path) for prefix in prefixes):
+        if any(covers(prefix, path) for prefix in prefixes):
             return None
         return "uncovered read" if path.startswith("crates/") or any(covers(root, path) for root in ROOTS) else "unmapped read root"
 
@@ -527,15 +537,19 @@ class RuntimeFindings(collections.defaultdict):
                                   tuple(sorted(read.flags)), read.fd_path))
 
 
-def record_read(policy, binary, package, read, findings, kept, *, executable=None, listings=()):
+def record_read(policy, binary, package, read, findings, kept, *, executable=None):
     if (read.syscall in EXECS and read.path in policy.cargo and binary not in policy.consumers):
         findings.record(("nested cargo outside roster", binary, read.path), read)
-    path = policy.runtime_input(binary, package, read, executable=executable, listings=listings)
+    path = policy.runtime_input(binary, package, read, executable=executable)
     if path is None:
         return
+    if read.syscall in LISTINGS:
+        kept.add((binary, MEMBERSHIP + path))
+        if not policy.listing_covered(binary, package, path):
+            findings.record(("uncovered listing", binary, path), read)
+        return
     kept.add((binary, path))
-    if kind := policy.uncovered(path, (binary, "@" + package), inherited=policy.inherited.get(binary, ()),
-                                listing=read.syscall in LISTINGS):
+    if kind := policy.uncovered(path, (binary, "@" + package), inherited=policy.inherited.get(binary, ())):
         findings.record((kind, binary, path), read)
 
 
@@ -576,16 +590,10 @@ def audit_runtime(policy, listing, directory, expected=None, scope=None):
 def audit_trace(policy, binary, package, trace, cwd, findings, kept, *, executable=None):
     try:
         with trace.open(encoding="utf-8") as lines:
-            # Per-trace path veto is stricter than fd-lifetime tracking. This
-            # retains correctness across dup, close, fork and fd-number reuse.
-            fd_listings = {read.path for read in trace_events(lines, cwd, root=policy.root)
-                           if read.syscall in LISTINGS}
-            lines.seek(0)
             saw_call = False
             for read in trace_events(lines, cwd, root=policy.root):
                 saw_call = True
-                record_read(policy, binary, package, read, findings, kept,
-                            executable=executable, listings=fd_listings)
+                record_read(policy, binary, package, read, findings, kept, executable=executable)
             return saw_call
     except AuditError as error:
         raise AuditError(f"{binary}: {trace.name}: {error}") from error

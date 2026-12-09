@@ -1,5 +1,14 @@
 # source file	input file or directory prefix (trailing slash)	nextest binary ID / @build-package
 # A dash marks a reviewed non-read. Readers of dynamic inputs must have explicit rows.
+# membership:D records child names and types only, not contents below D.
+crates/ken-cli/tests/dasm_c2_observation_artifact_identity.rs	membership:.	ken-cli::dasm_c2_observation_artifact_identity
+crates/ken-cli/tests/dasm_c2_observation_artifact_identity.rs	membership:crates	ken-cli::dasm_c2_observation_artifact_identity
+crates/ken-cli/tests/mrc_4a1_feature_gate_artifact.rs	membership:.	ken-cli::mrc_4a1_feature_gate_artifact
+crates/ken-cli/tests/mrc_4a1_feature_gate_artifact.rs	membership:crates	ken-cli::mrc_4a1_feature_gate_artifact
+crates/ken-elaborator/tests/r3_c2_source_mixed_branch.rs	membership:.	ken-elaborator::r3_c2_source_mixed_branch
+crates/ken-elaborator/tests/r3_c2_source_mixed_branch.rs	membership:crates	ken-elaborator::r3_c2_source_mixed_branch
+crates/ken-elaborator/tests/sec4_acceptance.rs	membership:.	ken-elaborator::sec4_acceptance
+crates/ken-elaborator/tests/sec4_acceptance.rs	membership:crates	ken-elaborator::sec4_acceptance
 crates/ken-cli/src/lib.rs	catalog/packages/	ken-cli
 crates/ken-cli/src/main.rs	catalog/packages/	ken-cli::bin/ken
 crates/ken-cli/tests/abi_s5_terminal_signal_disposition.rs	catalog/packages/	ken-cli::abi_s5_terminal_signal_disposition

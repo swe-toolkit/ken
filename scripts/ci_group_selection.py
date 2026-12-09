@@ -3,12 +3,15 @@ import collections
 import importlib
 import json
 import math
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import statistics
+import subprocess
 
 from ci_audit_exclusions import read_binary_roster, read_exclusions, validate_binary_roster, validate_exclusions
-from ci_read_sets import (ROOTS, artifact_declarations, covers, executor_owners, missing_reads,
-                          owners_for, read_inventory, valid_path, validate_inventory)
+from ci_read_sets import (ROOTS, artifact_declarations, covers, executor_owners, membership_rows,
+                          missing_reads, owners_for, read_inventory, valid_path, validate_consumer_membership,
+                          validate_inventory)
 from ci_shard_lanes import binary_lane, test_lane
 
 z3 = importlib.import_module("ci-z3-relevant")
@@ -136,8 +139,36 @@ def workspace_consumers(root, targets):
     return ids
 
 
-def path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs, consumers):
-    selected = {}
+def membership_changes(root, base, paths, head="HEAD"):
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+        raise ValueError("invalid PR base for directory membership")
+    children = set()
+    for path in paths:
+        p = PurePosixPath(path)
+        children.update(str(node) for node in (p, *p.parents) if str(node) != ".")
+
+    def types(rev):
+        data = subprocess.check_output(["git", "-C", str(root), "ls-tree", "-r", "-t", "-z", rev])
+        entries = {}
+        for row in data.split(b"\0"):
+            if row:
+                header, name = row.split(b"\t", 1)
+                path = name.decode("utf-8", "surrogateescape")
+                if path in children:
+                    mode, kind, _ = header.split()
+                    # Ignore contents and permission bits: readdir exposes
+                    # child names and entry types, not blob IDs or executable bits.
+                    entries[path] = b"symlink" if mode == b"120000" else kind
+        return entries
+
+    before, after = types(base), types(head)
+    return {str(PurePosixPath(child).parent) for child in children if before.get(child) != after.get(child)}
+
+
+def path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs, consumers, *,
+                 changed_membership=(), membership=None):
+    selected = {owner: "all" for owner, dirs in (membership or {}).items()
+                if set(changed_membership).intersection(dirs)}
     executors = executor_owners(targets, closures, package_dirs)
     declarations = artifact_declarations(inventory, targets)
     inventoried_roots = {root for root in ROOTS for entries in inventory.values()
@@ -209,7 +240,7 @@ def measured_weights(root, targets, selection):
     return weights, pools
 
 
-def classify(root, paths, metadata, *, verify_sources=True):
+def classify(root, paths, metadata, *, verify_sources=True, base=None):
     try:
         if not isinstance(paths, list) or not paths or not all(valid_path(p) for p in paths):
             raise ValueError("empty or malformed changed paths")
@@ -226,7 +257,11 @@ def classify(root, paths, metadata, *, verify_sources=True):
                 raise ValueError(f"unregistered crate reads: {missing}")
         layer = projection.language_layer(root)
         consumers = workspace_consumers(root, targets)
-        selected = path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs, consumers)
+        membership = membership_rows(inventory)
+        validate_consumer_membership(membership, consumers, package_dirs.values())
+        changed_membership = membership_changes(root, base, paths) if base is not None else ()
+        selected = path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs, consumers,
+                                changed_membership=changed_membership, membership=membership)
         if not selected and doc.classify(paths) != "doc-only":
             raise ValueError("no target reached")
         # Keep the changed-input classification distinct from the mandatory
@@ -259,7 +294,11 @@ def main():
     import sys
     try:
         _, paths, metadata = sys.argv
-        result = classify(Path.cwd(), z3.load(paths), z3.load(metadata))
+        changed = z3.load(paths)
+        base = os.getenv("PR_BASE")
+        if changed and not base:
+            raise ValueError("PR base required for directory membership")
+        result = classify(Path.cwd(), changed, z3.load(metadata), base=base)
     except Exception as exc:
         result = full(f"{type(exc).__name__}: {exc}")
     seats = result["matrix"]["include"]

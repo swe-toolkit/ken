@@ -2,6 +2,7 @@
 """Changed-path, budget, and lane isolation controls for the real workspace map."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -183,6 +184,60 @@ class SelectionTests(unittest.TestCase):
         inventory = reads.read_inventory(ROOT)
         reads.validate_inventory(inventory, targets, closures, packages)
         self.assertEqual(list(reads.missing_reads(ROOT, crate_dirs, inventory, individual)), [])
+
+    def membership_fixture(self, path, change):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+
+            def git(*args):
+                return subprocess.check_output(['git', '-C', d, '-c', 'user.name=CI',
+                                                '-c', 'user.email=ci@example.invalid',
+                                                '-c', 'core.hooksPath=/dev/null', *args], text=True)
+
+            git('init', '-q')
+            baseline = root / 'crates/old/src/lib.rs'
+            baseline.parent.mkdir(parents=True)
+            baseline.write_text('baseline\n')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD').strip()
+            entry = root / path
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            if change == 'symlink':
+                entry.unlink()
+                entry.symlink_to('other.rs')
+            else:
+                entry.write_text('changed\n')
+            git('add', '.')
+            git('commit', '-qm', 'head')
+            paths = git('diff', '--name-only', '--no-renames', base, 'HEAD').splitlines()
+            self.assertEqual(paths, [path])
+            resolved = groups.membership_changes
+            membership = resolved(root, base, paths)
+            with patch.object(groups, 'membership_changes', side_effect=lambda _, b, ps: resolved(root, b, ps)):
+                selected = groups.classify(ROOT, paths, METADATA, base=base, verify_sources=False)
+            return membership, selected
+
+    def test_first_docs_directory_triggers_root_readers_before_doc_skip(self):
+        membership, selected = self.membership_fixture('docs/x.md', 'add')
+        self.assertEqual(membership, {'.', 'docs'})
+        targets = groups.metadata_targets(METADATA)[0]
+        consumers = groups.workspace_consumers(ROOT, targets)
+        self.assertEqual(selected['mode'], 'scoped')
+        self.assertTrue(consumers <= selected['targets'].keys())
+
+    def test_deep_package_addition_changes_crates_membership(self):
+        membership, selected = self.membership_fixture('crates/zz-new/src/lib.rs', 'add')
+        self.assertEqual(membership, {'crates', 'crates/zz-new', 'crates/zz-new/src'})
+        self.assert_full(selected, 'unmapped input: crates/zz-new/src/lib.rs')
+
+    def test_content_modify_leaves_membership_unchanged(self):
+        membership, _ = self.membership_fixture('crates/old/src/lib.rs', 'modify')
+        self.assertEqual(membership, set())
+
+    def test_replacing_file_with_symlink_changes_membership(self):
+        membership, _ = self.membership_fixture('crates/old/src/lib.rs', 'symlink')
+        self.assertEqual(membership, {'crates/old/src'})
 
     def test_cli_entry_input_selects_integration_executor_but_not_unlinked_crate(self):
         path = 'examples/entry-owned.ken'
