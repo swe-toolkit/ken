@@ -9,6 +9,7 @@ from pathlib import Path
 import sys
 
 import ci_workspace_timings
+import ci_group_selection as scoped
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 from ci_shard_lanes import SHARD_LANES_BY_MODE, binary_lane, has_catalog_module_rows, test_lane
 
@@ -169,13 +170,13 @@ def read_listing(path: Path) -> tuple[set[tuple[str, str]], set[tuple[str, str]]
     return discovered, selected, excluded, classifications
 
 
-def artifact_paths(root: Path) -> list[tuple[Path, Path, Path, Path]]:
-    expected = {f"realized-shard-{index}" for index in range(1, SHARD_COUNT + 1)}
+def artifact_paths(root: Path, count=SHARD_COUNT) -> list[tuple[Path, Path, Path, Path]]:
+    expected = {f"realized-shard-{index}" for index in range(1, count + 1)}
     artifacts = {path.name: path for path in root.iterdir() if path.is_dir()} if root.is_dir() else {}
     if set(artifacts) != expected:
-        raise ShardCheckError(f"expected exactly {SHARD_COUNT} realized-shard artifacts")
+        raise ShardCheckError(f"expected exactly {count} realized-shard artifacts")
     paths = []
-    for index in range(1, SHARD_COUNT + 1):
+    for index in range(1, count + 1):
         artifact = artifacts[f"realized-shard-{index}"]
         members = (
             artifact / "unfiltered-inventory.json",
@@ -251,16 +252,28 @@ def main() -> int:
     split = catalog_only or args == ["--catalog-split"]
     if args and not split:
         raise SystemExit("usage: check-ci-shard-union.py [--catalog-split | --catalog-only]")
-    shard_lanes = SHARD_LANES_BY_MODE["catalog-only" if catalog_only else "full"]
+    selection = json.loads(os.environ["CI_GROUP_SELECTION"]) if "CI_GROUP_SELECTION" in os.environ else None
+    seats = selection["matrix"]["include"] if selection is not None else []
+    count = len(seats) if selection is not None else SHARD_COUNT
+    if selection is not None and count == 0:
+        if selection["parity"]:
+            print(f"native parity partition verified: {check_rt_parity_shards()} identities")
+        return 0
+    shard_lanes = (SHARD_LANES_BY_MODE["catalog-only" if catalog_only else "full"]
+                   if selection is None else {
+                       lane: tuple(i for i, seat in enumerate(seats) if seat["lane"] == lane)
+                       for lane in {seat["lane"] for seat in seats}
+                   })
+    split = split or selection is not None
     try:
-        artifacts = artifact_paths(ROOT)
+        artifacts = artifact_paths(ROOT, count)
         unfiltered = [read_listing(paths[0]) for paths in artifacts]
         inventories = [read_listing(paths[1]) for paths in artifacts]
         selections = [read_listing(paths[2]) for paths in artifacts]
         authority_discovered, authority_live, authority_excluded, authority_classes = (
-            lane_authorities(unfiltered, shard_lanes) if split else unfiltered[0]
+            lane_authorities(unfiltered, shard_lanes) if split and "catalog" in shard_lanes else unfiltered[0]
         )
-        if not split and any(
+        if (not split or "catalog" not in shard_lanes) and any(
             (rows[0], rows[1], rows[2], rows[3]) != (
                 authority_discovered, authority_live, authority_excluded, authority_classes
             )
@@ -281,7 +294,24 @@ def main() -> int:
             lane: {row for row in population if test_lane(authority_classes[row], row) == lane}
             for lane in shard_lanes
         } if split else {None: population}
-        if catalog_only:
+        if selection is not None:
+            if "catalog" not in shard_lanes and any(binary_lane(name) == "catalog" for name in authority_classes.values()):
+                raise ShardCheckError("projected inventory contains catalog integration tests")
+            # Re-derive expected selections from the authoritative live rows
+            # and the independent classifier output, not from shard filters.
+            lanes = {i: (seat["lane"], seat["pool"]) for i, seat in enumerate(seats)}
+            lane_populations = {}
+            for i, seat in enumerate(seats):
+                lane_populations[lanes[i]] = {row for row in population
+                    if scoped.accepts(selection, row, authority_classes[row], seat)}
+            selected_rows = set().union(*lane_populations.values())
+            visible_expected = {row for row in population if scoped.accepts(
+                selection, row, authority_classes[row],
+                {"lane": test_lane(authority_classes[row], row), "pool": "mixed"})}
+            if selected_rows != visible_expected:
+                raise ShardCheckError("matrix omits selected targets or lanes")
+            population = selected_rows
+        elif catalog_only:
             population = lane_populations["catalog"]
         for index, (discovered, selected, _, classes) in enumerate(inventories):
             if discovered != unfiltered[index][0] or (split and classes != unfiltered[index][3]):
@@ -324,7 +354,7 @@ def main() -> int:
                     timing_artifact,
                     expected_run_id=expected_run_id,
                     expected_shard=shard,
-                    expected_shard_count=SHARD_COUNT,
+                    expected_shard_count=count,
                     expected_ids=selected_ids,
                 )
             except ci_workspace_timings.TimingArtifactError as error:
@@ -363,7 +393,9 @@ def main() -> int:
                 + ", ".join(sorted(missing_arms))
             )
         rt_parity_count = (
-            check_rt_parity_shards() if not catalog_only and RT_PARITY_ROOT.exists() else None
+            check_rt_parity_shards()
+            if (selection["parity"] if selection is not None else not catalog_only and RT_PARITY_ROOT.exists())
+            else None
         )
     except ShardCheckError as error:
         print(f"realized-shard check failed: {error}", file=sys.stderr)

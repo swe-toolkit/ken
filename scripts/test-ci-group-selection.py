@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Changed-path, budget, and lane isolation controls for the real workspace map."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import ci_group_selection as groups
+import ci_read_sets as reads
+
+ROOT = Path(__file__).resolve().parent.parent
+FORMATTER = ("ken-elaborator", "r_layer_tests::kenfmt_b4_splicing::"
+             "formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_{}_of_3")
+CRC = "catalog/packages/Protocol/Encoding/Crc32.ken.md"
+
+
+class SelectionTests(unittest.TestCase):
+    def select(self, *paths):
+        return groups.classify(ROOT, list(paths), METADATA, verify_sources=False)
+
+    def assert_full(self, result, reason):
+        self.assertIsNone(result["targets"])
+        self.assertEqual(result["pools"], list(groups.POOLS))
+        self.assertEqual(len(result["matrix"]["include"]), 13)
+        self.assertTrue(result["parity"] and result["z3"])
+        self.assertIn(reason, result["reason"])
+
+    def assert_formatter(self, result, expected):
+        for index in range(1, 4):
+            identity = FORMATTER[0], FORMATTER[1].format(index)
+            self.assertEqual(any(groups.accepts(result, identity, "ken_elaborator", seat)
+                                 for seat in result["matrix"]["include"]), expected)
+
+    def test_empty_and_unknown_paths_fail_closed(self):
+        self.assert_full(self.select(), "empty or malformed")
+        self.assert_full(self.select("unmapped/surprise"), "unmapped input")
+        self.assert_full(self.select("docs/../Cargo.lock"), "empty or malformed")
+
+    def test_metadata_and_inventory_errors_fail_closed(self):
+        self.assert_full(groups.classify(ROOT, ["library/README.md"], {}), "KeyError")
+        with patch.object(groups, "read_inventory", side_effect=OSError("unreadable inventory")):
+            self.assert_full(self.select("library/README.md"), "unreadable inventory")
+
+    def test_member_manifest_and_ci_inputs_are_global(self):
+        for path in ("crates/ken-verify/Cargo.toml", "rust-toolchain.local.toml", "scripts/ken-cargo"):
+            self.assert_full(self.select(path), "global input")
+
+    def test_runtime_and_checker_reach_all_pools(self):
+        for path in ("crates/ken-runtime/src/lib.rs", "crates/ken-kernel/src/lib.rs"):
+            r = self.select(path)
+            self.assertEqual(set(r["pools"]), set(groups.POOLS))
+            self.assertIn("ken-elaborator::cat_protocol_encoding_crc32", r["targets"])
+            self.assertTrue(r["parity"] and r["z3"])
+            self.assertEqual(len(r["matrix"]["include"]), 13)
+
+    def test_cli_closure_reaches_own_catalog_but_not_elaborators(self):
+        r = self.select("crates/ken-cli/src/main.rs")
+        self.assertEqual(set(r["pools"]), {"cli", "catalog"})
+        self.assertIn("ken-cli::cat_ken_fmt", r["targets"])
+        self.assertNotIn("ken-elaborator::cat_protocol_encoding_crc32", r["targets"])
+        self.assertTrue(r["parity"])
+        self.assertEqual(set(r["write"]), groups.WRITE)
+
+    def test_doc_and_library_inputs_take_different_paths(self):
+        self.assertEqual(self.select("docs/guide.md")["mode"], "doc-only")
+        result = self.select("library/manifest.toml")
+        self.assertIn("ken-cli::library_documentation_gates", result["targets"])
+        self.assertFalse(result["parity"] or result["write"])
+
+    def test_read_set_only_cli_and_core_share_a_language_job_without_parity(self):
+        result = self.select("conformance/fs/fixtures/three-lines.txt")
+        self.assertEqual(set(result["pools"]), {"cli", "core"})
+        self.assertIn("ken-interp::fs_driver_build_acceptance", result["targets"])
+        self.assertIn("ken-cli::fs_read_file_lines_flip_e2e", result["targets"])
+        self.assertFalse(result["parity"] or result["write"])
+        self.assertTrue(result["z3"])
+        self.assertEqual([(s["lane"], s["pool"]) for s in result["matrix"]["include"]],
+                         [("language", "mixed")])
+
+    def test_cross_lane_selection_never_shares_a_checkout(self):
+        result = self.select("conformance/fs/fixtures/three-lines.txt", CRC)
+        seats = result["matrix"]["include"]
+        self.assertEqual({s["lane"] for s in seats}, {"language", "catalog"})
+        for seat in seats:
+            self.assertEqual(groups.accepts(result,
+                ("ken-cli::fs_read_file_lines_flip_e2e", "fixture"), "fs_read_file_lines_flip_e2e", seat),
+                seat["lane"] == "language")
+            self.assertEqual(groups.accepts(result,
+                ("ken-elaborator::cat_protocol_encoding_crc32", "fixture"), "cat_protocol_encoding_crc32", seat),
+                seat["lane"] == "catalog")
+
+    def test_retained_catalog_guide_selects_language_formatter(self):
+        result = self.select("catalog/guide/surface-reference.ken.md")
+        self.assert_formatter(result, True)
+        self.assertIn("ken-elaborator::cat_kenfmt_c_capstone", result["targets"])
+
+    def test_non_layer_package_selects_catalog_only(self):
+        result = self.select(CRC)
+        self.assertEqual(result["mode"], "catalog-only")
+        self.assertFalse(result["parity"] or result["z3"])
+        self.assert_formatter(result, False)
+        self.assertEqual(set(result["targets"].values()), {"catalog"})
+        self.assertIn("ken-elaborator::cat_protocol_encoding_crc32", result["targets"])
+
+    def test_layer_package_selects_language_formatter(self):
+        result = self.select("catalog/packages/Capability/Process/Exit.ken.md")
+        self.assert_formatter(result, True)
+        self.assertIsNone(result["targets"])
+
+    def test_projected_spec_input_does_not_select_language_formatter(self):
+        result = self.select("spec/SPEC-PROGRESS.md")
+        self.assert_formatter(result, False)
+        self.assertEqual(result["targets"]["ken-elaborator"], "catalog")
+
+    def test_catalog_test_edit_in_language_home(self):
+        result = self.select("crates/ken-cli/tests/cat_ken_fmt.rs")
+        self.assertEqual(result["targets"], {"ken-cli::cat_ken_fmt": "catalog"})
+
+    def test_scoped_budget_preserves_lane_floor_and_falls_back_above_limit(self):
+        weights = {"language": [100] * 70, "catalog": [100] * 22}
+        groups_used, fallback, wall = groups.allocate(weights, 5)
+        self.assertFalse(fallback)
+        self.assertEqual({lane: count for lane, _, count in groups_used},
+                         {"language": 3, "catalog": 2})
+        groups_used, fallback, wall = groups.allocate(weights, 7)
+        self.assertTrue(fallback)
+        self.assertGreater(wall, 2030)
+        self.assertEqual(sum(count for _, _, count in groups_used), 13)
+
+    def test_workspace_read_set_inventory_covers_observed_read_mechanisms(self):
+        _, _, _, crate_dirs, _ = groups.metadata_targets(METADATA)
+        self.assertEqual(list(reads.missing_reads(ROOT, crate_dirs, reads.read_inventory(ROOT))), [])
+
+    def test_unregistered_sources_hit_include_join_and_walk_detectors(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            crate = "crates/probe"
+            population = {
+                f"{crate}/src/lib.rs": ('const X: &str = include_str ! ( "../../../spec/new.md" );',
+                                        "spec/new.md"),
+                f"{crate}/tests/join.rs": ('fn t() { repo_root().join(\n"library").join("new.md"); }',
+                                           "library/new.md"),
+                f"{crate}/tests/walk.rs": ('fn t() { for name in ["examples"] { '
+                                           'std::fs::read_dir(root.join(name)).unwrap(); } }', "examples"),
+            }
+            for source, (text, _) in population.items():
+                file = root / source
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(text, encoding="utf-8")
+            self.assertEqual(set(reads.missing_reads(root, [crate], {})),
+                             {(source, path) for source, (_, path) in population.items()})
+
+
+if __name__ == "__main__":
+    METADATA = json.loads(Path(sys.argv.pop(1)).read_text(encoding="utf-8"))
+    unittest.main(verbosity=2)

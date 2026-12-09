@@ -1,0 +1,180 @@
+"""Workspace read-set inventory for CI target selection.
+
+Inventory rows bind a source file, a repo-relative file/directory prefix, and
+an owner: a nextest binary ID, or @PACKAGE for a crate build input. Directory
+prefixes end in '/'. Multiple sources can testify to the same ownership.
+
+The source check is a conservative census of literal paths on repository I/O
+surfaces (includes, path construction, and directory walks). It also follows
+literal path fragments across chained joins. It is not a Rust dataflow
+analysis: computed paths, imported helpers, and paths read by child processes
+must be recorded at their actual target owners during review.
+"""
+from collections import defaultdict
+from pathlib import Path, PurePosixPath
+import posixpath
+import re
+
+ROOTS = ("spec/", "conformance/", "examples/", "library/",
+         "crates/ken-cli/tests/fixtures/", "catalog/")
+INVENTORY = "scripts/ci-read-sets.tsv"
+
+
+def valid_path(path):
+    return (isinstance(path, str) and bool(path) and "\\" not in path
+            and not any(ord(c) < 32 or ord(c) == 127 for c in path)
+            and all(part not in ("", ".", "..") for part in path.split("/")))
+
+
+def covers(prefix, path):
+    return (path == prefix[:-1] or path.startswith(prefix)) if prefix.endswith("/") else prefix == path
+
+
+def read_inventory(root):
+    inventory = defaultdict(set)
+    seen = set()
+    with (root / INVENTORY).open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip() or line.startswith("#"):
+                continue
+            source, prefix, owner = line.rstrip("\n").split("\t")
+            if (not valid_path(source) or not source.startswith("crates/")
+                    or not source.endswith(".rs") or not valid_path(prefix.removesuffix("/"))
+                    or not any(prefix.startswith(base) for base in ROOTS)
+                    or not (owner == "-" or re.fullmatch(r"@?[\w-]+(?:::(?:bin/)?[\w-]+)?", owner))
+                    or (owner.startswith("@") and "::" in owner)):
+                raise ValueError(f"invalid read-set row: {line.rstrip()}")
+            item = (source, prefix, owner)
+            if item in seen:
+                raise ValueError(f"duplicate read-set row: {line.rstrip()}")
+            seen.add(item)
+            inventory[source].add((prefix, owner))
+    return dict(inventory)
+
+
+# Tokenize comments, Rust literals, identifiers, and punctuation before
+# looking at paths. Whitespace, multiline calls, and commented-out code do
+# not alter the read set. The nested comment case is handled by tokens().
+TOKEN = re.compile(r'''\s+|//[^\n]*|/\*|(?:br|cr|r)(\#*)".*?"\1|(?:b|c)?"(?:[^"\\]|\\.)*"|b?'(?:[^'\\\n]|\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F]+\}|.))'|\w+|.''', re.DOTALL)
+BLOCK = re.compile(r"/\*|\*/")
+STR = re.compile(r'''(?:br|cr|r)(\#*)"(.*)"\1|(?:b|c)?"(.*)"''', re.DOTALL)
+PATH_CHARS = re.compile(r"[a-zA-Z0-9_./-]+\Z")
+# Build these from mechanisms, not a roster of reader filenames. Files with
+# directory-walking or repo-root helpers can store path arguments separately
+# from the call (arrays, consts, paths passed through helper functions).
+INCLUDE = {"include_str", "include_bytes"}
+CONSTRUCT = {"join", "push", "new", "from", "read", "read_to_string", "read_dir", "open"}
+IO = INCLUDE | {"CARGO_MANIFEST_DIR", "repo_root", "workspace_root", "read_dir",
+                "read_to_string", "read", "WalkDir", "open", "metadata", "join"}
+
+
+def tokens(source):
+    cursor = 0
+    while cursor < len(source):
+        token = TOKEN.match(source, cursor)
+        text = token[0]
+        cursor = token.end()
+        if text == "/*":
+            depth = 1
+            while depth:
+                delimiter = BLOCK.search(source, cursor)
+                if delimiter is None:
+                    raise ValueError("unterminated Rust comment")
+                cursor = delimiter.end()
+                depth += 1 if delimiter[0] == "/*" else -1
+        elif not text.isspace() and not text.startswith("//"):
+            yield text
+
+
+def string(token):
+    match = STR.fullmatch(token)
+    if match is None:
+        return None
+    if match.group(1) is not None:
+        return match.group(2)
+    text = match.group(3)
+    # Decode ASCII path characters escaped in an ordinary Rust string. Leave
+    # other escapes alone; e.g. a full Ken program is not a filesystem path.
+    return re.sub(r"\\x([\da-fA-F]{2})|\\u\{([\da-fA-F_]{1,8})\}",
+                  lambda m: chr(int(m[1] or m[2], 16)), text)
+
+
+def candidates(path, source):
+    """Return candidate read paths, bound to this source (never to cwd)."""
+    parts = PurePosixPath(path).parts
+    if not PATH_CHARS.fullmatch(path) or len(parts) < 4:
+        return set()
+    crate = "/".join(parts[:2])
+    stream = list(tokens(source))
+    if not IO.intersection(stream) and '"CARGO_MANIFEST_DIR"' not in stream:
+        return set()
+    walks = "read_dir" in stream or "WalkDir" in stream
+    bare_roots = {root.rstrip("/") for root in ROOTS}
+    result = set()
+    for index, token in enumerate(stream):
+        # A literal root (not a filename) also counts when it is a path
+        # argument or a data-driven directory-walk root.
+        value = string(token)
+        if value is None or not PATH_CHARS.fullmatch(value):
+            continue
+        before = stream[max(0, index - 3):index]
+        include = len(before) == 3 and before[0] in INCLUDE and before[1] == "!"
+        direct = len(before) >= 2 and before[-2] in CONSTRUCT and before[-1] == "("
+        if not (include or direct or walks or "/" in value or value in bare_roots):
+            continue
+        # For .join("a").join("b"), observe a/b. For a standalone
+        # .join("a"), observe a. This avoids treating chained file reads
+        # as walks of their initial directory component.
+        end = index + 1
+        while stream[end:end + 4] == [")", ".", "join", "("] and end + 4 < len(stream):
+            fragment = string(stream[end + 4])
+            if fragment is None or not PATH_CHARS.fullmatch(fragment):
+                break
+            value = posixpath.join(value, fragment)
+            end += 5
+        if include:
+            aliases = [posixpath.join(posixpath.dirname(path), value)]
+        else:
+            # Use the explicit repository suffix where present. Test code
+            # constructs paths from cwd, CARGO_MANIFEST_DIR, or a helper;
+            # fixtures/ relative to a CLI test source need rebasing.
+            aliases = [value]
+            if value.startswith(".") or (crate == "crates/ken-cli" and value.startswith(("fixtures", "tests/fixtures"))):
+                aliases += [posixpath.join(root, value)
+                            for root in (crate, posixpath.dirname(path), crate + "/tests")]
+            aliases += [value.lstrip("./")]
+        for alias in aliases:
+            clean = posixpath.normpath(alias)
+            if any(covers(base, clean) for base in ROOTS):
+                result.add(clean)
+    return result
+
+
+def source_inputs(root, source_dirs):
+    """Scan crate source and test files, including test-support modules."""
+    for directory in sorted(source_dirs):
+        crate = root / directory
+        files = set()
+        for area in ("src", "tests"):
+            files.update((crate / area).rglob("*.rs"))
+        if (crate / "build.rs").exists():
+            files.add(crate / "build.rs")
+        for file in sorted(files):
+            if file.is_symlink():
+                raise ValueError(f"symlink at source input: {file}")
+            path = file.relative_to(root).as_posix()
+            paths = candidates(path, file.read_text(encoding="utf-8"))
+            if paths:
+                yield path, paths
+
+
+def missing_reads(root, source_dirs, inventory):
+    for source, paths in source_inputs(root, source_dirs):
+        for path in sorted(paths):
+            if not any(covers(prefix, path) for prefix, _ in inventory.get(source, ())):
+                yield source, path
+
+
+def owners_for(inventory, path):
+    return {owner for entries in inventory.values() for prefix, owner in entries
+            if owner != "-" and covers(prefix, path)}
