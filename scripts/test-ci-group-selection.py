@@ -15,6 +15,9 @@ FORMATTER = ("ken-elaborator", "r_layer_tests::kenfmt_b4_splicing::"
              "formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_{}_of_3")
 CRC = "catalog/packages/Protocol/Encoding/Crc32.ken.md"
 SIGNAL_COPY = "ken-cli::signal_group_late_copy"
+BUFFER = "catalog/packages/Capability/System/Buffer"
+NESTED = "ken-cli::rt_native_nested_outcome_order"
+NON_LAYER_ROUTE = "catalog/packages/Protocol/Http1/Route.ken"
 
 
 class SelectionTests(unittest.TestCase):
@@ -125,6 +128,28 @@ class SelectionTests(unittest.TestCase):
         result = self.select("catalog/packages/Capability/Process/Exit.ken.md")
         self.assert_formatter(result, True)
         self.assertIsNone(result["targets"])
+
+    def test_layer_module_alternate_source_selects_its_projected_reader(self):
+        path = BUFFER + ".ken"
+        result = self.select(path)
+        self.assertEqual(result["mode"], "full")
+        self.assert_full(result, f"global input: {path}")
+        for seat in result["matrix"]["include"]:
+            self.assertEqual(groups.accepts(result, (NESTED, "archived::buffer_n"),
+                                           "rt_native_nested_outcome_order", seat),
+                             (seat["lane"], seat["pool"]) == ("language", "cli"))
+
+    def test_layer_module_directory_conflict_is_global(self):
+        path = BUFFER + "/x.ken.md"
+        result = self.select(path)
+        self.assertEqual(result["mode"], "full")
+        self.assert_full(result, f"global input: {path}")
+
+    def test_non_layer_alternate_source_stays_catalog_only(self):
+        result = self.select(NON_LAYER_ROUTE)
+        self.assertEqual(result["mode"], "catalog-only")
+        self.assertNotIn(NESTED, result["targets"])
+        self.assertTrue(groups.projection.excluded(NON_LAYER_ROUTE, groups.projection.language_layer(ROOT)))
 
     def test_projected_spec_input_does_not_select_language_formatter(self):
         result = self.select("spec/SPEC-PROGRESS.md")
