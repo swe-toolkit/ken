@@ -10,11 +10,13 @@ else
     sudo apt-get install -y strace
 fi
 test -s "$RUNNER_TEMP/ken-read-tree"
+test -s "$RUNNER_TEMP/ken-read-full-metadata.json"
 home=$(mktemp -d "$RUNNER_TEMP/ken-read-audit.XXXXXXXX")
 mkdir -p "$home/trace" "$home/evidence"
 cargo metadata --locked --offline --no-deps --format-version 1 > "$home/metadata.json"
 {
     printf 'KEN_READ_AUDIT_TREE=%s/ken-read-tree\n' "$RUNNER_TEMP"
+    printf 'KEN_READ_AUDIT_FULL_METADATA=%s/ken-read-full-metadata.json\n' "$RUNNER_TEMP"
     printf 'KEN_READ_AUDIT_HOME=%s\n' "$home"
     printf 'KEN_READ_AUDIT_DIR=%s/trace\n' "$home"
     printf 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=%s/scripts/ci-read-audit-run\n' "$GITHUB_WORKSPACE"
