@@ -64,13 +64,17 @@ path or the log.
   allowance, with total time above the allowance. It gets its 200.
 - **AC-4.** The existing kv_service and file_service rows pass unchanged,
   including signal and budget shutdown.
+- **AC-5.** A peer is silent 1.5 s after connect, then sends a partial
+  head and nothing more. It reads EOF no earlier than the allowance after
+  that write began (strict, client-observed). The read watchdog is 30 s.
 - **Mutation.** Setting the last-receipt instant at accept only, never
-  refreshed on a read, turns AC-3 red. Name the assertion that fires.
+  refreshed on a read, turns `idle_close_counts_from_the_last_receipt` red
+  at its not-before assertion.
 
 ## Hard-stop inventory
 
-§1a count 3 (next trigger at 6; Research called, Architect AC-3 control
-ruling held, `evt_7ft1zm8we8qq8`). Symptom inventory:
+§1a count 3 (next trigger at 6; Research advisory `evt_39bdnvze0q7ha`,
+Architect ruling `evt_7c38ggghx2ysa`). Symptom inventory:
 
 1. peer B's EOF observed across peer A's dispatches
    (`evt_1kjye1r4ksqt1`).
@@ -82,6 +86,11 @@ ruling held, `evt_7ft1zm8we8qq8`). Symptom inventory:
 
 §1b count 3 of 3. Shared predicate: a row's timing observation depends on
 service dispatch durations the row does not control.
+
+Closure (Architect `evt_7c38ggghx2ysa`): idle-deadline rows put strict
+assertions on the not-before side of the allowance; any closes-by bound is
+a watchdog only. If the accept-only mutant passes AC-5 (p_w at least L),
+stop; a test-settable allowance is then the Steward's scope question.
 
 ## Stop conditions
 
