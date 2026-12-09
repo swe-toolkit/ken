@@ -19051,9 +19051,27 @@ impl<'a> Lowering<'a> {
                         ))));
                     }
                 }
-                if !handler_owned_deferred_response_mutation_applies(
-                    HandlerOwnedDeferredResponseMutation::SuppressLocalContinuationDrive,
-                ) {
+                // Transfer contract: when the planner records a Transfer
+                // resumption for this Vis and owner, K runs at the transfer
+                // target and returns its raw result, which is performed
+                // there. This Construct is that result, so it is built, not
+                // driven. A missing record (the unit-less P1 route) keeps the
+                // drive, and an AtHandler record keeps its path and refusal.
+                let transfer_performs_elsewhere = match self.defining_emission_owner {
+                    Some(owner) => self
+                        .static_transition_plan
+                        .handler_resumption_at_vis(static_origin, owner)?
+                        .is_some_and(|record| {
+                            record.execution
+                                == crate::cranelift_backend::planning::PlannedResumptionExecution::Transfer
+                        }),
+                    None => false,
+                };
+                if !transfer_performs_elsewhere
+                    && !handler_owned_deferred_response_mutation_applies(
+                        HandlerOwnedDeferredResponseMutation::SuppressLocalContinuationDrive,
+                    )
+                {
                     return self.drive_handler_owned_deferred_response(
                         builder,
                         static_origin,

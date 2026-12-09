@@ -42,6 +42,7 @@ impl Lowering<'_> {
         if matches!(region.mode(), BracketSettlementMode::Deferred)
             && !region.is_nested()
             && self.function_local.pending_vis_frame.is_some()
+            && !Self::unowned_root_deferred_settles_locally(region)
         {
             return Err(backend_module(
                 LoweringCause::Fragment,
@@ -49,6 +50,19 @@ impl Lowering<'_> {
             ));
         }
         Ok(())
+    }
+
+    /// A root Deferred region that no response owner returns, with no K
+    /// transfer, settles at its source like a nested one: nothing outside
+    /// the region waits on its settlement, so a surrounding pending-Vis frame
+    /// cannot be bypassed. The predicate keys on the empty owner set, not on
+    /// where K is placed; a pending-Vis owner that returns the region keeps
+    /// the refusal above.
+    fn unowned_root_deferred_settles_locally(region: &BracketSettlement) -> bool {
+        region.mode() == BracketSettlementMode::Deferred
+            && !region.is_nested()
+            && region.k_transfer_claims().is_none()
+            && region.response_owners().is_empty()
     }
 
     pub(super) fn settle_bracket_at_source(
@@ -62,6 +76,7 @@ impl Lowering<'_> {
         })?;
         let local_settlement = region.mode() == BracketSettlementMode::InPlace
             || (region.mode() == BracketSettlementMode::Deferred && region.is_nested())
+            || Self::unowned_root_deferred_settles_locally(region)
             || region.k_transfer_pair().is_some();
         if !local_settlement || row.vis_origin() != region.settlement() || lowered_args.len() != 2 {
             return Err(Self::bracket_error(

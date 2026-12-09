@@ -168,6 +168,160 @@ fn ignored_socket_outcome_releases_before_continuation_output() {
     );
 }
 
+/// Durable invariant. MEASURED: native and interpreter `ken run` agree on
+/// exit status, stdout, stderr and terminal error, and both produce this
+/// acquire/release/stdout chronology. CLAIMED: a nested bracket whose
+/// continuation binds a write and then matches its outcome lowers natively
+/// and runs the continuation's match on the bracket's real outcome. GAP: only
+/// the `Ok` outcome of one directory bracket is observed.
+#[test]
+fn nested_bracket_continuation_binds_then_matches_outcome() {
+    assert_directory_chronology(
+        include_str!("fixtures/nested_continuation_g1.ken"),
+        b"acquire src\nrelease src\none\nok\ndone\n",
+    );
+}
+
+/// Durable invariant. As the row above, with the matched arms writing
+/// procedure parameters captured from outside the bracket. CLAIMED: the
+/// arm's write resolves the outer capture, not a binder inside the bracket.
+/// GAP: the two captures are distinct only by value.
+#[test]
+fn nested_bracket_continuation_matches_into_outer_captures() {
+    assert_directory_chronology(
+        include_str!("fixtures/nested_continuation_g1_outer3.ken"),
+        b"acquire src\nrelease src\none\nok\ndone\n",
+    );
+}
+
+/// Durable invariant. MEASURED: as above, for a bracket bound in the tail of
+/// a nested bracket's continuation. CLAIMED: the outer bracket releases
+/// before the inner one is acquired, the inner bracket releases before its
+/// continuation writes, and the program then completes. GAP: both brackets
+/// open the same directory and have bodies that perform nothing.
+#[test]
+fn nested_bracket_continuation_opens_a_tail_bracket() {
+    assert_directory_chronology(
+        include_str!("fixtures/nested_continuation_g2.ken"),
+        b"acquire src\nrelease src\nacquire src\nrelease src\ninner ok\ndone\n",
+    );
+}
+
+/// Durable invariant. As the row above, with the inner bracket itself in
+/// nested position, so the outer continuation still has output to write
+/// after it. CLAIMED: that output follows the inner continuation's output.
+/// GAP: as above.
+#[test]
+fn nested_bracket_continuation_opens_a_nested_bracket() {
+    assert_directory_chronology(
+        include_str!("fixtures/nested_continuation_g2_innernested.ken"),
+        b"acquire src\nrelease src\nacquire src\nrelease src\ninner ok\nafter inner\ndone\n",
+    );
+}
+
+/// Directory acquires, resource releases and stdout writes, in trace order.
+fn directory_chronology(observation: &EffectObservation) -> Vec<u8> {
+    let mut stream = Vec::new();
+    for event in &observation.effect_trace {
+        match &event.request {
+            CanonicalRequestV1::FsOpenDirectory { .. } => {
+                assert!(
+                    matches!(event.outcome, CanonicalOutcomeV1::Success(_)),
+                    "directory acquire did not succeed: {event:?}"
+                );
+                stream.extend_from_slice(b"acquire src\n");
+            }
+            CanonicalRequestV1::ResourceRelease => {
+                let CanonicalOutcomeV1::Success(CanonicalReplyV1::ResourceSettlement(settlement)) =
+                    &event.outcome
+                else {
+                    panic!("resource release did not succeed: {event:?}");
+                };
+                assert_eq!(settlement.resource_kind, ResourceKindV1::FsHandle);
+                assert_eq!(settlement.outcome, ResourceSettlementOutcomeV1::Released);
+                stream.extend_from_slice(b"release src\n");
+            }
+            CanonicalRequestV1::ConsoleWrite {
+                stream: ConsoleStreamV1::Stdout,
+                bytes,
+            } => stream.extend_from_slice(bytes),
+            _ => {}
+        }
+    }
+    stream
+}
+
+fn assert_directory_chronology(source: &'static str, expected: &'static [u8]) {
+    on_order_worker(move || observe_directory_chronology(source, expected));
+}
+
+fn observe_directory_chronology(source: &str, expected: &[u8]) {
+    let artifacts = tempfile::tempdir().expect("native artifacts directory");
+    let native_root = tempfile::tempdir().expect("native root");
+    let interpreter_root = tempfile::tempdir().expect("interpreter root");
+    for root in [&native_root, &interpreter_root] {
+        std::fs::create_dir(root.path().join("src")).expect("directory to acquire");
+    }
+    let catalog_roots =
+        [std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
+    let mut host = ken_interp::PosixHost::new_at(interpreter_root.path());
+    let reference = ken_cli::run_program_effect_observation(
+        source,
+        ken_cli::SourceFormat::Ken,
+        &catalog_roots,
+        &[],
+        &[],
+        interpreter_root.path().as_os_str().as_encoded_bytes(),
+        &mut host,
+    )
+    .expect("observe interpreter host effects");
+    assert_eq!(reference.exit_status, 0, "interpreter exit status");
+    assert_eq!(reference.terminal_error, None);
+    let reference_stream = directory_chronology(&reference);
+    assert_eq!(
+        reference_stream,
+        expected,
+        "interpreter chronology: observed {:?}, expected {:?}",
+        String::from_utf8_lossy(&reference_stream),
+        String::from_utf8_lossy(expected),
+    );
+
+    let output = ken_cli::build_native_program_with_roots(
+        source,
+        ken_cli::SourceFormat::Ken,
+        &catalog_roots,
+        "nested-continuation-order",
+        artifacts.path(),
+        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+    )
+    .expect("build the nested continuation fixture");
+    let native = ken_runtime::run_bound_process_effect_observation(
+        &output.artifact,
+        &ken_runtime::NativeEffectRunOptionsV1 {
+            arguments: Vec::new(),
+            environment: Vec::new(),
+            cwd: native_root.path().to_owned(),
+            plan_hash: output.plan_transport_hash,
+        },
+    )
+    .expect("observe native host effects");
+    assert_eq!(
+        native.exit_status, reference.exit_status,
+        "native exit status"
+    );
+    assert_eq!(native.stdout, reference.stdout, "native stdout");
+    assert_eq!(native.stderr, reference.stderr, "native stderr");
+    assert_eq!(native.terminal_error, reference.terminal_error);
+    let native_stream = directory_chronology(&native);
+    assert_eq!(
+        native_stream,
+        reference_stream,
+        "acquire/release/continuation chronology: native {:?}, interpreter {:?}",
+        String::from_utf8_lossy(&native_stream),
+        String::from_utf8_lossy(&reference_stream),
+    );
+}
+
 fn assert_bracket_order(
     source: &'static str,
     kind: ResourceKindV1,
@@ -175,13 +329,19 @@ fn assert_bracket_order(
     expected: &'static [u8],
     seed_read_file: bool,
 ) {
+    on_order_worker(move || observe_bracket_order(source, kind, label, expected, seed_read_file));
+}
+
+fn on_order_worker(observe: impl FnOnce() + Send + 'static) {
     // The initial harness worker overflowed; an explicit 4096 KiB passed
     // with RUST_MIN_STACK unset. Add 4096 KiB of headroom, not a stack pin.
-    // Use the same 8192 KiB baseline for the other I and T rows.
+    // Use the same 8192 KiB baseline for the other I and T rows. The four
+    // nested-continuation rows also passed at an explicit 4096 KiB with
+    // RUST_MIN_STACK unset, so the baseline gives them 4096 KiB of headroom.
     std::thread::Builder::new()
         .name("nested-outcome-order".to_owned())
         .stack_size(8192 * 1024)
-        .spawn(move || observe_bracket_order(source, kind, label, expected, seed_read_file))
+        .spawn(observe)
         .expect("spawn bracket order worker")
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
