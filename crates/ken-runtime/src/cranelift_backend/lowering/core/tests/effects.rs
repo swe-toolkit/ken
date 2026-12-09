@@ -5026,6 +5026,202 @@ fn clock_sleep_refuses_wrong_carried_deadline_before_dispatch() {
     assert_eq!(wrong_probe.calls, 0, "wrong outer tag must not dispatch");
 }
 
+/// Counts the resource-opening call and the target call separately, so a
+/// row asserts only on the operation whose Deadline seat is under test.
+struct ResourceDeadlineProbe {
+    open: ken_host::HostOpV1,
+    target: ken_host::HostOpV1,
+    open_calls: usize,
+    target_calls: usize,
+    deadline: Option<u64>,
+}
+
+extern "C" fn resource_deadline_probe_dispatch(
+    host_context: *const std::ffi::c_void,
+    operation: i64,
+    request: *const std::ffi::c_void,
+    request_size: i64,
+    reply: *mut std::ffi::c_void,
+) -> i64 {
+    // SAFETY: the invocation owns the live probe until the native run returns.
+    let probe = unsafe { &mut *host_context.cast_mut().cast::<ResourceDeadlineProbe>() };
+    if operation == probe.open as i64 {
+        probe.open_calls += 1;
+        if reply.is_null() {
+            return -1;
+        }
+        let wire = ken_host::host_effect_wire_layout_v1(probe.open).unwrap();
+        // SAFETY: the reply buffer holds this operation's generated reply record.
+        unsafe {
+            std::ptr::write_bytes(reply.cast::<u8>(), 0, wire.reply_size as usize);
+            let store = |offset: u32, value: u64| {
+                reply.cast::<u8>().add(offset as usize).cast::<u64>().write_unaligned(value);
+            };
+            store(wire.reply_tag_offset, wire.reply_resource_tag);
+            store(wire.reply_detail_offset, 11);
+        }
+        return 0;
+    }
+    if operation != probe.target as i64 {
+        return -1;
+    }
+    probe.target_calls += 1;
+    let wire = ken_host::host_effect_wire_layout_v1(probe.target).unwrap();
+    if request_size == i64::from(wire.request_size) && !request.is_null() {
+        // SAFETY: field 1 is the deadline word of the size-checked wire record.
+        probe.deadline = Some(unsafe {
+            request.cast::<u8>().add(wire.request_offsets[1] as usize)
+                .cast::<u64>().read_unaligned()
+        });
+    }
+    -1
+}
+
+/// The closure parameter carries the Deadline into seat 1 of `target`. Seat 0
+/// is the real resource token returned by `open`; the inner `Let` supplies the
+/// exact Deadline identity without dispatching a request.
+fn resource_carried_deadline_fixture(
+    symbols: &crate::NativeProcessSymbols,
+    open: ken_host::HostOpV1,
+    target: ken_host::HostOpV1,
+    outer: &str,
+) -> RuntimeExpr {
+    let deadline = |outer: &str| RuntimeExpr::Construct {
+        constructor: outer.to_string(),
+        args: vec![RuntimeExpr::Construct {
+            constructor: symbols.mk_monotonic_instant.clone(),
+            args: vec![RuntimeExpr::Value(RuntimeValue::Int(42.into()))],
+        }],
+    };
+    // Inside the case: the resource is 0, the exact Deadline is 1, and the
+    // closure parameter is 2.
+    let mut args = vec![RuntimeExpr::Var(0), RuntimeExpr::Var(2)];
+    if target == ken_host::HostOpV1::MonotonicTimerArm {
+        args.push(RuntimeExpr::Construct {
+            constructor: symbols.option_none.clone(),
+            args: Vec::new(),
+        });
+    }
+    let effect = |operation, args| RuntimeExpr::Effect {
+        bracket_acquire: None,
+        family: "FS".to_string(),
+        operation,
+        capability: None,
+        args,
+    };
+    RuntimeExpr::Call {
+        callee: Box::new(RuntimeExpr::LexicalClosure {
+            captures: vec![RuntimeExpr::Var(1)],
+            params: vec!["deadline".to_string()],
+            body: Box::new(RuntimeExpr::Let {
+                value: Box::new(deadline(&symbols.mk_deadline)),
+                body: Box::new(RuntimeExpr::Match {
+                    scrutinee: Box::new(effect(open, Vec::new())),
+                    cases: vec![crate::RuntimeMatchCase {
+                        constructor: symbols.result_ok.clone(),
+                        binders: 1,
+                        body: RuntimeExpr::Let {
+                            value: Box::new(effect(target, args)),
+                            body: Box::new(RuntimeExpr::Construct {
+                                constructor: crate::EXIT_SUCCESS_CONSTRUCTOR.to_string(),
+                                args: Vec::new(),
+                            }),
+                        },
+                    }],
+                    default: RuntimeTrap {
+                        code: RuntimeTrapCode::PatternMatchFailure,
+                        message: "deadline probe must open a resource".to_string(),
+                    },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+                }),
+            }),
+        }),
+        args: vec![deadline(outer)],
+    }
+}
+
+fn run_resource_deadline_fixture(
+    symbols: &crate::NativeProcessSymbols,
+    open: ken_host::HostOpV1,
+    target: ken_host::HostOpV1,
+    outer: &str,
+) -> Result<(i64, ResourceDeadlineProbe), CraneliftBackendError> {
+    let mut builder = JITBuilder::with_isa(native_isa().unwrap(), default_libcall_names());
+    builder.symbol("ken_host_dispatch_v1", resource_deadline_probe_dispatch as *const u8);
+    let profile = crate::boundary_resource_profile::starter_smoke_profile();
+    let compiled = compile_expr_into_module(
+        JITModule::new(builder),
+        "resource_deadline_dispatch",
+        Linkage::Local,
+        &resource_carried_deadline_fixture(symbols, open, target, outer),
+        &NativeSeedEnvironment::empty(profile.clone()),
+        BTreeMap::new(),
+        None,
+        true,
+        Some(symbols),
+        Some(test_only_distinguished_root_join_plan()),
+        None,
+    )?;
+    let input = BorrowedFixtureValue {
+        kind: 1,
+        tag: 0,
+        data: std::ptr::null(),
+        len: 0,
+    };
+    let mut probe = ResourceDeadlineProbe {
+        open,
+        target,
+        open_calls: 0,
+        target_calls: 0,
+        deadline: None,
+    };
+    let invocation = RootIngressFixture {
+        process_input: &input,
+        host_context: (&mut probe as *mut ResourceDeadlineProbe).cast(),
+        capability: 1_u64 << 32,
+    };
+    let (_, result) = compiled
+        .run_with_profile(Some((&invocation as *const RootIngressFixture).cast()), profile)
+        .unwrap();
+    Ok((result.unwrap(), probe))
+}
+
+fn assert_resource_carried_deadline_twins(
+    open: ken_host::HostOpV1,
+    target: ken_host::HostOpV1,
+) {
+    let symbols = crate::NativeProcessSymbols::legacy_prelude();
+    let valid = run_resource_deadline_fixture(&symbols, open, target, &symbols.mk_deadline);
+    let wrong = run_resource_deadline_fixture(
+        &symbols, open, target, "ctor:test::OtherDeadline::Wrap",
+    );
+    let (_, valid_probe) = valid.expect("valid Deadline twin must compile");
+    assert_eq!(valid_probe.target_calls, 1, "{target:?} valid twin must dispatch once");
+    assert_eq!(valid_probe.deadline, Some(42));
+    let (result, wrong_probe) = wrong.expect("wrong outer tag must reach native execution");
+    assert_eq!(result, -1);
+    assert_eq!(wrong_probe.target_calls, 0, "{target:?} wrong outer tag must not dispatch");
+}
+
+/// Durable invariant: ReadinessWait dispatches an exact carried Deadline at
+/// seat 1, but refuses the otherwise identical unary wrapper before dispatch.
+#[test]
+fn readiness_wait_refuses_wrong_carried_deadline_before_dispatch() {
+    assert_resource_carried_deadline_twins(
+        ken_host::HostOpV1::ReadinessOpen, ken_host::HostOpV1::ReadinessWait,
+    );
+}
+
+/// Durable invariant: MonotonicTimerArm dispatches an exact carried Deadline
+/// at seat 1, but refuses the otherwise identical unary wrapper before
+/// dispatch.
+#[test]
+fn monotonic_timer_arm_refuses_wrong_carried_deadline_before_dispatch() {
+    assert_resource_carried_deadline_twins(
+        ken_host::HostOpV1::MonotonicTimerOpen, ken_host::HostOpV1::MonotonicTimerArm,
+    );
+}
+
 /// Deliver an open mode through a closure parameter. The closure captures the
 /// real process capability, while the inner `Let` contributes the expected
 /// `CreatePolicy` identity to the artifact-static table without a host call.
