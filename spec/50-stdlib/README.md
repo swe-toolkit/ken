@@ -1019,12 +1019,14 @@ selector is specified in §1.4, not §2.
   [Numeric's rendering law](59-parsing-syntax-diagnostics.md#10-decimal-rendering).
   No path-text round-trip law is exported. `display_path` and
   `unescape_path` are specified only by their behavior.
-- [HTTP/1.1 message framing](75-http1-message-framing.md) specifies
+- [HTTP/1.1 framing and routing](75-http1-message-framing.md) specifies
   `Protocol.Http1.Message` over structural octets for `kv_service`.
   Its completion laws cover exact request remainders, strict prefixes
   with sufficient allowance, early allowance refusal, and the length
   declared in a serialized response. There is no transfer coding or
-  connection policy in this package.
+  connection policy in this package. `Protocol.Http1.Route` specifies
+  first-match lookup and the exact methods reported for a known prefix;
+  path checks and status policy stay in the applications.
 - [Application stream-service lifecycle](76-application-stream-service-lifecycle.md)
   specifies `Application.Service.Connection` for pure per-peer framing and
   ordered replies, and `Application.Service.Lifecycle` for readiness, peer

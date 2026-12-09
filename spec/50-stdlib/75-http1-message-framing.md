@@ -1,8 +1,10 @@
 # HTTP/1.1 message framing
 
-> **Status: DRAFT v0 (SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING).** The
-> completion laws below are requirements, not shipped proofs. AC-0 checked
-> a reduced request round trip in scratch; see §1.6 for its evidence boundary.
+> **Status: DRAFT v0.** Section 1 (SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING)
+> records reduced framing evidence in §1.6. Section 2
+> (SPEC-PROTOCOL-HTTP1-ROUTING) records a separate checked lookup
+> development in §2.3. Scratch evidence does not establish catalog delivery
+> or executed conformance for the specified increments.
 
 ## 1. Requests and responses
 
@@ -399,3 +401,228 @@ body allowance refusal, and preserved trailing input. They did not check
 the strengthened or general round trip, open prefix or allowance laws,
 or any response renderer or response-length law. No proof, official
 conformance, or landed-base D0 recheck is claimed for this chapter.
+
+## 2. Request routing
+
+`Protocol.Http1.Route` lives at
+`catalog/packages/Protocol/Http1/Route.ken.md`, beside `Protocol.Http1.Message`.
+An application supplies an ordered list of routes over an application-defined
+handler tag type. Lookup is pure; it reads only the method and target of a
+`Request`. It neither runs a handler nor issues an HTTP response.
+
+### 2.1 Public types and operations
+
+```ken
+pub data Route (t : Type) : Type where {
+  MkRoute : (method : List Octet) → (prefix : List Octet) → (tag : t) → Route t
+}
+
+export MkRoute
+
+pub data Lookup (t : Type) : Type where {
+  Matched : (tag : t) → (rest : List Octet) → Lookup t;
+  NotAllowed :
+    (tag : t) → (rest : List Octet) → (allowed : List (List Octet)) → Lookup t;
+  NoRoute : Lookup t
+}
+
+export Matched, NotAllowed, NoRoute
+
+pub fn lookup (t : Type) (routes : List (Route t)) (request : Request)
+  : Lookup t
+
+pub fn lookup_at
+      (t : Type) (routes : List (Route t))
+      (method : List Octet) (target : List Octet)
+    : Lookup t
+
+pub fn allowed_methods
+      (t : Type) (routes : List (Route t)) (target : List Octet)
+    : List (List Octet)
+```
+
+`lookup` applies `lookup_at` to the request's method and target.
+`allowed_methods` lists the methods of every route whose prefix matches the
+supplied target, in table order, keeping duplicates.
+
+A route's prefix matches when the target is exactly that prefix followed by a
+suffix `rest`. An empty prefix matches every target; a prefix equal to the
+whole target leaves an empty suffix. Method equality compares the whole list
+of octets without folding case. Both comparisons use
+`Protocol.Encoding.Varint.octet_eq` (chapter 73 §1.1). No equality on tags
+is required.
+
+- If a route matches both method and prefix, return `Matched tag rest` for
+  the first such route in table order. A preceding prefix match for a
+  different method does not win.
+- Otherwise, if any prefix matches, return `NotAllowed tag rest allowed`. The
+  tag and suffix come from the first prefix match in table order. `allowed`
+  contains the method of every prefix-matching route in table order, retaining
+  duplicates and excluding routes whose prefixes do not match.
+- If no prefix matches, return `NoRoute`. This includes an empty table.
+
+This is raw prefix matching, not longest-prefix or path-component matching.
+The package does not decode, normalize, split off a query or fragment, or
+check whether a suffix names a safe path. It returns the original suffix.
+Route imports the shared `octet_eq`, `octet_eq_self`, and `octet_eq_sound`
+from Varint rather than defining a private comparison.
+
+The public law vocabulary uses `And` from `Core.Logic.Conjunction` and
+`list_append` from `Data.Collections.Derived`. `route_miss` rules out a route
+that matches both method and prefix. `prefix_miss` rules out a prefix match
+regardless of method. `first_route` and `path_first` pin the tag and suffix
+at the first hit and continue only on a miss. `all_miss` rules out a full
+match anywhere in the table.
+
+```ken
+pub fn route_miss
+      (rm : List Octet) (prefix : List Octet)
+      (method : List Octet) (target : List Octet)
+    : Omega =
+  (r : List Octet)
+    → Equal (List Octet) rm method
+    → Equal (List Octet) target (list_append Octet prefix r)
+    → Bottom
+
+pub fn prefix_miss (prefix : List Octet) (target : List Octet) : Omega =
+  (r : List Octet) → Equal (List Octet) target (list_append Octet prefix r) → Bottom
+
+pub fn first_route
+      (t : Type) (routes : List (Route t)) (method : List Octet)
+      (target : List Octet) (tag : t) (rest : List Octet)
+    : Omega =
+  match routes {
+    Nil ↦ Bottom;
+    Cons route more ↦
+      match route {
+        MkRoute rm prefix rt ↦
+          And
+            ((r : List Octet)
+              → Equal (List Octet) rm method
+              → Equal (List Octet) target (list_append Octet prefix r)
+              → And (Equal (List Octet) rest r) (Equal t rt tag))
+            (route_miss rm prefix method target → first_route t more method target tag rest)
+      }
+  }
+
+pub fn all_miss
+      (t : Type) (routes : List (Route t)) (method : List Octet)
+      (target : List Octet)
+    : Omega =
+  match routes {
+    Nil ↦ Top;
+    Cons route more ↦
+      match route {
+        MkRoute rm prefix _ ↦ And (route_miss rm prefix method target) (all_miss t more method target)
+      }
+  }
+
+pub fn path_first
+      (t : Type) (routes : List (Route t)) (target : List Octet)
+      (tag : t) (rest : List Octet)
+    : Omega =
+  match routes {
+    Nil ↦ Bottom;
+    Cons route more ↦
+      match route {
+        MkRoute _ prefix rt ↦
+          And
+            ((r : List Octet)
+              → Equal (List Octet) target (list_append Octet prefix r)
+              → And (Equal (List Octet) rest r) (Equal t rt tag))
+            (prefix_miss prefix target → path_first t more target tag rest)
+      }
+  }
+```
+
+### 2.2 Completion laws
+
+These laws are stated over `lookup_at`, the method-and-target operation
+used by `lookup`. The package is complete when all four theorem statements
+have checked public bodies without changing the exact trusted identity set.
+
+1. **Sound match.** `lookup_matched` lets a dispatcher rely on the returned
+   tag and exact suffix belonging to a route with the supplied method and
+   a leading prefix of the supplied target.
+2. **First match.** The same theorem pins table priority through
+   `first_route`. In the reverse direction, `matched_lookup` lets a client
+   establish a dispatch result from a known first matching route.
+
+```ken
+pub theorem lookup_matched
+      (t : Type) (routes : List (Route t)) (method : List Octet)
+      (target : List Octet) (tag : t) (rest : List Octet)
+    : Equal (Lookup t) (lookup_at t routes method target) (Matched t tag rest)
+      → first_route t routes method target tag rest
+
+pub theorem matched_lookup
+      (t : Type) (routes : List (Route t)) (method : List Octet)
+      (target : List Octet) (tag : t) (rest : List Octet)
+    : first_route t routes method target tag rest
+      → Equal (Lookup t) (lookup_at t routes method target) (Matched t tag rest)
+```
+
+3. **Method not allowed.** `lookup_not_allowed` and `not_allowed_lookup`
+   let an application distinguish a known prefix from an absent route,
+   keep its path checks on the returned suffix, and rely on the exact
+   ordered list of allowed methods. The result requires a prefix match
+   and no route matching both method and prefix.
+
+```ken
+pub theorem lookup_not_allowed
+      (t : Type) (routes : List (Route t)) (method : List Octet)
+      (target : List Octet) (tag : t) (rest : List Octet)
+      (allowed : List (List Octet))
+    : Equal (Lookup t) (lookup_at t routes method target) (NotAllowed t tag rest allowed)
+      → And (all_miss t routes method target)
+          (And (path_first t routes target tag rest)
+               (Equal (List (List Octet)) allowed (allowed_methods t routes target)))
+
+pub theorem not_allowed_lookup
+      (t : Type) (routes : List (Route t)) (method : List Octet)
+      (target : List Octet) (tag : t) (rest : List Octet)
+    : all_miss t routes method target
+      → path_first t routes target tag rest
+      → Equal (Lookup t) (lookup_at t routes method target) (NotAllowed t tag rest (allowed_methods t routes target))
+```
+
+### 2.3 Boundary and evidence
+
+`kv_service` lists GET and PUT for `/kv/`, with separate handler tags. It checks
+that the suffix is nonempty and contains neither `?` nor `#` for both `Matched`
+and `NotAllowed`. It answers `Missing` when the check refuses or lookup gives
+`NoRoute`. With a valid suffix it dispatches `Matched` by tag and answers
+`BadRequest` for `NotAllowed`, retaining its existing status policy. It does
+not strip the prefix again or compare methods itself.
+
+`file_service` lists GET for `/files/`. On `Matched` it converts the suffix
+with `to_host` and applies its existing relative-path check. Other lookup
+results and conversion or path-check refusals answer `BadRequest`. It does not
+strip the prefix again. In particular, the router does not turn a `?` in a
+file name into a query separator.
+
+The following are conformance requirements, not executed results. Give
+routes distinct tags within each fixture. Use literal octets and compare
+applicable result arms, tags, suffixes, and allowed lists independently.
+
+| Probe | Required distinction |
+|---|---|
+| Single GET route with an empty prefix; request `GET /a/b` | `Matched` with the route's tag and the complete target `/a/b` as the suffix. |
+| Empty route table; request `GET /a/b` | `NoRoute`. |
+| Routes `PUT /a/`, `GET /a/`, `GET /a/b`; request `GET /a/bc` | `Matched` with the second tag and `bc`, neither the first prefix hit nor the longest prefix. |
+| Routes `PUT /a/`, `GET /a/b`, `PUT /a/`, `PATCH /z/`; request `DELETE /a/bc` | `NotAllowed` with the first tag, `bc`, and `[PUT, GET, PUT]` in that order. |
+| Route `GET /a/`; requests `GET /a/` and `get /a/` | `Matched` with empty suffix for `GET`; `NotAllowed` with empty suffix and `[GET]` for `get`. |
+| Route `GET /a/`; request `GET /z/` | `NoRoute`, not `NotAllowed`. |
+| `DELETE /kv/a`, `DELETE /kv/`, `DELETE /kv/a?x`, `DELETE /kv/a#x` | The lookup gives `NotAllowed` in each case; the application answers `BadRequest` only for the first and `Missing` for the rest. |
+| `GET /files/<name>`, `GET /files/../x`, `PUT /files/x` | A safe existing file is served; the traversal suffix matches but the application refuses it; the PUT reports `NotAllowed` at lookup and `BadRequest` at the application. |
+| `octet_eq` on `0x01` against itself, then against `0x00`, `0x03`, `0x05`, `0x09`, `0x11`, `0x21`, `0x41`, and `0x81` | `True` for the identity case; `False` for each of the eight comparisons, which differ at exactly one bit position, from bit 0 to bit 7 respectively. |
+
+Architect AC-0 (`evt_4pjrczga4q83b`) reports `ken check` rc 0 on
+`2e7778ecf` for the scratch development at
+`b5226d10a:architect-probes/route/route-d0.ken`. It checked all four
+statements in §2.2 with proof bodies and used only landed imports, without
+an axiom, postulate, primitive, or hole. This is evidence for the lookup
+laws, not a check of the new public module, the shared-import migration,
+or the applications. The catalog must preserve the exact trusted identity
+set. Framing, RecordLog, and JsonText behavior must remain unchanged when
+their private bit comparisons move to the shared Varint operation.
