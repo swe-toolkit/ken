@@ -6,8 +6,8 @@ import math
 from pathlib import Path
 import statistics
 
-from ci_audit_exclusions import read_exclusions, validate_exclusions
-from ci_read_sets import ROOTS, missing_reads, owners_for, read_inventory, valid_path, validate_inventory
+from ci_audit_exclusions import read_binary_roster, read_exclusions, validate_binary_roster, validate_exclusions
+from ci_read_sets import ROOTS, covers, missing_reads, owners_for, read_inventory, valid_path, validate_inventory
 from ci_shard_lanes import binary_lane, test_lane
 
 z3 = importlib.import_module("ci-z3-relevant")
@@ -111,7 +111,31 @@ def metadata_targets(metadata):
     return targets, closures, package_dirs, dirs, manifests
 
 
-def path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs):
+def full_run_input(path, package_dirs):
+    """True if changes at or below a node necessarily force a full run."""
+    node = path.rstrip("/")
+    if node in ("", "."):
+        return False
+
+    def related(base):
+        base = base.rstrip("/")
+        return node == base or node.startswith(base + "/") or base.startswith(node + "/")
+
+    if any(related(d) for d in package_dirs) or any(related(r) for r in ROOTS):
+        return False
+    if any(related(f) for f in doc.ALLOW_FILES):
+        return False
+    return not any(related(a) and not any(covers(d, node) for d in doc.DENY_PREFIXES)
+                   for a in doc.ALLOW_PREFIXES)
+
+
+def workspace_consumers(root, targets):
+    ids = read_binary_roster(root, "scripts/ci-workspace-consumers.tsv", "workspace consumer")
+    validate_binary_roster(ids, targets, "workspace consumer")
+    return ids
+
+
+def path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs, consumers):
     selected = {}
     inventoried_roots = {root for root in ROOTS for entries in inventory.values()
                          for prefix, owner in entries if owner != "-" and prefix.startswith(root)}
@@ -142,7 +166,8 @@ def path_targets(paths, targets, closures, package_dirs, manifests, inventory, l
                 # in otherwise language-classified targets.
                 if hit and (binary_lane(name) == "catalog" or binary_id == "ken-elaborator"):
                     selected.setdefault(binary_id, "catalog")
-            elif hit or z3.under(path, closures[package]):
+            elif (hit or z3.under(path, closures[package])
+                  or (binary_id in consumers and z3.under(path, dirs))):
                 selected[binary_id] = "all"
     return selected
 
@@ -196,7 +221,8 @@ def classify(root, paths, metadata, *, verify_sources=True):
             if missing:
                 raise ValueError(f"unregistered crate reads: {missing}")
         layer = projection.language_layer(root)
-        selected = path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs)
+        consumers = workspace_consumers(root, targets)
+        selected = path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs, consumers)
         if not selected and doc.classify(paths) != "doc-only":
             raise ValueError("no target reached")
         # Keep the changed-input classification distinct from the mandatory

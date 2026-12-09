@@ -59,13 +59,19 @@ class SelectionTests(unittest.TestCase):
             self.assertTrue(r["parity"] and r["z3"])
             self.assertEqual(len(r["matrix"]["include"]), 13)
 
-    def test_cli_closure_reaches_own_catalog_but_not_elaborators(self):
+    def test_cli_change_reaches_own_closure_and_workspace_consumers(self):
         r = self.select("crates/ken-cli/src/main.rs")
-        self.assertEqual(set(r["pools"]), {"cli", "catalog"})
+        self.assertEqual(set(r["pools"]), {"cli", "core", "catalog"})
         self.assertIn("ken-cli::cat_ken_fmt", r["targets"])
         self.assertNotIn("ken-elaborator::cat_protocol_encoding_crc32", r["targets"])
         self.assertTrue(r["parity"])
         self.assertEqual(set(r["write"]), groups.WRITE)
+        targets = groups.metadata_targets(METADATA)[0]
+        roster = groups.workspace_consumers(ROOT, targets)
+        for path in ("crates/ken-cli/src/main.rs", "crates/ken-cli/tests/fixtures/main.rs"):
+            selected = self.select(path)["targets"]
+            self.assertTrue(roster <= selected.keys())
+        self.assertFalse(roster & self.select("crates/ken-cli/tests/cat_ken_fmt.rs")["targets"].keys())
 
     def test_doc_and_library_inputs_take_different_paths(self):
         self.assertEqual(self.select("docs/guide.md")["mode"], "doc-only")

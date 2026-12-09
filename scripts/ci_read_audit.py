@@ -18,7 +18,8 @@ import sys
 import tempfile
 
 from ci_audit_exclusions import read_exclusions, validate_exclusions
-from ci_group_selection import GLOBAL, binary_lane, metadata_targets, projection, z3
+from ci_group_selection import (GLOBAL, binary_lane, full_run_input, metadata_targets,
+                                projection, workspace_consumers, z3)
 from ci_read_sets import ROOTS, covers, read_inventory, validate_inventory
 
 
@@ -42,7 +43,7 @@ PATH_ARGS = {**{name: ((0, None),) for name in DIRECT},
              "linkat": ((1, 0), (3, 2)), "symlink": ((1, None),), "symlinkat": ((2, 1),),
              "inotify_add_watch": ((1, None),), "fanotify_mark": ((4, 3),)}
 CALL = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))?\s*(\w+)\((.*)\)\s+=\s+(.*)$")
-PROBES = frozenset("readlink readlinkat stat lstat newfstatat fstatat64 statx access faccessat faccessat2".split())
+PROBES = frozenset("chdir readlink readlinkat stat lstat newfstatat fstatat64 statx access faccessat faccessat2".split())
 START = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<unfinished \.\.\.>$")
 RESUME = re.compile(r"(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
@@ -150,7 +151,9 @@ def trace_events(lines, initial_cwd, *, root=None):
             if fd_path is None:
                 if syscall == "fstat" and re.fullmatch(r"\d+<(?!/)[^>]+>", args[0]):
                     continue  # pipes, sockets, and anonymous descriptors
-                raise AuditError(f"undecoded {syscall} fd: {args[0]}")
+                if re.fullmatch(r"\d+", args[0]) and match[5].startswith("-1 EBADF"):
+                    continue  # a closed descriptor names no file
+                raise AuditError(f"undecoded {syscall} fd: {line}")
             yield Read(syscall, os.path.normpath(fd_path), match[5], fd_path=fd_path)
             continue
         if syscall not in PATH_ARGS:
@@ -194,6 +197,8 @@ def trace_paths(lines, initial_cwd):
 
 
 def root_fd_probe(read, root):
+    if read.syscall == "chdir":
+        return read.path == str(root) and read.result == "0"
     # The checkout root is a directory under the tested-tree mount. Its
     # identity is fixed, but enumeration is not: never admit getdents here.
     if read.path != str(root) or read.fd_path != str(root):
@@ -239,7 +244,9 @@ class Policy:
         full_targets, full_closures, full_members, _, _ = (
             active if full_metadata is None else metadata_targets(full_metadata))
         validate_inventory(self.inventory, full_targets, full_closures, full_members)
-        layer = projection.language_layer(self.root)
+        self.layer = layer = projection.language_layer(self.root)
+        self.consumers = workspace_consumers(self.root, full_targets)
+        self.cargo = frozenset(os.getenv("KEN_READ_AUDIT_CARGO", "").splitlines())
         self.untraced = read_exclusions(self.root)
         validate_exclusions(self.untraced, self.targets, layer, projection.excluded, binary_lane)
         if projected:
@@ -304,7 +311,7 @@ class Policy:
         return path
 
     def structural(self, binary, package, syscall, path, result):
-        if syscall not in PROBES:
+        if syscall not in PROBES or (syscall == "chdir" and result != "0"):
             return False
         if not re.match(r"(?:0|[1-9][0-9]*)(?:\s|$)|-1 EINVAL(?:\s|$)", result):
             return False
@@ -326,6 +333,12 @@ class Policy:
         return True
 
     def uncovered(self, path, owners):
+        if full_run_input(path, self.members.values()):
+            return None
+        if (any(owner in self.consumers for owner in owners)
+                and z3.under(path, self.members.values())
+                and not projection.excluded(path.rstrip("/"), self.layer)):
+            return None
         if any(covers(prefix, path) for owner in owners for prefix in self.prefixes[owner]):
             return None
         return "uncovered read" if path.startswith("crates/") or any(covers(root, path) for root in ROOTS) else "unmapped read root"
@@ -357,6 +370,25 @@ def untraced_paths(policy, full_listing):
     return selected
 
 
+def result_class(result):
+    if match := re.match(r"-1 (E[A-Z0-9]+)\b", result):
+        return match[1]
+    return "ok" if re.match(r"\d", result) else "unknown"
+
+
+def record_read(policy, binary, package, read, findings, kept):
+    result = result_class(read.result)
+    if (read.syscall in {"execve", "execveat"} and read.path in policy.cargo
+            and binary not in policy.consumers):
+        findings["nested cargo outside roster", binary, read.path].add((read.syscall, result))
+    path = policy.runtime_input(binary, package, read)
+    if path is None:
+        return
+    kept.add((binary, path))
+    if kind := policy.uncovered(path, (binary, "@" + package)):
+        findings[kind, binary, path].add((read.syscall, result))
+
+
 def audit_runtime(policy, listing, directory, expected=None, scope=None):
     binaries = suites(listing)
     if expected is None:
@@ -372,7 +404,7 @@ def audit_runtime(policy, listing, directory, expected=None, scope=None):
     directory = Path(directory)
     observed = set()
     kept = set()
-    findings = set()
+    findings = collections.defaultdict(set)
     for trace in sorted(directory.iterdir()):
         name, sep, pid = trace.name.rpartition(".")
         if not sep or not pid.isdecimal() or name not in binaries:
@@ -385,12 +417,7 @@ def audit_runtime(policy, listing, directory, expected=None, scope=None):
             saw_call = False
             for read in trace_events(lines, suite["cwd"], root=policy.root):
                 saw_call = True
-                path = policy.runtime_input(binary, package, read)
-                if path is None:
-                    continue
-                kept.add((binary, path))
-                if kind := policy.uncovered(path, (binary, "@" + package)):
-                    findings.add((kind, binary, path))
+                record_read(policy, binary, package, read, findings, kept)
         if not saw_call:
             raise AuditError(f"empty syscall trace for executed binary {binary}: {trace.name}")
         observed.add(binary)
@@ -432,7 +459,8 @@ def audit_doctest(policy, packages_file, log_file, directory):
     executed = doctest_executions(policy, Path(log_file).read_text(encoding="utf-8"))
     if not executed <= ran:
         raise AuditError("doctest section outside the requested packages: " + ", ".join(sorted(executed - ran)))
-    observed, kept, findings = set(), set(), set()
+    observed, kept = set(), set()
+    findings = collections.defaultdict(set)
     for trace in sorted(Path(directory).iterdir()):
         stem, sep, pid = trace.name.rpartition(".")
         prefix, dot, package = stem.partition(".")
@@ -443,12 +471,7 @@ def audit_doctest(policy, packages_file, log_file, directory):
             saw_call = False
             for read in trace_events(lines, cwd, root=policy.root):
                 saw_call = True
-                path = policy.runtime_input(package, package, read)
-                if path is None:
-                    continue
-                kept.add((package, path))
-                if kind := policy.uncovered(path, (package, "@" + package)):
-                    findings.add((kind, package, path))
+                record_read(policy, package, package, read, findings, kept)
         if not saw_call:
             raise AuditError(f"empty syscall trace for doctest of {package}: {trace.name}")
         observed.add(package)
@@ -483,7 +506,7 @@ def audit_build(policy, profile_dir, listings=()):
             if name in test_artifacts and test_artifacts[name][0] != binary:
                 raise AuditError(f"conflicting test artifact owner for {name}")
             test_artifacts[name] = (binary, suite)
-    findings = set()
+    findings = collections.defaultdict(set)
     kept = set()
     seen = set()
     for dep in dep_records(policy, profile_dir):
@@ -514,7 +537,7 @@ def audit_build(policy, profile_dir, listings=()):
                 continue
             kept.add((owner, path))
             if kind := policy.uncovered(path, owners):
-                findings.add((kind, owner, path))
+                findings[kind, owner, path].add(("dep-info", "ok"))
     if not seen:
         raise AuditError("no workspace crate dep-info records")
     return findings, kept
@@ -606,8 +629,9 @@ def main(argv=None):
             findings, kept = audit_build(policy, args.profile_dir, [z3.load(path) for path in args.listing])
         if args.report:
             args.report.write_text("".join(f"{owner}\t{path}\n" for owner, path in sorted(kept)), encoding="utf-8")
-        for kind, owner, path in sorted(findings):
-            print(f"CI_READ_AUDIT {kind}: {owner}\t{path}", file=sys.stderr)
+        for (kind, owner, path), observations in sorted(findings.items()):
+            results = ",".join(f"{syscall}={result}" for syscall, result in sorted(observations))
+            print(f"CI_READ_AUDIT {kind}: {owner}\t{path}\t{results}", file=sys.stderr)
         if findings:
             print("Register the identified input and owner in scripts/ci-read-sets.tsv.", file=sys.stderr)
             return 1

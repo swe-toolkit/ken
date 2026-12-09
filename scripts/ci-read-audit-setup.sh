@@ -21,5 +21,14 @@ cargo metadata --locked --offline --no-deps --format-version 1 > "$home/metadata
     printf 'KEN_READ_AUDIT_FULL_METADATA=%s/ken-read-full-metadata.json\n' "$RUNNER_TEMP"
     printf 'KEN_READ_AUDIT_HOME=%s\n' "$home"
     printf 'KEN_READ_AUDIT_DIR=%s/trace\n' "$home"
+    # Keep the exact proxy entry point as well as its realpath. Matching
+    # realpath of every observed executable would confuse rustc with cargo
+    # on installations where both proxies are symlinks to rustup.
+    printf 'KEN_READ_AUDIT_CARGO<<KEN_CARGO_PATHS\n'
+    cargo_proxy=$(command -v cargo)
+    printf '%s\n' "$cargo_proxy"
+    realpath -- "$cargo_proxy"
+    realpath -- "$(rustup which cargo)"
+    printf 'KEN_CARGO_PATHS\n'
     printf 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=%s/scripts/ci-read-audit-run\n' "$GITHUB_WORKSPACE"
 } >> "$GITHUB_ENV"

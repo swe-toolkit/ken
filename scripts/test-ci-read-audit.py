@@ -67,6 +67,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(self.read('1 openat(AT_FDCWD</x/y (deleted)>, "child", O_RDONLY) = -1 ENOENT'),
                          ['/x/y/child'])
 
+    def test_bare_fstat_only_drops_closed_descriptor(self):
+        self.assertEqual(self.read('1 fstat(1, 0x123) = -1 EBADF (Bad file descriptor)'), [])
+        record = '1 fstat(1, {st_mode=S_IFREG|0644}) = 0'
+        with self.assertRaises(AuditError) as caught:
+            self.read(record)
+        self.assertEqual(str(caught.exception), f'undecoded fstat fd: {record}')
+
     def test_dependency_escapes_and_continuations(self):
         self.assertEqual(dep_inputs('target/out.d: crates/q/src/lib.rs library/a\\ b \\\n library/c\n\nlib.rs:\n'),
                          ['crates/q/src/lib.rs', 'library/a b', 'library/c'])
@@ -79,11 +86,15 @@ class PolicyTests(unittest.TestCase):
         policy.target = Path("/checkout/target")
         policy.build = Path("/checkout/intermediates")
         policy.untraced = set()
+        policy.consumers = set()
+        policy.layer = ()
+        policy.cargo = frozenset({"/toolchains/current/bin/cargo", "/proxy/bin/cargo"})
         policy.closures = {"probe": {"crates/probe", "crates/dep"}}
         policy.manifests = set()
         policy.targets = {"probe": ("probe", "probe", "crates/probe/src/lib.rs")}
         policy.prefixes = defaultdict(set, {"probe": {"library/covered/"}})
-        policy.members = {"probe": "crates/probe"}
+        policy.members = {"probe": "crates/probe", "ken-verify": "crates/ken-verify",
+                          "ken-cli": "crates/ken-cli"}
         policy.trees, policy.tracked = tracked_inputs(
             b"040000 tree a\tcrates\0"
             b"100644 blob b\tcrates/probe/src/lib.rs\0"
@@ -106,14 +117,71 @@ class PolicyTests(unittest.TestCase):
 
     def test_unmapped_root_and_uncovered_owner_fail(self):
         policy = self.policy()
-        paths = ("/checkout/unlisted/data", "/checkout/library/data", "/checkout/library/covered/data")
+        paths = ("/checkout/unlisted/data", "/checkout/agent/x", "/checkout",
+                 "/checkout/library/data", "/checkout/library/covered/data")
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "probe-123.42"
             path.write_text("".join(f'1 access("{f}", R_OK) = 0\n' for f in paths))
             findings, kept = audit_runtime(policy, self.listing(), d)
-            self.assertEqual(findings, {("unmapped read root", "probe", "unlisted/data"),
-                                        ("uncovered read", "probe", "library/data")})
-            self.assertEqual(len(kept), 3)
+            self.assertEqual(set(findings), {("unmapped read root", "probe", "agent/x"),
+                                            ("unmapped read root", "probe", "."),
+                                            ("uncovered read", "probe", "library/data")})
+            self.assertEqual(len(kept), 5)
+
+    def test_workspace_reads_and_nested_cargo_are_tied_to_roster(self):
+        policy = self.policy()
+        lines = '''
+1 execve("/toolchains/current/bin/cargo", ["cargo", "test"], 0x1) = 0
+1 execve("/proxy/bin/cargo", ["cargo", "test"], 0x1) = 0
+1 execve("/somewhere/else/cargo", ["cargo"], 0x1) = 0
+1 openat(AT_FDCWD</checkout>, "crates/ken-verify/src/lib.rs", O_RDONLY) = 4
+1 openat(AT_FDCWD</checkout>, "crates/ken-cli/tests/fixtures/main.rs", O_RDONLY) = -1 ENOENT
+1 openat(AT_FDCWD</checkout>, "crates/ken-cli/tests/cat_x.rs", O_RDONLY) = -1 ENOENT
+1 openat(AT_FDCWD</checkout>, "docs/x", O_RDONLY) = -1 ENOENT (No such file or directory)
+'''
+        findings, _ = self.structural_fixture(lines, policy=policy)
+        self.assertEqual(findings, {
+            ("nested cargo outside roster", "probe", path): {("execve", "ok")}
+            for path in policy.cargo
+        } | {("uncovered read", "probe", "crates/ken-verify/src/lib.rs"): {("openat", "ok")},
+             ("uncovered read", "probe", "crates/ken-cli/tests/fixtures/main.rs"): {("openat", "ENOENT")},
+             ("uncovered read", "probe", "crates/ken-cli/tests/cat_x.rs"): {("openat", "ENOENT")},
+             ("unmapped read root", "probe", "docs/x"): {("openat", "ENOENT")}})
+        policy.consumers.add("probe")
+        findings, _ = self.structural_fixture(lines, policy=policy)
+        self.assertEqual(findings, {
+            ("unmapped read root", "probe", "docs/x"): {("openat", "ENOENT")},
+            ("uncovered read", "probe", "crates/ken-cli/tests/cat_x.rs"): {("openat", "ENOENT")},
+        })
+
+    def test_catalog_root_row_covers_module_probes_but_not_neighboring_paths(self):
+        policy = self.policy()
+        lines = '''
+1 statx(AT_FDCWD</checkout>, "catalog/packages/Module.ken", AT_STATX_SYNC_AS_STAT, STATX_ALL, {}) = -1 ENOENT
+1 openat(AT_FDCWD</checkout>, "catalog/packages/Module.ken", O_RDONLY) = -1 ENOENT
+1 openat(AT_FDCWD</checkout>, "catalog/README.md", O_RDONLY) = 4
+'''
+        findings, _ = self.structural_fixture(lines, policy=policy)
+        self.assertEqual(findings["uncovered read", "probe", "catalog/packages/Module.ken"],
+                         {("statx", "ENOENT"), ("openat", "ENOENT")})
+        policy.prefixes["probe"].add("catalog/packages/")
+        findings, _ = self.structural_fixture(lines, policy=policy)
+        self.assertEqual(findings, {("uncovered read", "probe", "catalog/README.md"): {("openat", "ok")}})
+
+    def test_chdir_identity_without_admitting_root_listing(self):
+        policy = self.policy()
+        policy.prefixes["probe"].add("catalog/known.ken")
+        lines = '''
+1 chdir("/checkout") = 0
+1 chdir("catalog") = 0
+1 chdir("/checkout/catalog") = -1 EACCES (Permission denied)
+1 getdents64(5</checkout>, [], 32768) = 0
+'''
+        findings, log = self.structural_fixture(lines, policy=policy)
+        self.assertEqual(findings, {("unmapped read root", "probe", "."): {("getdents64", "ok")},
+                                    ("uncovered read", "probe", "catalog"): {("chdir", "EACCES")}})
+        self.assertEqual(log, ["CI_READ_AUDIT checkout root identity: probe\tchdir",
+                               "CI_READ_AUDIT structural: probe\tchdir\tcatalog"])
 
     def structural_fixture(self, lines, *, policy=None):
         with tempfile.TemporaryDirectory() as d, redirect_stdout(StringIO()) as log:
@@ -129,7 +197,7 @@ class PolicyTests(unittest.TestCase):
 1 newfstatat(AT_FDCWD</checkout>, "catalog", {st_mode=S_IFDIR|0755}, 0) = 0
 1 openat(AT_FDCWD</checkout>, "examples/real.ken", O_RDONLY|O_CLOEXEC) = 3
 ''', policy=policy)
-        self.assertEqual(findings, {("uncovered read", "probe", "examples/real.ken")})
+        self.assertEqual(set(findings), {("uncovered read", "probe", "examples/real.ken")})
         self.assertEqual(log, ["CI_READ_AUDIT structural: probe\treadlink\tcrates",
                                "CI_READ_AUDIT structural: probe\tnewfstatat\tcatalog"])
 
@@ -139,7 +207,7 @@ class PolicyTests(unittest.TestCase):
         findings, log = self.structural_fixture(
             '1 openat(AT_FDCWD</checkout>, "catalog", O_RDONLY|O_DIRECTORY|O_CLOEXEC) = 3\n',
             policy=policy)
-        self.assertEqual(findings, {("uncovered read", "probe", "catalog")})
+        self.assertEqual(set(findings), {("uncovered read", "probe", "catalog")})
         self.assertEqual(log, [])
 
     def test_file_and_symlink_are_not_structural_trees(self):
@@ -151,13 +219,13 @@ class PolicyTests(unittest.TestCase):
             findings, log = self.structural_fixture(
                 f'1 readlink("/checkout/{candidate}", 0x123, 4096) = -1 EINVAL (Invalid argument)\n',
                 policy=policy)
-            self.assertEqual(findings, {("uncovered read", "probe", candidate)})
+            self.assertEqual(set(findings), {("uncovered read", "probe", candidate)})
             self.assertEqual(log, [])
 
     def test_tree_without_selecting_descendant_keeps_probe(self):
         findings, log = self.structural_fixture(
             '1 readlink("/checkout/examples", 0x123, 4096) = -1 EINVAL (Invalid argument)\n')
-        self.assertEqual(findings, {("uncovered read", "probe", "examples")})
+        self.assertEqual(set(findings), {("uncovered read", "probe", "examples")})
         self.assertEqual(log, [])
 
     def test_missing_tree_probe_is_not_structural_even_if_selected(self):
@@ -167,7 +235,7 @@ class PolicyTests(unittest.TestCase):
 1 newfstatat(AT_FDCWD</checkout>, "examples", 0x123, 0) = -1 ENOENT (No such file or directory)
 1 newfstatat(AT_FDCWD</checkout>, "examples/missing.ken", 0x123, 0) = -1 ENOENT (No such file or directory)
 ''', policy=policy)
-        self.assertEqual(findings, {("uncovered read", "probe", "examples"),
+        self.assertEqual(set(findings), {("uncovered read", "probe", "examples"),
                                     ("uncovered read", "probe", "examples/missing.ken")})
         self.assertEqual(log, [])
 
@@ -186,7 +254,7 @@ class PolicyTests(unittest.TestCase):
                 "target/libprobe.rlib: crates/probe/src/lib.rs library/covered/data\n")
             findings, kept = audit_build(policy, 'debug', [self.listing()])
         self.assertEqual(kept, {("probe", "library/covered/data"), ("@probe", "library/covered/data")})
-        self.assertEqual(findings, {("uncovered read", "@probe", "library/covered/data")})
+        self.assertEqual(findings, {("uncovered read", "@probe", "library/covered/data"): {("dep-info", "ok")}})
 
     def test_root_open_requires_input_fd_identity_and_read_only_flags(self):
         def line(path, flags, result):
@@ -217,16 +285,16 @@ class PolicyTests(unittest.TestCase):
 1 getdents64(3</checkout>, /* 2 entries */, 32768) = 48
 ''')
         self.assertEqual(len(log), 3)
-        self.assertEqual(findings, {('unmapped read root', 'probe', '.')})
+        self.assertEqual(set(findings), {('unmapped read root', 'probe', '.')})
 
     def test_getdents_requires_a_directory_prefix(self):
         policy = self.policy()
         policy.prefixes['probe'].add('catalog')
         listing = '1 getdents64(3</checkout/catalog>, /* 2 entries */, 32768) = 48\n'
         findings, _ = self.structural_fixture(listing, policy=policy)
-        self.assertEqual(findings, {('uncovered read', 'probe', 'catalog/')})
+        self.assertEqual(set(findings), {('uncovered read', 'probe', 'catalog/')})
         policy.prefixes['probe'].add('catalog/')
-        self.assertEqual(self.structural_fixture(listing, policy=policy)[0], set())
+        self.assertEqual(self.structural_fixture(listing, policy=policy)[0], {})
 
     def test_trace_contract_for_untraced_binary_and_traced_sibling(self):
         policy = self.policy()
@@ -240,7 +308,7 @@ class PolicyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             trace = Path(d) / 'probe-123.42'
             trace.write_text('1 access("/checkout/Cargo.lock", R_OK) = 0\n')
-            self.assertEqual(audit_runtime(policy, source, d, scope=source), (set(), set()))
+            self.assertEqual(audit_runtime(policy, source, d, scope=source), ({}, set()))
             extra = Path(d) / 'untraced-234.43'
             extra.write_bytes(trace.read_bytes())
             with self.assertRaisesRegex(AuditError, 'unexpected trace for untraced binary'):
@@ -296,7 +364,7 @@ class PolicyTests(unittest.TestCase):
     def test_d2_uncovered_doctest_input_names_lib_binary_owner(self):
         rc, stderr, kept = self.doctest_case(filename="doctest.probe.42", path="examples/uncovered.ken")
         self.assertEqual(rc, 1)
-        self.assertEqual(stderr[0], "CI_READ_AUDIT uncovered read: probe\texamples/uncovered.ken")
+        self.assertEqual(stderr[0], "CI_READ_AUDIT uncovered read: probe\texamples/uncovered.ken\topenat=ok")
         self.assertEqual(kept, ["probe\texamples/uncovered.ken"])
 
     def test_d3_raw_rustdoc_basename_has_no_owner(self):
@@ -462,6 +530,7 @@ class ProjectedPolicyTests(unittest.TestCase):
         self.put(self.input_path, "")
         self.rows = self.root / "scripts/ci-read-sets.tsv"
         (self.root / UNTRACED_INVENTORY).write_text("# No exclusions in this fixture.\n")
+        self.put("scripts/ci-workspace-consumers.tsv", "# No workspace consumers in this fixture.\n")
         self.rows.write_text(f"{self.catalog}\t{self.input_path}\t{self.catalog_owner}\n"
                              f"{self.shared}\tcatalog/packages/\t{self.catalog_owner}\n"
                              f"{self.shared}\t{self.input_path}\t{self.language_owner}\n")
