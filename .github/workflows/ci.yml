@@ -6,35 +6,20 @@ name: CI
 # is the compute offload: the heavy jobs run on GitHub runners, not the laptop.
 # No merge_group — one publisher serialises merges, so there's no queue.
 #
-# No push trigger: there is no post-merge run on main (operator, 2026-10-26).
-# The publisher merges only a PR whose latest green run tested a merge commit
-# whose first parent is the current main tip and whose second parent is the
-# routed head, so a push run would repeat that run's work on the same tree.
-# The `ci-tested-tree` artifact below is how the publisher learns that base.
-
+# PRs record the tested merge base. A full push backstop reports regressions
+# on main after merge and shares the account job cap.
 on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
 
-# Cancel superseded runs on the same PR/ref so rapid pushes don't pile up CI
-# (matters even though public-repo Actions minutes are free — it shortens queues).
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'push' && 'ci-main-backstop' || format('ci-{0}-{1}', github.workflow, github.event.pull_request.number) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Every run records the merge commit it tested, with both parents, in the
-  # `ci-tested-tree` artifact (scripts/ci-tested-merge.py). The publisher reads
-  # it before merging and refuses unless the first parent is the current main
-  # tip and the second is the routed head (scripts/scripted-pr-automerge.sh).
-  #
-  # `z3_relevant` gates the z3-process-adapter job within `full` mode. It is
-  # `false` only when scripts/ci-z3-relevant.py finds that no changed path is
-  # an input of that job (ken-elaborator's build closure from `cargo metadata`,
-  # the repository files its tests read, Cargo and CI inputs); any failure here
-  # leaves it `true`. This runs inside classify-paths so the first wave gains
-  # no job.
   classify-paths:
     name: classify changed paths
     runs-on: ubuntu-latest
@@ -42,59 +27,52 @@ jobs:
       contents: read
     outputs:
       mode: ${{ steps.classify.outputs.mode }}
-      z3_relevant: ${{ steps.classify.outputs.z3_relevant }}
-      formatter_corpus_relevant: ${{ steps.classify.outputs.formatter_corpus_relevant }}
+      selection: ${{ steps.classify.outputs.selection }}
+      matrix: ${{ steps.classify.outputs.matrix }}
+      shards: ${{ steps.classify.outputs.shards }}
+      parity: ${{ steps.classify.outputs.parity }}
+      write: ${{ steps.classify.outputs.write }}
+      z3: ${{ steps.classify.outputs.z3 }}
+      verify: ${{ steps.classify.outputs.verify }}
+      catalog_unit: ${{ steps.classify.outputs.catalog_unit }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - id: classify
         shell: bash
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          base='${{ github.event.pull_request.base.sha }}'
-          if ! git diff --name-only --no-renames "$base" HEAD | python3 scripts/ci-changed-paths.py > paths.json; then
-            echo 'mode=full' >> "$GITHUB_OUTPUT"
-            echo 'z3_relevant=true' >> "$GITHUB_OUTPUT"
-            echo 'formatter_corpus_relevant=true' >> "$GITHUB_OUTPUT"
-            exit 0
+          printf '[]\n' > paths.json
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            if git -c core.quotePath=true diff --name-only --no-renames "$PR_BASE" HEAD \
+                | python3 scripts/ci-changed-paths.py > candidate-paths.json; then
+              mv candidate-paths.json paths.json
+            fi
           fi
-          z3_relevant=true
-          if cargo metadata --format-version 1 --no-deps --offline > cargo-metadata.json \
-            && z3_verdict=$(python3 scripts/ci-z3-relevant.py paths.json cargo-metadata.json) \
-            && [ "$z3_verdict" = false ]; then
-            z3_relevant=false
+          if ! cargo metadata --format-version 1 --no-deps --offline > cargo-metadata.json; then
+            printf 'null\n' > cargo-metadata.json
           fi
-          echo "z3_relevant=$z3_relevant" >> "$GITHUB_OUTPUT"
-          formatter_corpus_relevant=true
-          if [ -s cargo-metadata.json ] \
-            && formatter_verdict=$(python3 scripts/ci-formatter-corpus-relevant.py paths.json cargo-metadata.json) \
-            && [ "$formatter_verdict" = false ]; then
-            formatter_corpus_relevant=false
-          fi
-          echo "formatter_corpus_relevant=$formatter_corpus_relevant" >> "$GITHUB_OUTPUT"
-          mode=full
-          if classified=$(python3 scripts/ci-doc-only.py paths.json) && [ "$classified" = doc-only ]; then
-            mode=doc-only
-          elif classified=$(python3 scripts/ci-catalog-only.py paths.json) && [ "$classified" = catalog-only ]; then
-            mode=catalog-only
-          fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: Check changed-path and formatter corpus gates
+          python3 scripts/ci_group_selection.py paths.json cargo-metadata.json > group-selection.json
+      - name: Check changed-path and read-set gates
         run: |
           python3 scripts/test-ci-changed-paths.py
           python3 scripts/test-ci-catalog-only.py
           python3 scripts/test-ci-tested-merge.py
-          python3 scripts/test-ci-formatter-corpus-relevant.py
+          python3 scripts/test-ci-group-selection.py cargo-metadata.json
       # Required, not best effort: the publisher will not merge on a run that
       # has no record of its tested base, so a recording failure fails the run.
       - name: Record tested merge tree
+        if: github.event_name == 'pull_request'
         env:
           CI_MODE: ${{ steps.classify.outputs.mode }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: python3 scripts/ci-tested-merge.py record "$CI_MODE" ci-tested-tree/record.json
       - name: Upload tested merge tree
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: ci-tested-tree
@@ -125,8 +103,9 @@ jobs:
   # waited 427s and 499s. Those queued shards became the critical path before
   # the final gate at 1,415s (23m35s), even though all 28 jobs succeeded.
   #
-  # The first wave is 13 workspace, 5 parity and 2 Z3 jobs. When Z3
-  # finishes or is skipped, px8f and the tracker can use those two slots.
+  # The full first wave is 13 workspace, 5 parity and 2 Z3 jobs. Scoped
+  # first waves debit the parity/Z3 jobs actually scheduled. The px8f and
+  # tracker jobs wait for the first wave.
   # The publisher checks the 20-job cap and start times after classification.
   # The workspace planner balances sums of per-test means from three timing
   # runs, with binary, crate and global medians for unmeasured identities.
@@ -156,12 +135,13 @@ jobs:
   # See docs/program/11-test-suite-and-ci-remediation.md §1/§3.
   test-shard:
     needs: classify-paths
-    if: needs.classify-paths.outputs.mode == 'full' || needs.classify-paths.outputs.mode == 'catalog-only'
-    name: test shard ${{ matrix.shard }}/13
+    if: ${{ !cancelled() && needs.classify-paths.outputs.shards == 'true' }}
+    name: test shard ${{ matrix.shard }}/${{ strategy.job-total }} (${{ matrix.pool }})
     runs-on: ubuntu-latest
     env:
-      CI_MODE: ${{ needs.classify-paths.outputs.mode }}
-      CI_SHARD_LANE: ${{ needs.classify-paths.outputs.mode == 'full' && matrix.shard <= 7 && 'language' || 'catalog' }}
+      CI_GROUP_SELECTION: ${{ needs.classify-paths.outputs.selection }}
+      CI_TIMING_SHARD: ${{ matrix.shard }}
+      CI_SHARD_LANE: ${{ matrix.lane }}
       CI_RUSTC_TIMING_WORKSPACE: ${{ github.workspace }}
       RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-timing.py
     strategy:
@@ -169,8 +149,7 @@ jobs:
       # shards failed is worth more than the saved minutes, and shards are
       # independent.
       fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+      matrix: ${{ fromJSON(needs.classify-paths.outputs.matrix) }}
     steps:
       - name: Record checkout start
         run: echo "CI_PHASE_TIMING shard=${{ matrix.shard }} phase=checkout event=start unix_s=$(date -u +%s.%N)"
@@ -282,14 +261,7 @@ jobs:
           cargo nextest list --workspace --locked --message-format json > unfiltered-inventory.json
           phase_timestamp nextest-list end
           phase_timestamp project-filtered start
-          # A missing/invalid gate value runs both tests; only an explicit
-          # false omits the exact identities in ci_formatter_corpus.py.
-          formatter_gate='${{ needs.classify-paths.outputs.formatter_corpus_relevant }}'
-          if [ "$formatter_gate" = false ]; then
-            python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE" --skip-formatter-corpus
-          else
-            python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE"
-          fi
+          python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE"
           phase_timestamp project-filtered end
           phase_timestamp planner start
           # Three recent runs supply the per-test timing weights. The inventory
@@ -323,7 +295,7 @@ jobs:
             docs/program/evidence/ci-workspace-run-46853851813/shard-11.json \
             docs/program/evidence/ci-workspace-run-46853851813/shard-12.json \
             docs/program/evidence/ci-workspace-run-46853851813/shard-13.json \
-            --objective sum-lpt --mode "$CI_MODE" --lane "$CI_SHARD_LANE" \
+            --objective sum-lpt --lane "$CI_SHARD_LANE" \
             --population-baseline \
             docs/program/evidence/ci-workspace-run-36419387050/inventory.json \
             --population-reference \
@@ -391,6 +363,7 @@ jobs:
       - name: Emit workspace terminal timing artifact
         if: always()
         env:
+          CI_WORKSPACE_SHARD_COUNT: ${{ strategy.job-total }}
           TIMING_RUN_ID: ${{ github.run_id }}
           TIMING_SHARD: ${{ matrix.shard }}
         run: >-
@@ -410,13 +383,12 @@ jobs:
           path: realized-shard-${{ matrix.shard }}/*
           if-no-files-found: error
       - name: Test catalog unit rows with crate-private access
-        if: matrix.shard >= 11
+        if: matrix.catalog_part > 0
         shell: bash
-        env:
-          CI_FORMATTER_CORPUS_RELEVANT: ${{ needs.classify-paths.outputs.formatter_corpus_relevant }}
         run: |
-          # Split the long formatter parts across existing full-tree jobs.
-          part=$(( ${{ matrix.shard }} - 10 ))
+          set -euo pipefail
+          part=${{ matrix.catalog_part }}
+          parts=${{ matrix.catalog_parts }}
           filter=$(python3 scripts/ci-catalog-unit-scope.py filter)
           time cargo nextest list --locked -p ken-elaborator --lib \
             --message-format json > catalog-unit-off.json
@@ -427,13 +399,13 @@ jobs:
           python3 scripts/ci-catalog-unit-scope.py check \
             catalog-unit-off.json catalog-unit-on.json catalog-unit-selected.json
           time cargo nextest run --locked -p ken-elaborator --features catalog-unit-tests --lib \
-            --partition "count:$part/3" --status-level none \
+            --partition "count:$part/$parts" --status-level none \
             --final-status-level pass --color never -E "$filter" 2>&1 | tee catalog-unit-nextest.log
           python3 scripts/ci-catalog-unit-scope.py record-partition \
             catalog-unit-off.json catalog-unit-on.json catalog-unit-selected.json \
             catalog-unit-nextest.log catalog-unit-partition.json
       - name: Upload realized catalog unit partition
-        if: matrix.shard >= 11
+        if: matrix.catalog_part > 0
         uses: actions/upload-artifact@v4
         with:
           name: catalog-lib-part-${{ matrix.shard }}
@@ -441,7 +413,17 @@ jobs:
           if-no-files-found: error
       - name: Doctests
         if: env.CI_SHARD_LANE == 'language' && matrix.shard == 1
-        run: cargo test --workspace --doc --locked
+        run: |
+          if [ '${{ needs.classify-paths.outputs.mode }}' = full ]; then
+            cargo test --workspace --doc --locked
+          else
+            packages=$(python3 -c 'import json,os; print("\n".join(k for k,v in json.loads(os.environ["CI_GROUP_SELECTION"])["targets"].items() if "::" not in k and v == "all"))')
+            args=()
+            while read -r package; do
+              if [ -n "$package" ]; then args+=(-p "$package"); fi
+            done <<< "$packages"
+            if (( ${#args[@]} )); then cargo test "${args[@]}" --doc --locked; fi
+          fi
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
         run: python3 scripts/ci-resource-monitor.py finish
@@ -467,8 +449,8 @@ jobs:
   # of target test work, about 124s of avoidable compilation. The explicit
   # Build step remains workspace-wide to check `--locked` compilation.
   native-write-partition:
-    needs: [classify-paths, z3-process-adapter]
-    if: ${{ !cancelled() && needs.classify-paths.outputs.mode == 'full' }}
+    needs: [classify-paths, test-shard, native-rt-parity, z3-process-adapter]
+    if: ${{ !cancelled() && needs.classify-paths.outputs.write == 'true' }}
     name: native-slow (px8f auxiliary controls)
     runs-on: ubuntu-latest
     steps:
@@ -510,8 +492,10 @@ jobs:
       # buffer controls in the next step. The `--no-tests=pass` flags retain
       # the tracked empty-state behavior; they never suppress a failing test.
       - name: Test write partition
+        if: contains(fromJSON(needs.classify-paths.outputs.selection).write, 'ken-verify::px8f_write_partition')
         run: cargo nextest run --locked -p ken-verify --test px8f_write_partition --no-tests=pass
       - name: Test buffer partition
+        if: contains(fromJSON(needs.classify-paths.outputs.selection).write, 'ken-cli::px8f_buffer_native')
         run: cargo nextest run --locked -p ken-cli --test px8f_buffer_native --no-tests=pass
       - name: Report peak disk and memory
         if: always() && steps.resource_monitor_start.outcome == 'success'
@@ -536,7 +520,7 @@ jobs:
   # See docs/program/issues/CI-SKIPPED-NATIVE-TESTS.md.
   native-rt-parity:
     needs: classify-paths
-    if: needs.classify-paths.outputs.mode == 'full'
+    if: ${{ !cancelled() && needs.classify-paths.outputs.parity == 'true' }}
     name: native-slow (rt_parity_native) ${{ matrix.shard }}/5
     runs-on: ubuntu-latest
     strategy:
@@ -621,7 +605,7 @@ jobs:
           echo '--- free -m ---'
           free -m
 
-  # Runs in `full` mode unless classify-paths reported `z3_relevant=false`:
+  # Runs when the existing Z3 relevance gate calls for it:
   # no changed path is an input of this job (scripts/ci-z3-relevant.py). The
   # test is `!= 'false'`, so a missing or garbled output still runs it. The
   # The `--lib` step enables z3 on every lib test except the four exact
@@ -631,7 +615,7 @@ jobs:
   # excluded test changes to reach Route-D, remeasure before retaining it.
   z3-process-adapter:
     needs: classify-paths
-    if: needs.classify-paths.outputs.mode == 'full' && needs.classify-paths.outputs.z3_relevant != 'false'
+    if: ${{ !cancelled() && needs.classify-paths.outputs.z3 == 'true' }}
     name: optional z3 process adapter ${{ matrix.part }}/2
     runs-on: ubuntu-latest
     strategy:
@@ -745,54 +729,25 @@ jobs:
           z3_adapter='${{ needs.z3-process-adapter.result }}'
           issue_tracker='${{ needs.issue-tracker.result }}'
           shard_union='${{ needs.verify-realized-shard-union.result }}'
-          mode='${{ needs.classify-paths.outputs.mode }}'
-          z3_relevant='${{ needs.classify-paths.outputs.z3_relevant }}'
-          # Doc-only skips the heavy jobs. Catalog-only requires all catalog
-          # shards and relays; it skips only the three auxiliary test jobs.
-          skip_ok=0
-          case "$mode" in doc-only) skip_ok=1 ;; esac
-          # In full mode the z3 job alone may also skip, and only when
-          # classify-paths reported that no changed path is its input.
-          z3_skip_ok=$skip_ok
-          if [ "$mode" = full ] && [ "$z3_relevant" = false ]; then
-            z3_skip_ok=1
-          fi
-          echo "classified mode:        $mode"
-          echo "z3 inputs changed:      $z3_relevant"
-          echo "path classification:    $classify"
-          echo "test-shard matrix:      $shards"
-          echo "native auxiliary tests: $write"
-          echo "conformance check:      $conformance"
-          echo "clean-room check:       $clean_room"
-          echo "path-guard check:       $path_guard"
-          echo "native-rt-parity:       $rt_parity"
-          echo "z3 checks:              $z3_adapter"
-          echo "issue tracker + ignored-row sweep: $issue_tracker"
-          echo "realized-shard-union:   $shard_union"
+          echo 'classified mode: ${{ needs.classify-paths.outputs.mode }}'
           failed=0
-          for pair in "path classification:$classify" \
-                      "test shards:$shards" \
-                      "native auxiliary tests:$write" \
-                      "conformance suite:$conformance" \
-                      "clean-room provenance check:$clean_room" \
-                      "path-guard:$path_guard" \
-                      "native-rt-parity:$rt_parity" \
-                      "z3 checks:$z3_adapter" \
-                      "issue tracker and ignored-row sweep:$issue_tracker" \
-                      "realized-shard-union:$shard_union"; do
-            name="${pair%:*}"; result="${pair##*:}"
-            ok=$skip_ok
-            if [ "$name" = "z3 checks" ]; then ok=$z3_skip_ok; fi
-            if [ "$mode" = catalog-only ]; then
-              case "$name" in
-                "native auxiliary tests"|"native-rt-parity"|"z3 checks") ok=1 ;;
-              esac
-            fi
-            if [ "$result" != "success" ] && ! { [ "$ok" = 1 ] && [ "$result" = skipped ]; }; then
-              echo "::error::$name did not pass ($result)." >&2
+          check() {
+            local name="$1" result="$2" required="$3"
+            if [[ "$required:$result" != true:success && "$required:$result" != false:skipped ]]; then
+              echo "::error::$name: expected required=$required, got $result" >&2
               failed=1
             fi
-          done
+          }
+          check 'path classification' "$classify" true
+          check 'test shards' "$shards" '${{ needs.classify-paths.outputs.shards }}'
+          check 'native auxiliary tests' "$write" '${{ needs.classify-paths.outputs.write }}'
+          check 'conformance suite' "$conformance" true
+          check 'clean-room provenance check' "$clean_room" true
+          check 'path-guard' "$path_guard" true
+          check 'native-rt-parity' "$rt_parity" '${{ needs.classify-paths.outputs.parity }}'
+          check 'z3 checks' "$z3_adapter" '${{ needs.classify-paths.outputs.z3 }}'
+          check 'issue tracker and ignored-row sweep' "$issue_tracker" true
+          check 'realized-shard-union' "$shard_union" '${{ needs.classify-paths.outputs.verify }}'
           exit "$failed"
       - name: Snapshot disk and memory on failure
         if: failure()
@@ -894,7 +849,7 @@ jobs:
           free -m
 
   issue-tracker:
-    needs: [classify-paths, z3-process-adapter]
+    needs: [classify-paths, test-shard, native-rt-parity, z3-process-adapter]
     if: ${{ !cancelled() && needs.classify-paths.result == 'success' }}
     name: work-item tracker and ignored-row sweep
     runs-on: ubuntu-latest
@@ -932,52 +887,48 @@ jobs:
 
   verify-realized-shard-union:
     needs: [classify-paths, test-shard, native-rt-parity, z3-process-adapter]
-    if: always() && (needs.classify-paths.outputs.mode == 'full' || needs.classify-paths.outputs.mode == 'catalog-only')
+    if: always() && needs.classify-paths.outputs.verify == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        if: ${{ !cancelled() && needs.classify-paths.outputs.shards == 'true' }}
         with:
           pattern: realized-shard-*
           path: realized-shards
       - uses: actions/download-artifact@v4
-        if: needs.classify-paths.outputs.mode == 'full'
+        if: ${{ !cancelled() && needs.classify-paths.outputs.parity == 'true' }}
         with:
           pattern: rt-parity-shard-*
           path: realized-rt-parity
       - uses: actions/download-artifact@v4
+        if: needs.classify-paths.outputs.catalog_unit == 'true'
         with:
           pattern: catalog-lib-part-*
           path: realized-catalog-lib
       - name: Start resource monitor
         id: resource_monitor_start
         run: python3 scripts/ci-resource-monitor.py start
-      - name: Verify realized partition
-        env:
-          CI_MODE: ${{ needs.classify-paths.outputs.mode }}
-          CI_FORMATTER_CORPUS_RELEVANT: ${{ needs.classify-paths.outputs.formatter_corpus_relevant }}
+      - name: Check sharding tools
         run: |
-          case "$CI_MODE" in
-            full) test -d realized-rt-parity; union_mode=--catalog-split ;;
-            catalog-only) union_mode=--catalog-only ;;
-            *) exit 2 ;;
-          esac
           python3 scripts/test-ci-duration-shard.py
           python3 scripts/test-check-ci-shard-union.py
           python3 scripts/ci-strip-catalog.py self-test
           python3 scripts/ci-catalog-unit-scope.py self-test
-          python3 scripts/check-ci-shard-union.py "$union_mode"
-          python3 scripts/ci-catalog-unit-scope.py check-union \
-            realized-catalog-lib/catalog-lib-part-11/catalog-unit-partition.json \
-            realized-catalog-lib/catalog-lib-part-12/catalog-unit-partition.json \
-            realized-catalog-lib/catalog-lib-part-13/catalog-unit-partition.json
+      - name: Verify realized partition
+        if: needs.classify-paths.outputs.shards == 'true' || needs.classify-paths.outputs.parity == 'true'
+        env:
+          CI_GROUP_SELECTION: ${{ needs.classify-paths.outputs.selection }}
+        run: |
+          python3 scripts/check-ci-shard-union.py
+          python3 scripts/ci-catalog-unit-scope.py check-matrix-union realized-catalog-lib
       - uses: actions/download-artifact@v4
-        if: needs.classify-paths.outputs.mode == 'full' && needs.classify-paths.outputs.z3_relevant != 'false'
+        if: ${{ !cancelled() && needs.classify-paths.outputs.z3 == 'true' }}
         with:
           pattern: z3-lib-part-*
           path: realized-z3
       - name: Verify realized Z3 lib partition union
-        if: needs.classify-paths.outputs.mode == 'full' && needs.classify-paths.outputs.z3_relevant != 'false'
+        if: ${{ !cancelled() && needs.classify-paths.outputs.z3 == 'true' }}
         run: >-
           python3 scripts/ci-z3-lib-scope.py check-union
           realized-z3/z3-lib-part-1/z3-lib-partition.json

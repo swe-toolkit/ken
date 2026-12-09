@@ -40,6 +40,40 @@ def listing(rows, matches):
 
 
 class Fixtures(unittest.TestCase):
+    def test_scoped_mixed_lanes_validate_dynamic_artifacts_and_reject_a_dropped_lane(self):
+        selection = {"parity": False, "targets": {"ken-cli::console": "all", "fixture::cat_bin": "catalog"},
+                     "matrix": {"include": [{"shard": 1, "lane": "language", "pool": "mixed"},
+                                            {"shard": 2, "lane": "catalog", "pool": "mixed"}]}}
+        language = ("ken-cli::console", "cli_row")
+        catalog = ("fixture::cat_bin", "catalog_row")
+        native = [("ken-cli::rt_parity_native", arm) for arm in sorted(REQUIRED_RT_PARITY_ARMS)]
+        projected = [language, *CATALOG_MODULE_ROWS, *native]
+        with tempfile.TemporaryDirectory() as temporary:
+            for index, visible, row in ((1, projected, language), (2, projected + [catalog], catalog)):
+                artifact = Path(temporary) / "realized-shards" / f"realized-shard-{index}"
+                artifact.mkdir(parents=True)
+                for filename, matches in (("unfiltered-inventory.json", set(visible)),
+                                          ("inventory.json", {row}), (f"selected-{index}.json", {row})):
+                    (artifact / filename).write_text(json.dumps(listing(visible, matches)))
+                (artifact / "workspace-timings.json").write_text(json.dumps({
+                    "run_id": 123, "shard": index, "shard_count": 2, "unit": "seconds",
+                    "records": [{"test_id": " ".join(row), "seconds": 1.0, "result": "PASS"}],
+                    "fallbacks": [],
+                }))
+            def check(data):
+                return subprocess.run([sys.executable, str(SCRIPT)], cwd=temporary,
+                                      env={**os.environ, "CI_GROUP_SELECTION": json.dumps(data)},
+                                      capture_output=True, text=True)
+            good = check(selection)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertIn("2 canonical test identities", good.stdout)
+            # Emitting a catalog seat with a CLI-only pool does not discharge
+            # the catalog row just because both shard and filter agree.
+            selection["matrix"]["include"][1]["pool"] = "cli"
+            bad = check(selection)
+            self.assertEqual(bad.returncode, 2, bad.stderr)
+            self.assertIn("matrix omits selected targets or lanes", bad.stderr)
+
     def fixture(self, empty_index=None, formatter_relevant=True, catalog_split=False, catalog_only=False):
         temporary = tempfile.TemporaryDirectory()
         root = Path(temporary.name) / "realized-shards"

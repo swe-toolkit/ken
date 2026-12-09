@@ -66,9 +66,9 @@ def record_partition(off, on, selected, log, relevant):
     return [row["test_id"] for row in records]
 
 
-def check_union(parts, relevant):
-    if len(parts) != PARTS:
-        raise ValueError(f"expected exactly {PARTS} catalog partitions")
+def check_union(parts, relevant, count=PARTS):
+    if len(parts) != count:
+        raise ValueError(f"expected exactly {count} catalog partitions")
     seen = set()
     for part in parts:
         if not isinstance(part, list) or not part or not all(isinstance(row, str) for row in part):
@@ -132,6 +132,18 @@ def main(argv):
             else:
                 realized = record_partition(off, on, selected, Path(argv[4]).read_text(), relevant)
                 Path(argv[5]).write_text(json.dumps(realized, indent=2) + "\n")
+        elif len(argv) == 2 and argv[0] == "check-matrix-union":
+            seats = json.loads(os.environ["CI_GROUP_SELECTION"])["matrix"]["include"]
+            directory = Path(argv[1])
+            expected = {f'catalog-lib-part-{seat["shard"]}' for seat in seats if seat["catalog_part"]}
+            actual = {p.name for p in directory.iterdir()} if directory.is_dir() else set()
+            if actual != expected:
+                raise ValueError(f"catalog artifacts differ: expected {sorted(expected)}, got {sorted(actual)}")
+            if expected:
+                parts = [json.loads((directory / name / "catalog-unit-partition.json").read_text())
+                         for name in sorted(expected)]
+                count = check_union(parts, relevant, count=len(expected))
+                print(f"catalog lib partition union verified: {count} realized identities")
         elif len(argv) == PARTS + 1 and argv[0] == "check-union":
             count = check_union([json.loads(Path(path).read_text()) for path in argv[1:]], relevant)
             print(f"catalog lib partition union verified: {count} realized identities")

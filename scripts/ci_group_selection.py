@@ -1,0 +1,251 @@
+"""Changed paths select targets; projected execution lanes own shard jobs."""
+import collections
+import importlib
+import json
+import math
+from pathlib import Path
+import statistics
+
+from ci_read_sets import ROOTS, missing_reads, owners_for, read_inventory, valid_path
+from ci_shard_lanes import binary_lane, test_lane
+
+z3 = importlib.import_module("ci-z3-relevant")
+projection = importlib.import_module("ci-strip-catalog")
+doc = importlib.import_module("ci-doc-only")
+
+PARITY = "ken-cli::rt_parity_native"
+WRITE = frozenset({"ken-cli::px8f_buffer_native", "ken-verify::px8f_write_partition"})
+DEDICATED = WRITE | {PARITY}
+POOLS = ("core", "cli", "catalog")
+FULL = (("language", "core", 4), ("language", "cli", 6), ("catalog", "catalog", 3))
+TIMINGS = "docs/program/evidence/ci-workspace-run-46853851813"
+GLOBAL = {"Cargo.toml", "Cargo.lock", "Dockerfile", ".github/workflows/ci.yml",
+          ".config/nextest.toml"}
+
+
+def pool(binary, identity):
+    if test_lane(binary, identity) == "catalog":
+        return "catalog"
+    return "cli" if identity[0].split("::")[0] in {"ken-cli", "ken-verify"} else "core"
+
+
+def accepts(selection, identity, binary, seat):
+    if identity[0] in DEDICATED or test_lane(binary, identity) != seat["lane"]:
+        return False
+    if seat["pool"] != "mixed" and pool(binary, identity) != seat["pool"]:
+        return False
+    targets = selection["targets"]
+    return targets is None or (
+        identity[0] in targets and (targets[identity[0]] == "all" or seat["lane"] == "catalog")
+    )
+
+
+def matrix(groups, catalog_unit):
+    seats = [{"shard": i, "lane": lane, "pool": name, "catalog_part": 0}
+             for i, (lane, name) in enumerate(
+                 ((lane, name) for lane, name, count in groups for _ in range(count)), 1)]
+    if catalog_unit:
+        catalog = [seat for seat in seats if seat["lane"] == "catalog"][-3:]
+        for part, seat in enumerate(catalog, 1):
+            seat["catalog_part"] = part
+            seat["catalog_parts"] = len(catalog)
+    return {"include": seats}
+
+
+def allocate(weights, fixed):
+    """Per-lane rounded budget, then rank, not a wall-time forecast."""
+    totals = {lane: sum(values) for lane, values in weights.items() if values}
+    if not totals:
+        return (), False, 0
+    counts = {lane: max(1, math.ceil(total / 1520)) for lane, total in totals.items()}
+    while sum(counts.values()) > 10 - fixed:
+        lane = max((lane for lane in counts if counts[lane] > 1),
+                   key=lambda lane: (counts[lane], totals[lane], lane))
+        counts[lane] -= 1
+    projected = max(380 + max(totals[lane] / (4 * n), max(weights[lane]))
+                    for lane, n in counts.items())
+    fallback = projected > 2030
+    if fallback:
+        counts = {lane: 1 for lane in totals}
+        while sum(counts.values()) < 13:
+            lane = max(counts, key=lambda lane: (totals[lane] / (counts[lane] + 1), lane))
+            counts[lane] += 1
+    return tuple((lane, "mixed", n) for lane, n in sorted(counts.items(), reverse=True)), fallback, projected
+
+
+def full(reason):
+    return {"mode": "full", "reason": reason, "targets": None, "pools": list(POOLS),
+            "parity": True, "write": sorted(WRITE), "z3": True, "fallback": False,
+            "matrix": matrix(FULL, catalog_unit=True)}
+
+
+def metadata_targets(metadata):
+    targets = {}
+    closures = {}
+    package_dirs = {}
+    for pkg in metadata["packages"]:
+        if pkg["id"] not in metadata["workspace_members"]:
+            continue
+        name = pkg["name"]
+        package_dirs[name] = z3.relative_dir(Path(pkg["manifest_path"]).parent, metadata["workspace_root"])
+        closures[name], dirs, manifests = z3.closure(metadata, name)
+        for target in pkg["targets"]:
+            if not target["test"]:
+                continue
+            kinds = set(target["kind"])
+            if kinds == {"test"}:
+                binary_id = f'{name}::{target["name"]}'
+            elif kinds == {"bin"}:
+                binary_id = f'{name}::bin/{target["name"]}'
+            elif kinds & {"lib", "rlib", "dylib", "staticlib", "proc-macro", "cdylib"}:
+                binary_id = name
+            else:
+                raise ValueError(f"unsupported Cargo test target {target}")
+            if binary_id in targets:
+                raise ValueError(f"duplicate Cargo test target: {binary_id}")
+            source = Path(target["src_path"]).relative_to(metadata["workspace_root"]).as_posix()
+            targets[binary_id] = (name, target["name"], source)
+    if not targets or not DEDICATED <= targets.keys():
+        raise ValueError("metadata omits workspace test targets")
+    return targets, closures, package_dirs, dirs, manifests
+
+
+def path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs):
+    selected = {}
+    inventoried_roots = {root for root in ROOTS for entries in inventory.values()
+                         for prefix, owner in entries if owner != "-" and prefix.startswith(root)}
+    for path in paths:
+        if (path in GLOBAL or path in manifests or path.startswith(("rust-toolchain", ".cargo/", "scripts/"))
+                or projection.language_package(path, layer)):
+            raise ValueError(f"global input: {path}")
+        if doc.classify([path]) == "doc-only":
+            continue
+        read_root = next((root for root in ROOTS if path.startswith(root)), None)
+        catalog_only = projection.excluded(path, layer)
+        owners = owners_for(inventory, path)
+        if read_root and read_root not in inventoried_roots:
+            raise ValueError(f"uninventoried root: {read_root}")
+        if not owners and not z3.under(path, dirs):
+            raise ValueError(f"unmapped input: {path}")
+        for binary_id, (package, name, source) in targets.items():
+            hit = binary_id in owners or any(
+                package_dirs[owner[1:]] in closures[package]
+                for owner in owners if owner.startswith("@")
+            )
+            if catalog_only:
+                # The stripped source of a catalog integration target is a
+                # direct input; other readers are recorded in the inventory.
+                own_source = path == source
+                hit = hit or (own_source and binary_lane(name) == "catalog")
+                # Currently only the elaborator lib has catalog module rows
+                # in otherwise language-classified targets.
+                if hit and (binary_lane(name) == "catalog" or binary_id == "ken-elaborator"):
+                    selected.setdefault(binary_id, "catalog")
+            elif hit or z3.under(path, closures[package]):
+                selected[binary_id] = "all"
+    return selected
+
+
+def measured_weights(root, targets, selection):
+    weights = collections.defaultdict(list)
+    pools = set()
+    by_target = collections.defaultdict(list)
+    for path in sorted((root / TIMINGS).glob("shard-*.json")):
+        artifact = z3.load(path)
+        for row in artifact["records"]:
+            binary_id, testcase = row["test_id"].split(" ", 1)
+            seconds = row["seconds"]
+            if not math.isfinite(seconds) or seconds < 0:
+                raise ValueError(f"invalid timing for {row['test_id']}")
+            by_target[binary_id].append((testcase, seconds))
+    if not by_target:
+        raise ValueError("no committed shard timing observations")
+    default = statistics.median(sec for rows in by_target.values() for _, sec in rows)
+    for binary_id, coverage in selection.items():
+        if binary_id in DEDICATED:
+            continue
+        name = targets[binary_id][1]
+        rows = by_target.get(binary_id, [("unmeasured", default)])
+        for testcase, seconds in rows:
+            identity = (binary_id, testcase)
+            lane = test_lane(name, identity)
+            if coverage == "all" or lane == "catalog":
+                weights[lane].append(seconds)
+                pools.add(pool(name, identity))
+    # Feature-only private lib rows are not in the default timing inventory.
+    if "ken-elaborator" in selection:
+        weights["catalog"].append(default)
+        pools.add("catalog")
+    return weights, pools
+
+
+def classify(root, paths, metadata, *, verify_sources=True):
+    try:
+        if not isinstance(paths, list) or not paths or not all(valid_path(p) for p in paths):
+            raise ValueError("empty or malformed changed paths")
+        targets, closures, package_dirs, dirs, manifests = metadata_targets(metadata)
+        inventory = read_inventory(root)
+        for src, entries in inventory.items():
+            if not (root / src).is_file():
+                raise ValueError(f"read-set source absent: {src}")
+            if any(owner not in targets and owner not in {"-", *('@' + pkg for pkg in closures)}
+                   for _, owner in entries):
+                raise ValueError(f"unknown target owner for {src}")
+        if verify_sources:
+            missing = list(missing_reads(root, dirs, inventory))
+            if missing:
+                raise ValueError(f"unregistered crate reads: {missing}")
+        layer = projection.language_layer(root)
+        selected = path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs)
+        if not selected:
+            if doc.classify(paths) != "doc-only":
+                raise ValueError("no target reached")
+            return {"mode": "doc-only", "reason": "documentation allowlist", "targets": {},
+                    "pools": [], "parity": False, "write": [], "z3": False,
+                    "fallback": False, "matrix": matrix((), catalog_unit=False)}
+        weights, pools = measured_weights(root, targets, selected)
+        parity = PARITY in selected
+        write = sorted(WRITE & selected.keys())
+        if parity or write:
+            pools.add("cli")
+        mode = "catalog-only" if pools == {"catalog"} else "scoped"
+        z3_relevant = mode != "catalog-only" and z3.classify(paths, metadata)[0]
+        groups, fallback, projected = allocate(weights, 5 * parity + 2 * z3_relevant)
+        return {"mode": mode, "reason": "selected targets", "targets": selected,
+                "pools": sorted(pools), "parity": parity, "write": write,
+                "z3": z3_relevant, "fallback": fallback, "scoped_rank_seconds": projected,
+                "matrix": matrix(groups, catalog_unit="ken-elaborator" in selected)}
+    except Exception as exc:
+        return full(f"{type(exc).__name__}: {exc}")
+
+
+def main():
+    import os
+    import sys
+    try:
+        _, paths, metadata = sys.argv
+        result = classify(Path.cwd(), z3.load(paths), z3.load(metadata))
+    except Exception as exc:
+        result = full(f"{type(exc).__name__}: {exc}")
+    seats = result["matrix"]["include"]
+    lanes = collections.Counter(seat["lane"] for seat in seats)
+    target_count = "all" if result["targets"] is None else len(result["targets"])
+    print(f'CI_SELECTION mode={result["mode"]} pools={result["pools"]} targets={target_count} '
+          f'language_jobs={lanes["language"]} catalog_jobs={lanes["catalog"]} '
+          f'parity={result["parity"]} z3={result["z3"]} fallback={result["fallback"]} '
+          f'scoped_rank_s={result.get("scoped_rank_seconds", "n/a")}: {result["reason"]}', file=sys.stderr)
+    encoded = lambda value: json.dumps(value, separators=(",", ":"))
+    print(encoded(result))
+    if output := os.getenv("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as file:
+            for key, value in {"selection": result, **{key: result[key] for key in
+                               ("matrix", "parity", "z3", "mode")},
+                               "shards": bool(seats),
+                               "verify": bool(seats or result["parity"] or result["z3"]),
+                               "catalog_unit": any(s["catalog_part"] for s in seats),
+                               "write": bool(result["write"])}.items():
+                print(f'{key}={value if key == "mode" else encoded(value)}', file=file)
+
+
+if __name__ == "__main__":
+    main()

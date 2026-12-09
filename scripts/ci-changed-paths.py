@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert git diff --name-only's newline-terminated paths to JSON strings.
 
-The output is consumed by the Z3, formatter, and doc-only CI classifiers. Do
+The output is consumed by the CI changed-path classifiers. Do
 not use a backslash-n string as the trim character: it leaves the actual LF
 in each path, making exact file names fail to match classifier allowlists.
 """
