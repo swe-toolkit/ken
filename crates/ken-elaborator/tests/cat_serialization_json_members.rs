@@ -483,3 +483,55 @@ fn shapes_select_outer_constructors() {
         row(&mut env, &label, &natural, &body, &refused);
     }
 }
+
+/// SOURCE: spec 71 §4.4, the kv_service client boundary; SPEC-DATA-JSON-BODY-DECODE
+/// AC-2 (the four refused PUT bodies and their named refusals).
+/// PROMISE CLASS: durable invariant. The declarations are kv_service's, built
+/// here; the expected refusals are built from independent bytes.
+/// MEASURED: under `replace` required natural and `value` required any,
+/// `{"replace":0}` is MemberMissing `value`, `{"replace":0,"value":2,"extra":3}`
+/// is MemberUndeclared `extra`, `{"replace":-1,"value":2}` is MemberWrongShape
+/// `replace`, `{"replace":0,"value":2}x` is BodyTrailing, and
+/// `{"value":2,"replace":0}` decodes in declaration order.
+/// CLAIMED: each body kv_service refuses with 400 is refused by the decoder
+/// for the named reason.
+/// THE GAP: kv_service's own declaration list is not read here; the
+/// cat_kv_service_memory CLI rows observe the service's statuses.
+#[test]
+fn kv_put_declarations_name_each_refusal() {
+    let mut env = package();
+    let kv = specs(&[
+        spec(b"replace", "MemberRequired", "ShapeNatural"),
+        spec(b"value", "MemberRequired", "ShapeAny"),
+    ]);
+    let rows: [(&str, &[u8], String); 5] = [
+        (
+            "kv_missing_value",
+            br#"{"replace":0}"#,
+            err(&named("MemberMissing", b"value")),
+        ),
+        (
+            "kv_undeclared_extra",
+            br#"{"replace":0,"value":2,"extra":3}"#,
+            err(&named("MemberUndeclared", b"extra")),
+        ),
+        (
+            "kv_negative_replace",
+            br#"{"replace":-1,"value":2}"#,
+            err(&named("MemberWrongShape", b"replace")),
+        ),
+        (
+            "kv_trailing",
+            br#"{"replace":0,"value":2}x"#,
+            err("BodyTrailing"),
+        ),
+        (
+            "kv_accepts_either_order",
+            br#"{"value":2,"replace":0}"#,
+            ok(&[present(&number(b"0")), present(&number(b"2"))]),
+        ),
+    ];
+    for (label, body, expected) in rows {
+        row(&mut env, label, &kv, body, &expected);
+    }
+}

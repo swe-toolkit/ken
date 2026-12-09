@@ -436,6 +436,48 @@ fn rejected_writes_leave_existing_value_unchanged() {
     run.stop(libc::SIGTERM);
 }
 
+/// SOURCE: spec 71 §4.4, the kv_service client boundary (`replace` required
+/// with ShapeNatural, then `value` required with ShapeAny; every decoder
+/// refusal is BadRequest); SPEC-DATA-JSON-BODY-DECODE AC-2.
+/// PROMISE CLASS: normative compatibility vector for the 400 status and empty
+/// JSON body; durable invariant for the unchanged log and missing keys.
+/// MEASURED: on a fresh service, PUTs of `{"replace":0}` (MemberMissing
+/// value), `{"replace":0,"value":2,"extra":3}` (MemberUndeclared extra),
+/// `{"replace":-1,"value":2}` (MemberWrongShape replace) and
+/// `{"replace":0,"value":2}x` (BodyTrailing), each to its own fresh key,
+/// answer 400 with `{}`, leave the log empty and the key missing. The
+/// control `{"replace":0,"value":2}` to another fresh key then answers 200.
+/// CLAIMED: the service refuses through the decoder before any write, and
+/// version 0 on a fresh key is otherwise accepted, so each refusal is the
+/// decoder's. An undeclared member is refused rather than ignored.
+/// THE GAP: the socket shows only the status; the named refusal for each body
+/// is observed by the cat_serialization_json_members kv rows.
+#[test]
+fn decoder_refusals_answer_bad_request() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    for (path, body) in [
+        ("/kv/m", &br#"{"replace":0}"#[..]),
+        ("/kv/u", br#"{"replace":0,"value":2,"extra":3}"#),
+        ("/kv/w", br#"{"replace":-1,"value":2}"#),
+        ("/kv/t", br#"{"replace":0,"value":2}x"#),
+    ] {
+        peer.ask(&put_to(path, body), 400, EMPTY);
+        assert!(
+            fs::read(run.data()).map_or(true, |log| log.is_empty()),
+            "refused PUT to {path} appended"
+        );
+        peer.ask(
+            format!("GET {path} HTTP/1.1\r\n\r\n").as_bytes(),
+            404,
+            EMPTY,
+        );
+    }
+    peer.ask(&put_to("/kv/c", br#"{"replace":0,"value":2}"#), 200, V1);
+    peer.finish();
+    run.stop(libc::SIGTERM);
+}
+
 /// SOURCE: spec 75 §2.3, the kv_service row; frame SPEC-PROTOCOL-HTTP1-ROUTING
 /// AC-2 (`DELETE /kv/a` reports method-not-allowed from the package, and the
 /// application chooses the status).
