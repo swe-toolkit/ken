@@ -95,21 +95,23 @@ never a jump back to the loop.
   pass. Restore byte-identically.
 - **AC-4.** All 16 LIFTED-IH probes are at parity; touched package
   targets pass by name; Full CI is green on the exact candidate.
-- **AC-5 (tripwire T-b; Architect `evt_7xzyk8pnt78b0`, adopted).**
-  NONTAIL's deferred IH value is a distinct typed `Lowered` variant
-  carrying the checked `(origin: StaticOriginId, field)`, copied from the
-  `CarriedSelfResumption::BinderField` arm's own bindings. Every match arm
-  under `crates/ken-runtime/src/cranelift_backend/lowering/` that applies
-  it prints, under an env gate (not `cfg(test)`): the pair, the physical
-  Function, and the r5 entry instruction decoded from finished CLIF. Rust
-  exhaustiveness over the variant is the fan-in, and the receipt lists
-  every consuming arm. A call-free application in the Function holding
-  that pair's sealed header is a stop. Each converted pair needs at least
-  one application, otherwise it is "unmeasured". An undecodable r5 is a
-  stop. This census also closes A+C's GAP-2 (the activation partition of
-  the call-free floor-Vis appliers `compose_continuation_locally`,
-  dispatch_fusion and `resume_active_continuation`), which A+C cannot
-  measure because the sealed field is never built there.
+- **AC-5 (replacement BinderField seal pin; Architect
+  `evt_4e8h4fqhhetgv`, adopted).** The earlier AC-5 transport census is
+  struck: it moves, with tripwire T-b and A+C GAP-2, to
+  `LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT`. Here:
+  1. The `CarriedSelfResumption::BinderField` arm stays byte-identical
+     to c868: trap 77, `sealed_binder_field_trap = Some(..)` and
+     `CarriedLoopBinderFieldSealed` provenance. No
+     `Lowered::DeferredCarriedIh` variant is added.
+  2. Clause 4's tail classification and clause 5's call do not touch
+     the BinderField arm, whether or not the planner declared a unit for
+     that origin.
+  3. At G-argv `u3:76` and live alternate `u3:74`, all eight seals still
+     record `CarriedLoopBinderFieldSealed` for (1714,1)/(1720,1) and
+     (791,1)/(797,1), and both emit byte-equal to c868. Mutation:
+     replacing the seal with any stored value reddens, as rc101 at
+     `checked_process_object` or as an output delta.
+  4. P2 and P9 are unchanged: 12 on the tip, AC-3's refusal on revert.
 
 ## Item 3 measured (Architect `evt_13mh864nrpwkf`, adopted)
 
@@ -163,14 +165,23 @@ with rc 0 on both. NONTAIL carries two deliverables (Steward
    result checked by `child_body`; read error, freeze error and fuel
    exhaustion exit nonzero, measured with fuel 1.
 
-AC-1, AC-3 and AC-5 stand (Architect `evt_wrh0j4nenbcj`). Variant f
+AC-1 and AC-3 stand (Architect `evt_wrh0j4nenbcj`; AC-5 replaced
+above). Variant f
 takes the declaration-call path (`calls.rs:1583`) and is no evidence
 for them. P2 and P9 still refuse on c868 at `core.rs:16439` with the
 `CarriedSelfResumption` LiveSuffix diagnostic (rc 1, no artifact;
 `ken run` rc 12). The Architect still owes the callable-recursor ABI
 for a carried IH in non-tail position: the LiveSuffix arm at
-`core.rs:16439` and the `BinderField` trap at `:16449` that AC-5
-converts. Deliverables 1 and 2 do not depend on it.
+`core.rs:16439`. The `BinderField` trap at `:16449` stays (AC-5).
+Deliverables 1 and 2 do not depend on it.
+
+## Hard stops
+
+§1a count 1 (next trigger at 3). Symptom inventory:
+
+1. the deferred IH value had to cross a constructor transfer into a
+   host-effect aggregate; keyed on the IH being stored (BinderField),
+   not applied.
 
 ## Stop conditions
 

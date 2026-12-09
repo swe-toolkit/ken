@@ -48,15 +48,29 @@ with every value an evaluation observes unchanged.
 
 ## Acceptance
 
-- **Array row (moved verbatim from CAT-JSON-TEXT-LINEAR-READ).** On the
-  interpreter, net of the N=10 load baseline, the JsonText flat-array
-  read takes no more than 3 times the net plain-walk control at the same
-  length, at N=1000 and N=2000. Peak RSS net grows linearly in N, with
-  no quadratic arena. QA re-measures on the exact tip.
+- **Growth (array and CAT string read rows; Architect
+  `evt_1mnv58qxga4w9`, Steward `evt_6m815rmnxmpvp`).** On the
+  interpreter, net of the N=10 load baseline, g = net(2000)/net(1000) is
+  at most 2.5 on each read row (linear is 2.0). There is no ratio to the
+  walk control: on base the walk is quadratic too, so a ratio cancels the
+  defect. QA measures on the exact tip.
+- **Base must fail.** Measured on base `30d3e5d86` (ergo-qa
+  `evt_5wwambpxep69g`): array read 4.30, CAT string read 4.00.
 - **Values unchanged.** The interpreter, conformance and catalog rows
   that ran green at the base pass unchanged; this is "green in CI".
-- **Mutation.** Reverting the encoding or interning site alone brings
-  the N=1000 array read back above 10 times its net time on the tip.
+- **Discriminator (replaces the 10 times revert row).** A scratch
+  counter at `Space::intern` (completed `encode_canonical` calls and the
+  sum of `canon_bytes.len()`), reset just before `apply_entrypoint`, on
+  the walk-control fixture at N=1000 and N=2000; it carries the walk
+  term, which has no timing bound. Reverting the encoding
+  or interning site grows it at least 3.5 times per doubling (3.890
+  measured). The tip grows it at most 2.2 times per doubling, or it is
+  zero. A tip at 3.5 times or more returns to the Architect.
+
+Residuals, recorded and not scheduled: the array reader's constant ~17
+times per element over a bare walk, and the CAT string row's flat ~5
+times. A driving application must measure the cost before it earns a
+node.
 
 ## Stop conditions
 
@@ -64,5 +78,3 @@ with every value an evaluation observes unchanged.
   exported boundary states (canonical bytes, hash or slot identity at a
   publication or serialization edge; spec 41 and 44): stop for the
   Architect and Spec.
-- The string row of CAT-JSON-TEXT-LINEAR-READ fails on its tip; that
-  row joins this WP's acceptance, at the same 3 times bound.
