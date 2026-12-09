@@ -249,6 +249,78 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
     run.stop();
 }
 
+fn success_head(body_len: usize) -> String {
+    format!("HTTP/1.1 200 \r\nContent-Length: {body_len}\r\n\r\n")
+}
+
+fn serves_sized_reply(body_len: usize, whole_len: Option<usize>) {
+    let started = Instant::now();
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("root");
+    fs::create_dir(&root).unwrap();
+    // The period does not divide 2048, so a repeat of the first chunk
+    // cannot look like the correct second chunk.
+    let body: Vec<_> = (0..body_len).map(|i| (i % 251) as u8).collect();
+    fs::write(root.join("blob"), &body).unwrap();
+    let mut expected = success_head(body_len).into_bytes();
+    expected.extend(body);
+    if let Some(whole_len) = whole_len {
+        assert_eq!(expected.len(), whole_len, "whole-reply fixture length");
+    } else {
+        assert!(expected.len() > 2 * 2048, "three-buffer fixture");
+    }
+
+    let mut run = Run::start(fixture);
+    let mut peer = run.connect();
+    let sent = Instant::now();
+    send(&mut peer, b"GET /files/blob HTTP/1.1\r\n\r\n");
+    let mut received = Vec::new();
+    (&mut peer)
+        .take(expected.len() as u64)
+        .read_to_end(&mut received)
+        .expect("read file-service reply");
+    assert_eq!(received.len(), expected.len(), "whole reply length");
+    let first_mismatch = received
+        .iter()
+        .zip(&expected)
+        .position(|(got, want)| got != want);
+    assert_eq!(first_mismatch, None, "whole reply byte equality");
+    eprintln!(
+        "{} reply octets: {:?} (per-read watchdog {IO:?})",
+        received.len(),
+        sent.elapsed()
+    );
+
+    // The next response must start immediately after the expected bytes:
+    // a trailing duplicate chunk must not go unnoticed by the bounded read.
+    send(&mut peer, b"GET /files/missing HTTP/1.1\r\n\r\n");
+    reply(&mut peer, 404, b"", b"unservable sentinel");
+    run.stop();
+    eprintln!(
+        "sized file-service row: {:?} (startup {START:?}; I/O and shutdown {IO:?} watchdogs)",
+        started.elapsed()
+    );
+}
+
+/// MEASURED: full 200 wire bytes and the next response on the same peer.
+/// CLAIMED: byte-exact replies at/across the send-buffer boundary (durable
+/// invariant; HTTP wire syntax is a compatibility vector).
+/// GAP: these sockets do not force a short write or observe send call sizes.
+#[test]
+fn file_reply_spans_three_send_buffers() {
+    serves_sized_reply(5000, None);
+}
+
+#[test]
+fn file_reply_fills_one_send_buffer() {
+    serves_sized_reply(2048 - success_head(2000).len(), Some(2048));
+}
+
+#[test]
+fn file_reply_exceeds_one_send_buffer_by_one_octet() {
+    serves_sized_reply(2049 - success_head(2000).len(), Some(2049));
+}
+
 /// MEASURED: load both packages from real roots, with the providers already
 /// present, then compare the exact trusted identities and the named bodies.
 /// CLAIMED: checked contract laws and zero new trust at these load seams.

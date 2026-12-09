@@ -32,7 +32,13 @@ import Capability.Net.Stream
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
 import Capability.System.Buffer
-  (BufferHandle, BufferWindow, MkBufferWindow, freeze, thaw, transfer_count_nat)
+  (BufferHandle,
+    BufferWindow,
+    MkBufferWindow,
+    freeze,
+    thaw,
+    transfer_count_int,
+    transfer_count_nat)
 
 import Capability.System.Readiness
   (with_readiness_set,
@@ -680,6 +686,20 @@ proc send_all
       (a : Auth) (stream : Stream) (buffer : BufferHandle) (bytes : List UInt8) (fuel : Nat)
     : HostIO a Bool
     visits [FS, Net] =
+  send_remaining a stream buffer bytes (2048 : Int) fuel
+
+-- bytes is the unsent reply; room bounds the still-unwritten part of
+-- the current chunk. Each successful send consumes at least one byte,
+-- so the reply length bounds all attempts.
+proc send_remaining
+      (a : Auth)
+      (stream : Stream)
+      (buffer : BufferHandle)
+      (bytes : List UInt8)
+      (room : Int)
+      (fuel : Nat)
+    : HostIO a Bool
+    visits [FS, Net] =
   match fuel {
     Zero ↦ host_pure a Bool False;
     Suc more ↦
@@ -687,7 +707,7 @@ proc send_all
         a
         (Result ResourceError BufferSpan)
         Bool
-        (thaw a buffer (0 : Int) (list_to_bytes bytes))
+        (thaw a buffer (0 : Int) (list_to_bytes (take_bytes room bytes)))
         (λthawed.
           match thawed {
             Err _ ↦ host_pure a Bool False;
@@ -703,10 +723,36 @@ proc send_all
                     Ok (WriteProgress.Wrote count) ↦
                       match drop_bytes (transfer_count_nat count) bytes {
                         Nil ↦ host_pure a Bool True;
-                        Cons first rest ↦ send_all a stream buffer (Cons UInt8 first rest) more
+                        Cons first rest ↦
+                          send_remaining
+                            a
+                            stream
+                            buffer
+                            (Cons UInt8 first rest)
+                            (next_chunk_room room (transfer_count_int count))
+                            more
                       }
                   })
           })
+  }
+
+fn next_chunk_room (room : Int) (sent : Int) : Int =
+  let unwritten =
+    sub_int room sent
+  in
+    match eq_int unwritten (0 : Int) {
+      True ↦ (2048 : Int);
+      False ↦ unwritten
+    }
+
+fn take_bytes (room : Int) (bytes : List UInt8) : List UInt8 =
+  match bytes {
+    Nil ↦ Nil UInt8;
+    Cons first rest ↦
+      match eq_int room (0 : Int) {
+        True ↦ Nil UInt8;
+        False ↦ Cons UInt8 first (take_bytes (sub_int room (1 : Int)) rest)
+      }
   }
 
 fn drop_bytes (count : Nat) (bytes : List UInt8) : List UInt8 =
