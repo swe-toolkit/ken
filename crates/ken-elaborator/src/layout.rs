@@ -468,7 +468,12 @@ impl<'a> LayoutPrinter<'a> {
         let doc = match expr {
             Expr::EMatch { span, arms, .. } => self.print_match(span, arms),
             Expr::ELam(_, body, span) => self.print_lambda(span, body),
-            Expr::ELet(bindings, body, span) => self.print_let(span, bindings, body),
+            Expr::ELet(bindings, body, span) => {
+                // A let whose source span carries its own parentheses is
+                // wrapped by `with_source_parens` below, so its `in` is a
+                // continuation line of that group.
+                self.print_let(span, bindings, body, self.span_has_outer_parens(span))
+            }
             Expr::EApp(_, _, _) => self.print_application(expr, false),
             Expr::EArrow(left, right, _) => self.print_arrow(left, right),
             Expr::EAsc(_, _, span)
@@ -1185,20 +1190,46 @@ impl<'a> LayoutPrinter<'a> {
         }
     }
 
-    fn print_let(&self, _span: &Span, bindings: &[LetBinding], body: &Expr) -> Doc {
-        self.print_let_bindings(bindings, body)
+    fn print_let(
+        &self,
+        _span: &Span,
+        bindings: &[LetBinding],
+        body: &Expr,
+        parenthesized: bool,
+    ) -> Doc {
+        self.print_let_bindings_from(bindings, body, None, parenthesized)
     }
 
-    fn print_let_bindings(&self, bindings: &[LetBinding], body: &Expr) -> Doc {
-        self.print_let_bindings_from(bindings, body, None)
+    /// Prints `expr` for a position where the caller wraps the result in
+    /// synthesized parentheses. A let printed there is a parenthesized let,
+    /// so its `in` takes the group's continuation indent.
+    fn print_expr_for_synthesized_parens(&self, expr: &Expr) -> Doc {
+        match expr {
+            Expr::ELet(bindings, body, span) => self.print_let(span, bindings, body, true),
+            _ => self.print_expr_locally(expr),
+        }
     }
 
+    /// `parenthesized` is true when the caller wraps this let's doc in a
+    /// parenthesized group. The group adds no nest of its own, so the `in`
+    /// break is nested by `INDENT_WIDTH` to sit at the opener's indent + 2,
+    /// like every other continuation line of the group. Unparenthesized lets
+    /// keep `in` at the let's own indent.
     fn print_let_bindings_from(
         &self,
         bindings: &[LetBinding],
         body: &Expr,
         synthetic_start: Option<usize>,
+        parenthesized: bool,
     ) -> Doc {
+        let in_keyword = || {
+            let in_break = Doc::concat([Doc::line(), Doc::text("in")]);
+            if parenthesized {
+                in_break.nest(INDENT_WIDTH)
+            } else {
+                in_break
+            }
+        };
         let (segment, tail) = collect_let_segment(bindings, body);
         let source_let_span = if synthetic_start.is_none() {
             segment.first().and_then(|first| {
@@ -1228,8 +1259,7 @@ impl<'a> LayoutPrinter<'a> {
                 Doc::text("let "),
                 self.doc_from_tokens(&head, TokenLayout::Soft),
                 Doc::concat([Doc::line(), self.print_expr(&binding.value)]).nest(INDENT_WIDTH),
-                Doc::line(),
-                Doc::text("in"),
+                in_keyword(),
                 Doc::concat([Doc::line(), body_doc]).nest(INDENT_WIDTH),
             ])
             .group();
@@ -1283,7 +1313,9 @@ impl<'a> LayoutPrinter<'a> {
         let body_doc = match tail {
             LetTail::Expr(expr) => self.print_expr(expr),
             LetTail::Group(rest, tail_body) => {
-                self.print_let_bindings_from(rest, tail_body, Some(rest[0].name_span.start))
+                // The inner `in` already sits at body indent, inside this
+                // let's group, so the recursion is never parenthesized.
+                self.print_let_bindings_from(rest, tail_body, Some(rest[0].name_span.start), false)
             }
         };
         let body_boundary = match tail {
@@ -1298,8 +1330,7 @@ impl<'a> LayoutPrinter<'a> {
             } else {
                 Doc::concat([Doc::text("  "), Doc::concat(trailing_binding_comments)])
             },
-            Doc::line(),
-            Doc::text("in"),
+            in_keyword(),
             Doc::concat([body_boundary, Doc::concat(leading_body_comments), body_doc])
                 .nest(INDENT_WIDTH),
         ])
@@ -1391,22 +1422,31 @@ impl<'a> LayoutPrinter<'a> {
                     continuation.push(Doc::hard_line());
                 }
             }
-            let argument_doc = self.print_expr_locally(argument);
-            continuation.push(
-                if expr_needs_parens(argument, ExprContext::ApplicationArgument)
-                    && !self.rendered_expr_has_outer_parens(argument)
-                {
-                    Doc::concat([Doc::text("("), argument_doc, Doc::text(")")]).fit_group()
-                } else {
-                    argument_doc
-                },
-            );
+            let synthesized_parens = expr_needs_parens(argument, ExprContext::ApplicationArgument)
+                && !self.rendered_expr_has_outer_parens(argument);
+            let argument_doc = if synthesized_parens {
+                self.print_expr_for_synthesized_parens(argument)
+            } else {
+                self.print_expr_locally(argument)
+            };
+            continuation.push(if synthesized_parens {
+                Doc::concat([Doc::text("("), argument_doc, Doc::text(")")]).fit_group()
+            } else {
+                argument_doc
+            });
             previous_end = argument.span().end;
         }
-        let head_doc = self.print_expr(head);
-        let head_doc = if expr_needs_parens(head, ExprContext::ApplicationHead)
-            && !self.rendered_expr_has_outer_parens(head)
-        {
+        let head_synthesized_parens = expr_needs_parens(head, ExprContext::ApplicationHead)
+            && !self.rendered_expr_has_outer_parens(head);
+        let head_doc = if head_synthesized_parens {
+            match head {
+                Expr::ELet(bindings, body, span) => self.print_let(span, bindings, body, true),
+                _ => self.print_expr(head),
+            }
+        } else {
+            self.print_expr(head)
+        };
+        let head_doc = if head_synthesized_parens {
             Doc::concat([Doc::text("("), head_doc, Doc::text(")")]).fit_group()
         } else {
             head_doc

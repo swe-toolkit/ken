@@ -108,6 +108,101 @@ fn balanced_corpus_rejects_the_known_over_width_splay_shape() {
     }
 }
 
+/// Over-width `let`s inside a parenthesized group reach the AST let printer
+/// (`print_let_bindings_from`) through a paren wrapper: one as an application
+/// argument, one as an application head. The `in` of each is a continuation
+/// line of that group, so it must sit at the opener line's indent +
+/// `INDENT_WIDTH`, and the output must be a fixed point.
+const PAREN_LET_FIXTURES: &[(&str, &str)] = &[
+    (
+        "argument",
+        "const paren_let_argument : Nat = combine_values first_argument_value (let helper_binding : Nat = some_long_function_name argument_one argument_two argument_three in helper_binding) last_argument_value\n",
+    ),
+    (
+        "head",
+        "const paren_let_head : Nat = (let helper_function : Nat → Nat = some_long_function_name argument_one argument_two argument_three in helper_function) last_argument_value\n",
+    ),
+];
+
+#[test]
+fn parenthesized_let_puts_in_at_group_continuation_indent() {
+    let failures: Vec<String> = PAREN_LET_FIXTURES
+        .iter()
+        .filter_map(|(label, source)| {
+            paren_let_failure(source).map(|failure| format!("{label}: {failure}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn paren_let_failure(source: &str) -> Option<String> {
+    assert!(
+        display_width(source.trim_end()) > CANONICAL_WIDTH,
+        "fixture must exercise the doesn't-fit path: {source}"
+    );
+    let formatted = format_ken(source).expect("fixture must format");
+
+    let violations = splay_violations(&formatted);
+    if !violations.is_empty() {
+        return Some(format!(
+            "formatter output failed the splay detector: {violations:?}\n{formatted}"
+        ));
+    }
+
+    let lines: Vec<&str> = formatted.lines().collect();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let Some(opener) = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("(let "))
+    else {
+        return Some(format!("no line opens with the let:\n{formatted}"));
+    };
+    let Some(in_line) = lines.iter().position(|line| line.trim() == "in") else {
+        return Some(format!("the let did not break at `in`:\n{formatted}"));
+    };
+    if in_line <= opener || indent(lines[in_line]) != indent(lines[opener]) + INDENT_WIDTH {
+        return Some(format!(
+            "`in` must follow its opener at the opener indent + {INDENT_WIDTH}:\n{formatted}"
+        ));
+    }
+
+    let again = format_ken(&formatted).expect("formatted fixture must format again");
+    (again != formatted).then(|| format!("second format changed the output:\n{again}"))
+}
+
+/// Control for the row above: an unparenthesized `let` that breaks across
+/// lines keeps `in` at the `let` line's own indent.
+#[test]
+fn unparenthesized_multiline_let_keeps_in_at_let_indent() {
+    let source = "const top_level_let : Nat = let helper_binding : Nat = some_long_function_name argument_one argument_two argument_three in combine_values helper_binding last_argument_value\n";
+    assert!(
+        display_width(source.trim_end()) > CANONICAL_WIDTH,
+        "control must exercise the doesn't-fit path"
+    );
+    let formatted = format_ken(source).expect("control must format");
+    let lines: Vec<&str> = formatted.lines().collect();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let let_line = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("let "))
+        .unwrap_or_else(|| panic!("control did not break before `let`:\n{formatted}"));
+    let in_line = lines
+        .iter()
+        .position(|line| line.trim() == "in")
+        .unwrap_or_else(|| panic!("control did not break the let at `in`:\n{formatted}"));
+    assert_eq!(
+        indent(lines[in_line]),
+        indent(lines[let_line]),
+        "`in` of an unparenthesized let must stay at the let indent:\n{formatted}"
+    );
+    assert!(
+        splay_violations(&formatted).is_empty(),
+        "control output failed the splay detector:\n{formatted}"
+    );
+    let again = format_ken(&formatted).expect("formatted control must format again");
+    assert_eq!(again, formatted, "second format must be byte-identical");
+}
+
 fn assert_no_splay(label: &str, source: &str) {
     let violations = splay_violations(source);
     assert!(violations.is_empty(), "{label}: {}", violations.join("; "));
