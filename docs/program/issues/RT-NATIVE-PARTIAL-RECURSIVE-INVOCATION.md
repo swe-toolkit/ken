@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PARTIAL-RECURSIVE-INVOCATION
 title: "A recursive function passed partially applied as a higher-order argument, such as update_directory_edge segment (insert_directory rest) edges in Capability.Filesystem.TreeMirror, runs on the interpreter but refuses native-build with E0074 (missing complete checked recursive invocation arity metadata). Lower an unsaturated recursive invocation natively, so tree_mirror builds past it and exec = run"
-status: in-review
+status: merged
 owner: language
 size: M
 tier: T1

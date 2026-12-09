@@ -1,7 +1,7 @@
 ---
 id: APP-KV-SERVICE-DURABLE
 title: "kv_service forgets every write when it stops: the catalog now has a checksummed record log with torn-tail recovery (Protocol.Encoding.RecordLog), but the service keeps its state in memory only. Make an acknowledged write durable, so that a restart replays exactly the acknowledged writes and discards a torn final record, and retire the duplicate Connection.octet_code on the way"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T1

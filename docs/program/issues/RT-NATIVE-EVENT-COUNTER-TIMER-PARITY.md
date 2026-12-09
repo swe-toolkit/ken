@@ -101,3 +101,9 @@ code.
   counter bracket) is not an acceptance row. It is
   `RT-NATIVE-BRACKETED-CLOCK-SLEEP-PARITY`.
 - **Routing order.** A and the Spec child, then B-r2, then C.
+
+## Landed increments
+
+- **B r2 landed** as squash
+  `4075e8a2e6c999bf198d9178ad5316c024d76c3f` after DURABLE on
+  2026-12-09. The issue remains active; C r1 is still pending.
