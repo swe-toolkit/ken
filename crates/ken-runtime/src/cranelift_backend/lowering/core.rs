@@ -18228,6 +18228,27 @@ impl<'a> Lowering<'a> {
                     ),
                     // ── the pre-existing SPECIALIZED route, unchanged ──────
                     LoweringOperand::Specialized(lowered) => {
+                        // Borrowed ingress supplies only Bytes and the
+                        // ProcessInput/List/Prod constructors, never a record
+                        // (Pair is a Sigma and erases to Record). A
+                        // process-family match still binds a borrowed leaf for
+                        // a list whose element is a record; that leaf cannot run.
+                        // Fail closed in it rather than refusing the unit, as
+                        // primitive.rs and abort_borrowed_match already do.
+                        if matches!(lowered, Lowered::BorrowedNativeValue { .. }) {
+                            let failure = builder.ins().iconst(types::I64, -1);
+                            builder.ins().return_(&[failure]);
+                            self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+                            let unreachable = builder.create_block();
+                            builder.switch_to_block(unreachable);
+                            // Hand on what the Carried route of this arm yields
+                            // for a projected field, so the rest of this dead
+                            // leaf lowers like the live carried leaf. A Trap here
+                            // is Opaque to every scrutinee classifier and has no
+                            // planner identity. The word never executes.
+                            let dead = builder.ins().iconst(types::I64, 0);
+                            return Ok(LoweringOperand::Carried(CarriedBoundaryWord { word: dead }));
+                        }
                         let Lowered::Record { fields, .. } = lowered else {
                             return Err(unsupported(LoweringCause::Fragment,
                                 "Project",
