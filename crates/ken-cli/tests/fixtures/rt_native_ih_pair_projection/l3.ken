@@ -1,0 +1,40 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+
+fn is_one (n : Nat) : Bool =
+  match n {
+    Zero ↦ False;
+    Suc k ↦
+      match k {
+        Zero ↦ True;
+        Suc _m ↦ False
+      }
+  }
+
+fn find (entries : List (Pair UInt8 Nat)) : UInt8 =
+  match entries {
+    Nil ↦ 99;
+    Cons edge tail ↦
+      let found =
+        is_one (pair_snd UInt8 Nat edge)
+      in
+        match found {
+          False ↦ find tail;
+          True ↦ 10
+        }
+  }
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  host_pure
+    AFull
+    ExitCode
+    (ExitCode.Failure
+      (find
+        (Cons
+          (Pair UInt8 Nat)
+          (mk_pair UInt8 Nat 99 Zero)
+          (Cons (Pair UInt8 Nat) (mk_pair UInt8 Nat 99 (Suc Zero)) (Nil (Pair UInt8 Nat))))))
