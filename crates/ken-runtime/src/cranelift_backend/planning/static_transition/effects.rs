@@ -733,7 +733,8 @@ fn host_effect_seat_contract(
         | (Op::ReadinessRegister, 2) => Some(phase_bearing_resource),
         (Op::ReadinessRegister, 1 | 3 | 4) => Some(tag),
         // ARCH-D0: the deadline is read field by field in either phase.
-        (Op::ReadinessWait | Op::MonotonicTimerArm, 1) | (Op::MonotonicTimerArm, 2) =>
+        (Op::ReadinessWait | Op::MonotonicTimerArm, 1) | (Op::MonotonicTimerArm, 2)
+        | (Op::ClockSleepUntil, 0) =>
             Some((tag.0, tag.1, Avail::EITHER_PHASE)),
         // Open folds the checked list in either phase.
         (Op::SignalClaimOpen, 0) => Some((tag.0, tag.1, Avail::EITHER_PHASE)),
@@ -760,9 +761,6 @@ fn host_effect_seat_contract(
         // response reaches the count carried. narrow_positioned_int_seat
         // already reads it in either phase.
         (Op::EntropyRandomBytes, 0) => Some(carried_exact_int),
-        // A single constructor seat, projected through both checked wrappers
-        // before the positioned Int reader narrows the deadline.
-        (Op::ClockSleepUntil, 0) => Some(tag),
         // PROVED carried, per seat: the real-artifact measurements observed a
         // carried word reaching each and the existing span observer consuming
         // it. These are direct operation consumers, not site-bound uses.

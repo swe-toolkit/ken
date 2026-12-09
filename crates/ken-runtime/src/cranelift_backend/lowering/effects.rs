@@ -1814,7 +1814,7 @@ impl<'a> Lowering<'a> {
     /// fail-closes on a word that is not a decodable `Int` at all -- the tag
     /// branch's viewed path `require_i64`s its status -- so there is no misread
     /// path and no route-level guard is needed on top.
-    fn narrow_positioned_int_seat(
+    pub(super) fn narrow_positioned_int_seat(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         seats: &ClaimedEffectSeats<'_>,
@@ -1823,13 +1823,19 @@ impl<'a> Lowering<'a> {
     ) -> Result<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value), CraneliftBackendError>
     {
         let (seat, operand) = seats.operand(EffectSeatSlot::Argument(index))?;
-        if matches!(seat.operation, ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::MonotonicTimerArm) {
+        if matches!(seat.operation, ken_host::HostOpV1::ReadinessWait | ken_host::HostOpV1::MonotonicTimerArm | ken_host::HostOpV1::ClockSleepUntil) {
             if let LoweringOperand::Carried(word) = operand {
                 // ARCH-D0: a carried Deadline is MkDeadline (MkMonotonicInstant n).
                 use crate::cranelift_backend::planning::{
                     SynthesizedConstructorRole, SynthesizedFixedConstructorRole as Role,
                 };
                 let word = *word;
+                let deadline_tag = i64::try_from(self.static_transition_plan
+                    .synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(Role::MkDeadline))?
+                    .tag_abi_word()?)
+                    .map_err(|_| unsupported(LoweringCause::Capacity, "Effect", "deadline tag exceeds range"))?;
+                let outer_tag = self.emit_carrier_tag(builder, word)?;
+                Self::require_i64(builder, outer_tag, deadline_tag);
                 let instant_tag = i64::try_from(self.static_transition_plan
                     .synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(Role::MkMonotonicInstant))?
                     .tag_abi_word()?)
@@ -5787,9 +5793,6 @@ impl<'a> Lowering<'a> {
         );
         if operation == ken_host::HostOpV1::ConsoleIsTerminal {
             Self::require_i64(builder, tag, wire.reply_bool_tag as i64);
-            // Static response ownership splits after the current block's last
-            // instruction, as on the HostResult arm below.
-            let _response_owner_endpoint = builder.ins().iconst(types::I64, 0);
             Ok(LoweringOperand::Specialized(Lowered::Bool {
                 value: detail,
                 known: None,
@@ -5843,8 +5846,6 @@ impl<'a> Lowering<'a> {
                 &seats,
             )?;
             self.reconcile_host_result_root(static_origin, &ok_root, &instant)?;
-            // ARCH-D0: the response-owner endpoint, as on ConsoleIsTerminal.
-            let _response_owner_endpoint = builder.ins().iconst(types::I64, 0);
             Ok(LoweringOperand::Specialized(instant))
         } else {
             let success_tag = match operation {
@@ -6559,9 +6560,6 @@ impl<'a> Lowering<'a> {
                 )?;
                 self.emit_carrier_store_scalar(builder, result, success_word)?;
                 self.emit_carrier_store_field(builder, result, 0, selected_value)?;
-                // ARCH-D0: static response ownership splits after the current
-                // block's last instruction, as on the ConsoleIsTerminal arm.
-                let _response_owner_endpoint = builder.ins().iconst(types::I64, 0);
                 return Ok(LoweringOperand::Carried(result));
             }
             if operation == ken_host::HostOpV1::FsReadDirectoryBatch {
@@ -7041,10 +7039,6 @@ impl<'a> Lowering<'a> {
             // so the population equality is asked for here explicitly.
             self.reconcile_host_result_root(static_origin, &error_root, &error)?;
             self.reconcile_host_result_root(static_origin, &ok_root, &ok)?;
-            // Static response ownership splits after the current block's last
-            // instruction. Keep that endpoint explicit even when both final
-            // synthesized roots are metadata-only nullary constructors.
-            let _response_owner_endpoint = builder.ins().iconst(types::I64, 0);
             Ok(LoweringOperand::Specialized(Lowered::HostResult {
                 success,
                 error: Box::new(error),

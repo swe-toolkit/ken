@@ -189,6 +189,7 @@ pub(in crate::cranelift_backend) enum SynthesizedFixedConstructorRole {
     SignalUser1,
     SignalUser2,
     SignalTerminate,
+    MkDeadline,
 }
 
 pub(super) const RESOURCE_KIND_POPULATION:
@@ -313,6 +314,7 @@ impl SynthesizedFixedConstructorRole {
         Self::SignalUser1,
         Self::SignalUser2,
         Self::SignalTerminate,
+        Self::MkDeadline,
     ];
 
     fn spelling<'a>(self, symbols: &'a crate::NativeProcessSymbols) -> &'a str {
@@ -358,6 +360,7 @@ impl SynthesizedFixedConstructorRole {
             Self::Wrote => &symbols.wrote,
             Self::MkInstant => &symbols.mk_instant,
             Self::MkMonotonicInstant => &symbols.mk_monotonic_instant,
+            Self::MkDeadline => &symbols.mk_deadline,
             Self::ReadChunk => &symbols.read_chunk,
             Self::ReadResultEof => &symbols.read_result_eof,
             Self::ExitSuccess => &symbols.exit_success,
@@ -1001,6 +1004,7 @@ pub(super) fn build_synthesized_constructor_inventory(
         SynthesizedFixedConstructorRole::SignalUser1,
         SynthesizedFixedConstructorRole::SignalUser2,
         SynthesizedFixedConstructorRole::SignalTerminate,
+        SynthesizedFixedConstructorRole::MkDeadline,
     ];
 
     let mut identities = BTreeMap::new();
