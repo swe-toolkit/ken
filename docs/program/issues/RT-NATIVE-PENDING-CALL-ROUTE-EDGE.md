@@ -2,7 +2,7 @@
 id: RT-NATIVE-PENDING-CALL-ROUTE-EDGE
 title: "A native build combining console output, a directory walk and a buffered file copy is refused at PendingCallAdmission with N0001 'refused pending call: UnsupportedRouteEdge'. Admit the route edge the walk-plus-copy program needs, so it builds and runs with exec = run"
 status: ready
-owner: language
+owner: runtime
 size: M
 tier: T1
 gate: architect
