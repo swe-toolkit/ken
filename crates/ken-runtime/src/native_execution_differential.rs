@@ -3997,10 +3997,6 @@ mod tests {
         assert_eq!(
             unavailable,
             [
-                ken_host::HostOpV1::MonotonicTimerOpen,
-                ken_host::HostOpV1::MonotonicTimerArm,
-                ken_host::HostOpV1::MonotonicTimerDisarm,
-                ken_host::HostOpV1::MonotonicTimerTake,
                 ken_host::HostOpV1::NetAcceptNonblocking,
                 ken_host::HostOpV1::NetReceiveNonblocking,
                 ken_host::HostOpV1::NetSendNonblocking,

@@ -391,10 +391,6 @@ mod tests {
         assert_eq!(
             unavailable,
             [
-                HostOpV1::MonotonicTimerOpen,
-                HostOpV1::MonotonicTimerArm,
-                HostOpV1::MonotonicTimerDisarm,
-                HostOpV1::MonotonicTimerTake,
                 HostOpV1::NetAcceptNonblocking,
                 HostOpV1::NetReceiveNonblocking,
                 HostOpV1::NetSendNonblocking,

@@ -369,12 +369,12 @@ impl HostOpV1 {
             | Self::BufferThaw
             | Self::EventCounterOpen
             | Self::EventCounterAdd
-            | Self::EventCounterTake => HostOpAvailabilityV1::NativeTested,
-            Self::MonotonicTimerOpen
+            | Self::EventCounterTake
+            | Self::MonotonicTimerOpen
             | Self::MonotonicTimerArm
             | Self::MonotonicTimerDisarm
-            | Self::MonotonicTimerTake
-            | Self::NetAcceptNonblocking
+            | Self::MonotonicTimerTake => HostOpAvailabilityV1::NativeTested,
+            Self::NetAcceptNonblocking
             | Self::NetReceiveNonblocking
             | Self::NetSendNonblocking
             | Self::NetDatagramSendToNonblocking
@@ -390,11 +390,7 @@ impl HostOpV1 {
             HostOpAvailabilityV1::NativeTested => true,
             HostOpAvailabilityV1::RepresentedUnavailable => matches!(
                 self,
-                Self::MonotonicTimerOpen
-                    | Self::MonotonicTimerArm
-                    | Self::MonotonicTimerDisarm
-                    | Self::MonotonicTimerTake
-                    | Self::NetAcceptNonblocking
+                Self::NetAcceptNonblocking
                     | Self::NetReceiveNonblocking
                     | Self::NetSendNonblocking
                     | Self::NetDatagramSendToNonblocking
@@ -494,7 +490,7 @@ pub const PX5_PLANNED_NATIVE_TARGETS: [HostOpV1; 5] = [
     HostOpV1::FsWriteFile,
 ];
 
-pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 66] = [
+pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 70] = [
     HostOpV1::ConsoleRead,
     HostOpV1::ConsoleWrite,
     HostOpV1::ConsoleFlush,
@@ -558,6 +554,10 @@ pub const NATIVE_TESTED_TARGETS_V1: [HostOpV1; 66] = [
     HostOpV1::EventCounterOpen,
     HostOpV1::EventCounterAdd,
     HostOpV1::EventCounterTake,
+    HostOpV1::MonotonicTimerOpen,
+    HostOpV1::MonotonicTimerArm,
+    HostOpV1::MonotonicTimerDisarm,
+    HostOpV1::MonotonicTimerTake,
     HostOpV1::SignalClaimOpen,
     HostOpV1::SignalClaimTake,
     HostOpV1::BufferThaw,
@@ -1028,7 +1028,8 @@ pub fn host_effect_wire_layout_v1(
         HostOpV1::EventCounterAdd => vec![checked_u32(field("counter")?)?, checked_u32(field("amount")?)?],
         HostOpV1::EventCounterTake => vec![checked_u32(field("counter")?)?],
         HostOpV1::MonotonicTimerOpen => Vec::new(),
-        HostOpV1::MonotonicTimerArm => vec![checked_u32(field("timer")?)?, checked_u32(field("first")?)?, checked_u32(field("period")?)?],
+        HostOpV1::MonotonicTimerArm => ["timer", "first", "first_in_domain", "period", "period_kind"]
+            .into_iter().map(|name| checked_u32(field(name)?)).collect::<Result<Vec<_>, _>>()?,
         HostOpV1::MonotonicTimerDisarm | HostOpV1::MonotonicTimerTake => vec![checked_u32(field("timer")?)?],
         HostOpV1::SignalClaimOpen => vec![checked_u32(field("signals")?)?],
         HostOpV1::SignalClaimTake => vec![checked_u32(field("claim")?)?],
@@ -7339,7 +7340,7 @@ mod tests {
     /// Promise class: durable invariant plus a transition sentinel. MEASURED:
     /// over the full HostOp inventory the executor admits every NativeTested
     /// operation, and the RepresentedUnavailable operations it admits are
-    /// the nonblocking socket and monotonic timer operations.
+    /// the nonblocking socket operations.
     /// CLAIMED: no other native-unavailable operation gains
     /// executor admission. THE GAP:
     /// the shared dispatcher must use executor_admits for each operation.
@@ -7353,10 +7354,6 @@ mod tests {
             HostOpV1::NetSendNonblocking,
             HostOpV1::NetDatagramSendToNonblocking,
             HostOpV1::NetDatagramReceiveFromNonblocking,
-            HostOpV1::MonotonicTimerOpen,
-            HostOpV1::MonotonicTimerArm,
-            HostOpV1::MonotonicTimerDisarm,
-            HostOpV1::MonotonicTimerTake,
         ]
         .into_iter()
         .collect::<BTreeSet<_>>();
