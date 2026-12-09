@@ -66,6 +66,14 @@ No kernel, surface, primitive or runtime change, and no trusted fact.
 `examples/kv_service` is shared with APP-KV-SERVICE-DURABLE: whichever
 lands second rebases.
 
+**Scope amendment (Steward, evt_3q0ef66w2wrng, on AC-0
+evt_4pjrczga4q83b Ruling 5).** `Protocol.Encoding.Varint` exports
+`octet_eq`, `octet_eq_self` and `octet_eq_sound` (spec 73 §1.1 and §1.3).
+The three private copies (`Http1/Message.ken.md:287`,
+`RecordLog.ken.md:218`, `JsonText.ken.md:217` `byte_eq`) migrate to the
+import, and Route adds no copy. `MirrorManifest`'s `strip_prefix`
+(`List Char`) stays out of scope.
+
 ## Acceptance
 
 - **AC-0 (D0, Architect, before the spec text).** A checked development
@@ -92,6 +100,9 @@ lands second rebases.
   - file_service: `GET /files/<name>` still serves the file;
     `GET /files/../x` is still refused by the application's path check;
     `PUT /files/x` reports method-not-allowed.
+  - After the swap, a grep over `catalog/` for a private bit-by-bit
+    octet-equality body finds only Varint; the existing Varint,
+    RecordLog, JsonText and Message rows stay green.
   - Named test binaries only (`COORDINATION.md §12`).
 
 ## Stop conditions
