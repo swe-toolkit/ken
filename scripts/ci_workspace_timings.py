@@ -304,19 +304,20 @@ def emit_artifact(
     run_id: int,
     shard: int,
     plan: Any | None = None,
+    *, shard_count: int = SHARD_COUNT,
 ) -> dict[str, Any]:
     run_id = _positive_int(run_id, "run_id")
     shard = _positive_int(shard, "shard")
-    if shard > SHARD_COUNT:
-        raise TimingArtifactError(f"shard must be between 1 and {SHARD_COUNT}")
+    if shard > shard_count:
+        raise TimingArtifactError(f"shard must be between 1 and {shard_count}")
     known_ids, expected = listed_identities(listing)
     fallback_records = []
     if plan is not None:
         if not isinstance(plan, dict) or set(plan) != {"bins", "fallbacks"}:
             raise TimingArtifactError("duration plan has invalid top-level fields")
         bins = plan.get("bins")
-        if not isinstance(bins, list) or len(bins) != SHARD_COUNT:
-            raise TimingArtifactError(f"duration plan must contain {SHARD_COUNT} bins")
+        if not isinstance(bins, list) or len(bins) != shard_count:
+            raise TimingArtifactError(f"duration plan must contain {shard_count} bins")
         all_planned: set[str] = set()
         planned_for_shard: set[str] = set()
         for index, bin_record in enumerate(bins, 1):
@@ -377,7 +378,7 @@ def emit_artifact(
     artifact = {
         "run_id": run_id,
         "shard": shard,
-        "shard_count": SHARD_COUNT,
+        "shard_count": shard_count,
         "unit": "seconds",
         "records": parse_terminal_log(log_text, expected, known_ids),
         "fallbacks": fallback_records,
@@ -386,7 +387,7 @@ def emit_artifact(
         artifact,
         expected_run_id=run_id,
         expected_shard=shard,
-        expected_shard_count=SHARD_COUNT,
+        expected_shard_count=shard_count,
         expected_ids=expected,
     )
 
@@ -414,7 +415,9 @@ def main(argv: list[str] | None = None) -> int:
         log_text = Path(log_path).read_text(encoding="utf-8")
         listing = json.loads(Path(selected_path).read_text(encoding="utf-8"))
         plan = json.loads(Path(plan_path).read_text(encoding="utf-8"))
-        artifact = emit_artifact(log_text, listing, run_id, shard, plan)
+        import os
+        count = int(os.environ.get("CI_WORKSPACE_SHARD_COUNT", SHARD_COUNT))
+        artifact = emit_artifact(log_text, listing, run_id, shard, plan, shard_count=count)
         output = Path(output_path)
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(artifact, indent=2) + "\n", encoding="utf-8")

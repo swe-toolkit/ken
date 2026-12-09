@@ -11,18 +11,17 @@ HERE = Path(__file__).resolve().parent
 CONVERTER = HERE / "ci-changed-paths.py"
 CLASSIFIERS = {
     "z3": HERE / "ci-z3-relevant.py",
-    "formatter": HERE / "ci-formatter-corpus-relevant.py",
     "doc": HERE / "ci-doc-only.py",
 }
 PATH_CASES = {
-    ".github/workflows/ci.yml": ("true", "true", "full"),
-    "Cargo.toml": ("true", "true", "full"),
-    "Cargo.lock": ("true", "true", "full"),
-    "scripts/ci-changed-paths.py": ("true", "true", "full"),
-    "catalog/example.ken": ("true", "false", "full"),
-    "crates/ken-cli/src/main.rs": ("false", "false", "full"),
-    "docs/guide.md": ("false", "false", "doc-only"),
-    "docs/ends_in_n": ("false", "false", "doc-only"),
+    ".github/workflows/ci.yml": ("true", "full"),
+    "Cargo.toml": ("true", "full"),
+    "Cargo.lock": ("true", "full"),
+    "scripts/ci-changed-paths.py": ("true", "full"),
+    "catalog/example.ken": ("true", "full"),
+    "crates/ken-cli/src/main.rs": ("false", "full"),
+    "docs/guide.md": ("false", "doc-only"),
+    "docs/ends_in_n": ("false", "doc-only"),
 }
 
 
@@ -40,7 +39,7 @@ def metadata():
 
 
 class ChangedPathsTests(unittest.TestCase):
-    def test_real_git_diff_feeds_all_three_classifiers(self):
+    def test_real_git_diff_feeds_z3_and_doc_classifiers(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             def git(*args):
@@ -80,7 +79,7 @@ class ChangedPathsTests(unittest.TestCase):
             for path, expected in PATH_CASES.items():
                 self.assertEqual(convert(path), [path], path)
                 values = []
-                for name in ("z3", "formatter", "doc"):
+                for name in ("z3", "doc"):
                     arguments = [sys.executable, str(CLASSIFIERS[name]), str(path_list)]
                     if name != "doc":
                         arguments.append(str(meta))

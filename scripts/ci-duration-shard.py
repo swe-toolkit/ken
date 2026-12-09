@@ -14,6 +14,7 @@ import warnings
 import ci_workspace_timings
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 from ci_shard_lanes import SHARD_LANES, SHARD_LANES_BY_MODE, binary_lane, has_catalog_module_rows, test_lane
+import ci_group_selection as scoped
 
 
 N = 13
@@ -100,7 +101,7 @@ def inventory_delta(live_ids, baseline_ids):
     }
 
 
-def filtered_projection(inventory, output, skip_formatter=False, lane=None):
+def filtered_projection(inventory, output, skip_formatter=False, lane=None, selection=None, seat=None):
     with open(inventory, encoding="utf-8") as source:
         value = json.load(source)
     live = set(tests(value))
@@ -123,7 +124,8 @@ def filtered_projection(inventory, output, skip_formatter=False, lane=None):
             identity = suite["binary-id"], name
             if (binary in EXCLUDED_BINARIES
                     or (lane is not None and lane != test_lane(binary, identity))
-                    or (skip_formatter and identity in required_skips)):
+                    or (skip_formatter and identity in required_skips)
+                    or (selection is not None and not scoped.accepts(selection, identity, binary, seat))):
                 metadata["filter-match"]["status"] = "mismatch"
     with open(output, "w") as file:
         json.dump(value, file)
@@ -529,7 +531,8 @@ def project_test_wall_seconds(test_sum_seconds, longest_test_seconds, model):
     return max(0.0, predicted)
 
 
-def _plan_bins(live, durations, wall_model=None, objective="default", lane=None, mode="full"):
+def _plan_bins(live, durations, wall_model=None, objective="default", lane=None, mode="full",
+               selection=None, seat=None):
     """Assign every live test once, using only the supplied training weights."""
     if objective == "default":
         objective = "sum-lpt" if wall_model is None else "convex-test-wall"
@@ -540,8 +543,15 @@ def _plan_bins(live, durations, wall_model=None, objective="default", lane=None,
 
     if mode not in SHARD_LANES_BY_MODE or (mode == "catalog-only" and lane != "catalog"):
         raise SystemExit("catalog-only planning requires the catalog lane")
-    slots = SHARD_LANES_BY_MODE[mode][lane] if lane is not None else range(N)
-    bins = [(0.0, index, 0.0, 0.0, []) for index in range(N)]
+    if selection is None:
+        slots = SHARD_LANES_BY_MODE[mode][lane] if lane is not None else range(N)
+        count = N
+    else:
+        seats = selection["matrix"]["include"]
+        slots = [other["shard"] - 1 for other in seats
+                 if (other["lane"], other["pool"]) == (seat["lane"], seat["pool"])]
+        count = len(seats)
+    bins = [(0.0, index, 0.0, 0.0, []) for index in range(count)]
     ordered = sorted(live, key=lambda row: (-durations[row[0]], row[0]))
     for rendered, binary_id, name in ordered:
         duration = durations[rendered]
@@ -693,6 +703,9 @@ def run_filter_batch(command, sibling_ids):
 
 
 def main():
+    selection = json.loads(os.environ["CI_GROUP_SELECTION"]) if "CI_GROUP_SELECTION" in os.environ else None
+    seat = (selection["matrix"]["include"][int(os.environ["CI_TIMING_SHARD"]) - 1]
+            if selection is not None else None)
     if len(sys.argv) == 4 and sys.argv[1] == "run-filtersets":
         raise SystemExit(run_filtersets(int(sys.argv[2]), sys.argv[3]))
     if len(sys.argv) >= 4 and sys.argv[1] == "project-filtered":
@@ -705,7 +718,7 @@ def main():
             lane = options[1]
         elif options:
             raise SystemExit("unknown project-filtered option")
-        filtered_projection(sys.argv[2], sys.argv[3], skip, lane)
+        filtered_projection(sys.argv[2], sys.argv[3], skip, lane, selection, seat)
         return
     if len(sys.argv) == 4 and sys.argv[1] == "project-empty":
         empty_projection(sys.argv[2], sys.argv[3])
@@ -874,7 +887,7 @@ def main():
             RuntimeWarning,
             stacklevel=2,
         )
-    bins = _plan_bins(live, planned_durations, wall_model, objective, lane, mode)
+    bins = _plan_bins(live, planned_durations, wall_model, objective, lane, mode, selection, seat)
 
     if output:
         os.makedirs(output, exist_ok=True)
