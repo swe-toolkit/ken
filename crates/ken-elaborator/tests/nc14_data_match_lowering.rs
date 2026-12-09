@@ -9,8 +9,8 @@ use ken_elaborator::checked_core::{
     LowerabilityStatus, StableSymbol, StableSymbolTable, SymbolNamespace,
 };
 use ken_elaborator::compiler_driver::{
-    compile_ken_package_sources, prepare_native_target_sources, CompilerDriverError,
-    CompilerManifest, CompilerSource, CompilerTargetKind, NativeProgramBuildError, TargetSelector,
+    compile_ken_package_sources, compile_native_program_sources, prepare_native_target_sources,
+    CompilerManifest, CompilerSource, CompilerTargetKind, TargetSelector,
 };
 use ken_elaborator::erasure::{erase_checked_core_package_for_target, ErasureError};
 use ken_elaborator::omega_erasure::OmegaErasurePlan;
@@ -209,18 +209,20 @@ fn assert_nested_checked_pipeline_nat(
     expected_declarations: &[&str],
 ) -> RuntimeProgram {
     let program = nested_checked_runtime_program_for_source(package_name, target_name, source);
-    let target = decl_symbol(package_name, target_name);
-    let target_symbol = target.to_string();
-    // MEASURED: the exact RuntimeProgram declaration set produced by checked
-    // erasure. CLAIMED: the selected target is in that population. THE GAP:
-    // this durable checked/interpreter invariant does not claim native
-    // realization; the D2 transition stop has its own control below.
+    assert_declaration_set(&program, package_name, expected_declarations);
+    assert_eq!(interpreter_nat_for_source(source, target_name), expected);
+    program
+}
+
+fn assert_declaration_set(program: &RuntimeProgram, package_name: &str, expected: &[&str]) {
+    // Durable invariant: checked erasure retains the selected declaration
+    // closure, independently of whether it can be emitted as native code.
     let declarations = program
         .declarations
         .iter()
         .map(|declaration| declaration.symbol.clone())
         .collect::<BTreeSet<_>>();
-    let expected_declarations = expected_declarations
+    let expected_declarations = expected
         .iter()
         .map(|name| decl_symbol(package_name, name).to_string())
         .collect::<BTreeSet<_>>();
@@ -228,96 +230,227 @@ fn assert_nested_checked_pipeline_nat(
         declarations, expected_declarations,
         "the checked-erasure declaration set changed"
     );
-    assert!(
-        declarations.contains(&target_symbol),
-        "the erased declaration set must contain the selected \
-         {target_name} declaration; erased input: {declarations:?}"
-    );
-    assert_eq!(interpreter_nat_for_source(source, target_name), expected);
-
-    program
 }
 
-// The interpreter result is a durable invariant. The native check is a
-// transition sentinel retired by LANG-NESTED-LIFTED-IH-NATIVE-USE.
-// MEASURED: independent kernel evaluation returns the same Nat, then the
-// production driver refuses preparation at liftSize's lifted IH.
-// CLAIMED: the native refusal does not take away the interpreted result.
-// THE GAP: the preparation refusal does not exercise native emission or runs.
-fn assert_nested_refused_native_keeps_interpreter_nat(
-    package_name: &str,
-    target_name: &str,
+// Production `ken native-build` process parity, not a seating witness: the independently interpreted
+// Nat and the packaged process's exit code agree. A closed result can reduce
+// during preparation; neither the exit code nor the declaration set implies
+// that native lowering entered a lifted-host slot.
+fn assert_nested_packaged_nat_parity(
+    package: &str,
+    target: &str,
     source: &str,
     expected: usize,
+    declarations: &[&str],
 ) {
-    assert_eq!(interpreter_nat_for_source(source, target_name), expected);
-
-    match prepare_native_target_sources(
-        &CompilerManifest::new(package_name, Vec::new()),
-        vec![CompilerSource::new("src/main.ken", source)],
-        TargetSelector::StableSymbol {
-            package_identity: StableSymbol::new(
-                SymbolNamespace::Module,
-                vec![package_name.to_string()],
-            ),
-            symbol: decl_symbol(package_name, target_name),
-            kind: CompilerTargetKind::Executable,
-        },
-    ) {
-        Err(NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
-            section,
-            symbol,
-        })) => {
-            assert_eq!(section, "nested_lifted_ih_use");
-            assert_eq!(symbol, decl_symbol(package_name, "liftSize"));
-        }
-        Err(other) => panic!("{target_name}: unexpected preparation refusal: {other:?}"),
-        Ok(_) => panic!("{target_name}: native preparation accepted a lifted IH use"),
-    }
-}
-
-#[test]
-fn liftrose_synthetic_witness_closes_owner_two_required_joins() {
-    // Keep the routed row name. Its positive plan, emission, forwarding and
-    // D2 transition assertions move to LANG-NESTED-LIFTED-IH-NATIVE-USE.
-    assert_nested_refused_native_keeps_interpreter_nat(
-        "nested_inductive_native_stop_pkg",
-        "liftSizeResult",
-        NESTED_LIFT_NAT_THREE_SOURCE,
-        3,
+    assert_nested_checked_pipeline_nat(package, target, source, expected, declarations);
+    // Distinguish 0 through 4 from any other Nat, and avoid exit statuses
+    // reserved for successful completion or native traps.
+    let process_source = format!(
+        r#"program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+fn code (n : Nat) : UInt8 =
+  match n {{
+    Zero |-> (10 : UInt8);
+    Suc a |-> match a {{
+      Zero |-> (11 : UInt8);
+      Suc b |-> match b {{
+        Zero |-> (12 : UInt8);
+        Suc c |-> match c {{
+          Zero |-> (13 : UInt8);
+          Suc d |-> match d {{ Zero |-> (14 : UInt8); Suc _e |-> (15 : UInt8) }}
+        }}
+      }}
+    }}
+  }}
+{source}
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code {target}))
+"#
+    );
+    let output_dir = tempfile::tempdir().expect("private native package output directory");
+    let catalog = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+    let build = compile_native_program_sources(
+        "native-program",
+        vec![CompilerSource::new("src/main.ken", process_source).with_roots(vec![catalog])],
+        output_dir.path(),
+        ken_runtime::boundary_resource_profile::starter_smoke_profile(),
+    )
+    .unwrap_or_else(|error| panic!("{target}: production package-object build failed: {error}"));
+    let output = std::process::Command::new(build.artifact.executable_path)
+        .output()
+        .expect("run the linked native artifact");
+    assert_eq!(
+        output.status.code(),
+        Some(10 + expected as i32),
+        "{target}: {output:?}"
+    );
+    assert!(
+        output.stdout.is_empty() && output.stderr.is_empty(),
+        "{target}: {output:?}"
     );
 }
 
 #[test]
-fn checked_ih_abi_and_match_refusal_site_are_discriminated_before_authority() {
-    // Transition sentinel: the D4 ABI and D5 selector/emission refusals move
-    // to LANG-NESTED-LIFTED-IH-NATIVE-USE. Here we observe only the earlier
-    // plain-erasure refusal, not ABI construction or object emission.
-    let package_name = "nested_inductive_native_unplanned_control_pkg";
-    let out = compile_ken_package_sources(
-        &CompilerManifest::new(package_name, Vec::new()),
-        vec![CompilerSource::new("src/main.ken", NESTED_LIFT_NAT_THREE_SOURCE)],
-        TargetSelector::StableSymbol {
-            package_identity: StableSymbol::new(
-                SymbolNamespace::Module,
-                vec![package_name.to_string()],
+fn liftrose_checked_slots_reach_closed_lifted_host_seating() {
+    // The slot/call inventory is a checked transport invariant. The emission
+    // refusal is a transition sentinel retired by native lifted-host seating.
+    use ken_runtime::CheckedComputationalIHSlotTarget::{LiftedHost, SameFrame};
+
+    let package = "nested_inductive_native_stop_pkg";
+    let target = "liftSizeResult";
+    let program = assert_nested_checked_pipeline_nat(
+        package,
+        target,
+        NESTED_LIFT_NAT_THREE_SOURCE,
+        3,
+        &["liftAdd", "liftSize", target],
+    );
+    let plan_symbol = StableSymbol::new(
+        SymbolNamespace::Metadata,
+        vec![
+            package.to_string(),
+            "OrientedSubcontinuationPlanV1".to_string(),
+        ],
+    );
+    let plan = ken_runtime::OrientedSubcontinuationPlanV1::decode(
+        &program.erased_core.metadata.checked_core.metadata[&plan_symbol.to_string()],
+    )
+    .expect("checked target carries a valid oriented plan");
+    let owner = decl_symbol(package, "liftSize").to_string();
+    let bag = decl_symbol(package, "Bag");
+    let one = StableSymbol::constructor(&bag, "One").to_string();
+    let join = StableSymbol::constructor(&bag, "Join").to_string();
+    let slots: Vec<_> = plan
+        .computational_ih_slots
+        .iter()
+        .map(|slot| {
+            assert_eq!(slot.declaration, owner);
+            assert_eq!(slot.runtime_marker_locations.len(), 1);
+            (
+                slot.slot_template_id,
+                slot.constructor.as_str(),
+                slot.recursive_position,
+                &slot.target,
+            )
+        })
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            (
+                0,
+                one.as_str(),
+                0,
+                &LiftedHost {
+                    owner: owner.clone(),
+                    host_match_ordinal: 0
+                }
             ),
-            symbol: decl_symbol(package_name, "liftSizeResult"),
+            (1, join.as_str(), 0, &SameFrame),
+            (2, join.as_str(), 1, &SameFrame),
+        ]
+    );
+    let calls: Vec<_> = plan
+        .computational_ih_calls
+        .iter()
+        .map(|call| {
+            assert_eq!(call.declaration, owner);
+            assert_eq!(call.runtime_marker_locations.len(), 1);
+            (call.call_template_id, call.slot_template_id, call.arity)
+        })
+        .collect();
+    assert_eq!(calls, [(0, 0, 0), (1, 1, 0), (2, 2, 0)]);
+    assert_nested_object_refusal(
+        program,
+        package,
+        target,
+        "LiftedHostReentry",
+        LIFTED_HOST_SEATING_REFUSAL,
+    );
+}
+
+const LIFTED_HOST_SEATING_REFUSAL: &str = "native lifted-host seating is not enabled";
+const IN_FLIGHT_RECURSOR_REFUSAL: &str =
+    "a computational recursor closure names an in-flight activation, not a transferable value";
+
+#[test]
+fn checked_ih_plain_erasure_reaches_in_flight_recursor_refusal() {
+    // D4 transition sentinel. This unplanned twin reaches transfer admission,
+    // not the later ABI observation required by native lifted-host seating.
+    let package = "nested_inductive_native_unplanned_control_pkg";
+    let target = "liftSizeResult";
+    let program =
+        nested_unplanned_runtime_program_for_source(package, target, NESTED_LIFT_NAT_THREE_SOURCE);
+    assert_declaration_set(&program, package, &["liftAdd", "liftSize", target]);
+    assert_nested_object_refusal(
+        program,
+        package,
+        target,
+        "ComputationalMatch",
+        IN_FLIGHT_RECURSOR_REFUSAL,
+    );
+}
+
+fn nested_unplanned_runtime_program_for_source(
+    package: &str,
+    target: &str,
+    source: &str,
+) -> RuntimeProgram {
+    let out = compile_ken_package_sources(
+        &CompilerManifest::new(package, Vec::new()),
+        vec![CompilerSource::new("src/main.ken", source)],
+        TargetSelector::StableSymbol {
+            package_identity: StableSymbol::new(SymbolNamespace::Module, vec![package.to_string()]),
+            symbol: decl_symbol(package, target),
             kind: CompilerTargetKind::Executable,
         },
     )
     .expect("recursive source emits checked core");
     let closure = out.closures.first().expect("selected target closure");
-    match erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter()) {
-        Err(ErasureError::ExpressionLowering { symbol, lane, reason }) => {
-            assert_eq!(symbol, decl_symbol(package_name, "liftSize"));
-            assert_eq!(lane, "nested_lifted_ih_use");
-            assert_eq!(reason, format!(
-                "branch for constructor ctor:{package_name}::LiftRose::LiftNode uses an IH in a lifted method telescope"
-            ));
+    erase_checked_core_package_for_target(&out.package, closure.reachable_declarations.iter())
+        .expect("selected twin erases without a native plan")
+}
+
+fn assert_nested_object_refusal(
+    mut program: RuntimeProgram,
+    package: &str,
+    target: &str,
+    construct: &str,
+    reason: &str,
+) {
+    let example = ken_runtime::RuntimeExample {
+        name: target.to_string(),
+        checked_core_shape: "nested-inductive Nat result".to_string(),
+        ir: lowered_body(&program, &decl_symbol(package, target)),
+        observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
+            constructor: format!("ctor:{package}::Nat::Suc"),
+            args: vec![RuntimeGroundValue::Constructor {
+                constructor: format!("ctor:{package}::Nat::Zero"),
+                args: Vec::new(),
+            }],
+        }),
+    };
+    let result = emit_example_object(&mut program, example, "ken_nested_ih_object_control");
+    assert_object_refusal(result, target, construct, reason);
+}
+
+fn assert_object_refusal(
+    result: Result<ken_runtime::CraneliftObjectArtifact, ken_runtime::CraneliftBackendError>,
+    target: &str,
+    construct: &str,
+    reason: &str,
+) {
+    match result {
+        Err(ken_runtime::CraneliftBackendError::Unsupported(refusal)) => {
+            assert_eq!(
+                (refusal.construct, refusal.reason.as_str()),
+                (construct, reason)
+            );
         }
-        Err(other) => panic!("unplanned control: unexpected erasure error: {other:?}"),
-        Ok(_) => panic!("unplanned control: plain erasure admitted a live lifted IH"),
+        Err(other) => panic!("{target}: unexpected object-emission error: {other:?}"),
+        Ok(_) => panic!("{target}: emitted an object past {construct}: {reason}"),
     }
 }
 
@@ -348,13 +481,12 @@ fn user_data_two_payload_binders_preserve_de_bruijn_order() {
 
 #[test]
 fn nested_recursive_bag_rose_elaborates_checks_erases_and_interprets_at_nat_three() {
-    // Both recursive Join results contribute to the interpreter result even
-    // though native preparation refuses liftSize's use of a lifted IH.
-    assert_nested_refused_native_keeps_interpreter_nat(
+    assert_nested_packaged_nat_parity(
         "nested_inductive_pkg",
         "liftSizeResult",
         NESTED_LIFT_NAT_THREE_SOURCE,
         3,
+        &["liftAdd", "liftSize", "liftSizeResult"],
     );
 }
 
@@ -363,19 +495,26 @@ fn scalar_merge_observations_for_program(
     example: ken_runtime::RuntimeExample,
     entry_symbol: &str,
 ) -> Vec<ken_runtime::DasmC2ScalarMergeObservation> {
-    program.examples = vec![example.clone()];
-    let runtime =
-        runtime_ir_report_for_example(program, &example, "RT-DYNAMIC-ARM-SCALAR-MERGE c2 control");
     let scope = ken_runtime::dasm_c2_scalar_merge_observation_scope();
-    let _later_native_result = ken_runtime::emit_runtime_ir_object_with_cranelift(
+    let _later_native_result = emit_example_object(program, example, entry_symbol);
+    scope.finish()
+}
+
+fn emit_example_object(
+    program: &mut RuntimeProgram,
+    example: ken_runtime::RuntimeExample,
+    entry_symbol: &str,
+) -> Result<ken_runtime::CraneliftObjectArtifact, ken_runtime::CraneliftBackendError> {
+    let runtime = runtime_ir_report_for_example(program, &example, "package-backed object control");
+    program.examples = vec![example];
+    ken_runtime::emit_runtime_ir_object_with_cranelift(
         program,
         &runtime,
         &ken_runtime::NativeSeedEnvironment::empty(
             ken_runtime::boundary_resource_profile::starter_smoke_profile(),
         ),
         entry_symbol,
-    );
-    scope.finish()
+    )
 }
 
 fn runtime_ir_report_for_example(
@@ -442,33 +581,70 @@ const NESTED_D5_SOURCE: &str = "data Bag (a : Type) : Type where { \
           (LiftNode (Join LiftRose LiftLeaf (LiftNode (Empty LiftRose))))";
 
 #[test]
-fn d5_native_scalar_merge_admits_checked_structural_nat() {
-    // Transition sentinel: this D5 fixture refuses before scalar merge.
-    // Its arrival obligation moves to LANG-NESTED-LIFTED-IH-NATIVE-USE;
-    // checked_nat_carried_arm_admits_structural_nat pins admission here.
+fn d5_checked_structural_nat_fixture_stops_before_scalar_merge() {
+    // Transition sentinel retired by native lifted-host seating: the checked
+    // D5 input fails at the seating gate, before any StructuralNat carried
+    // arm arrives. The empty census alone would not distinguish a refusal
+    // from incorrectly emitting code that bypasses the merge.
     let package = "nested_inductive_pkg";
-    match prepare_native_target_sources(
-        &CompilerManifest::new(package, Vec::new()),
-        vec![CompilerSource::new("src/main.ken", NESTED_D5_SOURCE)],
-        TargetSelector::StableSymbol {
-            package_identity: StableSymbol::new(
-                SymbolNamespace::Module,
-                vec![package.to_string()],
-            ),
-            symbol: decl_symbol(package, "liftSize"),
-            kind: CompilerTargetKind::Executable,
-        },
-    ) {
-        Err(NativeProgramBuildError::Driver(CompilerDriverError::MissingClosureMetadata {
-            section,
-            symbol,
-        })) => {
-            assert_eq!(section, "nested_lifted_ih_use");
-            assert_eq!(symbol, decl_symbol(package, "liftSize"));
-        }
-        Err(other) => panic!("d5: unexpected preparation refusal: {other:?}"),
-        Ok(_) => panic!("d5: native preparation accepted a lifted IH use"),
-    }
+    let target_name = "liftSize";
+    let mut program =
+        nested_checked_runtime_program_for_source(package, target_name, NESTED_D5_SOURCE);
+    assert_declaration_set(&program, package, &["liftAdd", target_name]);
+    let rose = decl_symbol(package, "LiftRose");
+    let bag = decl_symbol(package, "Bag");
+    let leaf = RuntimeExpr::Construct {
+        constructor: StableSymbol::constructor(&rose, "LiftLeaf").to_string(),
+        args: Vec::new(),
+    };
+    let empty = RuntimeExpr::Construct {
+        constructor: StableSymbol::constructor(&bag, "Empty").to_string(),
+        args: Vec::new(),
+    };
+    let sample = RuntimeExpr::Construct {
+        constructor: StableSymbol::constructor(&rose, "LiftNode").to_string(),
+        args: vec![RuntimeExpr::Construct {
+            constructor: StableSymbol::constructor(&bag, "Join").to_string(),
+            args: vec![
+                leaf,
+                RuntimeExpr::Construct {
+                    constructor: StableSymbol::constructor(&rose, "LiftNode").to_string(),
+                    args: vec![empty],
+                },
+            ],
+        }],
+    };
+    let ir = RuntimeExpr::Call {
+        callee: Box::new(RuntimeExpr::DeclarationRef {
+            symbol: decl_symbol(package, target_name).to_string(),
+        }),
+        args: vec![sample],
+    };
+    let example = ken_runtime::RuntimeExample {
+        name: "dasm-c2-structural-nat".to_string(),
+        checked_core_shape: "nested-inductive-nat-three".to_string(),
+        ir,
+        observation: RuntimeObservation::Returned(RuntimeGroundValue::Constructor {
+            constructor: format!("ctor:{package}::Nat::Suc"),
+            args: vec![],
+        }),
+    };
+    let scope = ken_runtime::dasm_c2_scalar_merge_observation_scope();
+    let native = emit_example_object(&mut program, example, "ken_dasm_c2_structural_nat");
+    let observations = scope.finish();
+    assert_object_refusal(
+        native,
+        target_name,
+        "LiftedHostReentry",
+        LIFTED_HOST_SEATING_REFUSAL,
+    );
+    assert!(
+        observations
+            .iter()
+            .all(|row| row.construct != "a carried `Match` arm"
+                || row.operand_kind != "StructuralNat"),
+        "unexpected D5 arrivals: {observations:#?}"
+    );
 }
 
 #[test]
@@ -587,11 +763,12 @@ fn nested_recursive_bag_join_residual_folds_all_leaves_at_nat_three() {
     // Promise class: durable invariant. Three residual Join layers separate
     // the outer node from both leaves, so a finite unroll or depth snapshot
     // cannot obtain the expected result without consuming the generated fold.
-    assert_nested_refused_native_keeps_interpreter_nat(
+    assert_nested_packaged_nat_parity(
         "nested_inductive_deep_pkg",
         "liftSizeDeepResult",
         NESTED_LIFT_NAT_THREE_SOURCE,
         3,
+        &["liftAdd", "liftSize", "liftSizeDeepResult"],
     );
 }
 
@@ -608,11 +785,12 @@ fn nested_recursive_bag_dropped_join_fold_reaches_nat_one() {
         1,
     );
     assert_ne!(source, NESTED_LIFT_NAT_THREE_SOURCE);
-    assert_nested_refused_native_keeps_interpreter_nat(
+    assert_nested_packaged_nat_parity(
         "nested_inductive_dropped_fold_pkg",
         "liftSizeResult",
         &source,
         1,
+        &["liftSize", "liftSizeResult"],
     );
 }
 
