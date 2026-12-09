@@ -15732,6 +15732,18 @@ impl<'a> Lowering<'a> {
             ));
         }
 
+        // Admission. The pending claim is read before verification, by
+        // residual clearing and by `continuation_candidate_is_consumed`, so it
+        // may exist only in a pass that verifies it before publication. Ahead
+        // of the test-only suppression below, so no switch can bypass it.
+        if !self.function_local.verifies_recorded_discharges {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "ContinuationDischarge",
+                "a composed discharge is claimed in a pass that does not verify recorded \
+                 discharges before publication",
+            ));
+        }
+
         // Recorded for the finished CLIF. ⛔ Suppressible under test so that
         // "the call was emitted and nothing was discharged" is a state the row
         // can distinguish from a correct run.

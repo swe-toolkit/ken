@@ -5202,6 +5202,59 @@ fn d8j_the_composed_authority_is_discharged_once_after_the_call() {
     );
 }
 
+/// **`RT-NATIVE-COMPOSED-DISCHARGE-VERIFY-GATE` — a composed claim is admitted
+/// only in a pass that verifies recorded discharges before publication.**
+///
+/// The `D8j` witness claims its composed discharge in the ordinary unit-body
+/// pass, which verifies. `ClaimInNonVerifyingPass` runs that same pass with its
+/// admission off, as `stage_static_response_owner_bodies`,
+/// `stage_continuation_bodies`, `define_transfer_helper_bodies`, the root
+/// adapter and the root function all run. Nothing else moves: the binding, the
+/// raw call, the owner and the pass's own verify call are unchanged.
+///
+/// The exact run discharges one claim, so the claim seat is reached in this
+/// pass. Under the switch the compile must stop at the admission refusal with
+/// nothing discharged. Without the refusal the claim is recorded and the
+/// unchanged verifier discharges it, so the relation goes back to one and the
+/// row fails.
+///
+/// **Promise class: durable invariant.** A refusal and an empty relation on one
+/// program; the only literal is the refusal's own wording.
+#[test]
+fn composed_claim_in_a_non_verifying_pass_is_refused_at_admission() {
+    use crate::cranelift_backend::lowering::D8jMutation;
+
+    let (_error, discharged, _, _) =
+        d8j_root_witness_compile("verify_gate_exact", D8jMutation::Exact);
+    assert_eq!(
+        discharged, 1,
+        "the exact witness must discharge its claim in the verifying unit-body pass, or the \
+         switched run below is not asking about this seat at all"
+    );
+
+    let (error, discharged, (bindings, consumptions), _) = d8j_root_witness_compile(
+        "verify_gate_non_verifying",
+        D8jMutation::ClaimInNonVerifyingPass,
+    );
+    assert_eq!(
+        (bindings, consumptions),
+        (2, 1),
+        "the switch moves admission only: both bindings are still installed and one is consumed"
+    );
+    assert_eq!(
+        discharged, 0,
+        "a claim made where admission is off must never reach the discharge relation"
+    );
+    let error = format!("{:?}", error.expect("a claim in a non-verifying pass must refuse"));
+    assert!(
+        error.contains(
+            "a composed discharge is claimed in a pass that does not verify recorded discharges \
+             before publication"
+        ),
+        "the compile must stop at the admission refusal, not at a later one: {error}"
+    );
+}
+
 /// The identities the `D8j` witness's own plan pairs with its targets.
 #[cfg(test)]
 fn d8j_root_witness_identities(

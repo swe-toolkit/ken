@@ -1244,7 +1244,7 @@ impl ArtifactHelpers<'_> {
             continuation_emissions: BTreeMap::new(),
             checked_ih_transport_emissions: Vec::new(),
             pending_composed_discharges: Vec::new(),
-            verifies_k_transfers: false,
+            verifies_recorded_discharges: false,
             pending_k_transfer_discharges: Vec::new(),
             carried_invocation_emissions: Vec::new(),
             k_transfer_discharges: BTreeMap::new(),
@@ -1625,9 +1625,11 @@ struct FunctionLocalRefs {
     /// consulted. Nothing outside `verify_recorded_composed_discharges` may
     /// read this as a discharge.
     pending_composed_discharges: Vec<PendingComposedDischarge>,
-    /// Set only by a pass that calls `verify_recorded_k_transfer_discharges`
-    /// before defining the function. A bracket K transfer is admitted only here.
-    verifies_k_transfers: bool,
+    /// Set only by a pass that calls both `verify_recorded_composed_discharges`
+    /// and `verify_recorded_k_transfer_discharges` before the function is
+    /// published. A bracket K transfer and a composed-discharge claim are
+    /// admitted only here; every other pass refuses both pushes.
+    verifies_recorded_discharges: bool,
     pending_k_transfer_discharges: Vec<PendingKTransferDischarge>,
     carried_invocation_emissions: Vec<(CarriedInvocationEmission, cranelift_codegen::ir::Inst)>,
     k_transfer_discharges: BTreeMap<cranelift_codegen::ir::Inst, ContinuationCallIdentity>,
@@ -6784,6 +6786,10 @@ pub(in crate::cranelift_backend) enum D8jMutation {
     /// instruction that defines one -- not a fabricated `Value`, which would be
     /// caught by a bounds check rather than by the downstream relation.
     RecordResultDefinedBeforeTheCall,
+    /// Run the ordinary unit-body pass with its discharge admission off, as
+    /// every pass that never verifies recorded discharges runs. Its verify
+    /// call is untouched: only the admission predicate the claim reads moves.
+    ClaimInNonVerifyingPass,
 }
 
 #[cfg(test)]

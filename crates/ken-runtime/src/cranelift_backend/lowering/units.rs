@@ -7557,7 +7557,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         let mut func = Function::with_name_signature(UserFuncName::user(3, id.as_u32()), sig);
         compiler.begin_transfer_helpers(func.name.clone());
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
-        function_local.verifies_k_transfers = true;
+        function_local.verifies_recorded_discharges = true;
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::ContinuationContext(context.id));
         // The raw body's OWN call edges, declared into this function. They are
@@ -8259,7 +8259,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         let mut func = Function::with_name_signature(UserFuncName::user(4, id.as_u32()), sig);
         compiler.begin_transfer_helpers(func.name.clone());
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
-        function_local.verifies_k_transfers = true;
+        function_local.verifies_recorded_discharges = true;
         function_local.grafted_spine_scope = Some(GraftedSpineFunctionScope::Fusion(fusion.id));
         // The PRODUCER's own call edges, declared into this function. This is
         // what carries the inherited producer edge: the producer's body still
@@ -11527,7 +11527,11 @@ fn define_unit_body<M: Module>(
     #[cfg(not(test))]
     let unit_trap_authority = None;
     let mut function_local = helpers.declare_in_func(module, &mut func, unit_trap_authority);
-    function_local.verifies_k_transfers = true;
+    function_local.verifies_recorded_discharges = true;
+    #[cfg(test)]
+    if super::d8j_mutation() == super::D8jMutation::ClaimInNonVerifyingPass {
+        function_local.verifies_recorded_discharges = false;
+    }
     function_local.grafted_spine_scope =
         Some(GraftedSpineFunctionScope::Predeclared(unit.function));
     let declared_calls = call_edges.declare_in_func(unit.function, module, &mut func)?;
