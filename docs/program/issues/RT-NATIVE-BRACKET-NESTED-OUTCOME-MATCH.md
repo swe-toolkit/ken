@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-NESTED-OUTCOME-MATCH
 title: "A checked resource bracket whose bind is the left operand of an enclosing ordinary bind traps natively (planned PatternMatchFailure, no runtime match case selected for Result) at the match on its outcome after a successful acquire and release; the interpreter continues. Lower the nested position so it runs natively as it does in tail position"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
