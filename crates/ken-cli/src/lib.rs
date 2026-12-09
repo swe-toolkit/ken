@@ -552,7 +552,6 @@ fn constructor_value(
     ken_interp::EvalVal::Ctor {
         id,
         args: Rc::new(args),
-        slot: 0,
     }
 }
 

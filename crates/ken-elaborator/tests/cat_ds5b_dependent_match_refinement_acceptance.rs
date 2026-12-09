@@ -33,11 +33,8 @@ use std::collections::BTreeSet;
 const FOK_SOURCE: &str =
     include_str!("../../../catalog/packages/Tooling/Verification/FoKripke.ken");
 
-/// Structural equality on evaluated `Ctor` values, ignoring the K3 interning
-/// `slot` (which is store-assignment-order-dependent, not content-derived
-/// across two independently-evaluated bodies sharing one store). Two
-/// evaluations of textually distinct but structurally identical terms are
-/// expected to be `EvalVal`-equal in every field EXCEPT `slot`.
+/// Structural equality on evaluated `Ctor` values and their numeric fields.
+/// This compares the evaluated data without publishing it to the K3 store.
 fn vec_nat_structurally_eq(a: &EvalVal, b: &EvalVal) -> bool {
     match (a, b) {
         (

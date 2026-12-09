@@ -17,7 +17,7 @@
 use std::path::PathBuf;
 
 use ken_elaborator::{ElabEnv, NumericLitVal, ObligationKind};
-use ken_interp::eval::{eval, prim_reduce, EvalStore, EvalVal};
+use ken_interp::eval::{eval, prim_reduce, EvalStore, EvalVal, Publication};
 use ken_kernel::{whnf, Context, GlobalId, Term};
 
 fn mk_env() -> ElabEnv {
@@ -387,19 +387,17 @@ fn structurally_equal_lists_share_slot() {
             .num_values
             .insert(*id, lit_to_evalval(lit, mkdecimalpair_id));
     }
-    // Two structurally-equal lists share one slot (content-addressed dedup).
+    // Publishing two structurally equal lists deduplicates to one slot.
     let v12a = eval(&[], &t12, &env.env, &mut store);
     let v12b = eval(&[], &t12, &env.env, &mut store);
-    let (sa, sb) = (slot_of(&v12a), slot_of(&v12b));
-    assert!(
-        sa != 0 && sa == sb,
-        "structurally-equal lists share a slot (O(1) equality): {:?} vs {:?}",
-        sa,
-        sb
-    );
+    let sa = store.publish(&v12a);
+    assert!(matches!(sa, Publication::Slot(_)));
+    assert_eq!(sa, store.publish(&v12b));
     // Discriminating: a DIFFERENT list has a DIFFERENT slot.
     let v21 = eval(&[], &t21, &env.env, &mut store);
-    assert_ne!(sa, slot_of(&v21), "different lists have different slots");
+    let sc = store.publish(&v21);
+    assert!(matches!(sc, Publication::Slot(_)));
+    assert_ne!(sa, sc, "different lists have different slots");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -482,7 +480,7 @@ fn sort_emits_issorted_and_perm() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// helpers (Term walking, literal bridge, slot extraction)
+// helpers (Term walking, literal bridge)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Does `term` mention the global constant `id` (as a `Term::Const`)? Walks
@@ -536,16 +534,5 @@ fn lit_to_evalval(lit: &NumericLitVal, mkdecimalpair_id: GlobalId) -> EvalVal {
         }
         NumericLitVal::Str(s) => EvalVal::Str(s.clone()),
         NumericLitVal::Bytes(b) => EvalVal::Bytes(b.clone()),
-    }
-}
-
-/// Extract the content-addressed slot id from a compound `EvalVal` (Ctor/Pair/
-/// Closure), or 0 (NULL_SLOT) if it has none.
-fn slot_of(v: &EvalVal) -> u64 {
-    match v {
-        EvalVal::Ctor { slot, .. } | EvalVal::Pair { slot, .. } | EvalVal::Closure { slot, .. } => {
-            *slot
-        }
-        _ => 0,
     }
 }

@@ -578,7 +578,6 @@ fn rewrite_root(api: &Api, queue: &EvalVal, rewrite: impl FnOnce(&mut Vec<EvalVa
     EvalVal::Ctor {
         id: *id,
         args: Rc::new(rewritten),
-        slot: 0,
     }
 }
 

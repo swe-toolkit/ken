@@ -1,7 +1,7 @@
 //! `ken-interp` — reference interpreter (`WP X1`).
 //!
-//! Evaluates core terms (`ken-kernel`) to values (`ken-runtime` K3 store),
-//! realizing the kernel's reductions in CBV-with-sharing order (`42 §1`–`§4`).
+//! Evaluates core terms (`ken-kernel`) to shared values (`42 §1`–`§4`).
+//! Publishing an evaluated value to the K3 store is a separate operation.
 
 #![forbid(unsafe_code)]
 
@@ -15,7 +15,8 @@ pub use eval::{
     fs_target_components, run_io, run_io_effect_observation, CapabilityDenied, CaptureHost,
     ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env, EvalStore,
     EvalVal, FSIds, FsOpKind, FsTrace, HostCreatePolicy, HostFileKind,
-    HostFileMetadata, HostHandler, HostRead, ITreeIds, PosixHost, Resolution, ResolveError,
+    HostFileMetadata, HostHandler, HostRead, ITreeIds, PosixHost, Publication, Resolution,
+    ResolveError,
     RunIoError, SlotId, VfsNodeId, VirtualFsNode, INTERPRETER_TARGET_ABI_MANIFEST_HASH,
 };
 pub use proof_erasure_checker::{
@@ -34,7 +35,7 @@ mod tests {
     //! Conformance test suite: all 18 cases from
     //! `conformance/runtime/evaluation/seed-evaluation.md`.
 
-    use super::eval::{eval, EvalStore, EvalVal};
+    use super::eval::{eval, EvalStore, EvalVal, Publication};
     use ken_kernel::{
         declare_def, declare_inductive, declare_postulate, CtorSpec, GlobalEnv, GlobalId,
         InductiveSpec, Level, Term,
@@ -637,9 +638,9 @@ mod tests {
         let v1 = eval(&[], &t, &env, &mut store);
         let v2 = eval(&[], &t, &env, &mut store);
         assert_eq!(v1, v2);
-        if let (EvalVal::Ctor { slot: s1, .. }, EvalVal::Ctor { slot: s2, .. }) = (&v1, &v2) {
-            assert_eq!(s1, s2, "equal values must share the same slot");
-        }
+        let first = store.publish(&v1);
+        assert!(matches!(first, Publication::Slot(_)));
+        assert_eq!(first, store.publish(&v2), "equal values share a slot");
     }
 
     /// `runtime/evaluation/det-sharing-dedups-by-slot` (oracle)
@@ -653,13 +654,20 @@ mod tests {
             Box::new(nat_term(3, zero, suc)),
             Box::new(nat_term(3, zero, suc)),
         );
+        let before = store.stats();
         let pv = eval(&[], &pair_t, &env, &mut store);
+        assert_eq!(store.stats().total_interns, before.total_interns);
 
-        if let EvalVal::Pair { fst, snd, .. } = pv {
+        if let EvalVal::Pair { fst, snd } = pv {
             match (fst.as_ref(), snd.as_ref()) {
-                (EvalVal::Ctor { slot: s1, .. }, EvalVal::Ctor { slot: s2, .. }) => {
-                    assert_ne!(*s1, 0, "fst slot must be non-null");
-                    assert_eq!(s1, s2, "equal subcomputations must share a slot");
+                (EvalVal::Ctor { .. }, EvalVal::Ctor { .. }) => {
+                    let first = store.publish(&fst);
+                    assert!(matches!(first, Publication::Slot(_)));
+                    assert_eq!(
+                        first,
+                        store.publish(&snd),
+                        "equal subcomputations must publish to the same slot"
+                    );
                 }
                 other => panic!("expected Ctor components; got {:?}", other),
             }
@@ -697,9 +705,12 @@ mod tests {
         let v1 = eval(&[], &t1, &env, &mut store);
         let v2 = eval(&[], &t2, &env, &mut store);
         match (&v1, &v2) {
-            (EvalVal::Ctor { slot: s1, .. }, EvalVal::Ctor { slot: s2, .. }) => {
+            (EvalVal::Ctor { .. }, EvalVal::Ctor { .. }) => {
+                let first = store.publish(&v1);
+                assert!(matches!(first, Publication::Slot(_)));
                 assert_eq!(
-                    s1, s2,
+                    first,
+                    store.publish(&v2),
                     "independently produced equal values must share slot"
                 );
             }
@@ -1553,21 +1564,6 @@ mod tests {
         assert_eq!(r, EvalVal::Unknown);
     }
 
-    /// The K3 slot an evaluated value carries, for the slot-bearing variants.
-    ///
-    /// ⛔ `None` means "this variant has no slot field at all", which is a
-    /// different answer from `Some(NULL_SLOT)` = "this value was refused
-    /// publication". Collapsing the two would let a wrong variant pass as a
-    /// refusal.
-    fn slot_of(v: &EvalVal) -> Option<ken_runtime::store::SlotId> {
-        match v {
-            EvalVal::Ctor { slot, .. }
-            | EvalVal::Pair { slot, .. }
-            | EvalVal::Closure { slot, .. } => Some(*slot),
-            _ => None,
-        }
-    }
-
     // ─── RT-VALUE-TOTALITY-P2 — realizations of the three RED-UNTIL rows ────
     //
     // ⛔ These three conformance rows had **no executable realization** before
@@ -1651,9 +1647,10 @@ mod tests {
 
         // (a) DIRECTLY — a bare closure.
         let direct = eval(&[], &empty_capture_closure(nat_ty.clone()), &env, &mut store);
+        assert!(matches!(direct, EvalVal::Closure { .. }));
         assert_eq!(
-            slot_of(&direct),
-            Some(ken_runtime::store::NULL_SLOT),
+            store.publish(&direct),
+            Publication::Refused,
             "a closure publishes nothing: refused before any byte, hash or slot"
         );
 
@@ -1670,9 +1667,10 @@ mod tests {
             &env,
             &mut store,
         );
+        assert!(matches!(nested, EvalVal::Ctor { .. }));
         assert_eq!(
-            slot_of(&nested),
-            Some(ken_runtime::store::NULL_SLOT),
+            store.publish(&nested),
+            Publication::Refused,
             "and the refusal is TRANSITIVE: a constructor carrying a closure \
              publishes nothing either, rather than publishing a redacted or \
              substituted child"
@@ -1694,9 +1692,9 @@ mod tests {
             &env,
             &mut store,
         );
-        assert_ne!(
-            slot_of(&control),
-            Some(ken_runtime::store::NULL_SLOT),
+        assert!(matches!(control, EvalVal::Ctor { .. }));
+        assert!(
+            matches!(store.publish(&control), Publication::Slot(_)),
             "the SAME constructor position publishes when its argument is \
              closure-free — so the refusal is about the closure, not about the \
              shape or the store"
@@ -1719,9 +1717,10 @@ mod tests {
             &env,
             &mut store,
         );
+        assert!(matches!(in_field, EvalVal::Pair { .. }));
         assert_eq!(
-            slot_of(&in_field),
-            Some(ken_runtime::store::NULL_SLOT),
+            store.publish(&in_field),
+            Publication::Refused,
             "a record whose FIELD is a closure publishes nothing either"
         );
 
@@ -1741,9 +1740,9 @@ mod tests {
             &env,
             &mut store,
         );
-        assert_ne!(
-            slot_of(&field_control),
-            Some(ken_runtime::store::NULL_SLOT),
+        assert!(matches!(field_control, EvalVal::Pair { .. }));
+        assert!(
+            matches!(store.publish(&field_control), Publication::Slot(_)),
             "and the same record position publishes when both fields are \
              closure-free"
         );
@@ -1770,9 +1769,10 @@ mod tests {
         let mut store = mk_store();
 
         let empty = eval(&[], &empty_capture_closure(nat_ty.clone()), &env, &mut store);
+        assert!(matches!(empty, EvalVal::Closure { .. }));
         assert_eq!(
-            slot_of(&empty),
-            Some(ken_runtime::store::NULL_SLOT),
+            store.publish(&empty),
+            Publication::Refused,
             "an empty capture set does not change a closure's class"
         );
 
@@ -1785,9 +1785,10 @@ mod tests {
             &env,
             &mut store,
         );
+        assert!(matches!(capturing, EvalVal::Closure { .. }));
         assert_eq!(
-            slot_of(&capturing),
-            Some(ken_runtime::store::NULL_SLOT),
+            store.publish(&capturing),
+            Publication::Refused,
             "and a CAPTURING closure is refused the same way"
         );
     }
@@ -1801,15 +1802,8 @@ mod tests {
     /// ⭐ At this layer the observable is slot identity, which is what a
     /// structural comparison would key on. The closure-free aggregate gets
     /// **real, distinct** slots for distinct values — so comparison is
-    /// available and discriminating. The closure-bearing aggregate gets
-    /// `NULL_SLOT`, i.e. **no identity at all**.
-    ///
-    /// ⛔ And that is the trap this test exists to pin: `NULL_SLOT == NULL_SLOT`
-    /// is *true*, so a consumer that treated the slot as an identity would
-    /// conclude two different closure-bearing aggregates are EQUAL. The
-    /// assertion below is that they are both `NULL_SLOT` **precisely so that no
-    /// consumer may read a slot here as an identity** — absence of a slot is
-    /// the refusal, not a shared one.
+    /// available and discriminating. The closure-bearing aggregate produces
+    /// `Publication::Refused`, not a slot that a consumer could compare.
     #[test]
     fn closure_containing_aggregate_has_no_deceq() {
         let (env, std) = std_env();
@@ -1834,21 +1828,16 @@ mod tests {
             &env,
             &mut store,
         );
+        let first = store.publish(&one_a);
+        let distinct = store.publish(&two);
+        assert!(matches!(first, Publication::Slot(_)));
+        assert!(matches!(distinct, Publication::Slot(_)));
         assert_eq!(
-            slot_of(&one_a),
-            slot_of(&one_b),
+            first,
+            store.publish(&one_b),
             "equal closure-free aggregates share a slot"
         );
-        assert_ne!(
-            slot_of(&one_a),
-            slot_of(&two),
-            "and distinct ones do not — the comparison discriminates"
-        );
-        assert_ne!(
-            slot_of(&one_a),
-            Some(ken_runtime::store::NULL_SLOT),
-            "non-vacuity: the closure-free arm really did publish"
-        );
+        assert_ne!(first, distinct, "distinct aggregates have distinct slots");
 
         // (b) the same aggregate shape with a callable field — NO identity.
         let with_closure = eval(
@@ -1857,9 +1846,10 @@ mod tests {
             &env,
             &mut store,
         );
+        assert!(matches!(with_closure, EvalVal::Ctor { .. }));
         assert_eq!(
-            slot_of(&with_closure),
-            Some(ken_runtime::store::NULL_SLOT),
+            store.publish(&with_closure),
+            Publication::Refused,
             "an aggregate containing a callable acquires no slot, no code id \
              and no captured-environment identity to compare on"
         );
@@ -1907,26 +1897,13 @@ mod tests {
         let v1 = eval(&[], &lam1, &env, &mut store);
         let v2 = eval(&[], &lam2, &env, &mut store);
 
-        match (&v1, &v2) {
-            (EvalVal::Closure { slot: s1, .. }, EvalVal::Closure { slot: s2, .. }) => {
-                assert_eq!(
-                    *s1,
-                    ken_runtime::store::NULL_SLOT,
-                    "a closure must not be interned: no slot, not a distinct one"
-                );
-                assert_eq!(
-                    *s2,
-                    ken_runtime::store::NULL_SLOT,
-                    "and the same for a closure with a different body — the \
-                     refusal is about the closure, not about a collision"
-                );
-            }
-            _ => panic!("expected two Closures, got {:?} and {:?}", v1, v2),
-        }
+        assert!(matches!(v1, EvalVal::Closure { .. }));
+        assert!(matches!(v2, EvalVal::Closure { .. }));
+        assert_eq!(store.publish(&v1), Publication::Refused);
+        assert_eq!(store.publish(&v2), Publication::Refused);
 
         // ⚠ POSITIVE CONTROL — the same store still mints a slot for a
-        // closure-free value, so the two `NULL_SLOT`s above are a refusal and
-        // not an inert store.
+        // closure-free value.
         let ground = eval(
             &[],
             &Term::Constructor {
@@ -1936,14 +1913,8 @@ mod tests {
             &env,
             &mut store,
         );
-        match &ground {
-            EvalVal::Ctor { slot, .. } => assert_ne!(
-                *slot,
-                ken_runtime::store::NULL_SLOT,
-                "the same store DOES mint a slot for a closure-free value"
-            ),
-            other => panic!("expected a Ctor, got {other:?}"),
-        }
+        assert!(matches!(ground, EvalVal::Ctor { .. }));
+        assert!(matches!(store.publish(&ground), Publication::Slot(_)));
     }
 }
 
@@ -3079,11 +3050,9 @@ mod console_io_tests {
                 EvalVal::Ctor {
                     id: ce.unit_id,
                     args: std::rc::Rc::new(vec![]),
-                    slot: 0,
                 },
                 EvalVal::Bytes(b"hello".to_vec()),
             ]),
-            slot: 0,
         };
 
         // k = λ _. Ret unit — a Closure that ignores its arg and returns Ret(unit).
@@ -3103,7 +3072,6 @@ mod console_io_tests {
         let vis_val = EvalVal::Ctor {
             id: ce.vis_id,
             args: std::rc::Rc::new(vec![write_op, k_val]),
-            slot: 0,
         };
 
         let mut host = CaptureHost::new(Vec::new());
@@ -3149,7 +3117,6 @@ mod console_io_tests {
         let bad_op = EvalVal::Ctor {
             id: other_id,
             args: std::rc::Rc::new(vec![]),
-            slot: 0,
         };
 
         // k is irrelevant — the driver must reject before calling it.
@@ -3158,7 +3125,6 @@ mod console_io_tests {
         let vis_val = EvalVal::Ctor {
             id: ce.vis_id,
             args: std::rc::Rc::new(vec![bad_op, k_val]),
-            slot: 0,
         };
 
         let mut host = CaptureHost::new(Vec::new());

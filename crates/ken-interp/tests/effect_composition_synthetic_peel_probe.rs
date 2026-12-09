@@ -40,14 +40,12 @@ fn wrap(id: GlobalId, coproduct_ids: &CoproductIds, on_left: bool) -> EvalVal {
     let inner = EvalVal::Ctor {
         id,
         args: Rc::new(vec![]),
-        slot: 0,
     };
     // InL/InR ctor_arity = 2 params (g,h, both Unknown fillers here — the
     // peel never inspects them) + 1 arg (the payload) = 3.
     EvalVal::Ctor {
         id: tag,
         args: Rc::new(vec![EvalVal::Unknown, EvalVal::Unknown, inner]),
-        slot: 0,
     }
 }
 
@@ -74,7 +72,6 @@ fn single_wrap_peels_to_the_synthetic_base_tag() {
             op,
             k,
         ]),
-        slot: 0,
     };
     let mut store = EvalStore::new();
     let mut host = CaptureHost::new(Vec::new());
@@ -121,7 +118,6 @@ fn nested_wrap_peels_through_multiple_layers_to_the_synthetic_base_tag() {
         EvalVal::Ctor {
             id: coproduct_ids.inr_id,
             args: Rc::new(vec![EvalVal::Unknown, EvalVal::Unknown, inner]),
-            slot: 0,
         }
     };
     let k = EvalVal::Unknown;
@@ -134,7 +130,6 @@ fn nested_wrap_peels_through_multiple_layers_to_the_synthetic_base_tag() {
             op,
             k,
         ]),
-        slot: 0,
     };
     let mut store = EvalStore::new();
     let mut host = CaptureHost::new(Vec::new());
@@ -184,7 +179,6 @@ fn no_coproduct_ids_disables_peeling() {
             op,
             k,
         ]),
-        slot: 0,
     };
     let mut store = EvalStore::new();
     let mut host = CaptureHost::new(Vec::new());

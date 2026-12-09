@@ -85,7 +85,6 @@ fn list_uint8(env: &ElabEnv, bytes: &[u8]) -> EvalVal {
     let mut value = EvalVal::Ctor {
         id: env.prelude_env.nil_id,
         args: Rc::new(vec![EvalVal::Unknown]),
-        slot: 0,
     };
     for byte in bytes.iter().rev() {
         value = EvalVal::Ctor {
@@ -95,7 +94,6 @@ fn list_uint8(env: &ElabEnv, bytes: &[u8]) -> EvalVal {
                 EvalVal::Int(i64::from(*byte)),
                 value,
             ]),
-            slot: 0,
         };
     }
     value

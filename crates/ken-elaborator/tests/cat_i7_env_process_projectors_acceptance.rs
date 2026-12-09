@@ -49,7 +49,6 @@ fn constructor_value(id: GlobalId, args: Vec<EvalVal>) -> EvalVal {
     EvalVal::Ctor {
         id,
         args: Rc::new(args),
-        slot: 0,
     }
 }
 
