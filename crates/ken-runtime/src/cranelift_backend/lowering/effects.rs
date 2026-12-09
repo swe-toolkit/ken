@@ -4274,9 +4274,7 @@ impl<'a> Lowering<'a> {
             if origin == static_origin {
                 let physical = self.checked_placement_owner(self.emitting_function_owner)?;
                 let matches = self.bracket_view.region(id).is_some_and(|region|
-                    (region.mode() == BracketSettlementMode::InPlace
-                        || (region.mode() == BracketSettlementMode::Deferred && region.is_nested()))
-                    && region.row().is_some_and(|row| row.effect_origin() == origin)
+                    region.row().is_some_and(|row| row.effect_origin() == origin)
                     && physical == Some(claimed_owner)
                     && region.k_placement() == physical);
                 if !matches {

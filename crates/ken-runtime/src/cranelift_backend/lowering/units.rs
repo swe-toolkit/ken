@@ -7530,6 +7530,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         let mut func = Function::with_name_signature(UserFuncName::user(3, id.as_u32()), sig);
         compiler.begin_transfer_helpers(func.name.clone());
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
+        function_local.verifies_k_transfers = true;
         function_local.grafted_spine_scope =
             Some(GraftedSpineFunctionScope::ContinuationContext(context.id));
         // The raw body's OWN call edges, declared into this function. They are
@@ -7951,6 +7952,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         // never inside it: the two answer different questions about different
         // callees.
         compiler.verify_recorded_composed_discharges(&func, bundle)?;
+        compiler.verify_recorded_k_transfer_discharges(&func, bundle, emission_owner)?;
         #[cfg(test)]
         crate::cranelift_backend::lowering::record_d8j_discharged(
             compiler.function_local.composed_discharges.keys().cloned(),
@@ -7962,6 +7964,13 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
                 compiler.function_local.composed_discharges.keys().cloned(),
                 emission_owner,
             )?;
+            let k_identities = compiler
+                .function_local
+                .k_transfer_discharges
+                .values()
+                .cloned()
+                .collect::<BTreeSet<ContinuationCallIdentity>>();
+            ledger.record_k_transfers(&k_identities, emission_owner)?;
         }
         token_scope.close(compiler, &func)?;
         let response_owner_calls = verified_response_owner_calls(
@@ -8223,6 +8232,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         let mut func = Function::with_name_signature(UserFuncName::user(4, id.as_u32()), sig);
         compiler.begin_transfer_helpers(func.name.clone());
         let mut function_local = helpers.declare_in_func(module, &mut func, None);
+        function_local.verifies_k_transfers = true;
         function_local.grafted_spine_scope = Some(GraftedSpineFunctionScope::Fusion(fusion.id));
         // The PRODUCER's own call edges, declared into this function. This is
         // what carries the inherited producer edge: the producer's body still
@@ -8627,6 +8637,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         frame_scope.close(compiler, &func)?;
         compiler.verify_emitted_continuation_calls(&func, bundle)?;
         compiler.verify_recorded_composed_discharges(&func, bundle)?;
+        compiler.verify_recorded_k_transfer_discharges(&func, bundle, causal_owner)?;
         #[cfg(test)]
         crate::cranelift_backend::lowering::record_d8j_discharged(
             compiler.function_local.composed_discharges.keys().cloned(),
@@ -8636,6 +8647,13 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
                 compiler.function_local.composed_discharges.keys().cloned(),
                 causal_owner,
             )?;
+            let k_identities = compiler
+                .function_local
+                .k_transfer_discharges
+                .values()
+                .cloned()
+                .collect::<BTreeSet<ContinuationCallIdentity>>();
+            ledger.record_k_transfers(&k_identities, causal_owner)?;
         }
         token_scope.close(compiler, &func)?;
         let response_owner_calls = verified_response_owner_calls(
@@ -9122,7 +9140,7 @@ pub(super) struct ContinuationClaimLedger {
     emitted: BTreeSet<ContinuationCallIdentity>,
     /// Every response-selected incoming edge whose direct call was decoded and
     /// matched after finished CLIF, including checked-IH transport calls that
-    /// lawfully remain outside the ordinary direct/composed discharge partition.
+    /// lawfully remain outside the call-obligation discharge partition.
     response_owner_calls: BTreeMap<ContinuationCallIdentity, usize>,
     /// **`RT-CONTSRC-PRODUCER-LOCAL` `D8k`** -- every identity discharged by a
     /// VERIFIED composed source-continuation consumption, accumulated across
@@ -9134,6 +9152,8 @@ pub(super) struct ContinuationClaimLedger {
     /// a composed instruction targets the raw worker, so an identity appearing
     /// in both would mean one of the two gates had been loosened.
     composed: BTreeSet<ContinuationCallIdentity>,
+    /// Accumulated only from finished-CLIF verification of checked K transfers.
+    transferred: BTreeSet<ContinuationCallIdentity>,
 }
 
 /// **`RT-CONTINUATION-EDGE-DISPOSITION` `D3` — the five mutations, one per
@@ -9357,7 +9377,8 @@ pub(in crate::cranelift_backend) fn d3_mutation() -> D3Mutation {
 /// **`RT-CONTINUATION-EDGE-DISPOSITION` `D1` — what lowering settled a binding
 /// candidate to.**
 ///
-/// Only direct and composed calls enter the `D2` call-obligation subset.
+/// Only direct calls, composed calls, and context transfers enter the `D2`
+/// call-obligation subset.
 /// A disposition without a call is not a discharge: a program that made no
 /// call must not satisfy a law whose purpose is to say a call was answered.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -9366,6 +9387,13 @@ pub(in crate::cranelift_backend) enum CandidateDisposition {
     DirectCall,
     /// A raw-worker call was emitted AND passed finished-CLIF verification.
     ComposedCall,
+    /// A bracket settlement's K-context call was emitted at its checked
+    /// settlement seat S and passed finished-CLIF verification in
+    /// `verify_recorded_k_transfer_discharges`. The callee is the declared K
+    /// context inside the identity's target specialization, not the target's
+    /// entry, so this is neither a decoded direct emission nor a raw-worker
+    /// composed call.
+    ContextTransfer,
     /// The exact deferred bridge scope completed successfully with this
     /// candidate still unconsumed.
     InlineNoCall,
@@ -9376,6 +9404,45 @@ pub(in crate::cranelift_backend) enum CandidateDisposition {
     /// The producer Construct lies in a subtree lowering statically excluded
     /// in its emission owner; the call is never emitted and is not an obligation.
     StaticallyUnselected,
+}
+
+/// One `ContextTransfer` disposition inserted by the candidate ledger.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ContextTransferSettlementObservation {
+    pub producer_construct: u32,
+    pub producer_result: u32,
+    pub target_specialization: u32,
+    pub predeclared_owner: Option<u32>,
+    pub recursive_position: u32,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static CONTEXT_TRANSFER_SETTLEMENTS:
+        std::cell::RefCell<Option<Vec<ContextTransferSettlementObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_context_transfer_settlement_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<ContextTransferSettlementObservation>) {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| *slot.borrow_mut() = None);
+        }
+    }
+    CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        assert!(slot.is_none(), "context transfer observations cannot nest");
+        *slot = Some(Vec::new());
+    });
+    let _restore = Restore;
+    let result = operation();
+    let observations = CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| slot.borrow_mut().take().unwrap());
+    (result, observations)
 }
 
 /// **`RT-CONTINUATION-EDGE-DISPOSITION` `D1` — the binding-candidate ledger, a
@@ -9398,8 +9465,8 @@ pub(in crate::cranelift_backend) enum CandidateDisposition {
 ///
 /// **The ordered closeout is `D2` and it has landed:** exact
 /// one-disposition/disjointness first, then the derived
-/// `DirectCall ∪ ComposedCall` subset, then the unchanged exact equality and
-/// claim equality over that subset. An `InlineNoCall` member is therefore not
+/// `DirectCall ∪ ComposedCall ∪ ContextTransfer` subset, then the unchanged
+/// exact equality and claim equality over that subset. An `InlineNoCall` member is therefore not
 /// a call obligation and no longer reaches the closeout as an undischarged
 /// token.
 pub(super) struct ContinuationCandidateLedger {
@@ -9480,6 +9547,24 @@ impl ContinuationCandidateLedger {
             return Ok(());
         }
         self.settled.insert(identity.clone(), disposition);
+        #[cfg(feature = "px8-ds-test-support")]
+        if disposition == CandidateDisposition::ContextTransfer {
+            CONTEXT_TRANSFER_SETTLEMENTS.with(|slot| {
+                if let Some(observations) = slot.borrow_mut().as_mut() {
+                    let predeclared_owner = match identity.emission_owner() {
+                        ContinuationEmissionOwner::Predeclared(owner) => Some(owner.observation_ordinal()),
+                        _ => None,
+                    };
+                    observations.push(ContextTransferSettlementObservation {
+                        producer_construct: identity.producer_construct_origin().ticket_body_ordinal(),
+                        producer_result: identity.producer_result_origin().ticket_body_ordinal(),
+                        target_specialization: identity.target().observation_ordinal(),
+                        predeclared_owner,
+                        recursive_position: identity.test_recursive_position(),
+                    });
+                }
+            });
+        }
         Ok(())
     }
 
@@ -9525,8 +9610,8 @@ impl ContinuationCandidateLedger {
     ///
     /// **Totality is checked BEFORE the subset is derived, and deriving
     /// first would defeat the whole check**: an unsettled candidate is in
-    /// neither `DirectCall` nor `ComposedCall`, so it would simply fall out of
-    /// the subset and pass silently — which is the exact failure the existing
+    /// none of `DirectCall`, `ComposedCall`, or `ContextTransfer`, so it would
+    /// fall out of the subset and pass silently — the exact failure the existing
     /// closeout refuses and this layer exists to make impossible.
     ///
     /// The domain needs no filtering. A candidate ledger only exists inside the
@@ -9559,7 +9644,9 @@ impl ContinuationCandidateLedger {
             .settled
             .into_iter()
             .filter(|(_, disposition)| match disposition {
-                CandidateDisposition::DirectCall | CandidateDisposition::ComposedCall => true,
+                CandidateDisposition::DirectCall
+                | CandidateDisposition::ComposedCall
+                | CandidateDisposition::ContextTransfer => true,
                 CandidateDisposition::InlineNoCall
                 | CandidateDisposition::TransportDormant
                 | CandidateDisposition::StaticallyUnselected => false,
@@ -9612,6 +9699,7 @@ impl ContinuationClaimLedger {
             emitted: BTreeSet::new(),
             response_owner_calls: BTreeMap::new(),
             composed: BTreeSet::new(),
+            transferred: BTreeSet::new(),
         })
     }
 
@@ -9716,6 +9804,54 @@ impl ContinuationClaimLedger {
                 return Err(backend_module(
                     LoweringCause::PlannerInvariant,
                     "a causal token was discharged by a composed source continuation in more \
+                     than one generated function"
+                        .to_string(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Claim the verified K-context call in the same affine slot as the other
+    /// call forms, without merging their instruction relations. The finished
+    /// Function's token lattice checks the per-path multiplicity of its calls.
+    pub(super) fn record_k_transfers(
+        &mut self,
+        discharged: &BTreeSet<ContinuationCallIdentity>,
+        defining: ContinuationEmissionOwner,
+    ) -> Result<(), CraneliftBackendError> {
+        for identity in discharged.iter().cloned() {
+            if identity.emission_owner() != defining {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "a bracket K-context transfer was discharged by a function that is not its \
+                     emission owner"
+                        .to_string(),
+                ));
+            }
+            let consumed = self.claims.get_mut(&identity).ok_or_else(|| {
+                backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "a bracket K-context transfer discharged a causal token this ledger never \
+                     planned"
+                        .to_string(),
+                )
+            })?;
+            if let Some(previous) = consumed {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "a causal token was claimed twice, first by {previous:?} and then by a \
+                     bracket K-context transfer; one causal obligation is discharged by one \
+                     form, never by both"
+                    ),
+                ));
+            }
+            *consumed = Some(defining);
+            if !self.transferred.insert(identity) {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "a causal token was discharged by a bracket K-context transfer in more \
                      than one generated function"
                         .to_string(),
                 ));
@@ -9872,7 +10008,8 @@ impl ContinuationClaimLedger {
     /// `resolved` and `declared` are checked against the **full planned**
     /// population, because declaration is bulk over planned by `D8k`'s design.
     /// `discharged` and `claimed` are checked against **`call_obligations`**,
-    /// the `DirectCall ∪ ComposedCall` subset the candidate ledger derives —
+    /// the `DirectCall ∪ ComposedCall ∪ ContextTransfer` subset the candidate
+    /// ledger derives —
     /// so an `InlineNoCall` member is deliberately unclaimed and undischarged
     /// and is not an error, while an `InlineNoCall` member that WAS claimed
     /// still is.
@@ -9888,14 +10025,15 @@ impl ContinuationClaimLedger {
     /// consumption and never becomes a direct call, so an "every obligation
     /// became one direct call" reading would exclude a legal member of the very
     /// representation this documents. Set equality says each obligation is
-    /// answered in one of the two forms somewhere in the artifact, and no
+    /// answered in one of the three forms somewhere in the artifact, and no
     /// non-obligation is answered. The separate Function-local token lattice
     /// enforces at most one enter/receipt on each reachable runtime path.
     ///
     /// ⛔ Equality is asserted between sets, not between counts. Two sets of the
     /// same size can differ, and a length comparison here would pass for a
     /// population that swapped one token for another.
-    /// `D2` — `call_obligations` is the derived `DirectCall ∪ ComposedCall`
+    /// `D2` — `call_obligations` is the derived
+    /// `DirectCall ∪ ComposedCall ∪ ContextTransfer`
     /// subset. **The discharge equality's FORM is unchanged**; only the set it
     /// ranges over is the derived subset rather than the full planned
     /// population, which is what lets a candidate that made no call stop being
@@ -10042,11 +10180,10 @@ impl ContinuationClaimLedger {
             }
         }
         // **`D8k` -- THE PARTITION**, since `D2` over the derived subset:
-        // `call obligations = direct-emitted ⊎ composed-consumed`, asserted as
-        // a disjoint union of two sets that
-        // were accumulated from two different kinds of evidence: decoded direct
-        // specialization emissions, and verified composed source-continuation
-        // consumptions.
+        // `call obligations = direct-emitted ⊎ composed-consumed ⊎ transferred`:
+        // the disjoint union of decoded direct specialization emissions,
+        // verified composed source-continuation consumptions, and verified
+        // bracket K-context transfers.
         //
         // ⛔ Not weakened to a count. Two sets of the right total size can still
         // be the wrong sets, and a program that emitted one token directly and
@@ -10055,7 +10192,7 @@ impl ContinuationClaimLedger {
         //
         // ⛔ Disjointness is asserted separately from coverage, because they
         // fail for different reasons: an overlap means one obligation was
-        // answered twice, in two forms; a shortfall means one was never
+        // answered twice, in different forms; a shortfall means one was never
         // answered at all.
         let both = self
             .emitted
@@ -10073,9 +10210,25 @@ impl ContinuationClaimLedger {
                 ),
             ));
         }
+        for (form, other) in [("decoded direct emission", &self.emitted),
+                             ("verified composed consumption", &self.composed)] {
+            let overlap = other.intersection(&self.transferred).count();
+            if overlap != 0 {
+                return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    format!(
+                        "{overlap} causal tokens were discharged BOTH by a {form} and by a \
+                         verified bracket K-context transfer; an identity in both means one \
+                         obligation was answered twice"
+                    ),
+                ));
+            }
+        }
         let discharged = self
             .emitted
-            .union(&self.composed)
+            .iter()
+            .chain(&self.composed)
+            .chain(&self.transferred)
             .cloned()
             .collect::<BTreeSet<_>>();
         // `D2` — the SAME equality, over the derived call-obligation subset.
@@ -10089,10 +10242,11 @@ impl ContinuationClaimLedger {
                 format!(
                     "the discharged continuation call population is not the call-obligation one: \
                  {missing} call obligations were neither directly emitted nor compositionally \
-                 consumed, and {extra} discharged tokens are not call obligations. Direct: {}, \
-                 composed: {}",
+                 consumed nor transferred through a bracket K-context, and {extra} discharged \
+                 tokens are not call obligations. Direct: {}, composed: {}, transferred: {}",
                     self.emitted.len(),
-                    self.composed.len()
+                    self.composed.len(),
+                    self.transferred.len()
                 ),
             ));
         }
@@ -10700,7 +10854,8 @@ pub(super) fn open_continuation_claim_ledger(
 ///
 /// Since `D2`, two global laws rather than one: `resolved = declared =
 /// planned` over the full planner population, and `discharged = claimed =
-/// call_obligations` over the derived `DirectCall ∪ ComposedCall` subset.
+/// call_obligations` over the derived `DirectCall ∪ ComposedCall ∪ ContextTransfer`
+/// subset.
 ///
 /// **Not a per-pass partial:** a pass that discharges nothing is normal, and
 /// only the whole-artifact sets answer whether **every call obligation** was
@@ -11345,6 +11500,7 @@ fn define_unit_body<M: Module>(
     #[cfg(not(test))]
     let unit_trap_authority = None;
     let mut function_local = helpers.declare_in_func(module, &mut func, unit_trap_authority);
+    function_local.verifies_k_transfers = true;
     function_local.grafted_spine_scope =
         Some(GraftedSpineFunctionScope::Predeclared(unit.function));
     let declared_calls = call_edges.declare_in_func(unit.function, module, &mut func)?;
@@ -12012,6 +12168,7 @@ fn define_unit_body<M: Module>(
     // `D8j` — same placement in the ordinary unit-body pass. ⛔ Both passes
     // gate, because a composed discharge can be claimed in either.
     compiler.verify_recorded_composed_discharges(&func, bundle)?;
+    compiler.verify_recorded_k_transfer_discharges(&func, bundle, ContinuationEmissionOwner::Predeclared(unit.function))?;
     #[cfg(test)]
     crate::cranelift_backend::lowering::record_d8j_discharged(
         compiler.function_local.composed_discharges.keys().cloned(),
@@ -12024,6 +12181,13 @@ fn define_unit_body<M: Module>(
             compiler.function_local.composed_discharges.keys().cloned(),
             ContinuationEmissionOwner::Predeclared(unit.function),
         )?;
+        let k_identities = compiler
+            .function_local
+            .k_transfer_discharges
+            .values()
+            .cloned()
+            .collect::<BTreeSet<ContinuationCallIdentity>>();
+        ledger.record_k_transfers(&k_identities, ContinuationEmissionOwner::Predeclared(unit.function))?;
     }
     token_scope.close(compiler, &func)?;
     // `4b` closeout control: verify this function's emissions but never

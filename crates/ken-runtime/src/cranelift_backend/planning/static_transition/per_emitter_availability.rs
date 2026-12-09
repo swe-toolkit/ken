@@ -117,7 +117,7 @@ fn worker_source_slot(
 /// Classify only the two previously fail-closed membership sites. The
 /// original interning path still uses the refusing projection unchanged;
 /// unrelated planner errors in that projection or frame finalization propagate.
-fn point_claim(
+pub(super) fn point_claim(
     plan: &StaticTransitionPlan<'_>,
     unit: &continuations::PlannedContinuationSpecialization,
     source: &ContinuationSourceSlotAuthority,

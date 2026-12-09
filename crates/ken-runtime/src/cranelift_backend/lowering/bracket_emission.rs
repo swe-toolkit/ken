@@ -8,6 +8,7 @@
 use cranelift_frontend::FunctionBuilder;
 
 use super::super::planning::StaticOriginId;
+use super::core::ContinuationDirectEmissionSeat;
 use super::{
     BracketSettlement, BracketSettlementMode, Lowering, LoweringEnvironmentBinding, LoweringOperand,
 };
@@ -30,6 +31,26 @@ impl Lowering<'_> {
         Ok(())
     }
 
+    /// Main's root-Deferred pending-Vis refusal, applied on the local route.
+    /// A root Deferred bracket that settles locally through its verified K
+    /// sits in the same refusal domain as the driver return: no local
+    /// transfer is established inside a pending-Vis frame.
+    pub(super) fn require_root_deferred_local_settlement(
+        &self,
+        region: &BracketSettlement,
+    ) -> Result<(), CraneliftBackendError> {
+        if matches!(region.mode(), BracketSettlementMode::Deferred)
+            && !region.is_nested()
+            && self.function_local.pending_vis_frame.is_some()
+        {
+            return Err(backend_module(
+                LoweringCause::Fragment,
+                "a root Deferred bracket settlement cannot settle locally inside a pending-Vis frame".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn settle_bracket_at_source(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -40,10 +61,9 @@ impl Lowering<'_> {
             Self::bracket_error("an InPlace bracket settlement has no validated response row")
         })?;
         let local_settlement = region.mode() == BracketSettlementMode::InPlace
-            || (region.mode() == BracketSettlementMode::Deferred && region.is_nested());
-        if !local_settlement || row.vis_origin() != region.settlement()
-            || lowered_args.len() != 2
-        {
+            || (region.mode() == BracketSettlementMode::Deferred && region.is_nested())
+            || region.k_transfer_pair().is_some();
+        if !local_settlement || row.vis_origin() != region.settlement() || lowered_args.len() != 2 {
             return Err(Self::bracket_error(
                 "a bracket settlement has no exact binary Construct and row",
             ));
@@ -114,6 +134,128 @@ impl Lowering<'_> {
         self.bracket_ledger
             .consume_resume(region.id(), region.resume())?;
         Ok(settled)
+    }
+
+    pub(super) fn transfer_bracket_k(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        region: &BracketSettlement,
+        body: StaticOriginId,
+        k_env: &[LoweringEnvironmentBinding],
+        settlement_env: &[LoweringEnvironmentBinding],
+    ) -> Result<Option<LoweringOperand>, CraneliftBackendError> {
+        let Some(claims) = region.k_transfer_claims() else { return Ok(None) };
+        if !region.row().is_some_and(|row| row.k_body_origin() == body) {
+            return Err(Self::bracket_error("a bracket transfer does not name its exact K body"));
+        }
+        let inputs = k_env.iter().map(|binding| match binding {
+            LoweringEnvironmentBinding::Value(value) => Ok(value.clone()),
+            LoweringEnvironmentBinding::StaticWorker(_) => Err(Self::bracket_error(
+                "a bracket K transfer contains a non-value binding")),
+        }).collect::<Result<Vec<_>, _>>()?;
+        let pair = region.k_transfer_pair().ok_or_else(||
+            Self::bracket_error("a bracket K transfer has no checked causal identity"))?;
+        self.call_declared_context_at_seat(
+            builder, pair, body, &inputs,
+            ContinuationDirectEmissionSeat {
+                producer_result_origin: pair.0.producer_result_origin(),
+                emission_origin: region.settlement(),
+            },
+            region.k_placement(), claims, settlement_env,
+        ).map(Some)
+    }
+
+    /// Reconcile the finished call stream with S's checked transfer pairs.
+    /// Until this gate succeeds, the pending records can only suppress a
+    /// detached residual locally; they cannot authorize a published function.
+    pub(super) fn verify_recorded_k_transfer_discharges(
+        &mut self,
+        func: &cranelift_codegen::ir::Function,
+        bundle: &super::units::UnitBundle,
+        emission_owner: super::ContinuationEmissionOwner,
+    ) -> Result<(), CraneliftBackendError> {
+        use cranelift_codegen::ir::{ExternalName, InstructionData};
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let pairs: Vec<_> = self.bracket_view.regions()
+            .filter_map(BracketSettlement::k_transfer_pair).collect();
+        let pending = std::mem::take(&mut self.function_local.pending_k_transfer_discharges);
+        let carried = std::mem::take(&mut self.function_local.carried_invocation_emissions);
+        if pairs.is_empty() && pending.is_empty() && carried.is_empty() {
+            return Ok(());
+        }
+        let targets = pairs.iter().map(|(_, context)| {
+            bundle.context(*context).ok_or_else(||
+                Self::bracket_error("a checked bracket K context was not declared"))
+        }).collect::<Result<BTreeSet<_>, _>>()?;
+        let mut carried_insts = BTreeSet::new();
+        for (record, inst) in &carried {
+            if self.static_transition_plan.carried_invocation_context(
+                record.continuation_origin, record.recursive_position, record.body_origin,
+            )? != Some(record.context) {
+                return Err(Self::bracket_error("a carried-invocation context call does not resolve to its planner binding"));
+            }
+            let callee = bundle.context(record.context).ok_or_else(||
+                Self::bracket_error("a carried-invocation context was not declared"))?;
+            if func.layout.inst_block(*inst).is_none()
+                || Self::decode_direct_callee(func, *inst)? != callee
+            {
+                return Err(Self::bracket_error("a carried-invocation record does not name its finished context call"));
+            }
+            carried_insts.insert(*inst);
+        }
+        let mut calls = BTreeMap::new();
+        for block in func.layout.blocks() {
+            for inst in func.layout.block_insts(block) {
+                let InstructionData::Call { func_ref, .. } = func.dfg.insts[inst] else { continue };
+                let ExternalName::User(name) = func.dfg.ext_funcs[func_ref].name else { continue };
+                // Imported helpers can be in another namespace. Only module
+                // function names can name a generated context.
+                if func.params.user_named_funcs()[name].namespace != 0 {
+                    continue;
+                }
+                let callee = Self::decode_direct_callee(func, inst)?;
+                if targets.contains(&callee) && !carried_insts.contains(&inst) {
+                    calls.insert(inst, callee);
+                }
+            }
+        }
+        let mut verified = BTreeMap::new();
+        for record in pending {
+            if carried_insts.contains(&record.inst) {
+                return Err(Self::bracket_error("a bracket K context call is claimed by two relations"));
+            }
+            if pairs.iter().filter(|(identity, context)|
+                *identity == &record.identity && *context == record.context).count() != 1
+            {
+                return Err(Self::bracket_error("a recorded bracket K discharge has no unique planner transfer pair"));
+            }
+            let callee = bundle.context(record.context).ok_or_else(||
+                Self::bracket_error("a recorded bracket K context was not declared"))?;
+            if calls.remove(&record.inst) != Some(callee) {
+                return Err(Self::bracket_error("a recorded bracket K discharge does not name its finished context call"));
+            }
+            if emission_owner != record.identity.emission_owner() {
+                return Err(Self::bracket_error("a recorded bracket K discharge belongs to another emitter"));
+            }
+            verified.insert(record.inst, record.identity);
+        }
+        if !calls.is_empty() {
+            return Err(Self::bracket_error("a finished bracket K context call has no recorded discharge"));
+        }
+        for (inst, identity) in &verified {
+            self.record_checked_call_token_inst(
+                func, super::frame_validation::FrameEventKind::Activation, identity, *inst,
+            )?;
+            self.record_checked_call_token_inst(
+                func, super::frame_validation::FrameEventKind::Receipt, identity, *inst,
+            )?;
+            if let Some(ledger) = self.continuation_candidates.as_mut() {
+                ledger.settle(identity, super::units::CandidateDisposition::ContextTransfer)?;
+            }
+        }
+        self.function_local.k_transfer_discharges = verified;
+        Ok(())
     }
 
     fn bracket_error(message: &str) -> CraneliftBackendError {

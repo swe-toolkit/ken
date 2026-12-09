@@ -2636,6 +2636,13 @@ impl<'a> Lowering<'a> {
                 if identity.emission_owner() != owner
                     || !dead_all.contains(&producer)
                     || self.continuation_candidate_is_consumed(&identity)
+                    // Provisional, like the pending composed half inside
+                    // `continuation_candidate_is_consumed`: a locally settled bracket
+                    // transfer is verified against its finished K call by
+                    // `verify_recorded_k_transfer_discharges`, or the function is refused
+                    // before definition.
+                    || self.function_local.pending_k_transfer_discharges.iter()
+                        .any(|record| record.identity == identity)
                 {
                     continue;
                 }

@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::closure::CaseEmissionStatus;
-use super::continuations::ContinuationEmissionOwner;
+use super::continuations::{ContinuationCallIdentity, ContinuationEmissionOwner};
 use super::{planner_capacity_error, planner_error, CraneliftBackendError, StaticOriginId,
     StaticTransitionPlan};
 use crate::{CheckedBracketMarkRole, CheckedBracketRegionMarker,
@@ -185,6 +185,9 @@ pub(in crate::cranelift_backend) struct BracketSettlement {
     /// Where the row's K call is emitted, read once from the placement
     /// authority. The settlement gate compares against this alone.
     k_placement: Option<ContinuationEmissionOwner>,
+    /// An owner-less root performs the release here but enters K through its
+    /// existing generated context, rather than emitting the body a second time.
+    k_transfer_claims: Option<Vec<super::continuations::ContinuationEnvironmentClaim>>,
     /// Every returned-exit owner at the nearest region, own or ancestor, that
     /// has any. Each one returns into this one settlement.
     response_owners: BTreeSet<super::responses::StaticResponseContinuationId>,
@@ -193,6 +196,16 @@ pub(in crate::cranelift_backend) struct BracketSettlement {
 impl BracketSettlement {
     pub(in crate::cranelift_backend) fn id(&self) -> BracketSettlementId { self.id }
     pub(in crate::cranelift_backend) fn is_nested(&self) -> bool { self.parent.is_some() }
+    pub(in crate::cranelift_backend) fn k_transfer_claims(&self)
+        -> Option<&[super::continuations::ContinuationEnvironmentClaim]> {
+        self.k_transfer_claims.as_deref()
+    }
+    pub(in crate::cranelift_backend) fn k_transfer_pair(&self)
+        -> Option<(&ContinuationCallIdentity, super::continuations::ContinuationContextId)> {
+        let row = self.row.as_ref()?;
+        self.k_transfer_claims.as_ref()?;
+        Some((row.k_identity(), row.k_context()))
+    }
     pub(in crate::cranelift_backend) fn settlement(&self) -> StaticOriginId { self.settlement }
     pub(in crate::cranelift_backend) fn k_placement(&self) -> Option<ContinuationEmissionOwner> { self.k_placement }
     pub(in crate::cranelift_backend) fn clause_origin(&self) -> Option<StaticOriginId> { self.clause_origin }
@@ -280,10 +293,8 @@ impl BracketSettlementControlView {
                 mode
             };
             let row = plan.bracket_rows.get(&region.id).cloned();
-            // A nested Deferred region settles at its own marked S only when
-            // a checked continuation row names this same Vis and identity.
-            // Root Deferred retains the driver route; it cannot borrow this
-            // local settlement just because its source has an ancestor.
+            // Every checked continuation row settles at its own marked S.
+            // Only a root with an Inline context and no row keeps the driver route.
             if mode == BracketSettlementMode::Deferred && region.parent.is_some()
                 && !matches!((&region.context, &row),
                     (BracketResponseContextKey::Continuation(identity), Some(row))
@@ -303,11 +314,48 @@ impl BracketSettlementControlView {
                 .as_ref()
                 .map(|row| plan.k_emission_placement(row.k_identity()))
                 .transpose()?;
+            let k_transfer_claims = match (&row, k_placement) {
+                (Some(row), Some(emitter @ ContinuationEmissionOwner::Predeclared(_)))
+                    if mode == BracketSettlementMode::Deferred && region.parent.is_none() =>
+                {
+                    let body = row.k_body_origin();
+                    let contexts = plan.continuation_contexts()?;
+                    let mut matching = contexts.iter().filter(|context|
+                        context.worker_body_origin() == body);
+                    let context = matching.next().ok_or_else(||
+                        planner_error("a root bracket K has no generated context"))?;
+                    if matching.next().is_some() || context.id() != row.k_context()
+                        || context.enclosing_specialization() != row.k_specialization()
+                        || !plan.template_only_worker_bodies()?.contains(&body)
+                    {
+                        return Err(planner_error("a root bracket K has no unique context emission"));
+                    }
+                    plan.continuation_context_parameter_members(row.k_context())?;
+                    let units = &plan.continuation_specializations;
+                    let unit = units.get(row.k_specialization().0 as usize)
+                        .ok_or_else(|| planner_error("a bracket K has no selecting specialization"))?;
+                    let frame = super::continuations::emitter_frame_for_owner(units, emitter)?;
+                    let captures = context.captures()?;
+                    if captures.len() != context.header().captures as usize {
+                        return Err(planner_error("a bracket K has an incomplete Capture run"));
+                    }
+                    Some(captures.iter().map(|capture| {
+                        super::per_emitter_availability::point_claim(
+                            plan, unit, &capture.requested_source_slot(), region.settlement, &frame,
+                        )?.map_err(|reason| planner_error(format!(
+                            "a root bracket K capture {} is unavailable at S: {reason:?}",
+                            capture.ordinal,
+                        )))
+                    }).collect::<Result<Vec<_>, _>>()?)
+                }
+                _ => None,
+            };
             if view.regions.insert(region.id, BracketSettlement {
                 id: region.id, parent: region.parent,
                 settlement: region.settlement, clause_origin, clause_scrutinee,
                 body_exit: region.body_exit, outcome_merge: region.outcome_merge,
-                resume: region.resume, mode, row, k_placement, response_owners: owners,
+                resume: region.resume, mode, row, k_placement, k_transfer_claims,
+                response_owners: owners,
             }).is_some() {
                 return Err(planner_error("two bracket regions share one identity"));
             }

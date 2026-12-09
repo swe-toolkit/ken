@@ -87,6 +87,7 @@ pub(crate) use artifact::api::{
 pub use lowering::joins::with_owner_vis_join_consumed;
 #[cfg(feature = "px8-ds-test-support")]
 pub use lowering::units::{
+    with_context_transfer_settlement_observations, ContextTransferSettlementObservation,
     retained_unit_call_target_mutation_is_exact,
     static_response_caller_retarget_mutation_is_exact,
     result_contract_layer_mutation_is_exact, with_result_contract_layer_mutation,

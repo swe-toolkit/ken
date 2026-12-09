@@ -136,3 +136,26 @@ fn buffered_copy_resumes_after_outer_bracket_settlement() {
         assert_eq!(fs::read(root.path().join("src/a.txt")).unwrap(), input);
     }
 }
+
+/// Durable invariant. Forcing P-copy to Deferred must refuse local root
+/// settlement inside a pending-Vis frame on the expression Construct route.
+#[test]
+#[ignore = "run with RT_RECUT_FORCE_DEFERRED=1 and ken-runtime/px8-ds-test-support"]
+fn forced_deferred_copy_local_settlement_refuses_inside_pending_vis_frame() {
+    assert!(std::env::var_os("RT_RECUT_FORCE_DEFERRED").is_some(),
+        "forced Deferred refusal needs its explicit test-support gate");
+    let scratch = tempfile::tempdir().unwrap();
+    let artifacts = tempfile::tempdir_in(scratch.path()).unwrap();
+    let built = native_build("P-copy.ken", scratch.path(), artifacts.path());
+    let diagnostic = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        built.status.code().is_some_and(|code| code != 0),
+        "expected a native-build refusal, got {built:?}"
+    );
+    assert!(
+        diagnostic.contains(
+            "a root Deferred bracket settlement cannot settle locally inside a pending-Vis frame"
+        ),
+        "expected the exact forced-Deferred refusal, got {diagnostic}"
+    );
+}

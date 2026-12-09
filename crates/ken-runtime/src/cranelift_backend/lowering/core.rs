@@ -6542,7 +6542,7 @@ impl<'a> Lowering<'a> {
         let resumed = self.call_declared_context(
             builder, route.context, body, &k_inputs, None, Some(&route.capture_claims),
             Some(&record),
-        )?;
+        )?.0;
         self.lower_computational_match_value_composed(
             builder, RoutedAnswer::direct(resumed), eliminators,
         )
@@ -7621,13 +7621,18 @@ impl<'a> Lowering<'a> {
                 BracketSettlementMode::InPlace if handler_owned_deferred_response_mutation_applies(
                     HandlerOwnedDeferredResponseMutation::SuppressBracketInPlaceContinuation,
                 ) => {}
-                BracketSettlementMode::InPlace => {
+                BracketSettlementMode::InPlace | BracketSettlementMode::Deferred if region.row().is_some() => {
+                    self.require_root_deferred_local_settlement(&region)?;
                     let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
                         std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
                         std::ops::ControlFlow::Continue(args) => args,
                     };
                     let (body, env) =
                         self.settle_bracket_at_source(builder, &region, &lowered_args)?;
+                    if let Some(value) = self.transfer_bracket_k(builder, &region, body, &env, producer_env)? {
+                        let value = self.continue_joined_operand(builder, value, Some(eliminators))?;
+                        return Ok(ProducerTrampolineStep::ordinary(value));
+                    }
                     return Ok(ProducerTrampolineStep::Continue(Box::new(
                         ProducerTrampolineWork::LexicalK {
                             body,
@@ -7636,19 +7641,10 @@ impl<'a> Lowering<'a> {
                         },
                     )));
                 }
-                BracketSettlementMode::Deferred if region.is_nested() => {
-                    let lowered_args = match self.lower_construct_arguments(builder, static_origin, args, producer_env)? {
-                        std::ops::ControlFlow::Break(dead) => return Ok(ProducerTrampolineStep::ordinary(dead)),
-                        std::ops::ControlFlow::Continue(args) => args,
-                    };
-                    let (body, env) =
-                        self.settle_bracket_at_source(builder, &region, &lowered_args)?;
-                    return Ok(ProducerTrampolineStep::Continue(Box::new(
-                        ProducerTrampolineWork::LexicalK {
-                            body, env, eliminators: eliminators.to_vec(),
-                        },
-                    )));
-                }
+                BracketSettlementMode::InPlace => return Err(backend_module(
+                    LoweringCause::PlannerInvariant,
+                    "an InPlace bracket has no response row".to_string(),
+                )),
                 BracketSettlementMode::Deferred => {
                     self.require_deferred_settlement_driver()?;
                     self.bracket_ledger.consume_settlement(region.id(), region.mode(),
@@ -11036,7 +11032,7 @@ impl<'a> Lowering<'a> {
     ///
     /// ⛔ **Root provenance is not consulted.** Both root arms are lawful here;
     /// what must hold is that the claim names *this* seat or *this* frame.
-    fn resolve_direct_emission_claim(
+    pub(super) fn resolve_direct_emission_claim(
         &self,
         requested: &ContinuationSourceSlotAuthority,
         views: ContinuationAvailabilityViews,
@@ -13343,6 +13339,11 @@ impl<'a> Lowering<'a> {
                         .composed_discharges
                         .contains_key(&edge.identity)
                     && !claimed
+                    // Like the composed claim above, this suppresses a residual
+                    // before verification only because publication subsequently
+                    // verifies the actual K transfer instruction, or refuses.
+                    && !self.function_local.pending_k_transfer_discharges.iter()
+                        .any(|record| record.identity == edge.identity)
                     && !self.function_local.statically_unselected_calls.contains(&edge.identity)
             })
             .collect::<Vec<_>>();
@@ -13498,9 +13499,12 @@ impl<'a> Lowering<'a> {
         else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ContinuationSpecialization",
-                "a projected causal call reached the detached-result seat with a unit result that \
+                format!("a projected causal call reached the detached-result seat with a unit result that \
                  is not a specialized constructor, so the planned producer constructor it must \
-                 replace is not present",
+                 replace is not present; owner={:?}; function={:?}; edge={:?}/{:?}/{:?}; operand={}",
+                    self.defining_emission_owner, self.defining_function_id,
+                    edge.producer_construct_origin, edge.producer_result_origin, edge.identity.target(),
+                    match &lowered { LoweringOperand::Carried(_) => "Carried", LoweringOperand::Residual(_) => "Residual", _ => "Specialized-nonconstructor" }),
             ));
         };
         let planned_identity = self
@@ -17638,7 +17642,8 @@ impl<'a> Lowering<'a> {
             BracketSettlementMode::InPlace if handler_owned_deferred_response_mutation_applies(
                 HandlerOwnedDeferredResponseMutation::SuppressBracketInPlaceContinuation,
             ) => ConstructBracketEntry::Unmarked,
-            BracketSettlementMode::InPlace => ConstructBracketEntry::Done(Box::new((|| {
+            BracketSettlementMode::InPlace | BracketSettlementMode::Deferred if region.row().is_some() => ConstructBracketEntry::Done(Box::new((|| {
+                self.require_root_deferred_local_settlement(&region)?;
                 let lowered_args = args.iter().enumerate()
                     .map(|(position, arg)| {
                         let arg = self.child_occurrence(static_origin, position, arg)?;
@@ -17647,22 +17652,16 @@ impl<'a> Lowering<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let (body, k_env) =
                     self.settle_bracket_at_source(builder, &region, &lowered_args)?;
+                if let Some(value) = self.transfer_bracket_k(builder, &region, body, &k_env, env)? {
+                    return Ok(value);
+                }
                 let k_body = self.retained_body_occurrence(body)?;
                 self.lower_expr(builder, k_body, &k_env)
             })())),
-            BracketSettlementMode::Deferred if region.is_nested() =>
-                ConstructBracketEntry::Done(Box::new((|| {
-                    let lowered_args = args.iter().enumerate()
-                        .map(|(position, arg)| {
-                            let arg = self.child_occurrence(static_origin, position, arg)?;
-                            self.lower_expr(builder, arg, env)
-                        })
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let (body, k_env) =
-                        self.settle_bracket_at_source(builder, &region, &lowered_args)?;
-                    let k_body = self.retained_body_occurrence(body)?;
-                    self.lower_expr(builder, k_body, &k_env)
-                })())),
+            BracketSettlementMode::InPlace => ConstructBracketEntry::Done(Box::new(Err(backend_module(
+                LoweringCause::PlannerInvariant,
+                "an InPlace bracket has no response row".to_string(),
+            )))),
             BracketSettlementMode::Deferred => {
                 let claim = self.require_deferred_settlement_driver().and_then(|()| {
                     self.bracket_ledger.consume_settlement(
@@ -19315,9 +19314,9 @@ enum ContinuationImmediateRoot {
 /// at another, so the consumer carries its own seat and refuses a claim keyed
 /// elsewhere.
 #[derive(Clone, Copy, Debug)]
-struct ContinuationDirectEmissionSeat {
-    producer_result_origin: StaticOriginId,
-    emission_origin: StaticOriginId,
+pub(super) struct ContinuationDirectEmissionSeat {
+    pub(super) producer_result_origin: StaticOriginId,
+    pub(super) emission_origin: StaticOriginId,
 }
 
 /// The index a claim carries, whichever environment it names. **Mutation

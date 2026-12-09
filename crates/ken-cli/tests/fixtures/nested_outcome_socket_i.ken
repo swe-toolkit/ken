@@ -1,0 +1,49 @@
+program capabilities FS ANone, Net Loopback
+
+import Data.Vector.Vector (Vec, VNil, VCons)
+
+import Capability.Console.Text (write)
+
+import Capability.Net.Stream (socket_ipv4, SocketAddress, with_socket_listener)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBracketResult)
+
+const local4 : SocketAddress =
+  socket_ipv4
+    (VCons
+      UInt8
+      (Suc (Suc (Suc Zero)))
+      (127 : UInt8)
+      (VCons
+        UInt8
+        (Suc (Suc Zero))
+        (0 : UInt8)
+        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    (0 : UInt16)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+proc say (text : Bytes) : HostIO ANone Unit visits [Console] =
+  host_bind ANone (Result IOError Unit) Unit (host_console ANone (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure ANone Unit MkUnit)
+
+proc seq (first : HostIO ANone Unit) (rest : HostIO ANone Unit) : HostIO ANone Unit visits [Net, Console] =
+  host_bind ANone Unit Unit first (λ_. rest)
+
+proc sock_ignore (cap : Cap ANone) : HostIO ANone Unit visits [Net, Console] =
+  host_bind ANone (Result ResourceError (ResourceBracketResult Unit Unit)) Unit
+    (with_socket_listener ANone Unit Unit cap local4 (λlistener. host_pure ANone (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+    (λ_. say (t "sock after"))
+
+proc run (cap : Cap ANone) : HostIO ANone Unit visits [Net, Console] =
+  seq (sock_ignore cap) (say (t "done"))
+
+proc main (_input : ProcessInput) (caps : ProgramCaps ANone) : HostIO ANone ExitCode visits [Net, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind ANone Unit ExitCode (run cap) (λ_. host_pure ANone ExitCode ExitCode.Success)
+  }

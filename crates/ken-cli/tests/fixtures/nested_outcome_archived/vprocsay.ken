@@ -1,0 +1,41 @@
+program capabilities FS AFull, Process
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Child (spawn_plan, withChild)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBracketBodyAndReleaseError)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
+  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure AFull Unit MkUnit)
+
+fn tag (outcome : Result ResourceError (ResourceBracketResult Unit Unit)) : Bytes =
+  match outcome {
+    Err _ ↦ (t "acquire-err");
+    Ok bracket ↦
+      match bracket {
+        ResourceBracketOk _ ↦ (t "ok");
+        ResourceBracketBodyError _ ↦ (t "body-err");
+        ResourceBracketReleaseError _ ↦ (t "release-err");
+        ResourceBracketBodyAndReleaseError _ _ ↦ (t "both-err")
+      }
+  }
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [Process, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+        (withChild AFull Unit Unit cap (spawn_plan (bytes_encode "/bin/true") (Cons Bytes (bytes_encode "zero") (Nil Bytes))) (λchild. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit)))
+        (λoutcome. host_bind AFull Unit ExitCode (say (bytes_concat (t "proc bracket ") (tag outcome))) (λ_. host_pure AFull ExitCode ExitCode.Success))
+  }

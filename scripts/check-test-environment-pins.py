@@ -21,6 +21,7 @@ ALLOWED: tuple[tuple[str, str, str, str], ...] = (
     # Fixture inputs/configuration, not observed environment IDs.
     ("crates/ken-cli/tests/rt_escape_second_resource_native.rs", "128", "fixture input value", "source-owned resource profile nodes/words"),
     ("crates/ken-cli/tests/rt_escape_second_resource_native.rs", "512", "fixture input value", "source-owned resource profile words"),
+    ("crates/ken-cli/tests/rt_escape_second_resource_native.rs", "4096", "fixture input value", "ample invocation node limit for measuring the witness's high-water mark"),
     ("crates/ken-cli/tests/rt_escape_second_resource_native.rs", "18446744073709551615", "fixture input value", "Ken source u64::MAX input"),
     # Stored pre-W3 core vectors are not recompiled from the current prelude.
     ("crates/ken-elaborator/src/checked_core.rs", "0x3c35_abb3_d8de_b8ea", "stored-artifact vector", "pre-W3 stored core fixture"),

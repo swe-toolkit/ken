@@ -130,3 +130,29 @@ spec change.
   The Architect's depth-1 closure ruling `evt_3qncmsykb5k38` governs the
   next step: measure instruction provenance first, then partition per
   instruction. No implementation before that measurement returns.
+- **Forced Deferred residual** (Architect `evt_7a56nemvgxa9`). Forced
+  Deferred depth 2/3 now refuse at the local pending-Vis guard (caller
+  7539); supporting Deferred local settlement there is out of scope.
+- **Driver-guard residual.**
+  - Population: the driver arms at core.rs 7564/17493 fire only for root
+    Inline-context Deferred regions (`from_plan`, per `evt_3vteb7f5tsbhy`).
+  - The forced-only part of that population (Inline roots with
+    `bracket_exits` owners) exists only under feature-gated test support.
+    Production refuses it at planning.
+  - The bounded 9/11 sample (`evt_3razg5xyk74rb`) observed zero guard hits
+    but did not count planned preconditions.
+  - The guard is unreached in what was measured, and reachability is
+    unmeasured. It is not claimed dead.
+
+## Residuals
+
+- Expression rowful bracket arm (lowering core.rs caller at 17473): MEASURED
+  detection gap. Reverting that arm alone compiles and leaves all 23 named
+  AC-1 selections green; reverting the producer rowful arm (caller 7538) reds
+  the five I rows on chronology only. No named row is claimed to witness the
+  expression route, and the route is not claimed dead. The T rows are parity
+  witnesses only; they stay green under both reverts.
+- Static selection excludes S2570 case 1, S2045 case 1, and S4090/S4793
+  case 0 on both measured tips, while live lowering emits under each case.
+  The discrepancy is unexplained; these cases are not claimed dead.
+  See the Architect ruling `evt_wn7h8375fr6f`.

@@ -43,6 +43,12 @@ struct Differential {
 }
 
 #[cfg(target_os = "linux")]
+struct MeasuredDifferential {
+    diff: Differential,
+    region_end: Option<ken_host::ActivationRegionEndV1>,
+}
+
+#[cfg(target_os = "linux")]
 fn output_dir(name: &str) -> tempfile::TempDir {
     let prefix = format!("ken-rtescape-{name}-");
     tempfile::Builder::new().prefix(&prefix).tempdir().unwrap()
@@ -66,6 +72,40 @@ fn differential_with_profile(
     source: &str,
     profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
 ) -> Differential {
+    differential_with_native_runner(case, source, profile, |artifact, options| {
+        ken_runtime::run_bound_process_effect_observation(artifact, options)
+            .map(|observation| (observation, None))
+    })
+    .diff
+}
+
+#[cfg(target_os = "linux")]
+fn measured_differential_with_profile(
+    case: &str,
+    source: &str,
+    profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
+) -> MeasuredDifferential {
+    differential_with_native_runner(case, source, profile, |artifact, options| {
+        ken_runtime::run_bound_process_effect_observation_with_region_end(artifact, options, &[])
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn differential_with_native_runner(
+    case: &str,
+    source: &str,
+    profile: ken_runtime::boundary_resource_profile::BoundaryResourceProfileV3,
+    run_native: impl FnOnce(
+        &ken_runtime::BoundProcessExecutableArtifact,
+        &ken_runtime::NativeEffectRunOptionsV1,
+    ) -> Result<
+        (
+            ken_runtime::EffectObservation,
+            Option<ken_host::ActivationRegionEndV1>,
+        ),
+        ken_runtime::NativeEffectRunErrorV1,
+    >,
+) -> MeasuredDifferential {
     let root = output_dir(case);
     std::fs::write(root.path().join("held.bin"), b"held resource").unwrap();
 
@@ -78,7 +118,8 @@ fn differential_with_profile(
                         ken_cli::build_native_program_with_roots(
                             source,
                             ken_cli::SourceFormat::Ken,
-        &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")],
+                            &[std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                                .join("../../catalog/packages")],
                             &format!("rt_escape_{}", case.replace('-', "_")),
                             root.path(),
                             profile,
@@ -89,7 +130,7 @@ fn differential_with_profile(
         );
     let output =
         output.unwrap_or_else(|error| panic!("{case}: reaches linked native lowering: {error:?}"));
-    let native = ken_runtime::run_bound_process_effect_observation(
+    let (native, region_end) = run_native(
         &output.artifact,
         &ken_runtime::NativeEffectRunOptionsV1 {
             arguments: Vec::new(),
@@ -112,12 +153,15 @@ fn differential_with_profile(
     )
     .unwrap_or_else(|error| panic!("{case}: source runs in interpreter: {error:?}"));
 
-    Differential {
-        interpreted,
-        native,
-        ret_key_applications: applications,
-        ret_sink_assessments: assessments,
-        ret_sink_installs: installs,
+    MeasuredDifferential {
+        diff: Differential {
+            interpreted,
+            native,
+            ret_key_applications: applications,
+            ret_sink_assessments: assessments,
+            ret_sink_installs: installs,
+        },
+        region_end,
     }
 }
 
@@ -594,12 +638,12 @@ fn escape_file_then_two_reads() -> String {
     source
 }
 
-/// Promise class: normative compatibility vector for the declared invocation
-/// node limit. MEASURED: this checked, effect-bearing escape/read source with
-/// one extra read has a typed native Nodes(64→65) terminal and an interpreter
-/// effect prefix; changing only the node limit to 65 restores full parity.
-/// CLAIMED: generated allocation status reaches the owner-backed terminal.
-/// THE GAP: one witness does not cover other resources or every generated edge.
+/// Promise class: durable invariant for the declared invocation node limit.
+/// MEASURED: a typed Invocation/Nodes terminal one below this source's measured
+/// node high-water mark, an interpreter effect prefix there, and full parity
+/// at the mark. CLAIMED: generated allocation status reaches the owner-backed
+/// terminal. THE GAP: one witness does not cover other resources or every
+/// generated edge.
 #[cfg(target_os = "linux")]
 #[test]
 fn region_capacity_escape_second_read_reports_typed_invocation_nodes() {
@@ -607,7 +651,33 @@ fn region_capacity_escape_second_read_reports_typed_invocation_nodes() {
         let source = escape_file_then_two_reads();
         let profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
         assert_eq!(profile.invocation.nodes, 64);
-        let at_limit = differential_with_profile("region-node-64", &source, profile);
+
+        // Counts are monotonic, so the normal-return end count is the
+        // activation's invocation-node high-water mark.
+        let mut ample = profile;
+        ample.invocation.nodes = 4096;
+        let measured = measured_differential_with_profile("region-node-ample", &source, ample);
+        assert_native_matches_interpreter("region-node-ample", &measured.diff);
+        assert_eq!(measured.diff.native.exit_status, 0);
+        let need = measured
+            .region_end
+            .expect("normal return records region end")
+            .invocation
+            .nodes;
+        assert!(need >= 2, "witness must allocate: {need}");
+        let need_limit = usize::try_from(need).unwrap();
+        eprintln!("region capacity witness: invocation nodes need={need}");
+
+        let mut at_need = profile;
+        at_need.invocation.nodes = need_limit;
+        let fits = differential_with_profile("region-node-need", &source, at_need);
+        assert_native_matches_interpreter("region-node-need", &fits);
+        assert_eq!(fits.native.stdout, fits.interpreted.stdout);
+        assert_eq!(fits.native.effect_trace, fits.interpreted.effect_trace);
+
+        let mut tight = profile;
+        tight.invocation.nodes = need_limit - 1;
+        let at_limit = differential_with_profile("region-node-tight", &source, tight);
         assert_eq!(at_limit.interpreted.exit_status, 0);
         assert_eq!(
             at_limit.native.terminal_error,
@@ -615,8 +685,8 @@ fn region_capacity_escape_second_read_reports_typed_invocation_nodes() {
                 ken_runtime::CapacityExhaustedV1 {
                     scope: ken_runtime::CapacityScopeV1::Invocation,
                     resource: ken_runtime::CapacityResourceV1::Nodes,
-                    limit: 64,
-                    requested: 65,
+                    limit: u128::from(need) - 1,
+                    requested: u128::from(need),
                 }
             ))
         );
@@ -628,13 +698,6 @@ fn region_capacity_escape_second_read_reports_typed_invocation_nodes() {
                 .starts_with(&at_limit.native.effect_trace),
             "native effects up to the refusal must be the interpreter prefix"
         );
-
-        let mut roomy = profile;
-        roomy.invocation.nodes = 65;
-        let at_65 = differential_with_profile("region-node-65", &source, roomy);
-        assert_native_matches_interpreter("region-node-65", &at_65);
-        assert_eq!(at_65.native.stdout, at_65.interpreted.stdout);
-        assert_eq!(at_65.native.effect_trace, at_65.interpreted.effect_trace);
     });
 }
 

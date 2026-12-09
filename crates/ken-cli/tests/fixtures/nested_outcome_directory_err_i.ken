@@ -1,0 +1,33 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+import Capability.Filesystem.Authority (FS, withDirectory)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Resource (ResourceBodyResult, ResourceBodyErr, ResourceBracketResult)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
+
+proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
+  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure AFull Unit MkUnit)
+
+proc directory_ignore (cap : Cap AFull) (path : Bytes) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull (Result FileError (ResourceBracketResult Unit Unit)) Unit
+    (withDirectory AFull Unit Unit cap path (λdir. failed))
+    (λ_. say (t "directory after"))
+
+proc seq (first : HostIO AFull Unit) (rest : HostIO AFull Unit) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull Unit Unit first (λ_. rest)
+
+proc run (cap : Cap AFull) : HostIO AFull Unit visits [FS, Console] =
+  seq (directory_ignore cap (t "src"))
+    (say (t "done"))
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind AFull Unit ExitCode (run cap) (λ_. host_pure AFull ExitCode ExitCode.Success)
+  }
