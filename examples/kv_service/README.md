@@ -30,8 +30,12 @@ fragment suffixes are not accepted. For example, `/kv/a` names key `a`.
   members, a negative `replace` (including `-0`), and a `replace` with a
   fraction or exponent (such as `1.0` or `1e0`) return 400 with `{}`.
   These application errors do not close the connection.
+- Any other method on a valid key returns 400 with `{}`. A path outside
+  `/kv/`, or a key that is empty or carries a query or fragment, returns 404
+  with `{}` whatever the method.
 
-The program uses `Protocol.Http1.Message` for HTTP framing and responses and
+The program uses `Protocol.Http1.Message` for HTTP framing and responses,
+`Protocol.Http1.Route` to dispatch GET and PUT under `/kv/`, and
 `Data.Serialization.JsonText` for JSON. The head allowance is 128 bytes and
 the body allowance is 1024 bytes. An HTTP framing refusal
 returns 400 for malformed input, 431 for an oversized head, or 413 for an

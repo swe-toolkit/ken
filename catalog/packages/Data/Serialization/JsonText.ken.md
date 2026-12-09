@@ -31,7 +31,7 @@ proofs follow the scanner. All phases, modes, slots, transition functions and
 proof helpers are private.
 
 ```ken
-import Protocol.Encoding.Varint (Octet, MkOctet)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq)
 
 import Data.Collections.Derived (list_append)
 
@@ -214,25 +214,6 @@ const lower_t : Octet = MkOctet False False True False True True True False
 
 const lower_u : Octet = MkOctet True False True False True True True False
 
-fn byte_eq (a : Octet) (b : Octet) : Bool =
-  match a {
-    MkOctet a0 a1 a2 a3 a4 a5 a6 a7 ↦
-      match b {
-        MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
-          bool_and
-            (bool_eq a0 b0)
-            (bool_and
-              (bool_eq a1 b1)
-              (bool_and
-                (bool_eq a2 b2)
-                (bool_and
-                  (bool_eq a3 b3)
-                  (bool_and
-                    (bool_eq a4 b4)
-                    (bool_and (bool_eq a5 b5) (bool_and (bool_eq a6 b6) (bool_eq a7 b7)))))))
-      }
-  }
-
 fn is_digit (o : Octet) : Bool =
   match o {
     MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
@@ -246,7 +227,9 @@ fn is_digit (o : Octet) : Bool =
   }
 
 fn is_white (o : Octet) : Bool =
-  bool_or (byte_eq o blank) (bool_or (byte_eq o tab) (bool_or (byte_eq o lf) (byte_eq o cr)))
+  bool_or
+    (octet_eq o blank)
+    (bool_or (octet_eq o tab) (bool_or (octet_eq o lf) (octet_eq o cr)))
 
 fn one (o : Octet) : List Octet = Cons Octet o (Nil Octet)
 
@@ -269,21 +252,21 @@ data NumberByte : Type where {
 fn number_byte (o : Octet) : NumberByte =
   match is_digit o {
     True ↦
-      match byte_eq o zero {
+      match octet_eq o zero {
         True ↦ ZeroDigit;
         False ↦ OtherDigit
       };
     False ↦
-      match byte_eq o minus {
+      match octet_eq o minus {
         True ↦ SignByte;
         False ↦
-          match byte_eq o plus {
+          match octet_eq o plus {
             True ↦ PlusByte;
             False ↦
-              match byte_eq o dot {
+              match octet_eq o dot {
                 True ↦ FractionByte;
                 False ↦
-                  match bool_or (byte_eq o lower_e) (byte_eq o upper_e) {
+                  match bool_or (octet_eq o lower_e) (octet_eq o upper_e) {
                     True ↦ ExponentByte;
                     False ↦ OtherByte
                   }
@@ -435,7 +418,7 @@ fn number_suffix (rest : List Octet) : Bool =
   }
 
 fn is_marker (o : Octet) : Bool =
-  bool_or (byte_eq o dot) (bool_or (byte_eq o lower_e) (byte_eq o upper_e))
+  bool_or (octet_eq o dot) (bool_or (octet_eq o lower_e) (octet_eq o upper_e))
 
 fn mark_unless (marked : Bool) (spelling : List Octet) : List Octet =
   match marked {
@@ -899,7 +882,7 @@ fn on_hex (o : Octet) (k : Nibble → Advance) : Advance =
   }
 
 fn expect_byte (o : Octet) (expected : Octet) (yes : Advance) : Advance =
-  match byte_eq o expected {
+  match octet_eq o expected {
     True ↦ yes;
     False ↦ bad o
   }
@@ -928,19 +911,19 @@ fn quoted_step (o : Octet) (mode : QuotedMode) (xs : List Octet) (slot : QuoteSl
   }
 
 fn begin_other (o : Octet) (slot : Slot) : Advance =
-  match byte_eq o quote {
+  match octet_eq o quote {
     True ↦ raw_quotes (Nil Octet) (StringSlot slot);
     False ↦
-      match byte_eq o lbracket {
+      match octet_eq o lbracket {
         True ↦ gap (ArrayStart slot);
         False ↦
-          match byte_eq o lbrace {
+          match octet_eq o lbrace {
             True ↦ gap (ObjectStart slot);
             False ↦
-              match byte_eq o lower_n {
+              match octet_eq o lower_n {
                 True ↦ More (InLiteral null_tail TextNull slot);
                 False ↦
-                  match byte_eq o lower_t {
+                  match octet_eq o lower_t {
                     True ↦ More (InLiteral true_tail (TextBool True) slot);
                     False ↦
                       expect_byte o lower_f (More (InLiteral false_tail (TextBool False) slot))
@@ -956,7 +939,7 @@ fn begin_structural (o : Octet) (slot : Slot) (first_array : Bool) : Advance =
       match is_white o {
         True ↦ gap (ArrayStart slot);
         False ↦
-          match byte_eq o rbracket {
+          match octet_eq o rbracket {
             True ↦ accept (TextArray (Nil JsonText)) slot;
             False ↦ begin_other o (ArraySlot (Nil JsonText) slot)
           }
@@ -993,7 +976,7 @@ fn structural_step (o : Octet) (g : Gap) : Advance =
     ValueGap slot ↦ begin_value (number_byte o) o slot False;
     ArrayStart slot ↦ begin_value (number_byte o) o slot True;
     ArrayAfter xs slot ↦
-      match byte_eq o comma {
+      match octet_eq o comma {
         True ↦ next_value (ArraySlot xs slot);
         False ↦
           expect_byte
@@ -1002,14 +985,14 @@ fn structural_step (o : Octet) (g : Gap) : Advance =
             (accept (TextArray (reverse_onto JsonText xs (Nil JsonText))) slot)
       };
     ObjectStart slot ↦
-      match byte_eq o rbrace {
+      match octet_eq o rbrace {
         True ↦ accept (TextObject (Nil (Pair (List Octet) JsonText))) slot;
         False ↦ begin_key o (Nil (Pair (List Octet) JsonText)) slot
       };
     ObjectKey ms slot ↦ begin_key o ms slot;
     ObjectColon key ms slot ↦ expect_byte o colon (next_value (ObjectSlot key ms slot));
     ObjectAfter ms slot ↦
-      match byte_eq o comma {
+      match octet_eq o comma {
         True ↦ gap (ObjectKey ms slot);
         False ↦
           expect_byte
@@ -2775,8 +2758,9 @@ UTF-8 validation claim.
 
 ## Trust & derivation
 
-`Octet` comes from `Protocol.Encoding.Varint`; the implementation and proofs
-use structural data, list append, Boolean operations, and equality transport.
+`Octet` and its shared comparison `octet_eq` come from
+`Protocol.Encoding.Varint`; the implementation and proofs use structural
+data, list append, Boolean operations, and equality transport.
 Loading the codec adds no trusted identity after its providers are loaded.
 The [elaborator checks](../../../../crates/ken-elaborator/tests/cat_serialization_json_text.rs)
 compare those exact identity sets, walk the checked bodies and transitive

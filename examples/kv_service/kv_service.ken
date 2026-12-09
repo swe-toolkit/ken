@@ -61,7 +61,7 @@ import Protocol.Encoding.Frame
 import Protocol.Encoding.RecordLog
   (Recovery, Recovered, encode_record, encode_log, recover, recover_torn_tail)
 
-import Protocol.Encoding.Varint (Octet, MkOctet, octet_value)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq, octet_value)
 
 import Protocol.Http1.Message
   (Field,
@@ -76,6 +76,8 @@ import Protocol.Http1.Message
     Allowance,
     MkResponse,
     render_response)
+
+import Protocol.Http1.Route (Route, MkRoute, Matched, NotAllowed, NoRoute, lookup)
 
 const empty : Wire = Nil Octet
 
@@ -315,23 +317,7 @@ fn decimal_wire (digits : List Char) : Wire =
     Cons c rest ↦ Cons Octet (octet_of_code (charToInt c)) (decimal_wire rest)
   }
 
-fn octet_eq (a : Octet) (b : Octet) : Bool = eq_int (octet_value a) (octet_value b)
-
 fn wire_eq (a : Wire) (b : Wire) : Bool = list_eq Octet octet_eq a b
-
-fn strip_prefix (prefix : Wire) (input : Wire) : Option Wire =
-  match prefix {
-    Nil ↦ Some Wire input;
-    Cons x rest ↦
-      match input {
-        Nil ↦ None Wire;
-        Cons y tail ↦
-          match octet_eq x y {
-            False ↦ None Wire;
-            True ↦ strip_prefix rest tail
-          }
-      }
-  }
 
 -- Our route accepts a raw path suffix, not a query or a fragment.
 fn key_path (input : Wire) : Bool =
@@ -348,16 +334,27 @@ fn key_path (input : Wire) : Bool =
       }
   }
 
-fn route (target : Wire) : Option Wire =
-  match strip_prefix key_prefix target {
-    Some (Cons o tail) ↦
+-- A key is the nonempty path suffix after the route prefix.
+fn checked_key (rest : Wire) : Option Wire =
+  match rest {
+    Cons o tail ↦
       match key_path (Cons Octet o tail) {
         True ↦ Some Wire (Cons Octet o tail);
         False ↦ None Wire
       };
-    Some Nil ↦ None Wire;
-    None ↦ None Wire
+    Nil ↦ None Wire
   }
+
+data KvHandler = KvGet | KvPut
+
+const kv_routes : List (Route KvHandler) =
+  Cons
+    (Route KvHandler)
+    (MkRoute KvHandler get_method key_prefix KvGet)
+    (Cons
+      (Route KvHandler)
+      (MkRoute KvHandler put_method key_prefix KvPut)
+      (Nil (Route KvHandler)))
 
 -- JsonText.read returns the untouched suffix. Only JSON whitespace may
 -- remain; the decoder itself owns all JSON grammar and spelling decisions.
@@ -534,27 +531,46 @@ fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
         }
   }
 
+fn dispatch (handler : KvHandler) (key : Wire) (body : Wire) (entries : Store) : Answer =
+  match handler {
+    KvGet ↦ get_key key entries;
+    KvPut ↦ put_key key body entries
+  }
+
+-- The route table finds the handler; this service keeps its own key check
+-- and status policy. An unknown path or a refused key is Missing, and
+-- another method on a valid key is BadRequest.
+fn routed (request : Request) (body : Wire) (entries : Store) : Answer =
+  match lookup KvHandler kv_routes request {
+    Matched handler rest ↦
+      match checked_key rest {
+        None ↦ error_answer Missing;
+        Some key ↦ dispatch handler key body entries
+      };
+    NotAllowed _ rest _ ↦
+      match checked_key rest {
+        None ↦ error_answer Missing;
+        Some _ ↦ error_answer BadRequest
+      };
+    NoRoute ↦ error_answer Missing
+  }
+
+-- The empty prefix matches every target, so this table matches every PUT.
+const any_put : List (Route KvHandler) =
+  Cons (Route KvHandler) (MkRoute KvHandler put_method empty KvPut) (Nil (Route KvHandler))
+
+-- After a log failure the service is read-only: every PUT, whatever its
+-- target, is refused with LogFailure before routing. Other methods route.
 fn answer_request (request : Request) (entries : Store) (latched : Bool) : Answer =
   match request {
-    MkRequest method target _ body ↦
-      match wire_eq method put_method {
+    MkRequest _ _ _ body ↦
+      match latched {
+        False ↦ routed request body entries;
         True ↦
-          match latched {
-            True ↦ error_answer LogFailure;
-            False ↦
-              match route target {
-                None ↦ error_answer Missing;
-                Some key ↦ put_key key body entries
-              }
-          };
-        False ↦
-          match route target {
-            None ↦ error_answer Missing;
-            Some key ↦
-              match wire_eq method get_method {
-                True ↦ get_key key entries;
-                False ↦ error_answer BadRequest
-              }
+          match lookup KvHandler any_put request {
+            Matched _ _ ↦ error_answer LogFailure;
+            NotAllowed _ _ _ ↦ routed request body entries;
+            NoRoute ↦ routed request body entries
           }
       }
   }

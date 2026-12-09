@@ -27,7 +27,6 @@ import Protocol.Encoding.Varint (Octet)
 import Protocol.Http1.Message
   (Field,
     Request,
-    MkRequest,
     Refusal,
     RefusedMalformed,
     RefusedHeadTooLarge,
@@ -35,6 +34,8 @@ import Protocol.Http1.Message
     MkAllowance,
     MkResponse,
     render_response)
+
+import Protocol.Http1.Route (Route, MkRoute, Matched, NotAllowed, NoRoute, lookup)
 
 const empty : Wire = Nil Octet
 
@@ -93,20 +94,6 @@ fn refusal_wire (why : Refusal) : Wire =
     RefusedHeadTooLarge ↦ reply HeadTooLarge empty
   }
 
-fn strip_prefix (prefix : List UInt8) (target : List UInt8) : Option (List UInt8) =
-  match prefix {
-    Nil ↦ Some (List UInt8) target;
-    Cons byte rest ↦
-      match target {
-        Nil ↦ None (List UInt8);
-        Cons first later ↦
-          match eq_int (uint8_to_int byte) (uint8_to_int first) {
-            False ↦ None (List UInt8);
-            True ↦ strip_prefix rest later
-          }
-      }
-  }
-
 fn ordinary (segments : List (List UInt8)) : Bool =
   match segments {
     Nil ↦ True;
@@ -141,22 +128,27 @@ fn relative (bytes : List UInt8) : Option Bytes =
       }
   }
 
-fn route (method : Wire) (target : Wire) : Option Bytes =
-  match to_host method {
-    None ↦ None Bytes;
-    Some verb ↦
-      match bytes_deceq_eq (list_to_bytes verb) (bytes_encode "GET") {
-        False ↦ None Bytes;
-        True ↦
-          match to_host target {
-            None ↦ None Bytes;
-            Some raw ↦
-              match strip_prefix (bytes_to_list (bytes_encode "/files/")) raw {
-                None ↦ None Bytes;
-                Some suffix ↦ relative suffix
-              }
-          }
-      }
+const file_routes : List (Route Unit) =
+  Cons
+    (Route Unit)
+    (MkRoute
+      Unit
+      (from_host (bytes_to_list (bytes_encode "GET")))
+      (from_host (bytes_to_list (bytes_encode "/files/")))
+      MkUnit)
+    (Nil (Route Unit))
+
+-- The route table matches GET under /files/; the path check stays here.
+-- Every other answer, and a suffix the host cannot hold, is refused.
+fn route (request : Request) : Option Bytes =
+  match lookup Unit file_routes request {
+    Matched _ rest ↦
+      match to_host rest {
+        None ↦ None Bytes;
+        Some suffix ↦ relative suffix
+      };
+    NotAllowed _ _ _ ↦ None Bytes;
+    NoRoute ↦ None Bytes
   }
 
 fn answered (wire : Wire) : HostIO APartial (Pair Unit Wire) =
@@ -166,22 +158,19 @@ proc handle
       (cap : Cap APartial) (state : Unit) (request : Request)
     : HostIO APartial (Pair Unit Wire)
     visits [FS] =
-  match request {
-    MkRequest method target _ _ ↦
-      match route method target {
-        None ↦ answered (reply BadRequest empty);
-        Some path ↦
-          host_bind
-            APartial
-            (Result FileError Bytes)
-            (Pair Unit Wire)
-            (host_fs APartial (Result FileError Bytes) (read_bytes APartial cap path))
-            (λreadback.
-              match readback {
-                Err _ ↦ answered (reply Missing empty);
-                Ok payload ↦ answered (reply Found (from_host (bytes_to_list payload)))
-              })
-      }
+  match route request {
+    None ↦ answered (reply BadRequest empty);
+    Some path ↦
+      host_bind
+        APartial
+        (Result FileError Bytes)
+        (Pair Unit Wire)
+        (host_fs APartial (Result FileError Bytes) (read_bytes APartial cap path))
+        (λreadback.
+          match readback {
+            Err _ ↦ answered (reply Missing empty);
+            Ok payload ↦ answered (reply Found (from_host (bytes_to_list payload)))
+          })
   }
 
 fn listen_address (port : UInt16) : SocketAddress =

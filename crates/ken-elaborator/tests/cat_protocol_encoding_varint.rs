@@ -19,8 +19,10 @@ const CAPPED_LAWS: [&str; 3] = [
     "decode_within_refuses",
     "decode_within_fits",
 ];
-/// The client-visible surface, exactly (spec 73 §§1.1 and 1.5).
-const PUBLIC: [&str; 19] = [
+/// The shared octet comparison's laws (spec 73 §1.3 laws 4 and 5).
+const OCTET_LAWS: [&str; 2] = ["octet_eq_self", "octet_eq_sound"];
+/// The client-visible surface, exactly (spec 73 §§1.1, 1.3 and 1.5).
+const PUBLIC: [&str; 22] = [
     "Octet",
     "MkOctet",
     "VarintResult",
@@ -31,12 +33,15 @@ const PUBLIC: [&str; 19] = [
     "VarintWithin",
     "VarintOverCap",
     "octet_value",
+    "octet_eq",
     "encode",
     "decode",
     "decode_within",
     "decode_encode",
     "encode_decode",
     "incomplete_prefix",
+    "octet_eq_self",
+    "octet_eq_sound",
     "decode_within_agrees",
     "decode_within_refuses",
     "decode_within_fits",
@@ -160,6 +165,81 @@ theorem empty_prefix_of_zero_is_incomplete
     : Equal VarintResult (decode (Nil Octet)) VarintIncomplete =
   incomplete_prefix Zero (Nil Octet) x00 (Nil Octet) Refl
 "#;
+
+/// The shared comparison's open clients and the spec 75 §2.3 `octet_eq` probe:
+/// `0x01` against itself and against the eight octets that differ from it at
+/// exactly one bit, bit 0 through bit 7 in order. The partners are spelled
+/// here bit by bit, independently of the package.
+const OCTET_ROWS: &str = r#"
+import Protocol.Encoding.Varint (octet_eq, octet_eq_self, octet_eq_sound)
+
+theorem octet_eq_self_open (x : Octet) : Equal Bool (octet_eq x x) True = octet_eq_self x
+
+theorem octet_eq_sound_open
+      (x : Octet) (y : Octet)
+    : Equal Bool (octet_eq x y) True → Equal Octet x y =
+  octet_eq_sound x y
+
+const flip0 : Octet = MkOctet False False False False False False False False
+const flip1 : Octet = MkOctet True True False False False False False False
+const flip2 : Octet = MkOctet True False True False False False False False
+const flip3 : Octet = MkOctet True False False True False False False False
+const flip4 : Octet = MkOctet True False False False True False False False
+const flip5 : Octet = MkOctet True False False False False True False False
+const flip6 : Octet = MkOctet True False False False False False True False
+const flip7 : Octet = MkOctet True False False False False False False True
+
+theorem octet_eq_identity : Equal Bool (octet_eq x01 x01) True = Proved
+theorem octet_eq_bit0 : Equal Bool (octet_eq x01 flip0) False = Proved
+theorem octet_eq_bit1 : Equal Bool (octet_eq x01 flip1) False = Proved
+theorem octet_eq_bit2 : Equal Bool (octet_eq x01 flip2) False = Proved
+theorem octet_eq_bit3 : Equal Bool (octet_eq x01 flip3) False = Proved
+theorem octet_eq_bit4 : Equal Bool (octet_eq x01 flip4) False = Proved
+theorem octet_eq_bit5 : Equal Bool (octet_eq x01 flip5) False = Proved
+theorem octet_eq_bit6 : Equal Bool (octet_eq x01 flip6) False = Proved
+theorem octet_eq_bit7 : Equal Bool (octet_eq x01 flip7) False = Proved
+
+theorem octet_eq_sound_at_one
+    : Equal Octet x01 x01 =
+  octet_eq_sound x01 x01 octet_eq_identity
+"#;
+
+/// A comparison that reported a differing bit as equal: each twin claims one
+/// single-bit partner compares `True`.
+const OCTET_TWINS: [(&str, &str); 8] = [
+    (
+        "refuse_bit0_as_equal",
+        "theorem refuse_bit0_as_equal : Equal Bool (octet_eq x01 flip0) True = Proved",
+    ),
+    (
+        "refuse_bit1_as_equal",
+        "theorem refuse_bit1_as_equal : Equal Bool (octet_eq x01 flip1) True = Proved",
+    ),
+    (
+        "refuse_bit2_as_equal",
+        "theorem refuse_bit2_as_equal : Equal Bool (octet_eq x01 flip2) True = Proved",
+    ),
+    (
+        "refuse_bit3_as_equal",
+        "theorem refuse_bit3_as_equal : Equal Bool (octet_eq x01 flip3) True = Proved",
+    ),
+    (
+        "refuse_bit4_as_equal",
+        "theorem refuse_bit4_as_equal : Equal Bool (octet_eq x01 flip4) True = Proved",
+    ),
+    (
+        "refuse_bit5_as_equal",
+        "theorem refuse_bit5_as_equal : Equal Bool (octet_eq x01 flip5) True = Proved",
+    ),
+    (
+        "refuse_bit6_as_equal",
+        "theorem refuse_bit6_as_equal : Equal Bool (octet_eq x01 flip6) True = Proved",
+    ),
+    (
+        "refuse_bit7_as_equal",
+        "theorem refuse_bit7_as_equal : Equal Bool (octet_eq x01 flip7) True = Proved",
+    ),
+];
 
 /// The capped clients (spec 73 §§1.5-1.6 and seed-bounded-decode.md),
 /// elaborated after the accepted prefix only by the capped tests.
@@ -466,9 +546,10 @@ fn laws_are_owned_checked_and_trust_neutral() {
             after.len()
         );
 
-        for name in ["encode", "decode", "decode_within"]
+        for name in ["encode", "decode", "decode_within", "octet_eq"]
             .into_iter()
             .chain(LAWS)
+            .chain(OCTET_LAWS)
             .chain(CAPPED_LAWS)
         {
             body(&env, owned_id(&env, &owned, &format!("{VARINT}.{name}")));
@@ -487,6 +568,9 @@ fn laws_are_owned_checked_and_trust_neutral() {
             ("bound_refuses", "admit_over"),
             ("admit_value", "fits_leq"),
             ("fits_leq", "dec_pred"),
+            ("octet_eq_self", "and_bit_eq_self"),
+            ("octet_eq_sound", "octet_build"),
+            ("octet_eq_sound", "bool_eq_sound"),
         ] {
             assert!(
                 cites(
@@ -745,4 +829,104 @@ fn capped_twins_refuse_on_fresh_prefixes() {
     );
     assert_refusal(AT_CAP_OVER_CAP_TWIN, "refuse_at_cap_as_over_cap");
     assert_refusal(OVER_CAP_ADMITTED_TWIN, "refuse_over_cap_as_value");
+}
+
+fn octet_prefix() -> (ElabEnv, Vec<GlobalId>, Vec<GlobalId>) {
+    let (mut env, owned, _) = accepted_prefix();
+    let before = trusted(&env);
+    let clients = env
+        .elaborate_file(OCTET_ROWS)
+        .expect("octet_eq rows must check on the accepted prefix");
+    assert_eq!(
+        trusted(&env),
+        before,
+        "the octet_eq client adds no trusted identity"
+    );
+    (env, owned, clients)
+}
+
+/// SOURCE: spec 73 §1.1 (`octet_eq` compares all eight bits) and §1.3 laws 4
+/// and 5; spec 75 §2.3 (the `octet_eq` probe row).
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: the two open clients apply `octet_eq_self` and `octet_eq_sound`
+/// to all of their binders in order; `0x01` compares `True` with itself and
+/// `False` with each of the eight octets that differ from it at exactly one
+/// bit, bit 0 through bit 7, each closed row checking without citing a law;
+/// `octet_eq_sound` applies to the closed identity row.
+/// CLAIMED: the shared comparison reads every bit, and its two laws are
+/// usable at open arguments.
+/// THE GAP: one base octet; the general reflexivity and soundness are the
+/// checked bodies. A comparison that reported a differing bit as unequal
+/// but compared other octets wrongly in the same direction would be caught
+/// by `octet_eq_sound`'s body, not by these rows.
+#[test]
+fn octet_eq_rows_and_open_laws_check() {
+    on_stated_stack(|| {
+        let (env, owned, clients) = octet_prefix();
+        let law = |name: &str| owned_id(&env, &owned, &format!("{VARINT}.{name}"));
+        let client = |name: &str| body(&env, owned_id(&env, &clients, name));
+        assert_open_application(
+            client("octet_eq_self_open"),
+            "octet_eq_self_open",
+            law("octet_eq_self"),
+            1,
+        );
+        assert_open_application(
+            client("octet_eq_sound_open"),
+            "octet_eq_sound_open",
+            law("octet_eq_sound"),
+            2,
+        );
+        assert!(
+            cites(client("octet_eq_sound_at_one"), law("octet_eq_sound")),
+            "octet_eq_sound_at_one must cite octet_eq_sound"
+        );
+        for name in [
+            "octet_eq_identity",
+            "octet_eq_bit0",
+            "octet_eq_bit1",
+            "octet_eq_bit2",
+            "octet_eq_bit3",
+            "octet_eq_bit4",
+            "octet_eq_bit5",
+            "octet_eq_bit6",
+            "octet_eq_bit7",
+        ] {
+            let closed = client(name);
+            assert!(
+                OCTET_LAWS.iter().all(|target| !cites(closed, law(target))),
+                "{name} must check independently of the laws"
+            );
+        }
+    });
+}
+
+/// SOURCE: spec 75 §2.3 (each single-bit partner compares `False`).
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: on a fresh prefix holding the octet rows, claiming that `0x01`
+/// equals its bit-k partner under `Proved` refuses within its own
+/// declaration, for each k from 0 to 7.
+/// CLAIMED: no bit is ignored by the comparison.
+/// THE GAP: no diagnostic class or text is pinned.
+#[test]
+fn single_bit_twins_refuse() {
+    for (subject, source) in OCTET_TWINS {
+        on_stated_stack(move || {
+            let (mut env, _, _) = octet_prefix();
+            let ast = parse_decls(source).expect("twin parses");
+            let [SourceDecl::TheoremDecl { name, span, .. }] = ast.as_slice() else {
+                panic!("{subject} must be one theorem");
+            };
+            assert_eq!(name, subject);
+            let at = match env.elaborate_file(source) {
+                Err(ElabError::TypeMismatch { span: at, .. })
+                | Err(ElabError::KernelRejected { span: at, .. }) => at,
+                other => panic!("{subject} must refuse: {other:?}"),
+            };
+            assert!(
+                span.start <= at.start && at.end <= span.end,
+                "{subject} must refuse within its own declaration"
+            );
+        });
+    }
 }

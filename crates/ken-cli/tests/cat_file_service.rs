@@ -206,7 +206,9 @@ fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel
 }
 
 /// MEASURED: exact replies across a split, a pipeline, path refusals, and
-/// a framing refusal with another already-used connection still open.
+/// a framing refusal with another already-used connection still open; then
+/// on that connection `PUT /files/blob` and `GET /other/blob` answer 400 and
+/// `GET /files/blob` still serves the file.
 /// CLAIMED: §76 framing, file bytes, and per-peer isolation on this client.
 /// GAP: TCP writes do not reveal the shell's receive boundaries; the
 /// separate AC-4 checked proof mutation targets the continuation directly.
@@ -244,6 +246,14 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
         Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
         other => panic!("only a must close after the refusal; got {other:?}"),
     }
+    send(&mut b, b"GET /files/blob HTTP/1.1\r\n\r\n");
+    reply(&mut b, 200, blob, sentinel);
+    // Spec 75 §2.3: a wrong method on a routed path and an unknown path are
+    // both refused by the application as BadRequest.
+    send(&mut b, b"PUT /files/blob HTTP/1.1\r\n\r\n");
+    reply(&mut b, 400, b"", sentinel);
+    send(&mut b, b"GET /other/blob HTTP/1.1\r\n\r\n");
+    reply(&mut b, 400, b"", sentinel);
     send(&mut b, b"GET /files/blob HTTP/1.1\r\n\r\n");
     reply(&mut b, 200, blob, sentinel);
     run.stop();

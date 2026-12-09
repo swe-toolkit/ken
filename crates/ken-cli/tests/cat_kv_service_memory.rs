@@ -433,6 +433,41 @@ fn rejected_writes_leave_existing_value_unchanged() {
     run.stop(libc::SIGTERM);
 }
 
+/// SOURCE: spec 75 §2.3, the kv_service row; frame SPEC-PROTOCOL-HTTP1-ROUTING
+/// AC-2 (`DELETE /kv/a` reports method-not-allowed from the package, and the
+/// application chooses the status).
+/// PROMISE CLASS: normative compatibility vector for the statuses and empty
+/// JSON body (§2.3 fixes BadRequest and Missing for these requests); durable
+/// invariant for the unchanged stored value.
+/// MEASURED: with key `a` stored, `DELETE /kv/a` and `POST /kv/a` answer 400;
+/// `DELETE /kv/`, `DELETE /kv/a?x` and `DELETE /kv/a#x` answer 404, as do
+/// `GET /kv/` and `GET /other/a`; the stored value reads back unchanged.
+/// CLAIMED: a wrong method on a valid key is BadRequest, while an unknown
+/// path or a key the service refuses is Missing whatever the method.
+/// GAP: the lookup answer itself (NotAllowed against NoRoute) is observed by
+/// the cat_protocol_http1_route package test; here only the status is seen.
+#[test]
+fn routing_refusals_keep_the_status_policy() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    peer.ask(&put(FIRST), 200, V1);
+    let before = peer.ask(GET_A, 200, GET_V1).raw;
+    for (request, status) in [
+        (&b"DELETE /kv/a HTTP/1.1\r\n\r\n"[..], 400),
+        (b"POST /kv/a HTTP/1.1\r\n\r\n", 400),
+        (b"DELETE /kv/ HTTP/1.1\r\n\r\n", 404),
+        (b"DELETE /kv/a?x HTTP/1.1\r\n\r\n", 404),
+        (b"DELETE /kv/a#x HTTP/1.1\r\n\r\n", 404),
+        (b"GET /kv/ HTTP/1.1\r\n\r\n", 404),
+        (b"GET /other/a HTTP/1.1\r\n\r\n", 404),
+    ] {
+        peer.ask(request, status, EMPTY);
+    }
+    assert_eq!(peer.ask(GET_A, 200, GET_V1).raw, before);
+    peer.finish();
+    run.stop(libc::SIGTERM);
+}
+
 /// MEASURED: split writes, one pipelined write, ordered replies and EOFs.
 /// CLAIMED: incomplete and refused input is local to its connection.
 /// GAP: sends are observed, not individual kernel receive chunk boundaries.

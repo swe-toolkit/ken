@@ -21,7 +21,7 @@ uses structural octets and does not open a socket or decide routing.
 ## 2. Definition
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_eq, bool_not, bool_or, leq_nat)
+import Core.Classes.LawfulClasses (IsTrue, bool_and, bool_not, bool_or, leq_nat)
 
 import Core.Logic.Compare (list_eq)
 
@@ -42,7 +42,7 @@ import Data.Numeric.Nat.Order
     leq_nat_add_mono,
     leq_nat_mul_right_mono)
 
-import Protocol.Encoding.Varint (Octet, MkOctet)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq)
 
 pub data Field : Type where {
   MkField : (name : List Octet) → (value : List Octet) → Field
@@ -283,25 +283,6 @@ fn write_digits (digits : List Digit) (acc : List Octet) : List Octet =
   }
 
 fn render_decimal (n : Nat) : List Octet = write_digits (decimal_rev n) (Nil Octet)
-
-fn octet_eq (x : Octet) (y : Octet) : Bool =
-  match x {
-    MkOctet a b c d e f g h ↦
-      match y {
-        MkOctet i j k l m n p q ↦
-          bool_and
-            (bool_eq a i)
-            (bool_and
-              (bool_eq b j)
-              (bool_and
-                (bool_eq c k)
-                (bool_and
-                  (bool_eq d l)
-                  (bool_and
-                    (bool_eq e m)
-                    (bool_and (bool_eq f n) (bool_and (bool_eq g p) (bool_eq h q)))))))
-      }
-  }
 
 fn bit_push (n : Nat) (b : Bool) : Nat =
   match b {
@@ -4868,5 +4849,6 @@ observer. The reader never calls that observer.
 ## 7. Trust & derivation
 
 The inputs are the structural `Octet` from `Protocol.Encoding.Varint`,
-booleans, lists, and natural numbers. This package does not define a trusted
+booleans, lists, and natural numbers. Octet comparisons use Varint's shared
+`octet_eq`. This package does not define a trusted
 adapter from host bytes or use host effects.

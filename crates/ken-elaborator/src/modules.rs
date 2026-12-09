@@ -11480,7 +11480,7 @@ mod cat_protocol_encoding_public_export_tests {
         );
     }
 
-    /// SOURCE: spec/50-stdlib/73-protocol-encoding.md §§1.1, 1.5, 2.1 and 2.4;
+    /// SOURCE: spec/50-stdlib/73-protocol-encoding.md §§1.1, 1.3, 1.5, 2.1 and 2.4;
     /// SPEC-ENCODING-BOUNDED-DECODE Foundation QA evt_3gx6wqx9dpsqa (an export
     /// alias mints a public name no globals census contains).
     /// PROMISE CLASS: transition sentinel; a future protocol-encoding API
@@ -11514,12 +11514,15 @@ mod cat_protocol_encoding_public_export_tests {
                 "VarintWithin",
                 "VarintOverCap",
                 "octet_value",
+                "octet_eq",
                 "encode",
                 "decode",
                 "decode_within",
                 "decode_encode",
                 "encode_decode",
                 "incomplete_prefix",
+                "octet_eq_self",
+                "octet_eq_sound",
                 "decode_within_agrees",
                 "decode_within_refuses",
                 "decode_within_fits",
@@ -11615,6 +11618,61 @@ mod cat_protocol_encoding_public_export_tests {
                 "recover",
                 "recover_encode_log",
                 "recover_torn_tail",
+            ],
+        );
+    }
+}
+
+#[cfg(all(test, feature = "catalog-unit-tests"))]
+mod cat_protocol_http1_route_public_export_tests {
+    use std::path::PathBuf;
+
+    use super::cat_protocol_encoding_public_export_tests::assert_export_tables;
+    use crate::ElabEnv;
+
+    const ROUTE: &str = "Protocol.Http1.Route";
+
+    /// SOURCE: spec/50-stdlib/75-http1-message-framing.md §2.1 and §2.2 (the
+    /// public types, operations, law propositions and laws; the walk, the
+    /// prefix stripper and every proof step are private); Architect AC-1 law
+    /// vocabulary ruling evt_6z0aymj7pgm7r.
+    /// PROMISE CLASS: transition sentinel; a future routing API extension
+    /// must update this roster with the deliberate new names.
+    /// MEASURED: after roots-loading Route, its owning-file public table and
+    /// resolver export table list exactly the §2 names, and the file declares
+    /// no other public module.
+    /// CLAIMED: no private walk step, octet helper, proof lemma, re-export of
+    /// an imported provider name, or export alias is published by Route.
+    /// THE GAP: the cat_protocol_http1_route integration test separately
+    /// checks the client imports, the owned checked laws and the probes.
+    #[test]
+    fn route_export_table_is_exactly_the_public_api() {
+        let mut env = ElabEnv::new().expect("compiler base");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages");
+        env.elaborate_module_from_roots(&[root], ROUTE)
+            .expect("Route and its providers roots-load");
+        assert_export_tables(
+            &env,
+            ROUTE,
+            &[
+                "Route",
+                "MkRoute",
+                "Lookup",
+                "Matched",
+                "NotAllowed",
+                "NoRoute",
+                "lookup",
+                "lookup_at",
+                "allowed_methods",
+                "route_miss",
+                "prefix_miss",
+                "first_route",
+                "all_miss",
+                "path_first",
+                "lookup_matched",
+                "matched_lookup",
+                "lookup_not_allowed",
+                "not_allowed_lookup",
             ],
         );
     }
