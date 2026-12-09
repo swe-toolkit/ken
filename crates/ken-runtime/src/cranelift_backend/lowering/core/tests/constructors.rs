@@ -3214,6 +3214,109 @@ fn private_record_reader_checks_class_and_tag_without_refusing_public_values() {
     assert_eq!(c2_run_edge_with_arg(code, pointer, constructor.0 as i64), 42);
 }
 
+// Exercise the emitted carried reader at the request-operand seam. Build the
+// arena twins from planned RuntimeIR constructor identities; the only changed
+// node field is the outer tag. The edge returns the narrowed operand instead
+// of dispatching a real host request.
+fn assert_carried_deadline_outer_tag(operation: ken_host::HostOpV1, slot_index: u32) {
+    use crate::boundary_value::{BoundaryArenaBuilder, BoundaryClass, BoundaryTag, NODE_TAG_ID};
+
+    let symbols = crate::NativeProcessSymbols::legacy_prelude();
+    let other = "ctor:test::OtherDeadline::Wrap";
+    let nanoseconds = 42;
+    let deadline = |constructor: String| RuntimeExpr::Construct {
+        constructor,
+        args: vec![RuntimeExpr::Construct {
+            constructor: symbols.mk_monotonic_instant.clone(),
+            args: vec![RuntimeExpr::Value(RuntimeValue::Int(nanoseconds.into()))],
+        }],
+    };
+    let mut args = vec![RuntimeExpr::Value(RuntimeValue::Int(0.into())); slot_index as usize];
+    args.push(deadline(other.to_string()));
+    if operation == ken_host::HostOpV1::MonotonicTimerArm {
+        args.push(RuntimeExpr::Construct {
+            constructor: symbols.option_none.clone(),
+            args: vec![],
+        });
+    }
+    let source = RuntimeExpr::Let {
+        value: Box::new(deadline(symbols.mk_deadline.clone())),
+        body: Box::new(RuntimeExpr::Effect {
+            family: if operation == ken_host::HostOpV1::ClockSleepUntil {
+                "Clock".to_string()
+            } else {
+                "FS".to_string()
+            },
+            operation,
+            capability: None,
+            args,
+            bracket_acquire: None,
+        }),
+    };
+    let (plan, root) = planned_root_occurrence(&source);
+    let valid_origin = plan.child_static_origin(root, 0).unwrap();
+    let effect_origin = plan.child_static_origin(root, 1).unwrap();
+    let slot = EffectSeatSlot::Argument(slot_index);
+    let seat = plan.host_effect_seat(effect_origin, slot).unwrap();
+    let tag = |origin| plan.constructor_symbol_identity(origin).unwrap().tag_abi_word().unwrap();
+    let expected_tag = tag(valid_origin);
+    let other_tag = tag(seat.child_origin);
+    let inner_tag = tag(plan.child_static_origin(seat.child_origin, 0).unwrap());
+    assert_ne!(expected_tag, other_tag);
+
+    let seed = NativeSeedEnvironment::empty(
+        crate::boundary_resource_profile::starter_smoke_profile(),
+    );
+    let (_module, code) = c2_compile_edge_with_arg(
+        "carried_deadline_outer_tag", &seed, plan,
+        |compiler, builder, argument| {
+            let args = vec![LoweringOperand::Carried(CarriedBoundaryWord { word: argument });
+                slot_index as usize + 1];
+            let claimed = BTreeMap::from([(slot, seat)]);
+            let seats = ClaimedEffectSeats { claimed: &claimed, capability: None, arguments: &args };
+            let (value, valid) = compiler.narrow_positioned_int_seat(
+                builder, &seats, slot_index, "deadline",
+            )?;
+            let bad_narrowing = builder.ins().iconst(types::I64, -2);
+            Ok(builder.ins().select(valid, value, bad_narrowing))
+        },
+    );
+    let mut values = BoundaryArenaBuilder::new();
+    let n = BoundaryWord::immediate(BoundaryTag::ImmediateInt, nanoseconds as u64);
+    let instant = values.push_node(
+        BoundaryTag::InvocationAggregate, BoundaryClass::Constructor, 0, &[n],
+    );
+    let outer = values.push_node(
+        BoundaryTag::InvocationAggregate, BoundaryClass::Constructor, 0, &[instant],
+    );
+    let mut arena = values.finish();
+    arena.0.poke_node_field(instant.payload(), NODE_TAG_ID, inner_tag);
+    arena.0.poke_node_field(outer.payload(), NODE_TAG_ID, expected_tag);
+    assert_eq!(c2_run_edge_with_arg(code, arena.publish(), outer.0 as i64), nanoseconds);
+    arena.0.poke_node_field(outer.payload(), NODE_TAG_ID, other_tag);
+    assert_eq!(
+        c2_run_edge_with_arg(code, arena.publish(), outer.0 as i64), -1,
+        "{operation:?} must refuse a non-Deadline outer tag before returning the operand",
+    );
+}
+
+/// Durable invariant: the exact carried Deadline reader rejects a wrong outer
+/// identity even when the arities and inner instant identity are correct.
+#[test]
+fn clock_sleep_until_carried_deadline_checks_outer_tag() {
+    assert_carried_deadline_outer_tag(ken_host::HostOpV1::ClockSleepUntil, 0);
+}
+
+#[test]
+fn readiness_wait_carried_deadline_checks_outer_tag() {
+    assert_carried_deadline_outer_tag(ken_host::HostOpV1::ReadinessWait, 1);
+}
+
+#[test]
+fn monotonic_timer_arm_carried_deadline_checks_outer_tag() {
+    assert_carried_deadline_outer_tag(ken_host::HostOpV1::MonotonicTimerArm, 1);
+}
+
 /// The expected semantic environment for one declared source parameter, four
 /// raw captures, and three generated-context captures. Every entry is a valid,
 /// distinct boundary word, so equality observes identity and position rather

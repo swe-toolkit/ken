@@ -1814,7 +1814,7 @@ impl<'a> Lowering<'a> {
     /// fail-closes on a word that is not a decodable `Int` at all -- the tag
     /// branch's viewed path `require_i64`s its status -- so there is no misread
     /// path and no route-level guard is needed on top.
-    fn narrow_positioned_int_seat(
+    pub(super) fn narrow_positioned_int_seat(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
         seats: &ClaimedEffectSeats<'_>,
@@ -1830,6 +1830,12 @@ impl<'a> Lowering<'a> {
                     SynthesizedConstructorRole, SynthesizedFixedConstructorRole as Role,
                 };
                 let word = *word;
+                let deadline_tag = i64::try_from(self.static_transition_plan
+                    .synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(Role::MkDeadline))?
+                    .tag_abi_word()?)
+                    .map_err(|_| unsupported(LoweringCause::Capacity, "Effect", "deadline tag exceeds range"))?;
+                let outer_tag = self.emit_carrier_tag(builder, word)?;
+                Self::require_i64(builder, outer_tag, deadline_tag);
                 let instant_tag = i64::try_from(self.static_transition_plan
                     .synthesized_constructor_identity(SynthesizedConstructorRole::Fixed(Role::MkMonotonicInstant))?
                     .tag_abi_word()?)
