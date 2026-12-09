@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Targeted durable tests for file-syscall and dep-info audit boundaries."""
 from collections import defaultdict
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+import json
 from io import StringIO
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from ci_read_audit import AuditError, Policy, audit_build, audit_runtime, dep_inputs, tracked_inputs, trace_paths
+from ci_read_audit import AuditError, Policy, audit_build, audit_runtime, dep_inputs, main, tracked_inputs, trace_paths
 
 
 class ParserTests(unittest.TestCase):
@@ -166,6 +168,86 @@ class PolicyTests(unittest.TestCase):
         return {"rust-suites": {"probe": {"binary-path": "/checkout/target/debug/probe-123",
                     "binary-id": "probe", "cwd": "/checkout", "testcases": {
                         "row": {"ignored": False, "filter-match": {"status": "matches"}}}}}}
+
+    # Durable controls for the package owner and execution/trace relation.
+    def doctest_case(self, *, filename=None, path="examples/real.ken", packages="probe",
+                     log=None, mode="doctest"):
+        policy = self.policy()
+        policy.targets["probe"] = ("probe", "probe_lib", "crates/probe/src/lib.rs")
+        policy.prefixes["probe"].add("examples/real.ken")
+        with tempfile.TemporaryDirectory() as d, patch("ci_read_audit.Policy", return_value=policy):
+            root = Path(d)
+            report = root / "report.tsv"
+            traces = root / "trace"
+            traces.mkdir()
+            if filename is not None:
+                (traces / filename).write_text(f'1 openat(AT_FDCWD</checkout/crates/probe>, '
+                                              f'"../../{path}", O_RDONLY) = 3\n')
+            (root / "metadata.json").write_text("{}")
+            (root / "packages").write_text(packages + "\n")
+            if log is None:
+                log = "   Doc-tests probe_lib\ntest crates/probe/src/lib.rs - f (line 1) ... ok\n"
+            (root / "log").write_text(log)
+            (root / "listing.json").write_text(json.dumps(self.listing()))
+            inputs = [root / "packages", root / "log"] if mode == "doctest" else [root / "listing.json"]
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as err:
+                rc = main(["--report", str(report), str(root / "metadata.json"), mode,
+                           *map(str, inputs), str(traces)])
+            kept = report.read_text().splitlines() if report.is_file() else []
+            return rc, err.getvalue().splitlines(), kept
+
+    def test_d1_doctest_read_has_lib_binary_owner(self):
+        self.assertEqual(self.doctest_case(filename="doctest.probe.42", packages="*"),
+                         (0, [], ["probe\texamples/real.ken"]))
+
+    def test_d2_uncovered_doctest_input_names_lib_binary_owner(self):
+        rc, stderr, kept = self.doctest_case(filename="doctest.probe.42", path="examples/uncovered.ken")
+        self.assertEqual(rc, 1)
+        self.assertEqual(stderr[0], "CI_READ_AUDIT uncovered read: probe\texamples/uncovered.ken")
+        self.assertEqual(kept, ["probe\texamples/uncovered.ken"])
+
+    def test_d3_raw_rustdoc_basename_has_no_owner(self):
+        self.assertEqual(self.doctest_case(filename="rust_out.1316288"),
+                         (2, ["CI_READ_AUDIT error: unknown doctest trace: rust_out.1316288"], []))
+
+    def test_d3b_wrong_prefix_with_valid_executed_package_is_rejected(self):
+        self.assertEqual(self.doctest_case(filename="rust_out.probe.42"),
+                         (2, ["CI_READ_AUDIT error: unknown doctest trace: rust_out.probe.42"], []))
+
+    def test_d4_executed_doctest_package_requires_trace(self):
+        self.assertEqual(self.doctest_case(),
+                         (2, ["CI_READ_AUDIT error: doctest trace missing for: probe"], []))
+
+    def test_d5_compile_only_and_ignored_doctests_need_no_trace(self):
+        self.assertEqual(self.doctest_case(log="""   Doc-tests probe_lib
+test lib.rs - f (line 1) - compile ... ok
+test lib.rs - g (line 2) - compile fail ... ok
+test lib.rs - h (line 3) ... ignored
+"""), (0, [], []))
+
+    def test_d6_trace_for_nonexecuted_package_is_rejected(self):
+        self.assertEqual(self.doctest_case(filename="doctest.other.42"),
+                         (2, ["CI_READ_AUDIT error: unknown doctest trace: doctest.other.42"], []))
+
+    def test_d7_unmapped_doctest_header_is_rejected(self):
+        self.assertEqual(self.doctest_case(log="   Doc-tests no_such_crate\n"),
+                         (2, ["CI_READ_AUDIT error: unmapped doctest section: no_such_crate"], []))
+
+    def test_d8_doctest_trace_is_not_a_nextest_trace(self):
+        self.assertEqual(self.doctest_case(filename="doctest.probe.42", mode="runtime"),
+                         (2, ["CI_READ_AUDIT error: unknown trace basename: doctest.probe.42"], []))
+
+    def test_runner_doctest_without_package_returns_98(self):
+        runner = Path(__file__).with_name("ci-read-audit-run")
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / "strace"
+            stub.write_text("#!/bin/sh\nexit 0\n")
+            stub.chmod(0o755)
+            env = {**os.environ, "PATH": d + os.pathsep + os.defpath, "KEN_READ_AUDIT_DIR": d}
+            env.pop("CARGO_PKG_NAME", None)
+            run = subprocess.run([str(runner), "/tmp/rust_out"], env=env, text=True, capture_output=True)
+            self.assertEqual(run.returncode, 98)
+            self.assertIn("doctest without package", run.stderr)
 
     def test_runner_missing_strace_returns_97(self):
         runner = Path(__file__).with_name("ci-read-audit-run")
