@@ -67,6 +67,22 @@ path or the log.
 - **Mutation.** Setting the last-receipt instant at accept only, never
   refreshed on a read, turns AC-3 red. Name the assertion that fires.
 
+## Hard-stop inventory
+
+§1a count 3 (next trigger at 6; Research called, Architect AC-3 control
+ruling held, `evt_7ft1zm8we8qq8`). Symptom inventory:
+
+1. peer B's EOF observed across peer A's dispatches
+   (`evt_1kjye1r4ksqt1`).
+2. peer B's silence observed across one peer A 413 dispatch
+   (`evt_2rs9dkz2fmc2d`).
+3. the accept-only mutant's expiry hidden by the same peer's own
+   per-piece dispatch; AC-3 passes under the mutation
+   (`evt_3erea5jkwd9r0`).
+
+§1b count 3 of 3. Shared predicate: a row's timing observation depends on
+service dispatch durations the row does not control.
+
 ## Stop conditions
 
 - The readiness or clock contracts cannot give the deadline without a new
