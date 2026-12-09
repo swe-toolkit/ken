@@ -129,6 +129,21 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   run wall and queue waits reported against the last same-kind run under
   the 13-shard layout. The backstop run on main is green after it lands.
 
+## Runtime audit residual
+
+The audit observes file syscalls in the traced process tree. File reads
+performed through `io_uring` or by an already-running external daemon
+would not appear in those traces. This is a limitation, not a CI gate.
+
+On base `b6dbcb151`, `git grep -n -i -e io_uring -e io-uring` over
+`crates/`, `Cargo.lock`, and `scripts/` returned no matches. A source scan
+for daemon commands, client libraries, socket connects, and resolver use
+found no tests contacting an already-running external daemon. The socket
+connects inspected were to test-created TCP or Unix peers, including the
+file, KV, datagram, network-service, and PX11 socket fixtures. The PX11
+resolver uses a fixture table rather than an external resolver. These
+source scans do not establish absence of dynamically reached mechanisms.
+
 ## Hard stops
 
 §1a count 2 (next trigger at 3). Symptom inventory:

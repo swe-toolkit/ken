@@ -9,6 +9,8 @@ else
     sudo apt-get update
     sudo apt-get install -y strace
 fi
+strace -V | head -1
+python3 "$GITHUB_WORKSPACE/scripts/ci_read_audit.py" strace-selftest
 test -s "$RUNNER_TEMP/ken-read-tree"
 test -s "$RUNNER_TEMP/ken-read-full-metadata.json"
 home=$(mktemp -d "$RUNNER_TEMP/ken-read-audit.XXXXXXXX")
