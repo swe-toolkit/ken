@@ -1,14 +1,15 @@
 # JSON serialization: tokens and text
 
 > **Section 1:** The token codec `Data.Serialization.JsonCodec` is in the
-> catalog with integral payloads. This section specifies its extension
-> to binary64 payloads (`SPEC-JSON-FLOAT-NUMBERS`, increment B). The
-> original codec's D0 evidence is described in §1.4.
+> catalog with tagged integral and binary64 payloads
+> (`SPEC-JSON-FLOAT-NUMBERS`, increment B). Section 1.4 describes the
+> original codec's D0 evidence.
 >
-> **Section 2 (SPEC-SERIALIZATION-JSON-TEXT-CODEC):** Contract for a
-> separate integral-only text codec over octet leaves. AC-0 checked a
-> reduced development, not the general completion laws or the catalog
-> package. See §2.5 for the evidence and trust boundary.
+> **Sections 2–3: DRAFT v0 (SPEC-JSON-TEXT-FLOAT-BRIDGE).** The existing
+> integral text codec is in the catalog. This increment specifies the
+> extended number grammar and a separate number-leaf bridge. The new
+> behavior and completion obligations are not catalog delivery or executed
+> conformance. See §2.5 for the earlier scratch evidence.
 
 ## 1. JSON token codec
 
@@ -237,12 +238,12 @@ smuggled into a zero-trust token law: the existing
 laws are axioms, and `bytes_decode_encode` is an axiom. This section
 does not re-prove or import those facts as an unstated dependency.
 
-The separate `JsonText` package is unchanged: it delivers number
-spellings as `List Octet` and still refuses fractions and exponents.
-There is no registered `List Octet → String` bridge. The host `Bytes`
-views are `List UInt8 ↔ Bytes`, not that bridge. Accepting fractional
-and exponent spellings there, bridging to `String` for `String.toFloat`,
-and mapping between `JsonText` and `Json` belong to a follow-on.
+The separate `JsonText` package stores number spellings as `List Octet`.
+Section 2 admits fractions and exponents without converting those
+spellings to numeric values. Section 3 specifies conversion of number
+leaves only, separate from the token codec. Neither the host `Bytes`
+views (`List UInt8 ↔ Bytes`) nor the number-leaf bridge supplies a
+general `List Octet → String` conversion.
 
 Duplicate-key **rejection** is deferred. The token decoder instead
 preserves ordered members, even repeated keys. There is no native
@@ -259,7 +260,7 @@ outside §1. The token laws do not specify text parsing, complete
 malformed-input classification, byte canonicality, or a second
 equality on `Json` values.
 
-## 2. Integral JSON text codec
+## 2. JSON text codec
 
 ### 2.1 Carrier and operations
 
@@ -283,28 +284,39 @@ export TextNull, TextBool, TextNumber, TextString, TextArray, TextObject
 
 pub data TextError : Type where {
   TextIncomplete : TextError;
-  TextUnexpected : Octet → TextError;
-  TextFraction : TextError;
-  TextExponent : TextError
+  TextUnexpected : Octet → TextError
 }
-export TextIncomplete, TextUnexpected, TextFraction, TextExponent
+export TextIncomplete, TextUnexpected
 
 pub fn read (input : List Octet) : Result TextError (Pair JsonText (List Octet))
 pub fn render (value : JsonText) : List Octet
+pub fn number_has_marker (spelling : List Octet) : Bool
+pub fn ensure_fraction (spelling : List Octet) : List Octet
 ```
 
-A number leaf stores its integral spelling, including an optional `-`;
-`0` and `-0` are distinct leaves. A string leaf and an object key store
-unescaped octets, not `String`. A string may contain any octets; the
-codec does not validate UTF-8 in unescaped input or caller-supplied
-leaves. Objects retain member order and duplicate keys. Arrays retain
-element order. The codec does not assign map semantics to keys.
+`TextFraction` and `TextExponent` retire. A number leaf stores its
+complete spelling, including sign, fraction, exponent case and exponent
+sign where present; `0` and `-0` are distinct leaves. The package does not
+convert number leaves to `Int`, `Float` or `String`.
+
+`number_has_marker` is `True` exactly when the list contains `.`, `e` or
+`E` (`0x2E`, `0x65`, `0x45`). `ensure_fraction` returns its input unchanged
+when it contains a marker, and otherwise appends the two ASCII octets
+for `.0` (`0x2E 0x30`). Neither helper validates the spelling. In
+particular, `read` and `render` do not call `ensure_fraction` to change
+an input spelling.
+
+A string leaf and an object key store unescaped octets, not `String`.
+A string may contain any octets; the codec does not validate UTF-8 in
+unescaped input or caller-supplied leaves. Objects retain member order
+and duplicate keys. Arrays retain element order. The codec does not
+assign map semantics to keys.
 
 ### 2.2 Reading a prefix
 
-The syntax is RFC 8259 JSON with integral-only numbers and the Unicode
-escape and octet boundary below. `read` consumes leading whitespace and
-one value, then returns the value and the exact remaining input. It
+The syntax is RFC 8259 JSON, including its full number grammar, with the
+Unicode escape and octet boundary below. `read` consumes leading
+whitespace and one value, then returns the value and the exact remainder. It
 neither consumes trailing whitespace after the root value nor validates
 that suffix. A client expecting a whole JSON body must separately check
 that the remainder contains only JSON whitespace.
@@ -326,17 +338,28 @@ that the remainder contains only JSON whitespace.
   a trailing comma. An unquoted key, misplaced delimiter or missing
   separator with input still present gives `TextUnexpected` carrying
   the offending octet.
-- The integral grammar is an optional `-` followed by `0` or a digit in
-  `1`–`9` followed by zero or more digits. A second digit immediately
-  after a leading zero gives `TextUnexpected` with that digit, with or
-  without a sign. After a valid digit, the number is complete only at
-  EOF or when the next octet is not a digit. A `.` at that boundary
-  gives `TextFraction`; `e` or `E` gives `TextExponent`, even if no
-  suffix follows the marker. These errors apply at the root and inside
-  a composite. The first other non-digit octet is not part of the
-  number: at the root it begins the remainder; inside a composite it
-  is processed as the next structural input. A bare `-` needs a digit;
-  before any digit, a dot or exponent marker is merely unexpected.
+- A number spelling matches the following grammar, where the spaces
+  separate components and are not input bytes:
+
+  ```text
+  -? (0|[1-9][0-9]*) (\.[0-9]+)? ([eE][+-]?[0-9]+)?
+  ```
+
+  Only ASCII digits count. A digit immediately following the integer
+  part `0` is unexpected, even with a leading minus. A decimal point needs at
+  least one following digit. An exponent marker needs at least one
+  exponent digit, with an optional sign immediately after the marker.
+  A plus sign belongs to a number only in that exponent position.
+- At the root or inside a composite, a digit, `.`, `e` or `E` after a
+  complete numeric prefix is either a valid continuation or an error,
+  never a delimiter. In particular a second decimal point, a decimal
+  point after the exponent, or a second exponent marker is unexpected.
+  Once a digit is required, EOF gives `TextIncomplete` and a present
+  nondigit gives `TextUnexpected` carrying that octet. After a complete
+  number, any other octet not consumed as part of the number starts
+  the exact root remainder, or is processed as the next structural
+  input inside a composite. A client expecting a whole body must still
+  check the remainder. See §2.5 for the boundary rows.
 
 Within quotes, `0x22` ends a string and `0x5C` introduces an escape. An
 unescaped `0x00`–`0x1F` returns `TextUnexpected` with the raw control
@@ -379,7 +402,7 @@ This escaped-scalar rule does not validate unescaped multibyte sequences.
 When no earlier error occurred, exhaustion before root completion gives
 `TextIncomplete`: for example, empty input, a partial literal, a bare
 minus, an open composite, or a cut inside a string, escape or surrogate
-pair. EOF directly after a complete root integer succeeds. The error
+pair. EOF directly after a complete root number succeeds. The error
 type carries no location, partial value or recovery state. A private
 frame stack and lexical mode suffice: each step consumes one octet or
 returns. When one octet ends an inner number and also serves as the next
@@ -409,15 +432,15 @@ pub fn text_suffix_ok (value : JsonText) (rest : List Octet) : Bool
 ```
 
 - `text_well_formed` holds exactly when every number leaf satisfies the
-  integral grammar in §2.2. Strings and keys need no additional test.
+  number grammar in §2.2. Strings and keys need no additional test.
   The carrier is not refined: rendering an ill-formed number still
   copies its octets, but the result need not be JSON and has no
   round-trip guarantee.
 - `text_is_composite` holds exactly for `TextArray` and `TextObject`.
 - `text_suffix_ok` always holds except when `value` is `TextNumber` and
-  `rest` starts with a digit, `.`, `e` or `E`. Digits extend the number
-  or trigger leading-zero refusal; the other markers trigger the typed
-  float refusals. `Nil` is an admissible remainder even for a number.
+  `rest` starts with a digit, `.`, `e` or `E`. Those octets can extend a
+  number or cause a numeric syntax error rather than start a remainder.
+  `Nil` is an admissible remainder even for a number.
   No such restriction is needed when the number is inside an array or
   object: its closing syntax separates it from the suffix.
 
@@ -426,10 +449,9 @@ pub fn text_suffix_ok (value : JsonText) (rest : List Octet) : Bool
 These public theorems need checked bodies at zero new trust. In the type
 schemata below, `TextReadResult` abbreviates `Result TextError (Pair
 JsonText (List Octet))`, and `ok_at value rest` and `err_at error` denote
-its `Ok` pair and `Err` constructors. `dot`, `lower_e` and `upper_e`
-stand for the structural octets `0x2E`, `0x65` and `0x45`. These are
-notation, not extra public declarations. `list_append` is the operation
-from `Data.Collections.Derived`.
+its `Ok` pair and `Err` constructors. These are notation, not extra
+public declarations. `list_append` is the operation from
+`Data.Collections.Derived`.
 
 `read_render` lets a client recover a rendered body without changing
 its value or losing bytes from the following input.
@@ -458,46 +480,38 @@ pub theorem read_render_incomplete_prefix
     → Equal TextReadResult (read pre) (err_at TextIncomplete)
 ```
 
-The three marker laws let a client distinguish unsupported numeric
-syntax from a successful integral-prefix read. They classify the
-marker itself, without inspecting the following octets.
+`ensure_fraction_marked` lets the reverse number bridge establish that
+its output stays on the marked path (§3), without a Float or String fact.
 
 ```text
-pub theorem read_refuses_fraction (spelling : List Octet) (tail : List Octet)
-  : Equal Bool (text_well_formed (TextNumber spelling)) True
-    → Equal TextReadResult
-        (read (list_append Octet spelling (Cons Octet dot tail)))
-        (err_at TextFraction)
-
-pub theorem read_refuses_lower_exponent
-    (spelling : List Octet) (tail : List Octet)
-  : Equal Bool (text_well_formed (TextNumber spelling)) True
-    → Equal TextReadResult
-        (read (list_append Octet spelling (Cons Octet lower_e tail)))
-        (err_at TextExponent)
-
-pub theorem read_refuses_upper_exponent
-    (spelling : List Octet) (tail : List Octet)
-  : Equal Bool (text_well_formed (TextNumber spelling)) True
-    → Equal TextReadResult
-        (read (list_append Octet spelling (Cons Octet upper_e tail)))
-        (err_at TextExponent)
+pub theorem ensure_fraction_marked (spelling : List Octet)
+  : Equal Bool (number_has_marker (ensure_fraction spelling)) True
 ```
+
+`read_refuses_fraction`, `read_refuses_lower_exponent` and
+`read_refuses_upper_exponent` retire. A marker after an integer part is
+not by itself an error under the extended grammar.
 
 ### 2.5 Conformance and trust boundary
 
-In addition to the three accepted AC-0 values (`{"k":1}`, a nested
-array of objects with trailing input, and a string with an escaped
-quote), check each of the following distinctions. These are behavioral
-rows, not extra public laws. Use literal input octets and independently
-stated expected leaves and remainders, not only `read (render value)`.
+In addition to the three accepted values from the integral codec's
+AC-0 (`{"k":1}`, a nested array of objects with trailing input, and a
+string with an escaped quote), check each of the following distinctions.
+These are behavioral rows, not extra public laws. Use literal input
+octets and independently stated expected leaves and remainders, not
+only `read (render value)`.
 
 | Probe | Distinguishing result |
 |---|---|
 | Each JSON whitespace byte between tokens, with trailing whitespace | Parsed value; trailing whitespace remains. `0x0B` is not JSON whitespace. |
 | `[null,true,false]` and a literal with its last byte missing or wrong | Three distinct values; incomplete on the cut, unexpected on the wrong byte. |
 | `-0`, `-12`, `-`, `01`, `-01` | Keep both valid negative spellings; incomplete minus; unexpected second digit in each zero case. |
-| `1.5`, `1e2`, `1E2`, and the same markers after a nested integer | Fraction and exponent refusals, not a truncated value, even when a marker ends the input. |
+| `1.5`, `-0.0`, `1E+2`, `[1e-3]` | Read the exact number spellings as leaves, with empty remainder; render each value byte-identically. |
+| `1.5e0,` | Read the leaf `1.5e0` with exact remainder `,`. |
+| `1.`, `1e`, `1E`, `1e+`, `1e-`, `1.5e` at EOF | `TextIncomplete`, not an accepted shorter number. |
+| `1.x`, `1ex`, `1.e5` | `TextUnexpected` carrying `x`, `x`, `e`, respectively. |
+| `.5`, `-.5`, `01.5` | `TextUnexpected` carrying `.`, `.`, `1`, respectively. |
+| `1.5.3`, `1e5.`, `1e5e` | `TextUnexpected` carrying `.`, `.`, `e`, respectively. |
 | `12,` versus `123,` | Exact number digits and remainder `,`; the extra digit is consumed. |
 | Every strict prefix of `{"k":1}` and of a rendered array containing an escaped quote | Incomplete up to but excluding the complete input. |
 | `{k:1}` and `[1,]` | Unexpected `k` and unexpected `]` respectively. |
@@ -507,21 +521,160 @@ stated expected leaves and remainders, not only `read (render value)`.
 | Cut escape or pair, unknown escape, invalid hex, unpaired surrogate | Incomplete for the cut, unexpected for the other cases, with no replacement octets. |
 | Duplicate keys with different values, and an escape in a key | Both pairs preserved in order, with the same escape rules as string values. |
 
-Architect AC-0 (`evt_7yjh1s32yf11q`, adopted by `evt_63ve5ykg9t01w`)
-reported a checked reduced development on `c5f9b4a2e`, including the
-`{"k":1}` instance of `read_render` with open remainder, the nested
-and escaped-quote instances, and the cut-string, fraction and unquoted
-key refusals. It measured the exact `trusted_base()` identity set as
+For the original integral-only codec, Architect AC-0 (`evt_7yjh1s32yf11q`,
+adopted by `evt_63ve5ykg9t01w`) reported a checked reduced development on
+`c5f9b4a2e`, including the `{"k":1}` instance of `read_render` with open
+remainder, the nested and escaped-quote instances, and the cut-string,
+fraction and unquoted key refusals. It measured the exact
+`trusted_base()` identity set as
 unchanged (114 to 114, injected-axiom control 115). Those results do not
-establish the general laws, the added grammar rows, or a catalog
-implementation, executed conformance suite or CI result.
+establish the general laws, the extended number grammar, or an executed
+conformance suite or CI result. They predate the integral catalog codec
+and do not establish delivery of this increment.
 
 The catalog package must measure its own unchanged trusted identity
 set across load. Its proof bodies must use neither
 `string_to_list_char_retraction` nor any `ord_int_*` axiom, even if
 those identities occur in the import closure. The Unicode escape
 arithmetic is on fixed-width structural bits or inductive naturals;
-no proof about primitive `Int` or opaque `String` is a substitute.
-New trusted facts, primitives or a carrier change are stops, not
-ways to finish a law. UTF-8 validation, `Octet → Char`, `Json`-level
-laws, and fractional and exponent numbers are deferred.
+no proof about primitive `Int`, `Float` or opaque `String` is a substitute.
+New trusted facts, primitives or a carrier change are stops, not ways
+ to finish a law. `JsonText` remains independent of `Json`, `Float` and
+`String`. General octet-to-character conversion and UTF-8 validation
+remain outside its contract; §3 uses a private ASCII view for numbers
+only.
+
+## 3. JSON number-leaf bridge
+
+### 3.1 Module and operations
+
+`Data.Serialization.JsonNumberText` uses `Data.Serialization.JsonText`,
+`Data.Serialization.Json` and `Capability.Parsing.Numeric`. It converts
+only the spelling carried by a `TextNumber` leaf. It does not walk any
+JSON structure or convert a string leaf or object key. A caller that
+converts structure does so separately. There is no whole-value
+`JsonText` ↔ `Json` bridge or reverse renderer for `JsonInt` in this
+increment. `Data.Serialization.JsonCodec` is unchanged.
+
+```ken
+pub data NumberError : Type where {
+  NumberMalformed : NumberError;
+  NumberNotFinite : NumberError
+}
+export NumberMalformed, NumberNotFinite
+
+pub fn text_number_to_json (spelling : List Octet) : Result NumberError JsonNumeric
+pub fn json_float_to_text (x : Float) : Result NumberError (List Octet)
+```
+
+`text_number_to_json` checks `text_well_formed (TextNumber spelling)`
+first. The entire spelling, not just a prefix, must satisfy §2.2. On a
+failed check it returns `Err NumberMalformed` without calling any
+conversion primitive. Otherwise a private `number_chars` view converts
+each octet to its corresponding ASCII character in order, using
+`intToChar (octet_value o)` ([73 §1.1](73-protocol-encoding.md)). Failure
+of that view gives `Err NumberMalformed`; it is not reachable for the
+ASCII grammar accepted by the gate. The marker test then selects one
+of two paths:
+
+- Without a marker, reuse `parse_int_chars` on the character list,
+  supplying its diagnostic locator. A successful parse returns
+  `Ok (JsonInt n)` for the exact signed decimal
+  integer `n`; a parser diagnostic maps to `Err NumberMalformed`.
+  This path uses neither binary64 nor a local digit fold. It has no
+  magnitude cutoff in the unbounded `Int` semantics of `35 §3.1`.
+  The spelling `-0` maps to `JsonInt 0`; this does not change the
+  distinction between `0` and `-0` in `JsonText`.
+- With a marker, assemble the characters with `list_char_to_string`
+  and call `string_to_float` ([18a §5.7.1][binary64-text]). `Some x`
+  gives `Ok (JsonFloat x)` and `None` gives `Err NumberNotFinite`.
+  A marked spelling uses this path even if its value is integral.
+  Overflow refuses; finite underflow uses the primitive's result,
+  including signed zero when applicable.
+
+`json_float_to_text` calls `float_to_string` ([18a §5.7.1][binary64-text]).
+`None` gives `Err NumberNotFinite`, including for NaN and infinities.
+For `Some str`, use `string_to_list_char` and the private `ascii_octets`
+view. The view preserves order: for each character, its `charToInt`
+code must be in `0..127`. It maps that code to bits 0 through 6 by seven
+successive remainder and division steps by 2 from least significant
+bit upward, with bit 7 `False`. A code outside that range makes the view
+fail and the bridge return `Err NumberMalformed`; the printer contract
+rules out that case. Both character views remain private to the number
+bridge; `intToChar` and `charToInt` come from
+`Core.Classes.LawfulClasses`.
+
+Apply `ensure_fraction` to the printer's octets, then check
+`text_well_formed (TextNumber spelling)` on the resulting spelling.
+Return `Ok spelling` only if that check succeeds; otherwise return
+`Err NumberMalformed`. The added `.0` keeps an integral-looking printer
+result on the marked path, including `2` → `2.0` and `-0` → `-0.0`.
+A printer spelling that already has a marker is unchanged. This is a
+statement about the output spelling and tag selection, not equality of
+Float values after re-bridging.
+
+### 3.2 Completion laws
+
+The bridge owes the following public theorems. `NumberRead` abbreviates
+`Result NumberError JsonNumeric` and `NumberWrite` abbreviates
+`Result NumberError (List Octet)` in these type schemata. The first law
+lets a caller rely on rejecting malformed spellings at the gate. The
+next two justify choosing a consumer by marker class, without comparing
+numeric payloads. The last lets a caller use a successful reverse
+output as a well-formed, marked number leaf.
+
+```text
+pub theorem text_number_to_json_malformed (s : List Octet)
+  : Equal Bool (text_well_formed (TextNumber s)) False
+    → Equal NumberRead (text_number_to_json s) (Err NumberMalformed)
+
+pub theorem text_number_to_json_marked (s : List Octet) (n : Int)
+  : Equal Bool (number_has_marker s) True
+    → Not (Equal NumberRead (text_number_to_json s) (Ok (JsonInt n)))
+
+pub theorem text_number_to_json_unmarked (s : List Octet) (x : Float)
+  : Equal Bool (number_has_marker s) False
+    → Not (Equal NumberRead (text_number_to_json s) (Ok (JsonFloat x)))
+
+pub theorem json_float_to_text_spelling (x : Float) (s : List Octet)
+  : Equal NumberWrite (json_float_to_text x) (Ok s)
+    → And (Equal Bool (text_well_formed (TextNumber s)) True)
+          (Equal Bool (number_has_marker s) True)
+```
+
+These laws and `ensure_fraction_marked` (§2.4) are structural. The
+catalog must check them with the exact trusted identity set unchanged
+and no trusted premise about primitive `Float` or `String`. The bridge
+uses the existing conversion primitives but registers no round-trip
+fact. It promises neither preservation of a Float payload under
+print-then-parse nor a bijection between the carriers. A proof needing
+another trusted entry or a primitive Float or String fact is a stop,
+not permission to weaken the laws.
+
+### 3.3 Behavioral rows and client boundary
+
+These are requirements, not executed catalog or conformance results.
+The reader in §2 can retain a well-formed spelling even when its marked
+numeric conversion would overflow.
+
+| Probe | Required behavior |
+|---|---|
+| `text_number_to_json` on `2.5` | The conforming result is `Ok (JsonFloat 2.5)`, which a caller can wrap in `JsonNumber`. A twin that returns `Ok (JsonInt 2)` is nonconforming: it violates `text_number_to_json_marked`. |
+| `text_number_to_json` on `9007199254740993` | `Ok (JsonInt 9007199254740993)` exactly, not a rounded binary64 value. |
+| `text_number_to_json` on `-0` | `Ok (JsonInt 0)`. |
+| `text_number_to_json` on `1e400` | `Err NumberNotFinite`, not `NumberMalformed` and never a JSON number. |
+| `text_number_to_json` on `1.` | `Err NumberMalformed`, unlike the prefix reader's `TextIncomplete` at EOF. |
+| `json_float_to_text` on `2.0` and negative zero | `Ok` with `2.0` and `-0.0`, respectively. A verbatim printer result of `2` or `-0` would fail the marked-spelling requirement. |
+| `json_float_to_text` on NaN or either infinity | `Err NumberNotFinite`. |
+
+The integer acceptance rows stay within signed 64-bit range. They do
+not measure or change any evaluator limit, and the exact integer
+semantics are not bounded by the example values.
+
+The interpreter witness is `kv_service` accepting a body holding `2.5`
+and returning it unchanged on the next read. The service stores
+`JsonText`; this witness exercises §2's grammar and spelling retention,
+not a conversion to `JsonFloat`. The `replacement` version field still
+requires an unmarked, nonnegative integer spelling: in addition to the
+existing sign check, require `number_has_marker = False`. A fractional
+or exponent version is a bad request, not a version conflict.
