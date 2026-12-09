@@ -1,8 +1,11 @@
 program capabilities FS AFull, Net Loopback Unix
 
 import Application.Service.Connection (Wire, http1_reader, octet_code, octet_of_code)
+
 import Application.Service.Lifecycle (serve)
+
 import Capability.Net.Stream (socket_unix_path)
+
 import Capability.Process.Exit (host_pure)
 
 import Core.Classes.LawfulClasses (charToInt)
@@ -523,8 +526,7 @@ fn refusal_wire (refusal : Refusal) : Wire =
   in
     reply status (render (TextObject (Nil Member)))
 
-fn handle (entries : Store) (request : Request)
-    : HostIO AFull (Pair Store Wire) =
+fn handle (entries : Store) (request : Request) : HostIO AFull (Pair Store Wire) =
   match answer_request request entries {
     Respond status payload updated ↦
       host_pure AFull (Pair Store Wire) (mk_pair Store Wire updated (reply status payload))
@@ -543,8 +545,18 @@ proc main
               match socket_unix_path path {
                 Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
                 Ok address ↦
-                  serve AFull Store Request Refusal (http1_reader allowance) handle refusal_wire
-                    (Nil Entry) n128 cap address
+                  serve
+                    AFull
+                    Store
+                    Request
+                    Refusal
+                    (http1_reader allowance)
+                    handle
+                    refusal_wire
+                    (Nil Entry)
+                    n128
+                    cap
+                    address
               };
             Cons _ (Cons _ _) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
             Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)

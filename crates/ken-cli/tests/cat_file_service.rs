@@ -13,12 +13,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ken_elaborator::ElabEnv;
-use ken_kernel::Decl;
+use ken_kernel::{Decl, PrimReduction};
 use tempfile::TempDir;
 
-// Includes catalog load/check time before the `serving` handshake. Keep
-// separate watchdogs for startup and wire I/O, as in the KV witness.
-const START: Duration = Duration::from_secs(600);
+// The debug process reached `serving` in 83–117 s locally. Use the KV
+// witness's 360 s startup watchdog for loaded runners, separate from wire I/O.
+const START: Duration = Duration::from_secs(360);
 const IO: Duration = Duration::from_secs(30);
 
 struct Run {
@@ -45,6 +45,7 @@ impl Run {
         command
             .arg("run")
             .arg(source)
+            .arg("--")
             .arg(port)
             .current_dir(root)
             .process_group(0)
@@ -165,7 +166,7 @@ fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel
     let mut raw = Vec::new();
     let mut status_line = Vec::new();
     peer.read_until(b'\n', &mut status_line)
-        .expect("HTTP status, not a timeout");
+        .unwrap_or_else(|error| panic!("expected HTTP {status}: {error}"));
     let prefix = format!("HTTP/1.1 {status} ");
     assert!(
         status_line.starts_with(prefix.as_bytes()),
@@ -306,7 +307,28 @@ fn stream_service_laws_check_at_inherited_trust() {
             _ => None,
         })
         .collect();
-    assert_eq!(after, before, "no postulates or primitives added");
+    assert!(before.is_subset(&after));
+    for id in after.difference(&before) {
+        // The loader materializes such values as primitive *literal cells*.
+        // Require both that exact reduction tag and a registered payload;
+        // opaque hypotheses and executable primitives fail closed.
+        assert!(
+            matches!(
+                env.env.lookup(*id),
+                Some(Decl::Primitive {
+                    reduction: PrimReduction::Literal,
+                    ..
+                })
+            ) && (env.num_values.contains_key(id) || env.env.checked_literal(*id).is_some()),
+            "new unchecked declaration {id:?}: {:?}",
+            env.env.lookup(*id)
+        );
+        eprintln!(
+            "literal cell {id:?}: number {:?}, text {:?}",
+            env.num_values.get(id),
+            env.env.checked_literal(*id)
+        );
+    }
     for law in [
         "drain_fuel_adequate",
         "chunking",

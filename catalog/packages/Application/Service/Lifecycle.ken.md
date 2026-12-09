@@ -62,9 +62,13 @@ import Capability.System.Resource
     ResourceBracketBodyAndReleaseError,
     withBuffer)
 
-import Application.Service.Connection (Wire, Frame, Ending, Hold, Close, Drained, MkDrained, step, from_host, to_host)
+import Application.Service.Connection
+  (Wire, Frame, Ending, Hold, Close, Drained, MkDrained, step, from_host, to_host)
+
 import Data.Collections.List (length)
+
 import Data.Numeric.FixedWidth (intToUInt16)
+
 import Protocol.Encoding.Varint (Octet)
 
 const Body : Type = ResourceBodyResult Unit Unit
@@ -98,8 +102,7 @@ const forever : Deadline =
 const window : BufferWindow = MkBufferWindow (0 : Int) (128 : Int)
 
 proc send_all
-      (a : Auth)
-      (stream : Stream) (buffer : BufferHandle) (bytes : List UInt8) (fuel : Nat)
+      (a : Auth) (stream : Stream) (buffer : BufferHandle) (bytes : List UInt8) (fuel : Nat)
     : HostIO a Bool
     visits [FS, Net] =
   match fuel {
@@ -166,8 +169,7 @@ fn without_peer (tag : UInt16) (peers : Peers) : Peers =
   }
 
 proc close_peer
-      (a : Auth)
-      (set : Set) (tag : UInt16) (stream : Stream) (next : Unit → HostIO a Body)
+      (a : Auth) (set : Set) (tag : UInt16) (stream : Stream) (next : Unit → HostIO a Body)
     : HostIO a Body
     visits [FS, Net] =
   host_bind
@@ -175,40 +177,52 @@ proc close_peer
     (Result ResourceError Unit)
     Body
     (readiness_deregister a set tag)
-    (λ_.
-      host_bind
-        a
-        (Result ResourceError Unit)
-        Body
-        (close_socket a stream)
-        (λ_. next MkUnit))
+    (λ_. host_bind a (Result ResourceError Unit) Body (close_socket a stream) (λ_. next MkUnit))
 
 proc send_wire
-      (a : Auth)
-      (stream : Stream) (buffer : BufferHandle) (wire : Wire)
+      (a : Auth) (stream : Stream) (buffer : BufferHandle) (wire : Wire)
     : HostIO a Bool
     visits [FS, Net] =
   match to_host wire {
     None ↦ host_pure a Bool False;
-    Some bytes ↦ send_all a stream buffer bytes (length UInt8 bytes)
+    Some Nil ↦ host_pure a Bool True;
+    Some (Cons first rest) ↦
+      send_all a stream buffer (Cons UInt8 first rest) (Suc (length UInt8 rest))
   }
 
 -- Execute and send each reply before running the next handler. Failure
 -- keeps the state returned by the last handler, but abandons this batch.
 proc drive
-      (a : Auth) (s : Type) (q : Type) (r : Type)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
-      (stream : Stream) (buffer : BufferHandle) (state : s)
-      (items : List q) (ending : Ending r)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
+      (stream : Stream)
+      (buffer : BufferHandle)
+      (state : s)
+      (items : List q)
+      (ending : Ending r)
       (next : s → Option Wire → HostIO a Body)
     : HostIO a Body
     visits [FS, Net, Console] =
   match items {
     Cons item later ↦
-      host_bind a (Pair s Wire) Body (handler state item)
+      host_bind
+        a
+        (Pair s Wire)
+        Body
+        (handler state item)
         (λanswered.
-          let updated = pair_fst s Wire answered in
-            host_bind a Bool Body (send_wire a stream buffer (pair_snd s Wire answered))
+          let updated =
+            pair_fst s Wire answered
+          in
+            host_bind
+              a
+              Bool
+              Body
+              (send_wire a stream buffer (pair_snd s Wire answered))
               (λsent.
                 match sent {
                   False ↦ next updated (None Wire);
@@ -220,35 +234,67 @@ proc drive
         Close reason ↦
           match reason {
             None ↦ next state (None Wire);
-            Some why ↦ host_bind a Bool Body (send_wire a stream buffer (refuse why))
-              (λ_. next state (None Wire))
+            Some why ↦
+              host_bind
+                a
+                Bool
+                Body
+                (send_wire a stream buffer (refuse why))
+                (λ_. next state (None Wire))
           }
       }
   }
 
 proc drive_peer
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
-      (set : Set) (buffer : BufferHandle) (tag : UInt16) (stream : Stream)
-      (pending : Wire) (bytes : Wire) (state : s) (others : Peers) (index : Int)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
+      (set : Set)
+      (buffer : BufferHandle)
+      (tag : UInt16)
+      (stream : Stream)
+      (pending : Wire)
+      (bytes : Wire)
+      (state : s)
+      (others : Peers)
+      (index : Int)
       (next : Next a s)
     : HostIO a Body
     visits [FS, Net, Console] =
   match step q r reader pending bytes {
     MkDrained items ending ↦
-      drive a s q r handler refuse stream buffer state items ending
-        (λupdated. λkeep.
-          match keep {
-            None ↦ close_peer a set tag stream (λ_. next updated others index);
-            Some suffix ↦ next updated (Cons Peer (MkPeer tag stream suffix) others) index
-          })
+      drive
+        a
+        s
+        q
+        r
+        handler
+        refuse
+        stream
+        buffer
+        state
+        items
+        ending
+        (λupdated.
+          λkeep.
+            match keep {
+              None ↦ close_peer a set tag stream (λ_. next updated others index);
+              Some suffix ↦ next updated (Cons Peer (MkPeer tag stream suffix) others) index
+            })
   }
 
 proc receive_from
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
       (set : Set)
       (buffer : BufferHandle)
       (peer : Peer)
@@ -281,7 +327,13 @@ proc receive_from
                     match frozen {
                       Ok payload ↦
                         drive_peer
-                          a s q r reader handler refuse
+                          a
+                          s
+                          q
+                          r
+                          reader
+                          handler
+                          refuse
                           set
                           buffer
                           tag
@@ -300,9 +352,13 @@ proc receive_from
   }
 
 proc accept_peer
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
       (set : Set)
       (listener : Listener)
       (entries : s)
@@ -356,9 +412,13 @@ proc accept_peer
   }
 
 proc dispatch
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
       (set : Set)
       (claim : Claim)
       (listener : Listener)
@@ -389,15 +449,34 @@ proc dispatch
         False ↦
           match peer_with tag peers {
             None ↦ next entries peers index;
-            Some peer ↦ receive_from a s q r reader handler refuse set buffer peer entries peers index next
+            Some peer ↦
+              receive_from
+                a
+                s
+                q
+                r
+                reader
+                handler
+                refuse
+                set
+                buffer
+                peer
+                entries
+                peers
+                index
+                next
           }
       }
   }
 
 proc serve_loop
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
       (set : Set)
       (claim : Claim)
       (listener : Listener)
@@ -424,7 +503,23 @@ proc serve_loop
               Ok (ReadinessReady event _) ↦
                 match event {
                   MemberReady tag _ ↦
-                    dispatch a s q r reader handler refuse set claim listener buffer tag entries peers index next;
+                    dispatch
+                      a
+                      s
+                      q
+                      r
+                      reader
+                      handler
+                      refuse
+                      set
+                      claim
+                      listener
+                      buffer
+                      tag
+                      entries
+                      peers
+                      index
+                      next;
                   MemberReleased _ ↦ next entries peers index
                 };
               Ok ReadinessExpired ↦ passed a;
@@ -433,11 +528,19 @@ proc serve_loop
   }
 
 proc serve_listener
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
-      (start : s) (budget : Nat)
-      (set : Set) (claim : Claim) (buffer : BufferHandle) (listener : Listener)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
+      (start : s)
+      (budget : Nat)
+      (set : Set)
+      (claim : Claim)
+      (buffer : BufferHandle)
+      (listener : Listener)
     : HostIO a Body
     visits [FS, Net, Console] =
   host_bind
@@ -462,7 +565,14 @@ proc serve_listener
             Body
             (host_console a Unit (print_line "serving"))
             (λ_.
-              serve_loop a s q r reader handler refuse
+              serve_loop
+                a
+                s
+                q
+                r
+                reader
+                handler
+                refuse
                 set
                 claim
                 listener
@@ -483,10 +593,15 @@ fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : B
   }
 
 proc serve_buffer
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
-      (start : s) (budget : Nat)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
+      (start : s)
+      (budget : Nat)
       (cap : Cap a)
       (address : SocketAddress)
       (set : Set)
@@ -498,7 +613,13 @@ proc serve_buffer
     a
     (Result ResourceError (ResourceBracketResult Unit Unit))
     Body
-    (with_socket_listener a Unit Unit cap address (serve_listener a s q r reader handler refuse start budget set claim buffer))
+    (with_socket_listener
+      a
+      Unit
+      Unit
+      cap
+      address
+      (serve_listener a s q r reader handler refuse start budget set claim buffer))
     (λanswer.
       match settled answer {
         True ↦ passed a;
@@ -506,11 +627,19 @@ proc serve_buffer
       })
 
 proc serve_set
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
-      (start : s) (budget : Nat)
-      (cap : Cap a) (address : SocketAddress) (claim : Claim) (set : Set)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
+      (start : s)
+      (budget : Nat)
+      (cap : Cap a)
+      (address : SocketAddress)
+      (claim : Claim)
+      (set : Set)
     : HostIO a Body
     visits [FS, Net, Console] =
   host_bind
@@ -533,7 +662,12 @@ proc serve_set
             a
             (Result ResourceError (ResourceBracketResult Unit Unit))
             Body
-            (withBuffer a Unit Unit (2048 : Int) (serve_buffer a s q r reader handler refuse start budget cap address set claim))
+            (withBuffer
+              a
+              Unit
+              Unit
+              (2048 : Int)
+              (serve_buffer a s q r reader handler refuse start budget cap address set claim))
             (λanswer.
               match settled answer {
                 True ↦ passed a;
@@ -542,18 +676,29 @@ proc serve_set
       })
 
 proc serve_claim
-      (a : Auth) (s : Type) (q : Type) (r : Type)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
       (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
-      (start : s) (budget : Nat)
-      (cap : Cap a) (address : SocketAddress) (claim : Claim)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
+      (start : s)
+      (budget : Nat)
+      (cap : Cap a)
+      (address : SocketAddress)
+      (claim : Claim)
     : HostIO a Body
     visits [FS, Net, Console] =
   host_bind
     a
     (Result ResourceError (ResourceBracketResult Unit Unit))
     Body
-    (with_readiness_set a Unit Unit (serve_set a s q r reader handler refuse start budget cap address claim))
+    (with_readiness_set
+      a
+      Unit
+      Unit
+      (serve_set a s q r reader handler refuse start budget cap address claim))
     (λanswer.
       match settled answer {
         True ↦ passed a;
@@ -561,11 +706,17 @@ proc serve_claim
       })
 
 pub proc serve
-      (a : Auth) (s : Type) (q : Type) (r : Type)
-      (reader : Wire → Frame q r)
-      (handler : s → q → HostIO a (Pair s Wire)) (refuse : r → Wire)
-      (start : s) (budget : Nat)
-      (cap : Cap a) (address : SocketAddress)
+      (a : Auth)
+      (s : Type)
+      (q : Type)
+      (r : Type)
+      (reader : List Octet → Frame q r)
+      (handler : s → q → HostIO a (Pair s Wire))
+      (refuse : r → Wire)
+      (start : s)
+      (budget : Nat)
+      (cap : Cap a)
+      (address : SocketAddress)
     : HostIO a ExitCode
     visits [FS, Net, Console] =
   host_bind
@@ -587,8 +738,12 @@ pub proc serve
 
 ## 3. Using it
 
-Call `serve` from a program with a matching authority index.
 The application supplies a reader, handler, refusal reply and initial state.
+`serve` is parametric in the authority index. It uses only authority-parametric
+socket, buffer, readiness, signal and console operations and adds no authority.
+The program's declaration fixes `a`: `kv_service` instantiates `AFull` (its
+Unix listener requires `FS AFull`), and `file_service` instantiates `APartial`
+with `Net Loopback`.
 
 ## 4. Laws & proofs
 

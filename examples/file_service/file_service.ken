@@ -119,7 +119,7 @@ fn ordinary (segments : List (List UInt8)) : Bool =
 
 -- Validate the parsed components before any normalization can remove `..`.
 -- Pass the original relative bytes to the rooted host read.
-fn relative (raw : Bytes) : Option Bytes =
+fn checked_relative (raw : Bytes) : Option Bytes =
   match path_parse raw {
     MkPath True _ ↦ None Bytes;
     MkPath False Nil ↦ None Bytes;
@@ -127,6 +127,17 @@ fn relative (raw : Bytes) : Option Bytes =
       match ordinary (Cons (List UInt8) name rest) {
         False ↦ None Bytes;
         True ↦ Some Bytes raw
+      }
+  }
+
+-- Reject an absolute target before parsing its component list.
+fn relative (bytes : List UInt8) : Option Bytes =
+  match bytes {
+    Nil ↦ None Bytes;
+    Cons first rest ↦
+      match eq_int (uint8_to_int first) (47 : Int) {
+        True ↦ None Bytes;
+        False ↦ checked_relative (list_to_bytes bytes)
       }
   }
 
@@ -142,7 +153,7 @@ fn route (method : Wire) (target : Wire) : Option Bytes =
             Some raw ↦
               match strip_prefix (bytes_to_list (bytes_encode "/files/")) raw {
                 None ↦ None Bytes;
-                Some suffix ↦ relative (list_to_bytes suffix)
+                Some suffix ↦ relative suffix
               }
           }
       }
