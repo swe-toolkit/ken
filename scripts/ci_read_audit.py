@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 from ci_audit_exclusions import read_exclusions, validate_exclusions
 from ci_group_selection import GLOBAL, binary_lane, metadata_targets, projection, z3
@@ -86,7 +87,9 @@ def file_name(arg):
 
 
 def descriptor_path(descriptor):
-    match = re.fullmatch(r"(?:AT_FDCWD|\d+)<(/.*)>", descriptor)
+    # -y marks an unlinked file: after the brackets on an fd argument, inside
+    # them on AT_FDCWD (the kernel's " (deleted)" readlink suffix).
+    match = re.fullmatch(r"(?:AT_FDCWD|\d+)<(/.*?)(?: \(deleted\))?>(?:\(deleted\))?", descriptor)
     return match[1] if match else None
 
 
@@ -97,12 +100,6 @@ def absolute(path, dirfd, cwd):
     if base is None:
         raise AuditError(f"undecoded dirfd for {path!r}: {dirfd}")
     return os.path.normpath(os.path.join(base, path))
-
-
-SIGNAL = r"SIG[A-Z0-9_+()-]+"
-TRACE_PID = r"(?:\d+\s+|\[pid\s+\d+\]\s+)?"
-SIGNAL_RECORD = re.compile(TRACE_PID + rf"(?:--- {SIGNAL} \{{.*\}} ---|--- stopped by {SIGNAL} ---)")
-EXIT_RECORD = re.compile(TRACE_PID + rf"\+\+\+ (?:exited with \d+|killed by {SIGNAL}) \+\+\+")
 
 
 @dataclass(frozen=True)
@@ -123,7 +120,7 @@ def trace_events(lines, initial_cwd, *, root=None):
     cwds = {}
     for raw in lines:
         line = raw.strip()
-        if not line or SIGNAL_RECORD.fullmatch(line) or EXIT_RECORD.fullmatch(line):
+        if not line:
             continue
         if match := START.fullmatch(line):
             pid, syscall, prefix = match.groups()
@@ -360,17 +357,6 @@ def untraced_paths(policy, full_listing):
     return selected
 
 
-def signal_counts(directory, report, owners):
-    counts = collections.Counter()
-    for trace in sorted(Path(directory).iterdir()):
-        name = trace.name.rpartition(".")[0]
-        owner = owners.get(name, f"unmapped:{name}")
-        with trace.open(encoding="utf-8") as lines:
-            counts[owner] += sum(SIGNAL_RECORD.fullmatch(line.strip()) is not None for line in lines)
-    report.write_text("binary\tsignal-or-stop-records\n" + "".join(
-        f"{owner}\t{count}\n" for owner, count in sorted(counts.items())), encoding="utf-8")
-
-
 def audit_runtime(policy, listing, directory, expected=None, scope=None):
     binaries = suites(listing)
     if expected is None:
@@ -534,6 +520,42 @@ def audit_build(policy, profile_dir, listings=()):
     return findings, kept
 
 
+def strace_selftest():
+    fixture = '''
+import os, signal, tempfile, time
+d = tempfile.mkdtemp(); sub = os.path.join(d, "gone"); os.mkdir(sub)
+fd = os.open(sub, os.O_RDONLY | os.O_DIRECTORY); os.rmdir(sub); os.listdir(fd); os.close(fd)
+pid = os.fork()
+if pid == 0: os.abort()
+os.waitpid(pid, 0)
+fifo = os.path.join(d, "f"); os.mkfifo(fifo)
+pid = os.fork()
+if pid == 0: open(fifo); os._exit(0)
+time.sleep(0.2); os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0)
+print(sub)
+'''
+    wrapper = Path(__file__).resolve().with_name("ci-read-audit-run")
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve()
+        traces = root / "trace"
+        traces.mkdir()
+        env = {**os.environ, "TMPDIR": str(root), "KEN_READ_AUDIT_DIR": str(traces)}
+        env.pop("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER", None)
+        env.pop("KEN_READ_AUDIT_UNTRACED", None)
+        result = subprocess.run([wrapper, "python3", "-I", "-c", fixture],
+                                cwd=root, env=env, stdout=subprocess.PIPE,
+                                text=True, check=True, timeout=15)
+        files = list(traces.iterdir())
+        if len(files) != 1:
+            raise AuditError(f"strace-selftest expected exactly one trace, found {len(files)}")
+        with files[0].open(encoding="utf-8") as lines:
+            reads = list(trace_events(lines, str(root)))
+        gone = result.stdout.rstrip("\n")
+        if not any(read.syscall == "getdents64" and read.fd_path == gone for read in reads):
+            raise AuditError(f"strace-selftest missing deleted directory listing: {gone!r}")
+        print(f"CI_READ_AUDIT strace-selftest: {len(reads)} reads; deleted directory listing decoded")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -543,8 +565,9 @@ def main(argv=None):
                         help="use the inventory view for a projected language checkout")
     parser.add_argument("--full-metadata", default=os.getenv("KEN_READ_AUDIT_FULL_METADATA"),
                         help="Cargo metadata snapshot taken before projection")
-    parser.add_argument("metadata")
+    parser.add_argument("metadata", nargs="?")
     sub = parser.add_subparsers(dest="mode", required=True)
+    sub.add_parser("strace-selftest", help="verify the installed strace via the real runner")
     runtime = sub.add_parser("runtime")
     runtime.add_argument("listing")
     runtime.add_argument("trace_dir")
@@ -560,7 +583,12 @@ def main(argv=None):
     doctest.add_argument("log")
     doctest.add_argument("trace_dir")
     args = parser.parse_args(argv)
+    if args.mode != "strace-selftest" and args.metadata is None:
+        parser.error("metadata is required for this mode")
     try:
+        if args.mode == "strace-selftest":
+            strace_selftest()
+            return 0
         policy = Policy(args.root, z3.load(args.metadata), args.tree.read_bytes() if args.tree else None,
                         projected=args.projected,
                         full_metadata=z3.load(args.full_metadata) if args.full_metadata else None)
@@ -570,15 +598,9 @@ def main(argv=None):
             return 0
         if args.mode == "runtime":
             listing = z3.load(args.listing)
-            if args.report:
-                signal_counts(args.trace_dir, args.report.with_suffix(".signals.tsv"),
-                              {name: binary for name, (binary, _) in suites(listing).items()})
             findings, kept = audit_runtime(policy, listing, args.trace_dir,
                                            scope=z3.load(args.scope_listing) if args.scope_listing else None)
         elif args.mode == "doctest":
-            if args.report:
-                signal_counts(args.trace_dir, args.report.with_suffix(".signals.tsv"),
-                              {"doctest." + binary: binary for binary in policy.targets})
             findings, kept = audit_doctest(policy, args.packages, args.log, args.trace_dir)
         else:
             findings, kept = audit_build(policy, args.profile_dir, [z3.load(path) for path in args.listing])

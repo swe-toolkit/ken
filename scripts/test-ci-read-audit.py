@@ -6,6 +6,7 @@ import json
 from io import StringIO
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,17 +51,21 @@ class ParserTests(unittest.TestCase):
         with self.assertRaisesRegex(AuditError, "undecoded dirfd"):
             self.read('1 openat(AT_FDCWD, "examples/relative", O_RDONLY) = 4')
 
-    def test_known_non_file_records_only(self):
-        self.assertEqual(self.read('''
-1 --- SIGCHLD {si_signo=SIGCHLD} ---
-2 --- stopped by SIGSTOP ---
-[pid 2] +++ killed by SIGKILL +++
-+++ exited with 1 +++
-'''), [])
-        for line in ('1 --- stopped by SIGSTOP --- other', '1 --- SIGSTOP ---',
-                     '1 +++ exited unknown +++'):
+    def test_non_syscall_records_rejected(self):
+        for line in ('[pid 2] +++ killed by SIGKILL +++',
+                     '17096 +++ killed by SIGABRT (core dumped) +++',
+                     '1 --- SIGCHLD {si_signo=SIGCHLD} ---',
+                     '2 --- stopped by SIGSTOP ---', '+++ exited with 1 +++'):
             with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'unrecognized strace record'):
                 self.read(line)
+
+    def test_deleted_directory_fd_decodes_for_listing(self):
+        reads = list(trace_events(['1 getdents64(5</x/directory>(deleted), [], 32768) = 0'], '/'))
+        self.assertEqual([(r.path, r.fd_path) for r in reads], [('/x/directory', '/x/directory')])
+
+    def test_deleted_cwd_decodes_for_relative_read(self):
+        self.assertEqual(self.read('1 openat(AT_FDCWD</x/y (deleted)>, "child", O_RDONLY) = -1 ENOENT'),
+                         ['/x/y/child'])
 
     def test_dependency_escapes_and_continuations(self):
         self.assertEqual(dep_inputs('target/out.d: crates/q/src/lib.rs library/a\\ b \\\n library/c\n\nlib.rs:\n'),
@@ -367,10 +372,60 @@ test lib.rs - h (line 3) ... ignored
     def test_runner_missing_strace_returns_97(self):
         runner = Path(__file__).with_name("ci-read-audit-run")
         with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "sed").symlink_to(shutil.which("sed"))
             run = subprocess.run([str(runner), "/bin/true"], env={**os.environ, "PATH": d,
                                  "KEN_READ_AUDIT_DIR": d}, text=True, capture_output=True)
             self.assertEqual(run.returncode, 97)
             self.assertIn("strace missing", run.stderr)
+
+    def test_runner_unreadable_tracer_pid_returns_96(self):
+        runner = Path(__file__).with_name("ci-read-audit-run")
+        with tempfile.TemporaryDirectory() as d:
+            stub = Path(d) / "sed"
+            stub.write_text("#!/bin/sh\nprintf '%s\\n' unknown\n")
+            stub.chmod(0o755)
+            run = subprocess.run([runner, "/bin/true"], env={**os.environ, "PATH": d,
+                                 "KEN_READ_AUDIT_DIR": d}, text=True, capture_output=True)
+            self.assertEqual(run.returncode, 96)
+            self.assertIn("unreadable TracerPid", run.stderr)
+
+    @unittest.skipUnless(shutil.which("strace"), "strace is not installed")
+    def test_nested_runner_is_observed_by_one_outer_trace(self):
+        runner = Path(__file__).with_name("ci-read-audit-run").resolve()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve()
+            traces = root / "trace"
+            traces.mkdir()
+            probe = root / "nested-input"
+            probe.write_text("nested read\n")
+            env = {**os.environ, "KEN_READ_AUDIT_DIR": str(traces)}
+            env.pop("KEN_READ_AUDIT_UNTRACED", None)
+            run = subprocess.run([runner, "sh", "-c", '"$1" cat "$2"', "sh", runner, probe],
+                                 cwd=root, env=env, text=True, capture_output=True, timeout=15)
+            with self.subTest(check="inner rc"):
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.stdout, "nested read\n")
+            files = sorted(traces.iterdir())
+            with self.subTest(check="trace count"):
+                self.assertEqual(len(files), 1, [p.name for p in files])
+                self.assertTrue(files[0].name.startswith("sh."))
+                self.assertIn(str(probe), trace_paths(files[0].read_text().splitlines(), str(root)))
+
+    @unittest.skipUnless(shutil.which("strace"), "strace is not installed")
+    def test_externally_traced_top_level_is_missing_audit_trace(self):
+        runner = Path(__file__).with_name("ci-read-audit-run").resolve()
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            traces = root / "trace"
+            traces.mkdir()
+            env = {**os.environ, "KEN_READ_AUDIT_DIR": str(traces)}
+            env.pop("KEN_READ_AUDIT_UNTRACED", None)
+            run = subprocess.run(["strace", "-f", "-o", root / "external.log", runner, "/bin/true"],
+                                 env=env, text=True, capture_output=True, timeout=15)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(list(traces.iterdir()), [])
+            with self.assertRaisesRegex(AuditError, "missing trace for executed binaries"):
+                audit_runtime(self.policy(), self.listing(), traces)
 
 
 class ProjectedPolicyTests(unittest.TestCase):
