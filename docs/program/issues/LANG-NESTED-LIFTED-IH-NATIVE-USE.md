@@ -90,6 +90,29 @@ change.
     the Match "scrutinee is not a constructor value" emission refusal
     turned into runs or ruled boundaries;
   - C1 relation 6 and the IH-marker sentinel, under both selections.
+- **B/D pins boundaries; seating positives move** (Architect
+  `evt_4hemp5zhfbh8w`, adopted by the Steward; supersedes the two items
+  above where they conflict). B/D keeps lifted-host seating closed:
+  every `LiftedHost` slot refuses with `LiftedHostReentry`, "native
+  lifted-host seating is not enabled". So B/D's six nc14 rows each pin
+  the positive half B/D delivers plus the exact boundary it reaches:
+  - liftrose: planned slots exactly (One = LiftedHost at 0; Join =
+    SameFrame at 0 and 1; three slots, three calls) and the seating
+    refusal with no artifact; deleting that early return reddens it;
+  - D4 and D5 rows: the checked-erasure declaration set and the exact
+    `ComputationalMatch` in-flight-activation stop with no artifact; D5's
+    0 arrivals are explained by its own traced stop;
+  - the three fold rows: interpreter value and declaration set, measured
+    on the `ken native-build` object path; a refusal pins its construct
+    and reason, a run pins parity with the interpreter.
+  A wrong value, an artifact with 0 arrivals, or another stop goes back
+  to the Architect. The seating increment, after
+  `RT-NATIVE-SOURCE-SELECTOR-BORROWED-PARITY`, takes as acceptance the D4
+  ABI vector [(1,2,true),(1,2,true)], liftrose emission and forwarding,
+  the D5 single StructuralNat arrival, and the nc14 native runs at the
+  interpreter's value. Its D0 must first measure whether r3in's plan
+  carries a LiftedHost slot. If it does, BORROWED-PARITY's AC-1 (r3in at
+  17 and 99) cannot pass on selector parity alone.
 - **Route and increments** (Architect D0 `evt_2gcxmqj3nztbc`, D1
   `evt_n1m9r9ca7rx2`, D2 `evt_616x9e343ec1k`; adopted by the Steward).
   Direct elimination; mixed constructors admitted (Adversary repro at
