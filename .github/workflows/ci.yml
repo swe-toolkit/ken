@@ -737,7 +737,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Snapshot candidate tree for read audit
-        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+        run: git -c safe.directory="$GITHUB_WORKSPACE" ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
       - name: Project the language checkout
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Install and initialize file read audit
@@ -787,6 +787,7 @@ jobs:
         run: python3 scripts/ci-resource-monitor.py finish
       - name: Audit executed test reads and build inputs
         if: always() && env.KEN_READ_AUDIT_HOME != ''
+        shell: bash
         run: |
           # Collect both build and runtime evidence before failing the job.
           rc=0
