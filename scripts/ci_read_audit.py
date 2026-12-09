@@ -140,6 +140,8 @@ class Read:
     parents: tuple = ()
     is_dir: bool = False
     empty_path: bool = False
+    fd: int | None = None
+    from_directory_open: bool = False
 
 
 FD_READS = {"fstat", "getdents", "getdents64"}
@@ -149,6 +151,43 @@ LISTINGS = {"getdents", "getdents64"}
 CREATION = {"clone", "clone3", "fork", "vfork"}
 PROCESS = CREATION | {"exit", "exit_group", "wait4", "waitid", "waitpid", "kill", "tkill", "tgkill", "pidfd_send_signal"}
 EXECS = {"execve", "execveat"}
+FD_INVALIDATORS = {"close", "close_range", "dup2", "dup3", "io_uring_setup"}
+TRACE_HEADER = "# ken-read-trace: "
+FD_PROOF_SYSCALLS = FD_INVALIDATORS | {"%file", "%process", "fstat"}
+DIRECTORY_OPEN_FLAGS = {"O_RDONLY", "O_DIRECTORY", "O_CLOEXEC", "O_NONBLOCK", "O_NOFOLLOW", "O_LARGEFILE", "O_PATH"}
+
+
+def fd_number(descriptor):
+    match = re.match(r"(\d+)(?:<|$)", descriptor)
+    return int(match[1]) if match else None
+
+
+def directory_open(read):
+    return (read.syscall == "openat" and read.fd is not None and read.fd_path == read.path
+            and {"O_RDONLY", "O_DIRECTORY"} <= read.flags <= DIRECTORY_OPEN_FLAGS)
+
+
+def forget_fds(table, syscall, argtext, result):
+    if syscall == "io_uring_setup":
+        if result is None or fd_number(result) is not None:
+            table.clear()
+            table[None] = None  # opaque fd operations may now occur in this table
+        return
+    args = arguments(argtext)
+    first = fd_number(next(args))
+    if syscall == "close":
+        table.pop(first, None)
+    elif syscall in {"dup2", "dup3"}:
+        table.pop(fd_number(next(args)), None)
+    elif syscall == "close_range":
+        last = next(args)
+        end = (1 << 32) - 1 if last == "~0U" else fd_number(last)
+        if first is None or end is None:
+            table.clear()
+        else:
+            for fd in tuple(table):
+                if first <= fd <= end:
+                    del table[fd]
 
 
 def trace_records(lines):
@@ -200,25 +239,56 @@ def trace_records(lines):
     yield from unfinished
 
 
+def trace_body(lines):
+    lines = iter(lines)
+    first = next(lines, "")
+    if first.startswith(TRACE_HEADER):
+        return lines, set(first.removeprefix(TRACE_HEADER).strip().split(","))
+    return itertools.chain([first], lines), set()
+
+
 def trace_events(lines, initial_cwd, *, root=None):
     cwds, images, parents = {}, {}, {}
+    fd_tables = {}
+    lines, traced = trace_body(lines)
+    fd_protocol = FD_PROOF_SYSCALLS <= traced
     for pid, syscall, args, result, line in trace_records(lines):
         try:
+            table = fd_tables.get(pid)
+            if syscall in FD_INVALIDATORS:
+                if table is None:
+                    for known in fd_tables.values():
+                        forget_fds(known, syscall, args, result)
+                else:
+                    forget_fds(table, syscall, args, result)
+                continue
             for read in record_reads(pid, syscall, args, result, cwds, initial_cwd, root):
                 if syscall in EXECS and result == "0":
                     if (old := images.get(pid)) and old != read.path:
                         parents[pid] = (*parents.get(pid, ()), old)
                     images[pid] = read.path
-                yield replace(read, pid=pid, image=images.get(pid), parents=parents.get(pid, ()))
+                    fd_tables[pid] = {None: None} if table is not None and None in table else {}
+                if table is not None and read.fd is not None and syscall in {"open", "openat", "openat2"}:
+                    table.pop(read.fd, None)
+                    if fd_protocol and None not in table and directory_open(read):
+                        table[read.fd] = read.path
+                yield replace(read, pid=pid, image=images.get(pid), parents=parents.get(pid, ()),
+                              from_directory_open=(table is not None and read.fd_path is not None
+                                                   and table.get(read.fd) == read.fd_path))
             if syscall in CREATION and result is not None and re.fullmatch(r"[1-9][0-9]*", result):
                 child = result
                 images[child] = images.get(pid)
                 parents[child] = parents.get(pid, ())
                 cwds[child] = cwds.get(pid, initial_cwd)
+                fd_tables.pop(child, None)
+                if table is not None:
+                    fd_tables[child] = (table if re.search(r"\bCLONE_FILES\b", args) else
+                                        {None: None} if None in table else {})
             elif syscall in {"exit", "exit_group"}:
                 images.pop(pid, None)
                 parents.pop(pid, None)
                 cwds.pop(pid, None)
+                fd_tables.pop(pid, None)
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
 
@@ -250,7 +320,8 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
             if re.fullmatch(r"\d+", args[0]) and result.startswith("-1 EBADF"):
                 return  # a closed descriptor names no file
             raise AuditError(f"undecoded {syscall} fd")
-        yield Read(syscall, os.path.normpath(fd_path), result, fd_path=fd_path)
+        is_dir = syscall == "fstat" and bool(re.search(r"\bst_mode=S_IFDIR\b", args[1]))
+        yield Read(syscall, os.path.normpath(fd_path), result, fd_path=fd_path, fd=fd_number(args[0]), is_dir=is_dir)
         return
     if syscall not in PATH_ARGS:
         raise AuditError(f"unsupported file syscall: {syscall}")
@@ -274,6 +345,9 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
         flags = frozenset()
         fd_path = None
         is_dir = False
+        fd_num = None
+        if syscall in {"open", "openat", "openat2"}:
+            fd_num = fd_number(result)
         if syscall in {"open", "openat"}:
             flags = frozenset(args[1 if syscall == "open" else 2].split("|"))
             fd_path = descriptor_path(result)
@@ -281,8 +355,9 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
             flag_arg, data = (2, 4) if syscall == "statx" else (3, 2)
             flags = frozenset(args[flag_arg].split("|"))
             fd_path = descriptor_path(descriptor)
+            fd_num = fd_number(descriptor)
             is_dir = bool(re.search(r"\bstx?_mode=S_IFDIR\b", args[data]))
-        yield Read(syscall, resolved, result, flags, fd_path, is_dir=is_dir, empty_path=not path)
+        yield Read(syscall, resolved, result, flags, fd_path, is_dir=is_dir, empty_path=not path, fd=fd_num)
         if syscall == "chdir" and result == "0":
             cwds[pid] = resolved
 
@@ -444,7 +519,7 @@ class Policy:
                 and read.syscall not in LISTINGS
                 and self.structural(binary, package, read.syscall, read.path, read.result)):
             return None
-        if self.ancestor_open(binary, package, read):
+        if self.membership_handle(binary, package, read) or self.ancestor_open(binary, package, read):
             return None
         return self.input(read.path, package)
 
@@ -457,6 +532,18 @@ class Policy:
                     and not projection.excluded(directory, self.layer, directory=True))
                 or any(prefix.endswith("/") and covers(prefix, path)
                        for prefix in self.read_prefixes(binary, package)))
+
+    def membership_handle(self, binary, package, read):
+        if not directory_open(read):
+            if (read.result != "0" or not read.is_dir or not read.from_directory_open or read.fd_path != read.path
+                    or not (read.syscall == "fstat" or
+                            read.syscall in {"statx", "newfstatat"} and read.empty_path and "AT_EMPTY_PATH" in read.flags)):
+                return False
+        target = Path(read.path)
+        if not target.is_relative_to(self.root):
+            return False
+        directory = target.relative_to(self.root).as_posix()
+        return directory in self.trees and self.listing_covered(binary, package, directory)
 
     def structural(self, binary, package, syscall, path, result):
         if syscall not in PROBES or (syscall == "chdir" and result != "0"):
@@ -757,7 +844,8 @@ def strace_selftest():
     fixture = '''
 import os, signal, tempfile, time
 d = tempfile.mkdtemp(); sub = os.path.join(d, "gone"); os.mkdir(sub)
-fd = os.open(sub, os.O_RDONLY | os.O_DIRECTORY); os.rmdir(sub); os.listdir(fd); os.close(fd)
+fd = os.open(sub, os.O_RDONLY | os.O_DIRECTORY); os.rmdir(sub); os.listdir(fd)
+os.dup2(fd, 55); os.close(55); os.close(fd)
 pid = os.fork()
 if pid == 0: os.abort()
 os.waitpid(pid, 0)
@@ -782,6 +870,18 @@ print(sub)
         if len(files) != 1:
             raise AuditError(f"strace-selftest expected exactly one trace, found {len(files)}")
         with files[0].open(encoding="utf-8") as lines:
+            body, syscalls = trace_body(lines)
+            if not FD_PROOF_SYSCALLS <= syscalls:
+                raise AuditError("strace-selftest missing fd-lifecycle metadata")
+            events = set()
+            for _, call, args, _, _ in trace_records(body):
+                if call == "close" and fd_number(next(arguments(args))) == 55:
+                    events.add(call)
+                if call == "dup2" and fd_number(list(arguments(args))[1]) == 55:
+                    events.add(call)
+            if events != {"close", "dup2"}:
+                raise AuditError(f"strace-selftest missing decoded fd lifecycle: {events}")
+            lines.seek(0)
             reads = list(trace_events(lines, str(root)))
         gone = result.stdout.rstrip("\n")
         if not any(read.syscall == "getdents64" and read.fd_path == gone for read in reads):

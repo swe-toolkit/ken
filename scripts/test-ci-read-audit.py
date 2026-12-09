@@ -347,6 +347,53 @@ class PolicyTests(unittest.TestCase):
         actual, _ = self.structural_fixture(opened + ' <unfinished ...>\n', policy=policy)
         self.assertEqual(actual, {('uncovered read', 'probe', 'examples'): {('openat', 'attempted')}})
 
+    def test_membership_directory_handles_require_rows_flags_and_live_fd(self):
+        policy = self.policy()
+        policy.membership['probe'] = {'.', 'crates', 'target'}
+        directory = '1 openat(AT_FDCWD</checkout>, "crates", O_RDONLY|O_DIRECTORY|O_NONBLOCK) = 7</checkout/crates>\n'
+        root = '1 openat(AT_FDCWD</checkout>, ".", O_RDONLY|O_DIRECTORY|O_NONBLOCK) = 6</checkout>\n'
+        stat = '1 fstat(7</checkout/crates>, {st_mode=S_IFDIR|0755}) = 0\n'
+        empty = '1 statx(7</checkout/crates>, "", AT_EMPTY_PATH, STATX_ALL, {stx_mode=S_IFDIR}) = 0\n'
+        header = '# ken-read-trace: %file,%process,fstat,close,close_range,dup2,dup3,io_uring_setup\n'
+        start = '1 execve("/checkout/target/debug/probe-123", [], 0x1) = 0\n'
+        fixture = lambda text, meta=header: self.structural_fixture(meta + start + text, policy=policy)[0]
+        self.assertEqual(fixture(root + directory + stat + empty), {})
+        self.assertEqual(fixture(directory + stat, header.replace(',close,', ',')),
+                         {('unmapped read root', 'probe', 'crates'): {('fstat', 'ok')}})
+        self.assertEqual(fixture(directory + '1 clone(child_stack=NULL, flags=CLONE_FILES) = 2\n'
+                                 + stat.replace('1 fstat', '2 fstat')), {})
+        self.assertEqual(fixture(directory + '1 clone(child_stack=NULL, flags=SIGCHLD) = 2\n'
+                                 + stat.replace('1 fstat', '2 fstat')),
+                         {('unmapped read root', 'probe', 'crates'): {('fstat', 'ok')}})
+        self.assertEqual(fixture(directory + '1 io_uring_setup(16, {}) = 8\n' + directory + stat),
+                         {('unmapped read root', 'probe', 'crates'): {('fstat', 'ok')}})
+        for row, block, expected in (('.', root, {('openat', 'ok')}),
+                                     ('crates', directory + stat + empty,
+                                      {('openat', 'ok'), ('fstat', 'ok')})):
+            with self.subTest(row=row):
+                policy.membership['probe'].remove(row)
+                try:
+                    self.assertEqual(fixture(block), {('unmapped read root', 'probe', row): expected})
+                finally:
+                    policy.membership['probe'].add(row)
+        for flags in ('O_RDWR|O_DIRECTORY', 'O_RDONLY|O_DIRECTORY|O_CREAT', 'O_RDONLY|O_NONBLOCK'):
+            with self.subTest(flags=flags):
+                self.assertEqual(fixture(directory.replace('O_RDONLY|O_DIRECTORY|O_NONBLOCK', flags)),
+                                 {('unmapped read root', 'probe', 'crates'): {('openat', 'ok')}})
+        for change in ('1 close(7</checkout/crates>) = 0\n',
+                       '1 close_range(5, ~0U, CLOSE_RANGE_CLOEXEC) = 0\n',
+                       '1 dup3(4</checkout/crates>, 7</checkout/crates>, O_CLOEXEC) = 7</checkout/crates>\n',
+                       '1 close(7</checkout/crates>) = 0\n'
+                       '1 openat(AT_FDCWD</checkout>, "/tmp/other", O_RDONLY) = 7</tmp/other>\n'):
+            self.assertEqual(fixture(directory + change + stat),
+                             {('unmapped read root', 'probe', 'crates'): {('fstat', 'ok')}})
+        self.assertEqual(fixture(directory + stat.replace('S_IFDIR', 'S_IFREG')),
+                         {('unmapped read root', 'probe', 'crates'): {('fstat', 'ok')}})
+        untracked = directory.replace('crates', 'target')
+        read = next(trace_events([untracked], '/checkout'))
+        self.assertFalse(policy.membership_handle('probe', 'probe', read))
+        self.assertEqual(fixture(untracked), {})  # ordinary output handling
+
     def test_module_key_keeps_alternate_paths_but_not_listing_or_neighbor(self):
         policy = self.policy()
         policy.prefixes['probe'].add('catalog/packages/Acme/S.ken.md')
