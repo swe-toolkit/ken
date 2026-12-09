@@ -512,6 +512,7 @@ crates/ken-elaborator/tests/cat_protocol_encoding_frame.rs	catalog/packages/	ken
 crates/ken-elaborator/tests/cat_protocol_encoding_record_log.rs	catalog/packages/	ken-elaborator::cat_protocol_encoding_record_log
 crates/ken-elaborator/tests/cat_protocol_encoding_varint.rs	catalog/packages/	ken-elaborator::cat_protocol_encoding_varint
 crates/ken-elaborator/tests/cat_protocol_http1_message.rs	catalog/packages/	ken-elaborator::cat_protocol_http1_message
+crates/ken-elaborator/tests/cat_protocol_http1_route.rs	catalog/packages/	ken-elaborator::cat_protocol_http1_route
 crates/ken-elaborator/tests/cat_record_index_refinement_acceptance.rs	catalog/packages/Tooling/Verification/FoKripke.ken	ken-elaborator::cat_record_index_refinement_acceptance
 crates/ken-elaborator/tests/cat_seal2_producer_closure.rs	catalog/packages/	ken-elaborator::cat_seal2_producer_closure
 crates/ken-elaborator/tests/cat_serialization_json_number_text.rs	catalog/packages/	ken-elaborator::cat_serialization_json_number_text
