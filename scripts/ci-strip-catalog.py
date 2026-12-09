@@ -44,14 +44,29 @@ def language_layer(root: Path) -> tuple[str, ...]:
 
 
 def language_package(path: str, layer: tuple[str, ...]) -> bool:
-    return any(path.startswith(entry) if entry.endswith("/") else path == entry for entry in layer)
+    for entry in layer:
+        if entry.endswith("/"):
+            if path.startswith(entry):
+                return True
+            continue
+        if path == entry:
+            return True
+        # The loader checks both source spellings and a same-stem directory.
+        if entry.endswith((".ken.md", ".ken")):
+            suffix = ".ken.md" if entry.endswith(".ken.md") else ".ken"
+            stem = entry.removesuffix(suffix)
+            if path in (stem + ".ken", stem + ".ken.md") or path.startswith(stem + "/"):
+                return True
+    return False
 
 
 def excluded(path: str, layer: tuple[str, ...], *, directory: bool = False) -> bool:
     if path.startswith(PACKAGES + "/"):
         if language_package(path, layer):
             return False
-        return not (directory and any(entry.startswith(path + "/") for entry in layer))
+        prefix = path + "/"
+        return not (directory and (language_package(prefix, layer) or
+                                   any(entry.startswith(prefix) for entry in layer)))
     if path in ("spec/50-stdlib", "conformance/stdlib", "spec/SPEC-PROGRESS.md") or path.startswith(
         ("spec/50-stdlib/", "conformance/stdlib/")
     ):
@@ -137,16 +152,19 @@ def project(root: Path, *, ci: bool) -> int:
 
 
 def self_test() -> None:
-    layer = (f"{PACKAGES}/Core/", f"{PACKAGES}/Data/List.ken.md")
+    layer = (f"{PACKAGES}/Core/", f"{PACKAGES}/Data/List.ken.md", f"{PACKAGES}/Tools/Checker.ken")
     controls = ("scripts/ci-doc-only.py", "catalog/README.md", "spec/30-surface/a.md",
                 "crates/x/tests/catalog.rs", "crates/x/tests/fixtures/shared/a.ken")
     removed = (f"{PACKAGES}/Algorithm/Gcd.ken.md", f"{PACKAGES}/Data/ListExtra.ken.md",
+               f"{PACKAGES}/Protocol/Http1/Route.ken", f"{PACKAGES}/Data/ListExtra/Child.ken",
                "spec/50-stdlib/a.md", "spec/SPEC-PROGRESS.md", "conformance/stdlib/a.md",
                "crates/x/tests/cat_foo.rs", "crates/x/tests/fixtures/cat_foo/input.ken")
     with tempfile.TemporaryDirectory() as temp:
         parent = Path(temp)
         root = parent / "projection"
-        keep = (f"{PACKAGES}/Core/Bool.ken.md", layer[1], LAYER_FILE, *controls)
+        keep = (f"{PACKAGES}/Core/Bool.ken.md", *layer[1:],
+                f"{PACKAGES}/Data/List.ken", f"{PACKAGES}/Data/List/Child.ken.md",
+                f"{PACKAGES}/Tools/Checker.ken.md", LAYER_FILE, *controls)
         for name in (*keep, *removed, ".git/HEAD"):
             path = root / name
             path.parent.mkdir(parents=True, exist_ok=True)
