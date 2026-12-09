@@ -3,5 +3,14 @@
 set -eu
 : "${KEN_READ_AUDIT_DIR:?}"
 command -v strace >/dev/null || { echo "ci-read-audit-run: strace missing" >&2; exit 97; }
+name=$(basename "$1")
+if [ "$name" = rust_out ]; then
+  # rustdoc names every doctest binary rust_out; cargo exports the owning
+  # package to rustdoc, which passes it to the doctest process.
+  case "${CARGO_PKG_NAME:-}" in
+    ''|*[!A-Za-z0-9_-]*) echo "ci-read-audit-run: doctest without package" >&2; exit 98 ;;
+  esac
+  name="doctest.$CARGO_PKG_NAME"
+fi
 exec strace -f --seccomp-bpf -qq -y -e trace=%file \
-  -o "$KEN_READ_AUDIT_DIR/$(basename "$1").$$" -- "$@"
+  -o "$KEN_READ_AUDIT_DIR/$name.$$" -- "$@"
