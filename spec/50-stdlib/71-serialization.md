@@ -678,3 +678,241 @@ not a conversion to `JsonFloat`. The `replacement` version field still
 requires an unmarked, nonnegative integer spelling: in addition to the
 existing sign check, require `number_has_marker = False`. A fractional
 or exponent version is a bad request, not a version conflict.
+
+## 4. Typed JSON object bodies
+
+> **Status: DRAFT v0 (SPEC-DATA-JSON-BODY-DECODE).** Section 4.4 records
+> the checked scratch evidence. Catalog delivery and client migration
+> are separate.
+
+`Data.Serialization.JsonMembers` lives at
+`catalog/packages/Data/Serialization/JsonMembers.ken.md`, beside
+`JsonText`. It decodes a complete body into named object members with
+presence and shape requirements. It uses the structural octets and
+`JsonText` values of §2. It does not use `Application.Input.Schema`:
+that interface describes command-line and configuration inputs with
+`String` names and different shapes. The decoder chooses no HTTP status.
+
+### 4.1 Public types and operation
+
+```ken
+pub data MemberPresence = MemberRequired | MemberOptional
+
+export MemberRequired, MemberOptional
+
+pub data MemberShape =
+  ShapeAny
+  | ShapeNatural
+  | ShapeNumber
+  | ShapeString
+  | ShapeBool
+  | ShapeArray
+  | ShapeObject
+
+export ShapeAny, ShapeNatural, ShapeNumber, ShapeString, ShapeBool,
+  ShapeArray, ShapeObject
+
+pub data MemberSpec = MkMemberSpec (List Octet) MemberPresence MemberShape
+
+export MkMemberSpec
+
+pub data Decoded = Present JsonText | Absent
+
+export Present, Absent
+
+pub data BodyRefusal =
+  BodyMalformed TextError
+  | BodyTrailing
+  | BodyNotObject
+  | MemberUndeclared (List Octet)
+  | MemberDuplicate (List Octet)
+  | MemberMissing (List Octet)
+  | MemberWrongShape (List Octet)
+
+export BodyMalformed, BodyTrailing, BodyNotObject, MemberUndeclared,
+  MemberDuplicate, MemberMissing, MemberWrongShape
+
+pub const Decoding : Type = Result BodyRefusal (List Decoded)
+
+pub fn decode_body (specs : List MemberSpec) (input : List Octet) : Decoding
+```
+
+A declaration gives a name, presence and shape, in that order. On success,
+`decode_body` returns one `Decoded` per declaration in declaration order,
+regardless of object member order. `Present v` retains the original
+`JsonText` member value; `Absent` is reserved for an optional member with
+no occurrence. A present `TextNull` is not absence.
+
+`ShapeAny` accepts any `JsonText` value. `ShapeNumber`, `ShapeString`,
+`ShapeBool`, `ShapeArray` and `ShapeObject` select the respective
+`TextNumber`, `TextString`, `TextBool`, `TextArray` and `TextObject`
+constructors. These are tests of the member's outer shape, not recursive
+schemas. `ShapeNatural` selects a `TextNumber` with a nonempty spelling,
+no leading minus, and no number marker (`.`, `e` or `E`; §2). Since `read`
+has already checked the number grammar, this is an unsigned integral
+spelling. It accepts `0` but refuses `-0`, `1.0` and `1e0`. Neither number
+shape converts or narrows the spelling to a numeric carrier.
+
+### 4.2 Refusal order
+
+The first applicable refusal in this sequence is returned as `Err`:
+
+1. Apply `JsonText.read`. If it returns `Err t`, return `BodyMalformed t`
+   with that same `TextError`.
+2. If the remainder is not blank (empty or entirely JSON whitespace),
+   return `BodyTrailing` before testing the value's shape.
+3. If the value is not `TextObject`, return `BodyNotObject`.
+4. Scan the object's members in document order. If a member's name has
+   no declaration, return `MemberUndeclared` with the first such name.
+5. Process declarations in declaration order. For each name, no
+   occurrence gives `MemberMissing` if required and `Absent` otherwise.
+   Two or more occurrences give `MemberDuplicate` regardless of shape.
+   Exactly one occurrence gives `MemberWrongShape` if its value fails
+   the shape test, and `Present` of the unchanged value otherwise. A
+   member-level refusal carries the offending name.
+
+Names compare by equality of the decoded name octets, not the key's source
+spelling or a case-folded form. Thus `"a"` and `"\u0061"` name the same
+member. Duplicate object members are not collapsed to the first or last
+value. A duplicated undeclared name yields `MemberUndeclared`, not
+`MemberDuplicate`, because the undeclared-member check precedes the
+per-declaration checks.
+
+### 4.3 Completion laws
+
+The following predicates are public law vocabulary. `Member` below
+abbreviates `Pair (List Octet) JsonText`, the member type of `TextObject`;
+it is not an additional export. `IsTrue` comes from
+`Core.Classes.LawfulClasses`. The propositions below use conjunction in
+the form `(x : P) × Q`.
+
+```ken
+const Member : Type = Pair (List Octet) JsonText
+
+pub fn json_blank (rest : List Octet) : Bool
+
+pub fn all_declared (specs : List MemberSpec) (ms : List Member) : Omega
+
+pub fn agree (ms : List Member) (specs : List MemberSpec)
+      (ds : List Decoded) : Omega
+
+pub fn body_law (specs : List MemberSpec) (input : List Octet)
+      (r : Decoding) : Omega
+```
+
+- `json_blank` is `True` on `Nil`. At `Cons o tail`, it is
+  `json_blank tail` if `JsonText.is_white o` is `True` (SPACE, TAB, LF
+  or CR), and `False` otherwise.
+- `all_declared specs ms` is `Top` on an empty member list. At each
+  member it conjoins `IsTrue` of the name having a declaration with
+  `all_declared` of the rest.
+- `agree ms specs ds` is `Top` on two empty lists and `Bottom` if
+  exactly one list is empty. With two heads it conjoins the following
+  agreement of the heads with `agree` of the two tails. A `Present v`
+  requires exactly one occurrence of the declaration's name, equality
+  of that member's value to `v`, and `IsTrue` of the shape test on `v`.
+  An `Absent` requires no occurrence and equality of the declaration's
+  presence to `MemberOptional`.
+- `body_law specs input r` is defined by the result of `read input`.
+  On `Err t`, it is equality of `r` to `Err (BodyMalformed t)`. On a
+  successful read with a nonblank remainder, it is equality of `r` to
+  `Err BodyTrailing`. With a blank remainder and a non-object, it is
+  equality of `r` to `Err BodyNotObject`. With a blank remainder and an
+  object `ms`, it has these cases on `r`:
+  - `Ok ds`: `all_declared specs ms` conjoined with `agree ms specs ds`.
+  - `Err (MemberUndeclared k)`: `k` occurs and the name has no
+    declaration.
+  - `Err (MemberDuplicate k)`: `k` occurs at least twice and is declared.
+  - `Err (MemberMissing k)`: `k` does not occur and a declaration
+    requires it.
+  - `Err (MemberWrongShape k)`: exactly one `k` occurs and a declaration
+    for `k` rejects that value's shape.
+  - `Err` with any body-level refusal: `Bottom`.
+
+`decode_body_sound` lets callers rely on the decoded values or the fault
+named by the refusal. The refusal order is specified in §4.2; the object
+branch of `body_law` characterizes the fault, not its order.
+`decode_body_complete` lets callers establish success with a particular
+list `ds` from a checked whole-document object and agreement with its
+declarations. Both laws need checked public bodies with no change to
+the exact trusted identity set.
+
+```ken
+pub theorem decode_body_sound
+      (specs : List MemberSpec) (input : List Octet)
+    : body_law specs input (decode_body specs input)
+
+pub theorem decode_body_complete
+      (specs : List MemberSpec)
+      (input : List Octet)
+      (ms : List Member)
+      (rest : List Octet)
+      (ds : List Decoded)
+      (parsed : Equal
+        (Result TextError (Pair JsonText (List Octet)))
+        (read input)
+        (Ok
+          TextError
+          (Pair JsonText (List Octet))
+          (mk_pair JsonText (List Octet) (TextObject ms) rest)))
+      (blank : IsTrue (json_blank rest))
+      (a : all_declared specs ms)
+      (g : agree ms specs ds)
+    : Equal Decoding (decode_body specs input) (Ok BodyRefusal (List Decoded) ds)
+```
+
+### 4.4 Witnesses and client boundary
+
+For the following rows, declare `a` as required `ShapeNatural` and `b`
+as optional `ShapeAny`, in that order. Inputs are literal octets. In
+results, `Present 1` abbreviates `Present` of the `TextNumber` spelling
+`1`. The first nine rows are the AC-0 witnesses; the remaining rows
+separate competing outcomes under the same declarations.
+
+| Body | Required result |
+|---|---|
+| `{"a":1}` | `Ok [Present 1, Absent]` |
+| `{"b":1,"a":1}` | `Ok [Present 1, Present 1]` |
+| `{"b":1}` | `Err (MemberMissing a)` |
+| `{"a":1,"a":1}` | `Err (MemberDuplicate a)` |
+| `{"a":1,"x":1}` | `Err (MemberUndeclared x)` |
+| `{"a":-1}` | `Err (MemberWrongShape a)` |
+| `{"a":1}x` | `Err BodyTrailing` |
+| `1` | `Err BodyNotObject` |
+| `{"a":` | `Err (BodyMalformed TextIncomplete)` |
+| `{k:1}` | `Err (BodyMalformed (TextUnexpected k))`, with the offending octet `k` (`0x6B`), not `TextIncomplete`. |
+| `{"b":null,"a":0}` followed by SPACE, TAB, LF and CR | `Ok [Present 0, Present TextNull]`, not document order or absence. |
+| `{"a":1}` followed by vertical tab (`0x0B`) | `Err BodyTrailing`, not blank. |
+| `1 x` | `Err BodyTrailing`, not `BodyNotObject`. |
+| `{"a":1,"\u0061":-1}` | `Err (MemberDuplicate a)` despite different key spelling and a wrong shape. |
+| `{"y":0,"x":1,"y":2}` | `Err (MemberUndeclared y)`, before a missing `a` and from the first undeclared member. |
+| `{"b":1,"b":2}` | `Err (MemberMissing a)`, before the later declaration's duplicate. |
+| `{"a":-0}`, `{"a":1.0}`, `{"a":1e0}` | `Err (MemberWrongShape a)` in each case. |
+
+For each body below, use a single required declaration for `v`. Try
+`ShapeAny` and each of `ShapeNumber`, `ShapeString`, `ShapeBool`,
+`ShapeArray` and `ShapeObject`. `ShapeAny` and the specialized shape
+listed in the row must return `Ok [Present value]` with the indicated
+value unchanged. Every other shape in this matrix must return
+`Err (MemberWrongShape v)` with the name octets for `v`.
+
+| Body | Value carried by `Present` | Specialized shape that accepts |
+|---|---|---|
+| `{"v":null}` | `TextNull` | None |
+| `{"v":-1.5e0}` | `TextNumber` with the exact spelling `-1.5e0` | `ShapeNumber` |
+| `{"v":"s"}` | `TextString` containing the octet `s` | `ShapeString` |
+| `{"v":true}` | `TextBool True` | `ShapeBool` |
+| `{"v":[null]}` | `TextArray` containing only `TextNull` | `ShapeArray` |
+| `{"v":{"n":false}}` | `TextObject` with one member, name `n` and value `TextBool False` | `ShapeObject` |
+
+For `kv_service` PUT bodies, declare `replace` as required `ShapeNatural`
+and `value` as required `ShapeAny`, in that order. The request member is
+`replace`, not the response's `version`. The application maps a decoder
+refusal to `BadRequest` and retains its own version and status policy.
+
+Architect AC-0 (`evt_59bqphqjpq07s`, corrected by `evt_6e4avjk26f68d`)
+reported a checked development on `2c0027504` at
+`681f73dbc:design/json-body-decode/JsonMembers-D0.ken`. It checked both
+law bodies and the nine witnesses using only landed imports, with no
+new axiom, postulate, primitive or hole. It is scratch evidence, not a
+check of the public catalog module or an executed conformance seed.
