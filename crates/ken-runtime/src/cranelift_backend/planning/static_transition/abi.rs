@@ -384,6 +384,8 @@ pub(in crate::cranelift_backend) enum AbiUnitDefinition {
     StaticContinuationFusion {
         fusion: StaticContinuationFusionId,
     },
+    /// A checked match's value-returning header, with a private return boundary.
+    CarriedRecursor { key: super::CarriedRecursorKey },
 }
 
 impl AbiUnitDefinition {
@@ -413,7 +415,8 @@ impl AbiUnitDefinition {
             Self::SchedulingEntry { .. }
             | Self::ClosureArgumentSpecialization { .. }
             | Self::ContinuationSpecialization { .. }
-            | Self::StaticContinuationFusion { .. } => None,
+            | Self::StaticContinuationFusion { .. }
+            | Self::CarriedRecursor { .. } => None,
         }
     }
 }
@@ -683,6 +686,7 @@ pub(super) struct PlannedStaticContinuationFusionAbi<'plan> {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct AbiPlane {
     pub(super) descriptors: Vec<AbiDescriptor>,
+    pub(super) carried_recursor_descriptors: Vec<AbiDescriptor>,
     pub(super) slots: Vec<AbiSlot>,
     /// Slice 2's compiler-only descriptor population. No emitter accessor
     /// projects this vector, so construction and validation remain dormant.
@@ -703,6 +707,33 @@ pub(super) struct AbiPlane {
     pub(super) fusion_slots: Vec<AbiSlot>,
     pub(super) fusion_inputs: Vec<AbiContinuationInputAuthority>,
     pub(super) fusion_affinities: Vec<BoundaryReferentOwner>,
+}
+
+impl AbiPlane {
+    pub(super) fn add_carried_recursor(
+        &mut self,
+        key: super::CarriedRecursorKey,
+        function: PredeclaredFunctionId,
+        captures: u32,
+    ) -> Result<(), CraneliftBackendError> {
+        let mut slots = Vec::new();
+        slots.extend((0..2).map(|ordinal| slot(AbiSlotKind::Parameter, AbiCarrier::ValueWord, ordinal)));
+        slots.extend((0..captures).map(|ordinal| slot(AbiSlotKind::Capture, AbiCarrier::ValueWord, ordinal)));
+        slots.extend(CONVENTION_SLOTS.map(|(kind, carrier)| slot(kind, carrier, 0)));
+        let header = frame_header(&slots, 2, captures)?;
+        let range = DenseRange {
+            start: u32::try_from(self.slots.len())
+                .map_err(|_| planner_capacity_error("carried recursor ABI slot identity exhausted"))?,
+            len: u32::try_from(slots.len())
+                .map_err(|_| planner_capacity_error("carried recursor ABI slot range exhausted"))?,
+        };
+        self.slots.extend(slots);
+        self.carried_recursor_descriptors.push(AbiDescriptor {
+            function, planned_node: StaticNodeId(key.origin.0), body_occurrence: key.origin,
+            definition: AbiUnitDefinition::CarriedRecursor { key }, header, slots: range,
+        });
+        Ok(())
+    }
 }
 
 /// The fixed per-unit convention slots every activation carries, in layout
@@ -743,7 +774,8 @@ impl AbiPlane {
             // placeholder: a fusion region has no defining closure occurrence
             // for a provenance to come from, so there is nothing an emitter
             // could later supply here.
-            AbiUnitDefinition::StaticContinuationFusion { .. } => (false, None),
+            AbiUnitDefinition::StaticContinuationFusion { .. }
+            | AbiUnitDefinition::CarriedRecursor { .. } => (false, None),
         };
         Ok(AbiDescriptorShape {
             definition_is_closure_body,
@@ -2113,7 +2145,8 @@ fn declared_arity(
         // suffix inputs — and the emitter that fixes it does not exist yet.
         // Refusing keeps the number the emitter's to supply; a default here
         // would be a shape invented for a class nothing constructs.
-        AbiUnitDefinition::StaticContinuationFusion { .. } => {
+        AbiUnitDefinition::CarriedRecursor { .. }
+        | AbiUnitDefinition::StaticContinuationFusion { .. } => {
             return Err(planner_error(
                 "static continuation fusion arity requires its generated definition, which \
                  this increment does not emit",
@@ -2214,7 +2247,8 @@ fn push_slots(
         // match answers is which carrier its capture run would take — and that
         // is the emitter's projection. `None` would read as "no captures, carry
         // on"; refusing says the run is not yet decided.
-        AbiUnitDefinition::StaticContinuationFusion { .. } => {
+        AbiUnitDefinition::CarriedRecursor { .. }
+        | AbiUnitDefinition::StaticContinuationFusion { .. } => {
             return Err(planner_error(
                 "static continuation fusion slots require its generated definition's \
                  projection, which this increment does not emit",
@@ -3000,6 +3034,7 @@ impl AbiPlane {
                 AbiUnitDefinition::ClosureBody { .. }
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
                 | AbiUnitDefinition::ClosureArgumentSpecialization { .. }
+                | AbiUnitDefinition::CarriedRecursor { .. }
                 | AbiUnitDefinition::StaticContinuationFusion { .. } => {
                     return Err(planner_error(
                         "declaration call target is neither a scheduling entry nor a callable \
@@ -3228,7 +3263,8 @@ fn validate_slot_run(
         // this increment emits none — so there is no authority to validate
         // against. Refusing is what keeps the validator from certifying a run
         // whose canonical order the emitter has not yet fixed.
-        AbiUnitDefinition::StaticContinuationFusion { .. } => {
+        AbiUnitDefinition::CarriedRecursor { .. }
+        | AbiUnitDefinition::StaticContinuationFusion { .. } => {
             return Err(planner_error(
                 "static continuation fusion slot run requires its generated definition's \
                  projection, which this increment does not emit",

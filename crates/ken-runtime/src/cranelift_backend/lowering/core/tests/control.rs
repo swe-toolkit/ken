@@ -24,6 +24,28 @@ use crate::cranelift_backend::lowering::units::{
 };
 
 
+/// Promise class: durable invariant. The pending-key projection is ordered,
+/// preserves a copied return boundary, and distinguishes a fresh boundary.
+/// This observes comparison inputs, not which re-entry edge lowering emits.
+#[test]
+fn carried_pending_keys_distinguish_copied_and_fresh_return_boundaries() {
+    let source = RuntimeExpr::Var(0);
+    let (plan, _) = planned_root_occurrence(&source);
+    let seed = NativeSeedEnvironment::empty(
+        crate::boundary_resource_profile::starter_smoke_profile(),
+    );
+    let mut lowering = super::constructors::bare_carrier_test_lowering(&seed, plan);
+    let first = EliminatorFrame::InvocationReturn(lowering.mint_invocation_return_boundary());
+    let second = EliminatorFrame::InvocationReturn(lowering.mint_invocation_return_boundary());
+    let original = [first, second];
+    let copied = original;
+    let entry = pending_frame_keys(&original).expect("entry keys");
+    assert_eq!(pending_frame_keys(&copied).expect("copied keys"), entry);
+    assert_ne!(pending_frame_keys(&[second, first]).expect("reordered keys"), entry);
+    assert_ne!(pending_frame_keys(&[first, first]).expect("aliased keys"), entry);
+    assert_ne!(pending_frame_keys(&[first]).expect("shorter keys"), entry);
+}
+
 /// Promise class: durable invariant. The real producer-Match consumer is
 /// called on a planned Match whose scrutinee is bound to a carried word, with
 /// one pending invocation-return frame. MEASURED: empty preloaded depth and
@@ -73,9 +95,10 @@ fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
             CarriedBoundaryWord { word: value },
         ))];
         lowering.enter_source_occurrence_plan(origin).expect("the Match join is planned");
+        let boundary = lowering.mint_invocation_return_boundary();
         let result = lowering.lower_computational_producer_match(
             &mut builder, origin, scrutinee, cases, crate::BorrowedLaneAdmission::ByCaseFamily, default, &env,
-            &[EliminatorFrame::InvocationReturn],
+            &[EliminatorFrame::InvocationReturn(boundary)],
         );
         assert_eq!(lowering.carried_suffix_reentries, depth, "balanced R6 guard");
         if rejected {
@@ -147,7 +170,7 @@ fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
                 retained_scrutinee_index: None,
                 deferred_constructor_case: None,
             }),
-            EliminatorFrame::InvocationReturn,
+            EliminatorFrame::InvocationReturn(lowering.mint_invocation_return_boundary()),
         ];
         let result = lowering.lower_computational_match_value_composed(
             &mut builder,
@@ -431,6 +454,7 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
         next_recursor_producer_origin: 0,
         next_continuation_activation: 0,
         next_continuation_cursor: 0,
+        next_invocation_return_boundary: 0,
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
@@ -529,6 +553,9 @@ pub(in crate::cranelift_backend::lowering) fn root_authority_test_lowering<'a>(s
             native_int_resolve: None,
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
+            carried_recursor_calls: BTreeMap::new(),
+            carried_recursor_body: None,
+            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             continuation_calls: BTreeMap::new(),
@@ -649,6 +676,7 @@ fn run_px8j_malformed_recursor_consumer(
         next_recursor_producer_origin: 0,
         next_continuation_activation: 0,
         next_continuation_cursor: 0,
+        next_invocation_return_boundary: 0,
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
@@ -744,6 +772,9 @@ fn run_px8j_malformed_recursor_consumer(
             native_int_resolve: None,
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
+            carried_recursor_calls: BTreeMap::new(),
+            carried_recursor_body: None,
+            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             continuation_calls: BTreeMap::new(),
@@ -2736,6 +2767,7 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
         next_recursor_producer_origin: 0,
         next_continuation_activation: 0,
         next_continuation_cursor: 0,
+        next_invocation_return_boundary: 0,
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
@@ -2834,6 +2866,9 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
             native_int_resolve: None,
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
+            carried_recursor_calls: BTreeMap::new(),
+            carried_recursor_body: None,
+            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             continuation_calls: BTreeMap::new(),
@@ -2857,8 +2892,9 @@ fn distinguished_root_cannot_discharge_missing_match_site_marker() {
             boundary_carrier: None,
         },
     };
+    let boundary = lowering.mint_invocation_return_boundary();
     let error = lowering
-        .planned_join_site_for_frame(EliminatorFrame::InvocationReturn)
+        .planned_join_site_for_frame(EliminatorFrame::InvocationReturn(boundary))
         .expect_err("the distinguished root must not discharge an unrelated live marker");
     assert!(
         matches!(

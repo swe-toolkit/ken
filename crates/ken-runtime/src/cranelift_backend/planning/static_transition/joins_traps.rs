@@ -980,7 +980,8 @@ impl<'src> StaticTransitionPlan<'src> {
         function: PredeclaredFunctionId,
         body_occurrence: StaticOriginId,
     ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
-        let units = self.emittable_units()?;
+        let mut units = self.emittable_units()?;
+        units.extend(self.carried_recursor_units()?);
         let matching = units
             .iter()
             .filter(|unit| unit.function() == function)
@@ -994,6 +995,14 @@ impl<'src> StaticTransitionPlan<'src> {
             return Err(planner_error(
                 "source-emission body disagrees with its planner-issued unit identity",
             ));
+        }
+
+        if matches!(unit.definition(), AbiUnitDefinition::CarriedRecursor { .. }) {
+            let mut owned = BTreeSet::from([body_occurrence]);
+            for root in self.source_match_case_body_origins(body_occurrence)? {
+                owned.extend(self.source_origins_in_owner_subtree(root)?);
+            }
+            return Ok(owned);
         }
 
         // A specialization owns a distinct emission of the same source
