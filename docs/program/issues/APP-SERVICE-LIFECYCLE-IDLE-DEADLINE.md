@@ -1,0 +1,85 @@
+---
+id: APP-SERVICE-LIFECYCLE-IDLE-DEADLINE
+title: "A client that opens a connection to kv_service or file_service and sends part of a request, or nothing, holds its socket, readiness registration and pending octets until the whole service shuts down: the shared service shell waits on readiness with a forever deadline and has no per-peer idle limit. Close a peer that has received no octets for the application's idle allowance"
+status: ready
+owner: ergo
+size: M
+tier: T2
+gate: architect
+depends_on: [APP-SERVICE-LIFECYCLE-CHUNKED-SEND]
+blocks: []
+github: null
+origin: "L3b runway after APP-SERVICE-LIFECYCLE-CHUNKED-SEND. docs/PRACTICAL-CATALOG-STEWARD-BRIEFING.md, candidate workload 2: exercise a valid request, a malformed request, and a storage failure or timeout; the storage failure is APP-KV-SERVICE-DURABLE G4, the timeout is absent. examples/kv_service/README.md: 'There is no idle timeout.' Steward-framed."
+---
+
+# Idle deadline in the service shell
+
+## Objective
+
+Each application passes `serve` an idle allowance. The shell closes a peer,
+without a reply, once that peer has received no octets for the allowance.
+Other peers and the handler state are unaffected. `kv_service` and
+`file_service` each supply their own allowance.
+
+## Settled inputs (main `fc08acc6c`; anchors perishable)
+
+- **Cause.** `Lifecycle.ken.md` calls `readiness_wait a set forever` (near
+  `:301`), with `forever` at the maximum instant (near `:722`). No peer
+  state records time, so an idle peer is released only at shutdown.
+- **Spec.** Spec 76 §1.3 fixes `serve`'s parameters ("There is no
+  configuration record") and says readiness expiry shuts the shell down.
+  This WP adds one parameter, the idle allowance in nanoseconds. It also
+  replaces the expiry rule: an expiry closes the idle peers and the loop
+  continues. Signal, budget and tag exhaustion stop the shell as before.
+- **Enablers.** `Capability.Time.Monotonic.monotonic_now`, lifted with
+  `host_clock` (as `examples/datagram_probe` does), and
+  `Deadline.MkDeadline`. The Clock effect needs no program capability
+  declaration. An expiry wake counts against the event budget like any
+  other loop event.
+
+## Scope
+
+1. The spec-author stages the spec 76 amendment, and Ergo integrates it, as
+   for CHUNKED-SEND.
+2. In `Lifecycle.ken.md`, record each peer's last-receipt instant at accept
+   and on every read that returns octets. Wait until the earliest peer
+   deadline, or `forever` with no peers. Close every peer past its deadline.
+3. `kv_service` and `file_service` each pass a named constant of at most 2
+   seconds. Replace "There is no idle timeout" in the kv_service README.
+4. CLI rows in `cat_file_service.rs` and the kv_service test files.
+
+There is no HTTP 408 reply and no change to `step`, the handlers, the send
+path or the log.
+
+## Acceptance
+
+- **AC-1.** A peer sends a partial request head and then nothing. It reads
+  EOF (0 bytes, connection closed) within the allowance plus a stated
+  margin. The row's read timeout must exceed that bound: at base the read
+  times out without EOF, and the row fails on that distinction, not on "no
+  reply".
+- **AC-2.** While the idle peer is held, a second peer gets its 200. After
+  the idle close, a third peer also gets its 200.
+- **AC-3.** A peer sends one request in pieces spaced at about half the
+  allowance, with total time above the allowance. It gets its 200.
+- **AC-4.** The existing kv_service and file_service rows pass unchanged,
+  including signal and budget shutdown.
+- **Mutation.** Setting the last-receipt instant at accept only, never
+  refreshed on a read, turns AC-3 red. Name the assertion that fires.
+
+## Stop conditions
+
+- The readiness or clock contracts cannot give the deadline without a new
+  primitive or capability. Report the missing operation and stop.
+- Any spec 76 law other than the `serve` signature and the expiry rule must
+  change. Report it to the Architect before editing.
+- `SPEC-PROTOCOL-HTTP1-ROUTING` or `SPEC-DATA-JSON-BODY-DECODE` lands first
+  and moves the `serve` call sites. Rebase; this is not a stop.
+
+Checks: 4 fired: `monotonic_now : ClockIO MonotonicInstant visits [Clock]`
+is declared in the prelude and reached through `Capability.Time.Monotonic`.
+`examples/datagram_probe` lifts it with `host_clock AFull MonotonicInstant
+monotonic_now` under a declaration with no Clock entry, and `readiness_wait`
+takes a `Deadline`. 8 fired: the base observation for an idle peer is a
+read that blocks with no reply, which a "no reply" assertion cannot tell
+from a close. AC-1 requires EOF inside a bounded read.
