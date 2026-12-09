@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FORMATTER = ("ken-elaborator", "r_layer_tests::kenfmt_b4_splicing::"
              "formatter_corpus_is_prose_ast_idempotence_and_width_preserving_part_{}_of_3")
 CRC = "catalog/packages/Protocol/Encoding/Crc32.ken.md"
+SIGNAL_COPY = "ken-cli::signal_group_late_copy"
 
 
 class SelectionTests(unittest.TestCase):
@@ -69,6 +70,21 @@ class SelectionTests(unittest.TestCase):
         self.assertIn("ken-cli::library_documentation_gates", result["targets"])
         self.assertFalse(result["parity"] or result["write"])
 
+    def test_unconditional_binary_runs_even_without_changed_inputs_for_it(self):
+        for paths in (("docs/guide.md",), (CRC,), ("library/manifest.toml",)):
+            with self.subTest(paths=paths):
+                result = self.select(*paths)
+                self.assertEqual(result["targets"].get(SIGNAL_COPY), "all")
+                seats = result["matrix"]["include"]
+                for seat in seats:
+                    self.assertEqual(groups.accepts(result, (SIGNAL_COPY, "row"),
+                                                   "signal_group_late_copy", seat), seat["lane"] == "language")
+                self.assertTrue(any(seat["lane"] == "language" for seat in seats))
+
+    def test_stale_untraced_binary_inventory_fails_closed(self):
+        with patch.object(groups, 'read_exclusions', return_value={'ken-cli::retired'}):
+            self.assert_full(self.select("docs/guide.md"), "stale untraced binary ID: ken-cli::retired")
+
     def test_read_set_only_cli_and_core_share_a_language_job_without_parity(self):
         result = self.select("conformance/fs/fixtures/three-lines.txt")
         self.assertEqual(set(result["pools"]), {"cli", "core"})
@@ -101,7 +117,8 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(result["mode"], "catalog-only")
         self.assertFalse(result["parity"] or result["z3"])
         self.assert_formatter(result, False)
-        self.assertEqual(set(result["targets"].values()), {"catalog"})
+        self.assertEqual({coverage for binary, coverage in result["targets"].items()
+                          if binary != SIGNAL_COPY}, {"catalog"})
         self.assertIn("ken-elaborator::cat_protocol_encoding_crc32", result["targets"])
 
     def test_layer_package_selects_language_formatter(self):
@@ -116,7 +133,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_catalog_test_edit_in_language_home(self):
         result = self.select("crates/ken-cli/tests/cat_ken_fmt.rs")
-        self.assertEqual(result["targets"], {"ken-cli::cat_ken_fmt": "catalog"})
+        self.assertEqual(result["targets"], {"ken-cli::cat_ken_fmt": "catalog", SIGNAL_COPY: "all"})
 
     def test_scoped_budget_preserves_lane_floor_and_falls_back_above_limit(self):
         weights = {"language": [100] * 70, "catalog": [100] * 22}
