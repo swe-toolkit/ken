@@ -331,6 +331,124 @@ fn file_reply_exceeds_one_send_buffer_by_one_octet() {
     serves_sized_reply(2049 - success_head(2000).len(), Some(2049));
 }
 
+// The production example chooses two seconds. The extra time is for host
+// dispatch and scheduling on a shared runner, not part of the allowance.
+const IDLE_ALLOWANCE: Duration = Duration::from_secs(2);
+const IDLE_CLOSE_BOUND: Duration = IDLE_ALLOWANCE.saturating_add(Duration::from_secs(4));
+const IDLE_READ_WATCHDOG: Duration = Duration::from_secs(8);
+const IDLE_PART_GAP: Duration = Duration::from_millis(900);
+
+fn idle_fixture() -> Run {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("root");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("empty"), b"").unwrap();
+    Run::start(fixture)
+}
+
+/// MEASURED: a second peer's 200 while the partial peer is still open, then
+/// EOF without any bytes on the partial peer, then a new peer's 200.
+/// CLAIMED (durable invariant): idle close is local and has no refusal reply.
+/// GAP: times are client-observed, not timestamps of individual shell reads.
+#[test]
+fn partial_head_expires_without_closing_the_service() {
+    let mut run = idle_fixture();
+    let mut partial = run.connect();
+    partial
+        .get_ref()
+        .set_read_timeout(Some(IDLE_READ_WATCHDOG))
+        .unwrap();
+    let first = Instant::now();
+    send(&mut partial, b"GET /files/empty HTTP/1.1\r\n\r");
+
+    let mut second = run.connect();
+    send(&mut second, b"GET /files/empty HTTP/1.1\r\n\r\n");
+    reply(&mut second, 200, b"", b"unservable sentinel");
+    partial.get_ref().set_nonblocking(true).unwrap();
+    let still_open = partial.get_ref().peek(&mut [0]);
+    partial.get_ref().set_nonblocking(false).unwrap();
+    assert!(
+        matches!(still_open, Err(error) if error.kind() == io::ErrorKind::WouldBlock),
+        "the partial peer must still be open without a reply after the second peer's 200"
+    );
+    eprintln!("second peer's 200 at {:?}", first.elapsed());
+    drop(second);
+
+    assert_eq!(
+        partial
+            .read(&mut [0])
+            .expect("idle partial peer must reach EOF, not a read timeout"),
+        0,
+        "idle close must not send a reply"
+    );
+    let close = first.elapsed();
+    eprintln!(
+        "idle EOF {close:?} (bound {IDLE_CLOSE_BOUND:?}, read watchdog {IDLE_READ_WATCHDOG:?})"
+    );
+    assert!(close <= IDLE_CLOSE_BOUND, "late idle EOF: {close:?}");
+
+    let mut third = run.connect();
+    send(&mut third, b"GET /files/empty HTTP/1.1\r\n\r\n");
+    reply(&mut third, 200, b"", b"unservable sentinel");
+    run.stop();
+}
+
+/// MEASURED: spaced write gaps below the allowance, total span above it,
+/// followed by the completed request's 200 (wire syntax is a compatibility
+/// vector). CLAIMED (durable invariant): new octets extend the idle deadline.
+/// GAP: TCP does not time server reads; an accept-only control must fail the
+/// final status assertion to show these writes reached distinct loop turns.
+#[test]
+fn partial_reads_refresh_the_idle_deadline() {
+    let mut run = idle_fixture();
+    let mut peer = run.connect();
+    let first = Instant::now();
+    let mut previous = first;
+    send(&mut peer, b"GET /files/");
+    for (idx, piece) in [b"empty ".as_slice(), b"HTTP/1.1\r\n", b"\r\n"]
+        .into_iter()
+        .enumerate()
+    {
+        thread::sleep(IDLE_PART_GAP);
+        let sent_at = Instant::now();
+        let gap = sent_at.duration_since(previous);
+        assert!(
+            gap < IDLE_ALLOWANCE,
+            "fixture gap {gap:?} exceeds allowance"
+        );
+        // A closed peer can fail at the socket write as well as the read.
+        // On Linux the first post-FIN write normally succeeds; still report
+        // the exact observation if it fails instead of hiding it.
+        peer.get_mut()
+            .write_all(piece)
+            .unwrap_or_else(|error| panic!("write piece {idx}: {error}"));
+        previous = sent_at;
+    }
+    let span = previous.duration_since(first);
+    assert!(
+        span > IDLE_ALLOWANCE,
+        "fixture span {span:?} must exceed allowance"
+    );
+    let mut status_line = Vec::new();
+    let received = peer.read_until(b'\n', &mut status_line);
+    assert_eq!(
+        (received.ok(), status_line.as_slice()),
+        (
+            Some(b"HTTP/1.1 200 \r\n".len()),
+            b"HTTP/1.1 200 \r\n".as_slice()
+        ),
+        "spaced partial reads must keep this peer for the completed request's HTTP 200"
+    );
+    let mut rest = [0; b"Content-Length: 0\r\n\r\n".len()];
+    peer.read_exact(&mut rest).unwrap();
+    assert_eq!(&rest, b"Content-Length: 0\r\n\r\n");
+    eprintln!(
+        "spaced writes {span:?}; reply after {:?} (per-read watchdog {IO:?})",
+        previous.elapsed()
+    );
+    run.stop();
+}
+
 /// MEASURED: load both packages from real roots, with the providers already
 /// present, then compare the exact trusted identities and the named bodies.
 /// CLAIMED: checked contract laws and zero new trust at these load seams.

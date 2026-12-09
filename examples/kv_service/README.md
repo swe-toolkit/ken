@@ -49,7 +49,10 @@ for frozen reads and short-write-complete replies. Each read takes up to 128
 bytes; an incomplete HTTP request stays with its own peer. The backing buffer
 is 2048 bytes so a read-back reply has room for the version and HTTP headers.
 The service stops on SIGTERM, SIGINT, or after 128 readiness
-iterations. There is no idle timeout. This example is not a load benchmark.
+iterations. A peer with no new request octets for two seconds is closed
+without a reply unless it is reported ready at that wait boundary. An idle
+expiry uses one readiness iteration but does not itself stop the service.
+This example is not a load benchmark.
 
 ## Recovery contract
 

@@ -504,6 +504,46 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
 }
 
 const PUT_TRUE: &[u8] = br#"{"replace":0,"value":true}"#;
+/// MEASURED: EOF with no HTTP bytes on an idle Unix client, then exact GET on
+/// a fresh client of the same process. CLAIMED (durable invariant): idle
+/// close neither shuts down KV nor changes its live state. GAP: this observes
+/// one key and client elapsed time, not server-side timestamps.
+#[test]
+fn partial_request_idle_close_preserves_kv_state() {
+    let mut run = Run::start();
+    let mut writer = run.client();
+    writer.ask(&put(PUT_TRUE), 200, V1);
+    writer.finish();
+
+    // The KV example's allowance is 2 s; add 4 s for dispatch/scheduling.
+    const BOUND: Duration = Duration::from_secs(6);
+    const WATCHDOG: Duration = Duration::from_secs(8);
+    let mut partial = run.client();
+    partial
+        .0
+        .get_ref()
+        .set_read_timeout(Some(WATCHDOG))
+        .unwrap();
+    let first = Instant::now();
+    partial.send(b"GET /kv/a HTTP/1.1\r\n\r");
+    assert_eq!(
+        partial
+            .0
+            .read(&mut [0])
+            .expect("idle KV peer must reach EOF, not a timeout"),
+        0,
+        "idle close must not send a reply"
+    );
+    let close = first.elapsed();
+    eprintln!("KV idle EOF {close:?} (bound {BOUND:?}, read watchdog {WATCHDOG:?})");
+    assert!(close <= BOUND, "late KV idle EOF: {close:?}");
+
+    let mut next = run.client();
+    next.ask(GET_A, 200, A_TRUE);
+    next.finish();
+    run.stop(libc::SIGTERM);
+}
+
 const PUT_NULL: &[u8] = br#"{"replace":0,"value":null}"#;
 const REPLACE_FALSE: &[u8] = br#"{"replace":1,"value":false}"#;
 const A_TRUE: &[u8] = br#"{"version":1,"value":true}"#;
