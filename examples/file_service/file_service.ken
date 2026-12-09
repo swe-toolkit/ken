@@ -1,0 +1,235 @@
+program capabilities FS APartial, Net Loopback
+
+import Application.Service.Connection (Wire, from_host, to_host, http1_reader)
+
+import Application.Service.Lifecycle (serve)
+
+import Capability.Filesystem.Authority (read_bytes)
+
+import Capability.Filesystem.Path.Posix (Path, MkPath, path_parse)
+
+import Capability.Net.Stream (SocketAddress, socket_ipv4)
+
+import Capability.Parsing.Numeric (parse_nat, numeric_argument_origin)
+
+import Capability.Process.Exit (host_bind, host_fs, host_pure)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+import Data.Numeric.FixedWidth (intToUInt16)
+
+import Data.Numeric.Nat.Arithmetic (add)
+
+import Data.Vector.Vector (VCons, VNil)
+
+import Protocol.Encoding.Varint (Octet)
+
+import Protocol.Http1.Message
+  (Field,
+    Request,
+    MkRequest,
+    Refusal,
+    RefusedMalformed,
+    RefusedHeadTooLarge,
+    RefusedBodyTooLarge,
+    MkAllowance,
+    MkResponse,
+    render_response)
+
+const empty : Wire = Nil Octet
+
+const n1 : Nat = Suc Zero
+
+const n2 : Nat = add n1 n1
+
+const n4 : Nat = add n2 n2
+
+const n8 : Nat = add n4 n4
+
+const n16 : Nat = add n8 n8
+
+const n32 : Nat = add n16 n16
+
+const n64 : Nat = add n32 n32
+
+const n128 : Nat = add n64 n64
+
+const n256 : Nat = add n128 n128
+
+data Status = Found | BadRequest | Missing | BodyTooLarge | HeadTooLarge
+
+fn reply (status : Status) (body : Wire) : Wire =
+  match status {
+    Found ↦
+      render_response
+        (MkResponse (add n128 (add n64 n8)) empty (Nil Field) body)
+        (Proved, (Proved, (Proved, Proved)));
+    BadRequest ↦
+      render_response
+        (MkResponse (add n256 (add n128 n16)) empty (Nil Field) body)
+        (Proved, (Proved, (Proved, Proved)));
+    Missing ↦
+      render_response
+        (MkResponse (add n256 (add n128 (add n16 n4))) empty (Nil Field) body)
+        (Proved, (Proved, (Proved, Proved)));
+    BodyTooLarge ↦
+      render_response
+        (MkResponse (add n256 (add n128 (add n16 (add n8 (add n4 n1))))) empty (Nil Field) body)
+        (Proved, (Proved, (Proved, Proved)));
+    HeadTooLarge ↦
+      render_response
+        (MkResponse
+          (add n256 (add n128 (add n32 (add n8 (add n4 (add n2 n1))))))
+          empty
+          (Nil Field)
+          body)
+        (Proved, (Proved, (Proved, Proved)))
+  }
+
+fn refusal_wire (why : Refusal) : Wire =
+  match why {
+    RefusedMalformed ↦ reply BadRequest empty;
+    RefusedBodyTooLarge ↦ reply BodyTooLarge empty;
+    RefusedHeadTooLarge ↦ reply HeadTooLarge empty
+  }
+
+fn strip_prefix (prefix : List UInt8) (target : List UInt8) : Option (List UInt8) =
+  match prefix {
+    Nil ↦ Some (List UInt8) target;
+    Cons byte rest ↦
+      match target {
+        Nil ↦ None (List UInt8);
+        Cons first later ↦
+          match eq_int (uint8_to_int byte) (uint8_to_int first) {
+            False ↦ None (List UInt8);
+            True ↦ strip_prefix rest later
+          }
+      }
+  }
+
+fn ordinary (segments : List (List UInt8)) : Bool =
+  match segments {
+    Nil ↦ True;
+    Cons segment later ↦
+      match bytes_deceq_eq (list_to_bytes segment) (bytes_encode "..") {
+        True ↦ False;
+        False ↦ ordinary later
+      }
+  }
+
+-- Validate the parsed components before any normalization can remove `..`.
+-- Pass the original relative bytes to the rooted host read.
+fn relative (raw : Bytes) : Option Bytes =
+  match path_parse raw {
+    MkPath True _ ↦ None Bytes;
+    MkPath False Nil ↦ None Bytes;
+    MkPath False (Cons name rest) ↦
+      match ordinary (Cons (List UInt8) name rest) {
+        False ↦ None Bytes;
+        True ↦ Some Bytes raw
+      }
+  }
+
+fn route (method : Wire) (target : Wire) : Option Bytes =
+  match to_host method {
+    None ↦ None Bytes;
+    Some verb ↦
+      match bytes_deceq_eq (list_to_bytes verb) (bytes_encode "GET") {
+        False ↦ None Bytes;
+        True ↦
+          match to_host target {
+            None ↦ None Bytes;
+            Some raw ↦
+              match strip_prefix (bytes_to_list (bytes_encode "/files/")) raw {
+                None ↦ None Bytes;
+                Some suffix ↦ relative (list_to_bytes suffix)
+              }
+          }
+      }
+  }
+
+fn answered (wire : Wire) : HostIO APartial (Pair Unit Wire) =
+  host_pure APartial (Pair Unit Wire) (mk_pair Unit Wire MkUnit wire)
+
+proc handle
+      (cap : Cap APartial) (state : Unit) (request : Request)
+    : HostIO APartial (Pair Unit Wire)
+    visits [FS] =
+  match request {
+    MkRequest method target _ _ ↦
+      match route method target {
+        None ↦ answered (reply BadRequest empty);
+        Some path ↦
+          host_bind
+            APartial
+            (Result FileError Bytes)
+            (Pair Unit Wire)
+            (host_fs APartial (Result FileError Bytes) (read_bytes APartial cap path))
+            (λreadback.
+              match readback {
+                Err _ ↦ answered (reply Missing empty);
+                Ok payload ↦ answered (reply Found (from_host (bytes_to_list payload)))
+              })
+      }
+  }
+
+fn listen_address (port : UInt16) : SocketAddress =
+  socket_ipv4
+    (VCons
+      UInt8
+      (Suc (Suc (Suc Zero)))
+      (127 : UInt8)
+      (VCons
+        UInt8
+        (Suc (Suc Zero))
+        (0 : UInt8)
+        (VCons UInt8 (Suc Zero) (0 : UInt8) (VCons UInt8 Zero (1 : UInt8) (VNil UInt8)))))
+    port
+
+fn port_number (raw : Bytes) : Option UInt16 =
+  match bytes_decode raw {
+    Err _ ↦ None UInt16;
+    Ok text ↦
+      match parse_nat (numeric_argument_origin Zero) text {
+        Err _ ↦ None UInt16;
+        Ok number ↦
+          match eq_int number (0 : Int) {
+            True ↦ None UInt16;
+            False ↦ intToUInt16 number
+          }
+      }
+  }
+
+const usage : HostIO APartial ExitCode = host_pure APartial ExitCode (ExitCode.Failure 2)
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Net, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Cons raw Nil ↦
+              match port_number raw {
+                None ↦ usage;
+                Some port ↦
+                  serve
+                    APartial
+                    Unit
+                    Request
+                    Refusal
+                    (http1_reader (MkAllowance n128 Zero))
+                    (handle cap)
+                    refusal_wire
+                    MkUnit
+                    n128
+                    cap
+                    (listen_address port)
+              };
+            Cons _ (Cons _ _) ↦ usage;
+            Nil ↦ usage
+          }
+      }
+  }
