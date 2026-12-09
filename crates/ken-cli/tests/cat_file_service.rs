@@ -212,6 +212,8 @@ fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel
 /// CLAIMED: §76 framing, file bytes, and per-peer isolation on this client.
 /// GAP: TCP writes do not reveal the shell's receive boundaries; the
 /// separate AC-4 checked proof mutation targets the continuation directly.
+/// GAP: each surviving-peer silence spans one other exchange, which must
+/// stay inside the 2 s allowance under the test build; the span is logged.
 #[test]
 fn file_bytes_relative_paths_and_peer_lifetime() {
     let fixture = tempfile::tempdir().unwrap();
@@ -234,8 +236,13 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
     send(&mut a, b"\nGET /files/../outside HTTP/1.1\r\n\r\n");
     reply(&mut a, 200, blob, sentinel);
     reply(&mut a, 400, b"", sentinel);
+    send(&mut b, b"GET /files/missing HTTP/1.1\r\n\r\n");
+    reply(&mut b, 404, b"", sentinel); // keep b inside its idle allowance
     send(&mut a, absolute.as_bytes());
     reply(&mut a, 400, b"", sentinel);
+    send(&mut b, b"GET /files/missing HTTP/1.1\r\n\r\n");
+    reply(&mut b, 404, b"", sentinel); // keep b inside its idle allowance
+    let b_replied = Instant::now();
     send(
         &mut a,
         b"GET /files/blob HTTP/1.1\r\nContent-Length: 1\r\n\r\nx",
@@ -246,6 +253,7 @@ fn file_bytes_relative_paths_and_peer_lifetime() {
         Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
         other => panic!("only a must close after the refusal; got {other:?}"),
     }
+    eprintln!("file surviving peer silence: {:?}", b_replied.elapsed());
     send(&mut b, b"GET /files/blob HTTP/1.1\r\n\r\n");
     reply(&mut b, 200, blob, sentinel);
     // Spec 75 §2.3: a wrong method on a routed path and an unknown path are

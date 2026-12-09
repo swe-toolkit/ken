@@ -432,7 +432,7 @@ proc dispatch
       (index : Int)
       (next : Next a s)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match tag_is tag (0 : Int) {
     True ↦
       host_bind
@@ -464,7 +464,6 @@ proc dispatch
                 refuse
                 set
                 buffer
-                now
                 peer
                 entries
                 peers
@@ -545,14 +544,13 @@ proc receive_from
       (refuse : r → Wire)
       (set : Set)
       (buffer : BufferHandle)
-      (now : Int)
       (peer : Peer)
       (entries : s)
       (peers : Peers)
       (index : Int)
       (next : Next a s)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match peer {
     MkPeer tag stream pending _ ↦
       let
@@ -588,7 +586,6 @@ proc receive_from
                           tag
                           stream
                           pending
-                          now
                           (from_host (bytes_to_list payload))
                           entries
                           others
@@ -614,14 +611,13 @@ proc drive_peer
       (tag : UInt16)
       (stream : Stream)
       (pending : Wire)
-      (receipt : Int)
       (bytes : Wire)
       (state : s)
       (others : Peers)
       (index : Int)
       (next : Next a s)
     : HostIO a Body
-    visits [FS, Net, Console] =
+    visits [FS, Net, Clock, Console] =
   match step q r reader pending bytes {
     MkDrained items ending ↦
       drive
@@ -641,7 +637,19 @@ proc drive_peer
             match keep {
               None ↦ close_peer a set tag stream (λ_. next updated others index);
               Some suffix ↦
-                next updated (Cons Peer (MkPeer tag stream suffix receipt) others) index
+                host_bind
+                  a
+                  MonotonicInstant
+                  Body
+                  (host_clock a MonotonicInstant monotonic_now)
+                  (λdone.
+                    match done {
+                      MonotonicInstant.MkMonotonicInstant finished ↦
+                        next
+                          updated
+                          (Cons Peer (MkPeer tag stream suffix finished) others)
+                          index
+                    })
             })
   }
 

@@ -376,6 +376,8 @@ fn put_one_kib_body_and_read_back() {
         sent.elapsed()
     );
     peer.0.get_ref().set_read_timeout(Some(IO)).unwrap();
+    // Wait half the idle allowance after the long PUT dispatch before GET.
+    thread::sleep(Duration::from_secs(1));
     let expected = format!(r#"{{"version":1,"value":"{value}"}}"#);
     peer.ask(GET_A, 200, expected.as_bytes());
     peer.finish();
@@ -471,6 +473,8 @@ fn routing_refusals_keep_the_status_policy() {
 /// MEASURED: split writes, one pipelined write, ordered replies and EOFs.
 /// CLAIMED: incomplete and refused input is local to its connection.
 /// GAP: sends are observed, not individual kernel receive chunk boundaries.
+/// Each surviving-peer silence spans one other exchange, which must stay
+/// inside the 2 s allowance under the test build; the span is logged.
 #[test]
 fn split_pipeline_and_head_refusal_isolate_connections() {
     let mut run = Run::start();
@@ -481,10 +485,13 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
     a.send(b"GET /kv/a HTTP/1.1\r\n\r");
     b.ask(GET_B, 404, EMPTY);
     a.ask(b"\n", 200, GET_V1);
+    b.ask(GET_B, 404, EMPTY); // keep b inside its idle allowance
     let pipeline = [GET_B, GET_A].concat();
     assert_eq!(a.0.get_mut().write(&pipeline).unwrap(), pipeline.len());
     a.reply(404, EMPTY);
     a.reply(200, GET_V1);
+    b.ask(GET_B, 404, EMPTY); // keep b inside its idle allowance
+    let b_replied = Instant::now();
     a.finish(); // no extra split or pipeline response
 
     let mut c = run.client();
@@ -498,6 +505,7 @@ fn split_pipeline_and_head_refusal_isolate_connections() {
         Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
         other => panic!("expected closure after exactly one refusal, got {other:?}"),
     }
+    eprintln!("KV surviving peer silence: {:?}", b_replied.elapsed());
     assert_eq!(b.ask(GET_A, 200, GET_V1).raw, before);
     b.finish();
     run.stop(libc::SIGTERM);
