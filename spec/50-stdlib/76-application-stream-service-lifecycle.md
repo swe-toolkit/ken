@@ -203,10 +203,12 @@ removes the peer's readiness registration; it does not close other peers.
 
 The readiness wait uses the earliest peer deadline, or `forever` when
 there are no peers. `forever` is the monotonic deadline at `2^63 - 1`
-nanoseconds. After any successful wait the shell reads `monotonic_now`
-once. Use that reading as the receipt instant for an accept or a read
-returning one or more octets in that iteration. A peer keeps its receipt
-instant until such a read.
+nanoseconds. After any successful wait, read `monotonic_now` once for the
+sweep and use that reading as the receipt instant of a peer accepted in
+that iteration. If a read returns one or more octets and the peer stays
+open, read `monotonic_now` again after dispatch completes and all replies
+for that read have been sent. Use that reading as the peer's new receipt
+instant.
 
 Before dispatch, close every peer whose deadline is at or before the clock
 reading, except peers with a `MemberReady` event anywhere in this outcome,
