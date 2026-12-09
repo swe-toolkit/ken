@@ -7,10 +7,12 @@ from io import StringIO
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from ci_group_selection import projection
 from ci_read_audit import AuditError, Policy, audit_build, audit_runtime, dep_inputs, main, tracked_inputs, trace_paths
 
 
@@ -256,6 +258,154 @@ test lib.rs - h (line 3) ... ignored
                                  "KEN_READ_AUDIT_DIR": d}, text=True, capture_output=True)
             self.assertEqual(run.returncode, 97)
             self.assertIn("strace missing", run.stderr)
+
+
+class ProjectedPolicyTests(unittest.TestCase):
+    """Use the CI projector and Cargo's real integration-target discovery."""
+
+    catalog = "crates/ken-cli/tests/cat_probe.rs"
+    other_catalog = "crates/ken-cli/tests/cat_other.rs"
+    shared = "crates/ken-cli/tests/support/shared.rs"
+    language = "crates/ken-cli/tests/rt_parity_native.rs"
+    other_language = "crates/ken-cli/tests/language_probe.rs"
+    input_path = "examples/probe.ken"
+    catalog_owner = "ken-cli::cat_probe"
+    language_owner = "ken-cli::rt_parity_native"
+    unknown_owner = "ken-cli::not_a_target"
+
+    def setUp(self):
+        # CI projection refuses ancestors exposing a Git checkout or catalog.
+        temp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.root = self.temp / "checkout"
+        self.put("Cargo.toml", '[workspace]\nmembers = ["crates/ken-cli", "crates/ken-verify"]\nresolver = "2"\n')
+        for pkg in ("ken-cli", "ken-verify"):
+            self.put(f"crates/{pkg}/Cargo.toml", f'[package]\nname = "{pkg}"\nversion = "0.0.0"\n')
+            self.put(f"crates/{pkg}/src/lib.rs", "")
+        for source in (self.catalog, self.other_catalog, self.shared, self.language, self.other_language,
+                       "crates/ken-cli/tests/px8f_buffer_native.rs",
+                       "crates/ken-verify/tests/px8f_write_partition.rs"):
+            self.put(source, "")
+        self.put("scripts/ci-language-layer.txt", "catalog/packages/Kept.ken.md\n")
+        self.put("catalog/packages/Kept.ken.md", "")
+        for directory in ("spec", "conformance"):
+            (self.root / directory).mkdir()
+        self.put(self.input_path, "")
+        self.rows = self.root / "scripts/ci-read-sets.tsv"
+        self.rows.write_text(f"{self.catalog}\t{self.input_path}\t{self.catalog_owner}\n"
+                             f"{self.shared}\tcatalog/packages/\t{self.catalog_owner}\n"
+                             f"{self.shared}\t{self.input_path}\t{self.language_owner}\n")
+        self.command("git", "init", "-q")
+        self.command("git", "add", "--", ".")
+        tree = self.command("git", "write-tree").strip().decode()
+        self.tree = self.temp / "tree"
+        self.tree.write_bytes(self.command("git", "ls-tree", "-r", "-t", "-z", tree))
+        self.full = self.temp / "full.json"
+        self.capture_metadata(self.full)
+        self.trace_dir = self.temp / "trace"
+        self.trace_dir.mkdir()
+        (self.trace_dir / "probe.42").write_text(
+            f'1 openat(AT_FDCWD<{self.root}/crates/ken-cli>, '
+            f'"../../{self.input_path}", O_RDONLY) = 3\n')
+        self.listing = self.temp / "listing.json"
+        self.listing.write_text(json.dumps({"rust-suites": {"suite": {
+            "binary-id": self.language_owner, "binary-path": "target/debug/deps/probe",
+            "cwd": str(self.root / "crates/ken-cli"),
+            "testcases": {"test": {"filter-match": {"status": "matches"}}},
+        }}}))
+
+    def put(self, path, text):
+        path = self.root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def command(self, *argv):
+        run = subprocess.run(argv, cwd=self.root, capture_output=True)
+        self.assertEqual(run.returncode, 0, f"{argv}: {run.stderr.decode()}")
+        return run.stdout
+
+    def project(self):
+        self.command(sys.executable, projection.__file__, "project", "--ci", str(self.root))
+        self.assertFalse((self.root / self.catalog).exists())
+        self.assertTrue((self.root / self.language).is_file())
+        self.assertTrue((self.root / self.shared).is_file())
+
+    def capture_metadata(self, path):
+        path.write_bytes(self.command("cargo", "metadata", "--offline", "--no-deps", "--format-version", "1"))
+
+    def audit(self, *, projected, with_tree=True, with_full=True, metadata=None):
+        if metadata is None:
+            metadata = self.temp / "metadata.json"
+            self.capture_metadata(metadata)
+        report = self.temp / "reads.tsv"
+        report.unlink(missing_ok=True)
+        tree = ["--tree", str(self.tree)] if with_tree else []
+        with patch.dict(os.environ, {"KEN_READ_AUDIT_PROJECTED": "1" if projected else "0"}), \
+                redirect_stdout(StringIO()), redirect_stderr(StringIO()) as err:
+            os.environ.pop("KEN_READ_AUDIT_TREE", None)
+            os.environ.pop("KEN_READ_AUDIT_FULL_METADATA", None)
+            if with_full:
+                os.environ["KEN_READ_AUDIT_FULL_METADATA"] = str(self.full)
+            rc = main(["--root", str(self.root), "--report", str(report), *tree,
+                       str(metadata), "runtime", str(self.listing), str(self.trace_dir)])
+        return rc, err.getvalue(), report.read_text() if report.is_file() else ""
+
+    def test_projected_metadata_omits_stripped_owner_including_shared_helper_row(self):
+        self.project()
+        self.assertEqual(self.audit(projected=True), (0, "", f"{self.language_owner}\t{self.input_path}\n"))
+
+    def test_bogus_owner_from_stripped_source_fails_in_both_views(self):
+        self.rows.write_text(self.rows.read_text() + f"{self.other_catalog}\t{self.input_path}\t{self.unknown_owner}\n")
+        expected = (2, f"CI_READ_AUDIT error: {self.unknown_owner!r}\n", "")
+        self.assertEqual(self.audit(projected=False), expected)
+        self.project()
+        self.assertEqual(self.audit(projected=True), expected)
+
+    def test_stripped_owner_row_is_still_validated_against_full_metadata(self):
+        path = "crates/ken-cli/src/lib.rs"
+        self.rows.write_text(self.rows.read_text() + f"{self.shared}\t{path}\t{self.catalog_owner}\n")
+        self.project()
+        self.assertEqual(self.audit(projected=True),
+                         (2, f"CI_READ_AUDIT error: read-set row inside {self.catalog_owner} package closure: {path}\n", ""))
+
+    def assert_missing_owner(self, source, owner, metadata=None):
+        self.assertEqual(self.audit(projected=True, metadata=metadata),
+                         (2, f"CI_READ_AUDIT error: missing projected audit owner {owner}: {source}\n", ""))
+
+    def test_nonexcluded_target_source_removed_by_hand_fails_closed(self):
+        self.project()
+        (self.root / self.other_language).unlink()
+        owner = "ken-cli::language_probe"
+        self.rows.write_text(self.rows.read_text() + f"{self.shared}\t{self.input_path}\t{owner}\n")
+        self.assert_missing_owner(self.other_language, owner)
+
+    def test_excluded_untracked_target_source_fails_closed(self):
+        source = "crates/ken-cli/tests/cat_untracked.rs"
+        owner = "ken-cli::cat_untracked"
+        self.put(source, "")
+        self.rows.write_text(self.rows.read_text() + f"{self.shared}\t{self.input_path}\t{owner}\n")
+        self.capture_metadata(self.full)
+        self.project()
+        self.assert_missing_owner(source, owner)
+
+    def test_excluded_target_source_still_present_fails_closed(self):
+        self.project()
+        metadata = self.temp / "projected.json"
+        self.capture_metadata(metadata)
+        self.put(self.catalog, "")
+        self.assert_missing_owner(self.catalog, self.catalog_owner, metadata=metadata)
+
+    def test_full_inventory_does_not_drop_absent_catalog_owner(self):
+        self.assertEqual(self.audit(projected=False), (0, "", f"{self.language_owner}\t{self.input_path}\n"))
+        (self.root / self.catalog).unlink()
+        self.assertEqual(self.audit(projected=False), (2, f"CI_READ_AUDIT error: {self.catalog_owner!r}\n", ""))
+
+    def test_projected_mode_requires_both_snapshots(self):
+        self.project()
+        expected = (2, "CI_READ_AUDIT error: projected audit requires the pre-projection Git tree and Cargo metadata\n", "")
+        self.assertEqual(self.audit(projected=True, with_tree=False), expected)
+        self.assertEqual(self.audit(projected=True, with_full=False), expected)
 
 
 if __name__ == "__main__":
