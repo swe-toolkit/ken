@@ -158,7 +158,9 @@ jobs:
       - name: Record checkout end
         run: echo "CI_PHASE_TIMING shard=${{ matrix.shard }} phase=checkout event=end unix_s=$(date -u +%s.%N)"
       - name: Snapshot candidate tree for read audit
-        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+        run: |
+          git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+          cargo metadata --locked --offline --no-deps --format-version 1 > "$RUNNER_TEMP/ken-read-full-metadata.json"
       - name: Project the language checkout
         if: env.CI_SHARD_LANE == 'language'
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
@@ -442,6 +444,8 @@ jobs:
         run: python3 scripts/ci-resource-monitor.py finish
       - name: Audit executed test reads and build inputs
         if: always() && env.KEN_READ_AUDIT_HOME != ''
+        env:
+          KEN_READ_AUDIT_PROJECTED: ${{ matrix.lane == 'language' && '1' || '0' }}
         run: |
           # Collect both build and runtime evidence before failing the job.
           rc=0
@@ -502,7 +506,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Snapshot candidate tree for read audit
-        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+        run: |
+          git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+          cargo metadata --locked --offline --no-deps --format-version 1 > "$RUNNER_TEMP/ken-read-full-metadata.json"
       - name: Project the language checkout
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Install and initialize file read audit
@@ -560,6 +566,8 @@ jobs:
         run: python3 scripts/ci-resource-monitor.py finish
       - name: Audit executed test reads and build inputs
         if: always() && env.KEN_READ_AUDIT_HOME != ''
+        env:
+          KEN_READ_AUDIT_PROJECTED: '1'
         run: |
           # Collect both build and runtime evidence before failing the job.
           rc=0
@@ -613,7 +621,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Snapshot candidate tree for read audit
-        run: git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+        run: |
+          git ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+          cargo metadata --locked --offline --no-deps --format-version 1 > "$RUNNER_TEMP/ken-read-full-metadata.json"
       - name: Project the language checkout
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Install and initialize file read audit
@@ -685,6 +695,8 @@ jobs:
         run: python3 scripts/ci-resource-monitor.py finish
       - name: Audit executed test reads and build inputs
         if: always() && env.KEN_READ_AUDIT_HOME != ''
+        env:
+          KEN_READ_AUDIT_PROJECTED: '1'
         run: |
           # Collect both build and runtime evidence before failing the job.
           rc=0
@@ -737,7 +749,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Snapshot candidate tree for read audit
-        run: git -c safe.directory="$GITHUB_WORKSPACE" ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+        run: |
+          git -c safe.directory="$GITHUB_WORKSPACE" ls-tree -r -t -z HEAD > "$RUNNER_TEMP/ken-read-tree"
+          cargo metadata --locked --offline --no-deps --format-version 1 > "$RUNNER_TEMP/ken-read-full-metadata.json"
       - name: Project the language checkout
         run: python3 scripts/ci-strip-catalog.py project --ci "$GITHUB_WORKSPACE"
       - name: Install and initialize file read audit
@@ -788,6 +802,8 @@ jobs:
       - name: Audit executed test reads and build inputs
         if: always() && env.KEN_READ_AUDIT_HOME != ''
         shell: bash
+        env:
+          KEN_READ_AUDIT_PROJECTED: '1'
         run: |
           # Collect both build and runtime evidence before failing the job.
           rc=0

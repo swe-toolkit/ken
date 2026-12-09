@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 
-from ci_group_selection import GLOBAL, metadata_targets, z3
+from ci_group_selection import GLOBAL, metadata_targets, projection, z3
 from ci_read_sets import ROOTS, covers, read_inventory, validate_inventory
 
 
@@ -172,13 +172,32 @@ def tracked_inputs(tree):
 
 
 class Policy:
-    def __init__(self, root, metadata, tree=None):
+    def __init__(self, root, metadata, tree=None, *, projected=False, full_metadata=None):
         self.root = Path(root).resolve()
+        if projected and (tree is None or full_metadata is None):
+            raise AuditError("projected audit requires the pre-projection Git tree and Cargo metadata")
         self.target = Path(metadata["target_directory"]).resolve()
-        self.targets, self.closures, self.members, _, self.manifests = metadata_targets(metadata)
+        active = metadata_targets(metadata)
+        self.targets, self.closures, self.members, _, self.manifests = active
         self.trees, self.tracked = tracked_inputs(git_tree(root) if tree is None else tree)
         self.structural_cache = {}
         self.inventory = read_inventory(self.root)
+        full_targets, full_closures, full_members, _, _ = (
+            active if full_metadata is None else metadata_targets(full_metadata))
+        validate_inventory(self.inventory, full_targets, full_closures, full_members)
+        if projected:
+            layer = projection.language_layer(self.root)
+            tracked = set(self.tracked)
+            stripped = full_targets.keys() - self.targets.keys()
+            for owner in sorted(stripped):
+                _, _, source = full_targets[owner]
+                if not (source in tracked and projection.excluded(source, layer)
+                        and not projection.present(self.root / source)):
+                    raise AuditError(f"missing projected audit owner {owner}: {source}")
+            # The read may be in a surviving helper shared with a stripped
+            # binary; only the compiler's target source proves owner removal.
+            self.inventory = {source: rows for source, entries in self.inventory.items()
+                              if (rows := {(path, owner) for path, owner in entries if owner not in stripped})}
         validate_inventory(self.inventory, self.targets, self.closures, self.members)
         self.prefixes = collections.defaultdict(set)
         for entries in self.inventory.values():
@@ -408,6 +427,10 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--report", type=Path, help="write observed owner/path pairs as TSV")
     parser.add_argument("--tree", type=Path, default=os.getenv("KEN_READ_AUDIT_TREE"), help="candidate git ls-tree -r -t -z HEAD snapshot")
+    parser.add_argument("--projected", action="store_true", default=os.getenv("KEN_READ_AUDIT_PROJECTED") == "1",
+                        help="use the inventory view for a projected language checkout")
+    parser.add_argument("--full-metadata", default=os.getenv("KEN_READ_AUDIT_FULL_METADATA"),
+                        help="Cargo metadata snapshot taken before projection")
     parser.add_argument("metadata")
     sub = parser.add_subparsers(dest="mode", required=True)
     runtime = sub.add_parser("runtime")
@@ -422,7 +445,9 @@ def main(argv=None):
     doctest.add_argument("trace_dir")
     args = parser.parse_args(argv)
     try:
-        policy = Policy(args.root, z3.load(args.metadata), args.tree.read_bytes() if args.tree else None)
+        policy = Policy(args.root, z3.load(args.metadata), args.tree.read_bytes() if args.tree else None,
+                        projected=args.projected,
+                        full_metadata=z3.load(args.full_metadata) if args.full_metadata else None)
         if args.mode == "runtime":
             findings, kept = audit_runtime(policy, z3.load(args.listing), args.trace_dir)
         elif args.mode == "doctest":
