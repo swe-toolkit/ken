@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-BINARY-CRC32
 title: "The kv_service record log has no checksum that detects a torn or corrupted record: the only catalog checksum is tree_mirror's multiply-by-257 fold, which is neither CRC-32 nor interoperable. Deliver CRC-32 (IEEE, reflected) over List Octet with a streaming law and the standard check value"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

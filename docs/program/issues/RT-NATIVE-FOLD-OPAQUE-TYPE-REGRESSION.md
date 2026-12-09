@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-FOLD-OPAQUE-TYPE-REGRESSION
 title: "Since THAW B (2d0873ba5), a function whose return type is a transparent alias of an opaque primitive type (fn IntOf (n : Nat) : Type = Int; g : IntOf n) is refused by native-build with E0075 unsupported_dependent_motive, though it built and ran at f076261ed. Restore native acceptance of that shape without giving back the THAW build-cost cut"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T1

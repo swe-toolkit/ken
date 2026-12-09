@@ -1,7 +1,7 @@
 ---
 id: CAT-PROTOCOL-ENCODING-CRC32
 title: "Spec 73 §3 now specifies reflected IEEE CRC-32 over List Octet with a streaming law, but no catalog package implements it, so the kv_service record log still has no checksum that detects a damaged record. Deliver Protocol.Encoding.Crc32 with its two laws proved at exact inherited trust and the four seed rows running in the interpreter"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2

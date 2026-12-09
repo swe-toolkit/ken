@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CHECKED-WALK-INT-LIT
 title: "native-build refuses every recursive function over List Char with E0075 'malformed checked declaration bytes ... unsupported term tag \"int_lit\"', because the checked-core canonical walker term_contains_free_var has no int_lit arm. Make the canonical walkers total over the encoder's int_lit tag so these programs build and match the interpreter"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2

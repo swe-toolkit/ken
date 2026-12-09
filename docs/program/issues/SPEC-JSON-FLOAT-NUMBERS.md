@@ -1,7 +1,7 @@
 ---
 id: SPEC-JSON-FLOAT-NUMBERS
 title: "The Json carrier holds only integral numbers, so configuration files and service payloads with fractional or exponent numbers cannot be represented. Give Json full IEEE binary64 numbers, with the platform's text-to-float and float-to-text conversions taken as trusted primitives (operator 2026-12-06), and keep the JsonCodec laws at zero trust"
-status: ready
+status: merged
 owner: spec
 size: L
 tier: T1

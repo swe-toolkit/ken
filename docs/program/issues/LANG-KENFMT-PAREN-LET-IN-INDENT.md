@@ -1,7 +1,7 @@
 ---
 id: LANG-KENFMT-PAREN-LET-IN-INDENT
 title: "Formatter and capstone disagree on a parenthesized let: ken fmt puts the `in` of a `(let … in …)` argument at the column of the opening parenthesis, and the capstone splay detector rejects that line as missing its +2 continuation indentation, so no layout of this shape passes both capstone rows"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2
