@@ -659,7 +659,7 @@ numeric conversion would overflow.
 
 | Probe | Required behavior |
 |---|---|
-| `text_number_to_json` on `2.5` | `Ok (JsonFloat 2.5)`, which a caller can wrap in `JsonNumber`. The refused twin returns `Ok (JsonInt 2)`. |
+| `text_number_to_json` on `2.5` | The conforming result is `Ok (JsonFloat 2.5)`, which a caller can wrap in `JsonNumber`. A twin that returns `Ok (JsonInt 2)` is nonconforming: it violates `text_number_to_json_marked`. |
 | `text_number_to_json` on `9007199254740993` | `Ok (JsonInt 9007199254740993)` exactly, not a rounded binary64 value. |
 | `text_number_to_json` on `-0` | `Ok (JsonInt 0)`. |
 | `text_number_to_json` on `1e400` | `Err NumberNotFinite`, not `NumberMalformed` and never a JSON number. |
