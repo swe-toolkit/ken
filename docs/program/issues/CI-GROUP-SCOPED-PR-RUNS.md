@@ -131,14 +131,18 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
 
 ## Hard stops
 
-§1a count 2 (next trigger at 3). Symptom inventory:
+§1a count 3 (next trigger at 6; Research called, Architect direction held,
+`evt_2jhs5crdpq570`). Symptom inventory:
 
 1. computed path construction evades the literal read census; keyed on
    the source spelling of the path.
 2. doctest execution has no nextest binary-id; keyed on test-harness
    identity (trace basename).
+3. nested cargo under the inherited target runner (ptrace EPERM) and a
+   signal-killed child's exit record rejected by the parser; keyed on the
+   traced process tree and strace's record grammar.
 
-§1b count 2 of 3.
+§1b count 3 of 3.
 
 ## Stop conditions
 
