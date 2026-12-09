@@ -53,6 +53,10 @@ JSON behaviour (`examples/kv_service/README.md`) does not change.
    `Http1/Message.octet_code : Octet → Nat` may move in the same pass if
    it is a plain rename. Otherwise leave it.
 2. **Durability** in `examples/kv_service` and its CLI tests.
+3. **Reuse in Connection** (Architect residual on the STREAM child).
+   `chunk_fueled` in `Application/Service/Connection.ken.md` (near
+   `:875`) carries an inline witness that `prepend_nil_drained` already
+   proves. Replace it with the lemma; no statement changes.
 
 No kernel, surface, primitive or runtime change. No new trusted fact.
 

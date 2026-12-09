@@ -32,21 +32,64 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   `ken-elaborator`) can break catalog tests. Some tests in language crates
   read catalog files, for example `cat_kenfmt_c_capstone` walks
   `catalog/`. A test belongs to every group whose inputs it reads.
-- **Design already ruled for C1.** A PR none of whose changed paths is in
-  the catalog suite's build closure (`cargo metadata`, as `z3_relevant`
-  does) skips the catalog tests. A `ken-runtime` or `ken-host`-only
-  landing skips; one touching `ken-elaborator` or `ken-kernel` runs them.
+- **Runtime is not a separate group.** The C1 premise that a
+  `ken-runtime` or `ken-host`-only landing skips the catalog tests is
+  false (Architect AC-0 `evt_7r4k4h8073tzv`): catalog tests run on the
+  runtime, so a runtime-only landing selects every pool.
+
+## Rulings (thread `thr_6s5dfr1xs9j7t`)
+
+- **Selection (AC-0 `evt_7r4k4h8073tzv`).** The unit is the test target.
+  Target T in package P runs if a changed path is in P's closure
+  (transitive normal and build deps, plus P's own dev-deps and their
+  closures), in T's read set, or is a global input. Global inputs:
+  `Cargo.toml`, `Cargo.lock`, member manifests, `rust-toolchain*`,
+  `.cargo/`, the Dockerfile, `ci.yml`, and any `scripts/` file CI runs.
+  One `closure()` implementation, generalized in
+  `scripts/ci-z3-relevant.py`. Unmapped, empty or error selects all.
+- **Pools** by `ci_shard_lanes.test_lane`: catalog (catalog-lane rows in
+  any crate), cli (language rows in `ken-cli` and `ken-verify`), core
+  (all other language rows). No runtime pool.
+- **Read sets.** A mechanism-built inventory over `spec/`,
+  `conformance/`, `examples/`, `library/` and
+  `crates/ken-cli/tests/fixtures/`, guarded by a self-test. The
+  formatter-corpus gate folds into it. `library/` leaves the doc-only
+  allowlist.
+- **Read-set guard (Architect `evt_7rzwfz38s8f6p`).** A static scanner
+  cannot see a computed path. The literal census stays as a fast
+  pre-run check for literal paths only. The required guard is a runtime
+  file-syscall audit of every executed test target in every CI run
+  (`strace` through the target runner in shard jobs only), plus a
+  build-time audit of `target/<profile>/deps/*.d` that catches
+  `include_str!(concat!(..))`. An uncovered repo read outside the
+  target's closure fails the shard and names the row to add; no silent
+  fallback to full. Stop and route if cli-pool overhead exceeds 15% or
+  the hosted runner refuses `strace`. Residual: the boundary is every
+  read performed in a CI run. Unexecuted env-gated, ignored, filtered
+  or cfg-only reads are outside it; the main backstop audits all targets
+  after landing.
+- **Budget (Steward `evt_7hz1wat8q6wcr`, amended by Architect
+  `evt_3tp23ehavyry6` and `evt_e403he5vwdb9`).** Full mode: 13 shards
+  (core 4, cli 6, catalog 3) plus 7 fixed jobs. Scoped mode: F counts
+  native parity as 5 only when the `rt_parity_native` target is
+  selected and Z3 as 2 when its gate fires. N_lang = ceil(S_lang/1520)
+  and N_cat = ceil(S_cat/1520), each at least 1 when that lane has rows,
+  with N_lang + N_cat at most 10 - F; shrink the larger lane first.
+  Lanes never share a job. If the rank wall, 380 + max(S/(4N),
+  longest), exceeds 2,030s, fall back to 13 shards plus F, split by lane
+  in proportion.
+- **Backstop.** A `push` run on `main`, concurrency `ci-main-backstop`,
+  `cancel-in-progress: false`. It reports and does not gate.
 
 ## Deliverable
 
-1. **Groups.** A checked partition of every test target into groups (at
-   least language, catalog, runtime; AC-0 fixes the set). Each changed
+1. **Groups.** The core, cli and catalog pools (Rulings). Each changed
    path maps to the groups whose build closure or read set contains it.
    An unmapped path, an error or an empty list gives all groups.
 2. **Selection.** `classify-paths` emits the selected groups. The shard
    jobs run only the selected groups' tests, duration-balanced across the
    group's job count. The publisher accepts a run whose selected groups
-   are green.
+   are green. Every run carries the read-set guard (Rulings).
 3. **Job counts.** Each group's job count is set from measured walls
    within the cap, assuming two concurrent PRs plus the fixed jobs.
    Record the point where one more job stops shortening the group's wall.
@@ -60,15 +103,28 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   and the job count per group with the measurement it rests on.
 - **AC-1 (fail closed).** The classifier self-test covers an empty list,
   an unmapped path, an error and a cross-group change; each selects every
-  group it must.
+  group it must. Also: a `library/`-only change selects
+  `library_documentation_gates`; a read-set-only change without the
+  parity reader selects no parity; no job mixes the two lanes. The audit
+  parser controls and the computed-path negative control are those in
+  `evt_4v6y5gm8hscqk`.
 - **AC-2 (replay).** On the last ten landings, each selects the groups
-  the map gives. A runtime-only landing runs no catalog test, a checker
+  the map gives. A runtime-only landing selects every pool, a checker
   change runs language and catalog, a catalog-only landing runs only
   catalog. A planted edit to a catalog-reading language test selects
   catalog.
 - **AC-3 (measured).** One single-group PR under the new layout, with its
   run wall and queue waits reported against the last same-kind run under
   the 13-shard layout. The backstop run on main is green after it lands.
+
+## Hard stops
+
+§1a count 1 (next trigger at 3). Symptom inventory:
+
+1. computed path construction evades the literal read census; keyed on
+   the source spelling of the path.
+
+§1b count 1 of 3.
 
 ## Stop conditions
 

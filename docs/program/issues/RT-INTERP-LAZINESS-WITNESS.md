@@ -29,12 +29,12 @@ current lazy interpreter.
 - **Defect.** The tests in `crates/ken-interp/src/lib.rs`
   (`lazy_if_taken_arm_only` near `:786`, `lazy_match_taken_branch_only`
   near `:874`, `shortcircuit_and_or` near `:944` and `:986`) assert
-  `store.intern(&Y) == New`. Since `2e160e4ae` the only `k3.intern` call
-  is `EvalStore::publish` (`crates/ken-interp/src/eval.rs:194`), which no
-  evaluation path calls, so the witness is `New` whether `Y` ran or not.
-  A raw `EvalStore::intern` wrapper (`eval.rs:190`) also exists, and it
-  has no evaluator caller either (implementer stop, approved
-  `evt_1k7wqq8zvvdjs`).
+  `store.intern(&Y) == New`. Since `2e160e4ae` no evaluation path calls
+  `k3.intern`. Its two non-test callers are the raw `EvalStore::intern`
+  wrapper (`crates/ken-interp/src/eval.rs:190`) and `EvalStore::publish`
+  (`eval.rs:194`), and neither has an evaluator caller (implementer
+  stop, approved `evt_1k7wqq8zvvdjs`). The remaining calls are tests. So
+  the witness is `New` whether `Y` ran or not.
   `lazy_match_taken_branch_only` was already blind at the base: its
   untaken arm is a lambda, which evaluates to a closure.
 - **Mutation** (Adversary `evt_63aynf25w9qp7`): one line in the Elim arm
