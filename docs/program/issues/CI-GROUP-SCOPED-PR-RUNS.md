@@ -131,8 +131,12 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
 
 ## Hard stops
 
-§1a count 4 (next trigger at 6; Research called, Architect direction held,
-`evt_2jhs5crdpq570`; count ruling `evt_pedzd15tby16`). Symptom inventory:
+§1a count 6 (next trigger at 9; Research advisory `evt_6qqzm0a7nrqk0`,
+closure ruling `evt_4cc92qvgw45`; count rulings `evt_pedzd15tby16`,
+`evt_7fc7ywecmwn8c`, `evt_4dh4m8rywg7b`). Rule 6 (`evt_6nttfpymk3tfy`,
+directory-handle open and fstat admission) and the fd-lifecycle contract
+(`evt_3bg6vanx80vsz`) are rulings, not stops, and do not advance the count.
+Symptom inventory:
 
 1. computed path construction evades the literal read census; keyed on
    the source spelling of the path.
@@ -145,14 +149,31 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
    register (run 48351202504 on `0d5e682f0`; for example
    `ken-elaborator::r3_c2_source_mixed_branch` reading `crates/ken-runtime`
    and `crates/ken-cli`); keyed on the read inventory.
+5. M5 red on `07ab4bd5d` (run 48392444565, read audit on shards 2, 6, 7
+   and 10; withdrawn `evt_5c0gjd2n3phra`). Uncovered `S`/`S.ken` probes
+   and `S.ken.md` opens of catalog modules, conformance ancestor opens,
+   and an unpaired strace `<unfinished ...>` record; keyed on the read
+   inventory and strace's record grammar (entries 3 and 4). Separately,
+   interleaved audit lines from concurrent writers hid shard 7's reason;
+   keyed on the emitter (ruling `evt_7fc7ywecmwn8c`).
+6. While building the entry-5 repairs, nested `cargo build` under the W
+   roster (`mrc_4a1_feature_gate_holds_at_the_artifact`) lists the
+   checkout root, `crates/` and `crates/ken-host/**` when a fresh target
+   dir has no build-script fingerprint; keyed on target-dir cache state
+   and the nested tool's internal enumeration.
 
-§1b count 4. Shared predicate for entries 3 and 4: the admission data
+§1b count 6. Shared predicate for entries 3 to 6: the admission data
 (trace grammar, read inventory) was enumerated from the population local
 runs observe, and the audit judges it against the population the hosted
 runner reaches. Closure: measure the inventory against the hosted logs,
 never against local QA. Steps that a red `Test` skips (catalog-unit,
 `Doctests`) contribute no reads to that run's audit, so a run certifies
-the inventory only for the steps that ran.
+the inventory only for the steps that ran. When the reader is a black-box
+tool, the shapes vary with tool version and cache state, not only with the
+environment (`evt_4dh4m8rywg7b`). Entries 4 to 6 are closed by the
+membership-dependency rule (`evt_4cc92qvgw45`): a listing is admitted by the
+directory it lists, as a read of that directory's membership, whatever the
+reader's image, tool version or cache state.
 
 ## Stop conditions
 

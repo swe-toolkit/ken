@@ -36,9 +36,9 @@ the reply length.
   - The probes are untracked in the adversary worktree at
     `crates/ken-cli/tests/fixtures/zz_adv_chunk/`, stage 2 in
     `s2_8192.ken`.
-- **Behaviour kept.** An octet whose value is not a `UInt8` still makes
-  `to_host` return `None`, and its signature is unchanged. This is a
-  catalog repair only: no spec text, runtime or compiler change.
+- **Behaviour kept.** The `None` arm is retained, any `None` makes the
+  whole result `None`, and the signature is unchanged. This is a catalog
+  repair only: no spec text, runtime or compiler change.
 
 ## Deliverable
 
@@ -51,8 +51,11 @@ file_service and Connection tests.
 - **AC-1.** A file_service row serves a 65536-octet file: the reply is
   byte-equal, and a later request on a second peer is still answered.
 - **AC-2.** A pure row converts a 1 MiB wire with `to_host (from_host
-  xs)` and gets `Some xs` back. A wire with one out-of-range octet at
-  its end gives `None`.
+  xs)` and gets `Some xs` back. A `None` row is unreachable:
+  `octet_value` is a weighted sum of eight bits, in [0, 255]
+  (`Varint.ken.md:120`, `:321`), so `intToUInt8` cannot return `None`;
+  the arm is retained because the converter is `Option`-typed (Architect
+  `evt_5m6rg7t8ca32d`).
 - **AC-3.** Mutation: restoring the landed `to_host` turns AC-1 and the
   1 MiB arm of AC-2 red with C0023. Restore afterwards.
 - **AC-4.** Sibling sweep. List every recursion that a reply passes

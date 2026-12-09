@@ -89,3 +89,21 @@ change.
   with exec = run at 12, 12 and 10.
 - **Base.** Rebased onto PARTIAL-RECURSIVE `478508dbf`
   (`evt_tge9gk9b7edy`).
+
+## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
+
+1. The native specialized `Project` received a non-Record operand for a pair
+   projection inside a computational IH body (N0001 on l1 to l3). Keyed on
+   the operand's lowered representation (ruled D2 `evt_3ef7d98j9bfxy`,
+   re-delivered `evt_2tvgtb1q2wgw0`; §1a 1).
+2. Built D3's in-frame abort for a borrowed `Project`, and the dead block's
+   onward Trap word produced a new failure in the remainder. Keyed on the
+   word a dead ingress leaf hands onward (ruled D4 `evt_2zb3ypy5p3xdq`:
+   hand on a Carried word; §1a 2).
+3. M5 red on d44cb2eab (run 48381451253, shard 4/13): default-stack overflow
+   in `ken-elaborator::rt_bracket_normalized_regions::socket_brackets_pair_each_checked_acquisition_with_its_finalizer`,
+   green on main. Keyed on the recursive frame size of
+   `decode_supported_body_term_after_tag` at opt-level 0 (depth measured
+   unchanged: min-pass gap 57,344 B = frame growth; research
+   `evt_23mfbpta6vj7g`, ruled `evt_pjxxh29v3gq4`; withdrawn
+   `evt_7c9az7dhfx4fh`; §1a 3).
