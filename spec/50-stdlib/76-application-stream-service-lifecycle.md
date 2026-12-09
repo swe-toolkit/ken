@@ -71,13 +71,12 @@ pub fn answer_all
 
 pub fn from_host (bytes : List UInt8) : Wire
 pub fn to_host (wire : Wire) : Option (List UInt8)
-pub fn octet_code (o : Octet) : Int
 pub fn octet_of_code (number : Int) : Octet
 ```
 
 The other public names are the three predicates and the theorems in §1.4 and
-§1.5. `prepend`, `drain_on`, `drain_after`, `http1_decision`, `weighted`,
-`remainder` and the proof helpers are private.
+§1.5. `prepend`, `drain_on`, `drain_after`, `http1_decision`, `remainder` and
+the proof helpers are private.
 
 ### 1.2 Connection: framing, reply fold and byte bridge
 
@@ -115,12 +114,9 @@ with the list of separate replies in that same order. For no items it returns
 the input state and an empty reply list. It does not evaluate a refusal reply
 or perform I/O.
 
-The bridge moves unchanged from `kv_service` into `Connection`. In
-`MkOctet b0 b1 b2 b3 b4 b5 b6 b7`, let `d_i` be 1 if bit `b_i` is `True`
-and 0 otherwise. `octet_code` returns the `Int` value
-`d_0 + 2*d_1 + 4*d_2 + 8*d_3 + 16*d_4 + 32*d_5 + 64*d_6 + 128*d_7`.
-All eight bits contribute to the byte value; the bridge does not interpret
-bit 7 as a continuation flag.
+The bridge preserves the conversion behavior of the original `kv_service`
+adapter. `Connection` imports `octet_value` from `Protocol.Encoding.Varint`
+(chapter 73 §1.1) for the unsigned value of all eight bits.
 
 `octet_of_code n` returns the octet whose bits encode `n` when
 `0 ≤ n ≤ 255`: bit `i` is `True` exactly when `floor(n / 2^i)` is odd.
@@ -130,9 +126,9 @@ In particular, `octet_of_code 256` returns the octet with code 255, not 0.
 
 `from_host` replaces each `UInt8` value `b` by the octet with code
 `uint8_to_int b`, preserving list length and order. `to_host` replaces each
-octet by the `UInt8` value with the same numeric code, preserving length
-and order, and wraps the result in `Some`. An empty list converts to an
-empty list in either direction (`Some` of an empty list for `to_host`).
+octet `o` by the `UInt8` value of `octet_value o`, preserving length and order,
+and wraps the result in `Some`. An empty list converts to an empty list in
+both directions (`Some` of an empty list for `to_host`).
 Every octet code is in `0..255`, so the checked `intToUInt8` conversion
 (§35.5) succeeds for each element and `to_host` never returns `None` on a
 `Wire` value. The `Option` result type is unchanged.
