@@ -465,7 +465,8 @@ are provisional; the Architect rules each one in the package's AC-0.
 | Protocol | varint and length-prefixed frames (`Protocol.Encoding.Varint`) | `kv_service` log | active |
 | Protocol | checksummed record log with torn-tail recovery | `kv_service` persistence | next |
 | Protocol | HTTP/1.1 request framing and responses | `kv_service` endpoint | ready, L3b (`SPEC-PROTOCOL-HTTP1-MESSAGE-FRAMING`) |
-| Application | request lifecycle and routing | `kv_service` and a second endpoint | after the first composition |
+| Application | stream service lifecycle (`Application.Service`) | `kv_service`, `file_service` | with `SPEC-APPLICATION-STREAM-SERVICE-LIFECYCLE` |
+| Protocol | HTTP/1.1 request routing | `kv_service`, `file_service` | next (`SPEC-PROTOCOL-HTTP1-ROUTING`) |
 
 A new driving application adds rows; it does not reorder the Sections.
 
