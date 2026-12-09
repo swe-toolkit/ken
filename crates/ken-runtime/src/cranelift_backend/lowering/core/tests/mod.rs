@@ -323,6 +323,7 @@ fn host_result_computational_fixture(
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "dynamic Result producer default".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
         cases: vec![
             crate::RuntimeComputationalMatchCase {
@@ -379,6 +380,7 @@ fn constructor_field_aggregate() -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "px7p aggregate producer default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -524,6 +526,7 @@ fn ordinary_match_closure(cases: Vec<RuntimeMatchCase>, default: RuntimeTrap) ->
             scrutinee: Box::new(RuntimeExpr::Var(0)),
             cases,
             default,
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
     }
 }
@@ -942,6 +945,7 @@ fn every_variant_occurrence() -> Vec<(&'static str, RuntimeExpr)> {
                     },
                 ],
                 default: trap(),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             },
         ),
         (
@@ -1420,6 +1424,7 @@ fn every_origin_to_expression_resolution_goes_through_the_single_route() {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "ac4 producer-context fixture is total".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         },
         // ⛔⛔ **THE RECURSOR ATTEMPT THAT DID NOT WORK — kept as the record of
         // a negative measurement.** A `ComputationalMatch` case carrying a
@@ -1504,6 +1509,7 @@ fn every_origin_to_expression_resolution_goes_through_the_single_route() {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "ac4 declaration producer fixture is total".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         },
     ];
     for (index, shape) in declaration_shapes.iter().enumerate() {
@@ -1613,6 +1619,7 @@ fn px8j_deferred_recursive_field_fixture() -> RuntimeExpr {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "PX8-J deferred selected-field default".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             },
             crate::RuntimeComputationalMatchCase {
@@ -2132,6 +2139,7 @@ pub(super) fn expression_children(expr: &RuntimeExpr) -> Vec<&RuntimeExpr> {
             scrutinee,
             cases,
             default: _,
+            ..
         } => std::iter::once(scrutinee.as_ref())
             .chain(cases.iter().map(|case| &case.body))
             .collect(),
@@ -2419,6 +2427,7 @@ fn seed_call_port_producer_match_example() -> RuntimeExample {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "seed-call-port d1a fixture".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         },
         observation: RuntimeObservation::Returned(RuntimeGroundValue::Int((4).into())),
     }
@@ -2573,6 +2582,7 @@ fn d8e_witness_declaration(
                 })
                 .collect(),
             default: bridge_default,
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     };
     // The selected constructor field: a `Match`, so
@@ -2601,6 +2611,7 @@ fn d8e_witness_declaration(
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8e witness selected-field default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let eliminator = RuntimeExpr::ComputationalMatch {
         scrutinee: Box::new(RuntimeExpr::Construct {
@@ -2824,6 +2835,7 @@ fn d8j_root_witness_entry() -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "D8j witness selected-field default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     RuntimeExpr::Let {
         value: Box::new(RuntimeExpr::ComputationalMatch {
@@ -2940,6 +2952,7 @@ fn d8l2_envelope_witness(fields: usize, recursive: usize) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: format!("d8l2 field {tag} default"),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let worker = RuntimeExpr::LexicalClosure {
         captures: Vec::new(),
@@ -3099,6 +3112,7 @@ fn d8l2_payload_witness(worker_last: bool, payload: i64) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "d8l2 payload field default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let (args, recursive_positions, scrutinee_var, callee_var) = if worker_last {
         (vec![selected_field, worker], vec![1usize], 1u32, 4u32)
@@ -3192,6 +3206,7 @@ fn d8l2_capture_witness(worker_last: bool) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "d8l2 capture field default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let (args, recursive_positions, scrutinee_var, callee_var) = if worker_last {
         (vec![selected_field, worker], vec![1usize], 1u32, 4u32)

@@ -8884,6 +8884,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                     body: contspec_parameter_match(RuntimeExpr::Var(3)),
                 }],
                 default: trap("d2 both binding kinds"),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }
     }

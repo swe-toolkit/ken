@@ -700,6 +700,14 @@ pub struct CheckedBracketRegionMarker {
     pub finalizer_path: Vec<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BorrowedLaneAdmission {
+    /// Admit the borrowed lane only when every case has a borrowed identity.
+    ByCaseFamily,
+    /// The checked scrutinee type cannot carry a borrowed representation.
+    ExcludedByCheckedType,
+}
+
 #[derive(Clone, Debug)]
 pub enum RuntimeExpr {
     #[doc(hidden)]
@@ -770,6 +778,7 @@ pub enum RuntimeExpr {
         scrutinee: Box<RuntimeExpr>,
         cases: Vec<RuntimeMatchCase>,
         default: RuntimeTrap,
+        borrowed_lane: BorrowedLaneAdmission,
     },
     /// A computational eliminator whose recursive hypotheses are runtime
     /// values.  Each recursive constructor field produces one lazily-applied
@@ -1281,6 +1290,7 @@ pub fn nc5_seed_examples() -> Vec<RuntimeExample> {
                     code: RuntimeTrapCode::PatternMatchFailure,
                     message: "no Option case selected".to_string(),
                 },
+                borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
             },
             observation: RuntimeObservation::Returned(RuntimeGroundValue::Int((4).into())),
         },

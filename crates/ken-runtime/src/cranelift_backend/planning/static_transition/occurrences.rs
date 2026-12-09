@@ -1342,6 +1342,7 @@ mod tests {
             scrutinee: Box::new(substrate_constructor(producer)),
             cases: ["Left", "Right"].into_iter().map(substrate_case).collect(),
             default: trap("occurrence discriminator default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let expr = RuntimeExpr::Record {
             fields: vec![

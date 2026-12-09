@@ -509,6 +509,7 @@ mod tests {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "native process input is malformed".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     }
 
@@ -536,12 +537,14 @@ mod tests {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "native argv tail is malformed".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             }],
             default: RuntimeTrap {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "native argv is empty or malformed".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         })
     }
 
@@ -568,12 +571,14 @@ mod tests {
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "native environment pair is malformed".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             }],
             default: RuntimeTrap {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "native environment is empty or malformed".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         })
     }
 

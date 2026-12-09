@@ -230,6 +230,7 @@ pub(in crate::cranelift_backend) fn classify_immediate_bridge<'a>(
             scrutinee,
             cases,
             default,
+            ..
         } => (
             scrutinee.as_ref(),
             ImmediateBridgeConsumer::Ordinary { cases, default },
@@ -259,6 +260,7 @@ pub(in crate::cranelift_backend) fn classify_immediate_bridge<'a>(
                 scrutinee,
                 cases,
                 default,
+                ..
             } = body.as_ref()
             else {
                 return None;
@@ -841,6 +843,7 @@ mod tests {
                 body: construct("ctor:fixture::Pair::Mk", Vec::new()),
             }],
             default: trap("heterogeneous match producer selected no case"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     }
 
@@ -863,6 +866,7 @@ mod tests {
                 body: RuntimeExpr::Var(0),
             }],
             default: trap("consumer selected no case"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     }
 
@@ -1077,6 +1081,7 @@ mod tests {
                 },
             }],
             default: trap("static host operation fixture selected no case"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let args = [producer];
         let selection = classify_immediate_bridge(&body, &args, 0)

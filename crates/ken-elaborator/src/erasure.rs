@@ -4390,6 +4390,7 @@ fn lower_body_term_with_plans(
                         })
                         .collect(),
                     default,
+                    borrowed_lane: checked_match_borrowed_lane(view, &owner)?,
                 }
             };
             let join_site = native_plans
@@ -4798,6 +4799,7 @@ fn lower_checked_host_computation(
                     })
                     .collect(),
                 default,
+                borrowed_lane: checked_match_borrowed_lane(view, root)?,
             }
         };
         let join_site = native_plans
@@ -5644,6 +5646,7 @@ fn lower_runtime_selected_host_operation(
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: format!("runtime-selected operation was not in checked family {family}"),
             },
+            borrowed_lane: BorrowedLaneAdmission::ByCaseFamily,
         })
     };
 
@@ -5682,6 +5685,7 @@ fn lower_runtime_selected_host_operation(
             message: "runtime-selected ambient tail operation had malformed coproduct identity"
                 .to_string(),
         },
+        borrowed_lane: BorrowedLaneAdmission::ByCaseFamily,
     };
     let ambient = RuntimeExpr::Match {
         scrutinee: Box::new(RuntimeExpr::Var(0)),
@@ -5702,6 +5706,7 @@ fn lower_runtime_selected_host_operation(
             message: "runtime-selected ambient operation had malformed coproduct identity"
                 .to_string(),
         },
+        borrowed_lane: BorrowedLaneAdmission::ByCaseFamily,
     };
     Ok(RuntimeExpr::Match {
         scrutinee: Box::new(operation),
@@ -5722,6 +5727,7 @@ fn lower_runtime_selected_host_operation(
             message: "runtime-selected HostIO operation had malformed coproduct identity"
                 .to_string(),
         },
+        borrowed_lane: BorrowedLaneAdmission::ByCaseFamily,
     })
 }
 
@@ -6944,6 +6950,7 @@ fn apply_runtime_callee(callee: RuntimeExpr, args: Vec<RuntimeExpr>) -> RuntimeE
             scrutinee,
             cases,
             default,
+            borrowed_lane,
         } if application_commutes_into_arms(&cases, &args) => RuntimeExpr::Match {
             scrutinee,
             cases: cases
@@ -6965,6 +6972,7 @@ fn apply_runtime_callee(callee: RuntimeExpr, args: Vec<RuntimeExpr>) -> RuntimeE
                 })
                 .collect(),
             default,
+            borrowed_lane,
         },
         callee => RuntimeExpr::Call {
             callee: Box::new(callee),
@@ -7087,6 +7095,7 @@ fn shift_runtime_vars(expr: RuntimeExpr, by: u32, cutoff: u32) -> RuntimeExpr {
             scrutinee,
             cases,
             default,
+            borrowed_lane,
         } => RuntimeExpr::Match {
             scrutinee: Box::new(shift_runtime_vars(*scrutinee, by, cutoff)),
             cases: cases
@@ -7098,6 +7107,7 @@ fn shift_runtime_vars(expr: RuntimeExpr, by: u32, cutoff: u32) -> RuntimeExpr {
                 })
                 .collect(),
             default,
+            borrowed_lane,
         },
         RuntimeExpr::ComputationalMatch {
             scrutinee,
@@ -8107,6 +8117,38 @@ fn lower_constructor_application(
     })
 }
 
+fn checked_match_borrowed_lane(
+    view: &checked_core::CheckedCoreMatchView,
+    owner: &StableSymbol,
+) -> Result<BorrowedLaneAdmission, ErasureError> {
+    let Some(package) = owner.components.first() else {
+        return Ok(BorrowedLaneAdmission::ByCaseFamily);
+    };
+    let list = StableSymbol::declaration(package, &[], "List");
+    let prod = StableSymbol::declaration(package, &[], "Prod");
+    let parameter_count = if view.family_symbol == list {
+        1
+    } else if view.family_symbol == prod {
+        2
+    } else {
+        return Ok(BorrowedLaneAdmission::ByCaseFamily);
+    };
+    let bytes = StableSymbol::declaration(package, &[], "Bytes");
+    for parameter in view.parameters.iter().take(parameter_count) {
+        let head = checked_core::checked_type_rigid_family_head(parameter).map_err(|reason| {
+            ErasureError::ExpressionLowering {
+                symbol: owner.clone(),
+                lane: "malformed_checked_declaration_body",
+                reason,
+            }
+        })?;
+        if head.is_some_and(|family| family != bytes && family != prod) {
+            return Ok(BorrowedLaneAdmission::ExcludedByCheckedType);
+        }
+    }
+    Ok(BorrowedLaneAdmission::ByCaseFamily)
+}
+
 fn lower_match_view(
     view: &checked_core::CheckedCoreMatchView,
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
@@ -8209,6 +8251,7 @@ fn lower_match_view(
                 })
                 .collect(),
             default,
+            borrowed_lane: checked_match_borrowed_lane(view, root_symbol)?,
         })
     }
 }
@@ -9442,6 +9485,10 @@ thread_local! {
     // AC-5 control: remove only the production static-Effect acquire binding.
     static OMIT_STATIC_ACQUIRE_MARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+#[cfg(test)]
+#[path = "erasure/borrowed_lane_tests.rs"]
+mod borrowed_lane_tests;
 
 #[cfg(test)]
 #[path = "erasure/bracket_marker_tests.rs"]

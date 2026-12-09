@@ -559,6 +559,7 @@ fn d3_role_declaration(symbol: &str, scrutinee: u32, constructor: &str) -> Runti
                         code: RuntimeTrapCode::PatternMatchFailure,
                         message: "d3 role discriminator default".to_string(),
                     },
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 }),
             },
         },
@@ -1087,6 +1088,7 @@ fn ccr_d3_the_active_carried_route_is_taken_and_the_continuation_refusal_is_gone
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "CCR D3 witness".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
 
     let run = |label: &'static str| -> String {
@@ -1214,6 +1216,7 @@ fn coc_d3_the_trailing_suffix_is_continued_and_the_mutation_restores_the_refusal
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "COC D3 witness".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
 
     let run = |label: &'static str| -> String {
@@ -1351,6 +1354,7 @@ fn ced_d2_the_inline_candidate_settles_after_the_bridge_and_is_not_a_call_obliga
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "CED D1 AC-7 witness".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
 
     reset_d1_dispositions();

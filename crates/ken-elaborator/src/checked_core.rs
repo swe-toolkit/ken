@@ -5428,6 +5428,20 @@ pub(crate) fn checked_type_head_symbol(
     record_head_symbol_from_type(checked_type)
 }
 
+/// Unlike a definition (`const`), an inductive head cannot change by unfolding.
+pub(crate) fn checked_type_rigid_family_head(
+    checked_type: &[u8],
+) -> Result<Option<StableSymbol>, String> {
+    let mut cursor = CanonicalCursor::new(checked_type);
+    loop {
+        match cursor.read_tag()?.as_str() {
+            "app" => continue,
+            "ind_former" => return decode_stable_symbol(&mut cursor).map(Some),
+            _ => return Ok(None),
+        }
+    }
+}
+
 /// Domains of the leading Pi binders in the checked declaration signature.
 /// Each domain remains in the scope of the preceding binders.
 pub(crate) fn checked_pi_domains(

@@ -4036,6 +4036,7 @@ impl<'a> Lowering<'a> {
                     scrutinee: nested,
                     cases,
                     default,
+                    borrowed_lane,
                 } => {
                     let nested = self.child_occurrence(current.static_origin, 0, nested)?;
                     let producer_route = (self.process_object
@@ -4053,6 +4054,7 @@ impl<'a> Lowering<'a> {
                         0,
                         EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                             cases,
+                            borrowed_lane: *borrowed_lane,
                             default,
                             env: producer_env,
                             static_origin: current.static_origin,
@@ -4205,12 +4207,14 @@ impl<'a> Lowering<'a> {
                 scrutinee,
                 cases: producer_cases,
                 default: producer_default,
+                borrowed_lane,
             } => self
                 .lower_computational_producer_match(
                     builder,
                     static_origin,
                     scrutinee,
                     producer_cases,
+                    *borrowed_lane,
                     producer_default,
                     producer_env,
                     eliminators,
@@ -4999,6 +5003,7 @@ impl<'a> Lowering<'a> {
                         builder,
                         word,
                         frame.cases,
+                        frame.borrowed_lane,
                         frame.default,
                         frame.static_origin,
                         frame.env,
@@ -7216,6 +7221,7 @@ impl<'a> Lowering<'a> {
         static_origin: StaticOriginId,
         scrutinee: &RuntimeExpr,
         producer_cases: &[crate::RuntimeMatchCase],
+        borrowed_lane: crate::BorrowedLaneAdmission,
         producer_default: &RuntimeTrap,
         producer_env: &[LoweringEnvironmentBinding],
         eliminators: &[EliminatorFrame<'_>],
@@ -7230,6 +7236,7 @@ impl<'a> Lowering<'a> {
             let mut composed = Vec::with_capacity(eliminators.len() + 1);
             composed.push(EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                 cases: producer_cases,
+                borrowed_lane,
                 default: producer_default,
                 env: producer_env,
                 static_origin,
@@ -7251,6 +7258,7 @@ impl<'a> Lowering<'a> {
             scrutinee: inner,
             cases: inner_cases,
             default: inner_default,
+            borrowed_lane: inner_borrowed_lane,
         } = scrutinee.expr
         {
             let symbols = &self.process_symbols;
@@ -7268,6 +7276,7 @@ impl<'a> Lowering<'a> {
                 let mut composed = Vec::with_capacity(eliminators.len() + 2);
                 composed.push(EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                     cases: inner_cases,
+                    borrowed_lane: *inner_borrowed_lane,
                     default: inner_default,
                     env: producer_env,
                     static_origin: scrutinee.static_origin,
@@ -7276,6 +7285,7 @@ impl<'a> Lowering<'a> {
                 }));
                 composed.push(EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                     cases: producer_cases,
+                    borrowed_lane,
                     default: producer_default,
                     env: producer_env,
                     static_origin,
@@ -7304,7 +7314,7 @@ impl<'a> Lowering<'a> {
                 }
             }
             let eliminated = this.lower_carried_match(
-                builder, word, producer_cases, producer_default, static_origin, producer_env,
+                builder, word, producer_cases, borrowed_lane, producer_default, static_origin, producer_env,
                 Some(eliminators),
             );
             if !eliminators.is_empty() {
@@ -7498,6 +7508,7 @@ impl<'a> Lowering<'a> {
             MatchScrutinee::BoundedNat(nat) => {
                 let frame = OrdinaryEliminatorFrame {
                     cases: producer_cases,
+                    borrowed_lane,
                     default: producer_default,
                     env: producer_env,
                     static_origin,
@@ -7512,6 +7523,7 @@ impl<'a> Lowering<'a> {
             MatchScrutinee::StructuralNat(nat) => {
                 let frame = OrdinaryEliminatorFrame {
                     cases: producer_cases,
+                    borrowed_lane,
                     default: producer_default,
                     env: producer_env,
                     static_origin,
@@ -8202,7 +8214,7 @@ impl<'a> Lowering<'a> {
                     answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
                 })
             }
-            ImmediateBinderEliminator::Ordinary { cases, default } => {
+            ImmediateBinderEliminator::Ordinary { cases, default, borrowed_lane } => {
                 #[cfg(test)]
                 crate::cranelift_backend::lowering::record_d8m_bridge_arm(
                     self.defining_function_id,
@@ -8210,6 +8222,7 @@ impl<'a> Lowering<'a> {
                 );
                 EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                     cases,
+                    borrowed_lane,
                     default,
                     env: &[],
                     static_origin: case_body.static_origin,
@@ -17170,6 +17183,7 @@ impl<'a> Lowering<'a> {
         static_origin: StaticOriginId,
         scrutinee: &RuntimeExpr,
         cases: &[crate::ir::RuntimeMatchCase],
+        borrowed_lane: crate::BorrowedLaneAdmission,
         default: &RuntimeTrap,
         env: &[LoweringEnvironmentBinding],
     ) -> Result<LoweringOperand, CraneliftBackendError> {
@@ -17183,6 +17197,7 @@ impl<'a> Lowering<'a> {
                 env,
                 &[EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                     cases,
+                    borrowed_lane,
                     default,
                     env,
                     static_origin,
@@ -17194,12 +17209,12 @@ impl<'a> Lowering<'a> {
         let lowered_scrutinee = self.lower_expr(builder, scrutinee_occurrence, env)?;
         let (constructor, args) = match MatchScrutinee::classify(lowered_scrutinee) {
             MatchScrutinee::Carried(word) => return self.lower_carried_match(
-                builder, word, cases, default, static_origin, env, None,
+                builder, word, cases, borrowed_lane, default, static_origin, env, None,
             ),
             MatchScrutinee::Residual(residual) => {
                 let child = self.decode_residual_child(builder, residual)?;
                 return self.lower_carried_match(
-                    builder, child, cases, default, static_origin, env, None,
+                    builder, child, cases, borrowed_lane, default, static_origin, env, None,
                 );
             }
             MatchScrutinee::BorrowedNativeValue { pointer } => {
@@ -18093,8 +18108,8 @@ impl<'a> Lowering<'a> {
             RuntimeExpr::Construct { constructor, args } => {
                 self.lower_expression_construct(builder, static_origin, constructor, args, env)
             }
-            RuntimeExpr::Match { scrutinee, cases, default } => {
-                self.lower_runtime_match_expr(builder, static_origin, scrutinee, cases, default, env)
+            RuntimeExpr::Match { scrutinee, cases, default, borrowed_lane } => {
+                self.lower_runtime_match_expr(builder, static_origin, scrutinee, cases, *borrowed_lane, default, env)
             }
             RuntimeExpr::ComputationalMatch {
                 scrutinee,

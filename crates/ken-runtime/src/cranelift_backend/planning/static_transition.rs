@@ -1819,6 +1819,7 @@ pub(in crate::cranelift_backend) fn governed_nested_resource_bracket_answering(
             },
         ],
         default: trap("release result"),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let closure_body = RuntimeExpr::Let {
         value: Box::new(recursive_body),
@@ -1869,6 +1870,7 @@ pub(in crate::cranelift_backend) fn governed_nested_resource_bracket_answering(
             },
         ],
         default: trap("allocate result"),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     }
 }
 
@@ -2939,6 +2941,7 @@ mod tests {
             scrutinee,
             cases,
             default,
+            ..
         } = expr
         else {
             panic!("depth {depth} is not allocation-result match");
@@ -3053,6 +3056,7 @@ mod tests {
             scrutinee,
             cases,
             default,
+            ..
         } = release.as_ref()
         else {
             panic!("lexical closure release is not a result match");
@@ -3272,6 +3276,7 @@ mod tests {
                         body: leaf(),
                     }],
                     default: trap(),
+                    borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
                 },
             ),
             (

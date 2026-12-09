@@ -403,6 +403,7 @@ fn d8m_witness(frame_id: u64) -> RuntimeExpr {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "d8m field default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let bridge = RuntimeExpr::ComputationalMatch {
         scrutinee: Box::new(RuntimeExpr::Var(1)),
@@ -2689,6 +2690,7 @@ fn d8m_ordinary_bridge_witness() -> RuntimeExpr {
             })
             .collect(),
         default: bridge_default.clone(),
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let mut cases = cases.clone();
     cases[0] = crate::RuntimeComputationalMatchCase {

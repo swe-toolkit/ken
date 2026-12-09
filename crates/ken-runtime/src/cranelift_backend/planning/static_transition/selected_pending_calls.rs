@@ -1734,6 +1734,7 @@ mod tests {
                 code: crate::RuntimeTrapCode::PatternMatchFailure,
                 message: "response unmatched".to_owned(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         });
         let declarations = BTreeMap::from([(declaration.symbol.as_str(), &declaration)]);
         let vis = RuntimeExpr::Construct {

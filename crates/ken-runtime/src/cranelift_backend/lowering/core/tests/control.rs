@@ -42,9 +42,10 @@ fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "bounded producer-case trap".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let (plan, origin) = planned_root_occurrence(&source);
-    let RuntimeExpr::Match { scrutinee, cases, default } = &source else {
+    let RuntimeExpr::Match { scrutinee, cases, default, .. } = &source else {
         unreachable!("the fixture is a Match")
     };
     let seed_env = NativeSeedEnvironment::empty(
@@ -73,7 +74,7 @@ fn carried_producer_match_reentry_admits_limit_and_refuses_first_excess() {
         ))];
         lowering.enter_source_occurrence_plan(origin).expect("the Match join is planned");
         let result = lowering.lower_computational_producer_match(
-            &mut builder, origin, scrutinee, cases, default, &env,
+            &mut builder, origin, scrutinee, cases, crate::BorrowedLaneAdmission::ByCaseFamily, default, &env,
             &[EliminatorFrame::InvocationReturn],
         );
         assert_eq!(lowering.carried_suffix_reentries, depth, "balanced R6 guard");
@@ -108,6 +109,7 @@ fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "bounded ordinary-case trap".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let (plan, origin) = planned_root_occurrence(&source);
     let RuntimeExpr::Match { cases, default, .. } = &source else {
@@ -138,6 +140,7 @@ fn carried_ordinary_suffix_reentry_admits_limit_and_refuses_first_excess() {
         let frames = [
             EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
                 cases,
+                borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
                 default,
                 env: &env,
                 static_origin: origin,
@@ -357,6 +360,7 @@ fn direct_lowering_without_feedback_cell_returns_original_refusal() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "unmatched feedback fixture".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let (plan, origin) = planned_root_occurrence(&source);
     let join_plan = plan.join_plan_token(origin).expect("source Match has join");
@@ -1695,6 +1699,7 @@ fn px8j_all_three_producer_paths_reach_real_consumers() {
             code: RuntimeTrapCode::PatternMatchFailure,
             message: "direct deferred HostResult default".to_string(),
         },
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let (result, trace) =
         px8j_capture_source_trace(&deferred, false, "ken_px8j_live_deferred_path");
@@ -2332,6 +2337,7 @@ fn unmarked_equal_shape_frame_cannot_consume_retained_join_site() {
         }),
         cases,
         default,
+        borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
     };
     let result = compile_expr_into_module(
         new_object_module("px8h-unmarked-equal-shape").unwrap(),
@@ -4055,6 +4061,7 @@ fn d1_ret_vis_producer(captures: Vec<RuntimeExpr>) -> RuntimeExpr {
                 code: RuntimeTrapCode::PatternMatchFailure,
                 message: "d1 producer default".to_string(),
             },
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }),
         cases: vec![crate::RuntimeComputationalMatchCase {
             constructor: vis.to_string(),

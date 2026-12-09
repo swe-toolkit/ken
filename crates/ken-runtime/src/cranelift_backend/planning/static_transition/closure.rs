@@ -3724,6 +3724,7 @@ mod tests {
                 },
             ],
             default: trap("identity fixture default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     }
 
@@ -6671,6 +6672,7 @@ mod tests {
                 .map(substrate_case)
                 .collect(),
             default: trap("substrate default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         }
     }
 
@@ -6744,6 +6746,7 @@ mod tests {
             }),
             cases: ["Left", "Right"].into_iter().map(substrate_case).collect(),
             default: trap("opaque substrate default"),
+            borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
         };
         let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).expect("plans");
         assert!(plan.case_emissions.iter().all(|record| {

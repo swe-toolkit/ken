@@ -1,0 +1,11 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_pure)
+import Protocol.Encoding.Crc32 (crc32, crc32_value)
+import Protocol.Encoding.Varint (Octet, MkOctet)
+
+fn main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode =
+  host_pure AFull ExitCode (match eq_int (crc32_value (crc32 (Nil Octet))) (0 : Int) {
+    True |-> ExitCode.Success;
+    False |-> ExitCode.Failure 11
+  })
