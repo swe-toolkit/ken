@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 
+from ci_read_sets import module_key
+
 PACKAGES = "catalog/packages"
 LAYER_FILE = "scripts/ci-language-layer.txt"
 
@@ -51,12 +53,9 @@ def language_package(path: str, layer: tuple[str, ...]) -> bool:
             continue
         if path == entry:
             return True
-        # The loader checks both source spellings and a same-stem directory.
-        if entry.endswith((".ken.md", ".ken")):
-            suffix = ".ken.md" if entry.endswith(".ken.md") else ".ken"
-            stem = entry.removesuffix(suffix)
-            if path in (stem + ".ken", stem + ".ken.md") or path.startswith(stem + "/"):
-                return True
+        stem = module_key(entry)
+        if stem is not None and module_key(path, stem) == stem:
+            return True
     return False
 
 

@@ -25,8 +25,46 @@ def valid_path(path):
             and all(part not in ("", ".", "..") for part in path.split("/")))
 
 
+def module_key(path, stem=None):
+    """Catalog module spellings share the declared module's stem."""
+    if stem is None:
+        if path.startswith("catalog/packages/"):
+            for suffix in (".ken.md", ".ken"):
+                if path.endswith(suffix):
+                    return path.removesuffix(suffix)
+    elif path in (stem, stem + ".ken", stem + ".ken.md") or path.startswith(stem + "/"):
+        return stem
+    return None
+
+
 def covers(prefix, path):
-    return (path == prefix[:-1] or path.startswith(prefix)) if prefix.endswith("/") else prefix == path
+    if prefix.endswith("/"):
+        return path == prefix[:-1] or path.startswith(prefix)
+    stem = module_key(prefix)
+    return prefix == path or (stem is not None and module_key(path, stem) == stem)
+
+
+def executor_owners(targets, closures, package_dirs):
+    """Conservative Cargo edges, not an inventory of test names.
+
+    Normal library artifacts can be linked by package/dependency targets.
+    Cargo builds the package bins for integration tests (CARGO_BIN_EXE_*).
+    Only declarations on the artifact's own entry source are inherited;
+    inventory rows on libtest modules/helpers are not linkage declarations.
+    """
+    libraries = {package_dirs[pkg]: owner for owner, (pkg, _, _) in targets.items() if owner == pkg}
+    bins = defaultdict(set)
+    for owner, (pkg, _, _) in targets.items():
+        if owner.startswith(pkg + "::bin/"):
+            bins[pkg].add(owner)
+    return {owner: ({libraries[d] for d in closures[pkg] if d in libraries} - {owner})
+                   | (bins[pkg] if owner.startswith(pkg + "::") and "::bin/" not in owner else set())
+            for owner, (pkg, _, _) in targets.items()}
+
+
+def artifact_declarations(inventory, targets):
+    return {owner: {prefix for prefix, declared_owner in inventory.get(source, ()) if owner == declared_owner}
+            for owner, (_, _, source) in targets.items()}
 
 
 def read_inventory(root):

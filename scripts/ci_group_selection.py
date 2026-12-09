@@ -7,7 +7,8 @@ from pathlib import Path
 import statistics
 
 from ci_audit_exclusions import read_binary_roster, read_exclusions, validate_binary_roster, validate_exclusions
-from ci_read_sets import ROOTS, covers, missing_reads, owners_for, read_inventory, valid_path, validate_inventory
+from ci_read_sets import (ROOTS, artifact_declarations, covers, executor_owners, missing_reads,
+                          owners_for, read_inventory, valid_path, validate_inventory)
 from ci_shard_lanes import binary_lane, test_lane
 
 z3 = importlib.import_module("ci-z3-relevant")
@@ -137,6 +138,8 @@ def workspace_consumers(root, targets):
 
 def path_targets(paths, targets, closures, package_dirs, manifests, inventory, layer, dirs, consumers):
     selected = {}
+    executors = executor_owners(targets, closures, package_dirs)
+    declarations = artifact_declarations(inventory, targets)
     inventoried_roots = {root for root in ROOTS for entries in inventory.values()
                          for prefix, owner in entries if owner != "-" and prefix.startswith(root)}
     for path in paths:
@@ -148,12 +151,13 @@ def path_targets(paths, targets, closures, package_dirs, manifests, inventory, l
         read_root = next((root for root in ROOTS if path.startswith(root)), None)
         catalog_only = projection.excluded(path, layer)
         owners = owners_for(inventory, path)
+        artifacts = {owner for owner in owners if any(covers(prefix, path) for prefix in declarations.get(owner, ()))}
         if read_root and read_root not in inventoried_roots:
             raise ValueError(f"uninventoried root: {read_root}")
         if not owners and not z3.under(path, dirs):
             raise ValueError(f"unmapped input: {path}")
         for binary_id, (package, name, source) in targets.items():
-            hit = binary_id in owners or any(
+            hit = binary_id in owners or bool(executors[binary_id] & artifacts) or any(
                 package_dirs[owner[1:]] in closures[package]
                 for owner in owners if owner.startswith("@")
             )

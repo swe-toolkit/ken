@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Targeted durable tests for file-syscall and dep-info audit boundaries."""
 from collections import defaultdict
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 import json
 from io import StringIO
 import os
@@ -72,7 +72,7 @@ class ParserTests(unittest.TestCase):
         record = '1 fstat(1, {st_mode=S_IFREG|0644}) = 0'
         with self.assertRaises(AuditError) as caught:
             self.read(record)
-        self.assertEqual(str(caught.exception), f'undecoded fstat fd: {record}')
+        self.assertEqual(str(caught.exception), f'undecoded fstat fd: {record!r}')
 
     def test_dependency_escapes_and_continuations(self):
         self.assertEqual(dep_inputs('target/out.d: crates/q/src/lib.rs library/a\\ b \\\n library/c\n\nlib.rs:\n'),
@@ -89,6 +89,8 @@ class PolicyTests(unittest.TestCase):
         policy.consumers = set()
         policy.layer = ()
         policy.cargo = frozenset({"/toolchains/current/bin/cargo", "/proxy/bin/cargo"})
+        policy.rustc = frozenset({"/toolchains/current/bin/rustc"})
+        policy.inherited = {}
         policy.closures = {"probe": {"crates/probe", "crates/dep"}}
         policy.manifests = set()
         policy.targets = {"probe": ("probe", "probe", "crates/probe/src/lib.rs")}
@@ -279,8 +281,9 @@ class PolicyTests(unittest.TestCase):
 
     def test_root_fd_metadata_is_not_a_directory_listing(self):
         findings, log = self.structural_fixture('''
+1 execve("/checkout/target/debug/probe-123", ["probe-123"], 0x123) = 0
 1 fstat(3</checkout>, {st_mode=S_IFDIR|0755}) = 0
-1 statx(3</checkout>, "", AT_EMPTY_PATH, STATX_ALL, {}) = 0
+1 statx(3</checkout>, "", AT_EMPTY_PATH, STATX_ALL, {stx_mode=S_IFDIR|0755}) = 0
 1 newfstatat(3</checkout>, "", {st_mode=S_IFDIR|0755}, AT_EMPTY_PATH) = 0
 1 getdents64(3</checkout>, /* 2 entries */, 32768) = 48
 ''')
@@ -351,11 +354,13 @@ class PolicyTests(unittest.TestCase):
             (root / "log").write_text(log)
             (root / "listing.json").write_text(json.dumps(self.listing()))
             inputs = [root / "packages", root / "log"] if mode == "doctest" else [root / "listing.json"]
-            with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as err:
+            with redirect_stdout(StringIO()), (root / "stderr").open("w+") as err:
                 rc = main(["--report", str(report), str(root / "metadata.json"), mode,
-                           *map(str, inputs), str(traces)])
+                           *map(str, inputs), str(traces)], diagnostic_fd=err.fileno())
+                err.seek(0)
+                diagnostics = err.read().splitlines()
             kept = report.read_text().splitlines() if report.is_file() else []
-            return rc, err.getvalue().splitlines(), kept
+            return rc, diagnostics, kept
 
     def test_d1_doctest_read_has_lib_binary_owner(self):
         self.assertEqual(self.doctest_case(filename="doctest.probe.42", packages="*"),
@@ -364,7 +369,9 @@ class PolicyTests(unittest.TestCase):
     def test_d2_uncovered_doctest_input_names_lib_binary_owner(self):
         rc, stderr, kept = self.doctest_case(filename="doctest.probe.42", path="examples/uncovered.ken")
         self.assertEqual(rc, 1)
-        self.assertEqual(stderr[0], "CI_READ_AUDIT uncovered read: probe\texamples/uncovered.ken\topenat=ok")
+        fields = stderr[0].split("\t")
+        self.assertEqual(fields[:3], ["CI_READ_AUDIT uncovered read: probe", "examples/uncovered.ken", "openat=ok"])
+        self.assertEqual(json.loads(fields[3]), {"pid": "1", "image": None, "flags": ["O_RDONLY"], "fd": None})
         self.assertEqual(kept, ["probe\texamples/uncovered.ken"])
 
     def test_d3_raw_rustdoc_basename_has_no_owner(self):
@@ -579,15 +586,16 @@ class ProjectedPolicyTests(unittest.TestCase):
         report = self.temp / "reads.tsv"
         report.unlink(missing_ok=True)
         tree = ["--tree", str(self.tree)] if with_tree else []
-        with patch.dict(os.environ, {"KEN_READ_AUDIT_PROJECTED": "1" if projected else "0"}), \
-                redirect_stdout(StringIO()), redirect_stderr(StringIO()) as err:
-            os.environ.pop("KEN_READ_AUDIT_TREE", None)
-            os.environ.pop("KEN_READ_AUDIT_FULL_METADATA", None)
-            if with_full:
-                os.environ["KEN_READ_AUDIT_FULL_METADATA"] = str(self.full)
-            rc = main(["--root", str(self.root), "--report", str(report), *tree,
-                       str(metadata), "runtime", str(self.listing), str(self.trace_dir)])
-        return rc, err.getvalue(), report.read_text() if report.is_file() else ""
+        env = {**os.environ, "KEN_READ_AUDIT_PROJECTED": "1" if projected else "0"}
+        env.pop("KEN_READ_AUDIT_TREE", None)
+        env.pop("KEN_READ_AUDIT_FULL_METADATA", None)
+        if with_full:
+            env["KEN_READ_AUDIT_FULL_METADATA"] = str(self.full)
+        run = subprocess.run([sys.executable, str(Path(__file__).with_name("ci_read_audit.py")),
+                              "--root", str(self.root), "--report", str(report), *tree,
+                              str(metadata), "runtime", str(self.listing), str(self.trace_dir)],
+                             env=env, capture_output=True, text=True)
+        return run.returncode, run.stderr, report.read_text() if report.is_file() else ""
 
     def test_projected_metadata_omits_stripped_owner_including_shared_helper_row(self):
         self.project()

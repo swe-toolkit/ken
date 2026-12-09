@@ -30,5 +30,9 @@ cargo metadata --locked --offline --no-deps --format-version 1 > "$home/metadata
     realpath -- "$cargo_proxy"
     realpath -- "$(rustup which cargo)"
     printf 'KEN_CARGO_PATHS\n'
+    printf 'KEN_READ_AUDIT_RUSTC<<KEN_RUSTC_PATHS\n'
+    command -v rustc
+    realpath -- "$(rustup which rustc)"
+    printf 'KEN_RUSTC_PATHS\n'
     printf 'CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=%s/scripts/ci-read-audit-run\n' "$GITHUB_WORKSPACE"
 } >> "$GITHUB_ENV"

@@ -9,7 +9,9 @@ import argparse
 import ast
 from bisect import bisect_left
 import collections
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import itertools
+import json
 import os
 from pathlib import Path
 import re
@@ -20,7 +22,7 @@ import tempfile
 from ci_audit_exclusions import read_exclusions, validate_exclusions
 from ci_group_selection import (GLOBAL, binary_lane, full_run_input, metadata_targets,
                                 projection, workspace_consumers, z3)
-from ci_read_sets import ROOTS, covers, read_inventory, validate_inventory
+from ci_read_sets import ROOTS, artifact_declarations, covers, executor_owners, read_inventory, validate_inventory
 
 
 class AuditError(ValueError):
@@ -87,6 +89,28 @@ def file_name(arg):
     return os.fsdecode(ast.literal_eval("b" + arg))
 
 
+def unfinished_reads(syscall, prefix, cwd):
+    # A tracee killed inside a syscall may have no exit record. Consume only
+    # the arguments needed for the input: trailing argv/flags may be absent.
+    if syscall in FD_READS:
+        descriptor = next(arguments(prefix))
+        path = descriptor_path(descriptor)
+        if path is None:
+            raise AuditError(f"undecoded unfinished {syscall} fd: {descriptor}")
+        yield Read(syscall, os.path.normpath(path), "?", fd_path=path)
+        return
+    if syscall not in PATH_ARGS:
+        raise AuditError(f"unsupported unfinished file syscall: {syscall}")
+    indexes = PATH_ARGS[syscall]
+    needed = max(max(index, fd if fd is not None else index) for index, fd in indexes) + 1
+    args = list(itertools.islice(arguments(prefix), needed))
+    if len(args) != needed:
+        raise AuditError(f"missing unfinished {syscall} path argument")
+    for index, fd in indexes:
+        path = file_name(args[index])
+        yield Read(syscall, absolute(path, args[fd] if fd is not None else None, cwd), "?")
+
+
 def descriptor_path(descriptor):
     # -y marks an unlinked file: after the brackets on an fd argument, inside
     # them on AT_FDCWD (the kernel's " (deleted)" readlink suffix).
@@ -110,90 +134,163 @@ class Read:
     result: str
     flags: frozenset = frozenset()
     fd_path: str | None = None
+    pid: str | None = None
+    image: str | None = None
+    parents: tuple = ()
+    is_dir: bool = False
 
 
 FD_READS = {"fstat", "getdents", "getdents64"}
 LISTINGS = {"getdents", "getdents64"}
 
 
-def trace_events(lines, initial_cwd, *, root=None):
+CREATION = {"clone", "clone3", "fork", "vfork"}
+PROCESS = CREATION | {"exit", "exit_group", "wait4", "waitid", "waitpid", "kill", "tkill", "tgkill", "pidfd_send_signal"}
+EXECS = {"execve", "execveat"}
+
+
+def trace_records(lines):
+    # Hold records behind an unfinished creation. A child can report calls
+    # before the parent's clone result names its TID. Other pending calls do
+    # not block delivery; their resolved paths are evaluated at completion.
     pending = {}
-    cwds = {}
-    for raw in lines:
+    queued = {}
+    creations = set()
+    for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
             continue
         if match := START.fullmatch(line):
             pid, syscall, prefix = match.groups()
             if pid in pending:
-                raise AuditError(f"second unfinished syscall for {pid}")
-            pending[pid] = (syscall, prefix)
+                raise AuditError(f"second unfinished syscall: {line!r}")
+            pending[pid] = (index, syscall, prefix.rstrip(), line)
+            if syscall in CREATION:
+                queued[index] = None
+                creations.add(index)
             continue
         if match := RESUME.fullmatch(line):
             pid, syscall, suffix = match.groups()
-            if pid not in pending or pending[pid][0] != syscall:
-                raise AuditError(f"unpaired resumed call: {line}")
-            line = f"{pid} {syscall}({pending.pop(pid)[1]}{suffix}"
+            if pid not in pending or pending[pid][1] != syscall:
+                raise AuditError(f"unpaired resumed call: {line!r}")
+            began, _, prefix, _ = pending.pop(pid)
+            if began in creations:
+                index = began
+                creations.remove(began)
+            line = f"{pid} {syscall}({prefix}{suffix}"
         match = CALL.fullmatch(line)
         if not match:
-            raise AuditError(f"unrecognized strace record: {line}")
+            raise AuditError(f"unrecognized strace record: {line!r}")
         pid = match[1] or match[2] or "main"
-        syscall = match[3]
-        if syscall == "getcwd":
-            # getcwd returns process state, not a read dependency.
-            arg = next(arguments(match[4]))
-            if C_STRING.fullmatch(arg):
-                cwds[pid] = file_name(arg)
+        if pid in pending:
+            raise AuditError(f"syscall before pending call resumed: {line!r}")
+        queued[index] = (pid, match[3], match[4], match[5], line)
+        while queued and (first := next(iter(queued))) not in creations:
+            yield queued.pop(first)
+    unfinished = []
+    for pid, (index, syscall, prefix, line) in pending.items():
+        record = (pid, syscall, prefix, None, line)
+        if index in creations:
+            queued[index] = record
+        else:
+            unfinished.append(record)
+    yield from queued.values()
+    yield from unfinished
+
+
+def trace_events(lines, initial_cwd, *, root=None):
+    cwds, images, parents = {}, {}, {}
+    for pid, syscall, args, result, line in trace_records(lines):
+        try:
+            for read in record_reads(pid, syscall, args, result, cwds, initial_cwd, root):
+                if syscall in EXECS and result == "0":
+                    if (old := images.get(pid)) and old != read.path:
+                        parents[pid] = (*parents.get(pid, ()), old)
+                    images[pid] = read.path
+                yield replace(read, pid=pid, image=images.get(pid), parents=parents.get(pid, ()))
+            if syscall in CREATION and result is not None and re.fullmatch(r"[1-9][0-9]*", result):
+                child = result
+                images[child] = images.get(pid)
+                parents[child] = parents.get(pid, ())
+                cwds[child] = cwds.get(pid, initial_cwd)
+            elif syscall in {"exit", "exit_group"}:
+                images.pop(pid, None)
+                parents.pop(pid, None)
+                cwds.pop(pid, None)
+        except (ValueError, SyntaxError, IndexError, StopIteration) as error:
+            raise AuditError(f"{error}: {line!r}") from error
+
+
+def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
+    if syscall in PROCESS:
+        return
+    cwd = cwds.get(pid, initial_cwd)
+    if result is None:
+        yield from unfinished_reads(syscall, argtext, cwd)
+        return
+    # A killed exec can be completed by strace with a result placeholder
+    # before its remaining arguments were printed.
+    if result == "?" and syscall in EXECS and argtext.endswith("<unfinished ...>"):
+        yield from unfinished_reads(syscall, argtext.removesuffix("<unfinished ...>").rstrip(), cwd)
+        return
+    if syscall == "getcwd":
+        # getcwd returns process state, not a read dependency.
+        arg = next(arguments(argtext))
+        if C_STRING.fullmatch(arg):
+            cwds[pid] = file_name(arg)
+        return
+    args = list(arguments(argtext))
+    if syscall in FD_READS:
+        fd_path = descriptor_path(args[0])
+        if fd_path is None:
+            if syscall == "fstat" and re.fullmatch(r"\d+<(?!/)[^>]+>", args[0]):
+                return  # pipes, sockets, and anonymous descriptors
+            if re.fullmatch(r"\d+", args[0]) and result.startswith("-1 EBADF"):
+                return  # a closed descriptor names no file
+            raise AuditError(f"undecoded {syscall} fd")
+        yield Read(syscall, os.path.normpath(fd_path), result, fd_path=fd_path)
+        return
+    if syscall not in PATH_ARGS:
+        raise AuditError(f"unsupported file syscall: {syscall}")
+    write_only = syscall == "creat" or (syscall in {"open", "openat", "openat2"} and
+            re.search(r"\bO_WRONLY\b|\bO_CREAT\b.*\bO_EXCL\b|\bO_EXCL\b.*\bO_CREAT\b",
+                      args[1 if syscall == "open" else 2]))
+    if write_only and root is None:
+        return
+    for index, fd in PATH_ARGS[syscall]:
+        # A NULL probe without AT_EMPTY_PATH has no pathname (EFAULT).
+        if args[index] == "NULL" and (fd is None or not any("AT_EMPTY_PATH" in arg for arg in args)):
             continue
-        args = list(arguments(match[4]))
-        if syscall in FD_READS:
-            fd_path = descriptor_path(args[0])
-            if fd_path is None:
-                if syscall == "fstat" and re.fullmatch(r"\d+<(?!/)[^>]+>", args[0]):
-                    continue  # pipes, sockets, and anonymous descriptors
-                if re.fullmatch(r"\d+", args[0]) and match[5].startswith("-1 EBADF"):
-                    continue  # a closed descriptor names no file
-                raise AuditError(f"undecoded {syscall} fd: {line}")
-            yield Read(syscall, os.path.normpath(fd_path), match[5], fd_path=fd_path)
+        path = "" if args[index] == "NULL" else file_name(args[index])
+        descriptor = args[fd] if fd is not None else None
+        if not path and descriptor and re.fullmatch(r"\d+<(?!/)[^>]+>", descriptor):
+            # AT_EMPTY_PATH on pipes, sockets, and anonymous descriptors.
             continue
-        if syscall not in PATH_ARGS:
-            raise AuditError(f"unsupported file syscall: {syscall}")
-        write_only = syscall == "creat" or (syscall in {"open", "openat", "openat2"} and
-                re.search(r"\bO_WRONLY\b|\bO_CREAT\b.*\bO_EXCL\b|\bO_EXCL\b.*\bO_CREAT\b",
-                          args[1 if syscall == "open" else 2]))
-        if write_only and root is None:
+        resolved = absolute(path, descriptor, cwd)
+        if write_only and resolved != str(root):
             continue
-        for index, fd in PATH_ARGS[syscall]:
-            # A NULL probe without AT_EMPTY_PATH has no pathname (EFAULT).
-            if args[index] == "NULL" and (fd is None or not any("AT_EMPTY_PATH" in arg for arg in args)):
-                continue
-            path = "" if args[index] == "NULL" else file_name(args[index])
-            descriptor = args[fd] if fd is not None else None
-            if not path and descriptor and re.fullmatch(r"\d+<(?!/)[^>]+>", descriptor):
-                # AT_EMPTY_PATH on pipes, sockets, and anonymous descriptors.
-                continue
-            resolved = absolute(path, descriptor, cwds.get(pid, initial_cwd))
-            if write_only and resolved != str(root):
-                continue
-            flags = frozenset()
-            fd_path = None
-            if syscall in {"open", "openat"}:
-                flags = frozenset(args[1 if syscall == "open" else 2].split("|"))
-                fd_path = descriptor_path(match[5])
-            elif syscall in {"statx", "newfstatat"} and not path and descriptor:
-                flag_arg = args[2 if syscall == "statx" else 3]
-                flags = frozenset(flag_arg.split("|"))
-                fd_path = descriptor_path(descriptor)
-            yield Read(syscall, resolved, match[5], flags, fd_path)
-            if syscall == "chdir" and match[5] == "0":
-                cwds[pid] = resolved
-    if pending:
-        raise AuditError(f"unterminated file syscalls for pids {sorted(pending)}")
+        flags = frozenset()
+        fd_path = None
+        is_dir = False
+        if syscall in {"open", "openat"}:
+            flags = frozenset(args[1 if syscall == "open" else 2].split("|"))
+            fd_path = descriptor_path(result)
+        elif syscall in {"statx", "newfstatat"}:
+            flag_arg, data = (2, 4) if syscall == "statx" else (3, 2)
+            flags = frozenset(args[flag_arg].split("|"))
+            fd_path = descriptor_path(descriptor)
+            is_dir = bool(re.search(r"\bstx?_mode=S_IFDIR\b", args[data]))
+        yield Read(syscall, resolved, result, flags, fd_path, is_dir=is_dir)
+        if syscall == "chdir" and result == "0":
+            cwds[pid] = resolved
 
 
 def trace_paths(lines, initial_cwd):
     for read in trace_events(lines, initial_cwd):
         yield read.path
+
+
+READ_ONLY_FLAGS = {"O_RDONLY", "O_CLOEXEC", "O_NOFOLLOW", "O_DIRECTORY"}
 
 
 def root_fd_probe(read, root):
@@ -205,7 +302,7 @@ def root_fd_probe(read, root):
         return False
     if read.syscall in {"open", "openat"}:
         return ("O_RDONLY" in read.flags and
-                read.flags <= {"O_RDONLY", "O_CLOEXEC", "O_NOFOLLOW", "O_DIRECTORY"})
+                read.flags <= READ_ONLY_FLAGS)
     if read.result != "0":
         return False
     return (read.syscall == "fstat" or
@@ -247,6 +344,7 @@ class Policy:
         self.layer = layer = projection.language_layer(self.root)
         self.consumers = workspace_consumers(self.root, full_targets)
         self.cargo = frozenset(os.getenv("KEN_READ_AUDIT_CARGO", "").splitlines())
+        self.rustc = frozenset(os.getenv("KEN_READ_AUDIT_RUSTC", "").splitlines())
         self.untraced = read_exclusions(self.root)
         validate_exclusions(self.untraced, self.targets, layer, projection.excluded, binary_lane)
         if projected:
@@ -266,6 +364,13 @@ class Policy:
         for entries in self.inventory.values():
             for prefix, owner in entries:
                 self.prefixes[owner].add(prefix)
+        declarations = artifact_declarations(self.inventory, self.targets)
+        edges = executor_owners(self.targets, self.closures, self.members)
+        self.inherited = {owner: set().union(*(declarations[artifact] for artifact in artifacts))
+                          for owner, artifacts in edges.items()}
+
+    def read_prefixes(self, binary, package):
+        return self.prefixes[binary] | self.prefixes["@" + package] | self.inherited.get(binary, set())
 
     def input(self, path, package):
         absolute_path = Path(path)
@@ -284,7 +389,7 @@ class Policy:
     def selecting_descendant(self, binary, package, relative):
         prefix = "" if relative == "." else relative + "/"
         start = bisect_left(self.tracked, prefix)
-        owners = self.prefixes[binary] | self.prefixes["@" + package]
+        owners = self.read_prefixes(binary, package)
         for i in range(start, len(self.tracked)):
             path = self.tracked[i]
             if not path.startswith(prefix):
@@ -294,8 +399,38 @@ class Policy:
                 return True
         return False
 
-    def runtime_input(self, binary, package, read):
-        if root_fd_probe(read, self.root):
+    def root_probe_role(self, binary, read, executable):
+        if (read.path != str(self.root) or read.syscall not in {"statx", "newfstatat"}
+                or read.result != "0" or not read.is_dir or read.image is None):
+            return None
+        if read.image == executable:
+            return "R"
+        if binary in self.consumers:
+            if read.image in self.cargo:
+                return "W"
+            if self.cargo.intersection(read.parents) and (
+                read.image in self.rustc or
+                re.fullmatch(r"/.+/(?:debug|release)/build/[^/]+-[0-9a-f]+/build-script-build", read.image)
+            ):
+                return "W"
+        return None
+
+    def ancestor_open(self, binary, package, read, listings):
+        if (read.syscall != "openat" or read.fd_path != read.path or read.path in listings
+                or "O_RDONLY" not in read.flags or not read.flags <= READ_ONLY_FLAGS | {"O_LARGEFILE"}):
+            return False
+        p = Path(read.path)
+        if p == self.root or not p.is_relative_to(self.root):
+            return False
+        relative = p.relative_to(self.root).as_posix()
+        return (relative in self.trees and any(prefix.startswith(relative + "/") and prefix != relative + "/"
+                                              for prefix in self.read_prefixes(binary, package)))
+
+    def runtime_input(self, binary, package, read, *, executable=None, listings=()):
+        if role := self.root_probe_role(binary, read, executable):
+            print(f"CI_READ_AUDIT checkout root {role}: {binary}\t{read.syscall}\t{read.image}")
+            return None
+        if read.syscall not in {"statx", "newfstatat"} and root_fd_probe(read, self.root):
             print(f"CI_READ_AUDIT checkout root identity: {binary}\t{read.syscall}")
             return None
         # Keep the existing structural readlink proof at the root; it is
@@ -303,6 +438,8 @@ class Policy:
         if ((read.path != str(self.root) or read.syscall in {"readlink", "readlinkat"})
                 and read.syscall not in LISTINGS
                 and self.structural(binary, package, read.syscall, read.path, read.result)):
+            return None
+        if self.ancestor_open(binary, package, read, listings):
             return None
         path = self.input(read.path, package)
         if path is not None and read.syscall in LISTINGS:
@@ -332,14 +469,15 @@ class Policy:
         print(f"CI_READ_AUDIT structural: {binary}\t{syscall}\t{relative}")
         return True
 
-    def uncovered(self, path, owners):
+    def uncovered(self, path, owners, *, inherited=(), listing=False):
         if full_run_input(path, self.members.values()):
             return None
         if (any(owner in self.consumers for owner in owners)
                 and z3.under(path, self.members.values())
                 and not projection.excluded(path.rstrip("/"), self.layer)):
             return None
-        if any(covers(prefix, path) for owner in owners for prefix in self.prefixes[owner]):
+        prefixes = itertools.chain(inherited, *(self.prefixes[owner] for owner in owners))
+        if any((not listing or prefix.endswith("/")) and covers(prefix, path) for prefix in prefixes):
             return None
         return "uncovered read" if path.startswith("crates/") or any(covers(root, path) for root in ROOTS) else "unmapped read root"
 
@@ -373,20 +511,31 @@ def untraced_paths(policy, full_listing):
 def result_class(result):
     if match := re.match(r"-1 (E[A-Z0-9]+)\b", result):
         return match[1]
-    return "ok" if re.match(r"\d", result) else "unknown"
+    return "ok" if re.match(r"\d", result) else "attempted" if result == "?" else "unknown"
 
 
-def record_read(policy, binary, package, read, findings, kept):
-    result = result_class(read.result)
-    if (read.syscall in {"execve", "execveat"} and read.path in policy.cargo
-            and binary not in policy.consumers):
-        findings["nested cargo outside roster", binary, read.path].add((read.syscall, result))
-    path = policy.runtime_input(binary, package, read)
+class RuntimeFindings(collections.defaultdict):
+    def __init__(self):
+        super().__init__(set)
+        self.provenance = collections.defaultdict(set)
+
+    def record(self, key, read):
+        result = result_class(read.result)
+        self[key].add((read.syscall, result))
+        self.provenance[key].add((read.syscall, result, read.pid, read.image,
+                                  tuple(sorted(read.flags)), read.fd_path))
+
+
+def record_read(policy, binary, package, read, findings, kept, *, executable=None, listings=()):
+    if (read.syscall in EXECS and read.path in policy.cargo and binary not in policy.consumers):
+        findings.record(("nested cargo outside roster", binary, read.path), read)
+    path = policy.runtime_input(binary, package, read, executable=executable, listings=listings)
     if path is None:
         return
     kept.add((binary, path))
-    if kind := policy.uncovered(path, (binary, "@" + package)):
-        findings[kind, binary, path].add((read.syscall, result))
+    if kind := policy.uncovered(path, (binary, "@" + package), inherited=policy.inherited.get(binary, ()),
+                                listing=read.syscall in LISTINGS):
+        findings.record((kind, binary, path), read)
 
 
 def audit_runtime(policy, listing, directory, expected=None, scope=None):
@@ -404,7 +553,7 @@ def audit_runtime(policy, listing, directory, expected=None, scope=None):
     directory = Path(directory)
     observed = set()
     kept = set()
-    findings = collections.defaultdict(set)
+    findings = RuntimeFindings()
     for trace in sorted(directory.iterdir()):
         name, sep, pid = trace.name.rpartition(".")
         if not sep or not pid.isdecimal() or name not in binaries:
@@ -413,17 +562,32 @@ def audit_runtime(policy, listing, directory, expected=None, scope=None):
         if binary in allowed:
             raise AuditError(f"unexpected trace for untraced binary: {binary}")
         package, _, _ = policy.targets[binary]
-        with trace.open(encoding="utf-8") as lines:
-            saw_call = False
-            for read in trace_events(lines, suite["cwd"], root=policy.root):
-                saw_call = True
-                record_read(policy, binary, package, read, findings, kept)
+        saw_call = audit_trace(policy, binary, package, trace, suite["cwd"], findings, kept,
+                               executable=suite["binary-path"])
         if not saw_call:
             raise AuditError(f"empty syscall trace for executed binary {binary}: {trace.name}")
         observed.add(binary)
     if missing := expected - observed - allowed.keys():
         raise AuditError("missing trace for executed binaries: " + ", ".join(sorted(missing)))
     return findings, kept
+
+
+def audit_trace(policy, binary, package, trace, cwd, findings, kept, *, executable=None):
+    try:
+        with trace.open(encoding="utf-8") as lines:
+            # Per-trace path veto is stricter than fd-lifetime tracking. This
+            # retains correctness across dup, close, fork and fd-number reuse.
+            fd_listings = {read.path for read in trace_events(lines, cwd, root=policy.root)
+                           if read.syscall in LISTINGS}
+            lines.seek(0)
+            saw_call = False
+            for read in trace_events(lines, cwd, root=policy.root):
+                saw_call = True
+                record_read(policy, binary, package, read, findings, kept,
+                            executable=executable, listings=fd_listings)
+            return saw_call
+    except AuditError as error:
+        raise AuditError(f"{binary}: {trace.name}: {error}") from error
 
 
 DOCTEST_HEADER = re.compile(r"^\s*Doc-tests (\S+)$")
@@ -460,18 +624,14 @@ def audit_doctest(policy, packages_file, log_file, directory):
     if not executed <= ran:
         raise AuditError("doctest section outside the requested packages: " + ", ".join(sorted(executed - ran)))
     observed, kept = set(), set()
-    findings = collections.defaultdict(set)
+    findings = RuntimeFindings()
     for trace in sorted(Path(directory).iterdir()):
         stem, sep, pid = trace.name.rpartition(".")
         prefix, dot, package = stem.partition(".")
         if not sep or not pid.isdecimal() or prefix != "doctest" or not dot or package not in executed:
             raise AuditError(f"unknown doctest trace: {trace.name}")
         cwd = (policy.root / policy.members[package]).as_posix()
-        with trace.open(encoding="utf-8") as lines:
-            saw_call = False
-            for read in trace_events(lines, cwd, root=policy.root):
-                saw_call = True
-                record_read(policy, package, package, read, findings, kept)
+        saw_call = audit_trace(policy, package, package, trace, cwd, findings, kept)
         if not saw_call:
             raise AuditError(f"empty syscall trace for doctest of {package}: {trace.name}")
         observed.add(package)
@@ -543,7 +703,48 @@ def audit_build(policy, profile_dir, listings=()):
     return findings, kept
 
 
+def write_line(fd, text):
+    # Flush the preceding text stream in main before emitting to the merged
+    # pipe. A complete line <= PIPE_BUF cannot be split by another writer.
+    payload = (text.replace("\r", "\\r").replace("\n", "\\n") + "\n").encode("utf-8", "backslashreplace")
+    if len(payload) > os.fpathconf(fd, "PC_PIPE_BUF"):
+        raise AuditError("audit diagnostic too long for atomic pipe output")
+    if os.write(fd, payload) != len(payload):
+        raise AuditError("short write emitting audit diagnostic")
+
+
+def emit_findings(fd, findings):
+    provenance = getattr(findings, "provenance", {})
+    for (kind, owner, path), observations in sorted(findings.items()):
+        prefix = f"CI_READ_AUDIT {kind}: {owner}\t{path}\t"
+        for syscall, result in sorted(observations):
+            matching = sorted((json.dumps({"pid": pid, "image": image, "flags": flags, "fd": fd_path})
+                               for op, outcome, pid, image, flags, fd_path in provenance.get((kind, owner, path), ())
+                               if (op, outcome) == (syscall, result)))
+            for detail in matching or ['{"source":"dep-info"}']:
+                write_line(fd, f"{prefix}{syscall}={result}\t{detail}")
+
+
+def unfinished_selftest():
+    for lines, expected in (
+        (['1 execve("/snap/bin/sleep"  <unfinished ...>',
+          '1 <... execve resumed>, ["sleep"], 0x123) = -1 ENOENT (No such file or directory)'],
+         [('1', 'execve', '/snap/bin/sleep', 'ENOENT')]),
+        (['2 execve("/snap/bin/sleep"  <unfinished ...>'],
+         [('2', 'execve', '/snap/bin/sleep', 'attempted')]),
+        (['1 execve("/snap/bin/sleep"  <unfinished ...>',
+          '2 openat(AT_FDCWD</checkout>, "other", O_RDONLY <unfinished ...>',
+          '1 <... execve resumed>, ["sleep"], 0x123) = -1 ENOENT (No such file or directory)',
+          '2 <... openat resumed>) = 3</checkout/other>'],
+         [('1', 'execve', '/snap/bin/sleep', 'ENOENT'), ('2', 'openat', '/checkout/other', 'ok')]),
+    ):
+        observed = [(r.pid, r.syscall, r.path, result_class(r.result)) for r in trace_events(lines, "/checkout")]
+        if observed != expected:
+            raise AuditError(f"strace-selftest unfinished calls: {observed!r} != {expected!r}")
+
+
 def strace_selftest():
+    unfinished_selftest()
     fixture = '''
 import os, signal, tempfile, time
 d = tempfile.mkdtemp(); sub = os.path.join(d, "gone"); os.mkdir(sub)
@@ -579,7 +780,7 @@ print(sub)
         print(f"CI_READ_AUDIT strace-selftest: {len(reads)} reads; deleted directory listing decoded")
 
 
-def main(argv=None):
+def main(argv=None, *, diagnostic_fd=2):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--report", type=Path, help="write observed owner/path pairs as TSV")
@@ -629,16 +830,19 @@ def main(argv=None):
             findings, kept = audit_build(policy, args.profile_dir, [z3.load(path) for path in args.listing])
         if args.report:
             args.report.write_text("".join(f"{owner}\t{path}\n" for owner, path in sorted(kept)), encoding="utf-8")
-        for (kind, owner, path), observations in sorted(findings.items()):
-            results = ",".join(f"{syscall}={result}" for syscall, result in sorted(observations))
-            print(f"CI_READ_AUDIT {kind}: {owner}\t{path}\t{results}", file=sys.stderr)
         if findings:
-            print("Register the identified input and owner in scripts/ci-read-sets.tsv.", file=sys.stderr)
+            sys.stdout.flush()
+            emit_findings(diagnostic_fd, findings)
+            write_line(diagnostic_fd, "CI_READ_AUDIT failed: review the input and owner above.")
             return 1
         print(f"CI_READ_AUDIT {args.mode}: {len(kept)} cross-root inputs covered")
         return 0
     except (OSError, ValueError, KeyError, IndexError, SyntaxError, TypeError, subprocess.SubprocessError) as exc:
-        print(f"CI_READ_AUDIT error: {exc}", file=sys.stderr)
+        sys.stdout.flush()
+        try:
+            write_line(diagnostic_fd, f"CI_READ_AUDIT error: {exc}")
+        except AuditError as detail:
+            write_line(diagnostic_fd, f"CI_READ_AUDIT error: {detail}")
         return 2
 
 

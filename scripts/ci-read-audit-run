@@ -33,5 +33,5 @@ if [ "$name" = rust_out ]; then
   name="doctest.$CARGO_PKG_NAME"
 fi
 # Directory enumeration takes an fd, so %file alone would not see it.
-exec strace -f --seccomp-bpf --quiet=all -e signal=none -y -e trace=%file,getdents,getdents64,fstat \
+exec strace -f --seccomp-bpf --quiet=all -e signal=none -y -e trace=%file,%process,getdents,getdents64,fstat \
   -o "$KEN_READ_AUDIT_DIR/$name.$$" -- "$@"
