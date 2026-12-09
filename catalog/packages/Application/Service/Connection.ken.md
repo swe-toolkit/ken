@@ -821,17 +821,7 @@ theorem chunk_fueled
                                           (Drained q r)
                                           (prepend q r (Nil q) batch)
                                           (right (rd joined)))
-                                      (let same : (batch : Drained q r)
-                                        → Equal
-                                        (Drained q r)
-                                        (prepend q r (Nil q) batch)
-                                        batch =
-                                        λbatch.
-                                          match batch {
-                                            MkDrained items stop ↦ Refl
-                                          }
-                                        in
-                                        same (right (rd joined)))
+                                      (prepend_nil_drained q r (right (rd joined)))
                                       (sym
                                         (Drained q r)
                                         (drain q r rd h joined)
@@ -1389,6 +1379,13 @@ theorem drain_partial
         (drain q r reader (Suc more) input)
         (MkDrained q r (Nil q) (Hold r input)) =
   cong (Frame q r) (Drained q r) (reader input) (Partial q r) (drain_on q r reader more input) e
+
+theorem prepend_nil_drained
+      (q : Type) (r : Type) (batch : Drained q r)
+    : Equal (Drained q r) (prepend q r (Nil q) batch) batch =
+  match batch {
+    MkDrained items stop ↦ Refl
+  }
 
 theorem append_nil_octets
       (xs : List Octet)
