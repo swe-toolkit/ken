@@ -27,6 +27,7 @@ fn emitted_lane(
         computational_recursive_hypotheses: false,
         convoy_erased_proof_binder: false,
         support_elimination: None,
+        lifted_host_match_ordinal: None,
     };
     let owner = family("probe");
     let lowered = lower_match_view(

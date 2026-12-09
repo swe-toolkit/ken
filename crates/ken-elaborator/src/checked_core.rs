@@ -9428,6 +9428,7 @@ mod tests {
                 target_index_count: 1,
                 recursive_positions: vec![],
                 lifted_ih_positions: vec![],
+                binder_ih_positions: vec![],
                 support_evidence: vec![SupportEvidence {
                     source_position: 0,
                     direct_leaf: true,
