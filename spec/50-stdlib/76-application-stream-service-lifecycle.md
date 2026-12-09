@@ -170,8 +170,9 @@ counts readiness loop events, not reads, requests or replies. `kv_service`
 uses its existing `n128` event budget.
 
 The read window is 128 octets. Freeze the received bytes before reusing the
-host buffer. The send buffer is 2048 octets; a reply that does not fit fails
-the send. A successful send writes the whole reply, continuing from the
+host buffer. The send buffer is 2048 octets; send the reply in consecutive
+chunks no larger than the buffer, applying the short-write rule to each
+chunk. A successful send writes the whole reply, continuing from the
 unwritten suffix on a short write.
 
 On a read, the shell computes `step` on the peer's pending octets and the new
