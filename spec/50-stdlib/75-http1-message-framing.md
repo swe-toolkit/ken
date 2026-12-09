@@ -618,9 +618,9 @@ compare the result arm, tag, suffix, and allowed list independently.
 Architect AC-0 (`evt_4pjrczga4q83b`) reports `ken check` rc 0 on
 `2e7778ecf` for the scratch development at
 `b5226d10a:architect-probes/route/route-d0.ken`. It checked all four
-statements in §2.3 with proof bodies and used only landed imports, without
+statements in §2.2 with proof bodies and used only landed imports, without
 an axiom, postulate, primitive, or hole. This is evidence for the lookup
 laws, not a check of the new public module, the shared-import migration,
 or the applications. The catalog must preserve the exact trusted identity
-set. Its framing, RecordLog, and JsonText behavior remains unchanged when
+set. Framing, RecordLog, and JsonText behavior must remain unchanged when
 their private bit comparisons move to the shared Varint operation.
