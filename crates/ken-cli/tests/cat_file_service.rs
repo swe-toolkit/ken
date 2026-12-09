@@ -1,0 +1,348 @@
+//! Interpreter witness for §76. HTTP status and payload are compatibility
+//! vectors; reply ordering and peer isolation are durable invariants.
+#![cfg(target_os = "linux")]
+
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ken_elaborator::ElabEnv;
+use ken_kernel::{Decl, PrimReduction};
+use tempfile::TempDir;
+
+// The debug process reached `serving` in 83–117 s locally. Use the KV
+// witness's 360 s startup watchdog for loaded runners, separate from wire I/O.
+const START: Duration = Duration::from_secs(360);
+const IO: Duration = Duration::from_secs(30);
+
+struct Run {
+    child: Child,
+    reaped: bool,
+    addr: SocketAddr,
+    _fixture: TempDir,
+    logs: PathBuf,
+}
+
+impl Run {
+    fn start(fixture: TempDir) -> Self {
+        let root = fixture.path().join("root");
+        let logs = fixture.path().join("stderr");
+        let stdout = fixture.path().join("stdout");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/file_service/file_service.ken");
+        // Let the OS pick an ephemeral loopback port; release the reservation
+        // before the child binds. A lost bind is a startup failure, not a pass.
+        let reservation = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = reservation.local_addr().unwrap();
+        let port = addr.port().to_string();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
+        command
+            .arg("run")
+            .arg(source)
+            .arg("--")
+            .arg(port)
+            .current_dir(root)
+            .process_group(0)
+            .env_remove("RUST_MIN_STACK")
+            .stdin(Stdio::null())
+            .stdout(File::create(&stdout).unwrap())
+            .stderr(File::create(&logs).unwrap());
+        // SAFETY: change only the forked child's signal posture with
+        // async-signal-safe calls before exec.
+        unsafe {
+            command.pre_exec(|| {
+                if libc::signal(libc::SIGTERM, libc::SIG_DFL) == libc::SIG_ERR {
+                    return Err(io::Error::last_os_error());
+                }
+                let mut mask = std::mem::zeroed();
+                if libc::sigemptyset(&mut mask) != 0
+                    || libc::sigprocmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut()) != 0
+                {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        drop(reservation);
+        let now = Instant::now();
+        let run = Self {
+            child: command.spawn().expect("spawn file_service"),
+            reaped: false,
+            addr,
+            _fixture: fixture,
+            logs,
+        };
+        while !fs::read_to_string(&stdout)
+            .unwrap()
+            .lines()
+            .any(|line| line == "serving")
+        {
+            assert!(!run.exited(), "before serving: {}", run.log());
+            assert!(now.elapsed() < START, "no serving handshake: {}", run.log());
+            thread::sleep(Duration::from_millis(20));
+        }
+        eprintln!(
+            "file_service readiness: {:?} (watchdog {START:?})",
+            now.elapsed()
+        );
+        run
+    }
+
+    fn exited(&self) -> bool {
+        // SAFETY: observe our child without reaping it, so Drop's process
+        // group kill cannot hit a recycled pid.
+        unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            let rc = libc::waitid(
+                libc::P_PID,
+                self.child.id(),
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            );
+            if rc != 0 && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                return false;
+            }
+            assert_eq!(rc, 0, "waitid: {}", io::Error::last_os_error());
+            info.si_pid() != 0
+        }
+    }
+
+    fn log(&self) -> String {
+        fs::read_to_string(&self.logs).unwrap()
+    }
+
+    fn connect(&self) -> BufReader<TcpStream> {
+        let stream = TcpStream::connect_timeout(&self.addr, IO).unwrap();
+        stream.set_read_timeout(Some(IO)).unwrap();
+        stream.set_write_timeout(Some(IO)).unwrap();
+        BufReader::new(stream)
+    }
+
+    fn stop(&mut self) {
+        assert!(!self.exited(), "premature exit: {}", self.log());
+        // SAFETY: the pid still belongs to our unreaped child.
+        assert_eq!(
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) },
+            0
+        );
+        let now = Instant::now();
+        while !self.exited() {
+            assert!(now.elapsed() < IO, "no shutdown: {}", self.log());
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Kill any unexpected surviving worker before reaping the group leader.
+        self.kill_group();
+        let status = self.child.wait().unwrap();
+        self.reaped = true;
+        assert!(status.success(), "shutdown {status}: {}", self.log());
+    }
+
+    fn kill_group(&self) {
+        // SAFETY: the unreaped CLI was started in its own process group.
+        unsafe { libc::kill(-(self.child.id() as i32), libc::SIGKILL) };
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if !self.reaped {
+            self.kill_group();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn send(peer: &mut BufReader<TcpStream>, bytes: &[u8]) {
+    peer.get_mut().write_all(bytes).unwrap();
+}
+
+fn reply(peer: &mut BufReader<TcpStream>, status: u16, expected: &[u8], sentinel: &[u8]) {
+    let mut raw = Vec::new();
+    let mut status_line = Vec::new();
+    peer.read_until(b'\n', &mut status_line)
+        .unwrap_or_else(|error| panic!("expected HTTP {status}: {error}"));
+    let prefix = format!("HTTP/1.1 {status} ");
+    assert!(
+        status_line.starts_with(prefix.as_bytes()),
+        "{status_line:?}"
+    );
+    assert!(status_line.ends_with(b"\r\n"));
+    raw.extend(status_line);
+    let mut length = None;
+    loop {
+        let mut line = Vec::new();
+        assert_ne!(
+            peer.read_until(b'\n', &mut line).unwrap(),
+            0,
+            "truncated head"
+        );
+        assert!(line.ends_with(b"\r\n"));
+        raw.extend(&line);
+        if line == b"\r\n" {
+            break;
+        }
+        let line = std::str::from_utf8(&line).unwrap();
+        let (name, value) = line.split_once(':').expect("HTTP field");
+        if name.eq_ignore_ascii_case("content-length") {
+            assert!(length
+                .replace(value.trim().parse::<usize>().unwrap())
+                .is_none());
+        }
+    }
+    // The fixture supplies the length independently; never allocate from
+    // the implementation's advertised length.
+    assert_eq!(length, Some(expected.len()));
+    let mut payload = vec![0; expected.len()];
+    peer.read_exact(&mut payload).unwrap();
+    assert_eq!(payload, expected);
+    raw.extend(payload);
+    assert!(!raw.windows(sentinel.len()).any(|window| window == sentinel));
+}
+
+/// MEASURED: exact replies across a split, a pipeline, path refusals, and
+/// a framing refusal with another already-used connection still open.
+/// CLAIMED: §76 framing, file bytes, and per-peer isolation on this client.
+/// GAP: TCP writes do not reveal the shell's receive boundaries; the
+/// separate AC-4 checked proof mutation targets the continuation directly.
+#[test]
+fn file_bytes_relative_paths_and_peer_lifetime() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("root");
+    let blob = b"exact bytes\x00\xff\x80\r\n";
+    let sentinel = b"unservable sibling sentinel";
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("blob"), blob).unwrap();
+    fs::write(fixture.path().join("outside"), sentinel).unwrap();
+    let absolute = format!(
+        "GET /files/{} HTTP/1.1\r\n\r\n",
+        fixture.path().join("outside").display()
+    );
+    let mut run = Run::start(fixture);
+    let mut a = run.connect();
+    let mut b = run.connect();
+    send(&mut a, b"GET /files/blob HTTP/1.1\r\n\r");
+    send(&mut b, b"GET /files/missing HTTP/1.1\r\n\r\n");
+    reply(&mut b, 404, b"", sentinel); // b is accepted before the refusal on a
+    send(&mut a, b"\nGET /files/../outside HTTP/1.1\r\n\r\n");
+    reply(&mut a, 200, blob, sentinel);
+    reply(&mut a, 400, b"", sentinel);
+    send(&mut a, absolute.as_bytes());
+    reply(&mut a, 400, b"", sentinel);
+    send(
+        &mut a,
+        b"GET /files/blob HTTP/1.1\r\nContent-Length: 1\r\n\r\nx",
+    );
+    reply(&mut a, 413, b"", sentinel);
+    match a.read(&mut [0]) {
+        Ok(0) => (),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
+        other => panic!("only a must close after the refusal; got {other:?}"),
+    }
+    send(&mut b, b"GET /files/blob HTTP/1.1\r\n\r\n");
+    reply(&mut b, 200, blob, sentinel);
+    run.stop();
+}
+
+/// MEASURED: load both packages from real roots, with the providers already
+/// present, then compare the exact trusted identities and the named bodies.
+/// CLAIMED: checked contract laws and zero new trust at these load seams.
+/// GAP: not a workspace census; only the named roots are observed.
+#[test]
+fn stream_service_laws_check_at_inherited_trust() {
+    let roots = [PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
+    let mut env = ElabEnv::new().expect("compiler base");
+    for provider in [
+        "Core.Logic.Transport",
+        "Data.Collections.Derived",
+        "Data.Collections.List",
+        "Data.Numeric.Nat.Arithmetic",
+        "Core.Classes.LawfulClasses",
+        "Protocol.Encoding.Varint",
+        "Data.Numeric.FixedWidth",
+        "Data.Numeric.Nat.Order",
+        "Protocol.Http1.Message",
+        "Capability.Console.Text",
+        "Capability.Net.Stream",
+        "Capability.Process.Exit",
+        "Capability.System.Buffer",
+        "Capability.System.Readiness",
+        "Capability.System.Resource",
+    ] {
+        env.elaborate_module_from_roots(&roots, provider)
+            .unwrap_or_else(|error| panic!("load {provider}: {error:?}"));
+    }
+    let trusted: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
+    let before: BTreeSet<_> = env
+        .env
+        .declarations()
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Opaque { id, .. } | Decl::Primitive { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    for package in [
+        "Application.Service.Connection",
+        "Application.Service.Lifecycle",
+    ] {
+        env.elaborate_module_from_roots(&roots, package)
+            .unwrap_or_else(|error| panic!("load {package}: {error:?}"));
+        assert_eq!(
+            env.env.trusted_base().into_iter().collect::<BTreeSet<_>>(),
+            trusted
+        );
+    }
+    let after: BTreeSet<_> = env
+        .env
+        .declarations()
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Opaque { id, .. } | Decl::Primitive { id, .. } => Some(*id),
+            _ => None,
+        })
+        .collect();
+    assert!(before.is_subset(&after));
+    for id in after.difference(&before) {
+        // The loader materializes such values as primitive *literal cells*.
+        // Require both that exact reduction tag and a registered payload;
+        // opaque hypotheses and executable primitives fail closed.
+        assert!(
+            matches!(
+                env.env.lookup(*id),
+                Some(Decl::Primitive {
+                    reduction: PrimReduction::Literal,
+                    ..
+                })
+            ) && (env.num_values.contains_key(id) || env.env.checked_literal(*id).is_some()),
+            "new unchecked declaration {id:?}: {:?}",
+            env.env.lookup(*id)
+        );
+        eprintln!(
+            "literal cell {id:?}: number {:?}, text {:?}",
+            env.num_values.get(id),
+            env.env.checked_literal(*id)
+        );
+    }
+    for law in [
+        "drain_fuel_adequate",
+        "chunking",
+        "pipelining",
+        "replies_append",
+        "refusal_closes",
+        "incomplete_holds",
+        "split_two_pipelined",
+    ] {
+        let name = format!("Application.Service.Connection.{law}");
+        let id = env.globals[&name];
+        assert!(
+            matches!(env.env.lookup(id), Some(Decl::Transparent { .. })),
+            "{name}"
+        );
+    }
+}

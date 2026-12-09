@@ -1,60 +1,18 @@
 program capabilities FS AFull, Net Loopback Unix
 
-import Capability.Console.Text (print_line)
+import Application.Service.Connection (Wire, http1_reader, octet_code, octet_of_code)
 
-import Capability.Net.Stream
-  (SocketAddress,
-    socket_unix_path,
-    with_socket_listener,
-    with_socket_accept,
-    receive_socket,
-    send_socket,
-    close_socket)
+import Application.Service.Lifecycle (serve)
 
-import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.Net.Stream (socket_unix_path)
 
-import Capability.System.Buffer
-  (BufferHandle, BufferWindow, MkBufferWindow, freeze, thaw, transfer_count_nat)
-
-import Capability.System.Readiness
-  (with_readiness_set,
-    with_signal_claim,
-    signal_claim_take,
-    Signal,
-    Nonblocking,
-    readiness_register,
-    readiness_deregister,
-    readiness_wait,
-    ReadinessOutcome,
-    ReadinessReady,
-    ReadinessExpired,
-    MemberReady,
-    MemberReleased,
-    ReadableInterest,
-    LevelTriggered)
-
-import Capability.System.Resource
-  (ResourceBodyResult,
-    ResourceBodyOk,
-    ResourceBodyErr,
-    ResourceBracketResult,
-    ResourceBracketOk,
-    ResourceBracketBodyError,
-    ResourceBracketReleaseError,
-    ResourceBracketBodyAndReleaseError,
-    withBuffer)
+import Capability.Process.Exit (host_pure)
 
 import Core.Classes.LawfulClasses (charToInt)
 
 import Core.Logic.Compare (list_eq)
 
 import Capability.Parsing.Numeric (render_decimal)
-
-import Data.Collections.Derived (list_append)
-
-import Data.Collections.List (length)
-
-import Data.Numeric.FixedWidth (intToUInt8, intToUInt16)
 
 import Data.Numeric.Nat.Arithmetic (add)
 
@@ -81,16 +39,10 @@ import Protocol.Http1.Message
     RefusedMalformed,
     RefusedHeadTooLarge,
     RefusedBodyTooLarge,
-    ReadRequest,
-    ReadIncomplete,
-    ReadRefused,
     MkAllowance,
     Allowance,
     MkResponse,
-    read_request,
     render_response)
-
-const Wire : Type = List Octet
 
 const empty : Wire = Nil Octet
 
@@ -314,75 +266,6 @@ fn reply (status : Status) (body : Wire) : Wire =
           json_fields
           body)
         (Proved, (Proved, (Proved, Proved)))
-  }
-
--- Pure adapter only: low bit first, just as MkOctet is defined.
-fn weighted (b : Bool) (weight : Int) : Int =
-  match b {
-    False ↦ 0;
-    True ↦ weight
-  }
-
-fn octet_code (o : Octet) : Int =
-  match o {
-    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
-      add_int
-        (weighted b0 1)
-        (add_int
-          (weighted b1 2)
-          (add_int
-            (weighted b2 4)
-            (add_int
-              (weighted b3 8)
-              (add_int
-                (weighted b4 16)
-                (add_int (weighted b5 32) (add_int (weighted b6 64) (weighted b7 128)))))))
-  }
-
-fn remainder (take : Bool) (number : Int) (weight : Int) : Int =
-  match take {
-    True ↦ sub_int number weight;
-    False ↦ number
-  }
-
-fn octet_of_code (number : Int) : Octet =
-  let
-    b7 = leq_int (128 : Int) number;
-    r7 = remainder b7 number (128 : Int);
-    b6 = leq_int (64 : Int) r7;
-    r6 = remainder b6 r7 (64 : Int);
-    b5 = leq_int (32 : Int) r6;
-    r5 = remainder b5 r6 (32 : Int);
-    b4 = leq_int (16 : Int) r5;
-    r4 = remainder b4 r5 (16 : Int);
-    b3 = leq_int (8 : Int) r4;
-    r3 = remainder b3 r4 (8 : Int);
-    b2 = leq_int (4 : Int) r3;
-    r2 = remainder b2 r3 (4 : Int);
-    b1 = leq_int (2 : Int) r2;
-    r1 = remainder b1 r2 (2 : Int);
-    b0 = leq_int (1 : Int) r1
-  in
-    MkOctet b0 b1 b2 b3 b4 b5 b6 b7
-
-fn from_host (bytes : List UInt8) : Wire =
-  match bytes {
-    Nil ↦ empty;
-    Cons byte rest ↦ Cons Octet (octet_of_code (uint8_to_int byte)) (from_host rest)
-  }
-
-fn to_host (wire : Wire) : Option (List UInt8) =
-  match wire {
-    Nil ↦ Some (List UInt8) (Nil UInt8);
-    Cons octet rest ↦
-      match intToUInt8 (octet_code octet) {
-        None ↦ None (List UInt8);
-        Some byte ↦
-          match to_host rest {
-            None ↦ None (List UInt8);
-            Some tail ↦ Some (List UInt8) (Cons UInt8 byte tail)
-          }
-      }
   }
 
 fn decimal_wire (digits : List Char) : Wire =
@@ -643,502 +526,11 @@ fn refusal_wire (refusal : Refusal) : Wire =
   in
     reply status (render (TextObject (Nil Member)))
 
-const Body : Type = ResourceBodyResult Unit Unit
-
-const Stream : Type = Resource ResourceKind.SocketStream
-
-const Listener : Type = Resource ResourceKind.SocketListener
-
-const Set : Type = Resource ResourceKind.ReadinessSet
-
-const Claim : Type = Resource ResourceKind.SignalClaim
-
-const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
-
-const failed : HostIO AFull Body = host_pure AFull Body (ResourceBodyErr Unit Unit MkUnit)
-
-fn drop_bytes (count : Nat) (bytes : List UInt8) : List UInt8 =
-  match count {
-    Zero ↦ bytes;
-    Suc rest ↦
-      match bytes {
-        Nil ↦ Nil UInt8;
-        Cons _ later ↦ drop_bytes rest later
-      }
+fn handle (entries : Store) (request : Request) : HostIO AFull (Pair Store Wire) =
+  match answer_request request entries {
+    Respond status payload updated ↦
+      host_pure AFull (Pair Store Wire) (mk_pair Store Wire updated (reply status payload))
   }
-
-const forever : Deadline =
-  Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (9223372036854775807 : Int))
-
--- One shared host buffer; a read is frozen before any reply can thaw into it.
-const window : BufferWindow = MkBufferWindow (0 : Int) (128 : Int)
-
-const event_budget : Nat = n128
-
-proc send_all
-      (stream : Stream) (buffer : BufferHandle) (bytes : List UInt8) (fuel : Nat)
-    : HostIO AFull Bool
-    visits [FS, Net] =
-  match fuel {
-    Zero ↦ host_pure AFull Bool False;
-    Suc more ↦
-      host_bind
-        AFull
-        (Result ResourceError BufferSpan)
-        Bool
-        (thaw AFull buffer (0 : Int) (list_to_bytes bytes))
-        (λthawed.
-          match thawed {
-            Err _ ↦ host_pure AFull Bool False;
-            Ok span ↦
-              host_bind
-                AFull
-                (Result ResourceError WriteProgress)
-                Bool
-                (send_socket AFull stream buffer span)
-                (λsent.
-                  match sent {
-                    Err _ ↦ host_pure AFull Bool False;
-                    Ok (WriteProgress.Wrote count) ↦
-                      match drop_bytes (transfer_count_nat count) bytes {
-                        Nil ↦ host_pure AFull Bool True;
-                        Cons first rest ↦ send_all stream buffer (Cons UInt8 first rest) more
-                      }
-                  })
-          })
-  }
-
-data Peer = MkPeer UInt16 Stream Wire
-
-const Peers : Type = List Peer
-
-const Next : Type = Store → Peers → Int → HostIO AFull Body
-
-fn tag_is (tag : UInt16) (value : Int) : Bool = eq_int (uint16_to_int tag) value
-
-fn peer_with (tag : UInt16) (peers : Peers) : Option Peer =
-  match peers {
-    Nil ↦ None Peer;
-    Cons peer tail ↦
-      match peer {
-        MkPeer found _ _ ↦
-          match tag_is tag (uint16_to_int found) {
-            True ↦ Some Peer peer;
-            False ↦ peer_with tag tail
-          }
-      }
-  }
-
-fn without_peer (tag : UInt16) (peers : Peers) : Peers =
-  match peers {
-    Nil ↦ Nil Peer;
-    Cons peer tail ↦
-      match peer {
-        MkPeer found _ _ ↦
-          match tag_is tag (uint16_to_int found) {
-            True ↦ tail;
-            False ↦ Cons Peer peer (without_peer tag tail)
-          }
-      }
-  }
-
-proc close_peer
-      (set : Set) (tag : UInt16) (stream : Stream) (next : Unit → HostIO AFull Body)
-    : HostIO AFull Body
-    visits [FS, Net] =
-  host_bind
-    AFull
-    (Result ResourceError Unit)
-    Body
-    (readiness_deregister AFull set tag)
-    (λ_.
-      host_bind
-        AFull
-        (Result ResourceError Unit)
-        Body
-        (close_socket AFull stream)
-        (λ_. next MkUnit))
-
-proc send_wire
-      (stream : Stream) (buffer : BufferHandle) (wire : Wire)
-    : HostIO AFull Bool
-    visits [FS, Net] =
-  match to_host wire {
-    None ↦ host_pure AFull Bool False;
-    Some bytes ↦ send_all stream buffer bytes (length UInt8 bytes)
-  }
-
--- Drain only the suffix supplied by read_request. Incomplete input retains
--- its bytes for this peer; a framing refusal sends one reply and drops it.
--- Each complete request consumes at least one byte, so the initial input
--- length plus one covers every decision, including the final incomplete one.
-proc drive
-      (stream : Stream)
-      (buffer : BufferHandle)
-      (fuel : Nat)
-      (wire : Wire)
-      (entries : Store)
-      (next : Store → Option Wire → HostIO AFull Body)
-    : HostIO AFull Body
-    visits [FS, Net] =
-  match fuel {
-    Zero ↦ next entries (None Wire);
-    Suc more ↦
-      match read_request allowance wire {
-        ReadIncomplete ↦ next entries (Some Wire wire);
-        ReadRefused reason ↦
-          host_bind
-            AFull
-            Bool
-            Body
-            (send_wire stream buffer (refusal_wire reason))
-            (λ_. next entries (None Wire));
-        ReadRequest request suffix ↦
-          match answer_request request entries {
-            Respond status payload updated ↦
-              host_bind
-                AFull
-                Bool
-                Body
-                (send_wire stream buffer (reply status payload))
-                (λsent.
-                  match sent {
-                    False ↦ next updated (None Wire);
-                    True ↦ drive stream buffer more suffix updated next
-                  })
-          }
-      }
-  }
-
-proc drive_peer
-      (set : Set)
-      (buffer : BufferHandle)
-      (tag : UInt16)
-      (stream : Stream)
-      (wire : Wire)
-      (entries : Store)
-      (others : Peers)
-      (index : Int)
-      (next : Next)
-    : HostIO AFull Body
-    visits [FS, Net] =
-  drive
-    stream
-    buffer
-    (Suc (length Octet wire))
-    wire
-    entries
-    (λupdated.
-      λpending.
-        match pending {
-          None ↦ close_peer set tag stream (λ_. next updated others index);
-          Some suffix ↦ next updated (Cons Peer (MkPeer tag stream suffix) others) index
-        })
-
-proc receive_from
-      (set : Set)
-      (buffer : BufferHandle)
-      (peer : Peer)
-      (entries : Store)
-      (peers : Peers)
-      (index : Int)
-      (next : Next)
-    : HostIO AFull Body
-    visits [FS, Net] =
-  match peer {
-    MkPeer tag stream pending ↦
-      let
-        others = without_peer tag peers;
-        ended : Unit → HostIO AFull Body = λ_. next entries others index
-      in
-        host_bind
-          AFull
-          (Result ResourceError ReadProgress)
-          Body
-          (receive_socket AFull stream buffer window)
-          (λreceived.
-            match received {
-              Ok (ReadProgress.ReadSome span _) ↦
-                host_bind
-                  AFull
-                  (Result ResourceError Bytes)
-                  Body
-                  (freeze AFull buffer span)
-                  (λfrozen.
-                    match frozen {
-                      Ok payload ↦
-                        drive_peer
-                          set
-                          buffer
-                          tag
-                          stream
-                          (list_append Octet pending (from_host (bytes_to_list payload)))
-                          entries
-                          others
-                          index
-                          next;
-                      Err _ ↦ close_peer set tag stream ended
-                    });
-              Ok ReadProgress.ReadEof ↦ close_peer set tag stream ended;
-              Err _ ↦ close_peer set tag stream ended
-            })
-  }
-
-proc accept_peer
-      (set : Set)
-      (listener : Listener)
-      (entries : Store)
-      (peers : Peers)
-      (index : Int)
-      (next : Next)
-    : HostIO AFull Body
-    visits [FS, Net] =
-  match intToUInt16 index {
-    None ↦ failed;
-    Some tag ↦
-      host_bind
-        AFull
-        (Result ResourceError (ResourceBracketResult Unit Unit))
-        Body
-        (with_socket_accept
-          AFull
-          Unit
-          Unit
-          listener
-          (λstream.
-            host_bind
-              AFull
-              (Result ResourceError Unit)
-              Body
-              (readiness_register
-                AFull
-                set
-                ResourceKind.SocketStream
-                stream
-                ReadableInterest
-                LevelTriggered
-                tag)
-              (λregistered.
-                match registered {
-                  Ok _ ↦
-                    next
-                      entries
-                      (Cons Peer (MkPeer tag stream empty) peers)
-                      (add_int index (1 : Int));
-                  Err _ ↦ failed
-                })))
-        (λaccepted.
-          match accepted {
-            Ok (ResourceBracketOk _) ↦ passed;
-            Ok (ResourceBracketBodyError _) ↦ failed;
-            Ok (ResourceBracketReleaseError _) ↦ failed;
-            Ok (ResourceBracketBodyAndReleaseError _ _) ↦ failed;
-            Err _ ↦ next entries peers index
-          })
-  }
-
-proc dispatch
-      (set : Set)
-      (claim : Claim)
-      (listener : Listener)
-      (buffer : BufferHandle)
-      (tag : UInt16)
-      (entries : Store)
-      (peers : Peers)
-      (index : Int)
-      (next : Next)
-    : HostIO AFull Body
-    visits [FS, Net] =
-  match tag_is tag (0 : Int) {
-    True ↦
-      host_bind
-        AFull
-        (Result ResourceError (Nonblocking Signal))
-        Body
-        (signal_claim_take AFull claim)
-        (λtaken.
-          match taken {
-            Ok (Nonblocking.Completed _) ↦ passed;
-            Ok Nonblocking.WouldBlock ↦ next entries peers index;
-            Err _ ↦ failed
-          });
-    False ↦
-      match tag_is tag (1 : Int) {
-        True ↦ accept_peer set listener entries peers index next;
-        False ↦
-          match peer_with tag peers {
-            None ↦ next entries peers index;
-            Some peer ↦ receive_from set buffer peer entries peers index next
-          }
-      }
-  }
-
-proc serve_loop
-      (set : Set)
-      (claim : Claim)
-      (listener : Listener)
-      (buffer : BufferHandle)
-      (fuel : Nat)
-      (entries : Store)
-      (peers : Peers)
-      (index : Int)
-    : HostIO AFull Body
-    visits [FS, Net] =
-  match fuel {
-    Zero ↦ passed;
-    Suc more ↦
-      let next =
-        serve_loop set claim listener buffer more
-      in
-        host_bind
-          AFull
-          (Result ResourceError ReadinessOutcome)
-          Body
-          (readiness_wait AFull set forever)
-          (λanswer.
-            match answer {
-              Ok (ReadinessReady event _) ↦
-                match event {
-                  MemberReady tag _ ↦
-                    dispatch set claim listener buffer tag entries peers index next;
-                  MemberReleased _ ↦ next entries peers index
-                };
-              Ok ReadinessExpired ↦ passed;
-              Err _ ↦ failed
-            })
-  }
-
-proc serve_listener
-      (set : Set) (claim : Claim) (buffer : BufferHandle) (listener : Listener)
-    : HostIO AFull Body
-    visits [FS, Net, Console] =
-  host_bind
-    AFull
-    (Result ResourceError Unit)
-    Body
-    (readiness_register
-      AFull
-      set
-      ResourceKind.SocketListener
-      listener
-      ReadableInterest
-      LevelTriggered
-      (1 : UInt16))
-    (λregistered.
-      match registered {
-        Err _ ↦ failed;
-        Ok _ ↦
-          host_bind
-            AFull
-            Unit
-            Body
-            (host_console AFull Unit (print_line "serving"))
-            (λ_.
-              serve_loop
-                set
-                claim
-                listener
-                buffer
-                event_budget
-                (Nil Entry)
-                (Nil Peer)
-                (2 : Int))
-      })
-
-fn settled (answer : Result ResourceError (ResourceBracketResult Unit Unit)) : Bool =
-  match answer {
-    Ok (ResourceBracketOk _) ↦ True;
-    Ok (ResourceBracketBodyError _) ↦ False;
-    Ok (ResourceBracketReleaseError _) ↦ False;
-    Ok (ResourceBracketBodyAndReleaseError _ _) ↦ False;
-    Err _ ↦ False
-  }
-
-proc serve_buffer
-      (cap : Cap AFull)
-      (address : SocketAddress)
-      (set : Set)
-      (claim : Claim)
-      (buffer : BufferHandle)
-    : HostIO AFull Body
-    visits [FS, Net, Console] =
-  host_bind
-    AFull
-    (Result ResourceError (ResourceBracketResult Unit Unit))
-    Body
-    (with_socket_listener AFull Unit Unit cap address (serve_listener set claim buffer))
-    (λanswer.
-      match settled answer {
-        True ↦ passed;
-        False ↦ failed
-      })
-
-proc serve_set
-      (cap : Cap AFull) (address : SocketAddress) (claim : Claim) (set : Set)
-    : HostIO AFull Body
-    visits [FS, Net, Console] =
-  host_bind
-    AFull
-    (Result ResourceError Unit)
-    Body
-    (readiness_register
-      AFull
-      set
-      ResourceKind.SignalClaim
-      claim
-      ReadableInterest
-      LevelTriggered
-      (0 : UInt16))
-    (λregistered.
-      match registered {
-        Err _ ↦ failed;
-        Ok _ ↦
-          host_bind
-            AFull
-            (Result ResourceError (ResourceBracketResult Unit Unit))
-            Body
-            (withBuffer AFull Unit Unit (2048 : Int) (serve_buffer cap address set claim))
-            (λanswer.
-              match settled answer {
-                True ↦ passed;
-                False ↦ failed
-              })
-      })
-
-proc serve_claim
-      (cap : Cap AFull) (address : SocketAddress) (claim : Claim)
-    : HostIO AFull Body
-    visits [FS, Net, Console] =
-  host_bind
-    AFull
-    (Result ResourceError (ResourceBracketResult Unit Unit))
-    Body
-    (with_readiness_set AFull Unit Unit (serve_set cap address claim))
-    (λanswer.
-      match settled answer {
-        True ↦ passed;
-        False ↦ failed
-      })
-
-proc serve
-      (cap : Cap AFull) (address : SocketAddress)
-    : HostIO AFull ExitCode
-    visits [FS, Net, Console] =
-  host_bind
-    AFull
-    (Result ResourceError (ResourceBracketResult Unit Unit))
-    ExitCode
-    (with_signal_claim
-      AFull
-      Unit
-      Unit
-      (Cons Signal Signal.Terminate (Cons Signal Signal.Interrupt (Nil Signal)))
-      (serve_claim cap address))
-    (λanswer.
-      match settled answer {
-        True ↦ host_pure AFull ExitCode ExitCode.Success;
-        False ↦ host_pure AFull ExitCode (ExitCode.Failure 70)
-      })
 
 proc main
       (input : ProcessInput) (caps : ProgramCaps AFull)
@@ -1152,7 +544,19 @@ proc main
             Cons path Nil ↦
               match socket_unix_path path {
                 Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
-                Ok address ↦ serve cap address
+                Ok address ↦
+                  serve
+                    AFull
+                    Store
+                    Request
+                    Refusal
+                    (http1_reader allowance)
+                    handle
+                    refusal_wire
+                    (Nil Entry)
+                    n128
+                    cap
+                    address
               };
             Cons _ (Cons _ _) ↦ host_pure AFull ExitCode (ExitCode.Failure 2);
             Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)

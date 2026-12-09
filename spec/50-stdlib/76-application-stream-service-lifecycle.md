@@ -149,16 +149,22 @@ resource brackets are private.
 
 ```ken
 pub proc serve
-      (s : Type) (q : Type) (r : Type)
+      (a : Auth) (s : Type) (q : Type) (r : Type)
       (reader : List Octet → Frame q r)
-      (handler : s → q → HostIO AFull (Pair s Wire))
+      (handler : s → q → HostIO a (Pair s Wire))
       (refuse : r → Wire)
       (start : s)
       (budget : Nat)
-      (cap : Cap AFull) (address : SocketAddress)
-    : HostIO AFull ExitCode
+      (cap : Cap a) (address : SocketAddress)
+    : HostIO a ExitCode
     visits [FS, Net, Console]
 ```
+
+`serve` is parametric in the authority index. It uses only authority-parametric
+socket, buffer, readiness, signal and console operations and adds no authority.
+The program's declaration fixes `a`: `kv_service` instantiates `AFull` (its
+Unix listener requires `FS AFull`), and `file_service` instantiates `APartial`
+with `Net Loopback`.
 
 Each application keeps argument parsing and usage exit 2 in its own `main`.
 `serve` prints `serving` once, after the listener has been registered. It
