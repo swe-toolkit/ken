@@ -1,0 +1,7 @@
+#!/bin/sh
+# Wrap one test binary invocation, including file operations by its children.
+set -eu
+: "${KEN_READ_AUDIT_DIR:?}"
+command -v strace >/dev/null || { echo "ci-read-audit-run: strace missing" >&2; exit 97; }
+exec strace -f --seccomp-bpf -qq -y -e trace=%file \
+  -o "$KEN_READ_AUDIT_DIR/$(basename "$1").$$" -- "$@"
