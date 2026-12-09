@@ -4,7 +4,9 @@ Unsigned base-128 varints put a natural number on an octet stream in a
 self-delimiting form. `encode` writes the canonical spelling; `decode` reads
 one varint at the head of its input and reports a value with the untouched
 remainder, incomplete input, or a malformed spelling. Three checked laws
-cover the round trip, canonicality and strict prefixes. `decode_within`
+cover the round trip, canonicality and strict prefixes. `octet_eq` is the
+shared bit-by-bit octet comparison, with checked reflexivity and soundness.
+`decode_within`
 reads the same spelling under a caller's cap and refuses a larger length
 without building it; three more checked laws tie it to `decode`.
 
@@ -61,9 +63,17 @@ zero admits only a canonical zero.
 this is not a varint digit and not a host `UInt8` conversion. Byte-level
 consumers such as the CRC-32 and JSON number bridges share this one copy.
 
+`octet_eq x y` is `True` exactly when all eight corresponding bits agree,
+bit 7 included. It compares the structural bits, not numeric values or a
+host representation. HTTP/1.1 framing and routing, RecordLog and JsonText
+import this one comparison rather than keeping private copies.
+`octet_eq_self` says every octet equals itself under it, and
+`octet_eq_sound` turns a `True` comparison into equality of the octets.
+
 The public declarations lead the source: `Octet`, `VarintResult`,
-`octet_value`, `encode`, `decode`, then `decode_encode`, `encode_decode` and
-`incomplete_prefix`, then `VarintBounded`, `decode_within` and its laws
+`octet_value`, `octet_eq`, `encode`, `decode`, then `decode_encode`,
+`encode_decode`, `incomplete_prefix`, `octet_eq_self` and `octet_eq_sound`,
+then `VarintBounded`, `decode_within` and its laws
 `decode_within_agrees`, `decode_within_refuses` and `decode_within_fits`.
 The private code follows: the bit helpers `push_bit` and `bit_int` behind
 `octet_value`, then a canonical binary carrier (`BinPos`,
@@ -71,12 +81,14 @@ The private code follows: the bit helpers `push_bit` and `bit_int` behind
 seven-bit accumulator `Partial`, the reader and writer functions, and the
 capped reader `bound`, `admit`, `fits`, `pos_dec` and `odd_of`. The proof
 lemmas come last: the codec's, ending with the strict-prefix predicate
-`final_last` and its three lemmas, then the capped reader's. The package
-imports `Core.Logic.Transport`, `Data.Collections.Derived`'s
-`list_append` and `Core.Classes.LawfulClasses`' `leq_nat`.
+`final_last` and its three lemmas, then the capped reader's, then the bit
+lemmas behind the two octet-equality laws. The package imports
+`Core.Logic.Transport`, `Data.Collections.Derived`'s `list_append` and
+`Core.Classes.LawfulClasses`' `leq_nat`, `bool_eq`, `bool_and` and
+`and_cases`.
 
 ```ken
-import Core.Classes.LawfulClasses (leq_nat)
+import Core.Classes.LawfulClasses (and_cases, bool_and, bool_eq, leq_nat)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -115,6 +127,25 @@ pub fn octet_value (octet : Octet) : Int =
           (push_bit
             b2
             (push_bit b3 (push_bit b4 (push_bit b5 (push_bit b6 (push_bit b7 (0 : Int))))))))
+  }
+
+pub fn octet_eq (x : Octet) (y : Octet) : Bool =
+  match x {
+    MkOctet a b c d e f g h ↦
+      match y {
+        MkOctet i j k l m n p q ↦
+          bool_and
+            (bool_eq a i)
+            (bool_and
+              (bool_eq b j)
+              (bool_and
+                (bool_eq c k)
+                (bool_and
+                  (bool_eq d l)
+                  (bool_and
+                    (bool_eq e m)
+                    (bool_and (bool_eq f n) (bool_and (bool_eq g p) (bool_eq h q)))))))
+      }
   }
 
 pub fn encode (n : Nat) : List Octet = octets_of P0 (bin_of_nat n)
@@ -169,6 +200,89 @@ pub theorem incomplete_prefix
           (λl _. final_last l)
           (octets_final_last P0 (bin_of_nat n))
           (sym (List Octet) (list_append Octet pre (Cons Octet o post)) (encode n) split)))
+
+pub theorem octet_eq_self (x : Octet) : Equal Bool (octet_eq x x) True =
+  match x {
+    MkOctet a b c d e f g h ↦
+      let
+        from_h = bool_eq h h;
+        from_g = bool_and (bool_eq g g) from_h;
+        from_f = bool_and (bool_eq f f) from_g;
+        from_e = bool_and (bool_eq e e) from_f;
+        from_d = bool_and (bool_eq d d) from_e;
+        from_c = bool_and (bool_eq c c) from_d;
+        from_b = bool_and (bool_eq b b) from_c
+      in
+        and_bit_eq_self
+          a
+          from_b
+          (and_bit_eq_self
+            b
+            from_c
+            (and_bit_eq_self
+              c
+              from_d
+              (and_bit_eq_self
+                d
+                from_e
+                (and_bit_eq_self
+                  e
+                  from_f
+                  (and_bit_eq_self f from_g (and_bit_eq_self g from_h (bit_eq_self h)))))))
+  }
+
+pub theorem octet_eq_sound
+      (x : Octet)
+    : (y : Octet) → Equal Bool (octet_eq x y) True → Equal Octet x y =
+  match x {
+    MkOctet a b c d e f g h ↦
+      λy.
+        match y {
+          MkOctet i j k l m n p q ↦
+            λsame.
+              let
+                from_h = bool_eq h q;
+                from_g = bool_and (bool_eq g p) from_h;
+                from_f = bool_and (bool_eq f n) from_g;
+                from_e = bool_and (bool_eq e m) from_f;
+                from_d = bool_and (bool_eq d l) from_e;
+                from_c = bool_and (bool_eq c k) from_d;
+                from_b = bool_and (bool_eq b j) from_c;
+                after_a = bit_tail a i from_b same;
+                after_b = bit_tail b j from_c after_a;
+                after_c = bit_tail c k from_d after_b;
+                after_d = bit_tail d l from_e after_c;
+                after_e = bit_tail e m from_f after_d;
+                after_f = bit_tail f n from_g after_e;
+                after_g = bit_tail g p from_h after_f
+              in
+                octet_build
+                  a
+                  b
+                  c
+                  d
+                  e
+                  f
+                  g
+                  h
+                  i
+                  j
+                  k
+                  l
+                  m
+                  n
+                  p
+                  q
+                  (bit_head a i from_b same)
+                  (bit_head b j from_c after_a)
+                  (bit_head c k from_d after_b)
+                  (bit_head d l from_e after_c)
+                  (bit_head e m from_f after_d)
+                  (bit_head f n from_g after_e)
+                  (bit_head g p from_h after_f)
+                  (bool_eq_sound h q after_g)
+        }
+  }
 
 pub data VarintBounded : Type where {
   VarintWithin : (result : VarintResult) → VarintBounded;
@@ -1064,6 +1178,96 @@ theorem bound_fits
     StepIncomplete ↦ Proved;
     StepMalformed ↦ Proved
   }
+
+-- Bit equality: `bool_eq` is reflexive, a `True` result is equality, and
+-- eight equal bits make equal octets.
+theorem bit_eq_self (a : Bool) : Equal Bool (bool_eq a a) True =
+  match a {
+    True ↦ Proved;
+    False ↦ Proved
+  }
+
+theorem and_bit_eq_self
+      (a : Bool) (rest : Bool)
+    : Equal Bool rest True → Equal Bool (bool_and (bool_eq a a) rest) True =
+  match a {
+    True ↦ λsame. same;
+    False ↦ λsame. same
+  }
+
+theorem bit_head
+      (a : Bool) (i : Bool) (rest : Bool)
+    : Equal Bool (bool_and (bool_eq a i) rest) True → Equal Bool a i =
+  λsame.
+    and_cases (bool_eq a i) rest (Equal Bool a i) same (λhead. λtail. bool_eq_sound a i head)
+
+theorem bit_tail
+      (a : Bool) (i : Bool) (rest : Bool)
+    : Equal Bool (bool_and (bool_eq a i) rest) True → Equal Bool rest True =
+  λsame. and_cases (bool_eq a i) rest (Equal Bool rest True) same (λhead. λtail. tail)
+
+theorem bool_eq_sound (a : Bool) : (b : Bool) → Equal Bool (bool_eq a b) True → Equal Bool a b =
+  match a {
+    True ↦ λb. λh. sym Bool b True h;
+    False ↦
+      λb.
+        match b {
+          True ↦ λh. absurd h;
+          False ↦ λh. Proved
+        }
+  }
+
+theorem octet_build
+      (a : Bool)
+      (b : Bool)
+      (c : Bool)
+      (d : Bool)
+      (e : Bool)
+      (f : Bool)
+      (g : Bool)
+      (h : Bool)
+      (i : Bool)
+      (j : Bool)
+      (k : Bool)
+      (l : Bool)
+      (m : Bool)
+      (n : Bool)
+      (p : Bool)
+      (q : Bool)
+      (ea : Equal Bool a i)
+      (eb : Equal Bool b j)
+      (ec : Equal Bool c k)
+      (ed : Equal Bool d l)
+      (ee : Equal Bool e m)
+      (ef : Equal Bool f n)
+      (eg : Equal Bool g p)
+      (eh : Equal Bool h q)
+    : Equal Octet (MkOctet a b c d e f g h) (MkOctet i j k l m n p q) =
+  J
+    (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet z j k l m n p q))
+    (J
+      (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet a z k l m n p q))
+      (J
+        (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet a b z l m n p q))
+        (J
+          (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet a b c z m n p q))
+          (J
+            (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet a b c d z n p q))
+            (J
+              (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet a b c d e z p q))
+              (J
+                (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet a b c d e f z q))
+                (J
+                  (λz _. Equal Octet (MkOctet a b c d e f g h) (MkOctet a b c d e f g z))
+                  Refl
+                  eh)
+                eg)
+              ef)
+            ee)
+          ed)
+        ec)
+      eb)
+    ea
 ```
 
 ## 3. Using it
@@ -1095,6 +1299,11 @@ is the value `decode` gives, with the same remainder, and
 `decode_within_refuses` says a larger canonical length is refused rather
 than returned or reported as damage. `decode_within_fits` lets a caller
 rely on the cap for every value it is handed, without decoding again.
+
+A parser that compares an input octet with a literal uses `octet_eq`.
+A proof about that parser uses `octet_eq_self` to accept the literal
+itself, and `octet_eq_sound` to learn that an accepted octet is the
+literal.
 
 ## 4. Laws & proofs
 
@@ -1143,6 +1352,13 @@ incomplete and malformed steps are absurd under it. For
 bounded result, `bound_fits` shows it is always within the cap, and `J`
 over the premise transports that to the returned value.
 
+`octet_eq_self` splits the octet into its bits; `bit_eq_self` and
+`and_bit_eq_self` show each `bool_eq` conjunct is `True` from bit 7 up.
+`octet_eq_sound` splits both octets. `bit_tail` peels one conjunct off the
+`True` premise at a time, `bit_head` and `bool_eq_sound` turn each peeled
+conjunct into equality of the two bits, and `octet_build` rebuilds equal
+octets from the eight bit equations by `J`.
+
 ## 5. Design notes
 
 The structural octet keeps the digit and the continuation flag visible to
@@ -1185,27 +1401,29 @@ the interpreter.
 - **Transport provider** —
   [Transport](../../Core/Logic/Transport.ken.md)
   — `cong`, `sym` and `trans` over equality.
-- **Order provider** —
+- **Order and Boolean provider** —
   [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
-  — `leq_nat`, the order test the capped laws compare the cap with.
+  — `leq_nat`, the order test the capped laws compare the cap with, and
+  `bool_eq`, `bool_and` and `and_cases` behind `octet_eq` and its laws.
 
 ## 7. Trust & derivation
 
 1. **Public API.** `Octet` with `MkOctet`, `VarintResult` with
    `VarintValue`, `VarintIncomplete` and `VarintMalformed`,
    `VarintBounded` with `VarintWithin` and `VarintOverCap`, the octet
-   reader `octet_value`, the three operations `encode`, `decode` and
-   `decode_within`, and six checked
+   reader `octet_value`, the octet comparison `octet_eq`, the three
+   operations `encode`, `decode` and `decode_within`, and eight checked
    laws: `decode_encode`, `encode_decode`, `incomplete_prefix`,
-   `decode_within_agrees`, `decode_within_refuses` and
-   `decode_within_fits`.
+   `octet_eq_self`, `octet_eq_sound`, `decode_within_agrees`,
+   `decode_within_refuses` and `decode_within_fits`.
 2. **Derivation.** `Bool`, `Nat` and `List` are existing carriers. The
    private binary carrier, reader, writer and capped comparison are
    structural recursion; the proofs use `cong`, `sym`, `trans`, `J` and
    `absurd` only, and `leq_nat` is the provider's order test.
    `octet_value` folds the eight bits with the prelude's `add_int` and
-   `mul_int`; no law mentions it.
-3. **Trusted-base delta.** Zero: all six laws have checked proof bodies,
+   `mul_int`; no law mentions it. `octet_eq` is a conjunction of eight
+   `bool_eq` tests, and its laws use `and_cases`, `sym`, `J` and `absurd`.
+3. **Trusted-base delta.** Zero: all eight laws have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
    operation. Inherited trust from the prelude and the three providers
    stays distinct from local trust.
@@ -1217,7 +1435,10 @@ the interpreter.
    the three laws' owned Transparent bodies and open applications, the
    seed's closed rows, and each refused twin on its own fresh accepted
    prefix. It also applies `incomplete_prefix` to the split of the
-   128 encoding after its first octet. The
+   128 encoding after its first octet. For `octet_eq` it applies both laws
+   at open arguments, compares `0x01` with itself and with the eight
+   octets that differ from it at exactly one bit, and refuses each claim
+   that one of those eight compares equal. The
    [capped seed](../../../../conformance/stdlib/protocol-encoding/seed-bounded-decode.md)
    states the cap boundaries and the timed pair. The package test checks
    the capped laws' owned bodies and open applications, the at-cap,

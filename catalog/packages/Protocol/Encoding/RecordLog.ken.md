@@ -44,13 +44,11 @@ that stores the log.
 ## 2. Definition
 
 The package builds on the frame and CRC-32 packages and on Varint's octet
-type. It uses `list_eq` to compare checksums, `list_append` and `length`
-for octet lists, `add` for offsets, and the transport lemmas in its
-proofs.
+type and its shared `octet_eq` comparison. It uses `list_eq` with
+`octet_eq` to compare checksums, `list_append` and `length` for octet
+lists, `add` for offsets, and the transport lemmas in its proofs.
 
 ```ken
-import Core.Classes.LawfulClasses (bool_and, bool_eq)
-
 import Core.Logic.Compare (list_eq)
 
 import Core.Logic.Transport (cong, sym, trans)
@@ -73,7 +71,7 @@ import Protocol.Encoding.Frame
     unframe_frame,
     frame_incomplete_prefix)
 
-import Protocol.Encoding.Varint (Octet, MkOctet, encode)
+import Protocol.Encoding.Varint (Octet, encode, octet_eq, octet_eq_self)
 ```
 
 ### The record layout
@@ -209,32 +207,6 @@ fn accept (size : Nat) (payload : List Octet) (later : Recovery) : Recovery =
   }
 ```
 
-### Comparing octets
-
-`octet_eq` compares two octets bit by bit. It is a local copy of the
-helper in `Protocol.Http1.Message`; [§5](#5-design-notes) records why.
-
-```ken
-fn octet_eq (x : Octet) (y : Octet) : Bool =
-  match x {
-    MkOctet a b c d e f g h ↦
-      match y {
-        MkOctet i j k l m n p q ↦
-          bool_and
-            (bool_eq a i)
-            (bool_and
-              (bool_eq b j)
-              (bool_and
-                (bool_eq c k)
-                (bool_and
-                  (bool_eq d l)
-                  (bool_and
-                    (bool_eq e m)
-                    (bool_and (bool_eq f n) (bool_and (bool_eq g p) (bool_eq h q)))))))
-      }
-  }
-```
-
 ### The laws
 
 `recover_encode_log` says that a complete encoded log recovers exactly
@@ -288,56 +260,13 @@ pub theorem recover_torn_tail
 ### Proof steps
 
 These private lemmas carry the two laws. The first group shows that a
-stored checksum always matches itself: `octet_eq` is reflexive, so
-`list_eq` with it is reflexive too. `octets_eq_self` rewrites the head
-comparison with `J` because `list_eq` matches on the comparison's result,
-which is not a constructor until it is rewritten.
+stored checksum always matches itself: Varint's `octet_eq_self` says
+`octet_eq` is reflexive, so `list_eq` with it is reflexive too.
+`octets_eq_self` rewrites the head comparison with `J` because `list_eq`
+matches on the comparison's result, which is not a constructor until it
+is rewritten.
 
 ```ken
-theorem bit_eq_self (a : Bool) : Equal Bool (bool_eq a a) True =
-  match a {
-    True ↦ Proved;
-    False ↦ Proved
-  }
-
-theorem and_bit_eq_self
-      (a : Bool) (rest : Bool)
-    : Equal Bool rest True → Equal Bool (bool_and (bool_eq a a) rest) True =
-  match a {
-    True ↦ λsame. same;
-    False ↦ λsame. same
-  }
-
-theorem octet_eq_self (x : Octet) : Equal Bool (octet_eq x x) True =
-  match x {
-    MkOctet a b c d e f g h ↦
-      let
-        from_h = bool_eq h h;
-        from_g = bool_and (bool_eq g g) from_h;
-        from_f = bool_and (bool_eq f f) from_g;
-        from_e = bool_and (bool_eq e e) from_f;
-        from_d = bool_and (bool_eq d d) from_e;
-        from_c = bool_and (bool_eq c c) from_d;
-        from_b = bool_and (bool_eq b b) from_c
-      in
-        and_bit_eq_self
-          a
-          from_b
-          (and_bit_eq_self
-            b
-            from_c
-            (and_bit_eq_self
-              c
-              from_d
-              (and_bit_eq_self
-                d
-                from_e
-                (and_bit_eq_self
-                  e
-                  from_f
-                  (and_bit_eq_self f from_g (and_bit_eq_self g from_h (bit_eq_self h)))))))
-  }
-
 theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True =
   match xs {
     Nil ↦ Proved;
@@ -845,12 +774,10 @@ the bound that needs no reasoning about the format to see that recovery
 always ends. The fuel lemmas in [Proof steps](#proof-steps) are the cost
 of that choice.
 
-The equality on octets is a debt. Varint, which owns `Octet`, does not
-yet provide an equality or its reflexivity law, and the existing
-`octet_eq` in `Protocol.Http1.Message` is private. This package keeps its
-own copy, with the reflexivity lemmas it needs, rather than change either
-package here. Moving one equality and its law into Varint would let both
-clients share it.
+The octet comparison is Varint's `octet_eq`, with its reflexivity law
+`octet_eq_self`. Varint owns `Octet`, so the comparison lives beside it
+and every protocol package that compares octets shares the one
+definition.
 
 ## 6. References
 
@@ -865,13 +792,10 @@ clients share it.
   — `crc32` and `crc32_octets`.
 - **Octet provider** —
   [Unsigned varints](Varint.ken.md)
-  — `Octet`, `MkOctet` and `encode`.
+  — `Octet`, `encode`, `octet_eq` and `octet_eq_self`.
 - **Comparison provider** —
   [Structural comparison](../../Core/Logic/Compare.ken.md)
   — `list_eq`.
-- **Boolean provider** —
-  [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
-  — `bool_and` and `bool_eq`.
 - **Collections providers** —
   [Derived collections](../../Data/Collections/Derived.ken.md)
   and [List length](../../Data/Collections/List.ken.md)
@@ -889,7 +813,7 @@ clients share it.
 1. **Public API.** `Recovery` with `Recovered`; the operations
    `encode_record`, `encode_log`, `append_record` and `recover`; and two
    checked laws, `recover_encode_log` and `recover_torn_tail`. The reader
-   steps, `octet_eq` and every proof step are private.
+   steps and every proof step are private.
 2. **Source map.**
 
    | Reader task | Section |
@@ -905,8 +829,8 @@ clients share it.
 3. **Derivation.** `List`, `Nat`, `Bool` and Varint's `Octet` are
    existing carriers. The layout is Frame's `frame` around Crc32's stored
    checksum. Recovery is recursion on a step count over Frame's
-   `unframe`, with the comparison built from `list_eq`, `bool_and` and
-   `bool_eq`. The proofs use `Refl`, `Proved`, `J`, `cong`, `sym`,
+   `unframe`, with the comparison built from `list_eq` and Varint's
+   `octet_eq`. The proofs use `Refl`, `Proved`, `J`, `cong`, `sym`,
    `trans`, the `list_append` and `add` laws, and Frame's
    `unframe_frame` and `frame_incomplete_prefix`.
 4. **Trusted-base delta.** Zero: both laws have checked proof bodies,

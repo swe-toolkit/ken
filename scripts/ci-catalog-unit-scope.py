@@ -18,6 +18,7 @@ PRIVATE_TESTS = frozenset({
     "modules::cat_protocol_encoding_public_export_tests::protocol_encoding_export_tables_are_exactly_the_public_api",
     "modules::cat_protocol_encoding_public_export_tests::crc32_export_table_is_exactly_the_public_api",
     "modules::cat_protocol_encoding_public_export_tests::record_log_export_table_is_exactly_the_public_api",
+    "modules::cat_protocol_http1_route_public_export_tests::route_export_table_is_exactly_the_public_api",
     "modules::cat_serialization_public_export_tests::json_text_export_table_is_exactly_the_public_api",
     "modules::cat_serialization_public_export_tests::json_number_text_export_table_is_exactly_the_public_api",
     "seal2_tests::producer_closure::catalog_source_root_confinement_certificate",
@@ -93,7 +94,7 @@ def assert_rejected(action):
 def self_test():
     base = {f"{BINARY} language_test"}
     gated = identities(CATALOG)
-    assert len(gated) == 14 and len(ALWAYS) == 11
+    assert len(gated) == 15 and len(ALWAYS) == 12
     on = base | gated
     for relevant in (False, True):
         expected = identities(selected_rows(relevant))
