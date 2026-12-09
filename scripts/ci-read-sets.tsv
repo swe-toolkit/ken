@@ -6,6 +6,8 @@ crates/ken-cli/tests/abi_s6_mapping_file_backed_native.rs	catalog/packages/	ken-
 crates/ken-cli/tests/abi_s6_mapping_surface_native.rs	catalog/packages/	ken-cli::abi_s6_mapping_surface_native
 crates/ken-cli/tests/cat_borrowed_lane_checked_type.rs	catalog/packages/	ken-cli::cat_borrowed_lane_checked_type
 crates/ken-cli/tests/cat_cli_resolution_report.rs	catalog/packages/	ken-cli::cat_cli_resolution_report
+crates/ken-cli/tests/cat_file_service.rs	catalog/packages/	ken-cli::cat_file_service
+crates/ken-cli/tests/cat_file_service.rs	examples/file_service/file_service.ken	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_ken_fmt.rs	catalog/	ken-cli::cat_ken_fmt
 crates/ken-cli/tests/cat_ken_fmt.rs	examples/rosetta/	ken-cli::cat_ken_fmt
 crates/ken-cli/tests/cat_kv_service_memory.rs	catalog/packages/	ken-cli::cat_kv_service_memory
