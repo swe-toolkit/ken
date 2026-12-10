@@ -15,6 +15,10 @@ pub(in crate::cranelift_backend) struct ClosureArgumentSpecializationId(pub(supe
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct StaticClosureKey {
     closure_origin: StaticOriginId,
+    /// The per-specialization worker of a closure that captures a static
+    /// formal of its enclosing declaration. The bare origin names a different
+    /// emission, so the key carries the specialized worker instead.
+    worker: Option<ClosureArgumentSpecializationId>,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -25,19 +29,52 @@ struct ClosureArgumentSpecializationKey {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::cranelift_backend) struct StaticClosureArgument {
+    /// A parameter position for a declaration specialization; a lexical
+    /// capture position for a capturing-closure worker.
     pub(in crate::cranelift_backend) position: u32,
     pub(in crate::cranelift_backend) closure_origin: StaticOriginId,
     pub(in crate::cranelift_backend) body_origin: StaticOriginId,
     pub(in crate::cranelift_backend) arity: u32,
+    /// The capture run the callee receives: the closure's own lexical captures,
+    /// or its specialized worker's ABI capture count when `worker` is present.
     pub(in crate::cranelift_backend) captures: u32,
+    pub(in crate::cranelift_backend) worker: Option<ClosureArgumentSpecializationId>,
+}
+
+/// What a specialization emits. Both scopes share one ABI arm: a static
+/// argument never becomes a word, and only its capture run crosses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum ClosureArgumentScope {
+    /// The declaration body, with static formals removed from the parameters.
+    Declaration,
+    /// A lexical closure inside the declaration specialization `context` that
+    /// captures one of its static formals. The worker's static capture slots
+    /// are replaced by the static argument's capture run.
+    CapturingClosure {
+        context: ClosureArgumentSpecializationId,
+        /// The source capture positions retained as ordinary words, in order.
+        retained: usize,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::cranelift_backend) struct PlannedClosureArgumentSpecialization {
     pub(in crate::cranelift_backend) id: ClosureArgumentSpecializationId,
     pub(in crate::cranelift_backend) original_owner: PredeclaredFunctionId,
+    /// The declaration's origin, or the defining origin of a capturing closure.
     pub(in crate::cranelift_backend) declaration_origin: StaticOriginId,
     pub(in crate::cranelift_backend) arguments: Vec<StaticClosureArgument>,
+    pub(in crate::cranelift_backend) scope: ClosureArgumentScope,
+}
+
+impl PlannedClosureArgumentSpecialization {
+    /// The declaration specialization whose static formals this unit sees.
+    pub(in crate::cranelift_backend) fn scope_context(&self) -> ClosureArgumentSpecializationId {
+        match self.scope {
+            ClosureArgumentScope::Declaration => self.id,
+            ClosureArgumentScope::CapturingClosure { context, .. } => context,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -50,7 +87,13 @@ pub(super) enum ClosureArgumentTarget {
 pub(super) struct ClosureArgumentPlan {
     pub(super) specializations: Vec<PlannedClosureArgumentSpecialization>,
     pub(super) static_declarations: BTreeSet<PredeclaredFunctionId>,
-    pub(super) targets: BTreeMap<StaticOriginId, ClosureArgumentTarget>,
+    /// Keyed by the emitting declaration specialization (`None` outside any)
+    /// and the call's declaration reference.
+    pub(super) targets: BTreeMap<(Option<ClosureArgumentSpecializationId>, StaticOriginId), ClosureArgumentTarget>,
+    /// Callee occurrences of admitted static formals: (declaration, formal).
+    pub(super) static_callees: BTreeMap<StaticOriginId, (StaticOriginId, u32)>,
+    /// Capturing-closure workers by (declaration specialization, defining origin).
+    pub(super) workers: BTreeMap<(ClosureArgumentSpecializationId, StaticOriginId), ClosureArgumentSpecializationId>,
     unresolved: Option<(StaticOriginId, u32)>,
 }
 use crate::RuntimeExpr;
@@ -69,15 +112,51 @@ struct FormalUses {
 enum Use {
     Callee,
     SelfArgument(usize),
-    Capture,
     Other,
+}
+
+/// The lexical scope a walked occurrence sits in. A closure body sees the
+/// declaration's formals only through the capture slots that hold them.
+#[derive(Clone)]
+enum FormalScope {
+    Declaration { arity: usize },
+    Closure { params: usize, captures: std::rc::Rc<Vec<Option<usize>>> },
+}
+
+impl FormalScope {
+    fn formal(&self, depth: usize, index: u32) -> Option<usize> {
+        let from_scope = (index as usize).checked_sub(depth)?;
+        match self {
+            Self::Declaration { arity } => formal_position(*arity, 0, from_scope as u32),
+            Self::Closure { params, captures } => {
+                captures.get(from_scope.checked_sub(*params)?).copied().flatten()
+            }
+        }
+    }
+}
+
+/// A lexical closure inside a declaration whose capture slots hold formals of
+/// that declaration, possibly through an enclosing closure's slot.
+#[derive(Clone, Debug)]
+struct CapturingClosure {
+    origin: StaticOriginId,
+    /// (capture position, declaration formal position)
+    slots: Vec<(u32, usize)>,
+}
+
+struct ClassifiedDeclaration {
+    parameters: Vec<u32>,
+    self_calls: BTreeSet<StaticOriginId>,
+    capturing: Vec<CapturingClosure>,
+    /// Callee `Var` occurrences of each formal, inside capturing closures too.
+    callees: Vec<(StaticOriginId, usize)>,
 }
 
 fn classify_declaration(
     plan: &StaticTransitionPlan<'_>,
     declaration_origin: StaticOriginId,
     symbol: &str,
-) -> Result<(Vec<u32>, BTreeSet<StaticOriginId>), CraneliftBackendError> {
+) -> Result<ClassifiedDeclaration, CraneliftBackendError> {
     let arity = match plan.planned_occurrence_expr(declaration_origin)? {
         RuntimeExpr::Closure { params, .. } | RuntimeExpr::LexicalClosure { params, .. } => {
             params.len()
@@ -85,19 +164,23 @@ fn classify_declaration(
         _ => return Err(planner_error("a callable declaration has no closure seed")),
     };
     let mut self_calls = BTreeSet::new();
+    let mut capturing = Vec::new();
+    let mut callees = Vec::new();
     let mut uses = vec![FormalUses::default(); arity];
     let body = plan.semantic.child_origin(declaration_origin, 0)?;
-    let mut work = vec![(body, 0, Use::Other)];
-    while let Some((origin, depth, role)) = work.pop() {
+    let mut work = vec![(body, 0, Use::Other, FormalScope::Declaration { arity })];
+    while let Some((origin, depth, role, scope)) = work.pop() {
         let expr = plan.planned_occurrence_expr(origin)?;
         let children = plan.semantic.child_origins(origin)?;
         match expr {
             RuntimeExpr::Var(index) => {
-                if let Some(position) = formal_position(arity, depth, *index) {
+                if let Some(position) = scope.formal(depth, *index) {
                     let uses = &mut uses[position];
                     match role {
-                        Use::Callee => uses.callee = true,
-                        Use::Capture => uses.captured = true,
+                        Use::Callee => {
+                            uses.callee = true;
+                            callees.push((origin, position));
+                        }
                         Use::SelfArgument(expected) if position == expected => {}
                         Use::SelfArgument(_) | Use::Other => uses.other = true,
                     }
@@ -113,7 +196,7 @@ fn classify_declaration(
                         uses.changed_self_argument |= !matches!(
                             args.get(position),
                             Some(RuntimeExpr::Var(index))
-                                if formal_position(arity, depth, *index) == Some(position)
+                                if scope.formal(depth, *index) == Some(position)
                         );
                     }
                 }
@@ -125,29 +208,31 @@ fn classify_declaration(
                     } else {
                         Use::Other
                     };
-                    work.push((child, depth, role));
+                    work.push((child, depth, role, scope.clone()));
                 }
             }
             RuntimeExpr::Let { .. } => {
-                work.push((plan.semantic.child_origin(origin, 0)?, depth, Use::Other));
+                work.push((plan.semantic.child_origin(origin, 0)?, depth, Use::Other, scope.clone()));
                 work.push((
                     plan.semantic.child_origin(origin, 1)?,
                     deeper(depth, 1)?,
                     Use::Other,
+                    scope,
                 ));
             }
             RuntimeExpr::Match { cases, .. } => {
-                work.push((plan.semantic.child_origin(origin, 0)?, depth, Use::Other));
+                work.push((plan.semantic.child_origin(origin, 0)?, depth, Use::Other, scope.clone()));
                 for (position, case) in cases.iter().enumerate() {
                     work.push((
                         plan.semantic.child_origin(origin, position + 1)?,
                         deeper(depth, case.binders)?,
                         Use::Other,
+                        scope.clone(),
                     ));
                 }
             }
             RuntimeExpr::ComputationalMatch { cases, .. } => {
-                work.push((plan.semantic.child_origin(origin, 0)?, depth, Use::Other));
+                work.push((plan.semantic.child_origin(origin, 0)?, depth, Use::Other, scope.clone()));
                 for (position, case) in cases.iter().enumerate() {
                     work.push((
                         plan.semantic.child_origin(origin, position + 1)?,
@@ -156,19 +241,42 @@ fn classify_declaration(
                             case.recursive_positions.len(),
                         )?,
                         Use::Other,
+                        scope.clone(),
                     ));
                 }
             }
             RuntimeExpr::Closure { .. } => {} // Symbolic captures are not lexical operands.
-            RuntimeExpr::LexicalClosure { .. } => {
-                // Child 0 is the body and does not see these formals. Each
-                // capture is evaluated here, before the new scope begins.
-                work.extend(
-                    children
-                        .iter()
-                        .skip(1)
-                        .map(|&child| (child, depth, Use::Capture)),
-                );
+            RuntimeExpr::LexicalClosure { params, .. } => {
+                // Child 0 is the body. Each capture is evaluated here, before
+                // the new scope begins. A capture that is exactly a formal
+                // carries that formal into the body's capture slot, so the body
+                // is walked with the slot mapped back to the formal.
+                let mut slots = Vec::with_capacity(children.len().saturating_sub(1));
+                for &child in children.iter().skip(1) {
+                    let formal = match plan.planned_occurrence_expr(child)? {
+                        RuntimeExpr::Var(index) => scope.formal(depth, *index),
+                        _ => None,
+                    };
+                    match formal {
+                        Some(position) => uses[position].captured = true,
+                        None => work.push((child, depth, Use::Other, scope.clone())),
+                    }
+                    slots.push(formal);
+                }
+                if slots.iter().any(Option::is_some) {
+                    capturing.push(CapturingClosure {
+                        origin,
+                        slots: slots.iter().enumerate().filter_map(|(slot, formal)| {
+                            formal.map(|formal| (slot as u32, formal))
+                        }).collect(),
+                    });
+                    work.push((
+                        children[0],
+                        0,
+                        Use::Other,
+                        FormalScope::Closure { params: params.len(), captures: std::rc::Rc::new(slots) },
+                    ));
+                }
             }
             RuntimeExpr::CheckedBracketFinalizer { .. }
             | RuntimeExpr::CheckedJoinSite { .. }
@@ -186,11 +294,20 @@ fn classify_declaration(
             | RuntimeExpr::ImportedDeclarationRef { .. }
             | RuntimeExpr::Effect { .. }
             | RuntimeExpr::Trap(_) => {
-                work.extend(children.iter().map(|&child| (child, depth, Use::Other)));
+                work.extend(children.iter().map(|&child| (child, depth, Use::Other, scope.clone())));
             }
         }
     }
-    Ok((classify_formals(symbol, uses)?, self_calls))
+    let parameters = classify_formals(symbol, uses)?;
+    // A closure capturing only dynamic formals is an ordinary closure.
+    let admitted = |formal: usize| parameters.iter().any(|&p| p as usize == formal);
+    capturing.retain_mut(|closure| {
+        closure.slots.retain(|&(_, formal)| admitted(formal));
+        !closure.slots.is_empty()
+    });
+    capturing.sort_by_key(|closure| closure.origin);
+    callees.retain(|&(_, formal)| admitted(formal));
+    Ok(ClassifiedDeclaration { parameters, self_calls, capturing, callees })
 }
 
 fn deeper(depth: usize, binders: usize) -> Result<usize, CraneliftBackendError> {
@@ -222,7 +339,10 @@ fn classify_formals(
                 format!("parameter {p} of {symbol} is not passed unchanged at a recursive call"),
             ));
         }
-        if uses.captured {
+        // Captured is admitted only when every occurrence reached through the
+        // capture slots is a callee or the unchanged self argument. A captured
+        // formal is never demoted to a dynamic value.
+        if uses.captured && uses.other {
             return Err(unsupported(
                 LoweringCause::Fragment,
                 "ClosureArgument",
@@ -238,6 +358,25 @@ fn classify_formals(
     Ok(admitted)
 }
 
+/// Upper bound on interned specializations. Nested capturing keys could
+/// otherwise grow without end through mutually passed closures.
+const MAX_CLOSURE_ARGUMENT_SPECIALIZATIONS: usize = 4096;
+
+struct StaticDeclaration {
+    declaration_origin: StaticOriginId,
+    owner: PredeclaredFunctionId,
+    classified: ClassifiedDeclaration,
+}
+
+/// A call whose static argument closures capture formals of the enclosing
+/// declaration. Its key is resolved once per specialization of that
+/// declaration.
+struct ContextCall<'s> {
+    reference: StaticOriginId,
+    callee: &'s StaticDeclaration,
+    arguments: Vec<(u32, StaticOriginId)>,
+}
+
 /// Resolve an unchanged formal or a concrete lexical site from the source
 /// occurrence tree, not from a symbol lookup or a lowered value.
 pub(super) fn plan_closure_arguments(
@@ -245,31 +384,53 @@ pub(super) fn plan_closure_arguments(
 ) -> Result<ClosureArgumentPlan, CraneliftBackendError> {
     let mut result = ClosureArgumentPlan::default();
     let mut callable = BTreeMap::new();
+    let mut closure_workers = BTreeMap::new();
     for descriptor in &plan.abi.descriptors {
-        if let AbiUnitDefinition::CallableDeclaration {
-            declaration_origin, ..
-        } = descriptor.definition
-        {
-            callable.insert(declaration_origin, descriptor.function);
+        match descriptor.definition {
+            AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } => {
+                callable.insert(declaration_origin, descriptor.function);
+            }
+            AbiUnitDefinition::ClosureBody {
+                defining_origin, provenance: AbiCaptureProvenance::Lexical,
+            } => {
+                if closure_workers.insert(defining_origin, descriptor.function).is_some() {
+                    closure_workers.insert(defining_origin, PredeclaredFunctionId(u32::MAX));
+                }
+            }
+            _ => {}
         }
     }
-    let mut static_targets = BTreeMap::new();
+    let mut static_targets: BTreeMap<&str, StaticDeclaration> = BTreeMap::new();
     // Complete classification before resolving any concrete call: R1/R3
     // cannot be shadowed by an earlier R2 from a different caller.
     for (symbol, &declaration_origin) in &plan.declaration_occurrences {
         let Some(&owner) = callable.get(&declaration_origin) else {
             continue;
         };
-        let (parameters, self_calls) = classify_declaration(plan, declaration_origin, symbol)?;
-        if !parameters.is_empty() {
+        let classified = classify_declaration(plan, declaration_origin, symbol)?;
+        if !classified.parameters.is_empty() {
             static_targets.insert(
                 symbol.as_str(),
-                (declaration_origin, owner, parameters, self_calls),
+                StaticDeclaration { declaration_origin, owner, classified },
             );
         }
     }
     if static_targets.is_empty() {
         return Ok(result);
+    }
+    for declaration in static_targets.values() {
+        for &(origin, formal) in &declaration.classified.callees {
+            result.static_callees.insert(origin, (declaration.declaration_origin, formal as u32));
+        }
+    }
+    // Each capturing closure belongs to the one declaration whose walk found it.
+    let mut capturing_owner = BTreeMap::new();
+    for declaration in static_targets.values() {
+        for closure in &declaration.classified.capturing {
+            if capturing_owner.insert(closure.origin, declaration.declaration_origin).is_some() {
+                return Err(planner_error("a capturing closure has two static declarations"));
+            }
+        }
     }
 
     let mut parents = vec![None; plan.source_occurrences.len()];
@@ -287,114 +448,250 @@ pub(super) fn plan_closure_arguments(
         }
     }
     let mut interner = BTreeMap::new();
+    let mut context_calls: BTreeMap<StaticOriginId, Vec<ContextCall<'_>>> = BTreeMap::new();
     'references: for occurrence in plan.source_occurrences.iter().flatten() {
         let RuntimeExpr::DeclarationRef { symbol } = occurrence.expr else {
             continue;
         };
-        let Some((declaration_origin, owner, parameters, self_calls)) =
-            static_targets.get(symbol.as_str())
-        else {
+        let Some(callee) = static_targets.get(symbol.as_str()) else {
             continue;
         };
+        let parameters = &callee.classified.parameters;
         let reference = occurrence.static_origin;
-        let target = if self_calls.contains(&reference) {
-            ClosureArgumentTarget::SelfForward
-        } else {
-            // Remember R2 rather than returning it: R4 must observe the
-            // per-owner plans before it can take precedence over it.
-            let mut unresolved = |position| {
-                result.unresolved.get_or_insert((*declaration_origin, position));
-            };
-            let call = match parents[reference.0 as usize] {
-                Some((parent, 0))
-                    if matches!(
-                        plan.planned_occurrence_expr(parent)?,
-                        RuntimeExpr::Call { .. }
-                    ) =>
-                {
-                    parent
-                }
-                _ => {
-                    unresolved(parameters[0]);
-                    continue;
-                }
-            };
-            let operands = plan.semantic.child_origins(call)?;
-            let mut arguments = Vec::with_capacity(parameters.len());
-            for &position in parameters {
-                let Some(&operand) = operands.get(1 + position as usize) else {
-                    unresolved(position);
-                    continue 'references;
-                };
-                let Some(closure_origin) = resolve_lexical_argument(plan, &parents, operand)?
-                else {
-                    unresolved(position);
-                    continue 'references;
-                };
-                arguments.push((position, StaticClosureKey { closure_origin }));
+        if callee.classified.self_calls.contains(&reference) {
+            result.targets.insert((None, reference), ClosureArgumentTarget::SelfForward);
+            continue;
+        }
+        // Remember R2 rather than returning it: R4 must observe the
+        // per-owner plans before it can take precedence over it.
+        let mut unresolved = |position| {
+            result.unresolved.get_or_insert((callee.declaration_origin, position));
+        };
+        let call = match parents[reference.0 as usize] {
+            Some((parent, 0))
+                if matches!(
+                    plan.planned_occurrence_expr(parent)?,
+                    RuntimeExpr::Call { .. }
+                ) =>
+            {
+                parent
             }
+            _ => {
+                unresolved(parameters[0]);
+                continue;
+            }
+        };
+        let operands = plan.semantic.child_origins(call)?;
+        let mut arguments = Vec::with_capacity(parameters.len());
+        let mut context = None;
+        for &position in parameters {
+            let Some(&operand) = operands.get(1 + position as usize) else {
+                unresolved(position);
+                continue 'references;
+            };
+            let Some(closure_origin) = resolve_lexical_argument(plan, &parents, operand)?
+            else {
+                unresolved(position);
+                continue 'references;
+            };
+            if let Some(&owner) = capturing_owner.get(&closure_origin) {
+                if context.replace(owner).is_some_and(|previous| previous != owner) {
+                    return Err(planner_error(
+                        "a closure argument call captures formals of two declarations",
+                    ));
+                }
+            }
+            arguments.push((position, closure_origin));
+        }
+        if let Some(owner) = context {
+            context_calls.entry(owner).or_default().push(ContextCall { reference, callee, arguments });
+            continue;
+        }
+        let key = ClosureArgumentSpecializationKey {
+            declaration_origin: callee.declaration_origin,
+            arguments: arguments.into_iter().map(|(position, closure_origin)| {
+                (position, StaticClosureKey { closure_origin, worker: None })
+            }).collect(),
+        };
+        let id = intern_declaration(plan, &mut result, &mut interner, callee, key)?;
+        result.targets.insert((None, reference), ClosureArgumentTarget::Interned(id));
+    }
+
+    // Each declaration specialization owns one worker per capturing closure,
+    // and resolves the calls whose static arguments those workers are. The
+    // population grows as nested keys intern further declarations.
+    let mut next = 0;
+    while next < result.specializations.len() {
+        let record = result.specializations[next].clone();
+        next += 1;
+        if record.scope != ClosureArgumentScope::Declaration {
+            continue;
+        }
+        let Some(declaration) = static_targets.values()
+            .find(|declaration| declaration.declaration_origin == record.declaration_origin)
+        else {
+            return Err(planner_error("closure argument specialization has no static declaration"));
+        };
+        for closure in &declaration.classified.capturing {
+            let owner = match closure_workers.get(&closure.origin) {
+                Some(&owner) if owner.0 != u32::MAX => owner,
+                _ => return Err(planner_error(
+                    "a closure capturing a static formal has no unique lexical worker",
+                )),
+            };
+            intern_capturing_worker(plan, &mut result, record.id, closure, owner)?;
+        }
+        for call in context_calls.get(&record.declaration_origin).into_iter().flatten() {
+            let arguments = call.arguments.iter().map(|&(position, closure_origin)| {
+                (position, StaticClosureKey {
+                    closure_origin,
+                    worker: result.workers.get(&(record.id, closure_origin)).copied(),
+                })
+            }).collect();
             let key = ClosureArgumentSpecializationKey {
-                declaration_origin: *declaration_origin,
+                declaration_origin: call.callee.declaration_origin,
                 arguments,
             };
-            let id = if let Some(&id) = interner.get(&key) {
-                id
-            } else {
-                let id = ClosureArgumentSpecializationId(
-                    u32::try_from(result.specializations.len()).map_err(|_| {
-                        planner_capacity_error("closure argument specialization identity exhausted")
-                    })?,
-                );
-                let arguments = key
-                    .arguments
-                    .iter()
-                    .map(|&(position, StaticClosureKey { closure_origin })| {
-                        let RuntimeExpr::LexicalClosure {
-                            params, captures, ..
-                        } = plan.planned_occurrence_expr(closure_origin)?
-                        else {
-                            return Err(planner_error(
-                                "closure argument key does not name a lexical closure",
-                            ));
-                        };
-                        Ok(StaticClosureArgument {
-                            position,
-                            closure_origin,
-                            body_origin: plan.semantic.child_origin(closure_origin, 0)?,
-                            arity: u32::try_from(params.len()).map_err(|_| {
-                                planner_capacity_error("closure argument arity exceeded")
-                            })?,
-                            captures: u32::try_from(captures.len()).map_err(|_| {
-                                planner_capacity_error("closure argument captures exceeded")
-                            })?,
-                        })
-                    })
-                    .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
-                result.static_declarations.insert(*owner);
-                result
-                    .specializations
-                    .push(PlannedClosureArgumentSpecialization {
-                        id,
-                        original_owner: *owner,
-                        declaration_origin: *declaration_origin,
-                        arguments,
-                    });
-                interner.insert(key, id);
-                id
-            };
-            ClosureArgumentTarget::Interned(id)
-        };
-        result.targets.insert(reference, target);
+            let id = intern_declaration(plan, &mut result, &mut interner, call.callee, key)?;
+            result.targets.insert((Some(record.id), call.reference), ClosureArgumentTarget::Interned(id));
+        }
     }
     // No concrete key means there is no emitting self-edge. Keep the raw
     // source graph intact for planning until the deferred refusal is issued.
-    result.targets.retain(|reference, target| {
+    let specialized = result.static_declarations.clone();
+    result.targets.retain(|(_, reference), target| {
         !matches!(target, ClosureArgumentTarget::SelfForward)
-            || static_targets.values().any(|(_, owner, _, self_calls)| {
-                result.static_declarations.contains(owner) && self_calls.contains(reference)
+            || static_targets.values().any(|declaration| {
+                specialized.contains(&declaration.owner)
+                    && declaration.classified.self_calls.contains(reference)
             })
     });
     Ok(result)
+}
+
+fn next_specialization_id(
+    result: &ClosureArgumentPlan,
+) -> Result<ClosureArgumentSpecializationId, CraneliftBackendError> {
+    if result.specializations.len() >= MAX_CLOSURE_ARGUMENT_SPECIALIZATIONS {
+        return Err(unsupported(
+            LoweringCause::Capacity,
+            "ClosureArgument",
+            "static closure argument specializations exceed the planner bound",
+        ));
+    }
+    Ok(ClosureArgumentSpecializationId(
+        u32::try_from(result.specializations.len()).map_err(|_| {
+            planner_capacity_error("closure argument specialization identity exhausted")
+        })?,
+    ))
+}
+
+fn intern_declaration(
+    plan: &StaticTransitionPlan<'_>,
+    result: &mut ClosureArgumentPlan,
+    interner: &mut BTreeMap<ClosureArgumentSpecializationKey, ClosureArgumentSpecializationId>,
+    callee: &StaticDeclaration,
+    key: ClosureArgumentSpecializationKey,
+) -> Result<ClosureArgumentSpecializationId, CraneliftBackendError> {
+    if let Some(&id) = interner.get(&key) {
+        return Ok(id);
+    }
+    let id = next_specialization_id(result)?;
+    let arguments = key
+        .arguments
+        .iter()
+        .map(|&(position, StaticClosureKey { closure_origin, worker })| {
+            let RuntimeExpr::LexicalClosure {
+                params, captures, ..
+            } = plan.planned_occurrence_expr(closure_origin)?
+            else {
+                return Err(planner_error(
+                    "closure argument key does not name a lexical closure",
+                ));
+            };
+            let captures = match worker {
+                None => u32::try_from(captures.len()).map_err(|_| {
+                    planner_capacity_error("closure argument captures exceeded")
+                })?,
+                Some(worker) => specialized_capture_count(result, worker)?,
+            };
+            Ok(StaticClosureArgument {
+                position,
+                closure_origin,
+                body_origin: plan.semantic.child_origin(closure_origin, 0)?,
+                arity: u32::try_from(params.len()).map_err(|_| {
+                    planner_capacity_error("closure argument arity exceeded")
+                })?,
+                captures,
+                worker,
+            })
+        })
+        .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+    result.static_declarations.insert(callee.owner);
+    result.specializations.push(PlannedClosureArgumentSpecialization {
+        id,
+        original_owner: callee.owner,
+        declaration_origin: callee.declaration_origin,
+        arguments,
+        scope: ClosureArgumentScope::Declaration,
+    });
+    interner.insert(key, id);
+    Ok(id)
+}
+
+/// The capture count a capturing-closure worker's ABI receives.
+fn specialized_capture_count(
+    result: &ClosureArgumentPlan,
+    worker: ClosureArgumentSpecializationId,
+) -> Result<u32, CraneliftBackendError> {
+    let record = result.specializations.get(worker.0 as usize)
+        .filter(|record| record.id == worker)
+        .ok_or_else(|| planner_error("unknown capturing closure worker"))?;
+    let ClosureArgumentScope::CapturingClosure { retained, .. } = record.scope else {
+        return Err(planner_error("a closure argument worker is not a capturing closure"));
+    };
+    record.arguments.iter().try_fold(
+        u32::try_from(retained).map_err(|_| planner_capacity_error("closure argument captures exceeded"))?,
+        |total, argument| total.checked_add(argument.captures)
+            .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted")),
+    )
+}
+
+fn intern_capturing_worker(
+    plan: &StaticTransitionPlan<'_>,
+    result: &mut ClosureArgumentPlan,
+    context: ClosureArgumentSpecializationId,
+    closure: &CapturingClosure,
+    owner: PredeclaredFunctionId,
+) -> Result<ClosureArgumentSpecializationId, CraneliftBackendError> {
+    if let Some(&id) = result.workers.get(&(context, closure.origin)) {
+        return Ok(id);
+    }
+    let RuntimeExpr::LexicalClosure { captures, .. } = plan.planned_occurrence_expr(closure.origin)? else {
+        return Err(planner_error("a capturing closure is not a lexical closure"));
+    };
+    let retained = captures.len().checked_sub(closure.slots.len())
+        .ok_or_else(|| planner_error("a capturing closure has more static slots than captures"))?;
+    let declaration = result.specializations.get(context.0 as usize)
+        .filter(|record| record.id == context)
+        .ok_or_else(|| planner_error("unknown capturing closure context"))?;
+    let arguments = closure.slots.iter().map(|&(slot, formal)| {
+        let argument = declaration.arguments.iter()
+            .find(|argument| argument.position as usize == formal)
+            .ok_or_else(|| planner_error("a static capture slot has no specialized argument"))?;
+        Ok(StaticClosureArgument { position: slot, ..argument.clone() })
+    }).collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+    let id = next_specialization_id(result)?;
+    result.static_declarations.insert(owner);
+    result.specializations.push(PlannedClosureArgumentSpecialization {
+        id,
+        original_owner: owner,
+        declaration_origin: closure.origin,
+        arguments,
+        scope: ClosureArgumentScope::CapturingClosure { context, retained },
+    });
+    result.workers.insert((context, closure.origin), id);
+    Ok(id)
 }
 
 fn resolve_lexical_argument(
@@ -490,16 +787,37 @@ impl StaticTransitionPlan<'_> {
         if let Some(owner) = continuations.chain(fusion).chain(responses)
             .chain(aggregates).chain(pending).flatten().find(|owner| excluded.contains(owner))
         {
-            let origin = self.closure_arguments.specializations.iter()
-                .find(|record| record.original_owner == owner)
-                .ok_or_else(|| planner_error("excluded closure argument owner has no specialization"))?
-                .declaration_origin;
-            let symbol = self.closure_argument_diagnostic_symbol(origin)?;
-            return Err(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
-                "an occurrence in {symbol} has a plan owned per declaration, which a closure-argument specialization does not own"
-            )));
+            return Err(self.closure_argument_owner_refusal(owner)?);
         }
         Ok(())
+    }
+
+    /// The refusal for a plan owned per declaration by a source emission that
+    /// a closure-argument specialization replaces. `None` when `owner` is not
+    /// replaced. Consumers that read such a plan before the owner validation
+    /// runs raise the same refusal at their point of use.
+    pub(super) fn excluded_closure_argument_owner(
+        &self,
+        owner: PredeclaredFunctionId,
+    ) -> Result<Option<CraneliftBackendError>, CraneliftBackendError> {
+        if !self.closure_arguments.static_declarations.contains(&owner) {
+            return Ok(None);
+        }
+        self.closure_argument_owner_refusal(owner).map(Some)
+    }
+
+    fn closure_argument_owner_refusal(
+        &self,
+        owner: PredeclaredFunctionId,
+    ) -> Result<CraneliftBackendError, CraneliftBackendError> {
+        let record = self.closure_arguments.specializations.iter()
+            .find(|record| record.original_owner == owner)
+            .ok_or_else(|| planner_error("excluded closure argument owner has no specialization"))?;
+        let origin = self.closure_argument_specialization(record.scope_context())?.declaration_origin;
+        let symbol = self.closure_argument_diagnostic_symbol(origin)?;
+        Ok(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
+            "an occurrence in {symbol} has a plan owned per declaration, which a closure-argument specialization does not own"
+        )))
     }
 
     pub(super) fn validate_closure_argument_resolution(&self) -> Result<(), CraneliftBackendError> {
@@ -534,6 +852,9 @@ impl StaticTransitionPlan<'_> {
             return Err(planner_error("closure argument worker edge has no specialized caller"));
         }
         self.closure_argument_specialization(id)?.arguments.iter().map(|argument| {
+            if let Some(worker) = argument.worker {
+                return Ok((argument.body_origin, self.closure_argument_function(worker)?));
+            }
             let mut workers = units.iter().filter(|unit| {
                 unit.body_occurrence() == argument.body_origin
                     && matches!(unit.definition(), AbiUnitDefinition::ClosureBody {
@@ -548,6 +869,148 @@ impl StaticTransitionPlan<'_> {
             }
             Ok((argument.body_origin, target.function()))
         }).collect()
+    }
+
+    /// The source capture position of capture `ordinal` in a static
+    /// argument's run. A specialized worker's run is its retained dynamic
+    /// captures followed by static runs, which have no source capture.
+    pub(in crate::cranelift_backend) fn closure_argument_capture_source(
+        &self,
+        argument: &StaticClosureArgument,
+        ordinal: usize,
+    ) -> Result<usize, CraneliftBackendError> {
+        let Some(worker) = argument.worker else { return Ok(ordinal) };
+        let record = self.closure_argument_specialization(worker)?;
+        (0..).filter(|position| !record.arguments.iter().any(|argument| argument.position as usize == *position))
+            .nth(ordinal)
+            .filter(|_| matches!(record.scope, ClosureArgumentScope::CapturingClosure { retained, .. } if ordinal < retained))
+            .ok_or_else(|| planner_error("a static capture run operand has no source capture"))
+    }
+
+    /// The workers a call of a static formal can reach: that formal's argument
+    /// worker in every specialization of its declaration. `None` when the
+    /// callee is not a static formal.
+    pub(in crate::cranelift_backend) fn static_formal_call_targets(
+        &self,
+        callee: StaticOriginId,
+    ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {
+        let Some(&(declaration, formal)) = self.closure_arguments.static_callees.get(&callee) else {
+            return Ok(None);
+        };
+        let mut targets = BTreeSet::new();
+        for record in &self.closure_arguments.specializations {
+            if record.scope != ClosureArgumentScope::Declaration || record.declaration_origin != declaration {
+                continue;
+            }
+            let caller = self.closure_argument_function(record.id)?;
+            for (body, target) in self.closure_argument_worker_edges(caller, record.id)? {
+                if record.arguments.iter().any(|argument| argument.position == formal && argument.body_origin == body) {
+                    targets.insert(target);
+                }
+            }
+        }
+        Ok(Some(targets))
+    }
+
+    /// The workers a curried call `p a… b…` reaches when `callee` is the
+    /// inner application `p a…` of a static formal whose argument body is a
+    /// lexical closure: that inner closure's worker in every specialization.
+    pub(in crate::cranelift_backend) fn static_formal_curried_call_targets(
+        &self,
+        callee: StaticOriginId,
+    ) -> Result<Option<BTreeSet<PredeclaredFunctionId>>, CraneliftBackendError> {
+        let RuntimeExpr::Call { .. } = self.planned_occurrence_expr(callee)? else { return Ok(None) };
+        let head = self.semantic.child_origin(callee, 0)?;
+        let Some(&(declaration, formal)) = self.closure_arguments.static_callees.get(&head) else {
+            return Ok(None);
+        };
+        let units = self.executable_units()?;
+        let mut targets = BTreeSet::new();
+        for record in &self.closure_arguments.specializations {
+            if record.scope != ClosureArgumentScope::Declaration || record.declaration_origin != declaration {
+                continue;
+            }
+            for argument in record.arguments.iter().filter(|argument| argument.position == formal) {
+                if argument.worker.is_some()
+                    || !matches!(self.planned_occurrence_expr(argument.body_origin)?, RuntimeExpr::LexicalClosure { .. })
+                {
+                    return Ok(None);
+                }
+                let mut inner = units.iter().filter(|unit| matches!(unit.definition(),
+                    AbiUnitDefinition::ClosureBody { defining_origin, provenance: AbiCaptureProvenance::Lexical }
+                        if defining_origin == argument.body_origin));
+                let (Some(unit), None) = (inner.next(), inner.next()) else { return Ok(None) };
+                targets.insert(unit.function());
+            }
+        }
+        Ok(Some(targets))
+    }
+
+    /// The emitted function of one specialization.
+    pub(in crate::cranelift_backend) fn closure_argument_function(
+        &self,
+        id: ClosureArgumentSpecializationId,
+    ) -> Result<PredeclaredFunctionId, CraneliftBackendError> {
+        self.abi.closure_argument_descriptors.get(id.0 as usize)
+            .filter(|descriptor| descriptor.definition
+                == AbiUnitDefinition::ClosureArgumentSpecialization { specialization: id })
+            .map(|descriptor| descriptor.function)
+            .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))
+    }
+
+    /// Body origin to specialized worker, for every capturing closure an
+    /// emission of `id` constructs or calls: the scope's own capturing
+    /// closures and the workers carried in by static arguments.
+    pub(in crate::cranelift_backend) fn closure_argument_worker_overrides(
+        &self,
+        id: ClosureArgumentSpecializationId,
+    ) -> Result<BTreeMap<StaticOriginId, ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        let record = self.closure_argument_specialization(id)?;
+        let context = record.scope_context();
+        let mut overrides = BTreeMap::new();
+        let mut insert = |body: StaticOriginId, worker| {
+            if overrides.insert(body, worker).is_some_and(|previous| previous != worker) {
+                return Err(planner_error("two capturing closure workers claim one body in an emission"));
+            }
+            Ok(())
+        };
+        for (&(owner, _), &worker) in &self.closure_arguments.workers {
+            if owner == context {
+                let body = self.semantic.child_origin(self.closure_argument_specialization(worker)?.declaration_origin, 0)?;
+                insert(body, worker)?;
+            }
+        }
+        for argument in &record.arguments {
+            if let Some(worker) = argument.worker {
+                insert(argument.body_origin, worker)?;
+            }
+        }
+        Ok(overrides)
+    }
+
+    /// Whether the emission `function` constructs `closure_origin` as a
+    /// capturing-closure worker of its own specialization.
+    pub(in crate::cranelift_backend) fn constructs_capturing_worker(
+        &self,
+        function: PredeclaredFunctionId,
+        closure_origin: StaticOriginId,
+    ) -> Result<bool, CraneliftBackendError> {
+        Ok(self.closure_argument_scope_of(function)?.is_some_and(|context| {
+            self.closure_arguments.workers.contains_key(&(context, closure_origin))
+        }))
+    }
+
+    /// The scope context of a specialized emission, if `function` is one.
+    pub(in crate::cranelift_backend) fn closure_argument_scope_of(
+        &self,
+        function: PredeclaredFunctionId,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        let Some(descriptor) = self.abi.closure_argument_descriptors.iter()
+            .find(|descriptor| descriptor.function == function) else { return Ok(None) };
+        let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = descriptor.definition else {
+            return Err(planner_error("closure argument descriptor has another definition"));
+        };
+        Ok(Some(self.closure_argument_specialization(specialization)?.scope_context()))
     }
 
     pub(in crate::cranelift_backend) fn closure_argument_specialization(

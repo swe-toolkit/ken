@@ -997,24 +997,64 @@ pub(super) fn install_closure_argument_abi(
         let base = abi.descriptors.get(record.original_owner.0 as usize).ok_or_else(|| {
             planner_error("closure argument source has no callable declaration ABI")
         })?;
-        if !matches!(base.definition, AbiUnitDefinition::CallableDeclaration { declaration_origin, .. }
-            if declaration_origin == record.declaration_origin)
-        {
-            return Err(planner_error("closure argument source ABI names the wrong declaration"));
-        }
-        let parameters = base.header.parameters.checked_sub(u32::try_from(record.arguments.len())
-            .map_err(|_| planner_capacity_error("closure argument count exhausted"))?)
-            .ok_or_else(|| planner_error("closure argument count exceeds declaration arity"))?;
-        let own_captures = base.header.captures;
-        let captures = record.arguments.iter().try_fold(own_captures, |total, argument| {
+        let run = record.arguments.iter().try_fold(0u32, |total, argument| {
             total.checked_add(argument.captures)
                 .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))
         })?;
         let start = abi.slots.len();
         let mut slots = Vec::new();
-        slots.extend((0..parameters).map(|ordinal| slot(AbiSlotKind::Parameter, AbiCarrier::ValueWord, ordinal)));
-        slots.extend(slot_slice(&abi.slots, base.slots)?.iter().copied().filter(|slot| slot.kind == AbiSlotKind::Capture));
-        slots.extend((own_captures..captures).map(|ordinal| slot(AbiSlotKind::Capture, AbiCarrier::ValueWord, ordinal)));
+        let (parameters, captures) = match record.scope {
+            super::closure_arguments::ClosureArgumentScope::Declaration => {
+                if !matches!(base.definition, AbiUnitDefinition::CallableDeclaration { declaration_origin, .. }
+                    if declaration_origin == record.declaration_origin)
+                {
+                    return Err(planner_error("closure argument source ABI names the wrong declaration"));
+                }
+                let parameters = base.header.parameters.checked_sub(u32::try_from(record.arguments.len())
+                    .map_err(|_| planner_capacity_error("closure argument count exhausted"))?)
+                    .ok_or_else(|| planner_error("closure argument count exceeds declaration arity"))?;
+                let own_captures = base.header.captures;
+                let captures = own_captures.checked_add(run)
+                    .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))?;
+                slots.extend((0..parameters).map(|ordinal| slot(AbiSlotKind::Parameter, AbiCarrier::ValueWord, ordinal)));
+                slots.extend(slot_slice(&abi.slots, base.slots)?.iter().copied().filter(|slot| slot.kind == AbiSlotKind::Capture));
+                slots.extend((own_captures..captures).map(|ordinal| slot(AbiSlotKind::Capture, AbiCarrier::ValueWord, ordinal)));
+                (parameters, captures)
+            }
+            // A capturing closure keeps its parameters and its dynamic
+            // captures in source order; each static capture slot is replaced
+            // by the static argument's capture run, appended after them.
+            super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
+                if !matches!(base.definition, AbiUnitDefinition::ClosureBody {
+                    defining_origin, provenance: AbiCaptureProvenance::Lexical,
+                } if defining_origin == record.declaration_origin)
+                {
+                    return Err(planner_error("capturing closure worker source ABI names the wrong closure"));
+                }
+                let static_slots = record.arguments.iter().map(|argument| argument.position).collect::<Vec<_>>();
+                let parameters = base.header.parameters;
+                let base_slots = slot_slice(&abi.slots, base.slots)?;
+                slots.extend(base_slots.iter().copied().filter(|slot| slot.kind == AbiSlotKind::Parameter));
+                let mut ordinal = 0u32;
+                for capture in base_slots.iter().filter(|slot| slot.kind == AbiSlotKind::Capture) {
+                    if static_slots.contains(&capture.ordinal) {
+                        continue;
+                    }
+                    slots.push(AbiSlot { ordinal, ..*capture });
+                    ordinal += 1;
+                }
+                if ordinal as usize != retained
+                    || base.header.captures.checked_sub(u32::try_from(static_slots.len())
+                        .map_err(|_| planner_capacity_error("closure argument count exhausted"))?) != Some(ordinal)
+                {
+                    return Err(planner_error("capturing closure worker retained captures disagree with its source ABI"));
+                }
+                let captures = ordinal.checked_add(run)
+                    .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))?;
+                slots.extend((ordinal..captures).map(|ordinal| slot(AbiSlotKind::Capture, AbiCarrier::ValueWord, ordinal)));
+                (parameters, captures)
+            }
+        };
         slots.extend(CONVENTION_SLOTS.map(|(kind, carrier)| slot(kind, carrier, 0)));
         let function = PredeclaredFunctionId(u32::try_from(abi.descriptors.len() + abi.closure_argument_descriptors.len())
             .map_err(|_| planner_capacity_error("closure argument unit identity exhausted"))?);

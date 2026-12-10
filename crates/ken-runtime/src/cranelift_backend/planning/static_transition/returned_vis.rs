@@ -639,6 +639,16 @@ impl StaticTransitionPlan<'_> {
                         })
                         .map(|edge| edge.callee())
                         .collect::<BTreeSet<_>>();
+                    // A call of an admitted static closure formal has no call
+                    // edge of its own. Its endpoints are the argument workers
+                    // the formal is bound to in each specialization.
+                    let targets = match targets.is_empty() {
+                        true => match self.static_formal_call_targets(callee)? {
+                            Some(targets) => targets,
+                            None => self.static_formal_curried_call_targets(callee)?.unwrap_or_default(),
+                        },
+                        false => targets,
+                    };
                     if targets.is_empty() {
                         return Err(planner_error(format!(
                             "returned-Vis generated Call at {origin:?} has an unknown endpoint",

@@ -1734,7 +1734,9 @@ impl<'a> Lowering<'a> {
                 for (index, value) in captures.into_iter().enumerate() {
                     let carried = match value {
                         LoweringOperand::Specialized(value) => {
-                            let origin = self.static_transition_plan.child_static_origin(planned.closure_origin, 1 + index)?;
+                            let source = self.static_transition_plan
+                                .closure_argument_capture_source(planned, index)?;
+                            let origin = self.static_transition_plan.child_static_origin(planned.closure_origin, 1 + source)?;
                             LoweringOperand::Carried(self.transfer_into_carrier(builder, origin, &value)?)
                         }
                         value => value,

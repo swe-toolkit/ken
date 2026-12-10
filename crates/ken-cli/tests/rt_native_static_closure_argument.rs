@@ -116,8 +116,8 @@ fn r12_mutual_recursion_through_a_carried_capture() {
     check_row("r12_mutual.ken", 5, None);
 }
 
-// Transition sentinels for this static-argument slice; revisit when the
-// native fragment admits replaced recursive arguments or nested static keys.
+// Transition sentinel for this static-argument slice; revisit when the
+// native fragment admits replaced recursive arguments.
 // K is zero-based formal position 2. Replacement must win over capture.
 #[test]
 fn r13_replaced_self_argument_refuses_before_capture() {
@@ -130,11 +130,48 @@ fn r13_replaced_self_argument_refuses_before_capture() {
     );
 }
 
+// Durable parity. A closure capturing a static formal is emitted as one worker
+// per specialization; its self-call forwards the formal unchanged, and the
+// closure is itself the static argument of another declaration.
 #[test]
-fn r14_nested_static_capture_refuses() {
+fn r14_nested_static_capture_matches_interpreter() {
+    check_row("r14_nested.ken", 6, None);
+}
+
+// Durable parity. Two nesting levels of capturing closures, each also
+// capturing a dynamic word, under two specializations whose static argument
+// carries a nonempty capture run in one and a literal in the other.
+#[test]
+fn r17_nested_capture_runs_match_interpreter() {
+    check_row("r17_nested_capture_run.ken", 27, None);
+}
+
+// Durable parity. A static argument that is a curried lambda is applied to
+// both of its arguments; the first application returns the inner closure.
+#[test]
+fn r18_curried_static_argument_matches_interpreter() {
+    check_row("r18_curried.ken", 15, None);
+}
+
+// Durable refusals. A captured static formal used as a value is never demoted
+// to a dynamic closure, and a replacement inside a capturing closure is still
+// a replaced recursive argument. K is zero-based formal position 2.
+#[test]
+fn r15_captured_static_formal_used_as_value_refuses() {
     check_row(
-        "r14_nested.ken",
-        6,
+        "r15_captured_value.ken",
+        8,
         Some("ClosureArgument: a closure capturing a static closure argument is not admitted"),
+    );
+}
+
+#[test]
+fn r16_replacement_inside_capturing_closure_refuses() {
+    check_row(
+        "r16_captured_replaced.ken",
+        6,
+        Some(
+            "ClosureArgument: parameter 2 of decl:native-program::go is not passed unchanged at a recursive call",
+        ),
     );
 }
