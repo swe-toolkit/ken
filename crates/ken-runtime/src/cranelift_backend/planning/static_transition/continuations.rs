@@ -3468,6 +3468,8 @@ fn pure_data_leaf(expr: &RuntimeExpr, env: &[ContinuationValueSourceAuthority]) 
 
 #[test]
 fn pure_data_leaf_requires_pure_constructor_fields() {
+    use ContinuationValueSourceAuthority::Open;
+
     let unit = RuntimeExpr::Construct {
         constructor: "MkUnit".into(),
         args: vec![],
@@ -3487,11 +3489,26 @@ fn pure_data_leaf_requires_pure_constructor_fields() {
         !pure_data_leaf(&construct(closure), &[]),
         "a lexical closure makes its enclosing constructor impure"
     );
+
+    let carrier = AbiCarrier::ValueWord;
+    let closed_parameter = ContinuationValueSourceAuthority::source(ContinuationSourceSlotAuthority {
+        coordinate: ContinuationSourceCoordinate::EntryAbi {
+            source_owner: PredeclaredFunctionId(0),
+            source_abi_position: 0,
+            source: ContinuationInputSource::Parameter,
+        },
+        carrier,
+        ownership: carrier.ownership(),
+        storage_owner: carrier.storage_owner(),
+        referent_affinity: slot_referent_affinity(carrier).unwrap(),
+    });
+    let field = construct(RuntimeExpr::Var(1));
     assert!(
-        !pure_data_leaf(
-            &construct(RuntimeExpr::Var(0)),
-            &[ContinuationValueSourceAuthority::Open],
-        ),
+        pure_data_leaf(&field, &[Open, closed_parameter]),
+        "a closed variable is pure data even with an earlier open slot"
+    );
+    assert!(
+        !pure_data_leaf(&field, &[Open, Open]),
         "an open variable makes its enclosing constructor impure"
     );
 }
