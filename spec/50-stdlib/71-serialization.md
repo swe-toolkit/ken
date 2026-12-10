@@ -916,3 +916,120 @@ reported a checked development on `2c0027504` at
 law bodies and the nine witnesses using only landed imports, with no
 new axiom, postulate, primitive or hole. It is scratch evidence, not a
 check of the public catalog module or an executed conformance seed.
+
+### 4.5 Encoding a body
+
+> **Status: DRAFT v0 (SPEC-DATA-JSON-BODY-ENCODE).** This subsection
+> specifies the encoder and its completion laws. The development
+> described below is scratch evidence, not catalog delivery.
+
+`Data.Serialization.JsonMembers` uses the same declarations and
+`Decoded` values for encoding and decoding. There is no separate
+response value carrier.
+
+```ken
+pub fn encode_body (specs : List MemberSpec) (values : List Decoded) : List Octet
+pub fn value_fits (shape : MemberShape) (v : JsonText) : Bool
+pub fn fits (specs : List MemberSpec) (values : List Decoded) : Bool
+pub fn distinct_names (specs : List MemberSpec) : Bool
+
+pub fn natural_digits (n : Nat) : List Octet
+pub fn natural_value (n : Nat) : JsonText
+pub fn digits_value (ds : List Octet) : Nat
+```
+
+`encode_body` pairs the declarations and values from the front, stopping
+when either list ends. For each pair, `Present v` contributes the member
+with the declared name and unchanged value `v`; `Absent` contributes no
+member, not a member with value `TextNull`. The members stay in declaration
+order. The result is `JsonText.render` (§2.3) of `TextObject` with just
+those members. With no members it renders `{}`.
+
+Encoding is total. It does not validate shapes or requiredness, and it
+does not collapse duplicate names. Outside the round-trip premises below,
+encoding still returns octets; neither valid text nor successful decoding
+is promised. In particular, `render` can copy an ill-formed number spelling.
+
+- `value_fits shape v` is `True` exactly when both `text_well_formed v`
+  (§2.3) and the shape test (§4.1) are `True`. A matching outer shape
+  alone does not suffice.
+- `fits specs values` is `True` exactly when the lists have equal
+  length, each `Present v` passes `value_fits` for its declaration's
+  shape, and each `Absent` is paired with `MemberOptional`. The two
+  empty lists fit.
+- `distinct_names specs` is `True` exactly when no two declarations
+  have equal name octet lists. This tests the whole declaration list,
+  including declarations paired with `Absent`. It is independent of `fits`.
+
+`natural_digits n` gives the canonical unsigned ASCII decimal spelling
+of the natural `n`, most significant digit first: `0` for zero, and no
+leading zero for a positive number. It emits no sign, fraction or exponent.
+`natural_value n` is `TextNumber (natural_digits n)`.
+
+`digits_value` reads the decimal digit values left to right. Start with
+`Zero`; for each octet, multiply the running value by ten and add the
+unsigned value of that octet's low four bits. This gives the decimal value
+on ASCII digits. The operation is total, including `Zero` on an empty
+list, and does not validate that its input consists of digit octets.
+
+#### Completion laws
+
+The following public theorems need checked bodies with no change to the
+exact trusted identity set. `IsTrue` is the predicate from
+`Core.Classes.LawfulClasses`.
+
+1. `encode_body_round_trip` lets an endpoint recover the exact positional
+   values it encoded, including absent slots. The law assumes both distinct
+   names and fitting values; the encoder does not enforce them.
+2. `natural_fits` lets a caller fill a `ShapeNatural` slot from a `Nat`:
+   the generated number is both well formed and of that shape.
+3. `natural_digits_value` guarantees that the spelling preserves the
+   input natural, not just that it is accepted as a natural spelling.
+   Together with `natural_fits`, this rules out writing non-digit octets
+   with matching low bits or writing a fixed valid number for every input.
+
+```ken
+pub theorem encode_body_round_trip
+      (specs : List MemberSpec)
+      (values : List Decoded)
+      (distinct : IsTrue (distinct_names specs))
+      (fitting : IsTrue (fits specs values))
+    : Equal Decoding
+        (decode_body specs (encode_body specs values))
+        (Ok BodyRefusal (List Decoded) values)
+
+pub theorem natural_fits (n : Nat)
+  : IsTrue (value_fits ShapeNatural (natural_value n))
+
+pub theorem natural_digits_value (n : Nat)
+  : Equal Nat (digits_value (natural_digits n)) n
+```
+
+#### Behavioral witnesses and evidence
+
+Compare encoded octets directly as well as checking round trips. Decoding
+alone can miss reordered members because it returns values in declaration
+order. The following are requirements, not executed conformance results.
+
+| Probe | Required behavior |
+|---|---|
+| `natural_digits` at 0, 9, 10, 12 and 100 | Literal octets `0`, `9`, `10`, `12` and `100` respectively. |
+| `digits_value (natural_digits 100)` | The natural 100. In particular, a constant-`0` spelling is accepted as a natural but fails this value observation. |
+| `digits_value` on `[]` and on `[0x31, 0x3A]` | `Zero` and the natural 20, respectively. The latter uses low-bit values 1 and 10; it is not a validation result. |
+| Required `a: ShapeNatural`, optional `b: ShapeAny`; values `[Present (natural_value 12), Absent]` | Exact octets `{"a":12}`, not a member `b` with `null`. |
+| In order, required `z: ShapeNatural`, optional `m: ShapeAny`, required `a: ShapeAny`; values `[Present (natural_value 12), Absent, Present TextNull]` | Exact octets `{"z":12,"a":null}`. Decoding with the same declarations returns those three slots, not a present `null` at `m`. |
+| Required `a: ShapeAny` with `Absent`, or no values | `fits` is `False` in each case; `encode_body` still emits `{}`. |
+| No declarations with `[Present TextNull]` | `fits` is `False`; the unpaired value emits no member. |
+| Required `a: ShapeNatural`, value `Present TextNull` | Shape mismatch makes `fits` `False`; encoding still emits `{"a":null}`. |
+| `value_fits ShapeAny` on `TextNumber` with spelling `01` | `False` even though the outer shape passes. |
+| Two declarations named `a`, both optional `ShapeAny`, paired with `[Absent, Absent]` | `fits` is `True` but `distinct_names` is `False`; the round-trip law does not apply. |
+| The same duplicate declarations paired with `[Present TextNull, Present (natural_value 12)]` | Exact octets `{"a":null,"a":12}`; encoding neither refuses nor collapses the duplicate. |
+
+Architect AC-0 (`evt_g71bm0ratj6q`) reports a check with rc 0 on
+`1fb134288` for the scratch module at
+`bf47eb579:ac0/SPEC-DATA-JSON-BODY-ENCODE/JsonMembers.checked.ken.md`.
+It checked all three law bodies and the closed natural and encoder
+witnesses without a new axiom, postulate or hole. The constant-`0`
+mutation kept `natural_fits` but was rejected at `natural_digits_value`.
+This does not check the catalog increment, client migration, or a
+conformance seed on the later Spec base.
