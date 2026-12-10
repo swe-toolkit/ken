@@ -53,6 +53,32 @@ fn assert_native_parity(file: &str, expected: i32) {
     assert_eq!(native.stderr, interpreted.stderr, "{file}: stderr");
 }
 
+// Durable invariant (42 §3.3). MEASURED: p5 exits 33 with identical streams
+// in both executors. CLAIMED: the interpreter uses constructor arity without
+// retyping the open motive even when its IH is dead. THE GAP: p4 separately
+// observes the live lifted IH; these do not cover every recursive shape.
+#[test]
+fn open_nested_motive_with_unused_ih_matches_native() {
+    assert_native_parity("p5_openret_noih.ken", 33);
+}
+
+// Durable invariant (42 §3.3). MEASURED: p4 selects the recursive result of
+// the One element and exits 33 in both executors. CLAIMED: the interpreter
+// can realize the live Former IH in an open motive using the checked binder.
+// THE GAP: only this checked Bag support choice and this input execute.
+#[test]
+fn open_nested_motive_with_live_lifted_ih_matches_native() {
+    assert_native_parity("p4_openret.ken", 33);
+}
+
+// Durable control (42 §3.3). MEASURED: c5 returns 33 in both executors.
+// CLAIMED: the arity change preserves the closed-result case. THE GAP:
+// the row does not require the live Former lift used by p4.
+#[test]
+fn closed_nested_motive_with_unused_ih_still_matches_native() {
+    assert_native_parity("c5.ken", 33);
+}
+
 // Transition sentinel: retire when source-machine Match admits borrowed
 // scrutinees under their own continuations (Architect evt_1926189q92qg5).
 // MEASURED: exact input-dependent r3in reaches ObjectEmission and refuses

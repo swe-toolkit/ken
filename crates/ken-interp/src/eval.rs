@@ -72,8 +72,7 @@ mod target_abi_tests {
 }
 use ken_kernel::env::{AllSupportSort, Decl, GlobalEnv, PrimReduction};
 use ken_kernel::inductive::{
-    all_support_evidence_positions, method_type, peel_app, peel_pi, recursive_shapes,
-    RecursiveShape,
+    all_support_evidence_positions, peel_app, recursive_shapes, RecursiveShape,
 };
 use ken_kernel::term::{GlobalId, Level, Term};
 use ken_runtime::{InternResult, Sign as RtSign, Store, Value as RtValue};
@@ -819,11 +818,11 @@ mod nested_lift_coordinate_tests {
     }
 
     #[test]
-    fn direct_lift_refuses_mismatched_parameterized_host_before_method_type() {
+    fn direct_lift_refuses_mismatched_parameterized_host_before_elim() {
         // Promise class: durable invariant. MEASURED: the positive constructor
         // reaches the selected method, while a parameterized foreign host at
         // the same Direct seam becomes Neutral. CLAIMED: a host/family
-        // mismatch cannot forward wrong parameters to method_type. THE GAP:
+        // mismatch cannot enter the guest eliminator. THE GAP:
         // the NC14 recursive-Bag witness separately proves that a valid Former
         // recursion does not get mistaken for this mismatch.
         let mut globals = GlobalEnv::new();

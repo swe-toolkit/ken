@@ -851,18 +851,17 @@ fn elim_step<'a>(
             let m = ind.params.len();
             let ctor_decl = &ind.constructors[k];
             let n_specific = args.len().saturating_sub(m);
-            let (level_args, params, motive, methods) = cx.parts();
+            let (_, _, _, methods) = cx.parts();
 
             let shapes = match recursive_shapes(globals, ctor_decl, cx.fam, m) {
                 Ok(shapes) => shapes,
                 Err(_) => return Ctl::Return(EvalVal::Neutral),
             };
-            let method_ty = match method_type(globals, ind, k, motive, params, level_args) {
-                Ok(method_ty) => method_ty,
-                Err(_) => return Ctl::Return(EvalVal::Neutral),
-            };
-            let (method_domains, _) = peel_pi(&method_ty);
-            if method_domains.len() != n_specific + shapes.len() {
+            // The method telescope is one binder per constructor field, then
+            // one IH per recursive shape (`method_type_in`). Neither count
+            // depends on the motive, so the arity check needs no typing
+            // context for it.
+            if n_specific != ctor_decl.args.len() {
                 return Ctl::Return(EvalVal::Neutral);
             }
 
@@ -891,14 +890,7 @@ fn elim_step<'a>(
                     ihs.push(IhJob::Abort);
                     break;
                 };
-                let ih_type = &method_domains[n_specific + j];
-                let (ih_head, _) = peel_app(ih_type);
-                let support_sort = match ih_head {
-                    Term::IndFormer { id, .. } => {
-                        globals.all_support_origin(id).map(|(_, _, sort)| sort)
-                    }
-                    _ => None,
-                };
+                let support_sort = ih_support_sort(ih_region, j, &shape.shape, globals);
                 ihs.push(IhJob::Lift(Rc::new(shape.shape), rec_arg, support_sort));
             }
             ihs.reverse();
@@ -917,6 +909,41 @@ fn elim_step<'a>(
             Ctl::Eval(env, method)
         }
         _ => Ctl::Return(EvalVal::Neutral),
+    }
+}
+
+/// The support sort of the `j`-th IH (0 = outermost) of a checked method,
+/// read from the head former of that IH binder's domain. The kernel checks
+/// each method binder's domain against the method type by conversion
+/// (`check.rs`, `Term::Lam` against `Term::Pi`), so this is the support
+/// family that `method_type_in` chose in the motive's own context. The
+/// interpreter holds values, not that context, which is why it does not
+/// rebuild the method type. Any other shape gives `None`, and the `Former`
+/// lift then returns `Neutral`.
+fn ih_support_sort(
+    ih_region: &Term,
+    j: usize,
+    shape: &RecursiveShape,
+    globals: &GlobalEnv,
+) -> Option<AllSupportSort> {
+    let mut binder = ih_region;
+    for _ in 0..j {
+        let Term::Lam(_, body) = binder else {
+            return None;
+        };
+        binder = body;
+    }
+    let Term::Lam(domain, _) = binder else {
+        return None;
+    };
+    let (head, _) = peel_app(domain);
+    let Term::IndFormer { id, .. } = head else {
+        return None;
+    };
+    let (host, _, sort) = globals.all_support_origin(id)?;
+    match shape {
+        RecursiveShape::Former { former, .. } if *former == host => Some(sort),
+        _ => None,
     }
 }
 
