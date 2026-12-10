@@ -15,11 +15,9 @@ import Application.Service.Connection (Wire, visible, visible_text)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 "#;
 
-// The accepted client of the seed. The kernel reduces both the predicate and
-// the conversion. One departure from the seed text: the two order rows are
-// closed by `Refl` at `List Octet`, because `Proved` does not discharge an
-// equality of two non-empty lists (K0004) and `Refl` is not accepted against
-// the `Wire` alias ("Refl expects an `Eq`-shaped goal"). The claim is the same.
+// The accepted client of the seed, as corrected by its erratum (a3a34681d):
+// the two non-empty order rows are closed by `Refl` at `List Octet`. The
+// kernel reduces both the predicate and the conversion.
 const SEED_CLIENT: &str = r#"
 const text_empty : String = ""
 const text_forward : String = " A~"
@@ -71,9 +69,17 @@ fn env_with_imports() -> ElabEnv {
     env
 }
 
+/// The stated stack for every row: a provisioned baseline, not a depth
+/// claim. Measured on this file's rows (dev profile, `Builder::stack_size`,
+/// `RUST_MIN_STACK` unset), as largest overflowing / smallest passing size:
+/// seed client 2 / 3 MiB, proof refusal 1 / 2 MiB, evaluation sweep
+/// 3 / 4 MiB. The deepest row needs at most 4 MiB; 32 MiB is 8x that, which
+/// absorbs frame-size drift between compiler versions and profiles.
+const STACK_BYTES: usize = 32 * 1024 * 1024;
+
 fn on_stated_stack(body: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
-        .stack_size(256 * 1024 * 1024)
+        .stack_size(STACK_BYTES)
         .spawn(body)
         .expect("spawn the stated-stack thread")
         .join()
