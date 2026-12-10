@@ -1,0 +1,37 @@
+program capabilities FS APartial
+
+import Application.Service.Connection (from_host, to_host)
+import Capability.Console.Text (print_line)
+import Capability.Process.Exit (host_program, host_pure)
+
+const bytes0 : Bytes = bytes_encode "a9-bC+De_0z?FG!x"
+const bytes1 : Bytes = bytes_concat bytes0 bytes0
+const bytes2 : Bytes = bytes_concat bytes1 bytes1
+const bytes3 : Bytes = bytes_concat bytes2 bytes2
+const bytes4 : Bytes = bytes_concat bytes3 bytes3
+const bytes5 : Bytes = bytes_concat bytes4 bytes4
+const bytes6 : Bytes = bytes_concat bytes5 bytes5
+const bytes7 : Bytes = bytes_concat bytes6 bytes6
+const bytes8 : Bytes = bytes_concat bytes7 bytes7
+const bytes9 : Bytes = bytes_concat bytes8 bytes8
+const bytes10 : Bytes = bytes_concat bytes9 bytes9
+const bytes11 : Bytes = bytes_concat bytes10 bytes10
+const bytes12 : Bytes = bytes_concat bytes11 bytes11
+const bytes13 : Bytes = bytes_concat bytes12 bytes12
+const bytes14 : Bytes = bytes_concat bytes13 bytes13
+const bytes15 : Bytes = bytes_concat bytes14 bytes14
+const bytes16 : Bytes = bytes_concat bytes15 bytes15
+
+fn round_trip (bytes : Bytes) : Option (List UInt8) =
+  to_host (from_host (bytes_to_list bytes))
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode visits [Console] =
+  match round_trip bytes16 {
+    None ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
+    Some bytes ↦
+      match bytes_decode (list_to_bytes bytes) {
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 2);
+        Ok text ↦ host_program APartial (print_line text)
+      }
+  }

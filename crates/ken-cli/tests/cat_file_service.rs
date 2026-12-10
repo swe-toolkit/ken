@@ -595,8 +595,6 @@ fn idle_close_counts_from_the_last_receipt() {
 /// rows in ken-interp (`eval::stack_tests`) carry the length-independence.
 #[test]
 fn connection_round_trips_one_mib_of_octets() {
-    use std::fmt::Write as _;
-
     // The interpreter evaluates this round trip at about 0.9 ms per octet in
     // a debug build, the same rate before and after the heap-continuation
     // change (2048 octets: 1.83 s before, 1.81 s after, in-process), and the
@@ -604,52 +602,23 @@ fn connection_round_trips_one_mib_of_octets() {
     // slower shared runner; the row is a liveness bound, not a performance
     // claim.
     const DEADLINE: Duration = Duration::from_secs(3600);
+    // The fixture doubles `bytes_encode PATTERN` DOUBLINGS times and prints
+    // the round trip of the result. It lives in the repository because
+    // `ken run` finds the catalog from the source file's own ancestors: a
+    // program written to a temporary directory resolves no catalog at all
+    // on a CI runner, and locally resolves whichever checkout encloses
+    // TMPDIR, not this one.
     const PATTERN: &str = "a9-bC+De_0z?FG!x";
     const DOUBLINGS: u32 = 16;
-    let mut source = format!(
-        r#"program capabilities FS APartial
-
-import Application.Service.Connection (from_host, to_host)
-import Capability.Console.Text (print_line)
-import Capability.Process.Exit (host_program, host_pure)
-
-const bytes0 : Bytes = bytes_encode "{PATTERN}"
-"#
-    );
-    for n in 1..=DOUBLINGS {
-        let prev = n - 1;
-        writeln!(
-            source,
-            "const bytes{n} : Bytes = bytes_concat bytes{prev} bytes{prev}"
-        )
-        .unwrap();
-    }
-    source.push_str(&format!(
-        r#"
-fn round_trip (bytes : Bytes) : Option (List UInt8) =
-  to_host (from_host (bytes_to_list bytes))
-
-proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
-    : HostIO APartial ExitCode visits [Console] =
-  match round_trip bytes{DOUBLINGS} {{
-    None ↦ host_pure APartial ExitCode (ExitCode.Failure 1);
-    Some bytes ↦
-      match bytes_decode (list_to_bytes bytes) {{
-        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 2);
-        Ok text ↦ host_program APartial (print_line text)
-      }}
-  }}
-"#
-    ));
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cat_connection_round_trip.ken");
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("connection.ken");
     let stdout = temp.path().join("stdout");
     let stderr = temp.path().join("stderr");
-    fs::write(&path, source).unwrap();
     let started = Instant::now();
     let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
         .arg("run")
-        .arg(&path)
+        .arg(&source)
         .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .process_group(0)
         .env_remove("RUST_MIN_STACK")
