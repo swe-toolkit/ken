@@ -7,7 +7,7 @@ size: L
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE]
-blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
+blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR, RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-PLAN-OWNERSHIP]
 github: null
 origin: "Architect CASE-SPLIT AC-0 evt_1c2jvbhnz24zn (line_service clause struck: passes erasure once BRACKET-BIND lands; next wall ClosureArgument N0001, outside that WP). Steward L1 runway, 2026-12-10."
 ---
@@ -49,12 +49,28 @@ as a value inside a capturing closure, p changed at a self-call, and the
 
 - **AC-0 (D0, Architect).** The exact N0001 text and site, the arm that
   admits it, and which closure-argument shapes keep refusing.
-- **AC-1.** line_service builds, with exec = run on the existing
-  behaviour rows, or refuses with a named product refusal past both
-  walls (the capture N0001 and the returned-Vis N0002). An internal
-  invariant text does not satisfy AC-1. Reverting the arm returns the
-  sentinel to the N0001 text from AC-0; restore byte-identically.
+- **AC-1 (amended, Architect `evt_7p334sx41gtsh` on QA block
+  `evt_34bd5t8z5255v`).** line_service builds, with exec = run on the
+  existing behaviour rows, or refuses with a named product refusal at its
+  next first error past the capture N0001. Measured at `cf1d2ad39`: the
+  ClosureArgument refusal "an occurrence in decl:native-program::run_actions
+  has a plan owned per declaration, which a closure-argument
+  specialization does not own", raised in boundary-continuation result
+  authorization. The returned-Vis N0002 is not reached on line_service and
+  is not claimed. An internal invariant text does not satisfy AC-1.
+  Reverting the arm returns the sentinel to the AC-0 capture N0001.
+  Reverting only the early owner refusal yields the internal N0003, so the
+  early refusal is the product text. Restore byte-identically.
 - **AC-2.** Touched targets pass by name; Full CI green.
+
+## §1b inventory
+
+Hard stops on this WP: 1 (`evt_7p334sx41gtsh`).
+
+1. Boundary-continuation result proof owned per declaration by
+   `run_actions`, which closure-argument specializations replace; no
+   specialization owns it. Keyed on the per-declaration emission owner.
+   Successor: RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-PLAN-OWNERSHIP.
 
 ## Stop conditions
 

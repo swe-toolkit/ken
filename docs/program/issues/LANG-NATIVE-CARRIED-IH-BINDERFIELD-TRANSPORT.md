@@ -1,9 +1,9 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT
-title: "A carried-loop IH stored into a host-effect constructor field (the BinderField seats (1714,1)/(1720,1) and (791,1)/(797,1) on px10 argv_pipe) still seals to trap 77, because the checked-IH environment transport only issues for continuation units and carried-loop eliminators are not continuation units. Reuse the checked-IH functional representation, with the NONTAIL carried recursor unit as its static target"
+title: "A carried-loop IH stored into a host-effect constructor field (the BinderField seats (1714,1)/(1720,1) and (791,1)/(797,1) on px10 argv_pipe) still seals to trap 77, because the checked-IH environment transport only issues for continuation units and carried-loop eliminators are not continuation units. Declare a unit for a specialization-owned carried eliminator under its own owner kind, and reuse the checked-IH functional representation with that unit as its static target"
 status: ready
 owner: language
-size: M
+size: L
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL]
@@ -40,6 +40,11 @@ run with exec = run. No trap 77 seal remains for those seats.
   `plan.continuation_units()` with a `checked_ih_coordinate_run` and a
   `KCallPlacement::Transported` destination. The 1714 and 791
   eliminators are carried-loop eliminators, outside that population.
+- **Both px10 keys have no unit (Architect AC-0 `evt_4r3ss2ym22sr0`,
+  NONTAIL `e82457262`).** `CarriedRecursorKey{origin: 1704 | 791}` are
+  ineligible (`EmissionOwnerNotPredeclared`): their case bodies emit under
+  `Specialization(13)` and `Specialization(12)` (eligibility ruling
+  `evt_2kkk91e06fzfx`; `px10_plan_census_tests.rs:248`).
 - **Rejected:** an invocation-local record stored into the aggregate.
   It escapes the invocation, and the transport rejects it with
   `source_record.meet > parent_record.meet`.
@@ -48,12 +53,22 @@ run with exec = run. No trap 77 seal remains for those seats.
 
 ## Acceptance
 
-- **AC-0 (D0, Architect, before code).** Can the continuation-unit plane
-  (`checked_ih_coordinate_run`, K-call placement,
-  `CheckedIhCapturedEnvironment`) issue for a declared carried recursor
-  unit without changing the `OrientedSubcontinuationPlanV1` or
-  `CheckedComputationalIHCallTemplateV1` bytes? Changing either is a
-  durable-format stop.
+- **AC-0 (answered, Architect `evt_4r3ss2ym22sr0`).** Bytes: no change
+  needed; the plane's records are planner-internal and the stored IH
+  needs no `CheckedComputationalIHCallTemplateV1`. Enabler: absent, so
+  deliverable 0 declares a unit for a specialization-owned carried
+  eliminator under its own owner kind, keyed by (key, enclosing
+  specialization), with every owner-keyed fact for its subtree issued
+  under that owner; the plane generalizes from continuation
+  specializations to a unit sum; the descriptor keeps the lexical
+  environment's per-binding source authority, not its length (design
+  items 3a-3c).
+- **AC-0b (D0 part 2, before code).** On `e82457262`, for the G-argv and
+  live rows, the implementer lists each `ineligible_carried_recursors`
+  entry with reason and owner, and per key every owner-keyed fact issued
+  for an origin in its subtree under `Specialization(s)`, by family. The
+  Architect rules the owner-kind design on it. A family outside the five
+  in `evt_2kkk91e06fzfx`, or more than the two keys, grows the size.
 - **AC-1.** At G-argv `u3:76` and live alternate `u3:74`, none of the
   eight seals records `CarriedLoopBinderFieldSealed`, and both rows
   native-build and match `ken run` in stdout, stderr and status.
@@ -77,6 +92,9 @@ run with exec = run. No trap 77 seal remains for those seats.
 
 ## Stop conditions
 
-- AC-0 needs a change to either durable plan or template byte format.
-- A row passes only by jumping to the loop, or by an invocation-local
-  record stored into the aggregate.
+- A change to either durable plan or template byte format, including a
+  driver application that needs a `CheckedComputationalIHCallTemplateV1`.
+- Issuing needs a `PredeclaredFunctionId` for a specialization-owned
+  body (`continuations.rs:93`).
+- A row passes only by jumping to the loop, a closure carrier, or an
+  invocation-local record stored into the aggregate.
