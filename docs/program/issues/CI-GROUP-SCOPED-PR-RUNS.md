@@ -92,6 +92,20 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   in proportion.
 - **Backstop.** A `push` run on `main`, concurrency `ci-main-backstop`,
   `cancel-in-progress: false`. It reports and does not gate.
+- **#5883 M5 classes (Architect `evt_52gk3wcqhg39j`).** A1: an
+  unfinished known syscall (`= ?`) keeps its attempted reads. A2: an
+  identity-free `???` record is discharged only on a recorded group exit
+  of a known thread group with no later syscall for that TID; otherwise it
+  fails closed. B: an in-checkout ENOENT/ENOTDIR probe is covered by a
+  content prefix or an owner `membership(D)` row for the exact deepest
+  existing tracked ancestor D. C: `RUSTC_WRAPPER` is set only on the build
+  steps it times, never inherited by test processes.
+- **Scope amendment (Steward `evt_7f0gkmzq9tg65`).** One test-only edit
+  outside the tool tree, in the same candidate for semantic atomicity:
+  the `px11_live_px10_child_has_no_parent_socket_descriptors` body in
+  `crates/ken-host/src/net_v1.rs` waits for one stdout readiness byte
+  before enumerating `/proc/<pid>/fd` and keeps the `read_link` expect.
+  Bar: 0/200 under the CI strace runner. No production ken-host change.
 
 ## Deliverable
 
@@ -131,7 +145,8 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
 
 ## Hard stops
 
-§1a count 6 (next trigger at 9; Research advisory `evt_6qqzm0a7nrqk0`,
+§1a count 7 (next trigger at 9; entry 7 ruled `evt_52gk3wcqhg39j`;
+Research advisory `evt_6qqzm0a7nrqk0`,
 closure ruling `evt_4cc92qvgw45`; count rulings `evt_pedzd15tby16`,
 `evt_7fc7ywecmwn8c`, `evt_4dh4m8rywg7b`). Rule 6 (`evt_6nttfpymk3tfy`,
 directory-handle open and fstat admission) and the fd-lifecycle contract
@@ -161,8 +176,12 @@ Symptom inventory:
    checkout root, `crates/` and `crates/ken-host/**` when a fresh target
    dir has no build-script fingerprint; keyed on target-dir cache state
    and the nested tool's internal enumeration.
+7. #5883 audit: `???` unfinished records; ENOENT catalog-root probes; CI
+   RUSTC_WRAPPER inherited by a test's nested cargo. Keyed on
+   runner/instrumentation population (A, C) and undeclared negative
+   lookups (B).
 
-§1b count 6. Shared predicate for entries 3 to 6: the admission data
+§1b count 7. Shared predicate for entries 3 to 6: the admission data
 (trace grammar, read inventory) was enumerated from the population local
 runs observe, and the audit judges it against the population the hosted
 runner reaches. Closure: measure the inventory against the hosted logs,
