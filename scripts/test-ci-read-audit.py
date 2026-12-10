@@ -59,6 +59,39 @@ class ParserTests(unittest.TestCase):
             self.read(bad)
         self.assertIn(bad, str(error.exception))
 
+    def test_killed_known_syscalls_preserve_attempted_paths(self):
+        records = ['23143 newfstatat(AT_FDCWD</home/runner/work/ken/ken/crates/ken-host>, '
+                   '"/opt/pipx_bin/sleep" <unfinished ...>) = ?',
+                   '23143 fstat(7</checkout/examples/a>, <unfinished ...>) = ?']
+        reads = list(trace_events(records, '/checkout'))
+        self.assertEqual([(r.syscall, r.path, r.result) for r in reads],
+                         [('newfstatat', '/opt/pipx_bin/sleep', '?'),
+                          ('fstat', '/checkout/examples/a', '?')])
+
+    def test_identity_free_record_requires_known_ended_group_and_no_later_syscall(self):
+        start = ['1 execve("/tmp/probe", [], 0x1) = 0']
+        clone = '1 clone(child_stack=NULL, flags=CLONE_FILES|CLONE_THREAD) = 2'
+        opaque = '2 ???( <unfinished ...>'
+        group_exit = '1 exit_group(0 <unfinished ...>'
+        for end in (group_exit, '1 +++ killed by SIGKILL +++'):
+            discharged = []
+            list(trace_events(start + [clone, end, opaque], '/', group_exit_unfinished=discharged.append))
+            self.assertEqual(discharged, ['2'])
+        for label, records in (
+            ('no exit', [clone, opaque]),
+            ('exit after opaque', [clone, opaque, group_exit]),
+            ('different group', [clone.replace('|CLONE_THREAD', ''), group_exit, opaque]),
+            ('unknown tgid', [group_exit, opaque]),
+            ('later syscall', [clone, group_exit, opaque, '2 access("/tmp/b", R_OK) = 0']),
+            ('resumed', [clone, group_exit, opaque, '2 <... ??? resumed>) = 0']),
+        ):
+            with self.subTest(label=label):
+                discharged = []
+                with self.assertRaises(AuditError) as error:
+                    list(trace_events(start + records, '/', group_exit_unfinished=discharged.append))
+                self.assertIn(opaque, str(error.exception))
+                self.assertEqual(discharged, [])
+
     def test_escaped_path_and_unresolved_descriptor(self):
         self.assertEqual(self.read(r'1 openat(AT_FDCWD</checkout>, "examples/a\011b", O_RDONLY) = 4'),
                          ["/checkout/examples/a\tb"])
@@ -346,6 +379,31 @@ class PolicyTests(unittest.TestCase):
                          {('uncovered read', 'probe', 'examples/other'): {('openat', 'ok')}})
         actual, _ = self.structural_fixture(opened + ' <unfinished ...>\n', policy=policy)
         self.assertEqual(actual, {('uncovered read', 'probe', 'examples'): {('openat', 'attempted')}})
+
+    def test_negative_probe_requires_deepest_tracked_membership_or_content(self):
+        policy = self.policy()
+        with tempfile.TemporaryDirectory() as d:
+            policy.root = Path(d)
+            directory = 'examples/demo'
+            missing = directory + '/catalog/packages'
+            (policy.root / directory).mkdir(parents=True)
+            policy.trees.add(directory)
+            def check(result='-1 ENOENT', call='newfstatat'):
+                args = (f'AT_FDCWD, "{missing}", 0x1, 0' if call == 'newfstatat' else
+                        f'AT_FDCWD, "{missing}", O_RDONLY')
+                return self.structural_fixture(f'1 {call}({args}) = {result}\n'.replace('AT_FDCWD,',
+                                               f'AT_FDCWD<{d}>,'), policy=policy)[0]
+            for row in (set(), {'examples'}):
+                policy.membership['probe'] = row
+                self.assertEqual(set(check()), {('uncovered read', 'probe', missing)})
+            policy.membership['probe'] = {directory}
+            self.assertEqual(check(), {})
+            self.assertEqual(check('-1 ENOTDIR'), {})
+            self.assertEqual(set(check('-1 ENOENT', 'openat')), {('uncovered read', 'probe', missing)})
+            (policy.root / directory / 'catalog').mkdir()
+            self.assertEqual(set(check()), {('uncovered read', 'probe', missing)})
+            policy.prefixes['probe'].add(missing)
+            self.assertEqual(check(), {})
 
     def test_membership_directory_handles_require_rows_flags_and_live_fd(self):
         policy = self.policy()

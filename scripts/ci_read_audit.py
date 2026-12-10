@@ -49,6 +49,8 @@ CALL = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))?\s*(\w+)\((.*)\)\s+=\s+(.*)$")
 PROBES = frozenset("chdir readlink readlinkat stat lstat newfstatat fstatat64 statx access faccessat faccessat2".split())
 START = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<unfinished \.\.\.>$")
 RESUME = re.compile(r"(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
+OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
+KILLED = re.compile(r"(\d+)\s+\+\+\+ killed by SIG[A-Z0-9]+(?: \(core dumped\))? \+\+\+$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
 
 
@@ -206,10 +208,28 @@ def trace_records(lines):
     pending = {}
     queued = {}
     creations = set()
+    opaque = {}
     for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
             continue
+        if (match := OPAQUE_START.fullmatch(line)) or (killed := KILLED.fullmatch(line)):
+            if match:
+                pid = match[1]
+                if pid in pending or pid in opaque:
+                    raise AuditError(f"second unfinished syscall: {line!r}")
+                opaque[pid] = line
+                queued[index] = (pid, "???", "", None, line)
+            else:
+                queued[index] = (killed[1], "killed", "", None, line)
+            while queued and (first := next(iter(queued))) not in creations:
+                yield queued.pop(first)
+            continue
+        # A resumed opaque record is not in RESUME's known-name grammar;
+        # check its TID before attempting to decode the remaining syntax.
+        if (number := re.match(r"(?:\[pid\s+(\d+)\]|(\d+))\s+", line)):
+            if original := opaque.get(number[1] or number[2]):
+                raise AuditError(f"syscall after identity-free unfinished record {original!r}: {line!r}")
         if match := START.fullmatch(line):
             pid, syscall, prefix = match.groups()
             if pid in pending:
@@ -218,7 +238,7 @@ def trace_records(lines):
             if syscall in CREATION:
                 queued[index] = None
                 creations.add(index)
-            elif syscall in FD_INVALIDATORS:
+            elif syscall in FD_INVALIDATORS or syscall == "exit_group":
                 queued[index] = (pid, syscall, prefix.rstrip(), None, line)
                 while queued and (first := next(iter(queued))) not in creations:
                     yield queued.pop(first)
@@ -246,7 +266,7 @@ def trace_records(lines):
         record = (pid, syscall, prefix, None, line)
         if index in creations:
             queued[index] = record
-        elif syscall not in FD_INVALIDATORS:
+        elif syscall not in FD_INVALIDATORS and syscall != "exit_group":
             unfinished.append(record)
     yield from queued.values()
     yield from unfinished
@@ -260,14 +280,30 @@ def trace_body(lines):
     return itertools.chain([first], lines), set()
 
 
-def trace_events(lines, initial_cwd, *, root=None):
+def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
     cwds, images, parents = {}, {}, {}
     fd_tables = {}
     pending_fds = {}
+    groups, ended, discharged = {}, set(), []
+    first_record = True
     lines, traced = trace_body(lines)
     fd_protocol = FD_PROOF_SYSCALLS <= traced
     for pid, syscall, args, result, line in trace_records(lines):
         try:
+            if first_record and syscall in EXECS and pid.isdecimal():
+                groups[pid] = pid
+            first_record = False
+            if syscall in {"exit_group", "killed"} and pid in groups:
+                ended.add(groups[pid])
+            if syscall == "killed":
+                if pid not in groups:
+                    raise AuditError(f"unrecognized strace record without known thread group: {line!r}")
+                continue
+            if syscall == "???":
+                if pid not in groups or groups[pid] not in ended:
+                    raise AuditError(f"unrecognized strace record without known group exit: {line!r}")
+                discharged.append(pid)
+                continue
             table = fd_tables.get(pid)
             if syscall in FD_INVALIDATORS:
                 # Keep the table identity from entry to resume. A sibling may
@@ -305,6 +341,13 @@ def trace_events(lines, initial_cwd, *, root=None):
                                                    and table.get(read.fd) == read.fd_path))
             if syscall in CREATION and result is not None and re.fullmatch(r"[1-9][0-9]*", result):
                 child = result
+                groups.pop(child, None)
+                if pid in groups:
+                    if re.search(r"\bflags=[\w|]*\bCLONE_THREAD\b", args):
+                        groups[child] = groups[pid]
+                    else:
+                        ended.discard(child)
+                        groups[child] = child
                 images[child] = images.get(pid)
                 parents[child] = parents.get(pid, ())
                 cwds[child] = cwds.get(pid, initial_cwd)
@@ -312,13 +355,16 @@ def trace_events(lines, initial_cwd, *, root=None):
                 if table is not None:
                     fd_tables[child] = (table if re.search(r"\bCLONE_FILES\b", args) else
                                         {None: None} if None in table else {})
-            elif syscall in {"exit", "exit_group"}:
+            elif syscall in {"exit", "exit_group"} and result is not None:
                 images.pop(pid, None)
                 parents.pop(pid, None)
                 cwds.pop(pid, None)
                 fd_tables.pop(pid, None)
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
+    if group_exit_unfinished is not None:
+        for pid in discharged:
+            group_exit_unfinished(pid)
 
 
 def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
@@ -328,9 +374,10 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
     if result is None:
         yield from unfinished_reads(syscall, argtext, cwd)
         return
-    # A killed exec can be completed by strace with a result placeholder
+    # A killed syscall can be completed by strace with a result placeholder
     # before its remaining arguments were printed.
-    if result == "?" and syscall in EXECS and argtext.endswith("<unfinished ...>"):
+    if (result == "?" and (syscall in PATH_ARGS or syscall in FD_READS)
+            and argtext.endswith("<unfinished ...>")):
         yield from unfinished_reads(syscall, argtext.removesuffix("<unfinished ...>").rstrip(), cwd)
         return
     if syscall == "getcwd":
@@ -551,6 +598,19 @@ class Policy:
             return None
         return self.input(read.path, package)
 
+    def negative_lookup_directory(self, binary, read, path):
+        if read.syscall not in PROBES or result_class(read.result) not in {"ENOENT", "ENOTDIR"}:
+            return None
+        for parent in Path(path).parents:
+            directory = parent.as_posix()
+            if directory in self.trees:
+                return directory if directory in self.membership.get(binary, ()) else None
+            # A directory absent from HEAD cannot be a selector key. Do not
+            # fall back to a higher row if the lookup traversed such a tree.
+            if (self.root / parent).is_dir() or (self.root / parent).is_symlink():
+                return None
+        return None
+
     def listing_covered(self, binary, package, directory):
         # Scope to directory membership; an exact membership row never
         # authorizes the contents of an entry opened by the reader.
@@ -663,9 +723,12 @@ def record_read(policy, binary, package, read, findings, kept, *, executable=Non
         if not policy.listing_covered(binary, package, path):
             findings.record(("uncovered listing", binary, path), read)
         return
-    kept.add((binary, path))
     if kind := policy.uncovered(path, (binary, "@" + package), inherited=policy.inherited.get(binary, ())):
+        if (directory := policy.negative_lookup_directory(binary, read, path)) is not None:
+            kept.add((binary, MEMBERSHIP + directory))
+            return
         findings.record((kind, binary, path), read)
+    kept.add((binary, path))
 
 
 def audit_runtime(policy, listing, directory, expected=None, scope=None):
@@ -706,7 +769,9 @@ def audit_trace(policy, binary, package, trace, cwd, findings, kept, *, executab
     try:
         with trace.open(encoding="utf-8") as lines:
             saw_call = False
-            for read in trace_events(lines, cwd, root=policy.root):
+            for read in trace_events(lines, cwd, root=policy.root, group_exit_unfinished=lambda tid: print(
+                f"CI_READ_AUDIT group-exit unfinished: {binary}\t{tid}"
+            )):
                 saw_call = True
                 record_read(policy, binary, package, read, findings, kept, executable=executable)
             return saw_call
@@ -917,6 +982,38 @@ print(sub)
         print(f"CI_READ_AUDIT strace-selftest: {len(reads)} reads; deleted directory listing decoded")
 
 
+def group_exit_selftest():
+    # Emission is a strace scheduling observation, not a guaranteed spelling
+    # on every kernel/strace. Exercise it explicitly, outside shard setup.
+    fixture = '''
+import os, threading
+
+def probe():
+    while True: os.stat(".")
+for i in range(4): threading.Thread(target=probe).start()
+os._exit(0)
+'''
+    wrapper = Path(__file__).resolve().with_name("ci-read-audit-run")
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {**os.environ, "KEN_READ_AUDIT_DIR": scratch}
+        env.pop("KEN_READ_AUDIT_UNTRACED", None)
+        for attempt in range(1, 129):
+            subprocess.run([wrapper, "python3", "-I", "-c", fixture], cwd=scratch,
+                           env=env, check=True, timeout=5)
+            trace, = Path(scratch).iterdir()
+            lines = trace.read_text().splitlines()
+            trace.unlink()
+            if not any(OPAQUE_START.fullmatch(line.strip()) for line in lines):
+                continue
+            discharged = []
+            list(trace_events(lines, scratch, group_exit_unfinished=discharged.append))
+            if not discharged:
+                raise AuditError("group-exit-selftest did not discharge a producer record")
+            print(f"CI_READ_AUDIT group-exit-selftest: {len(discharged)} records on attempt {attempt}")
+            return
+    raise AuditError("group-exit-selftest: installed producer did not emit an identity-free record")
+
+
 def main(argv=None, *, diagnostic_fd=2):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
@@ -929,6 +1026,7 @@ def main(argv=None, *, diagnostic_fd=2):
     parser.add_argument("metadata", nargs="?")
     sub = parser.add_subparsers(dest="mode", required=True)
     sub.add_parser("strace-selftest", help="verify the installed strace via the real runner")
+    sub.add_parser("group-exit-selftest", help="witness a real identity-free record with the installed strace")
     runtime = sub.add_parser("runtime")
     runtime.add_argument("listing")
     runtime.add_argument("trace_dir")
@@ -944,11 +1042,11 @@ def main(argv=None, *, diagnostic_fd=2):
     doctest.add_argument("log")
     doctest.add_argument("trace_dir")
     args = parser.parse_args(argv)
-    if args.mode != "strace-selftest" and args.metadata is None:
+    if args.mode not in {"strace-selftest", "group-exit-selftest"} and args.metadata is None:
         parser.error("metadata is required for this mode")
     try:
-        if args.mode == "strace-selftest":
-            strace_selftest()
+        if args.mode in {"strace-selftest", "group-exit-selftest"}:
+            (strace_selftest if args.mode == "strace-selftest" else group_exit_selftest)()
             return 0
         policy = Policy(args.root, z3.load(args.metadata), args.tree.read_bytes() if args.tree else None,
                         projected=args.projected,

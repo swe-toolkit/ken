@@ -144,7 +144,6 @@ jobs:
       CI_TIMING_SHARD: ${{ matrix.shard }}
       CI_SHARD_LANE: ${{ matrix.lane }}
       CI_RUSTC_TIMING_WORKSPACE: ${{ github.workspace }}
-      RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-timing.py
     strategy:
       # Do not cancel siblings on first failure — a full picture of which
       # shards failed is worth more than the saved minutes, and shards are
@@ -211,6 +210,8 @@ jobs:
       # Match nextest list's workspace test targets and test profile before it
       # selects this shard, preserving Cargo's timing report for that build.
       - name: Build workspace tests with Cargo timings
+        env:
+          RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci-rustc-timing.py
         run: |
           phase_timestamp() {
             printf 'CI_PHASE_TIMING shard=%s phase=%s event=%s unix_s=%s\n' "${{ matrix.shard }}" "$1" "$2" "$(date -u +%s.%N)"
@@ -260,7 +261,7 @@ jobs:
       # union are checked by scripts/check-ci-shard-union.py.
       - name: Select duration-balanced shard
         run: |
-          # Preserve RUSTC_WRAPPER rows from the preceding build and this list.
+          # Preserve the timing rows from the preceding test-profile build.
           phase_timestamp() {
             printf 'CI_PHASE_TIMING shard=%s phase=%s event=%s unix_s=%s\n' "${{ matrix.shard }}" "$1" "$2" "$(date -u +%s.%N)"
           }
