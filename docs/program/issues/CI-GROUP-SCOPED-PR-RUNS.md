@@ -217,7 +217,10 @@ states its verdict for the no-result class explicitly, in one pass. At
 ec3aa98c1 that population is six arms (`root_fd_probe`, the :636 gate,
 `root_probe_role`, `structural`, `negative_lookup_directory`,
 `membership_handle`); each now sends `?` to the input fall-through by
-omission (`evt_7wyya1zvmjc0p`).
+omission (`evt_7wyya1zvmjc0p`). Closed by ruling `evt_7ace6qh30ak8g`: one
+`?` verdict per result-keyed arm, by the over-approximation rule (a `?`
+call is every result it could return; an arm admits it only on premises
+from arguments, the fd table or the path's class). The inventory stays 12.
 
 As stated at count 7, the shared predicate for entries 3 to 6: the admission data
 (trace grammar, read inventory) was enumerated from the population local

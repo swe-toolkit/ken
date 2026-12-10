@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-CONSTANT-STACK-RECURSION
 title: "The interpreter spends native stack on every Ken call, tail or not, so any list-recursive catalog function aborts with C0023 once its input reaches a few thousand cells; a 1 MiB reply cannot round-trip through Connection.from_host and to_host on the default worker. Bound interpreter native stack independently of data length"
-status: active
+status: closed
 owner: ergo
 size: M
 tier: T1
