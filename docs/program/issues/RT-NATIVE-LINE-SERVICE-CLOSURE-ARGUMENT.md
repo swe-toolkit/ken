@@ -3,7 +3,7 @@ id: RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT
 title: "Once RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE lands, line_service passes erasure and its native-build stops at N0001 in closure-argument lowering. Lower that closure argument so line_service native-builds, or reaches its next first error, with no kernel, surface or runtime representation change"
 status: ready
 owner: runtime
-size: M
+size: L
 tier: T1
 gate: architect
 depends_on: [RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE]
@@ -30,17 +30,30 @@ next first error, or is replaced by a build once nothing else refuses.
 - **Base.** BRACKET-BIND respin `9ca0d7f16` is queued behind
   CI-GROUP. D0 may measure on that candidate unioned with main; the
   implementation branches from BRACKET-BIND as landed.
-- **Native build time.** line_service took about 385 s to refuse
-  (12-04 measurement). The sentinel's 1200 s wait stays.
+- **Native build time.** line_service refuses in 114-153 s on the
+  BRACKET-BIND base (D0 measurement). The sentinel's 1200 s wait stays.
+
+**AC-0 ruled (Architect D0 `evt_2h6jwp35c4hdm`, accepted
+`evt_16kp05rg1ej5n`; size L).** The site is `classify_formals` in
+`cranelift_backend/planning/static_transition/closure_arguments.rs`; the
+only trip is `run_actions` at position 6. The arm admits a captured
+formal when every occurrence is a callee or the unchanged position-p
+argument of a self-call, with one worker per specialization and defining
+origin for each capturing closure. A second wall follows: N0002 at
+`returned_vis.rs` (`next MkUnit` in `close_live`). Still refused: p used
+as a value inside a capturing closure, p changed at a self-call, and the
+`validate_closure_argument_owners` text.
+`r14_nested_static_capture_refuses` re-pins; c8-c13 stay green.
 
 ## Acceptance
 
 - **AC-0 (D0, Architect).** The exact N0001 text and site, the arm that
   admits it, and which closure-argument shapes keep refusing.
-- **AC-1.** line_service reaches the ruled outcome, pinned by the
-  sentinel row (next first error, or build with exec = run on the
-  existing behaviour rows). Reverting the arm returns the row to the
-  N0001 text from AC-0; restore byte-identically.
+- **AC-1.** line_service builds, with exec = run on the existing
+  behaviour rows, or refuses with a named product refusal past both
+  walls (the capture N0001 and the returned-Vis N0002). An internal
+  invariant text does not satisfy AC-1. Reverting the arm returns the
+  sentinel to the N0001 text from AC-0; restore byte-identically.
 - **AC-2.** Touched targets pass by name; Full CI green.
 
 ## Stop conditions
