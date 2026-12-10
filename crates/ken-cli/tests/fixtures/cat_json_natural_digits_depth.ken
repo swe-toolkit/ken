@@ -1,0 +1,63 @@
+-- CAT-JSON-NATURAL-DIGITS-DEPTH A1. Spell n = 10000, built as
+-- `mul hundred hundred`, with JsonMembers.natural_digits at run time, then
+-- compare the spelling with two hand-written octet literals: `10000`, which
+-- must match, and the wrong literal `1000`, which must not. The literal
+-- octets are written bit by bit, independent of the catalog's decimal digits.
+program capabilities FS APartial
+
+import Capability.Console.Text (print_line)
+
+import Capability.Process.Exit (host_program)
+
+import Core.Logic.Compare (list_eq)
+
+import Data.Numeric.Nat.Arithmetic (mul)
+
+import Data.Serialization.JsonMembers (natural_digits)
+
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq)
+
+-- ASCII '0' is 0x30 and '1' is 0x31. MkOctet takes bit0, the least
+-- significant bit, first.
+const zero_octet : Octet = MkOctet False False False False True True False False
+
+const one_octet : Octet = MkOctet True False False False True True False False
+
+const ten_thousand_octets : List Octet =
+  Cons
+    Octet
+    one_octet
+    (Cons
+      Octet
+      zero_octet
+      (Cons Octet zero_octet (Cons Octet zero_octet (Cons Octet zero_octet (Nil Octet)))))
+
+const one_thousand_octets : List Octet =
+  Cons
+    Octet
+    one_octet
+    (Cons Octet zero_octet (Cons Octet zero_octet (Cons Octet zero_octet (Nil Octet))))
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+const hundred : Nat = mul ten ten
+
+fn report (spelled : List Octet) : String =
+  match list_eq Octet octet_eq ten_thousand_octets spelled {
+    True ↦
+      match list_eq Octet octet_eq one_thousand_octets spelled {
+        True ↦ "10000 match, 1000 match";
+        False ↦ "10000 match, 1000 mismatch"
+      };
+    False ↦
+      match list_eq Octet octet_eq one_thousand_octets spelled {
+        True ↦ "10000 mismatch, 1000 match";
+        False ↦ "10000 mismatch, 1000 mismatch"
+      }
+  }
+
+proc main
+      (_input : ProcessInput) (_caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [Console] =
+  host_program APartial (print_line (report (natural_digits (mul hundred hundred))))
