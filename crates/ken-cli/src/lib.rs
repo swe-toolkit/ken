@@ -1,6 +1,5 @@
 //! Public application runner shared by the ken binary and deterministic tests.
 
-use std::rc::Rc;
 
 mod diagnostic_codes;
 
@@ -551,7 +550,7 @@ fn constructor_value(
 ) -> ken_interp::EvalVal {
     ken_interp::EvalVal::Ctor {
         id,
-        args: Rc::new(args),
+        args: ken_interp::Fields::new(args),
     }
 }
 

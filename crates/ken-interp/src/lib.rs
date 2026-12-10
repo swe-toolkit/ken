@@ -14,7 +14,7 @@ pub use eval::{
     apply, check_fs_capability, decimal_value, drive_h, drive_h_instrumented, eval,
     fs_target_components, run_io, run_io_effect_observation, CapabilityDenied, CaptureHost,
     ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env, EvalStore,
-    EvalVal, FSIds, FsOpKind, FsTrace, HostCreatePolicy, HostFileKind,
+    EvalVal, FSIds, Fields, PairPart, FsOpKind, FsTrace, HostCreatePolicy, HostFileKind,
     HostFileMetadata, HostHandler, HostRead, ITreeIds, PosixHost, Publication, Resolution,
     ResolveError,
     RunIoError, SlotId, VfsNodeId, VirtualFsNode, INTERPRETER_TARGET_ABI_MANIFEST_HASH,
@@ -3014,10 +3014,10 @@ mod console_io_tests {
         // reuses its sole nullary ctor as the synthetic Stdout tag.
         let write_op = EvalVal::Ctor {
             id: ce.write_id,
-            args: std::rc::Rc::new(vec![
+            args: crate::eval::Fields::new(vec![
                 EvalVal::Ctor {
                     id: ce.unit_id,
-                    args: std::rc::Rc::new(vec![]),
+                    args: crate::eval::Fields::new(vec![]),
                 },
                 EvalVal::Bytes(b"hello".to_vec()),
             ]),
@@ -3039,7 +3039,7 @@ mod console_io_tests {
         // Build the Vis node directly as an EvalVal.
         let vis_val = EvalVal::Ctor {
             id: ce.vis_id,
-            args: std::rc::Rc::new(vec![write_op, k_val]),
+            args: crate::eval::Fields::new(vec![write_op, k_val]),
         };
 
         let mut host = CaptureHost::new(Vec::new());
@@ -3084,7 +3084,7 @@ mod console_io_tests {
 
         let bad_op = EvalVal::Ctor {
             id: other_id,
-            args: std::rc::Rc::new(vec![]),
+            args: crate::eval::Fields::new(vec![]),
         };
 
         // k is irrelevant — the driver must reject before calling it.
@@ -3092,7 +3092,7 @@ mod console_io_tests {
 
         let vis_val = EvalVal::Ctor {
             id: ce.vis_id,
-            args: std::rc::Rc::new(vec![bad_op, k_val]),
+            args: crate::eval::Fields::new(vec![bad_op, k_val]),
         };
 
         let mut host = CaptureHost::new(Vec::new());

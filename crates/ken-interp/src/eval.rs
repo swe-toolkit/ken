@@ -30,6 +30,13 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::rc::Rc;
 
 use ken_elaborator::capabilities;
+
+mod machine;
+#[cfg(test)]
+mod stack_tests;
+mod value;
+
+pub use value::{Fields, PairPart};
 use ken_host::{OpenRequest as HostOpenRequest, PathComponent, RemoveKind, RootedHandle};
 
 pub const INTERPRETER_TARGET_ABI_MANIFEST_HASH: [u8; 32] = ken_host::TARGET_ABI_MANIFEST_HASH;
@@ -101,7 +108,7 @@ pub enum Publication {
 /// it is consulted only for the environment it was opened on.
 struct ErasureScope {
     env: usize,
-    bodies: HashMap<GlobalId, Term>,
+    bodies: HashMap<GlobalId, Rc<Term>>,
 }
 
 /// Evaluation-time store: wraps the K3 content-addressed heap with a
@@ -251,7 +258,10 @@ fn env_extend(env: &[EvalVal], val: EvalVal) -> Env {
 }
 
 /// Runtime value — the output type of `eval` (`spec/40-runtime/41`, `42 §3.1`).
-#[derive(Clone, Debug, PartialEq)]
+///
+/// `Debug` is written out in `value.rs` so that printing a long constructor
+/// spine does not recurse once per cell; its output is the derived layout.
+#[derive(Clone, PartialEq)]
 pub enum EvalVal {
     // --- Scalar immediates (K3 stores these without interning) ---
     Bool(bool),
@@ -282,15 +292,9 @@ pub enum EvalVal {
     // --- Compound evaluator values (no K3 identity during evaluation) ---
     /// Fully-applied constructor: `cₖ v̄`. `args` holds ALL applied arguments
     /// (params then ctor-specific).
-    Ctor {
-        id: GlobalId,
-        args: Rc<Vec<EvalVal>>,
-    },
+    Ctor { id: GlobalId, args: Fields },
     /// Dependent pair `(v₁, v₂)` (Σ-type intro).
-    Pair {
-        fst: Rc<EvalVal>,
-        snd: Rc<EvalVal>,
-    },
+    Pair { fst: PairPart, snd: PairPart },
     /// Ordinary closure `⟨λ(x:A).t ; ρ⟩`; refused at publication.
     /// `code_id` is assigned by `EvalStore::assign_code_id` — a sequential integer
     /// keyed on the body `Term` by structural equality, so distinct bodies always
@@ -395,29 +399,50 @@ const QUOT_CLASS_TYPE_ID: u32 = u32::MAX - 1;
 /// Returns `None` if the value cannot be represented as a K3 compound
 /// (type-former values, Unknown, Neutral, pending).
 fn to_rt(val: &EvalVal) -> Option<RtValue> {
+    /// Post-order work: visit a value, or assemble a record from the
+    /// conversions of its last `n` visited components.
+    enum Work<'v> {
+        Visit(&'v EvalVal),
+        Record { type_id: u32, fields: usize },
+    }
+    let mut work = vec![Work::Visit(val)];
+    let mut done: Vec<Option<RtValue>> = Vec::new();
+    while let Some(step) = work.pop() {
+        match step {
+            Work::Visit(EvalVal::Ctor { id, args }) => {
+                work.push(Work::Record {
+                    type_id: id.0,
+                    fields: args.len(),
+                });
+                work.extend(args.iter().rev().map(Work::Visit));
+            }
+            Work::Visit(EvalVal::Pair { fst, snd }) => {
+                work.push(Work::Record {
+                    type_id: PAIR_TYPE_ID,
+                    fields: 2,
+                });
+                work.push(Work::Visit(snd));
+                work.push(Work::Visit(fst));
+            }
+            Work::Visit(leaf) => done.push(leaf_to_rt(leaf)),
+            // A record with any unrepresentable component is refused, so a
+            // refused closure carries its refusal outward to every parent.
+            Work::Record { type_id, fields } => {
+                let start = done.len() - fields;
+                let fields: Option<Vec<RtValue>> = done.drain(start..).collect();
+                done.push(fields.map(|fields| RtValue::Record { type_id, fields }));
+            }
+        }
+    }
+    done.pop().expect("one converted root")
+}
+
+/// The K3 image of a value with no `Ctor`/`Pair` structure of its own.
+fn leaf_to_rt(val: &EvalVal) -> Option<RtValue> {
     match val {
         EvalVal::Bool(b) => Some(RtValue::Bool(*b)),
         EvalVal::Int(n) => Some(RtValue::SmallInt(*n)),
         EvalVal::BigInt(n) => Some(bigint_to_rt(n)),
-        EvalVal::Ctor { id, args, .. } => {
-            let fields: Vec<RtValue> = args.iter().filter_map(to_rt).collect();
-            if fields.len() == args.len() {
-                Some(RtValue::Record {
-                    type_id: id.0,
-                    fields,
-                })
-            } else {
-                None
-            }
-        }
-        EvalVal::Pair { fst, snd, .. } => {
-            let f = to_rt(fst)?;
-            let s = to_rt(snd)?;
-            Some(RtValue::Record {
-                type_id: PAIR_TYPE_ID,
-                fields: vec![f, s],
-            })
-        }
         // ⛔ **A closure is REFUSED, transitively and unconditionally.**
         // `spec/40-runtime/41-values.md §2.1`: an ordinary closure is not
         // persistable, and refusal must happen **before** canonical bytes, a
@@ -432,10 +457,8 @@ fn to_rt(val: &EvalVal) -> Option<RtValue> {
         //
         // ⚠ Refusing the whole closure — rather than its unrepresentable
         // captures — is what makes this transitive: a closure nested as a
-        // record field or constructor argument fails its parent's
-        // `fields.len() == args.len()` check above, so the parent is refused
-        // too. The recursion carries the refusal outward without a second
-        // mechanism.
+        // record field or constructor argument makes its parent's record
+        // refused in `to_rt`, and so on outward, without a second mechanism.
         EvalVal::Closure { .. } => None,
         // Type-level identities are not K3 values, even when they occur
         // inside a constructor or a pair being considered for interning.
@@ -604,15 +627,15 @@ mod nfc_construction_tests {
 fn make_ctor(id: GlobalId, args: Vec<EvalVal>, _store: &mut EvalStore) -> EvalVal {
     EvalVal::Ctor {
         id,
-        args: Rc::new(args),
+        args: Fields::new(args),
     }
 }
 
 /// Build a pair without publishing it.
 fn make_pair(fst: EvalVal, snd: EvalVal, _store: &mut EvalStore) -> EvalVal {
     EvalVal::Pair {
-        fst: Rc::new(fst),
-        snd: Rc::new(snd),
+        fst: PairPart::new(fst),
+        snd: PairPart::new(snd),
     }
 }
 
@@ -653,7 +676,7 @@ fn erased_transparent_body(
     ty: &Term,
     globals: &GlobalEnv,
     store: &mut EvalStore,
-) -> Term {
+) -> Rc<Term> {
     let env = globals as *const GlobalEnv as usize;
     let scope = store
         .erasure_scope
@@ -662,8 +685,10 @@ fn erased_transparent_body(
     if let Some(cached) = scope.as_ref().and_then(|scope| scope.bodies.get(&id)) {
         return cached.clone();
     }
-    let erased = ken_elaborator::omega_erasure::erase_for_interpreter(globals, body, ty)
-        .unwrap_or_else(|error| panic!("checked Ω erasure failed at {id:?}: {error}"));
+    let erased = Rc::new(
+        ken_elaborator::omega_erasure::erase_for_interpreter(globals, body, ty)
+            .unwrap_or_else(|error| panic!("checked Ω erasure failed at {id:?}: {error}")),
+    );
     if let Some(scope) = store
         .erasure_scope
         .as_mut()
@@ -674,53 +699,6 @@ fn erased_transparent_body(
     erased
 }
 
-fn eval_projection_path(
-    env: &[EvalVal],
-    term: &Term,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-    path: &[Projection],
-) -> EvalVal {
-    if path.is_empty() {
-        return eval(env, term, globals, store);
-    }
-
-    match term {
-        Term::Ascript(inner, _) => eval_projection_path(env, inner, globals, store, path),
-        Term::Proj1(inner) => {
-            let mut inner_path = Vec::with_capacity(path.len() + 1);
-            inner_path.push(Projection::Fst);
-            inner_path.extend_from_slice(path);
-            eval_projection_path(env, inner, globals, store, &inner_path)
-        }
-        Term::Proj2(inner) => {
-            let mut inner_path = Vec::with_capacity(path.len() + 1);
-            inner_path.push(Projection::Snd);
-            inner_path.extend_from_slice(path);
-            eval_projection_path(env, inner, globals, store, &inner_path)
-        }
-        Term::Pair(fst, snd) => {
-            let selected = match path[0] {
-                Projection::Fst => fst,
-                Projection::Snd => snd,
-            };
-            if path.len() == 1 {
-                eval(env, selected, globals, store)
-            } else {
-                eval_projection_path(env, selected, globals, store, &path[1..])
-            }
-        }
-        Term::Const { id, .. } => {
-            if let Some(Decl::Transparent { body, ty, .. }) = globals.lookup(*id) {
-                let computational = erased_transparent_body(*id, body, ty, globals, store);
-                eval_projection_path(&[], &computational, globals, store, path)
-            } else {
-                project_value(eval(env, term, globals, store), path)
-            }
-        }
-        _ => project_value(eval(env, term, globals, store), path),
-    }
-}
 
 fn projection_path_from_var0(term: &Term) -> Option<Vec<Projection>> {
     match term {
@@ -766,16 +744,6 @@ fn projection_accessor_path(
     }
 }
 
-fn eval_projection_accessor_app(
-    env: &[EvalVal],
-    fun: &Term,
-    arg: &Term,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-) -> Option<EvalVal> {
-    let path = projection_accessor_path(fun, globals, store)?;
-    Some(eval_projection_path(env, arg, globals, store, &path))
-}
 
 // ── ι (eliminator) reduction ──────────────────────────────────────────────────
 
@@ -787,6 +755,8 @@ fn eval_projection_accessor_app(
 /// Method application order (matching `iota_reduct` in `ken-kernel`):
 ///   1. Apply all constructor-specific args (args[m..] where m = params.len()).
 ///   2. Then apply the IH for each recursive position.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn lift_recursive_value(
     env: &[EvalVal],
     shape: &RecursiveShape,
@@ -800,171 +770,21 @@ fn lift_recursive_value(
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> EvalVal {
-    match shape {
-        RecursiveShape::Direct { .. } => {
-            if let EvalVal::Ctor { id, .. } = &value {
-                let Some((host, _)) = globals.constructor(*id) else {
-                    return EvalVal::Neutral;
-                };
-                if host.id != fam {
-                    return EvalVal::Neutral;
-                }
-            }
-            elim_reduce(
-                env, fam, level_args, params, motive, methods, value, globals, store,
-            )
-        }
-        RecursiveShape::Pi { domains, body } => {
-            if matches!(body.as_ref(), RecursiveShape::Direct { .. }) {
-                EvalVal::IhClosure {
-                    rec_field: Rc::new(value),
-                    fam,
-                    level_args: Rc::from(level_args.to_vec().into_boxed_slice()),
-                    params: Rc::from(params.to_vec().into_boxed_slice()),
-                    motive: Rc::new(motive.clone()),
-                    methods: Rc::from(methods.to_vec().into_boxed_slice()),
-                    ih_env: Rc::new(env.to_vec()),
-                    nb: domains.len(),
-                    applied: Rc::new(Vec::new()),
-                }
-            } else {
-                EvalVal::Neutral
-            }
-        }
-        RecursiveShape::Sigma { domain, codomain } => {
-            let EvalVal::Pair { fst, snd, .. } = value else {
-                return EvalVal::Neutral;
-            };
-            let mut components = Vec::new();
-            if let Some(shape) = domain {
-                components.push(lift_recursive_value(
-                    env,
-                    shape,
-                    (*fst).clone(),
-                    fam,
-                    level_args,
-                    params,
-                    motive,
-                    methods,
-                    support_sort,
-                    globals,
-                    store,
-                ));
-            }
-            if let Some(shape) = codomain {
-                components.push(lift_recursive_value(
-                    env,
-                    shape,
-                    (*snd).clone(),
-                    fam,
-                    level_args,
-                    params,
-                    motive,
-                    methods,
-                    support_sort,
-                    globals,
-                    store,
-                ));
-            }
-            match components.len() {
-                1 => components.pop().expect("one component"),
-                2 => make_pair(components.remove(0), components.remove(0), store),
-                _ => EvalVal::Neutral,
-            }
-        }
-        RecursiveShape::Former {
-            former, arguments, ..
-        } => {
-            let Some(sort) = support_sort else {
-                return EvalVal::Neutral;
-            };
-            let EvalVal::Ctor {
-                id: source_ctor,
-                args: source_args,
-                ..
-            } = value
-            else {
-                return EvalVal::Neutral;
-            };
-            let Some((host, ordinal)) = globals.constructor(source_ctor) else {
-                return EvalVal::Neutral;
-            };
-            if host.id != *former {
-                return EvalVal::Neutral;
-            }
-            let source_fields = &source_args[host.params.len()..];
-            let mut components = Vec::new();
-            for (parameter, argument) in arguments.iter().enumerate() {
-                let Some(argument_shape) = argument.shape.as_deref() else {
-                    continue;
-                };
-                let Some(support) = globals.all_support(*former, parameter, sort) else {
-                    return EvalVal::Neutral;
-                };
-                let Some(support_decl) = globals.inductive(support) else {
-                    return EvalVal::Neutral;
-                };
-                let Some(support_ctor) = support_decl.constructors.get(ordinal) else {
-                    return EvalVal::Neutral;
-                };
-                let Ok(host_recursive) = recursive_shapes(
-                    globals,
-                    &host.constructors[ordinal],
-                    *former,
-                    host.params.len(),
-                ) else {
-                    return EvalVal::Neutral;
-                };
-                let Ok(evidence_positions) =
-                    all_support_evidence_positions(globals, support, ordinal)
-                else {
-                    return EvalVal::Neutral;
-                };
-                let mut support_args = vec![EvalVal::Neutral; support_decl.params.len()];
-                support_args.extend(source_fields.iter().cloned());
-                for position in evidence_positions {
-                    let Some(field) = source_fields.get(position) else {
-                        return EvalVal::Neutral;
-                    };
-                    let evidence_shape = match host_recursive
-                        .iter()
-                        .find(|recursive| recursive.position == position)
-                    {
-                        Some(recursive)
-                            if matches!(&recursive.shape, RecursiveShape::Direct { .. }) =>
-                        {
-                            shape
-                        }
-                        Some(_) => return EvalVal::Neutral,
-                        None => argument_shape,
-                    };
-                    support_args.push(lift_recursive_value(
-                        env,
-                        evidence_shape,
-                        field.clone(),
-                        fam,
-                        level_args,
-                        params,
-                        motive,
-                        methods,
-                        Some(sort),
-                        globals,
-                        store,
-                    ));
-                }
-                components.push(make_ctor(support_ctor.id, support_args, store));
-            }
-            match components.len() {
-                1 => components.pop().expect("one component"),
-                _ if !components.is_empty() => components
-                    .into_iter()
-                    .rev()
-                    .reduce(|tail, head| make_pair(head, tail, store))
-                    .expect("non-empty components"),
-                _ => EvalVal::Neutral,
-            }
-        }
-    }
+    run_scoped(
+        machine::lift_ctl(
+            Rc::new(env.to_vec()),
+            shape,
+            value,
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            support_sort,
+        ),
+        globals,
+        store,
+    )
 }
 
 #[cfg(test)]
@@ -1201,140 +1021,6 @@ fn term_var_free(t: &Term, target: usize) -> bool {
     }
 }
 
-fn elim_reduce(
-    env: &[EvalVal],
-    fam: GlobalId,
-    level_args: &[Level],
-    params: &[Term],
-    motive: &Term,
-    methods: &[Term],
-    scrut: EvalVal,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-) -> EvalVal {
-    match scrut {
-        EvalVal::Unknown => EvalVal::Unknown,
-        EvalVal::Neutral => EvalVal::Neutral,
-        // `eq_int`/`leq_int`/`not_bool`/`and_bool`/`or_bool`/`eq_float(32)`
-        // return the interpreter's native `EvalVal::Bool` immediate, but
-        // `Bool` is a REAL inductive (`data Bool = True | False`) and
-        // `Term::Elim` dispatches by constructor INDEX — a bare `True`/
-        // `False` literal instead reduces to `EvalVal::Ctor{id:true/false_id}`
-        // (`make_ctor`), which the arm below already handles. `True`/`False`
-        // are declared in that exact index order (0/1) with arity 0 (no
-        // constructor-specific args), so the selected method needs no
-        // argument application — this is the zero-arg `Ctor` case, just
-        // reached from the other value representation of the same `Bool`.
-        // Without this arm, any `match` scrutinizing a *computed* `Bool`
-        // (as opposed to a literal `True`/`False`) falls through to the
-        // catch-all below and gets stuck at `Neutral` — the bug this fixes.
-        EvalVal::Bool(b) => {
-            let k = if b { 0 } else { 1 };
-            eval(env, &methods[k], globals, store)
-        }
-        EvalVal::Ctor {
-            id: ctor_id,
-            ref args,
-            ..
-        } => {
-            let (ind, k) = match globals.constructor(ctor_id) {
-                Some(x) => x,
-                None => return EvalVal::Neutral,
-            };
-            let m = ind.params.len();
-            let ctor_decl = &ind.constructors[k];
-            let ctor_specific: &[EvalVal] = &args[m..];
-
-            let shapes = match recursive_shapes(globals, ctor_decl, fam, m) {
-                Ok(shapes) => shapes,
-                Err(_) => return EvalVal::Neutral,
-            };
-            let method_ty = match method_type(globals, ind, k, motive, params, level_args) {
-                Ok(method_ty) => method_ty,
-                Err(_) => return EvalVal::Neutral,
-            };
-            let (method_domains, _) = peel_pi(&method_ty);
-            if method_domains.len() != ctor_specific.len() + shapes.len() {
-                return EvalVal::Neutral;
-            }
-
-            // Evaluate ONLY the selected method (the others are never touched).
-            let mut mval = eval(env, &methods[k], globals, store);
-
-            // Apply all ctor-specific args left-to-right.
-            for arg in ctor_specific {
-                mval = apply(mval, arg.clone(), globals, store);
-            }
-
-            // Apply IH values for recursive positions (in order). RTP1 (B'):
-            // the pattern-matrix compiler (`build_ctor_buckets`) always wraps
-            // one `Lam` per recursive position, whether or not the arm body
-            // actually references it (`ColKind::Ih` columns are unconditional
-            // per constructor, not per-use) — a plain self-recursive `view`
-            // compiles its own recursion as an ordinary `Term::Const`
-            // δ-unfold, so this IH binder is very often DEAD. Eagerly
-            // computing it here was a redundant full recursive `elim_reduce`
-            // walk whose result `apply`'s catch-all silently drops when
-            // unused — the confirmed root cause of the exponential blowup
-            // (D1: `single`/`doubleLet` both 2.00×/+depth with nothing to
-            // share; `natGcd`'s own large-fuel recursion pays the same tax
-            // independent of any downstream consumer).
-            //
-            // Fix: a pure static free-variable check on the UNEVALUATED
-            // method term — dead-code elimination, not laziness/memoisation.
-            // `ih_region` is what remains of `methods[k]` after peeling the
-            // `ctor_specific.len()` field-lambdas already applied above;
-            // `body_only` is what remains after further peeling all
-            // `rec_positions.len()` IH-lambdas. Bound-variable index for the
-            // `j`-th IH (0 = outermost) inside `body_only` is
-            // `rec_positions.len() - 1 - j` (standard de Bruijn: the
-            // innermost binder is `Var(0)`). A used slot still costs exactly
-            // one `elim_reduce` call, applied once — unchanged from before
-            // (this is dead-code skip, not memoisation; nothing here needed
-            // sharing, per D1's `doubleLet` finding).
-            let ih_region = peel_lams(&methods[k], ctor_specific.len());
-            let body_only = peel_lams(ih_region, shapes.len());
-            let p = shapes.len();
-            for (j, shape) in shapes.iter().enumerate() {
-                let used = term_var_free(body_only, p - 1 - j);
-                let ih = if !used {
-                    // Provably dead — any value is behaviorally inert here;
-                    // skip the recursive walk entirely (RTP1 (B') fix).
-                    EvalVal::Unknown
-                } else {
-                    let Some(rec_arg) = ctor_specific.get(shape.position).cloned() else {
-                        return EvalVal::Neutral;
-                    };
-                    let ih_type = &method_domains[ctor_specific.len() + j];
-                    let (ih_head, _) = peel_app(ih_type);
-                    let support_sort = match ih_head {
-                        Term::IndFormer { id, .. } => {
-                            globals.all_support_origin(id).map(|(_, _, sort)| sort)
-                        }
-                        _ => None,
-                    };
-                    lift_recursive_value(
-                        env,
-                        &shape.shape,
-                        rec_arg,
-                        fam,
-                        level_args,
-                        params,
-                        motive,
-                        methods,
-                        support_sort,
-                        globals,
-                        store,
-                    )
-                };
-                mval = apply(mval, ih, globals, store);
-            }
-
-            mval
-        }
-        _ => EvalVal::Neutral,
-    }
-}
 
 // ── observational reductions ─────────────────────────────────────────────────
 
@@ -1549,100 +1235,100 @@ fn eq_type_eq(a: &EvalVal, b: &EvalVal) -> bool {
 /// value layer can neither confirm nor deny it (`42 §1`), so a checked cast's
 /// typing is the only evidence. Every other position must still agree.
 fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
-    match (a, b) {
-        (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
-        (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
-        (EvalVal::IndFormerVal { id: ia }, EvalVal::IndFormerVal { id: ib }) => ia == ib,
-        (
-            EvalVal::QuotTy {
-                carrier: a,
-                relation: r,
-            },
-            EvalVal::QuotTy {
-                carrier: b,
-                relation: s,
-            },
-        ) => values_agree(a, b, up_to_closures) && r == s,
-        (
-            EvalVal::OpaquePrimType { id: ia, args: aa },
-            EvalVal::OpaquePrimType { id: ib, args: ba },
-        ) => {
-            ia == ib
-                && aa.len() == ba.len()
-                && aa
-                    .iter()
-                    .zip(ba.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
+    // Pairs still to compare. Compound values push their components, so a
+    // long constructor spine is walked on the heap, not the native stack.
+    let mut work = vec![(a, b)];
+    while let Some((a, b)) = work.pop() {
+        let agree = match (a, b) {
+            (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
+            (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
+            (EvalVal::IndFormerVal { id: ia }, EvalVal::IndFormerVal { id: ib }) => ia == ib,
+            (
+                EvalVal::QuotTy {
+                    carrier: a,
+                    relation: r,
+                },
+                EvalVal::QuotTy {
+                    carrier: b,
+                    relation: s,
+                },
+            ) => {
+                work.push((a, b));
+                r == s
+            }
+            (
+                EvalVal::OpaquePrimType { id: ia, args: aa },
+                EvalVal::OpaquePrimType { id: ib, args: ba },
+            ) => {
+                work.extend(aa.iter().zip(ba.iter()));
+                ia == ib && aa.len() == ba.len()
+            }
+            (EvalVal::Int(x), EvalVal::Int(y)) => x == y,
+            (EvalVal::BigInt(x), EvalVal::BigInt(y)) => x == y,
+            (EvalVal::Int(x), EvalVal::BigInt(y)) => BigInt::from(*x) == *y,
+            (EvalVal::BigInt(x), EvalVal::Int(y)) => *x == BigInt::from(*y),
+            (EvalVal::Bool(x), EvalVal::Bool(y)) => x == y,
+            (EvalVal::Bytes(x), EvalVal::Bytes(y)) => x == y,
+            (EvalVal::Str(x), EvalVal::Str(y)) => x == y,
+            // IEEE `==` is neither reflexive on NaN nor sound for signed zero.
+            // Distinct bit patterns are distinct literal identities for C5.
+            (EvalVal::Float(x), EvalVal::Float(y)) => x.to_bits() == y.to_bits(),
+            (EvalVal::Float32(x), EvalVal::Float32(y)) => x.to_bits() == y.to_bits(),
+            (EvalVal::IndTypeApp { id: ia, args: aa }, EvalVal::IndTypeApp { id: ib, args: ba }) => {
+                work.extend(aa.iter().zip(ba.iter()));
+                ia == ib && aa.len() == ba.len()
+            }
+            (
+                EvalVal::Pair {
+                    fst: af, snd: asnd, ..
+                },
+                EvalVal::Pair {
+                    fst: bf, snd: bsnd, ..
+                },
+            ) => {
+                work.push((&**af, &**bf));
+                work.push((&**asnd, &**bsnd));
+                true
+            }
+            (
+                EvalVal::SigmaTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::SigmaTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
+            ) => {
+                work.push((&**ad, &**bd));
+                work.extend(ae.iter().zip(be.iter()));
+                ac == bc && ae.len() == be.len()
+            }
+            (
+                EvalVal::Ctor {
+                    id: a, args: aa, ..
+                },
+                EvalVal::Ctor {
+                    id: b, args: ba, ..
+                },
+            ) => {
+                work.extend(aa.iter().zip(ba.iter()));
+                a == b && aa.len() == ba.len()
+            }
+            // A function pair is never compared (`42 §1`), whichever values
+            // represent the two functions. Only the parameters-only push asks
+            // whether the value layer can refute agreement, and for functions it
+            // cannot.
+            (a, b) if is_function_value(a) && is_function_value(b) => up_to_closures,
+            _ => false,
+        };
+        if !agree {
+            return false;
         }
-        (EvalVal::Int(x), EvalVal::Int(y)) => x == y,
-        (EvalVal::BigInt(x), EvalVal::BigInt(y)) => x == y,
-        (EvalVal::Int(x), EvalVal::BigInt(y)) => BigInt::from(*x) == *y,
-        (EvalVal::BigInt(x), EvalVal::Int(y)) => *x == BigInt::from(*y),
-        (EvalVal::Bool(x), EvalVal::Bool(y)) => x == y,
-        (EvalVal::Bytes(x), EvalVal::Bytes(y)) => x == y,
-        (EvalVal::Str(x), EvalVal::Str(y)) => x == y,
-        // IEEE `==` is neither reflexive on NaN nor sound for signed zero.
-        // Distinct bit patterns are distinct literal identities for C5.
-        (EvalVal::Float(x), EvalVal::Float(y)) => x.to_bits() == y.to_bits(),
-        (EvalVal::Float32(x), EvalVal::Float32(y)) => x.to_bits() == y.to_bits(),
-        (EvalVal::IndTypeApp { id: ia, args: aa }, EvalVal::IndTypeApp { id: ib, args: ba }) => {
-            ia == ib
-                && aa.len() == ba.len()
-                && aa
-                    .iter()
-                    .zip(ba.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
-        }
-        (
-            EvalVal::Pair {
-                fst: af, snd: asnd, ..
-            },
-            EvalVal::Pair {
-                fst: bf, snd: bsnd, ..
-            },
-        ) => values_agree(af, bf, up_to_closures) && values_agree(asnd, bsnd, up_to_closures),
-        (
-            EvalVal::SigmaTy {
-                dom: ad,
-                cod: ac,
-                env: ae,
-            },
-            EvalVal::SigmaTy {
-                dom: bd,
-                cod: bc,
-                env: be,
-            },
-        ) => {
-            values_agree(ad, bd, up_to_closures)
-                && ac == bc
-                && ae.len() == be.len()
-                && ae
-                    .iter()
-                    .zip(be.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
-        }
-        (
-            EvalVal::Ctor {
-                id: a, args: aa, ..
-            },
-            EvalVal::Ctor {
-                id: b, args: ba, ..
-            },
-        ) => {
-            a == b
-                && aa.len() == ba.len()
-                && aa
-                    .iter()
-                    .zip(ba.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
-        }
-        // A function pair is never compared (`42 §1`), whichever values
-        // represent the two functions. Only the parameters-only push asks
-        // whether the value layer can refute agreement, and for functions it
-        // cannot.
-        (a, b) if is_function_value(a) && is_function_value(b) => up_to_closures,
-        _ => false,
     }
+    true
 }
 
 /// A value that only application can observe: a closure, an unsaturated
@@ -1752,14 +1438,14 @@ mod ds5b_cast_regular_tests {
     fn zero() -> EvalVal {
         EvalVal::Ctor {
             id: GlobalId(18),
-            args: Rc::new(vec![]),
+            args: Fields::new(vec![]),
         }
     }
 
     fn suc(index: EvalVal) -> EvalVal {
         EvalVal::Ctor {
             id: GlobalId(19),
-            args: Rc::new(vec![index]),
+            args: Fields::new(vec![index]),
         }
     }
 
@@ -1984,7 +1670,7 @@ mod primitive_type_cast_tests {
         // Bool immediates and constructor values are deliberately not equated.
         let true_ctor = EvalVal::Ctor {
             id: GlobalId(504),
-            args: Rc::new(vec![]),
+            args: Fields::new(vec![]),
         };
         assert_eq!(cast_index(EvalVal::Bool(true), true_ctor), EvalVal::Unknown);
     }
@@ -2244,8 +1930,8 @@ mod primitive_type_cast_tests {
         // K3 must not intern a primitive type, nor a container carrying it.
         assert!(to_rt(&opaque(int_id.0)).is_none());
         assert!(to_rt(&EvalVal::Pair {
-            fst: Rc::new(opaque(int_id.0)),
-            snd: Rc::new(EvalVal::Int(0)),
+            fst: PairPart::new(opaque(int_id.0)),
+            snd: PairPart::new(EvalVal::Int(0)),
         })
         .is_none());
     }
@@ -2382,7 +2068,7 @@ impl From<BigInt> for EvalVal {
 pub fn decimal_value(mkdecimalpair_id: GlobalId, coeff: BigInt, exp: i32) -> EvalVal {
     EvalVal::Ctor {
         id: mkdecimalpair_id,
-        args: Rc::new(vec![EvalVal::from(coeff), EvalVal::Int(exp as i64)]),
+        args: Fields::new(vec![EvalVal::from(coeff), EvalVal::Int(exp as i64)]),
     }
 }
 
@@ -2873,418 +2559,28 @@ pub fn eval_checked(
 
 /// `eval ρ t` — value-only evaluation in environment `ρ` (`42 §3.2`).
 pub fn eval(env: &[EvalVal], term: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
+    run_scoped(machine::eval_ctl(Rc::new(env.to_vec()), term), globals, store)
+}
+
+/// Run the evaluator loop, opening the erasure scope if no outer call has.
+fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     if store.erasure_scope.is_some() {
-        return eval_in_erasure_scope(env, term, globals, store);
+        return machine::run(ctl, globals, store);
     }
     store.erasure_scope = Some(ErasureScope {
         env: globals as *const GlobalEnv as usize,
         bodies: HashMap::new(),
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        eval_in_erasure_scope(env, term, globals, store)
+        machine::run(ctl, globals, store)
     }));
     store.erasure_scope = None;
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-fn eval_in_erasure_scope(
-    env: &[EvalVal],
-    term: &Term,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-) -> EvalVal {
-    #[cfg(test)]
-    if let Some((watched, visits)) = &mut store.watched_term {
-        if &*watched == term {
-            *visits += 1;
-        }
-    }
-    match term {
-        // --- Var: environment lookup ---
-        Term::Var(i) => env_lookup(env, *i),
-
-        // --- Type universe and Ω ---
-        Term::Type(l) => EvalVal::TypeUniverse(l.clone()),
-        Term::Omega(l) => EvalVal::OmegaUniverse(l.clone()),
-
-        // --- IntLit: a checked, already-canonical Int value
-        // (`docs/adr/0013-int-decidable-equality-kernel-posture.md`
-        // Layer 2) — narrows to the `Int`/`BigInt` fast-path split exactly
-        // like every other BigInt-producing arithmetic result.
-        Term::IntLit(n) => bigint_to_int_val(n.clone()),
-
-        // --- Lambda: form a closure (body NOT reduced under binder) ---
-        Term::Lam(_dom, body) => make_closure(Rc::new(*body.clone()), Rc::new(env.to_vec()), store),
-
-        // --- Application: CBV — force operator then argument ---
-        Term::App(f, u) => {
-            if let Some(projected) = eval_projection_accessor_app(env, f, u, globals, store) {
-                return projected;
-            }
-            let fv = eval(env, f, globals, store);
-            let uv = eval(env, u, globals, store);
-            apply(fv, uv, globals, store)
-        }
-
-        // --- Pi / Sigma type formers ---
-        Term::Pi(a, b) => {
-            let dom = eval(env, a, globals, store);
-            EvalVal::PiTy {
-                dom: Rc::new(dom),
-                cod: Rc::new(*b.clone()),
-                env: Rc::new(env.to_vec()),
-            }
-        }
-        Term::Sigma(a, b) => {
-            let dom = eval(env, a, globals, store);
-            EvalVal::SigmaTy {
-                dom: Rc::new(dom),
-                cod: Rc::new(*b.clone()),
-                env: Rc::new(env.to_vec()),
-            }
-        }
-
-        // --- Pair intro / projections (Σ-β) ---
-        Term::Pair(a, b) => {
-            let av = eval(env, a, globals, store);
-            let bv = eval(env, b, globals, store);
-            if matches!(av, EvalVal::Unknown) || matches!(bv, EvalVal::Unknown) {
-                return EvalVal::Unknown;
-            }
-            make_pair(av, bv, store)
-        }
-        Term::Proj1(p) => eval_projection_path(env, p, globals, store, &[Projection::Fst]),
-        Term::Proj2(p) => eval_projection_path(env, p, globals, store, &[Projection::Snd]),
-
-        // --- Let: strict binding, shared result ---
-        Term::Let { val, body, .. } => {
-            let vv = eval(env, val, globals, store);
-            let env2 = env_extend(env, vv);
-            eval(&env2, body, globals, store)
-        }
-
-        // --- Ascription: erased at runtime ---
-        Term::Ascript(t, _) => eval(env, t, globals, store),
-
-        // --- Const: δ-unfold transparent; postulate → Unknown; prim → pending ---
-        Term::Const { id, .. } => {
-            // The two kernel-owned Ω constants are rigid proposition values.
-            // In particular, quotient relations may compute to Top/Bottom.
-            if *id == globals.top_id() || *id == globals.bottom_id() {
-                return EvalVal::IndFormerVal { id: *id };
-            }
-            if *id == globals.tt_id() {
-                // Canonical erasure witness. Its Ω binder slot is retained by
-                // the interpreter but its proof cannot become Unknown.
-                return EvalVal::Neutral;
-            }
-            // The checked String payload is authoritative even if an
-            // independent evaluation-side table disagrees. Char literals
-            // are already core IntLit values, not Const-backed side entries.
-            if let Some(literal) = globals.checked_literal(*id) {
-                return EvalVal::Str(ken_elaborator::NfcString::new(literal.as_str()));
-            }
-            // Other numeric literals retain their original side table.
-            if let Some(v) = store.num_values.get(id) {
-                return v.clone();
-            }
-            match globals.lookup(*id) {
-                Some(Decl::Transparent { body, ty, .. }) => {
-                    let computational = erased_transparent_body(*id, body, ty, globals, store);
-                    eval(&[], &computational, globals, store)
-                }
-                Some(Decl::Primitive { reduction, .. }) => match reduction {
-                    PrimReduction::OpaqueType => EvalVal::OpaquePrimType {
-                        id: *id,
-                        args: Rc::new(Vec::new()),
-                    },
-                    PrimReduction::Literal => EvalVal::Neutral,
-                    PrimReduction::Op { symbol } => EvalVal::CtorPending {
-                        id: *id,
-                        args: vec![],
-                        need: prim_arity(symbol),
-                    },
-                },
-                Some(Decl::Inductive(_)) => EvalVal::IndFormerVal { id: *id },
-                // Opaque constant / postulate: no body → unknown (`42 §3.3`, `§4`).
-                _ => EvalVal::Unknown,
-            }
-        }
-
-        // --- IndFormer: a type-former value ---
-        Term::IndFormer { id, .. } => EvalVal::IndFormerVal { id: *id },
-
-        // --- Constructor: return a pending or saturated ctor value ---
-        Term::Constructor { id, .. } => {
-            let arity = ctor_arity(*id, globals);
-            if arity == 0 {
-                make_ctor(*id, vec![], store)
-            } else {
-                EvalVal::CtorPending {
-                    id: *id,
-                    args: vec![],
-                    need: arity,
-                }
-            }
-        }
-
-        // --- Elim: ι fires only the selected method (branch laziness) ---
-        Term::Elim {
-            fam,
-            level_args,
-            params,
-            motive,
-            methods,
-            scrut,
-            ..
-        } => {
-            let sv = eval(env, scrut, globals, store);
-            elim_reduce(
-                env, *fam, level_args, params, motive, methods, sv, globals, store,
-            )
-        }
-
-        // --- Refl: carry the type and value for cast C5 ---
-        Term::Refl(t) => {
-            let tv = eval(env, t, globals, store);
-            EvalVal::ReflVal {
-                ty: Rc::new(tv.clone()),
-                val: Rc::new(tv),
-            }
-        }
-
-        // --- Cast: observational regularity C5 + structural C6 ---
-        Term::Cast(a, b, e, t) => {
-            let av = eval(env, a, globals, store);
-            let bv = eval(env, b, globals, store);
-            let ev = eval(env, e, globals, store);
-            let tv = eval(env, t, globals, store);
-            if a == b
-                && ![&av, &bv, &ev, &tv]
-                    .iter()
-                    .any(|v| matches!(v, EvalVal::Unknown))
-            {
-                return tv;
-            }
-            cast_reduce_in(av, bv, ev, tv, globals, store)
-        }
-
-        // --- Checked quotient carrier (`16 §5`) ---
-        Term::Quot(a, r, _e) => EvalVal::QuotTy {
-            carrier: Rc::new(eval(env, a, globals, store)),
-            relation: Rc::new(eval(env, r, globals, store)),
-        },
-
-        // --- Eq by type (`16 §2.2`, C2–C4) ---
-        Term::Eq(a, l, r) => {
-            let av = eval(env, a, globals, store);
-            let lv = eval(env, l, globals, store);
-            let rv = eval(env, r, globals, store);
-            eq_reduce(av, lv, rv, globals, store)
-        }
-
-        // --- Quotient eliminator: C9 `elim_/ M f r [a] → f a` ---
-        Term::QuotElim { method, scrut, .. } => {
-            let sv = eval(env, scrut, globals, store);
-            match sv {
-                EvalVal::Unknown => EvalVal::Unknown,
-                EvalVal::Ctor { args, .. } => {
-                    // QuotClass constructor: apply f to the representative.
-                    let fv = eval(env, method, globals, store);
-                    // args[0] is the representative `a`.
-                    if let Some(rep) = args.first() {
-                        apply(fv, rep.clone(), globals, store)
-                    } else {
-                        EvalVal::Neutral
-                    }
-                }
-                _ => EvalVal::Neutral,
-            }
-        }
-
-        // --- QuotClass: wrap in a constructor-like value ---
-        Term::QuotClass(t) => {
-            let tv = eval(env, t, globals, store);
-            // Represent [a] as a 1-arg constructor with a synthetic type_id.
-            // Uses QUOT_CLASS_TYPE_ID (u32::MAX - 1) which is disjoint from both
-            // real GlobalIds and PAIR_TYPE_ID (u32::MAX).
-            EvalVal::Ctor {
-                id: GlobalId(QUOT_CLASS_TYPE_ID),
-                args: Rc::new(vec![tv]),
-            }
-        }
-
-        // --- Open hole → unknown (`42 §4`) ---
-        // (No Hole variant in Term — holes are represented as opaque Consts
-        // with no body, handled in the Const case above.)
-
-        // --- J (`15 §4`): see `eval_j`. ---
-        Term::J(motive, base, evidence) => eval_j(env, motive, base, evidence, globals, store),
-
-        // --- Remaining K2 forms: not reduced in the G1 scope ---
-        _ => EvalVal::Neutral,
-    }
-}
-
 /// `apply f u` — apply a value to an argument (`42 §3.2`).
 pub fn apply(f: EvalVal, u: EvalVal, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
-    match f {
-        // --- β: closure application extends the captured env ---
-        EvalVal::Closure { body, captured, .. } => {
-            let mut env2 = (*captured).clone();
-            env2.push(u);
-            eval(&env2, &body, globals, store)
-        }
-
-        // --- Constructor pending: collect args until saturated ---
-        EvalVal::CtorPending { id, mut args, need } => {
-            // Unknown propagates strictly through constructor arguments.
-            // (A data constructor VALUE depends on all its fields; if a field
-            // is unknown the whole constructor application is unknown.)
-            if matches!(u, EvalVal::Unknown) {
-                return EvalVal::Unknown;
-            }
-            args.push(u);
-            if args.len() >= need {
-                // Saturated — check if this is a prim or a data constructor.
-                if let Some(Decl::Primitive { reduction, .. }) = globals.lookup(id) {
-                    if let PrimReduction::Op { symbol } = reduction {
-                        // Structural String/Bytes views are intercepted here:
-                        // they need `store` (make_ctor) and the polymorphic
-                        // `Nil`/`Cons` ids, neither available to the pure
-                        // `prim_reduce(symbol, args)` helper. They fall through
-                        // to Neutral when the constructor ids are unwired.
-                        if let Some(ids) = store.list_char_ids.clone() {
-                            if *symbol == "string_to_list_char" {
-                                if let [EvalVal::Str(s)] = args.as_slice() {
-                                    let elem = list_element_slot(id, &ids, globals, store);
-                                    return build_list_char(s, &ids, elem, store);
-                                }
-                            } else if *symbol == "list_char_to_string" {
-                                if let [v] = args.as_slice() {
-                                    return list_char_to_evalval_string(v, &ids)
-                                        .map(ken_elaborator::NfcString::new)
-                                        .map(EvalVal::Str)
-                                        .unwrap_or(EvalVal::Neutral);
-                                }
-                            } else if *symbol == "bytes_to_list" {
-                                if let [EvalVal::Bytes(bytes)] = args.as_slice() {
-                                    let elem = list_element_slot(id, &ids, globals, store);
-                                    return build_list_uint8(bytes, &ids, elem, store);
-                                }
-                            } else if *symbol == "list_to_bytes" {
-                                if let [v] = args.as_slice() {
-                                    return list_uint8_to_bytes(v, &ids)
-                                        .map(EvalVal::Bytes)
-                                        .unwrap_or(EvalVal::Neutral);
-                                }
-                            }
-                        }
-                        if is_safe_constructor_primitive(symbol) {
-                            return reduce_safe_bytes_primitive(id, symbol, &args, globals, store);
-                        }
-                        return prim_reduce(symbol, &args);
-                    }
-                }
-                make_ctor(id, args, store)
-            } else {
-                EvalVal::CtorPending { id, args, need }
-            }
-        }
-
-        // --- K1.5 W-style IH: accumulate branch args, fold when saturated ---
-        EvalVal::IhClosure {
-            rec_field,
-            fam,
-            level_args,
-            params,
-            motive,
-            methods,
-            ih_env,
-            nb,
-            applied,
-        } => {
-            let mut applied2 = (*applied).clone();
-            applied2.push(u);
-            if applied2.len() >= nb {
-                let mut branch_val = (*rec_field).clone();
-                for a in applied2 {
-                    branch_val = apply(branch_val, a, globals, store);
-                }
-                elim_reduce(
-                    &ih_env,
-                    fam,
-                    &level_args,
-                    &params,
-                    &motive,
-                    &methods,
-                    branch_val,
-                    globals,
-                    store,
-                )
-            } else {
-                EvalVal::IhClosure {
-                    rec_field,
-                    fam,
-                    level_args,
-                    params,
-                    motive,
-                    methods,
-                    ih_env,
-                    nb,
-                    applied: Rc::new(applied2),
-                }
-            }
-        }
-
-        // --- Checked opaque primitive former: only its declared Π arity ---
-        EvalVal::OpaquePrimType { id, args } => {
-            let Some(Decl::Primitive {
-                ty,
-                reduction: PrimReduction::OpaqueType,
-                ..
-            }) = globals.lookup(id)
-            else {
-                return EvalVal::Neutral;
-            };
-            let mut remaining = ty;
-            for _ in 0..args.len() {
-                let Term::Pi(_, codomain) = remaining else {
-                    return EvalVal::Neutral;
-                };
-                remaining = codomain;
-            }
-            if !matches!(remaining, Term::Pi(_, _)) {
-                return EvalVal::Neutral;
-            }
-            let mut applied = (*args).clone();
-            applied.push(u);
-            EvalVal::OpaquePrimType {
-                id,
-                args: Rc::new(applied),
-            }
-        }
-
-        // --- Inductive type former: accumulate its type/index arguments ---
-        EvalVal::IndFormerVal { id } => EvalVal::IndTypeApp {
-            id,
-            args: Rc::new(vec![u]),
-        },
-        EvalVal::IndTypeApp { id, args } => {
-            let mut args = (*args).clone();
-            args.push(u);
-            EvalVal::IndTypeApp {
-                id,
-                args: Rc::new(args),
-            }
-        }
-
-        // --- Unknown: propagate strictly ---
-        EvalVal::Unknown => EvalVal::Unknown,
-
-        // --- Neutral: remain stuck ---
-        _ => EvalVal::Neutral,
-    }
+    run_scoped(machine::apply_ctl(f, u), globals, store)
 }
 
 fn checked_codomain(mut ty: &Term) -> &Term {
@@ -8152,7 +7448,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                             None => {
                                 return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
                                     id,
-                                    args: Rc::new(vec![op]),
+                                    args: Fields::new(vec![op]),
                                 }));
                             }
                         };
@@ -11344,9 +10640,9 @@ mod px5b_effect_observation_tests {
         let clock = abi_s3_clock_ids();
         let deadline = |value| EvalVal::Ctor {
             id: clock.mk_deadline_id,
-            args: Rc::new(vec![EvalVal::Ctor {
+            args: Fields::new(vec![EvalVal::Ctor {
                 id: clock.mk_monotonic_instant_id,
-                args: Rc::new(vec![bigint_to_int_val(value)]),
+                args: Fields::new(vec![bigint_to_int_val(value)]),
             }]),
         };
         let max = BigInt::from(u64::MAX);
@@ -11376,7 +10672,7 @@ mod px5b_effect_observation_tests {
         let clock = abi_s3_clock_ids();
         let ctor = |id: GlobalId, args: Vec<EvalVal>| EvalVal::Ctor {
             id,
-            args: Rc::new(args),
+            args: Fields::new(args),
         };
         let instant = |args: Vec<EvalVal>| ctor(clock.mk_monotonic_instant_id, args);
         let cancellation = EvalVal::Int(1);
@@ -11469,9 +10765,9 @@ mod px5b_effect_observation_tests {
         let clock = abi_s3_clock_ids();
         let reading = |id: GlobalId, inner: GlobalId| EvalVal::Ctor {
             id,
-            args: Rc::new(vec![EvalVal::Ctor {
+            args: Fields::new(vec![EvalVal::Ctor {
                 id: inner,
-                args: Rc::new(vec![EvalVal::Int(77)]),
+                args: Fields::new(vec![EvalVal::Int(77)]),
             }]),
         };
 
@@ -11571,9 +10867,9 @@ mod px5b_effect_observation_tests {
         let failure_id = GlobalId(501);
         let tree = EvalVal::Ctor {
             id: ids.ret_id,
-            args: Rc::new(vec![EvalVal::Ctor {
+            args: Fields::new(vec![EvalVal::Ctor {
                 id: success_id,
-                args: Rc::new(Vec::new()),
+                args: Fields::new(Vec::new()),
             }]),
         };
         let mut host = CaptureHost::new(Vec::new());
@@ -11612,15 +10908,15 @@ mod px5b_effect_observation_tests {
         let failure_id = GlobalId(501);
         let returned = |value| EvalVal::Ctor {
             id: ids.ret_id,
-            args: Rc::new(vec![value]),
+            args: Fields::new(vec![value]),
         };
         let success = returned(EvalVal::Ctor {
             id: success_id,
-            args: Rc::new(Vec::new()),
+            args: Fields::new(Vec::new()),
         });
         let failure = returned(EvalVal::Ctor {
             id: failure_id,
-            args: Rc::new(vec![EvalVal::Int(7)]),
+            args: Fields::new(vec![EvalVal::Int(7)]),
         });
 
         for (tree, expected) in [
@@ -11744,11 +11040,11 @@ mod capacity_tests {
         // Two distinct compound values fill the store.
         let v1 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(1)]),
+            args: Fields::new(vec![EvalVal::Int(1)]),
         };
         let v2 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(2)]),
+            args: Fields::new(vec![EvalVal::Int(2)]),
         };
         assert!(matches!(store.publish(&v1), Publication::Slot(_)));
         assert!(matches!(store.publish(&v2), Publication::Slot(_)));
@@ -11760,7 +11056,7 @@ mod capacity_tests {
         // Third distinct value hits the limit.
         let v3 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(3)]),
+            args: Fields::new(vec![EvalVal::Int(3)]),
         };
         assert_eq!(
             store.publish(&v3),
@@ -11780,11 +11076,11 @@ mod capacity_tests {
         let mut store = EvalStore::with_capacity_limit(2);
         let v1 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(1)]),
+            args: Fields::new(vec![EvalVal::Int(1)]),
         };
         let v2 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(2)]),
+            args: Fields::new(vec![EvalVal::Int(2)]),
         };
         let first = store.publish(&v1);
         assert!(matches!(first, Publication::Slot(_)));

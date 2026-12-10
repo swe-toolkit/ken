@@ -93,20 +93,46 @@ fn show_verdict(v: &Verdict) -> String {
     }
 }
 
-/// Render an `EvalVal` for the user.
+/// Render an `EvalVal` for the user. Constructor arguments and pair
+/// components are rendered from an explicit worklist, so a long list does
+/// not recurse once per cell.
 fn show_val(v: &EvalVal) -> String {
+    enum Task<'v> {
+        Text(String),
+        Value(&'v EvalVal),
+    }
+    let mut out = String::new();
+    let mut tasks = vec![Task::Value(v)];
+    while let Some(task) = tasks.pop() {
+        match task {
+            Task::Text(text) => out.push_str(&text),
+            Task::Value(EvalVal::Ctor { id, args, .. }) => {
+                let mut parts = vec![Task::Text(format!("ctor({})", id))];
+                for arg in args.iter() {
+                    parts.push(Task::Text(" ".to_owned()));
+                    parts.push(Task::Value(arg));
+                }
+                tasks.extend(parts.into_iter().rev());
+            }
+            Task::Value(EvalVal::Pair { fst, snd, .. }) => {
+                tasks.push(Task::Text(")".to_owned()));
+                tasks.push(Task::Value(snd));
+                tasks.push(Task::Text(", ".to_owned()));
+                tasks.push(Task::Value(fst));
+                tasks.push(Task::Text("(".to_owned()));
+            }
+            Task::Value(leaf) => out.push_str(&show_leaf(leaf)),
+        }
+    }
+    out
+}
+
+/// Render a value with no constructor or pair structure.
+fn show_leaf(v: &EvalVal) -> String {
     match v {
         EvalVal::Bool(b) => b.to_string(),
         EvalVal::Int(n) => n.to_string(),
-        EvalVal::Ctor { id, args, .. } => {
-            if args.is_empty() {
-                format!("ctor({})", id)
-            } else {
-                let parts: Vec<_> = args.iter().map(show_val).collect();
-                format!("ctor({}) {}", id, parts.join(" "))
-            }
-        }
-        EvalVal::Pair { fst, snd, .. } => format!("({}, {})", show_val(fst), show_val(snd)),
+        EvalVal::Ctor { .. } | EvalVal::Pair { .. } => unreachable!("rendered by show_val"),
         EvalVal::Closure { .. } => "<closure>".to_owned(),
         EvalVal::IhClosure { .. } => "<closure>".to_owned(),
         EvalVal::CtorPending { id, args, need } => {
@@ -538,5 +564,65 @@ mod omega_erasure_repl_tests {
         );
         let output = eval_line(&mut session, source);
         assert!(output.starts_with("  0 : "), "{output}");
+    }
+}
+
+#[cfg(test)]
+mod show_val_stack_tests {
+    use super::show_val;
+    use ken_interp::{EvalVal, Fields};
+    use ken_kernel::GlobalId;
+
+    /// 256 KiB: rendering builds no deep native recursion, so a fixed size
+    /// below every harness default makes the control deterministic. A
+    /// per-cell recursion over the 1M-cell list needs at least 16 MiB.
+    const STATED_STACK_BYTES: usize = 256 * 1024;
+    const CELLS: usize = 1 << 20;
+
+    /// MEASURED: rendering a 1M-cell constructor spine on a 256 KiB stated
+    /// stack, and the exact rendering of a two-cell spine and a pair.
+    /// CLAIMED: the REPL renders a long value without per-cell recursion,
+    /// in its existing layout. THE GAP: only the long output's length is
+    /// observed.
+    #[test]
+    fn rendering_a_million_cell_spine_fits_a_small_stated_stack() {
+        let rendered = std::thread::Builder::new()
+            .stack_size(STATED_STACK_BYTES)
+            .spawn(|| {
+                let mut value = EvalVal::Ctor {
+                    id: GlobalId(1),
+                    args: Fields::new(Vec::new()),
+                };
+                for cell in 0..CELLS {
+                    value = EvalVal::Ctor {
+                        id: GlobalId(2),
+                        args: Fields::new(vec![EvalVal::Int((cell % 7) as i64), value]),
+                    };
+                }
+                show_val(&value).len()
+            })
+            .expect("spawn stated-stack thread")
+            .join()
+            .expect("rendering completed");
+        assert!(rendered > CELLS * 4);
+
+        let small = EvalVal::Ctor {
+            id: GlobalId(2),
+            args: Fields::new(vec![
+                EvalVal::Int(5),
+                EvalVal::Ctor {
+                    id: GlobalId(1),
+                    args: Fields::new(Vec::new()),
+                },
+            ]),
+        };
+        let pair = EvalVal::Pair {
+            fst: ken_interp::PairPart::new(EvalVal::Bool(true)),
+            snd: ken_interp::PairPart::new(small.clone()),
+        };
+        let id1 = GlobalId(1);
+        let id2 = GlobalId(2);
+        assert_eq!(show_val(&small), format!("ctor({id2}) 5 ctor({id1})"));
+        assert_eq!(show_val(&pair), format!("(true, ctor({id2}) 5 ctor({id1}))"));
     }
 }

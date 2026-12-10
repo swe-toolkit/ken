@@ -4,7 +4,6 @@
 mod catalog_or;
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
 use ken_interp::eval::{apply, eval, EvalStore, EvalVal, ListCharIds};
@@ -238,7 +237,7 @@ fn call_doc_render(
 fn constructor_value(id: GlobalId, args: Vec<EvalVal>) -> EvalVal {
     EvalVal::Ctor {
         id,
-        args: Rc::new(args),
+        args: ken_interp::Fields::new(args),
     }
 }
 

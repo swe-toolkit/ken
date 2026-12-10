@@ -1,0 +1,1243 @@
+//! Heap-continuation evaluator loop (`42 §3`).
+//!
+//! `eval`, `apply` and eliminator reduction run here as one loop over an
+//! explicit continuation stack, so the native stack does not grow with the
+//! depth of the object-level computation. Each pending piece of work that the
+//! recursive evaluator kept in a Rust frame is a [`Kont`] on the heap instead.
+//! A tail position (a β-reduced body, a selected method, the last argument
+//! applied to an eliminator method) pushes nothing.
+//!
+//! Evaluation order is unchanged: call-by-value, operator before argument,
+//! left to right, the selected method before its constructor arguments and
+//! then the recursive-position values in order.
+//!
+//! A few helpers still call back into [`eval`]/[`apply`] for a bounded piece
+//! of work: J, the C6 parameters push, `eq_reduce`, checked type values and
+//! the effect drivers. None of those re-entries happens once per element of
+//! the data being walked.
+
+use super::*;
+
+/// The term a [`TermRef`] path starts from, and what keeps it alive.
+#[derive(Clone)]
+enum Root<'a> {
+    /// Borrowed for the machine's whole run.
+    Borrowed(&'a Term),
+    /// A closure body or an erased transparent body.
+    Shared(Rc<Term>),
+    /// One method of a W-style IH.
+    Element(Rc<[Term]>, usize),
+}
+
+/// One step from a term to one of its immediate subterms.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Step {
+    AppFun,
+    AppArg,
+    BinderDom,
+    BinderCod,
+    PairFst,
+    PairSnd,
+    ProjInner,
+    LetVal,
+    LetBody,
+    Ascribed,
+    ElimScrut,
+    ElimMethod(u32),
+    /// Operand `i` of `Cast`, `Eq` or `Quot`.
+    Operand(u8),
+    QuotElimMethod,
+    QuotElimScrut,
+    QuotClassInner,
+    ReflInner,
+}
+
+/// The subterm `step` names. Each step is only taken from the variant it
+/// was recorded on.
+fn select(term: &Term, step: Step) -> &Term {
+    match (term, step) {
+        (Term::App(f, _), Step::AppFun) => f,
+        (Term::App(_, u), Step::AppArg) => u,
+        (Term::Pi(a, _) | Term::Sigma(a, _), Step::BinderDom) => a,
+        (Term::Pi(_, b) | Term::Sigma(_, b), Step::BinderCod) => b,
+        (Term::Pair(a, _), Step::PairFst) => a,
+        (Term::Pair(_, b), Step::PairSnd) => b,
+        (Term::Proj1(p) | Term::Proj2(p), Step::ProjInner) => p,
+        (Term::Let { val, .. }, Step::LetVal) => val,
+        (Term::Let { body, .. }, Step::LetBody) => body,
+        (Term::Ascript(inner, _), Step::Ascribed) => inner,
+        (Term::Elim { scrut, .. }, Step::ElimScrut) => scrut,
+        (Term::Elim { methods, .. }, Step::ElimMethod(k)) => &methods[k as usize],
+        (Term::Cast(a, ..) | Term::Eq(a, ..) | Term::Quot(a, ..), Step::Operand(0)) => a,
+        (Term::Cast(_, b, ..) | Term::Eq(_, b, _) | Term::Quot(_, b, _), Step::Operand(1)) => b,
+        (Term::Cast(_, _, e, _) | Term::Eq(_, _, e), Step::Operand(2)) => e,
+        (Term::Cast(_, _, _, v), Step::Operand(3)) => v,
+        (Term::QuotElim { method, .. }, Step::QuotElimMethod) => method,
+        (Term::QuotElim { scrut, .. }, Step::QuotElimScrut) => scrut,
+        (Term::QuotClass(inner), Step::QuotClassInner) => inner,
+        (Term::Refl(inner), Step::ReflInner) => inner,
+        _ => unreachable!("evaluator step {step:?} taken from the wrong term variant"),
+    }
+}
+
+/// A reference to a term that a continuation can hold across loop
+/// iterations: a root that owns (or outlives) the term, plus the steps from
+/// the root down to it. Resolving it costs the path's length, which is the
+/// syntactic nesting depth inside one root, never a data length.
+#[derive(Clone)]
+pub(super) struct TermRef<'a> {
+    root: Root<'a>,
+    path: Option<Rc<[Step]>>,
+}
+
+impl<'a> TermRef<'a> {
+    pub(super) fn borrowed(term: &'a Term) -> Self {
+        TermRef {
+            root: Root::Borrowed(term),
+            path: None,
+        }
+    }
+
+    fn owned(term: Rc<Term>) -> Self {
+        TermRef {
+            root: Root::Shared(term),
+            path: None,
+        }
+    }
+
+    fn element(terms: Rc<[Term]>, index: usize) -> Self {
+        TermRef {
+            root: Root::Element(terms, index),
+            path: None,
+        }
+    }
+
+    fn get(&self) -> &Term {
+        let mut term = match &self.root {
+            Root::Borrowed(term) => term,
+            Root::Shared(term) => &**term,
+            Root::Element(terms, index) => &terms[*index],
+        };
+        for step in self.path.iter().flat_map(|path| path.iter()) {
+            term = select(term, *step);
+        }
+        term
+    }
+
+    fn sub(&self, step: Step) -> Self {
+        let mut path = Vec::with_capacity(self.path.as_ref().map_or(0, |path| path.len()) + 1);
+        if let Some(parent) = &self.path {
+            path.extend_from_slice(parent);
+        }
+        path.push(step);
+        TermRef {
+            root: self.root.clone(),
+            path: Some(Rc::from(path)),
+        }
+    }
+}
+
+/// The eliminator data a W-style IH carries instead of a `Term::Elim` node.
+struct IhSpec {
+    level_args: Rc<[Level]>,
+    params: Rc<[Term]>,
+    motive: Rc<Term>,
+    methods: Rc<[Term]>,
+}
+
+#[derive(Clone)]
+enum ElimSource<'a> {
+    /// A `Term::Elim` node.
+    Node(TermRef<'a>),
+    /// A saturated [`EvalVal::IhClosure`].
+    Ih(Rc<IhSpec>),
+}
+
+/// Everything ι-reduction needs besides the scrutinee.
+#[derive(Clone)]
+pub(super) struct ElimCx<'a> {
+    env: Rc<Env>,
+    fam: GlobalId,
+    source: ElimSource<'a>,
+}
+
+impl<'a> ElimCx<'a> {
+    fn parts(&self) -> (&[Level], &[Term], &Term, &[Term]) {
+        match &self.source {
+            ElimSource::Node(node) => match node.get() {
+                Term::Elim {
+                    level_args,
+                    params,
+                    motive,
+                    methods,
+                    ..
+                } => (level_args, params, motive, methods),
+                _ => unreachable!("an eliminator context always points at Term::Elim"),
+            },
+            ElimSource::Ih(spec) => (&spec.level_args, &spec.params, &spec.motive, &spec.methods),
+        }
+    }
+
+    fn method(&self, k: usize) -> TermRef<'a> {
+        match &self.source {
+            ElimSource::Node(node) => node.sub(Step::ElimMethod(k as u32)),
+            ElimSource::Ih(spec) => TermRef::element(spec.methods.clone(), k),
+        }
+    }
+
+    /// The deferred W-style IH for a Π-shaped recursive position.
+    fn ih_closure(&self, rec_field: EvalVal, nb: usize) -> EvalVal {
+        let (level_args, params, motive, methods) = match &self.source {
+            ElimSource::Ih(spec) => (
+                spec.level_args.clone(),
+                spec.params.clone(),
+                spec.motive.clone(),
+                spec.methods.clone(),
+            ),
+            ElimSource::Node(_) => {
+                let (level_args, params, motive, methods) = self.parts();
+                (
+                    Rc::from(level_args.to_vec().into_boxed_slice()),
+                    Rc::from(params.to_vec().into_boxed_slice()),
+                    Rc::new(motive.clone()),
+                    Rc::from(methods.to_vec().into_boxed_slice()),
+                )
+            }
+        };
+        EvalVal::IhClosure {
+            rec_field: Rc::new(rec_field),
+            fam: self.fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            ih_env: self.env.clone(),
+            nb,
+            applied: Rc::new(Vec::new()),
+        }
+    }
+}
+
+/// One recursive-position value an ι-reduct still has to supply.
+enum IhJob {
+    /// The method never mentions it (RTP1 dead-IH skip): supply `Unknown`.
+    Dead,
+    /// The recursive argument is missing: the whole reduct is `Neutral`.
+    Abort,
+    Lift(Rc<RecursiveShape>, EvalVal, Option<AllSupportSort>),
+}
+
+/// The rest of an ι-reduct's application spine.
+struct Spine<'a> {
+    cx: ElimCx<'a>,
+    args: Fields,
+    next: usize,
+    /// Pending recursive positions, last one first.
+    ihs: Vec<IhJob>,
+}
+
+impl Spine<'_> {
+    fn is_done(&self) -> bool {
+        self.next >= self.args.len() && self.ihs.is_empty()
+    }
+}
+
+/// One step of a `Former` lift, in the recursive evaluator's order.
+enum FormerOp {
+    Begin(GlobalId, Vec<EvalVal>),
+    Lift(Rc<RecursiveShape>, EvalVal),
+    End,
+    Abort,
+}
+
+struct FormerLift<'a> {
+    cx: ElimCx<'a>,
+    sort: AllSupportSort,
+    ops: std::vec::IntoIter<FormerOp>,
+    current: Option<(GlobalId, Vec<EvalVal>)>,
+    components: Vec<EvalVal>,
+}
+
+/// The machine's control: what to do next.
+pub(super) enum Ctl<'a> {
+    Eval(Rc<Env>, TermRef<'a>),
+    /// Evaluate a term and project the result along a non-empty path,
+    /// evaluating only the selected component of a literal pair.
+    Project(Rc<Env>, TermRef<'a>, Vec<Projection>),
+    Apply(EvalVal, EvalVal),
+    Elim(ElimCx<'a>, EvalVal),
+    Lift(ElimCx<'a>, Rc<RecursiveShape>, EvalVal, Option<AllSupportSort>),
+    Return(EvalVal),
+}
+
+/// A pending continuation. Each receives the value of the computation that
+/// was started when it was pushed.
+enum Kont<'a> {
+    /// The value is the operator; evaluate the argument next.
+    AppArg(Rc<Env>, TermRef<'a>),
+    /// The value is the argument; apply this operator to it.
+    AppCall(EvalVal),
+    /// The value is a function; apply it to each argument in turn.
+    ApplyEach(std::vec::IntoIter<EvalVal>),
+    /// The value is a function; apply it to this argument.
+    ApplyTo(EvalVal),
+    PiCod(Rc<Env>, TermRef<'a>),
+    SigmaCod(Rc<Env>, TermRef<'a>),
+    PairSnd(Rc<Env>, TermRef<'a>),
+    PairMake(EvalVal),
+    Project(Vec<Projection>),
+    LetBody(Rc<Env>, TermRef<'a>),
+    /// The value is the scrutinee of this eliminator.
+    Elim(ElimCx<'a>),
+    Refl,
+    /// Operands of `Term::Cast` (the node) or `Term::Eq` evaluated so far.
+    Cast(Rc<Env>, TermRef<'a>, Vec<EvalVal>),
+    Eq(Rc<Env>, TermRef<'a>, Vec<EvalVal>),
+    QuotRelation(Rc<Env>, TermRef<'a>),
+    QuotMake(EvalVal),
+    /// The value is a quotient eliminator's scrutinee.
+    QuotElim(Rc<Env>, TermRef<'a>),
+    /// Discard the value and return this one.
+    Replace(EvalVal),
+    QuotClass,
+    /// The value is the method applied so far.
+    Spine(Box<Spine<'a>>),
+    /// The value is the next recursive-position value for this method.
+    SpineIh(EvalVal, Box<Spine<'a>>),
+    /// The value is the first Sigma component's lift.
+    LiftSigma(Box<(ElimCx<'a>, Option<AllSupportSort>, Rc<RecursiveShape>, EvalVal)>),
+    /// The value is both Sigma components' second lift; pair it with this.
+    LiftSigmaPair(EvalVal),
+    LiftFormer(Box<FormerLift<'a>>),
+}
+
+/// Run `ctl` to a value inside the current erasure scope.
+pub(super) fn run<'a>(mut ctl: Ctl<'a>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
+    let mut stack: Vec<Kont<'a>> = Vec::new();
+    loop {
+        ctl = match ctl {
+            Ctl::Return(value) => match stack.pop() {
+                None => return value,
+                Some(kont) => resume(kont, value, &mut stack, globals, store),
+            },
+            Ctl::Eval(env, term) => eval_step(env, term, &mut stack, globals, store),
+            Ctl::Project(env, term, path) => project_step(env, term, path, &mut stack, globals, store),
+            Ctl::Apply(fun, arg) => apply_step(fun, arg, &mut stack, globals, store),
+            Ctl::Elim(cx, scrut) => elim_step(cx, scrut, &mut stack, globals, store),
+            Ctl::Lift(cx, shape, value, sort) => lift_step(cx, &shape, value, sort, &mut stack, globals, store),
+        };
+    }
+}
+
+pub(super) fn eval_ctl<'a>(env: Rc<Env>, term: &'a Term) -> Ctl<'a> {
+    Ctl::Eval(env, TermRef::borrowed(term))
+}
+
+pub(super) fn apply_ctl<'a>(fun: EvalVal, arg: EvalVal) -> Ctl<'a> {
+    Ctl::Apply(fun, arg)
+}
+
+/// `lift_recursive_value` entry for callers outside the loop.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lift_ctl<'a>(
+    env: Rc<Env>,
+    shape: &RecursiveShape,
+    value: EvalVal,
+    fam: GlobalId,
+    level_args: &'a [Level],
+    params: &'a [Term],
+    motive: &'a Term,
+    methods: &'a [Term],
+    sort: Option<AllSupportSort>,
+) -> Ctl<'a> {
+    Ctl::Lift(
+        owned_cx(env, fam, level_args, params, motive, methods),
+        Rc::new(shape.clone()),
+        value,
+        sort,
+    )
+}
+
+#[cfg(test)]
+fn owned_cx<'a>(
+    env: Rc<Env>,
+    fam: GlobalId,
+    level_args: &[Level],
+    params: &[Term],
+    motive: &Term,
+    methods: &[Term],
+) -> ElimCx<'a> {
+    ElimCx {
+        env,
+        fam,
+        source: ElimSource::Ih(Rc::new(IhSpec {
+            level_args: Rc::from(level_args.to_vec().into_boxed_slice()),
+            params: Rc::from(params.to_vec().into_boxed_slice()),
+            motive: Rc::new(motive.clone()),
+            methods: Rc::from(methods.to_vec().into_boxed_slice()),
+        })),
+    }
+}
+
+fn extend(env: &Rc<Env>, value: EvalVal) -> Rc<Env> {
+    Rc::new(env_extend(env, value))
+}
+
+fn eval_step<'a>(
+    env: Rc<Env>,
+    tref: TermRef<'a>,
+    stack: &mut Vec<Kont<'a>>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Ctl<'a> {
+    let term = tref.get();
+    #[cfg(test)]
+    if let Some((watched, visits)) = &mut store.watched_term {
+        if &*watched == term {
+            *visits += 1;
+        }
+    }
+    let value = match term {
+        // --- Var: environment lookup ---
+        Term::Var(i) => env_lookup(&env, *i),
+
+        // --- Type universe and Ω ---
+        Term::Type(l) => EvalVal::TypeUniverse(l.clone()),
+        Term::Omega(l) => EvalVal::OmegaUniverse(l.clone()),
+
+        // --- IntLit: a checked, already-canonical Int value
+        // (`docs/adr/0013-int-decidable-equality-kernel-posture.md`
+        // Layer 2) — narrows to the `Int`/`BigInt` fast-path split exactly
+        // like every other BigInt-producing arithmetic result.
+        Term::IntLit(n) => bigint_to_int_val(n.clone()),
+
+        // --- Lambda: form a closure (body NOT reduced under binder) ---
+        Term::Lam(_dom, body) => make_closure(Rc::new((**body).clone()), env, store),
+
+        // --- Application: CBV — force operator then argument ---
+        Term::App(f, _) => {
+            if let Some(path) = projection_accessor_path(f, globals, store) {
+                return Ctl::Project(env, tref.sub(Step::AppArg), path);
+            }
+            stack.push(Kont::AppArg(env.clone(), tref.sub(Step::AppArg)));
+            return Ctl::Eval(env, tref.sub(Step::AppFun));
+        }
+
+        // --- Pi / Sigma type formers ---
+        Term::Pi(..) => {
+            stack.push(Kont::PiCod(env.clone(), tref.clone()));
+            return Ctl::Eval(env, tref.sub(Step::BinderDom));
+        }
+        Term::Sigma(..) => {
+            stack.push(Kont::SigmaCod(env.clone(), tref.clone()));
+            return Ctl::Eval(env, tref.sub(Step::BinderDom));
+        }
+
+        // --- Pair intro / projections (Σ-β) ---
+        Term::Pair(..) => {
+            stack.push(Kont::PairSnd(env.clone(), tref.sub(Step::PairSnd)));
+            return Ctl::Eval(env, tref.sub(Step::PairFst));
+        }
+        Term::Proj1(_) => {
+            return Ctl::Project(env, tref.sub(Step::ProjInner), vec![Projection::Fst]);
+        }
+        Term::Proj2(_) => {
+            return Ctl::Project(env, tref.sub(Step::ProjInner), vec![Projection::Snd]);
+        }
+
+        // --- Let: strict binding, shared result ---
+        Term::Let { .. } => {
+            stack.push(Kont::LetBody(env.clone(), tref.sub(Step::LetBody)));
+            return Ctl::Eval(env, tref.sub(Step::LetVal));
+        }
+
+        // --- Ascription: erased at runtime ---
+        Term::Ascript(..) => return Ctl::Eval(env, tref.sub(Step::Ascribed)),
+
+        // --- Const: δ-unfold transparent; postulate → Unknown; prim → pending ---
+        Term::Const { id, .. } => {
+            // The two kernel-owned Ω constants are rigid proposition values.
+            // In particular, quotient relations may compute to Top/Bottom.
+            if *id == globals.top_id() || *id == globals.bottom_id() {
+                EvalVal::IndFormerVal { id: *id }
+            } else if *id == globals.tt_id() {
+                // Canonical erasure witness. Its Ω binder slot is retained by
+                // the interpreter but its proof cannot become Unknown.
+                EvalVal::Neutral
+            } else if let Some(literal) = globals.checked_literal(*id) {
+                // The checked String payload is authoritative even if an
+                // independent evaluation-side table disagrees. Char literals
+                // are already core IntLit values, not Const-backed side entries.
+                EvalVal::Str(ken_elaborator::NfcString::new(literal.as_str()))
+            } else if let Some(v) = store.num_values.get(id) {
+                // Other numeric literals retain their original side table.
+                v.clone()
+            } else {
+                match globals.lookup(*id) {
+                    Some(Decl::Transparent { body, ty, .. }) => {
+                        let computational = erased_transparent_body(*id, body, ty, globals, store);
+                        return Ctl::Eval(Rc::new(Env::new()), TermRef::owned(computational));
+                    }
+                    Some(Decl::Primitive { reduction, .. }) => match reduction {
+                        PrimReduction::OpaqueType => EvalVal::OpaquePrimType {
+                            id: *id,
+                            args: Rc::new(Vec::new()),
+                        },
+                        PrimReduction::Literal => EvalVal::Neutral,
+                        PrimReduction::Op { symbol } => EvalVal::CtorPending {
+                            id: *id,
+                            args: vec![],
+                            need: prim_arity(symbol),
+                        },
+                    },
+                    Some(Decl::Inductive(_)) => EvalVal::IndFormerVal { id: *id },
+                    // Opaque constant / postulate: no body → unknown (`42 §3.3`, `§4`).
+                    _ => EvalVal::Unknown,
+                }
+            }
+        }
+
+        // --- IndFormer: a type-former value ---
+        Term::IndFormer { id, .. } => EvalVal::IndFormerVal { id: *id },
+
+        // --- Constructor: return a pending or saturated ctor value ---
+        Term::Constructor { id, .. } => {
+            let arity = ctor_arity(*id, globals);
+            if arity == 0 {
+                make_ctor(*id, vec![], store)
+            } else {
+                EvalVal::CtorPending {
+                    id: *id,
+                    args: vec![],
+                    need: arity,
+                }
+            }
+        }
+
+        // --- Elim: ι fires only the selected method (branch laziness) ---
+        Term::Elim { fam, .. } => {
+            let cx = ElimCx {
+                env: env.clone(),
+                fam: *fam,
+                source: ElimSource::Node(tref.clone()),
+            };
+            stack.push(Kont::Elim(cx));
+            return Ctl::Eval(env, tref.sub(Step::ElimScrut));
+        }
+
+        // --- Refl: carry the type and value for cast C5 ---
+        Term::Refl(_) => {
+            stack.push(Kont::Refl);
+            return Ctl::Eval(env, tref.sub(Step::ReflInner));
+        }
+
+        // --- Cast: observational regularity C5 + structural C6 ---
+        Term::Cast(..) => {
+            stack.push(Kont::Cast(env.clone(), tref.clone(), Vec::with_capacity(4)));
+            return Ctl::Eval(env, tref.sub(Step::Operand(0)));
+        }
+
+        // --- Checked quotient carrier (`16 §5`) ---
+        Term::Quot(..) => {
+            stack.push(Kont::QuotRelation(env.clone(), tref.sub(Step::Operand(1))));
+            return Ctl::Eval(env, tref.sub(Step::Operand(0)));
+        }
+
+        // --- Eq by type (`16 §2.2`, C2–C4) ---
+        Term::Eq(..) => {
+            stack.push(Kont::Eq(env.clone(), tref.clone(), Vec::with_capacity(3)));
+            return Ctl::Eval(env, tref.sub(Step::Operand(0)));
+        }
+
+        // --- Quotient eliminator: C9 `elim_/ M f r [a] → f a` ---
+        Term::QuotElim { .. } => {
+            stack.push(Kont::QuotElim(env.clone(), tref.sub(Step::QuotElimMethod)));
+            return Ctl::Eval(env, tref.sub(Step::QuotElimScrut));
+        }
+
+        // --- QuotClass: wrap in a constructor-like value ---
+        Term::QuotClass(_) => {
+            stack.push(Kont::QuotClass);
+            return Ctl::Eval(env, tref.sub(Step::QuotClassInner));
+        }
+
+        // --- J (`15 §4`): see `eval_j`. A bounded re-entry. ---
+        Term::J(motive, base, evidence) => eval_j(&env, motive, base, evidence, globals, store),
+
+        // --- Remaining K2 forms: not reduced in the G1 scope ---
+        _ => EvalVal::Neutral,
+    };
+    Ctl::Return(value)
+}
+
+/// The projection fast path (`eval_projection_path`): walk syntax that
+/// selects a component without evaluating the other one.
+fn project_step<'a>(
+    env: Rc<Env>,
+    tref: TermRef<'a>,
+    path: Vec<Projection>,
+    stack: &mut Vec<Kont<'a>>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Ctl<'a> {
+    if path.is_empty() {
+        return Ctl::Eval(env, tref);
+    }
+    match tref.get() {
+        Term::Ascript(..) => Ctl::Project(env, tref.sub(Step::Ascribed), path),
+        Term::Proj1(_) | Term::Proj2(_) => {
+            let first = if matches!(tref.get(), Term::Proj1(_)) {
+                Projection::Fst
+            } else {
+                Projection::Snd
+            };
+            let mut inner_path = Vec::with_capacity(path.len() + 1);
+            inner_path.push(first);
+            inner_path.extend_from_slice(&path);
+            Ctl::Project(env, tref.sub(Step::ProjInner), inner_path)
+        }
+        Term::Pair(..) => {
+            let side = path[0];
+            let selected = tref.sub(match side {
+                Projection::Fst => Step::PairFst,
+                Projection::Snd => Step::PairSnd,
+            });
+            if path.len() == 1 {
+                Ctl::Eval(env, selected)
+            } else {
+                Ctl::Project(env, selected, path[1..].to_vec())
+            }
+        }
+        Term::Const { id, .. } => {
+            if let Some(Decl::Transparent { body, ty, .. }) = globals.lookup(*id) {
+                let computational = erased_transparent_body(*id, body, ty, globals, store);
+                Ctl::Project(Rc::new(Env::new()), TermRef::owned(computational), path)
+            } else {
+                stack.push(Kont::Project(path));
+                Ctl::Eval(env, tref)
+            }
+        }
+        _ => {
+            stack.push(Kont::Project(path));
+            Ctl::Eval(env, tref)
+        }
+    }
+}
+
+/// `apply f u` (`42 §3.2`).
+fn apply_step<'a>(
+    fun: EvalVal,
+    arg: EvalVal,
+    stack: &mut Vec<Kont<'a>>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Ctl<'a> {
+    let value = match fun {
+        // --- β: closure application extends the captured env ---
+        EvalVal::Closure { body, captured, .. } => {
+            return Ctl::Eval(extend(&captured, arg), TermRef::owned(body));
+        }
+
+        // --- Constructor pending: collect args until saturated ---
+        EvalVal::CtorPending { id, mut args, need } => {
+            // Unknown propagates strictly through constructor arguments.
+            // (A data constructor VALUE depends on all its fields; if a field
+            // is unknown the whole constructor application is unknown.)
+            if matches!(arg, EvalVal::Unknown) {
+                return Ctl::Return(EvalVal::Unknown);
+            }
+            args.push(arg);
+            if args.len() >= need {
+                saturate(id, args, globals, store)
+            } else {
+                EvalVal::CtorPending { id, args, need }
+            }
+        }
+
+        // --- K1.5 W-style IH: accumulate branch args, fold when saturated ---
+        EvalVal::IhClosure {
+            rec_field,
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            ih_env,
+            nb,
+            applied,
+        } => {
+            let mut applied2 = (*applied).clone();
+            applied2.push(arg);
+            if applied2.len() >= nb {
+                let cx = ElimCx {
+                    env: ih_env,
+                    fam,
+                    source: ElimSource::Ih(Rc::new(IhSpec {
+                        level_args,
+                        params,
+                        motive,
+                        methods,
+                    })),
+                };
+                // Thread the branch arguments into the field, then fold.
+                stack.push(Kont::Elim(cx));
+                stack.push(Kont::ApplyEach(applied2.into_iter()));
+                return Ctl::Return((*rec_field).clone());
+            }
+            EvalVal::IhClosure {
+                rec_field,
+                fam,
+                level_args,
+                params,
+                motive,
+                methods,
+                ih_env,
+                nb,
+                applied: Rc::new(applied2),
+            }
+        }
+
+        // --- Checked opaque primitive former: only its declared Π arity ---
+        EvalVal::OpaquePrimType { id, args } => 'former: {
+            let Some(Decl::Primitive {
+                ty,
+                reduction: PrimReduction::OpaqueType,
+                ..
+            }) = globals.lookup(id)
+            else {
+                break 'former EvalVal::Neutral;
+            };
+            let mut remaining = ty;
+            for _ in 0..args.len() {
+                let Term::Pi(_, codomain) = remaining else {
+                    break 'former EvalVal::Neutral;
+                };
+                remaining = codomain;
+            }
+            if !matches!(remaining, Term::Pi(_, _)) {
+                break 'former EvalVal::Neutral;
+            }
+            let mut applied = (*args).clone();
+            applied.push(arg);
+            EvalVal::OpaquePrimType {
+                id,
+                args: Rc::new(applied),
+            }
+        }
+
+        // --- Inductive type former: accumulate its type/index arguments ---
+        EvalVal::IndFormerVal { id } => EvalVal::IndTypeApp {
+            id,
+            args: Rc::new(vec![arg]),
+        },
+        EvalVal::IndTypeApp { id, args } => {
+            let mut args = (*args).clone();
+            args.push(arg);
+            EvalVal::IndTypeApp {
+                id,
+                args: Rc::new(args),
+            }
+        }
+
+        // --- Unknown: propagate strictly ---
+        EvalVal::Unknown => EvalVal::Unknown,
+
+        // --- Neutral: remain stuck ---
+        _ => EvalVal::Neutral,
+    };
+    Ctl::Return(value)
+}
+
+/// A saturated constructor or primitive application.
+fn saturate(id: GlobalId, args: Vec<EvalVal>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
+    if let Some(Decl::Primitive {
+        reduction: PrimReduction::Op { symbol },
+        ..
+    }) = globals.lookup(id)
+    {
+        // Structural String/Bytes views are intercepted here: they need
+        // `store` (make_ctor) and the polymorphic `Nil`/`Cons` ids, neither
+        // available to the pure `prim_reduce(symbol, args)` helper. They fall
+        // through to Neutral when the constructor ids are unwired.
+        if let Some(ids) = store.list_char_ids.clone() {
+            if *symbol == "string_to_list_char" {
+                if let [EvalVal::Str(s)] = args.as_slice() {
+                    let elem = list_element_slot(id, &ids, globals, store);
+                    return build_list_char(s, &ids, elem, store);
+                }
+            } else if *symbol == "list_char_to_string" {
+                if let [v] = args.as_slice() {
+                    return list_char_to_evalval_string(v, &ids)
+                        .map(ken_elaborator::NfcString::new)
+                        .map(EvalVal::Str)
+                        .unwrap_or(EvalVal::Neutral);
+                }
+            } else if *symbol == "bytes_to_list" {
+                if let [EvalVal::Bytes(bytes)] = args.as_slice() {
+                    let elem = list_element_slot(id, &ids, globals, store);
+                    return build_list_uint8(bytes, &ids, elem, store);
+                }
+            } else if *symbol == "list_to_bytes" {
+                if let [v] = args.as_slice() {
+                    return list_uint8_to_bytes(v, &ids)
+                        .map(EvalVal::Bytes)
+                        .unwrap_or(EvalVal::Neutral);
+                }
+            }
+        }
+        if is_safe_constructor_primitive(symbol) {
+            return reduce_safe_bytes_primitive(id, symbol, &args, globals, store);
+        }
+        return prim_reduce(symbol, &args);
+    }
+    make_ctor(id, args, store)
+}
+
+/// Fire the ι reduct for an eliminator (`42 §3.3`).
+///
+/// Only the constructor-selected method `methods[k]` is evaluated (branch
+/// laziness). It is applied to the constructor-specific arguments, then to
+/// one value per recursive position, matching `iota_reduct` in `ken-kernel`.
+fn elim_step<'a>(
+    cx: ElimCx<'a>,
+    scrut: EvalVal,
+    stack: &mut Vec<Kont<'a>>,
+    globals: &GlobalEnv,
+    _store: &mut EvalStore,
+) -> Ctl<'a> {
+    match scrut {
+        EvalVal::Unknown => Ctl::Return(EvalVal::Unknown),
+        EvalVal::Neutral => Ctl::Return(EvalVal::Neutral),
+        // `eq_int`/`leq_int`/`not_bool`/`and_bool`/`or_bool`/`eq_float(32)`
+        // return the interpreter's native `EvalVal::Bool` immediate, but
+        // `Bool` is a REAL inductive (`data Bool = True | False`) and
+        // `Term::Elim` dispatches by constructor INDEX. `True`/`False` are
+        // declared in that exact index order (0/1) with arity 0, so the
+        // selected method needs no argument application: this is the zero-arg
+        // `Ctor` case reached from the other value representation of `Bool`.
+        EvalVal::Bool(b) => {
+            let k = if b { 0 } else { 1 };
+            Ctl::Eval(cx.env.clone(), cx.method(k))
+        }
+        EvalVal::Ctor { id: ctor_id, args } => {
+            let Some((ind, k)) = globals.constructor(ctor_id) else {
+                return Ctl::Return(EvalVal::Neutral);
+            };
+            let m = ind.params.len();
+            let ctor_decl = &ind.constructors[k];
+            let n_specific = args.len().saturating_sub(m);
+            let (level_args, params, motive, methods) = cx.parts();
+
+            let shapes = match recursive_shapes(globals, ctor_decl, cx.fam, m) {
+                Ok(shapes) => shapes,
+                Err(_) => return Ctl::Return(EvalVal::Neutral),
+            };
+            let method_ty = match method_type(globals, ind, k, motive, params, level_args) {
+                Ok(method_ty) => method_ty,
+                Err(_) => return Ctl::Return(EvalVal::Neutral),
+            };
+            let (method_domains, _) = peel_pi(&method_ty);
+            if method_domains.len() != n_specific + shapes.len() {
+                return Ctl::Return(EvalVal::Neutral);
+            }
+
+            // RTP1 (B'): the pattern-matrix compiler (`build_ctor_buckets`)
+            // always wraps one `Lam` per recursive position, whether or not
+            // the arm body references it, and a plain self-recursive `view`
+            // compiles its own recursion as an ordinary `Term::Const`
+            // δ-unfold, so this IH binder is very often DEAD. A pure static
+            // free-variable check on the UNEVALUATED method term skips the
+            // recursive walk for a dead slot (dead-code elimination, not
+            // laziness or memoisation). `ih_region` is what remains of
+            // `methods[k]` after peeling the constructor-field lambdas;
+            // `body_only` is what remains after also peeling the IH lambdas.
+            // The `j`-th IH (0 = outermost) is `Var(p - 1 - j)` there.
+            let ih_region = peel_lams(&methods[k], n_specific);
+            let body_only = peel_lams(ih_region, shapes.len());
+            let p = shapes.len();
+            let mut ihs = Vec::with_capacity(p);
+            for (j, shape) in shapes.into_iter().enumerate() {
+                if !term_var_free(body_only, p - 1 - j) {
+                    // Provably dead: any value is behaviorally inert here.
+                    ihs.push(IhJob::Dead);
+                    continue;
+                }
+                let Some(rec_arg) = args.get(m + shape.position).cloned() else {
+                    ihs.push(IhJob::Abort);
+                    break;
+                };
+                let ih_type = &method_domains[n_specific + j];
+                let (ih_head, _) = peel_app(ih_type);
+                let support_sort = match ih_head {
+                    Term::IndFormer { id, .. } => globals.all_support_origin(id).map(|(_, _, sort)| sort),
+                    _ => None,
+                };
+                ihs.push(IhJob::Lift(Rc::new(shape.shape), rec_arg, support_sort));
+            }
+            ihs.reverse();
+            let method = cx.method(k);
+            let env = cx.env.clone();
+            let spine = Spine {
+                cx,
+                args,
+                next: m,
+                ihs,
+            };
+            if !spine.is_done() {
+                stack.push(Kont::Spine(Box::new(spine)));
+            }
+            // Evaluate ONLY the selected method (the others are never touched).
+            Ctl::Eval(env, method)
+        }
+        _ => Ctl::Return(EvalVal::Neutral),
+    }
+}
+
+/// Apply the next spine entry to `method`. The last application is a tail
+/// position.
+fn spine_step<'a>(mut spine: Box<Spine<'a>>, method: EvalVal, stack: &mut Vec<Kont<'a>>) -> Ctl<'a> {
+    if spine.next < spine.args.len() {
+        let arg = spine.args[spine.next].clone();
+        spine.next += 1;
+        if !spine.is_done() {
+            stack.push(Kont::Spine(spine));
+        }
+        return Ctl::Apply(method, arg);
+    }
+    match spine.ihs.pop() {
+        Some(IhJob::Dead) => {
+            if !spine.is_done() {
+                stack.push(Kont::Spine(spine));
+            }
+            Ctl::Apply(method, EvalVal::Unknown)
+        }
+        Some(IhJob::Abort) => Ctl::Return(EvalVal::Neutral),
+        Some(IhJob::Lift(shape, value, sort)) => {
+            let cx = spine.cx.clone();
+            stack.push(Kont::SpineIh(method, spine));
+            Ctl::Lift(cx, shape, value, sort)
+        }
+        None => Ctl::Return(method),
+    }
+}
+
+/// `lift_recursive_value`: the motive-level value for one recursive field.
+fn lift_step<'a>(
+    cx: ElimCx<'a>,
+    shape: &RecursiveShape,
+    value: EvalVal,
+    sort: Option<AllSupportSort>,
+    stack: &mut Vec<Kont<'a>>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Ctl<'a> {
+    match shape {
+        RecursiveShape::Direct { .. } => {
+            if let EvalVal::Ctor { id, .. } = &value {
+                let Some((host, _)) = globals.constructor(*id) else {
+                    return Ctl::Return(EvalVal::Neutral);
+                };
+                if host.id != cx.fam {
+                    return Ctl::Return(EvalVal::Neutral);
+                }
+            }
+            Ctl::Elim(cx, value)
+        }
+        RecursiveShape::Pi { domains, body } => {
+            if matches!(body.as_ref(), RecursiveShape::Direct { .. }) {
+                Ctl::Return(cx.ih_closure(value, domains.len()))
+            } else {
+                Ctl::Return(EvalVal::Neutral)
+            }
+        }
+        RecursiveShape::Sigma { domain, codomain } => {
+            let EvalVal::Pair { fst, snd } = value else {
+                return Ctl::Return(EvalVal::Neutral);
+            };
+            let first = domain.as_ref().map(|shape| (Rc::new((**shape).clone()), (*fst).clone()));
+            let second = codomain.as_ref().map(|shape| (Rc::new((**shape).clone()), (*snd).clone()));
+            match (first, second) {
+                (Some((s1, v1)), Some((s2, v2))) => {
+                    stack.push(Kont::LiftSigma(Box::new((cx.clone(), sort, s2, v2))));
+                    Ctl::Lift(cx, s1, v1, sort)
+                }
+                (Some((s, v)), None) | (None, Some((s, v))) => Ctl::Lift(cx, s, v, sort),
+                (None, None) => Ctl::Return(EvalVal::Neutral),
+            }
+        }
+        RecursiveShape::Former {
+            former, arguments, ..
+        } => {
+            let Some(sort) = sort else {
+                return Ctl::Return(EvalVal::Neutral);
+            };
+            let EvalVal::Ctor {
+                id: source_ctor,
+                args: source_args,
+            } = value
+            else {
+                return Ctl::Return(EvalVal::Neutral);
+            };
+            let Some((host, ordinal)) = globals.constructor(source_ctor) else {
+                return Ctl::Return(EvalVal::Neutral);
+            };
+            if host.id != *former {
+                return Ctl::Return(EvalVal::Neutral);
+            }
+            let ops = former_plan(shape, *former, arguments, host, ordinal, &source_args, sort, globals);
+            former_step(
+                Box::new(FormerLift {
+                    cx,
+                    sort,
+                    ops: ops.into_iter(),
+                    current: None,
+                    components: Vec::new(),
+                }),
+                stack,
+                store,
+            )
+        }
+    }
+}
+
+/// The `Former` lift's work, in the recursive evaluator's order. The first
+/// failed check becomes `Abort` at the point where it used to return.
+#[allow(clippy::too_many_arguments)]
+fn former_plan(
+    shape: &RecursiveShape,
+    former: GlobalId,
+    arguments: &[ken_kernel::inductive::RecursiveFormerArgument],
+    host: &ken_kernel::env::InductiveDecl,
+    ordinal: usize,
+    source_args: &[EvalVal],
+    sort: AllSupportSort,
+    globals: &GlobalEnv,
+) -> Vec<FormerOp> {
+    let mut ops = Vec::new();
+    let source_fields = &source_args[host.params.len().min(source_args.len())..];
+    let mut whole: Option<Rc<RecursiveShape>> = None;
+    for (parameter, argument) in arguments.iter().enumerate() {
+        let Some(argument_shape) = argument.shape.as_deref() else {
+            continue;
+        };
+        let Some(support) = globals.all_support(former, parameter, sort) else {
+            ops.push(FormerOp::Abort);
+            return ops;
+        };
+        let Some(support_decl) = globals.inductive(support) else {
+            ops.push(FormerOp::Abort);
+            return ops;
+        };
+        let Some(support_ctor) = support_decl.constructors.get(ordinal) else {
+            ops.push(FormerOp::Abort);
+            return ops;
+        };
+        let Ok(host_recursive) = recursive_shapes(globals, &host.constructors[ordinal], former, host.params.len()) else {
+            ops.push(FormerOp::Abort);
+            return ops;
+        };
+        let Ok(evidence_positions) = all_support_evidence_positions(globals, support, ordinal) else {
+            ops.push(FormerOp::Abort);
+            return ops;
+        };
+        let mut support_args = vec![EvalVal::Neutral; support_decl.params.len()];
+        support_args.extend(source_fields.iter().cloned());
+        ops.push(FormerOp::Begin(support_ctor.id, support_args));
+        let mut argument_rc: Option<Rc<RecursiveShape>> = None;
+        for position in evidence_positions {
+            let Some(field) = source_fields.get(position) else {
+                ops.push(FormerOp::Abort);
+                return ops;
+            };
+            let evidence_shape = match host_recursive.iter().find(|recursive| recursive.position == position) {
+                Some(recursive) if matches!(&recursive.shape, RecursiveShape::Direct { .. }) => {
+                    whole.get_or_insert_with(|| Rc::new(shape.clone())).clone()
+                }
+                Some(_) => {
+                    ops.push(FormerOp::Abort);
+                    return ops;
+                }
+                None => argument_rc
+                    .get_or_insert_with(|| Rc::new(argument_shape.clone()))
+                    .clone(),
+            };
+            ops.push(FormerOp::Lift(evidence_shape, field.clone()));
+        }
+        ops.push(FormerOp::End);
+    }
+    ops
+}
+
+fn former_step<'a>(mut state: Box<FormerLift<'a>>, stack: &mut Vec<Kont<'a>>, store: &mut EvalStore) -> Ctl<'a> {
+    loop {
+        match state.ops.next() {
+            Some(FormerOp::Begin(ctor, base)) => state.current = Some((ctor, base)),
+            Some(FormerOp::Lift(shape, field)) => {
+                let cx = state.cx.clone();
+                let sort = Some(state.sort);
+                stack.push(Kont::LiftFormer(state));
+                return Ctl::Lift(cx, shape, field, sort);
+            }
+            Some(FormerOp::End) => {
+                let (ctor, args) = state.current.take().expect("a Former component is open");
+                let component = make_ctor(ctor, args, store);
+                state.components.push(component);
+            }
+            Some(FormerOp::Abort) => return Ctl::Return(EvalVal::Neutral),
+            None => {
+                let mut components = std::mem::take(&mut state.components);
+                let value = match components.len() {
+                    0 => EvalVal::Neutral,
+                    1 => components.pop().expect("one component"),
+                    _ => components
+                        .into_iter()
+                        .rev()
+                        .reduce(|tail, head| make_pair(head, tail, store))
+                        .expect("non-empty components"),
+                };
+                return Ctl::Return(value);
+            }
+        }
+    }
+}
+
+/// Deliver `value` to `kont`.
+fn resume<'a>(
+    kont: Kont<'a>,
+    value: EvalVal,
+    stack: &mut Vec<Kont<'a>>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> Ctl<'a> {
+    match kont {
+        Kont::AppArg(env, arg) => {
+            stack.push(Kont::AppCall(value));
+            Ctl::Eval(env, arg)
+        }
+        Kont::AppCall(fun) => Ctl::Apply(fun, value),
+        Kont::ApplyEach(mut args) => match args.next() {
+            Some(arg) => {
+                if args.len() > 0 {
+                    stack.push(Kont::ApplyEach(args));
+                }
+                Ctl::Apply(value, arg)
+            }
+            None => Ctl::Return(value),
+        },
+        Kont::ApplyTo(arg) => Ctl::Apply(value, arg),
+        Kont::PiCod(env, node) => Ctl::Return(EvalVal::PiTy {
+            dom: Rc::new(value),
+            cod: Rc::new(select(node.get(), Step::BinderCod).clone()),
+            env,
+        }),
+        Kont::SigmaCod(env, node) => Ctl::Return(EvalVal::SigmaTy {
+            dom: Rc::new(value),
+            cod: Rc::new(select(node.get(), Step::BinderCod).clone()),
+            env,
+        }),
+        Kont::PairSnd(env, snd) => {
+            stack.push(Kont::PairMake(value));
+            Ctl::Eval(env, snd)
+        }
+        Kont::PairMake(fst) => {
+            if matches!(fst, EvalVal::Unknown) || matches!(value, EvalVal::Unknown) {
+                return Ctl::Return(EvalVal::Unknown);
+            }
+            Ctl::Return(make_pair(fst, value, store))
+        }
+        Kont::Project(path) => Ctl::Return(project_value(value, &path)),
+        Kont::LetBody(env, body) => Ctl::Eval(extend(&env, value), body),
+        Kont::Elim(cx) => Ctl::Elim(cx, value),
+        Kont::Refl => Ctl::Return(EvalVal::ReflVal {
+            ty: Rc::new(value.clone()),
+            val: Rc::new(value),
+        }),
+        Kont::Cast(env, node, mut done) => {
+            done.push(value);
+            if done.len() < 4 {
+                let index = done.len();
+                let next = node.sub(Step::Operand(index as u8));
+                stack.push(Kont::Cast(env.clone(), node, done));
+                return Ctl::Eval(env, next);
+            }
+            let tv = done.pop().expect("four operands");
+            let ev = done.pop().expect("four operands");
+            let bv = done.pop().expect("four operands");
+            let av = done.pop().expect("four operands");
+            let Term::Cast(a, b, ..) = node.get() else {
+                unreachable!()
+            };
+            if a == b && ![&av, &bv, &ev, &tv].iter().any(|v| matches!(v, EvalVal::Unknown)) {
+                return Ctl::Return(tv);
+            }
+            Ctl::Return(cast_reduce_in(av, bv, ev, tv, globals, store))
+        }
+        Kont::Eq(env, node, mut done) => {
+            done.push(value);
+            if done.len() < 3 {
+                let index = done.len();
+                let next = node.sub(Step::Operand(index as u8));
+                stack.push(Kont::Eq(env.clone(), node, done));
+                return Ctl::Eval(env, next);
+            }
+            let rv = done.pop().expect("three operands");
+            let lv = done.pop().expect("three operands");
+            let av = done.pop().expect("three operands");
+            Ctl::Return(eq_reduce(av, lv, rv, globals, store))
+        }
+        Kont::QuotRelation(env, relation) => {
+            stack.push(Kont::QuotMake(value));
+            Ctl::Eval(env, relation)
+        }
+        Kont::QuotMake(carrier) => Ctl::Return(EvalVal::QuotTy {
+            carrier: Rc::new(carrier),
+            relation: Rc::new(value),
+        }),
+        Kont::QuotElim(env, method) => match value {
+            EvalVal::Unknown => Ctl::Return(EvalVal::Unknown),
+            EvalVal::Ctor { args, .. } => {
+                // QuotClass constructor: apply f to the representative,
+                // args[0]. The method is evaluated either way.
+                match args.first() {
+                    Some(rep) => stack.push(Kont::ApplyTo(rep.clone())),
+                    None => stack.push(Kont::Replace(EvalVal::Neutral)),
+                }
+                Ctl::Eval(env, method)
+            }
+            _ => Ctl::Return(EvalVal::Neutral),
+        },
+        Kont::Replace(replacement) => Ctl::Return(replacement),
+        Kont::QuotClass => {
+            // Represent [a] as a 1-arg constructor with a synthetic type_id.
+            // Uses QUOT_CLASS_TYPE_ID (u32::MAX - 1) which is disjoint from both
+            // real GlobalIds and PAIR_TYPE_ID (u32::MAX).
+            Ctl::Return(EvalVal::Ctor {
+                id: GlobalId(QUOT_CLASS_TYPE_ID),
+                args: Fields::new(vec![value]),
+            })
+        }
+        Kont::Spine(spine) => spine_step(spine, value, stack),
+        Kont::SpineIh(method, spine) => {
+            if !spine.is_done() {
+                stack.push(Kont::Spine(spine));
+            }
+            Ctl::Apply(method, value)
+        }
+        Kont::LiftSigma(pending) => {
+            let (cx, sort, shape, second) = *pending;
+            stack.push(Kont::LiftSigmaPair(value));
+            Ctl::Lift(cx, shape, second, sort)
+        }
+        Kont::LiftSigmaPair(first) => Ctl::Return(make_pair(first, value, store)),
+        Kont::LiftFormer(mut state) => {
+            state
+                .current
+                .as_mut()
+                .expect("a Former component is open")
+                .1
+                .push(value);
+            former_step(state, stack, store)
+        }
+    }
+}
