@@ -1,7 +1,7 @@
 ---
 id: KERNEL-NESTED-IOTA-OPEN-CONTEXT-METHODS
 title: "Kernel incompleteness: the nested-eliminator helpers re-infer the motive's sort and re-check built host methods in an empty context, so an open motive or captured outer variable raises VarOutOfScope (infer_elim refuses; whnf leaves iota stuck). Infer the leaf sort once in the real context and thread it, so open nested matches check and reduce"
-status: ready
+status: merged
 owner: language
 size: M
 gate: architect
@@ -108,3 +108,9 @@ method check, sits on the same `iota_reduct` path; it is this node's
 original finding and is folded in rather than left as a sibling. 3 fired:
 `git grep 'method_type(\|iota_reduct('` over crates/ at 8facf8ca5 gives 52
 matches, and the A4 sweep covers all of them.
+
+## Closure
+
+Landed `5d8ad64ca` (PR #5899) against the frame as approved at exact
+`e0480da09`. OUTER-SCOPE A1 reruns on the landing; NORMALIZATION-COST
+rebases onto it.
