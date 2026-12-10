@@ -1,0 +1,39 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_clock, host_pure)
+import Capability.System.Readiness (with_event_counter)
+import Capability.System.Resource
+  (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult,
+    ResourceBracketOk, ResourceBracketBodyError,
+    ResourceBracketReleaseError, ResourceBracketBodyAndReleaseError)
+import Capability.Time.Monotonic (monotonic_now, sleep_until)
+
+const Body : Type = ResourceBodyResult UInt8 Unit
+const Bracket : Type = ResourceBracketResult UInt8 Unit
+const Counter : Type = Resource ResourceKind.EventCounter
+
+proc sleep_in_bracket (_counter : Counter) : HostIO AFull Body visits [Clock] =
+  host_bind AFull MonotonicInstant Body (host_clock AFull MonotonicInstant monotonic_now)
+    (λnow. match now {
+      MonotonicInstant.MkMonotonicInstant n ↦
+        host_bind AFull Unit Body
+          (host_clock AFull Unit
+            (sleep_until (Deadline.MkDeadline (MonotonicInstant.MkMonotonicInstant (add_int n 50000000)))))
+          (λ_. host_pure AFull Body (ResourceBodyOk UInt8 Unit MkUnit))
+    })
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Clock] =
+  host_bind AFull (Result ResourceError Bracket) ExitCode
+    (with_event_counter AFull UInt8 Unit sleep_in_bracket)
+    (λobserved. host_pure AFull ExitCode
+      (match observed {
+        Ok bracket ↦
+          match bracket {
+            ResourceBracketOk _ ↦ ExitCode.Success;
+            ResourceBracketBodyError code ↦ ExitCode.Failure code;
+            ResourceBracketReleaseError _ ↦ ExitCode.Failure 22;
+            ResourceBracketBodyAndReleaseError _ _ ↦ ExitCode.Failure 22
+          };
+        Err _ ↦ ExitCode.Failure 23
+      }))
