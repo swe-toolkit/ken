@@ -51,6 +51,23 @@ tail is rejected, and choosing it is a stop. A release hanging directly on
 a Vis-continuation chain refuses at E0079; that is fail-closed and stays
 out of this node.
 
+**K-form authority (Architect `evt_32q5n4gkr1ys7`, `evt_2s4sj9rgsg95y`).**
+Direct-style regions produce a third K form: a lexical `ClosureBody` unit
+the planner realized at the region's outcome_merge. The plan computes one
+K form per region, once: Transferred, InPlace, or ClosureUnit(unit,
+boundary env if any). Every consumer dispatches on it: the
+static_transition.rs :941 gate (correction 1 replaces its rows-empty
+read), the census, lexical-K settlement, and the recursor. A ClosureUnit
+K is invoked through `invoke_specialized_closure` and never has its body
+lowered in place. The Architect posts verbatim code against the rebased
+tip.
+
+**Order.** Rebase onto the landed PENDING-CALL respin, then D0'
+(non-advancing) on the rebased tip plus correction 1: (1) whether both
+walls persist; (2) every region in both rows whose outcome_merge defines
+a lexical ClosureBody unit, with its form; (3) which K-lowering sites
+(core.rs :3819, :4781, :6485, :6535, :17667) receive a ClosureUnit K.
+
 Excluded by design: performing a finalizer inline, and any planner
 recognizer change that admits a static release Effect.
 
@@ -61,9 +78,23 @@ recognizer change that admits a static release Effect.
   and g1_ctl_read stay green. D0 (four items, one binary) precedes
   AC-1. M1, reverting to whole-subtree O4', returns P-slice to N0001.
   M2, dropping the "Acquire not in scrutinee" clause, returns it to
-  E0079. Restore each byte-identically.
+  E0079. M3, restoring the rows-empty proxy at :941, returns the minimal
+  row to N0003 :953. Restore each byte-identically.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
+
+## Hard stops
+
+§1a count 2 (next research hold at 3; Architect `evt_2s4sj9rgsg95y`).
+Symptom inventory (one defect; shared predicate is the K's planned form):
+
+1. planner :941 invariant read `bracket_rows` empty as unresolved —
+   keyed on row-population emptiness, not on the region's context key
+   (`evt_32q5n4gkr1ys7`).
+2. the outcome-merge K, realized as a lexical ClosureBody unit, reached
+   invokers that lower it in place (recursor mod.rs:14299 with boundary
+   env; lexical-K settlement core.rs:3833 against the census) — keyed on
+   the K's planned form.
 
 ## Stop conditions
 

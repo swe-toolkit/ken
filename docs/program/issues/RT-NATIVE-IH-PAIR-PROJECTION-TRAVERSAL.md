@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-IH-PAIR-PROJECTION-TRAVERSAL
 title: "A recursive function over a list of pairs whose arm projects the element with pair_fst or pair_snd runs on the interpreter but refuses native-build with E0074 (missing checked computational IH runtime occurrence traversal metadata). tree_mirror's directory_edge is this shape. Supply the traversal metadata, so the l1-l3 rows and tree_mirror build past it with exec = run"
-status: active
+status: merged
 owner: language
 size: L
 tier: T1
