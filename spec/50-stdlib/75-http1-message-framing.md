@@ -94,6 +94,26 @@ pub fn request_ok (r : Request) : Prop
 pub fn response_ok (r : Response) : Prop
 pub fn render_response (r : Response) (ok : response_ok r) : List Octet
 pub fn declared_response_length (wire : List Octet) : LengthDecl
+
+pub data ReplyStatus : Type where {
+  StatusOk : ReplyStatus;
+  StatusBadRequest : ReplyStatus;
+  StatusNotFound : ReplyStatus;
+  StatusConflict : ReplyStatus;
+  StatusContentTooLarge : ReplyStatus;
+  StatusHeaderFieldsTooLarge : ReplyStatus;
+  StatusInternalError : ReplyStatus
+}
+
+export StatusOk, StatusBadRequest, StatusNotFound, StatusConflict,
+  StatusContentTooLarge, StatusHeaderFieldsTooLarge, StatusInternalError
+
+pub fn status_code (s : ReplyStatus) : Nat
+pub fn refusal_status (why : Refusal) : ReplyStatus
+pub fn reply_fields_ok (fs : List Field) : Prop
+pub fn status_reply
+      (s : ReplyStatus) (fs : List Field) (ok : reply_fields_ok fs)
+      (body : List Octet) : List Octet
 ```
 
 ### 1.2 Octet grammar and framing declarations
@@ -250,6 +270,76 @@ uses canonical spelling. This observer builds the declared `Nat` in full
 and is not for untrusted peer input. On rendered output the number is the
 actual body length: law 4 ties it to the body passed to the writer. The
 observer neither reads the body nor checks whether it is present.
+
+#### Shared status replies
+
+`Protocol.Http1.Message` defines the closed `ReplyStatus` roster for
+ordinary body-bearing replies. `status_code` gives the `Nat` shown for
+each constructor. All seven codes satisfy `response_ok`'s status check;
+adding a constructor requires a roster edit, not client-supplied evidence.
+
+| Reply status | Code |
+|---|---|
+| `StatusOk` | 200 |
+| `StatusBadRequest` | 400 |
+| `StatusNotFound` | 404 |
+| `StatusConflict` | 409 |
+| `StatusContentTooLarge` | 413 |
+| `StatusHeaderFieldsTooLarge` | 431 |
+| `StatusInternalError` | 500 |
+
+`refusal_status` maps request-framing refusals to this roster. It does
+not select a response body or assign statuses to routing or domain outcomes.
+
+| Request refusal | Reply status |
+|---|---|
+| `RefusedMalformed` | `StatusBadRequest` |
+| `RefusedHeadTooLarge` | `StatusHeaderFieldsTooLarge` |
+| `RefusedBodyTooLarge` | `StatusContentTooLarge` |
+
+`reply_fields_ok fs` is the field part of `response_ok`: one proof that
+all fields have `token` names and `value_ok` values, paired with one
+proof that none has the name `transfer-encoding` under §1.2's comparison.
+This is the conjunction of the two existing private field checks, not a
+new runtime validation or a restriction on supplied `content-length`
+fields. A caller may prove one closed field list with `(Proved, Proved)`
+and reuse that proof for every status and body. The package supplies
+the status and empty-reason proofs; it does not export those helpers.
+
+#### Status-reply completion law
+
+A caller can use the shared reply without changing the bytes of an
+ordinary response. For every `s`, `fs`, `ok` and `body` of the types in
+§1.1, the following lists are equal:
+
+```text
+status_reply s fs ok body
+  = render_response (MkResponse (status_code s) (Nil Octet) fs body) evidence
+```
+
+Here `evidence` denotes `response_ok` evidence for that exact response:
+the package's status proof, its empty-reason proof, and the supplied
+`ok` for `fs`. This is the defining equation of `status_reply`, not an
+extra public theorem name. It requires no new trust. The caller chooses
+`body` (including on refusal) and still owns the request context. The
+renderer leaves the body unchanged and replaces any supplied length fields
+with the single length for the actual body, as above.
+
+For each roster row, empty fields and an empty body give exactly
+`HTTP/1.1 <code> \r\nContent-Length: 0\r\n\r\n`, where `<code>` is
+replaced by that row's three digits and the SP before the first CRLF is
+required. Apply the same observation through `refusal_status` for each
+refusal to distinguish the 400, 431 and 413 branches. In particular, a
+413-to-414 change still uses an admitted code but changes the output.
+
+With fields `X-Tag: v` then `content-length: 99`, `StatusOk` and body
+`{}`, the exact reply is
+`HTTP/1.1 200 \r\nX-Tag: v\r\nContent-Length: 2\r\n\r\n{}`.
+Replacing the length field with `tRaNsFeR-EnCoDiNg` of the same value
+makes the field evidence impossible, even though its grammar still
+passes. Likewise, retaining the valid length field but changing the
+first field name to `X(Tag` or adding a leading SP to its value fails
+the grammar part of the evidence.
 
 ### 1.5 Completion laws
 
