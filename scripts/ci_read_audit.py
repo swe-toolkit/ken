@@ -53,10 +53,12 @@ DETACHED_EXIT = re.compile(r"(\d+)\s+(exit|exit_group)\((-?\d+)\s+<detached \.\.
 OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
 OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
 EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
-KILLED = re.compile(r"(\d+)\s+\+\+\+ killed by SIG[A-Z0-9]+(?: \(core dumped\))? \+\+\+$")
+KILLED = re.compile(r"(\d+)\s+\+\+\+ killed by SIG[A-Z0-9_]+(?: \(core dumped\))? \+\+\+$")
 SUPERSEDED = re.compile(r"(\d+)\s+\+\+\+ superseded by execve in pid (\d+) \+\+\+$")
 TID_PREFIX = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))\s+")
-TERMINAL_RESUME = re.compile(r"\)\s+= \?$")
+SIGNAL = re.compile(r"\d+\s+--- (?:SIG[A-Z0-9_]+ \{.*\}|stopped by SIG[A-Z0-9_]+) ---$")
+CHILD_TID = re.compile(r"[1-9]\d*$")
+FAILED_CREATION = re.compile(r"-1 [A-Z][A-Z0-9_]*(?: \(.*\))?$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
 
 
@@ -159,6 +161,7 @@ LISTINGS = {"getdents", "getdents64"}
 CREATION = {"clone", "clone3", "fork", "vfork"}
 PROCESS = CREATION | {"exit", "exit_group", "wait4", "waitid", "waitpid", "kill", "tkill", "tgkill", "pidfd_send_signal"}
 EXECS = {"execve", "execveat"}
+NEEDS_RESULT = PATH_ARGS.keys() | FD_READS | CREATION | {"getcwd"}
 FD_INVALIDATORS = {"close", "close_range", "dup2", "dup3", "io_uring_setup"}
 TRACE_HEADER = "# ken-read-trace: "
 FD_PROOF_SYSCALLS = FD_INVALIDATORS | {"%file", "%process", "fstat"}
@@ -207,59 +210,6 @@ def forget_fds(table, span):
             del table[fd]
 
 
-def closed_trace_lines(lines):
-    # Check physical record order, independent of deferred syscall parsing.
-    # The parser drains this stream before certifying any trace.
-    root = None
-    population, ended, stopping = set(), {}, {}
-    for raw in lines:
-        line = raw.strip()
-        if not line:
-            continue
-        prefix = TID_PREFIX.match(line)
-        if prefix is None:
-            raise AuditError(f"unrecognized strace record: {line!r}")
-        tid = prefix[1] or prefix[2]
-        if root is None:
-            root = tid
-        population.add(tid)
-        exited, killed, superseded = EXITED.fullmatch(line), KILLED.fullmatch(line), SUPERSEDED.fullmatch(line)
-        banner = exited or killed or superseded
-        if tid in ended and not (ended[tid] == "detached" and banner):
-            raise AuditError(f"record after terminal lifecycle of TID {tid}: {line!r}")
-        resumed = RESUME.fullmatch(line)
-        if tid in stopping and not (banner or (resumed and resumed[2] == stopping[tid]
-                                                 and TERMINAL_RESUME.fullmatch(resumed[3]))):
-            raise AuditError(f"record after terminal call of TID {tid}: {line!r}")
-        if banner:
-            ended[tid] = "exited" if exited else "killed" if killed else "superseded"
-            if superseded:
-                population.add(superseded[2])
-        elif DETACHED_EXIT.fullmatch(line):
-            ended[tid] = "detached"
-        elif (start := START.fullmatch(line)) and start[2] in {"exit", "exit_group"}:
-            stopping[tid] = start[2]
-        elif resumed:
-            if resumed[2] in {"exit", "exit_group"}:
-                if not TERMINAL_RESUME.fullmatch(resumed[3]):
-                    raise AuditError(f"invalid terminal resume: {line!r}")
-                stopping[tid] = None
-            elif resumed[2] in CREATION and (child := re.search(r"\)\s+= ([1-9]\d*)$", resumed[3])):
-                population.add(child[1])
-        elif call := CALL.fullmatch(line):
-            if call[3] in {"exit", "exit_group"}:
-                if call[5] != "?":
-                    raise AuditError(f"invalid terminal result: {line!r}")
-                stopping[tid] = None
-            elif call[3] in CREATION and re.fullmatch(r"[1-9]\d*", call[5]):
-                population.add(call[5])
-        yield raw
-    if root is None or ended.get(root) != "exited":
-        raise AuditError(f"incomplete trace: root TID {root} missing explicit exit status")
-    if missing := population - ended.keys():
-        raise AuditError(f"incomplete trace: missing terminal lifecycle for TIDs {', '.join(sorted(missing))}")
-
-
 def trace_records(lines, *, require_closed=True):
     # Hold records behind an unfinished creation. A child can report calls
     # before the parent's clone result names its TID. Emit fd invalidators at
@@ -269,12 +219,27 @@ def trace_records(lines, *, require_closed=True):
     creations = set()
     opaque = {}
     paired, terminal = set(), set()
-    if require_closed:
-        lines = closed_trace_lines(lines)
+    root = None
+    population, reaped = set(), set()
     for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
             continue
+        if require_closed:
+            # Count in raw order: queued calls can be yielded out of order
+            # after a clone resumes. Only strace's reap records close a TID.
+            if not (prefix := TID_PREFIX.match(line)) or prefix[1] is not None:
+                raise AuditError(f"unrecognized strace record: {line!r}")
+            tid = prefix[2]
+            if root is None:
+                root = tid
+            population.add(tid)
+            if tid in reaped:
+                raise AuditError(f"record after reap of TID {tid}: {line!r}")
+            if EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line) or KILLED.fullmatch(line):
+                reaped.add(tid)
+            if SIGNAL.fullmatch(line):
+                continue
         if require_closed and (match := DETACHED_EXIT.fullmatch(line)):
             pid, syscall, status = match.groups()
             if pid in pending or pid in opaque:
@@ -284,6 +249,9 @@ def trace_records(lines, *, require_closed=True):
                 yield queued.pop(first)
             continue
         if require_closed and (EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line)):
+            if pid := TID_PREFIX.match(line)[2]:
+                if pid in opaque:
+                    terminal.add(pid)
             continue
         if (match := OPAQUE_START.fullmatch(line)) or (killed := KILLED.fullmatch(line)):
             if match:
@@ -343,11 +311,27 @@ def trace_records(lines, *, require_closed=True):
         pid = match[1] or match[2] or "main"
         if pid in pending:
             raise AuditError(f"syscall before pending call resumed: {line!r}")
-        queued[index] = (pid, match[3], match[4], match[5], line)
+        syscall, args, result = match[3], match[4], match[5]
+        if require_closed:
+            if syscall in NEEDS_RESULT and result.startswith("?"):
+                raise AuditError(f"missing result for {syscall}: {line!r}")
+            if syscall in CREATION:
+                if CHILD_TID.fullmatch(result):
+                    population.add(result)
+                elif not FAILED_CREATION.fullmatch(result):
+                    raise AuditError(f"unrecognized creation result: {line!r}")
+        queued[index] = (pid, syscall, args, result, line)
         while queued and (first := next(iter(queued))) not in creations:
             yield queued.pop(first)
+    if require_closed:
+        if root is None or root not in reaped:
+            raise AuditError(f"incomplete trace: root TID {root} missing reap record")
+        if missing := population - reaped:
+            raise AuditError(f"incomplete trace: missing reap records for TIDs {', '.join(sorted(missing))}")
     unfinished = []
     for pid, (index, syscall, prefix, line) in pending.items():
+        if require_closed and syscall in NEEDS_RESULT:
+            raise AuditError(f"missing result for {syscall}: {line!r}")
         record = (pid, syscall, prefix, None, line)
         if index in creations:
             queued[index] = record

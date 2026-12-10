@@ -36,5 +36,5 @@ fi
 trace_set=%file,%process,getdents,getdents64,fstat,close,close_range,dup2,dup3,io_uring_setup
 trace="$KEN_READ_AUDIT_DIR/$name.$$"
 printf '# ken-read-trace: %s\n' "$trace_set" > "$trace"
-exec strace -f --seccomp-bpf --quiet=attach -e signal=none -y -e trace="$trace_set" \
+exec strace -f --seccomp-bpf --quiet=attach -e signal=all -y -e trace="$trace_set" \
   -A -o "$trace" -- "$@"
