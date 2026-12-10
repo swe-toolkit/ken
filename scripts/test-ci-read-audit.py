@@ -68,6 +68,26 @@ class ParserTests(unittest.TestCase):
                          [('newfstatat', '/opt/pipx_bin/sleep', '?'),
                           ('fstat', '/checkout/examples/a', '?')])
 
+    def test_detached_terminal_exit_preserves_other_reads(self):
+        # Exact rejected line from shard 8 in hosted run 48468609008.
+        observed = '18814 exit(0 <detached ...>'
+        sibling = '18815 access("/checkout/examples/kept", R_OK) = 0'
+        for line in (observed, '18814 exit_group(0 <detached ...>'):
+            with self.subTest(line=line):
+                self.assertEqual(self.read(line), [])
+                self.assertEqual(self.read(line + '\n' + sibling), ['/checkout/examples/kept'])
+
+    def test_detached_nonterminal_or_contradicted_exit_fails_closed(self):
+        for line in ('18814 openat(AT_FDCWD</checkout>, "input", O_RDONLY <detached ...>',
+                     '18814 read(4</checkout/input>, 0x1, 8 <detached ...>',
+                     '18814 fstat(4</checkout/input>, 0x1 <detached ...>',
+                     '18814 mystery(0 <detached ...>', '18814 exit(<detached ...>'):
+            with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'unrecognized strace record'):
+                self.read(line)
+        for line in ('18814 exit(0 <detached ...>', '18814 exit_group(0 <detached ...>'):
+            with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'record after detached terminal exit'):
+                self.read(line + '\n18814 access("/checkout/examples/live", R_OK) = 0')
+
     def test_identity_free_record_requires_known_ended_group_and_no_later_syscall(self):
         start = ['1 execve("/tmp/probe", [], 0x1) = 0']
         clone = '1 clone(child_stack=NULL, flags=CLONE_FILES|CLONE_THREAD) = 2'

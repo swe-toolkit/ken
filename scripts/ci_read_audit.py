@@ -49,6 +49,7 @@ CALL = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))?\s*(\w+)\((.*)\)\s+=\s+(.*)$")
 PROBES = frozenset("chdir readlink readlinkat stat lstat newfstatat fstatat64 statx access faccessat faccessat2".split())
 START = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<unfinished \.\.\.>$")
 RESUME = re.compile(r"(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
+DETACHED_EXIT = re.compile(r"(\d+)\s+(exit|exit_group)\((-?\d+)\s+<detached \.\.\.>$")
 OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
 OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
 EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
@@ -211,10 +212,27 @@ def trace_records(lines):
     queued = {}
     creations = set()
     opaque = {}
+    detached = {}
     paired, terminal = set(), set()
     for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
+            continue
+        if detached and (number := re.match(r"(?:\[pid\s+(\d+)\]|(\d+))\s+", line)):
+            if original := detached.get(number[1] or number[2]):
+                if EXITED.fullmatch(line) or KILLED.fullmatch(line):
+                    continue
+                raise AuditError(f"record after detached terminal exit {original!r}: {line!r}")
+        if match := DETACHED_EXIT.fullmatch(line):
+            pid, syscall, status = match.groups()
+            if pid in pending or pid in opaque:
+                raise AuditError(f"detached exit before pending call resumed: {line!r}")
+            # Only a terminal call is safe at detach. Keep other TIDs and
+            # their reads intact, and reject any later call on this TID.
+            detached[pid] = line
+            queued[index] = (pid, syscall, status, "?", line)
+            while queued and (first := next(iter(queued))) not in creations:
+                yield queued.pop(first)
             continue
         if (match := OPAQUE_START.fullmatch(line)) or (killed := KILLED.fullmatch(line)):
             if match:
