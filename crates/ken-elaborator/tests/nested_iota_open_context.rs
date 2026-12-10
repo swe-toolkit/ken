@@ -29,9 +29,13 @@ fn r3in_nested_iota_keeps_the_open_accumulator() {
     check(&env.env, &ctx, &redex, &nat).expect("well-typed redex under acc : Nat");
 
     let head = whnf(&env.env, &ctx, &redex);
-    assert!(matches!(&head, Term::App(f, _) if **f == con("Suc")),
-        "r3in nested iota should expose Suc with open acc, got {head:?}");
+    assert!(
+        matches!(&head, Term::App(f, _) if **f == con("Suc")),
+        "r3in nested iota should expose Suc with open acc, got {head:?}"
+    );
     let expected = Term::app(con("Suc"), Term::app(con("Suc"), Term::var(0)));
-    assert!(convert(&env.env, &ctx, &nat, &redex, &expected),
-        "r3in nested iota should carry acc to the leaf, got {head:?}");
+    assert!(
+        convert(&env.env, &ctx, &nat, &redex, &expected),
+        "r3in nested iota should carry acc to the leaf, got {head:?}"
+    );
 }

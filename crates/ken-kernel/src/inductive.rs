@@ -1468,7 +1468,12 @@ impl MotiveLeafSort<'_> {
             return Ok(sort);
         }
         let sort = infer_motive_level(
-            self.env, self.ctx, self.ind, self.level_args, self.params, self.motive,
+            self.env,
+            self.ctx,
+            self.ind,
+            self.level_args,
+            self.params,
+            self.motive,
         )?;
         Ok(self.sort.get_or_init(|| sort))
     }
@@ -1558,7 +1563,12 @@ fn intrinsic_former_lift_type(
 /// Expose exactly one Π layer at a time until the retained skeleton's group is
 /// complete. A codomain may reveal the next layer only after δ/β reduction, so
 /// a single WHNF followed by a syntactic [`peel_pi`] can under-count the group.
-fn whnf_pi_spine(env: &GlobalEnv, ctx: &Context, field_type: &Term, expected_domains: usize) -> (Vec<Term>, Term) {
+fn whnf_pi_spine(
+    env: &GlobalEnv,
+    ctx: &Context,
+    field_type: &Term,
+    expected_domains: usize,
+) -> (Vec<Term>, Term) {
     let mut actual_domains = Vec::with_capacity(expected_domains);
     let mut actual_body = field_type.clone();
     let mut spine_ctx = ctx.clone();
@@ -1608,7 +1618,8 @@ fn structured_lift_type(
             }
         }
         RecursiveShape::Pi { domains, body } => {
-            let (actual_domains, actual_body) = whnf_pi_spine(env, &Context::new(), &field_type, domains.len());
+            let (actual_domains, actual_body) =
+                whnf_pi_spine(env, &Context::new(), &field_type, domains.len());
             if actual_domains.len() != domains.len() {
                 return Err(unsupported_recursive_shape(
                     "Pi lift skeleton and normalized field arity disagree",
@@ -2352,7 +2363,17 @@ pub fn iota_reduct(
     methods: &[Term],
     ctor_all_args: &[Term],
 ) -> KernelResult<Term> {
-    iota_reduct_in(env, &Context::new(), ind, k, level_args, params, motive, methods, ctor_all_args)
+    iota_reduct_in(
+        env,
+        &Context::new(),
+        ind,
+        k,
+        level_args,
+        params,
+        motive,
+        methods,
+        ctor_all_args,
+    )
 }
 
 /// Reduce a constructor-headed eliminator scoped in `ctx`.
