@@ -1,12 +1,12 @@
 ---
 id: LANG-NESTED-INDUCTIVE-DEPENDENT-MATCH-OUTER-SCOPE
 title: "A theorem's dependent match on a nested inductive (JsonText, whose TextArray carries List JsonText) with any other parameter in scope is refused by the kernel with VarOutOfScope on the nested arm; the same theorem without the extra parameter, and the same match in a fn, check. Elaborate the nested arm's motive and binders under the outer context"
-status: ready
+status: draft
 owner: language
 size: S
 tier: T1
 gate: architect
-depends_on: []
+depends_on: [KERNEL-NESTED-IOTA-OPEN-CONTEXT-METHODS]
 blocks: []
 github: null
 origin: "Architect defect report evt_5chz9me59a1tr (2026-12-09), found during SPEC-DATA-JSON-BODY-DECODE AC-0. Completeness failure, not soundness: the kernel refuses a well-typed term. Steward-framed."
@@ -65,6 +65,16 @@ named elaborator or CLI test row.
 - **A3.** The LIFTED-IH named rows (B/D, `177e2b0bf`) and the existing
   nested-match elaborator rows stay green at the exact tip (name the test
   binaries).
+
+## Kernel stop (Architect `evt_4s5b8yg4qct2x`, 2026-12-10)
+
+The stop condition fired as designed: the defect is in the kernel. Both
+`infer_motive_level(.., &Context::new(), ..)` sites in inductive.rs
+re-infer the motive's sort in an empty context, so an open motive raises
+`VarOutOfScope`. The repro fails the same way on both LIFTED-IH squashes,
+so LIFTED-IH did not cause it. No Language repair is possible. This node
+holds on KERNEL-NESTED-IOTA-OPEN-CONTEXT-METHODS, and A1 is re-run once that
+lands. §1a 0: the return is non-advancing.
 
 ## Stop condition
 

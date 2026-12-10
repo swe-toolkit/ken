@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-REGION-IN-DIRECT-STYLE-HOST-COMPUTATION
 title: "A native build combining console output, a directory walk and a buffered file copy (P-slice) is refused: its left-nested binds hold all four bracket regions inside one host-match scrutinee, so the direct-style reroute either cannot fire (N0001 UnsupportedRouteEdge) or turns each release into a performed Effect the planner refuses (E0079). Let a direct-style host computation consume a bracket region on its data route so the program builds and runs with exec = run"
-status: draft
+status: ready
 owner: runtime
 size: M
 tier: T1
@@ -37,10 +37,19 @@ done) native-builds and runs with the interpreter's observations.
 
 ## Deliverable
 
-**AC-0 (Architect, before code):** rule the direction. Candidate, not
-ruled: the direct-style route stops at a bracket-region boundary, the
-region keeps its data route, and the direct-style computation consumes it
-through the existing host-computational-match consumer.
+**AC-0 ruled (Architect `evt_2c5h552tttzfj`, thr_3sbtp0ycdmk1d).** The
+direct-style route stops only at a level that would split a region: a bind
+whose scrutinee holds a region's Finalizer but not its Acquire. That
+scrutinee keeps the data route through the existing host-computational-match
+consumer. An Acquire in direct-style position takes the existing static
+route. Once PENDING-CALL lands, `scrutinee_splits_region` replaces its
+whole-subtree O4' gate. It is keyed on a `bracket_acquire_of` map built once
+in `with_bracket_regions`, on checked identity only. The ruling post holds
+the signatures, the level map (A and B reroute; C and C2 are gated off) and
+the D0 measurements with their two stops. A synthetic identity bind at a
+tail is rejected, and choosing it is a stop. A release hanging directly on
+a Vis-continuation chain refuses at E0079; that is fail-closed and stays
+out of this node.
 
 Excluded by design: performing a finalizer inline, and any planner
 recognizer change that admits a static release Effect.
@@ -49,8 +58,10 @@ recognizer change that admits a static release Effect.
 
 - **AC-1.** P-slice runs native with the interpreter's observations on
   both the read-ok and read-err arms, plus a minimal row. Landed P-copy
-  and g1_ctl_read stay green. A mutation reverting the repair returns
-  the prior refusal; restore it byte-identically.
+  and g1_ctl_read stay green. D0 (four items, one binary) precedes
+  AC-1. M1, reverting to whole-subtree O4', returns P-slice to N0001.
+  M2, dropping the "Acquire not in scrutinee" clause, returns it to
+  E0079. Restore each byte-identically.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 
