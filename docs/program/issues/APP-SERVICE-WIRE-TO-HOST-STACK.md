@@ -1,18 +1,29 @@
 ---
 id: APP-SERVICE-WIRE-TO-HOST-STACK
 title: "One GET for a file of 8 KiB or more aborts the whole file_service process with C0023 (native stack exhausted) and drops every peer: Connection.to_host recurses once per reply octet in non-tail position, and send_wire calls it on every reply before chunking. Make to_host run in constant stack in the reply length"
-status: ready
+status: draft
 owner: ergo
 size: S
 tier: T2
 gate: architect
-depends_on: []
+depends_on: [RT-INTERP-CONSTANT-STACK-RECURSION]
 blocks: []
 github: null
 origin: "Adversary finding evt_2t40bt24v486 on CHUNKED-SEND b6dbcb151 (pre-existing at b33db654a). Measured product defect against spec 76 section 1.3, which allows only Success, or Failure 70 on a bracket or tag-space failure, and a failed send closes only that peer. Steward-framed."
 ---
 
 # Constant-stack wire-to-host conversion
+
+## Parked (Steward, 2026-12-10)
+
+Blocked on RT-INTERP-CONSTANT-STACK-RECURSION. The Architect upheld this
+node's stop (`evt_351j5p0c57snb`): the interpreter spends native stack on
+every object-level call, so no catalog form of `to_host` runs in constant
+stack, and `from_host` alone fails at 1 MiB. RT-INTERP carries this node's
+AC-1 and AC-2 rows unchanged. **Disposition:** when RT-INTERP lands with
+those rows green, close this node as subsumed; the evaluator loop covers
+the AC-4 siblings by mechanism. Reopen only for a reply-path recursion
+that RT-INTERP's rows do not reach.
 
 ## Objective
 

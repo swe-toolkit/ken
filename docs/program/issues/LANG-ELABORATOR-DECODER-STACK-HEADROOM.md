@@ -1,7 +1,7 @@
 ---
 id: LANG-ELABORATOR-DECODER-STACK-HEADROOM
 title: "The checked-core body decoder's recursive frame is about 33.7 KB at opt-level 0, so rt_bracket_normalized_regions already needs 97.4% of the 2 MiB default stack on main and any arm added to decode_supported_body_term_after_tag overflows it. Outline the arm bodies so the recursive frame carries only dispatch state, and pin the margin"
-status: ready
+status: active
 owner: language
 size: S
 tier: T2
@@ -44,11 +44,28 @@ arm to the checked-core body decoder does not overflow it.
 Treat anchors as perishable. If a fixed input is false on the landed base,
 stop and report the mismatch; do not build around it.
 
+## Amendment (Architect `evt_5xhy9zwh3gd3s`, 2026-12-10)
+
+The end-to-end 1 MiB gate cannot tell base from candidate: both abort in
+`parse_atom_expr_base` before any decoding, and above that the end-to-end
+minimum is set by `omega_erasure::visit` during package emission. A1 and
+A2 therefore measure the decoder in isolation, on the normalized host
+package (`compiler_driver.rs:2965`) that erasure actually decodes, not the
+stored pre-normalization package.
+
+**Symptom inventory 1:** end-to-end stack gate measured stages outside the
+owned component; keyed on the whole-pipeline minimum. **§1a count**
+(DECODER-STACK-HEADROOM, headroom measurement): 1.
+
 ## Scope
 
 `crates/ken-elaborator/src/checked_core.rs`, the three recursive decoder
-functions, plus one test site for the pin. Decoded output must not change.
-Out of scope: `[profile.*]` changes, `RUST_MIN_STACK` or stack settings on
+functions, plus one unit-test pin in its `#[cfg(test)]` module. One extra
+edit is admitted: a `#[cfg(test)]` field `normalized_host_view` on
+`NativeProgramPreparationV1` in `compiler_driver.rs`, retaining the
+normalized package and body-view selection, with a test-only accessor.
+Production layout is unchanged. Decoded output must not change. Out of
+scope: `[profile.*]` changes, `RUST_MIN_STACK` or stack settings on
 existing tests, and iterative decoding.
 
 ## Deliverable
@@ -58,22 +75,27 @@ Move each sizable arm body of `decode_supported_body_term_after_tag` into an
 and `map_err` temporaries. The recursive call itself stays in `after_tag`,
 or is otherwise kept off a helper frame as in the Architect's fallback in
 `evt_pjxxh29v3gq4`. Apply the same treatment to `decode_supported_match_view`
-if its frame is material. Then add one stack pin, stated under
-`stated-stacks` act 3, that runs this workload at a fixed stack below the
-default.
+if its frame is material. Then add the A2 pin, stated under `stated-stacks`.
 
 ## Acceptance
 
-- **A1, headroom.** On one host and one build, bisect the named test's
-  minimum passing stack in 4 KiB steps, on base and on the candidate.
-  `RUST_MIN_STACK` is a measuring instrument only. Pass: the candidate's
-  minimum is at most 1,048,576 B, which leaves at least half of the default.
-  Report the stack-probe frame sizes of the three functions and of each new
-  helper on both trees.
-- **A2, pin bites.** The act-3 pin states its number and derivation. A
-  spawned child, if any, runs with `env_remove("RUST_MIN_STACK")`. The pin
-  passes on the candidate. Show it red when one large arm is inlined back
-  into `after_tag`, then restore that arm.
+- **A1, isolated headroom.** Bisect, in 4 KiB steps, the stack of a scoped
+  thread that decodes the retained normalized body view, on base and on
+  the candidate, same host and build. Base gets only the retention and
+  the pin cherry-picked, with no decoder change. Pass: base minimum above
+  1,048,576 B, and candidate minimum at most 786,432 B (768 KiB). Report
+  the frame sizes of the three functions and each new helper on both
+  trees. Informational only: the end-to-end caller stack at entry to
+  `checked_core_declaration_body_view` under the A3 test, and the
+  end-to-end minimum as a residual.
+- **A2, pin bites.** The pin re-execs the named unit test as a child with
+  `env_remove("RUST_MIN_STACK")`. The child decodes on a thread named
+  `decoder-headroom-pin` with `Builder::stack_size(1_048_576)` and asserts
+  the view equals the preparing thread's. The derivation names the
+  measured candidate and base minimums. A red counts only when the child's
+  stderr names `decoder-headroom-pin` as the overflowing thread. Show red
+  on base and on the candidate with one large arm re-inlined, then restore
+  that arm byte-identically.
 - **A3, no behavior change.** `rt_bracket_normalized_regions` and the
   ken-elaborator test binaries that exercise the checked-core body view
   (name them) pass unchanged. Do not run a full-crate or workspace suite.
@@ -81,6 +103,6 @@ default.
 ## Stop condition
 
 Hand back with the measured frame sizes if outlining every arm still leaves
-the minimum passing stack above 1,048,576 B. Hand back the same way if the
-depth, not the frames, turns out to dominate. The Architect then rules
+the isolated minimum above 786,432 B (768 KiB). Hand back the same way if
+the depth, not the frames, turns out to dominate. The Architect then rules
 between iterative decoding and a different margin.
