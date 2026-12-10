@@ -3488,153 +3488,157 @@ fn decode_supported_body_term_after_tag(
         decode_body_canonical_term(cursor, owner)?;
         return Ok(CheckedCoreBodyTerm::ErasedOmegaSubterm);
     }
-    if node_id.is_some_and(|id| plan.is_some_and(|ctx| ctx.plan.collapsed_sigmas.contains(&id))) {
-        if tag == "pair" {
-            let first = decode_supported_body_term(
+    let collapsed_sigma =
+        node_id.is_some_and(|id| plan.is_some_and(|ctx| ctx.plan.collapsed_sigmas.contains(&id)));
+    let children = match tag.as_str() {
+        "var" => return decode_body_var(cursor, owner),
+        "int_lit" => return decode_body_int_lit(cursor, owner),
+        "const" => return decode_body_const(cursor, semantic, selection, owner),
+        "constructor_ref" => return decode_body_constructor_ref(cursor, semantic, owner, node_id),
+        "elim" => {
+            return decode_supported_match_view(
                 cursor,
                 semantic,
                 selection,
                 owner,
                 type_context,
-                None,
-                plan,
-            )?;
-            decode_body_canonical_term(cursor, owner)?;
-            return Ok(first);
-        }
-        if tag == "proj1" {
-            return decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                type_context,
-                None,
                 plan,
             );
         }
-    }
-    match tag.as_str() {
-        "var" => decode_body_var(cursor, owner),
-        "int_lit" => decode_body_int_lit(cursor, owner),
-        "const" => decode_body_const(cursor, semantic, selection, owner),
-        "constructor_ref" => decode_body_constructor_ref(cursor, semantic, owner, node_id),
-        "elim" => {
-            decode_supported_match_view(cursor, semantic, selection, owner, type_context, plan)
-        }
-        "lam" => {
-            let lambda = decode_body_lambda_header(cursor, owner, type_context, expected_type)?;
-            let body = decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                &lambda.inner_context,
-                lambda.body_expected.as_deref(),
-                plan,
-            )?;
-            Ok(finish_body_lambda(
-                lambda.parameter_type,
-                erased_binder(plan, node_id),
-                body,
-            ))
-        }
-        "app" => {
-            let function_start = cursor.pos;
-            let function = decode_supported_body_term(
+        "absurd" => return decode_body_absurd(cursor, owner, plan),
+        "pair" if collapsed_sigma => BodyChildren::CollapsedPair,
+        "pair" => {
+            return decode_supported_pair_construction(
                 cursor,
                 semantic,
                 selection,
                 owner,
                 type_context,
-                None,
+                expected_type,
                 plan,
-            )?;
-            let argument = match prepare_body_argument(
+            );
+        }
+        "proj1" if collapsed_sigma => BodyChildren::Identity(None),
+        "proj1" | "proj2" => {
+            return decode_supported_record_sigma_projection(
+                tag,
+                cursor,
+                semantic,
+                selection,
+                owner,
+                type_context,
+                plan,
+            );
+        }
+        "cast" => {
+            BodyChildren::Identity(Some(decode_body_cast_prefix(tag, cursor, semantic, owner)?))
+        }
+        "lam" => BodyChildren::Lambda(decode_body_lambda_header(
+            cursor,
+            owner,
+            type_context,
+            expected_type,
+        )?),
+        "app" => BodyChildren::Application {
+            function_start: cursor.pos,
+        },
+        "let" => BodyChildren::Let(decode_body_canonical_term(cursor, owner)?),
+        _ => {
+            return Err(CheckedCoreBodyViewError::UnsupportedTermShape {
+                symbol: owner.clone(),
+                tag,
+            });
+        }
+    };
+    let (child_context, child_expected) = children.first_child(type_context);
+    let first = decode_supported_body_term(
+        cursor,
+        semantic,
+        selection,
+        owner,
+        child_context,
+        child_expected,
+        plan,
+    )?;
+    let second = match children {
+        BodyChildren::Identity(_) => return Ok(first),
+        BodyChildren::CollapsedPair => {
+            decode_body_canonical_term(cursor, owner)?;
+            return Ok(first);
+        }
+        BodyChildren::Lambda(header) => {
+            return Ok(finish_body_lambda(
+                header.parameter_type,
+                erased_binder(plan, node_id),
+                first,
+            ));
+        }
+        BodyChildren::Application { function_start } => {
+            match prepare_body_argument(
                 cursor,
                 semantic,
                 owner,
                 type_context,
                 function_start,
-                &function,
+                &first,
             )? {
-                BodyArgument::Value(value) => value,
-                BodyArgument::Decode(expected) => decode_supported_body_term(
-                    cursor,
-                    semantic,
-                    selection,
-                    owner,
-                    type_context,
-                    expected.as_deref(),
-                    plan,
-                )?,
-            };
-            Ok(finish_body_application(function, argument))
+                BodyArgument::Value(value) => return Ok(finish_body_application(first, value)),
+                BodyArgument::Decode(expected) => BodySecondChild::Argument(expected),
+            }
         }
-        "let" => {
-            let value_type = decode_body_canonical_term(cursor, owner)?;
-            let value = decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                type_context,
-                Some(&value_type),
-                plan,
-            )?;
-            let inner_context = extend_body_type_context(&value_type, type_context);
-            let body = decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                &inner_context,
-                expected_type,
-                plan,
-            )?;
-            Ok(finish_body_let(
-                value_type,
-                erased_binder(plan, node_id),
-                value,
-                body,
-            ))
+        BodyChildren::Let(value_type) => BodySecondChild::Let {
+            inner_context: extend_body_type_context(&value_type, type_context),
+            value_type,
+        },
+    };
+    let (child_context, child_expected) = match &second {
+        BodySecondChild::Argument(expected) => (type_context, expected.as_deref()),
+        BodySecondChild::Let { inner_context, .. } => (inner_context.as_slice(), expected_type),
+    };
+    let child = decode_supported_body_term(
+        cursor,
+        semantic,
+        selection,
+        owner,
+        child_context,
+        child_expected,
+        plan,
+    )?;
+    Ok(match second {
+        BodySecondChild::Argument(_) => finish_body_application(first, child),
+        BodySecondChild::Let { value_type, .. } => {
+            finish_body_let(value_type, erased_binder(plan, node_id), first, child)
         }
-        "absurd" => decode_body_absurd(cursor, owner, plan),
-        "pair" => decode_supported_pair_construction(
-            cursor,
-            semantic,
-            selection,
-            owner,
-            type_context,
-            expected_type,
-            plan,
-        ),
-        "proj1" | "proj2" => decode_supported_record_sigma_projection(
-            tag,
-            cursor,
-            semantic,
-            selection,
-            owner,
-            type_context,
-            plan,
-        ),
-        "cast" => {
-            let source = decode_body_cast_prefix(tag, cursor, semantic, owner)?;
-            decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                type_context,
-                Some(&source),
-                plan,
-            )
+    })
+}
+
+// The non-leaf arms that decode one or two immediate children share the
+// recursive call sites, not the work of interpreting the enclosing node.
+enum BodyChildren {
+    Identity(Option<Vec<u8>>),
+    CollapsedPair,
+    Lambda(BodyLambdaHeader),
+    Application { function_start: usize },
+    Let(Vec<u8>),
+}
+
+impl BodyChildren {
+    fn first_child<'a>(&'a self, type_context: &'a [Vec<u8>]) -> (&'a [Vec<u8>], Option<&'a [u8]>) {
+        match self {
+            Self::Identity(expected) => (type_context, expected.as_deref()),
+            Self::Lambda(header) => (&header.inner_context, header.body_expected.as_deref()),
+            Self::Let(value_type) => (type_context, Some(value_type)),
+            Self::Application { .. } | Self::CollapsedPair => (type_context, None),
         }
-        _ => Err(CheckedCoreBodyViewError::UnsupportedTermShape {
-            symbol: owner.clone(),
-            tag,
-        }),
     }
+}
+
+enum BodySecondChild {
+    Argument(Option<Vec<u8>>),
+    Let {
+        value_type: Vec<u8>,
+        inner_context: Vec<Vec<u8>>,
+    },
 }
 
 #[inline(never)]
@@ -6611,6 +6615,70 @@ mod tests {
     use num_bigint::BigInt;
 
     use super::*;
+
+    /// MEASURED: decode the normalized socket package on a 1 MiB thread and
+    /// compare the complete selected body view with the preparing thread's view.
+    /// CLAIMED: this decoder workload leaves half the default 2 MiB stack free.
+    /// THE GAP: this is one workload and build, not a bound for all bodies or
+    /// for prelude parsing, normalization, or package emission.
+    #[test]
+    fn normalized_socket_body_view_fits_one_mib() {
+        const CHILD: &str = "KEN_TEST_NORMALIZED_SOCKET_BODY_VIEW_CHILD";
+        const SELECTOR: &str = "checked_core::tests::normalized_socket_body_view_fits_one_mib";
+        const COMPLETE: &str = "normalized socket body view matched";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", SELECTOR, "--nocapture"])
+                .env(CHILD, "1")
+                .env_remove("RUST_MIN_STACK")
+                .output()
+                .expect("run isolated decoder stack test");
+            assert!(
+                output.status.success(),
+                "decoder stack child exited {}:\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).lines().any(|line| line == COMPLETE),
+                "decoder stack child did not complete the bounded decode",
+            );
+            return;
+        }
+
+        use crate::compiler_driver::{CompilerSource, prepare_native_program_sources};
+        let prepared = prepare_native_program_sources(
+            "rt-bracket-region",
+            vec![CompilerSource::new(
+                "region.ken",
+                include_str!("../tests/fixtures/rt_bracket_region_net.ken"),
+            )
+            .with_roots(vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../catalog/packages")])],
+        )
+        .expect("socket workload prepares");
+        let (package, selection) = prepared.normalized_host_body_view_input_for_test();
+        let expected = checked_core_body_view_for_selection(package, selection)
+            .expect("normalized body view decodes on the preparing thread");
+        // Half the default 2 MiB test-thread stack. The measured minimum
+        // on the 4 KiB grid is 760 KiB after outlining, versus 1692 KiB
+        // on da391981b with the same normalized socket input. The fixed
+        // 1 MiB limit leaves 264 KiB for build/toolchain variation without
+        // borrowing the ambient stack. Preparation is outside the bound.
+        const PIN_STACK: usize = 1_048_576;
+        let measured = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("decoder-headroom-pin".into())
+                .stack_size(PIN_STACK)
+                .spawn_scoped(scope, || checked_core_body_view_for_selection(package, selection))
+                .expect("spawn measured decoder thread")
+                .join()
+                .expect("measured decoder thread returned")
+        })
+        .expect("normalized body view decodes on the measured thread");
+        assert_eq!(measured, expected);
+        println!("{COMPLETE}");
+    }
 
     /// Durable invariant: substituting an open type in the next parameter
     /// domain does not capture it under a Sigma binder, and level arguments
