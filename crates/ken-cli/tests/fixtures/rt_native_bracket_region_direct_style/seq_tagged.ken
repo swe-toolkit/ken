@@ -1,0 +1,37 @@
+program capabilities FS AFull
+
+import Capability.Console.Text (write)
+import Capability.Filesystem.Authority (FS, withDirectory, read_bytes)
+import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
+import Capability.System.Resource (ResourceBodyResult, ResourceBodyOk, ResourceBracketResult)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+const Body : Type = ResourceBodyResult Unit Unit
+
+const passed : HostIO AFull Body = host_pure AFull Body (ResourceBodyOk Unit Unit MkUnit)
+
+proc say (text : Bytes) : HostIO AFull Unit visits [Console] =
+  host_bind AFull (Result IOError Unit) Unit (host_console AFull (Result IOError Unit) (write ConsoleStream.Stdout (bytes_concat text (t "\n")))) (λ_. host_pure AFull Unit MkUnit)
+
+fn btag (o : Result FileError (ResourceBracketResult Unit Unit)) : Bytes =
+  match o { Err _ ↦ (t "open-err"); Ok _ ↦ (t "ok") }
+
+proc seq (first : HostIO AFull Unit) (rest : HostIO AFull Unit) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull Unit Unit first (λ_. rest)
+
+proc tagged (cap : Cap AFull) : HostIO AFull Unit visits [FS, Console] =
+  host_bind AFull Unit Unit
+    (host_bind AFull (Result FileError Bytes) Unit
+      (host_fs AFull (Result FileError Bytes) (read_bytes AFull cap (t "src/a.txt")))
+      (λo. match o { Err _ ↦ say (t "err"); Ok _ ↦ say (t "ok") }))
+    (λ_. say (t "after"))
+
+proc run (cap : Cap AFull) : HostIO AFull Unit visits [FS, Console] =
+  seq (tagged cap) (tagged cap)
+
+proc main (_input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      host_bind AFull Unit ExitCode (run cap) (λ_. host_pure AFull ExitCode ExitCode.Success)
+  }

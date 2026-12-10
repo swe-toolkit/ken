@@ -1524,12 +1524,12 @@ struct NativeLoweringPlanCollector {
     bracket_constructor: Option<StableSymbol>,
     pending_brackets: BTreeMap<(StableSymbol, u32), PendingBracketMark>,
     consumed_brackets: BTreeMap<(StableSymbol, u32), BoundBracketMark>,
-    /// Every registered bracket Acquire and Finalizer node, by checked
-    /// identity `(owner, checked Constructor node id)`. Written once by
+    /// Finalizer key -> its region's Acquire key, both by checked identity
+    /// `(owner, checked Constructor node id)`. Written once by
     /// `with_bracket_regions` and never changed by consumption, unlike
     /// `pending_brackets`, so a reroute gate that reads it decides the same
     /// way in both erasure passes and at any point in a pass.
-    bracket_nodes: BTreeSet<(StableSymbol, u32)>,
+    bracket_acquire_of: BTreeMap<(StableSymbol, u32), (StableSymbol, u32)>,
     recursive_invocations: BTreeMap<(StableSymbol, u64), CheckedRecursiveInvocationSeed>,
     consumed_recursive_invocations: BTreeSet<u64>,
     next_recursive_ordinal: BTreeMap<StableSymbol, u64>,
@@ -1728,7 +1728,7 @@ impl NativeLoweringPlanCollector {
             bracket_constructor: None,
             pending_brackets: BTreeMap::new(),
             consumed_brackets: BTreeMap::new(),
-            bracket_nodes: BTreeSet::new(),
+            bracket_acquire_of: BTreeMap::new(),
             recursive_invocations,
             consumed_recursive_invocations: BTreeSet::new(),
             next_recursive_ordinal: BTreeMap::new(),
@@ -1775,7 +1775,7 @@ impl NativeLoweringPlanCollector {
                 finalizer_path: region.finalizer_paths[0].clone(),
             };
             let key = (region.owner.clone(), region.acquire_constructor_node_id);
-            self.bracket_nodes.insert(key.clone());
+            let acquire_key = key.clone();
             if self.pending_brackets.insert(key, acquire).is_some() {
                 return Err(expression_lowering_error(
                     &region.owner,
@@ -1790,7 +1790,7 @@ impl NativeLoweringPlanCollector {
                 .zip(&region.finalizer_paths)
             {
                 let key = (region.owner.clone(), node_id);
-                self.bracket_nodes.insert(key.clone());
+                self.bracket_acquire_of.insert(key.clone(), acquire_key.clone());
                 let finalizer = PendingBracketMark {
                     region: region.clone(),
                     role: ken_runtime::CheckedBracketMarkRole::Finalizer,
@@ -1809,16 +1809,32 @@ impl NativeLoweringPlanCollector {
         Ok(self)
     }
 
-    /// Whether `term` contains a checked Constructor node that a registered
-    /// bracket region names as its Acquire or a Finalizer, for `owner`.
-    fn subtree_holds_bracket_node(&self, owner: &StableSymbol, term: &CheckedCoreBodyTerm) -> bool {
-        !self.bracket_nodes.is_empty()
-            && checked_subterm_any(term, &mut |subterm| {
-                matches!(subterm, CheckedCoreBodyTerm::ConstructorReference(constructor)
-                    if constructor.checked_node_id.is_some_and(|node_id| {
-                        self.bracket_nodes.contains(&(owner.clone(), node_id))
-                    }))
-            })
+    /// True iff `scrutinee` holds a registered Finalizer for `owner` whose
+    /// region's Acquire node is not also in `scrutinee`: lowering it in
+    /// direct style would split that region, sending its release to the
+    /// static Effect route while its acquire stays outside.
+    fn scrutinee_splits_region(
+        &self,
+        owner: &StableSymbol,
+        scrutinee: &CheckedCoreBodyTerm,
+    ) -> bool {
+        if self.bracket_acquire_of.is_empty() {
+            return false;
+        }
+        let mut nodes = BTreeSet::new();
+        checked_subterm_any(scrutinee, &mut |subterm| {
+            if let CheckedCoreBodyTerm::ConstructorReference(constructor) = subterm {
+                if let Some(node_id) = constructor.checked_node_id {
+                    nodes.insert((owner.clone(), node_id));
+                }
+            }
+            false
+        });
+        nodes.iter().any(|node| {
+            self.bracket_acquire_of
+                .get(node)
+                .is_some_and(|acquire| !nodes.contains(acquire))
+        })
     }
 
     fn consume_bracket_constructor(
@@ -4673,8 +4689,10 @@ fn lower_checked_host_computation(
         // scrutinee that is a match on the outer view's own family (checked
         // identity) is a bind of a bind; a data case-split whose arms are host
         // computations keeps main's selected-pending-call route. A scrutinee
-        // that holds a bracket Acquire or Finalizer keeps the data route: in
-        // direct style its finalizer would reach the static Effect route.
+        // that holds a region's Finalizer but not its Acquire keeps the data
+        // route: in direct style that release would reach the static Effect
+        // route outside its acquire. A whole region in the scrutinee reroutes;
+        // its Acquire then takes the static acquire route.
         let left_nested_ret = match native_plans.as_deref() {
             Some(plans)
                 if computational
@@ -4682,7 +4700,7 @@ fn lower_checked_host_computation(
                         CheckedCoreBodyTerm::Match(inner) if inner.family_symbol == view.family_symbol) =>
             {
                 left_nested_bind_ret_branch(view, spine)
-                    .filter(|_| !plans.subtree_holds_bracket_node(&owner, &view.scrutinee))
+                    .filter(|_| !plans.scrutinee_splits_region(&owner, &view.scrutinee))
             }
             _ => None,
         };
