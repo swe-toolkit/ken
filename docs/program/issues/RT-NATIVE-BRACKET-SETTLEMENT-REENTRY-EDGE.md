@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-SETTLEMENT-REENTRY-EDGE
 title: "The static transition planner reads a recursor's initial-scrutinee producer fact as case reachability, so a live continuation reached only on re-entry is pruned from escape geometry (px10 refuses at the detached-result seat, px11_option_readback hits the ICE brackets.rs:350). Counting re-entry fixes px10 but makes P-copy build and trap after the inner bracket ('malformed borrowed process input'). Ship the re-entry rule together with the bracket-settlement repair so px10 and P-copy run with exec = run and px11 refuses typed"
-status: active
+status: merged
 owner: language
 size: L
 tier: T1

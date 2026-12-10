@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-RECURSIVE-MARKER-TWO-ARM
 title: "A recursive proc whose host_bind continuation matches the answer and recurses from two arms refuses native-build with N0003 'recursive invocation occurrence marker was consumed twice'. Let each arm's recursive invocation consume its own marker, so m5 and f17 build with exec = run"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T1
