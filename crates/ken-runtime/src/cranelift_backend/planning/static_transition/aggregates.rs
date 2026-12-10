@@ -10788,6 +10788,11 @@ fn boundary_continuation_result_authorization(
     let Some(proof) = proof else {
         return Ok(BoundaryContinuationResultAuthorization::NotApplicable);
     };
+    // A source emission replaced by closure-argument specializations owns
+    // this proof, and no specialization owns it in its place.
+    if let Some(refusal) = plan.excluded_closure_argument_owner(proof.source_owner)? {
+        return Err(refusal);
+    }
     if proof.body_origin != environment.body_origin()
         || proof.params != environment.params()
         || proof.capture_origins != environment.capture_origins()
