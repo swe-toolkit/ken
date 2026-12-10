@@ -751,6 +751,8 @@ crates/ken-elaborator/tests/lifted_host_checked_transport.rs	crates/ken-cli/test
 crates/ken-elaborator/tests/n2_in_repo_loader.rs	catalog/packages/	ken-elaborator::n2_in_repo_loader
 crates/ken-elaborator/tests/nat_arithmetic_laws_acceptance.rs	catalog/packages/	ken-elaborator::nat_arithmetic_laws_acceptance
 crates/ken-elaborator/tests/nc14_data_match_lowering.rs	catalog/packages/	ken-elaborator::nc14_data_match_lowering
+crates/ken-elaborator/tests/nested_iota_open_context.rs	catalog/packages/	ken-elaborator::nested_iota_open_context
+crates/ken-elaborator/tests/nested_iota_open_context.rs	crates/ken-cli/tests/fixtures/rt_native_nested_inductive_recursion_trap/r3in.ken	ken-elaborator::nested_iota_open_context
 crates/ken-elaborator/tests/px3_abi_scalars.rs	catalog/packages/	ken-elaborator::px3_abi_scalars
 crates/ken-elaborator/tests/px8f_buffer_io_surface.rs	catalog/packages/	ken-elaborator::px8f_buffer_io_surface
 crates/ken-elaborator/tests/r3_c2_source_mixed_branch.rs	catalog/packages/	ken-elaborator::r3_c2_source_mixed_branch
