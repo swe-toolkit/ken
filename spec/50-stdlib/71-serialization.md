@@ -1046,6 +1046,16 @@ lists, not host numbers or strings.
 | `TextObject` with one member, name `n` and value `TextBool False` | `ShapeAny`, `ShapeObject` |
 | `TextArray` containing only a `TextNumber` spelled `01` | None, including `ShapeAny` and `ShapeArray` |
 
+Also call `fits` directly for every shape/value pair in the table, with
+one declaration `[MkMemberSpec a presence shape]` and one value
+`[Present v]`. Here `a` is the one-octet name `[0x61]`. Try both
+`MemberRequired` and `MemberOptional`: expect `True` exactly where the
+row lists the shape and `False` otherwise. Use the table as the expected
+result, not a call to `value_fits`. In particular, `Present TextNull`
+against each specialized shape is a mismatch control. For the same
+single declaration of each shape, `[Absent]` gives `True` with
+`MemberOptional` and `False` with `MemberRequired`.
+
 For the exact-output rows below, use one required declaration named `a`
 with `ShapeAny` and encode `[Present v]`. The expected octets include the
 whole body. Construct the number with spelling `01` directly rather than
