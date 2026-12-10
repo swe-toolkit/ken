@@ -51,35 +51,38 @@ tail is rejected, and choosing it is a stop. A release hanging directly on
 a Vis-continuation chain refuses at E0079; that is fail-closed and stays
 out of this node.
 
-**K-form authority (Architect `evt_32q5n4gkr1ys7`, `evt_2s4sj9rgsg95y`).**
-Direct-style regions produce a third K form: a lexical `ClosureBody` unit
-the planner realized at the region's outcome_merge. The plan computes one
-K form per region, once: Transferred, InPlace, or ClosureUnit(unit,
-boundary env if any). Every consumer dispatches on it: the
-static_transition.rs :941 gate (correction 1 replaces its rows-empty
-read), the census, lexical-K settlement, and the recursor. A ClosureUnit
-K is invoked through `invoke_specialized_closure` and never has its body
-lowered in place. The Architect posts verbatim code against the rebased
-tip.
-
-**Order.** Rebase onto the landed PENDING-CALL respin, then D0'
-(non-advancing) on the rebased tip plus correction 1: (1) whether both
-walls persist; (2) every region in both rows whose outcome_merge defines
-a lexical ClosureBody unit, with its form; (3) which K-lowering sites
-(core.rs :3819, :4781, :6485, :6535, :17667) receive a ClosureUnit K.
+**D0' ruled (Architect `evt_5g3vdtgkk4ebk`): correction 1 only.**
+Fast-forward to main `533c23c59`. Correction 1 is the erasure split gate
+above plus the static_transition :941 replacement: only Continuation
+regions must lack rows. The commit is the authority. The ClosureUnit K
+form (`evt_2s4sj9rgsg95y`) is withdrawn: no per-region form dispatch and
+no `invoke_specialized_closure` arm. Region mode separates the five
+measured regions, both modes lower on the tip, and the ClosureUnit
+population at in-place invokers is 0. The two old walls are absent on the
+tip; their refusals stay as the fail-closed backstop.
 
 Excluded by design: performing a finalizer inline, and any planner
 recognizer change that admits a static release Effect.
 
 ## Acceptance
 
-- **AC-1.** P-slice runs native with the interpreter's observations on
-  both the read-ok and read-err arms, plus a minimal row. Landed P-copy
-  and g1_ctl_read stay green. D0 (four items, one binary) precedes
-  AC-1. M1, reverting to whole-subtree O4', returns P-slice to N0001.
-  M2, dropping the "Acquire not in scrutinee" clause, returns it to
-  E0079. M3, restoring the rows-empty proxy at :941, returns the minimal
-  row to N0003 :953. Restore each byte-identically.
+- **AC-1.** The minimal row runs native with the interpreter's
+  observations (CI positive, about 65 s). P-slice does the same on both
+  the read-ok and read-err arms as a CI row with a stated 1800 s liveness
+  deadline, not a performance claim (Steward `evt_7bppe44atfncq`); the
+  360 s watchdog stays for every other row. Landed P-copy, g1_ctl_read,
+  the AC-3 rows and the reroute test stay green on the exact tip. At
+  exact-tip QA, under correction 1: M1, reverting to whole-subtree O4',
+  returns P-slice to N0001; M2, dropping the "Acquire not in scrutinee"
+  clause, returns it to E0079; M3, restoring the rows-empty proxy at
+  :941, returns the minimal row to N0003 :953. Restore each
+  byte-identically.
+- **AC-1a.** Known-limitation row `seq_tagged.ken` (Adversary F1 on
+  `2d4e70577`, re-authored from `evt_2qacktqpy1wfk`): native build gives
+  N0003 BoundaryClosureEnvironment with no artifact; the interpreter
+  prints `ok|after|ok|after`, rc 0. Header: MEASURED fail-closed refusal;
+  GAP valid program native does not lower. It flips to positive parity
+  when a later node lowers it.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 
@@ -95,6 +98,12 @@ Symptom inventory (one defect; shared predicate is the K's planned form):
    invokers that lower it in place (recursor mod.rs:14299 with boundary
    env; lexical-K settlement core.rs:3833 against the census) — keyed on
    the K's planned form.
+
+Residual (Architect `evt_5g3vdtgkk4ebk` point 5): the `seq_tagged`
+shape shares inventory entry 2's predicate, an in-place recursor
+invocation of a lexical ClosureBody carrying a boundary env, reached
+outside any bracket region. Out of scope here; no §6 exit dependency is
+shown, so no node.
 
 ## Stop conditions
 
