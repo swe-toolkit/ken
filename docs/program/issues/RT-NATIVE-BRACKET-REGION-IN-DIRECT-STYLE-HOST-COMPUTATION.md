@@ -51,15 +51,18 @@ tail is rejected, and choosing it is a stop. A release hanging directly on
 a Vis-continuation chain refuses at E0079; that is fail-closed and stays
 out of this node.
 
-**D0' ruled (Architect `evt_5g3vdtgkk4ebk`): correction 1 only.**
-Fast-forward to main `533c23c59`. Correction 1 is the erasure split gate
-above plus the static_transition :941 replacement: only Continuation
-regions must lack rows. The commit is the authority. The ClosureUnit K
-form (`evt_2s4sj9rgsg95y`) is withdrawn: no per-region form dispatch and
-no `invoke_specialized_closure` arm. Region mode separates the five
-measured regions, both modes lower on the tip, and the ClosureUnit
-population at in-place invokers is 0. The two old walls are absent on the
-tip; their refusals stay as the fail-closed backstop.
+**D0' ruled (Architect `evt_5g3vdtgkk4ebk`), narrowed by outcome (b)
+of `evt_1aa1k8kk2ee7z`: correction 1 is the erasure split gate alone.**
+Fast-forward to main `533c23c59`. The static_transition :941 replacement
+is dropped: a full-file revert to `533c23c59` kept minimal at native
+parity, so no row reaches it, and an unexercised planner change does not
+ship. The candidate's `static_transition.rs` equals `533c23c59`; the base
+:953 refusal stays as the fail-closed backstop. The commit is the
+authority. The ClosureUnit K form (`evt_2s4sj9rgsg95y`) is withdrawn: no
+per-region form dispatch and no `invoke_specialized_closure` arm. Region
+mode separates the five measured regions, both modes lower on the tip, and
+the ClosureUnit population at in-place invokers is 0. The two old walls
+are absent on the tip; their refusals stay as the fail-closed backstop.
 
 Excluded by design: performing a finalizer inline, and any planner
 recognizer change that admits a static release Effect.
@@ -72,11 +75,12 @@ recognizer change that admits a static release Effect.
   deadline, not a performance claim (Steward `evt_7bppe44atfncq`); the
   360 s watchdog stays for every other row. Landed P-copy, g1_ctl_read,
   the AC-3 rows and the reroute test stay green on the exact tip. At
-  exact-tip QA, under correction 1: M1, reverting to whole-subtree O4',
-  returns P-slice to N0001; M2, dropping the "Acquire not in scrutinee"
-  clause, returns it to E0079; M3, restoring the rows-empty proxy at
-  :941, returns the minimal row to N0003 :953. Restore each
-  byte-identically.
+  exact-tip QA (Architect `evt_1aa1k8kk2ee7z`): M1, reverting to
+  whole-subtree O4', returns P-slice to N0001. M2, gating on any
+  Finalizer, returns P-slice to N0001; M2b, a gate that never fires,
+  returns it to N0003 with no artifact (QA records the exact message and
+  site). Restore each byte-identically. No M3: static_transition is
+  unchanged.
 - **AC-1a.** Known-limitation row `seq_tagged.ken` (Adversary F1 on
   `2d4e70577`, re-authored from `evt_2qacktqpy1wfk`): native build gives
   N0003 BoundaryClosureEnvironment with no artifact; the interpreter
