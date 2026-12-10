@@ -705,6 +705,16 @@ fn timer_only_program_matches_both_lanes() {
     assert_native_parity(TIMER_ONLY, root.path());
 }
 
+/// Durable invariant. MEASURED: both lanes execute a clock sleep built from
+/// a monotonic reading inside a counter bracket. CLAIMED: checked deadline
+/// lowering composes with resource brackets independently of timer effects.
+/// GAP: this row pins successful composition, not the exact sleep duration.
+#[test]
+fn clock_sleep_inside_counter_bracket_matches_both_lanes() {
+    let root = tempfile::tempdir().unwrap();
+    assert_native_parity("px12_clock_sleep_in_counter_bracket.ken", root.path());
+}
+
 /// Durable invariants. Checked fixtures discriminate the exact result on
 /// both lanes: WouldBlock on a live quiet claim, Closed after the body's
 /// error arm releases it, and the typed empty/duplicate/overlap outcomes.
