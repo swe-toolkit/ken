@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 
 /// SOURCE: §71 `natural_digits` (canonical decimal spelling, no leading zero);
 /// RT-INTERP-CONSTANT-STACK-RECURSION; CAT-JSON-NATURAL-DIGITS-DEPTH A1.
-/// MEASURED: `ken run` of the committed fixture, with `RUST_MIN_STACK` removed
-/// and no stack provisioned by this harness, exits 0 and prints one line:
+/// MEASURED: `ken run` of the committed fixture, with `RUST_MIN_STACK` and
+/// the debug-only `KEN_CLI_DEBUG_WORKER_STACK_KIB` removed and no stack
+/// provisioned by this harness, exits 0 and prints one line:
 /// the run-time spelling of `mul hundred hundred` equals the bit-by-bit
 /// literal octets `10000` and differs from the wrong literal `1000`.
 /// CLAIMED: on the default worker stack, spelling n = 10000 walks its 10000
@@ -42,6 +43,9 @@ fn natural_digits_spells_ten_thousand_on_the_default_stack() {
         .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .process_group(0)
         .env_remove("RUST_MIN_STACK")
+        // Debug builds let this variable lower the worker stack; the row
+        // observes the CLI's own default, so the child must not inherit it.
+        .env_remove("KEN_CLI_DEBUG_WORKER_STACK_KIB")
         .stdin(Stdio::null())
         .stdout(File::create(&stdout).unwrap())
         .stderr(File::create(&stderr).unwrap())
