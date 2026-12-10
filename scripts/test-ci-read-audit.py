@@ -253,6 +253,63 @@ class ParserTests(unittest.TestCase):
                               str(error.exception))
                 self.assertEqual(discharged, [])
 
+    opaque_entry = '16717 ???( <unfinished ...>'
+    opaque_resume = '16717 <... ??? resumed>)              = ?'
+    sibling_killed = '16706 +++ killed by SIGKILL +++'
+    opaque_tid_killed = '16717 +++ killed by SIGKILL +++'
+
+    def opaque_trace(self, records, *, attributed=True, require_closed=True):
+        start = ['16706 execve("/tmp/probe", ["probe"], 0x1) = 0']
+        if attributed:
+            start.append('16706 clone(child_stack=NULL, flags=CLONE_VM|CLONE_SIGHAND|CLONE_THREAD) = 16717')
+        discharged = []
+        reads = list(trace_events(start + records, '/checkout', require_closed=require_closed,
+                                  group_exit_unfinished=lambda *item: discharged.append(item)))
+        self.assertEqual([read.path for read in reads], ['/tmp/probe'])
+        return discharged
+
+    def test_unpaired_opaque_entry_can_use_its_own_sigkill_reap(self):
+        self.assertEqual(self.opaque_trace([self.opaque_entry, self.sibling_killed, self.opaque_tid_killed]),
+                         [('16717', 'unpaired-killed')])
+
+    def test_paired_opaque_entry_can_use_its_own_sigkill_reap(self):
+        self.assertEqual(self.opaque_trace([self.opaque_entry, self.sibling_killed,
+                                           self.opaque_resume, self.opaque_tid_killed]),
+                         [('16717', 'paired-killed')])
+
+    def test_opaque_entry_cannot_use_wrong_or_missing_own_reap(self):
+        message = f'unrecognized strace record without known group exit: {self.opaque_entry!r}'
+        for tail in ([], [self.opaque_resume]):
+            for reap in ('16717 +++ exited with 0 +++', '16717 +++ killed by SIGTERM +++'):
+                with self.subTest(paired=bool(tail), reap=reap), self.assertRaises(AuditError) as error:
+                    self.opaque_trace([self.opaque_entry, self.sibling_killed, *tail, reap])
+                self.assertEqual(str(error.exception), message)
+            with self.subTest(paired=bool(tail), reap='missing'):
+                with self.assertRaisesRegex(AuditError, 'missing reap records for TIDs 16717$'):
+                    self.opaque_trace([self.opaque_entry, self.sibling_killed, *tail])
+                with self.assertRaises(AuditError) as error:
+                    self.opaque_trace([self.opaque_entry, self.sibling_killed, *tail], require_closed=False)
+                self.assertEqual(str(error.exception), message)
+
+    def test_opaque_entry_still_requires_group_and_no_later_syscall(self):
+        # Closure would otherwise reject the orphan after EOF; require the
+        # distinct entry-layer error even with both reap records present.
+        with self.assertRaises(AuditError) as error:
+            self.opaque_trace([self.opaque_entry, self.sibling_killed, self.opaque_tid_killed], attributed=False)
+        self.assertEqual(str(error.exception), 'unrecognized strace record without known group exit: '
+                         f'{self.opaque_entry!r}: {self.opaque_entry!r}')
+        later = '16717 access("/checkout/hidden", R_OK) = 0'
+        with self.assertRaises(AuditError) as error:
+            self.opaque_trace([self.opaque_entry, later, self.sibling_killed, self.opaque_tid_killed])
+        self.assertEqual(str(error.exception),
+                         f'syscall after identity-free unfinished record {self.opaque_entry!r}: {later!r}')
+
+    def test_opaque_entry_keeps_earlier_witness_precedence(self):
+        for tail, form in (([], 'unpaired'), ([self.opaque_resume], 'paired')):
+            with self.subTest(form=form):
+                self.assertEqual(self.opaque_trace([self.sibling_killed, self.opaque_entry,
+                                                   *tail, self.opaque_tid_killed]), [('16717', form)])
+
     def test_archived_unpaired_mrc_group_exit(self):
         # Reduced from the archived local strace 6.13 MRC capture around line
         # 14997. Start at the decoded group parent; omit independent TIDs.

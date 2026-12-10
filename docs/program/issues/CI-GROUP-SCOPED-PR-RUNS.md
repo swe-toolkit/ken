@@ -92,6 +92,20 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   in proportion.
 - **Backstop.** A `push` run on `main`, concurrency `ci-main-backstop`,
   `cancel-in-progress: false`. It reports and does not gate.
+- **#5883 M5 classes (Architect `evt_52gk3wcqhg39j`).** A1: an
+  unfinished known syscall (`= ?`) keeps its attempted reads. A2: an
+  identity-free `???` record is discharged only on a recorded group exit
+  of a known thread group with no later syscall for that TID; otherwise it
+  fails closed. B: an in-checkout ENOENT/ENOTDIR probe is covered by a
+  content prefix or an owner `membership(D)` row for the exact deepest
+  existing tracked ancestor D. C: `RUSTC_WRAPPER` is set only on the build
+  steps it times, never inherited by test processes.
+- **Scope amendment (Steward `evt_7f0gkmzq9tg65`).** One test-only edit
+  outside the tool tree, in the same candidate for semantic atomicity:
+  the `px11_live_px10_child_has_no_parent_socket_descriptors` body in
+  `crates/ken-host/src/net_v1.rs` waits for one stdout readiness byte
+  before enumerating `/proc/<pid>/fd` and keeps the `read_link` expect.
+  Bar: 0/200 under the CI strace runner. No production ken-host change.
 
 ## Deliverable
 
@@ -146,7 +160,9 @@ source scans do not establish absence of dynamically reached mechanisms.
 
 ## Hard stops
 
-§1a count 6 (next trigger at 9; Research advisory `evt_6qqzm0a7nrqk0`,
+§1a count 13 (next research trigger at 15; `evt_14gy7e34f4zqg`).
+At count 7 the next trigger was 9 (entry 7 ruled `evt_52gk3wcqhg39j`;
+Research advisory `evt_6qqzm0a7nrqk0`,
 closure ruling `evt_4cc92qvgw45`; count rulings `evt_pedzd15tby16`,
 `evt_7fc7ywecmwn8c`, `evt_4dh4m8rywg7b`). Rule 6 (`evt_6nttfpymk3tfy`,
 directory-handle open and fstat admission) and the fd-lifecycle contract
@@ -176,8 +192,58 @@ Symptom inventory:
    checkout root, `crates/` and `crates/ken-host/**` when a fresh target
    dir has no build-script fingerprint; keyed on target-dir cache state
    and the nested tool's internal enumeration.
+7. #5883 audit: `???` unfinished records; ENOENT catalog-root probes; CI
+   RUSTC_WRAPPER inherited by a test's nested cargo. Keyed on
+   runner/instrumentation population (A, C) and undeclared negative
+   lookups (B).
+8. #5898 shard 8: `exit(0 <detached ...>` from hosted strace 6.19,
+   unmeasured locally (6.13); keyed on strace's record grammar under the
+   hosted tool version (`evt_4kr8qhhqyqpcw`).
+9. Closure-witness vocabulary (the `+++` banners) taken from a local probe
+   under a print configuration different from the producer's; strace's
+   `-e signal` filter also gates `+++ killed by` banners. Keyed on producer
+   print configuration (`evt_7408kp0kvafr1`).
+10. Death-in-syscall result spellings (`= ? <unavailable>`, unresumed
+   `<unfinished ...>` then reap, `???() = ?`); keyed on result-suffix
+   spelling. Closed: a non-returning call is classified by its decoded
+   inputs and its own TID's reap record, not its spelling
+   (`evt_41vaad1dvhh3d`).
+11. Hosted 6.19 `lang_elab_worker_parent_death`: a thread-creating clone3
+   cut off by the test's deliberate group kill has no result, and the
+   creation-without-result arm rejects it; keyed on strace's printed
+   result, not ptrace's attach guarantee (`evt_55ypbweeg0229`). Closed
+   structurally by `evt_6y1g5x8zz1cw6`: admission keys on the kernel
+   attach invariant and the creator relation.
+12. ec3aa98c1 short-pair captures (2 of 8): `readlink(<root>) <unfinished
+   ...>` then the TID's SIGKILL leaves result `?`; the structural root
+   proof admits only printed results 0/EINVAL, so `unmapped read root .`;
+   keyed on the printed result class (`evt_2nh97nr1d0394`). Blocks QA and
+   routing; ruling held for the count-12 Research advisory
+   (`evt_7wyya1zvmjc0p`).
+13. opaque `???(` entry discharged only on a group-kill witness printed
+    before it — keyed on strace print order around a kill
 
-§1b count 6. Shared predicate for entries 3 to 6: the admission data
+§1b count 13. Entries 3 to 13 share one predicate: the audit admits shapes
+enumerated from observed output of a black-box tool, and that output varies
+along an axis the observer did not hold fixed (environment, tool version,
+cache state, print flags). A further vocabulary entry is not the fix;
+Research is pulled at 9 on trace-completeness certification and again at
+12. Entries 10 to 12 narrow it: an admission arm keyed on a call's printed
+result, while kill timing decides whether any result is printed. The
+result-side closure is structural: every result-keyed admission arm
+states its verdict for the no-result class explicitly, in one pass. At
+ec3aa98c1 that population is six arms (`root_fd_probe`, the :636 gate,
+`root_probe_role`, `structural`, `negative_lookup_directory`,
+`membership_handle`); each now sends `?` to the input fall-through by
+omission (`evt_7wyya1zvmjc0p`). Closed by ruling `evt_7ace6qh30ak8g`: one
+`?` verdict per result-keyed arm, by the over-approximation rule (a `?`
+call is every result it could return; an arm admits it only on premises
+from arguments, the fd table or the path's class). Entry 13 covers the
+remaining print-order guard. With no earlier witness, an attributed opaque
+entry needs its own TID's SIGKILL reap, whether or not strace prints a resume
+(`evt_3yxkcg9yjzwg7`).
+
+As stated at count 7, the shared predicate for entries 3 to 6: the admission data
 (trace grammar, read inventory) was enumerated from the population local
 runs observe, and the audit judges it against the population the hosted
 runner reaches. Closure: measure the inventory against the hosted logs,

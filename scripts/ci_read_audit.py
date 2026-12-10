@@ -449,6 +449,7 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, r
     fd_tables = {}
     pending_fds = {}
     groups, group_exits, killed_groups, discharged = {}, collections.defaultdict(set), set(), {}
+    undischarged = {}  # pid -> (form, original opaque entry)
     first_record = True
     lines, traced = trace_body(lines)
     fd_protocol = FD_PROOF_SYSCALLS <= traced
@@ -465,14 +466,24 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, r
                     killed_groups.add(group)
                 elif not require_closed:
                     raise AuditError(f"unrecognized strace record without known thread group: {line!r}")
+                if pid in undischarged and re.fullmatch(rf"{pid}\s+\+\+\+ killed by SIGKILL \+\+\+", line):
+                    discharged[pid] = undischarged.pop(pid)[0]
                 continue
             if syscall == "???":
-                if group is None or (group not in killed_groups and not group_exits[group] - {pid}):
+                if group is None:
                     raise AuditError(f"unrecognized strace record without known group exit: {line!r}")
-                discharged[pid] = "unpaired"
+                if group in killed_groups or group_exits[group] - {pid}:
+                    discharged[pid] = "unpaired"
+                else:
+                    # A printed resume does not prove a return. The fallback
+                    # needs this TID's own SIGKILL reap, not sibling print order.
+                    undischarged[pid] = ("unpaired-killed", line)
                 continue
             if syscall == "??? resumed":
-                discharged[pid] = "paired"
+                if pid in undischarged:
+                    undischarged[pid] = ("paired-killed", undischarged[pid][1])
+                else:
+                    discharged[pid] = "paired"
                 continue
             table = fd_tables.get(pid)
             if syscall in FD_INVALIDATORS:
@@ -538,6 +549,8 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, r
                 fd_tables.pop(pid, None)
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
+    for _, entry in undischarged.values():
+        raise AuditError(f"unrecognized strace record without known group exit: {entry!r}")
     if group_exit_unfinished is not None:
         for pid, form in discharged.items():
             group_exit_unfinished(pid, form)
