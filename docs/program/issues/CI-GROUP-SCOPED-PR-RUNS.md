@@ -198,13 +198,26 @@ Symptom inventory:
    result, not ptrace's attach guarantee (`evt_55ypbweeg0229`). Closed
    structurally by `evt_6y1g5x8zz1cw6`: admission keys on the kernel
    attach invariant and the creator relation.
+12. ec3aa98c1 short-pair captures (2 of 8): `readlink(<root>) <unfinished
+   ...>` then the TID's SIGKILL leaves result `?`; the structural root
+   proof admits only printed results 0/EINVAL, so `unmapped read root .`;
+   keyed on the printed result class (`evt_2nh97nr1d0394`). Blocks QA and
+   routing; ruling held for the count-12 Research advisory
+   (`evt_7wyya1zvmjc0p`).
 
-§1b count 11. Entries 3 to 11 share one predicate: the audit admits shapes
+§1b count 12. Entries 3 to 12 share one predicate: the audit admits shapes
 enumerated from observed output of a black-box tool, and that output varies
 along an axis the observer did not hold fixed (environment, tool version,
 cache state, print flags). A further vocabulary entry is not the fix;
-Research is pulled at 9 on trace-completeness certification, and the next
-re-trigger is at 12.
+Research is pulled at 9 on trace-completeness certification and again at
+12. Entries 10 to 12 narrow it: an admission arm keyed on a call's printed
+result, while kill timing decides whether any result is printed. The
+closure is structural, not entry 13: every result-keyed admission arm
+states its verdict for the no-result class explicitly, in one pass. At
+ec3aa98c1 that population is six arms (`root_fd_probe`, the :636 gate,
+`root_probe_role`, `structural`, `negative_lookup_directory`,
+`membership_handle`); each now sends `?` to the input fall-through by
+omission (`evt_7wyya1zvmjc0p`).
 
 As stated at count 7, the shared predicate for entries 3 to 6: the admission data
 (trace grammar, read inventory) was enumerated from the population local
