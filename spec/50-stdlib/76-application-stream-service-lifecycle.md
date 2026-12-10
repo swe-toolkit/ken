@@ -72,7 +72,21 @@ pub fn answer_all
 pub fn from_host (bytes : List UInt8) : Wire
 pub fn to_host (wire : Wire) : Option (List UInt8)
 pub fn octet_of_code (number : Int) : Octet
+pub fn visible (text : String) : Bool
+pub fn visible_text (text : String) (ok : IsTrue (visible text)) : Wire
 ```
+
+`visible text` is `True` exactly when every character `c` in `text`
+has `32 ≤ charToInt c ≤ 126`. This is visible ASCII including space;
+the empty string satisfies it. A tab, DEL, or any non-ASCII character
+makes the predicate `False`, even among otherwise visible characters.
+
+With `ok` proving `IsTrue (visible text)`, `visible_text text ok` yields
+one octet of code `charToInt c` for each character `c`, in the original
+order, with no added octets. Thus the empty string yields `Nil Octet`
+and `" A~"` yields codes `[32, 65, 126]`. This precondition checks only
+the character range, not a protocol's token or field grammar.
+`IsTrue` and `charToInt` are from `Core.Classes.LawfulClasses`.
 
 The other public names are the three predicates and the theorems in §1.4 and
 §1.5. `prepend`, `drain_on`, `drain_after`, `http1_decision`, `remainder` and
