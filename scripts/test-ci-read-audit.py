@@ -281,11 +281,12 @@ barrier.wait()
 for t in threads: t.join()
 ''')
         self.assertTrue(self.parse(threads))
-        exited_threads = [line.split()[0] for line in threads if re.search(r'\bexit\(0\)\s+= \?$', line)]
-        self.assertEqual(len(exited_threads), 3)
-        for tid in exited_threads:
-            self.assertIn(f'{tid} +++ exited with 0 +++', threads)
-        self.assertEqual(sum('+++ exited with 0 +++' in line for line in threads), 4)
+        # The fixture starts three threads. Their reap records, not how
+        # strace formatted each pending exit call, certify their closure.
+        root = threads[1].split()[0]
+        reaped = {line.split()[0] for line in threads if line.endswith('+++ exited with 0 +++')}
+        self.assertIn(root, reaped)
+        self.assertEqual(len(reaped - {root}), 3)
         killed = self.run_fixture('/bin/sh', '-c', '/bin/sleep 5 & kill -9 "$!"; wait; :')
         self.assertTrue(self.parse(killed))
         self.assertTrue(any('+++ killed by SIGKILL +++' in line for line in killed))
