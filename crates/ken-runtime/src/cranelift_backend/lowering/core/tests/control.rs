@@ -24,6 +24,87 @@ use crate::cranelift_backend::lowering::units::{
 };
 
 
+/// A checked producer call must report its lowering error even when that
+/// error prevents it from consuming its recursive-invocation marker.
+#[test]
+fn producer_invocation_marker_preserves_argument_lowering_error() {
+    let mut declaration = d5_declaration();
+    let RuntimeDeclarationKind::Transparent { body } = &mut declaration.kind else {
+        unreachable!("D5 declaration is transparent");
+    };
+    let RuntimeExpr::LexicalClosure { body: marker, .. } = body else {
+        unreachable!("D5 declaration has a lexical closure");
+    };
+    let RuntimeExpr::CheckedRecursiveInvocation { body, .. } = marker.as_mut() else {
+        unreachable!("D5 body has a checked invocation marker");
+    };
+    let RuntimeExpr::Call { args, .. } = body.as_mut() else {
+        unreachable!("D5 marker wraps a complete call");
+    };
+    // Keep the marker's callee, location and arity. Give the call an argument
+    // that fails before the declaration unit can consume the marker.
+    args[0] = RuntimeExpr::Project {
+        record: Box::new(RuntimeExpr::Value(RuntimeValue::Bool(false))),
+        field: "field".into(),
+    };
+    let entry = RuntimeExpr::Match {
+        scrutinee: Box::new(d5_entry()),
+        cases: Vec::new(),
+        borrowed_lane: crate::BorrowedLaneAdmission::ExcludedByCheckedType,
+        default: d5_default(),
+    };
+    let RuntimeExpr::Match { cases, borrowed_lane, default, .. } = &entry else {
+        unreachable!();
+    };
+    let declarations = BTreeMap::from([(D5_DECLARATION, &declaration)]);
+    let plan = plan_static_transition_graph(&entry, &declarations).expect("producer fixture plan");
+    let root = plan.root_static_origin().expect("receiving match origin");
+    let declaration_origin = plan
+        .declaration_occurrence_origin(D5_DECLARATION)
+        .expect("producer declaration origin");
+    let seed = NativeSeedEnvironment::empty(crate::boundary_resource_profile::starter_smoke_profile());
+    let mut lowering = super::constructors::bare_carrier_test_lowering(&seed, plan);
+    lowering.declarations = declarations;
+    lowering.oriented_subcontinuation_plan = Some(d5_plan());
+    // This is a lowering-seam test: the unit ID keys marker bookkeeping;
+    // argument lowering refuses before any call to that unit can be emitted.
+    lowering.defining_unit = Some(PredeclaredFunctionId::for_test(0));
+    let declaration_body = lowering
+        .retained_body_occurrence(declaration_origin)
+        .expect("retained D5 body");
+    let RuntimeExpr::LexicalClosure { body: marker, .. } = declaration_body.expr else {
+        unreachable!("D5 declaration has a lexical closure");
+    };
+    let marker = lowering
+        .child_occurrence(declaration_origin, 0, marker)
+        .expect("planned invocation marker");
+    let pending = [EliminatorFrame::Ordinary(OrdinaryEliminatorFrame {
+        cases,
+        borrowed_lane: *borrowed_lane,
+        default,
+        env: &[],
+        static_origin: root,
+        retained_scrutinee_index: None,
+        deferred_constructor_case: None,
+    })];
+    let mut function = Function::new();
+    let mut context = FunctionBuilderContext::new();
+    let mut builder = FunctionBuilder::new(&mut function, &mut context);
+    let block = builder.create_block();
+    builder.switch_to_block(block);
+    let Err(error) = lowering.lower_computational_producer_expr(&mut builder, marker, &[], &pending) else {
+        panic!("a producer call cannot project a field from Bool");
+    };
+    assert_eq!(
+        error,
+        CraneliftBackendError::Unsupported(UnsupportedLowering {
+            cause: LoweringCause::Fragment,
+            construct: "Project",
+            reason: "record projection needs a record value".into(),
+        }),
+    );
+}
+
 /// Promise class: durable invariant. The pending-key projection is ordered,
 /// preserves a copied return boundary, and distinguishes a fresh boundary.
 /// This observes comparison inputs, not which re-entry edge lowering emits.
