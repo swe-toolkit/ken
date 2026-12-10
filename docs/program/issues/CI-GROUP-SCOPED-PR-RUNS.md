@@ -187,8 +187,19 @@ Symptom inventory:
    under a print configuration different from the producer's; strace's
    `-e signal` filter also gates `+++ killed by` banners. Keyed on producer
    print configuration (`evt_7408kp0kvafr1`).
+10. Death-in-syscall result spellings (`= ? <unavailable>`, unresumed
+   `<unfinished ...>` then reap, `???() = ?`); keyed on result-suffix
+   spelling. Closed: a non-returning call is classified by its decoded
+   inputs and its own TID's reap record, not its spelling
+   (`evt_41vaad1dvhh3d`).
+11. Hosted 6.19 `lang_elab_worker_parent_death`: a thread-creating clone3
+   cut off by the test's deliberate group kill has no result, and the
+   creation-without-result arm rejects it; keyed on strace's printed
+   result, not ptrace's attach guarantee (`evt_55ypbweeg0229`). Closed
+   structurally by `evt_6y1g5x8zz1cw6`: admission keys on the kernel
+   attach invariant and the creator relation.
 
-§1b count 9. Entries 3 to 9 share one predicate: the audit admits shapes
+§1b count 11. Entries 3 to 11 share one predicate: the audit admits shapes
 enumerated from observed output of a black-box tool, and that output varies
 along an axis the observer did not hold fixed (environment, tool version,
 cache state, print flags). A further vocabulary entry is not the fix;

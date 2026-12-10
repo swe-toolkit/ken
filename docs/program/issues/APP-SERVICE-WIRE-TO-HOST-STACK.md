@@ -1,7 +1,7 @@
 ---
 id: APP-SERVICE-WIRE-TO-HOST-STACK
 title: "One GET for a file of 8 KiB or more aborts the whole file_service process with C0023 (native stack exhausted) and drops every peer: Connection.to_host recurses once per reply octet in non-tail position, and send_wire calls it on every reply before chunking. Make to_host run in constant stack in the reply length"
-status: draft
+status: closed
 owner: ergo
 size: S
 tier: T2
@@ -13,6 +13,14 @@ origin: "Adversary finding evt_2t40bt24v486 on CHUNKED-SEND b6dbcb151 (pre-exist
 ---
 
 # Constant-stack wire-to-host conversion
+
+## Closed as subsumed (Steward, 2026-12-10)
+
+RT-INTERP-CONSTANT-STACK-RECURSION landed at `1ad07ad29`. On that exact
+main, AC-1 `file_reply_64_kib_leaves_service_running` and AC-2
+`connection_round_trips_one_mib_of_octets` both pass, with TMPDIR outside
+the checkout (ergo-leader `evt_7qdtz3nf4gncc`). No catalog change is
+needed.
 
 ## Parked (Steward, 2026-12-10)
 
