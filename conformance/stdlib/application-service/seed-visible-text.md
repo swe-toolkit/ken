@@ -60,34 +60,44 @@ structural `MkOctet` values with the least significant bit first.
 import Application.Service.Connection (Wire, visible, visible_text)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 
-theorem empty_is_visible : Equal Bool (visible "") True = Proved
-theorem leading_space_is_visible : Equal Bool (visible " A~") True = Proved
-theorem trailing_space_is_visible : Equal Bool (visible "~A ") True = Proved
+const text_empty : String = ""
+const text_forward : String = " A~"
+const text_backward : String = "~A "
+const text_space : String = " "
+const text_tilde : String = "~"
+const text_unit_sep : String = "a\u{1F}b"
+const text_del : String = "a\u{7F}b"
+const text_tab : String = "a\tb"
+const text_e_acute : String = "a\u{E9}b"
+const text_spaced : String = "a b"
+const text_request : String = "GET /x"
 
-theorem lower_edge_is_visible : Equal Bool (visible " ") True = Proved
-theorem upper_edge_is_visible : Equal Bool (visible "~") True = Proved
-theorem below_lower_edge : Equal Bool (visible "a\u{1F}b") False = Proved
-theorem above_upper_edge : Equal Bool (visible "a\u{7F}b") False = Proved
-theorem middle_tab : Equal Bool (visible "a\tb") False = Proved
-theorem middle_non_ascii : Equal Bool (visible "a\u{E9}b") False = Proved
+theorem empty_is_visible : Equal Bool (visible text_empty) True = Proved
+theorem leading_space_is_visible : Equal Bool (visible text_forward) True = Proved
+theorem trailing_space_is_visible : Equal Bool (visible text_backward) True = Proved
 
-theorem spaced_text_is_visible : Equal Bool (visible "a b") True = Proved
-theorem request_prefix_is_visible : Equal Bool (visible "GET /x") True = Proved
+theorem lower_edge_is_visible : Equal Bool (visible text_space) True = Proved
+theorem upper_edge_is_visible : Equal Bool (visible text_tilde) True = Proved
+theorem below_lower_edge : Equal Bool (visible text_unit_sep) False = Proved
+theorem above_upper_edge : Equal Bool (visible text_del) False = Proved
+theorem middle_tab : Equal Bool (visible text_tab) False = Proved
+theorem middle_non_ascii : Equal Bool (visible text_e_acute) False = Proved
+
+theorem spaced_text_is_visible : Equal Bool (visible text_spaced) True = Proved
+theorem request_prefix_is_visible : Equal Bool (visible text_request) True = Proved
 const spaced_wire : Wire = visible_text "a b" Proved
 
 const x20 : Octet = MkOctet False False False False False True False False
 const x41 : Octet = MkOctet True False False False False False True False
 const x7e : Octet = MkOctet False True True True True True True False
 
-theorem empty_wire : Equal Wire (visible_text "" Proved) (Nil Octet) = Proved
-
+theorem empty_wire : Equal Wire (visible_text text_empty Proved) (Nil Octet) = Proved
 theorem wire_in_order
-    : Equal Wire (visible_text " A~" Proved)
-        (Cons Octet x20 (Cons Octet x41 (Cons Octet x7e (Nil Octet)))) = Refl
-
+    : Equal Wire (visible_text text_forward Proved)
+        (Cons Octet x20 (Cons Octet x41 (Cons Octet x7e (Nil Octet)))) = Proved
 theorem wire_other_order
-    : Equal Wire (visible_text "~A " Proved)
-        (Cons Octet x7e (Cons Octet x41 (Cons Octet x20 (Nil Octet)))) = Refl
+    : Equal Wire (visible_text text_backward Proved)
+        (Cons Octet x7e (Cons Octet x41 (Cons Octet x20 (Nil Octet)))) = Proved
 ```
 
 ## stdlib/application-service/visible-text-proof-required
