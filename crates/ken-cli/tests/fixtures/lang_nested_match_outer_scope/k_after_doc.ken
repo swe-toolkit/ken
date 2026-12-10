@@ -1,4 +1,24 @@
-import Data.Serialization.JsonText (JsonText, TextNull, TextBool, TextNumber, TextString, TextArray, TextObject)
+data Octet : Type where {
+  MkOctet :
+    (bit0 : Bool)
+    → (bit1 : Bool)
+    → (bit2 : Bool)
+    → (bit3 : Bool)
+    → (bit4 : Bool)
+    → (bit5 : Bool)
+    → (bit6 : Bool)
+    → (bit7 : Bool)
+    → Octet
+}
+
+data JsonText : Type where {
+  TextNull : JsonText;
+  TextBool : Bool → JsonText;
+  TextNumber : List Octet → JsonText;
+  TextString : List Octet → JsonText;
+  TextArray : List JsonText → JsonText;
+  TextObject : List (Pair (List Octet) JsonText) → JsonText
+}
 
 fn tag (doc : JsonText) (k : Bool) : Bool =
   match doc {

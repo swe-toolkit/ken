@@ -5,6 +5,10 @@
 //! checks with the real outer telescope. THE GAP: these are kernel admission
 //! witnesses for one nested field (`List JsonText`), not execution or coverage
 //! of other nested shapes.
+//!
+//! Each fixture declares the same Octet and JsonText constructor signatures
+//! locally so the test can run after the language CI projection strips the
+//! serialization catalog. The functions and theorem from the repro are unchanged.
 
 use std::path::Path;
 use std::process::Command;
