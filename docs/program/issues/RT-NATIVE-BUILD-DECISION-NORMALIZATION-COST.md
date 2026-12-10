@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BUILD-DECISION-NORMALIZATION-COST
 title: "ken native-build of the unified datagram_probe program never reaches a refusal or an artifact: native executable-body normalization of the pure package declaration decide_member (a proof-carrying decision over request_id_eq) grows past 2.6 GB with or without THAW-COST A's fold rule. Bound that normalization so the program reaches its first native refusal or artifact within the THAW-COST budget class"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

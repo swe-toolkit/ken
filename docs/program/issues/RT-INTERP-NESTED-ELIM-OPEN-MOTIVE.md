@@ -1,7 +1,7 @@
 ---
 id: RT-INTERP-NESTED-ELIM-OPEN-MOTIVE
 title: "Since KERNEL-NESTED-IOTA, ken check admits a nested-family match whose motive mentions an outer variable, but the interpreter still builds the method type with the closed wrapper and goes Neutral: ken run fails H0003 where native-build exits 33. Make ken run reduce these matches as native does"
-status: draft
+status: merged
 owner: language
 size: S
 tier: T1
