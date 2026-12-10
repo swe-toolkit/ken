@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-PENDING-CALL-ROUTE-EDGE
 title: "A native build of a read_bytes inside host_bind followed by a match is refused with N0001 'refused pending call: UnsupportedRouteEdge': a left-nested bind lowers its inner bind as data, leaving a bare IH on the ordinary route. Reroute left-nested bind with no bracket region in its scrutinee through direct-style erasure so the program builds and runs with exec = run"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
