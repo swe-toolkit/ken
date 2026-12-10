@@ -23,7 +23,7 @@ SKIP_LINE = re.compile(
 SLOW_EVENT_LINE = re.compile(
     r"^\s*SLOW\s+\[\s*>\s*"
     r"(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)s\s*\]"
-    r"\s+\(───\)\s+\S.+?\s*$"
+    r"\s+\(─+\)\s+\S.+?\s*$"
 )
 STATUS_LINE = re.compile(r"^\s*(?P<status>[A-Z][A-Z0-9_-]*)\s+\[")
 NONTERMINAL_STATUSES = {"RETRY", "RUN", "START"}
