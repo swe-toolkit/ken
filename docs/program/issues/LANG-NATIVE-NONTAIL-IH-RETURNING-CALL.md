@@ -90,9 +90,12 @@ never a jump back to the loop.
      truncated log under both `ken run` and native.
   This row also takes over A+C's partner row and its M-k mutation (A+C
   GAP-3; Steward `evt_5rq42f1j4c7tp`).
-- **AC-3.** Reverting the returning call puts the AC-1 rows back to C's
-  refusal at `core.rs:16322` with no artifact, and the AC-2 row does not
-  pass. Restore byte-identically.
+- **AC-3 (amended, Steward `evt_7txr90p8fk2yj`; Architect concurs
+  `evt_7xyqb5pxvm9ez`, per `evt_wrh0j4nenbcj`).** Reverting the returning
+  call puts P2 and P9 back to C's refusal with no artifact, at the
+  LiveSuffix site re-anchored on the candidate base. The AC-2 first-order
+  `DrainK` row takes the declaration-call path, so it is a control and
+  stays green under the revert. Restore byte-identically.
 - **AC-4.** All 16 LIFTED-IH probes are at parity; touched package
   targets pass by name; Full CI is green on the exact candidate.
 - **AC-5 (replacement BinderField seal pin; Architect
