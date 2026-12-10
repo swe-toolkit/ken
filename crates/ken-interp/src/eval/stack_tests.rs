@@ -21,7 +21,7 @@ use super::*;
 /// frame per cell, at least 16 bytes each, so 16 MiB at the very least.
 const WALKER_STACK_BYTES: usize = 256 * 1024;
 
-/// Evaluator rows: 8 MiB, which also covers elaborating the catalog
+/// Evaluator rows: 8 MiB, which also covers elaborating the imported
 /// packages on the same thread. The Architect measured the recursive
 /// evaluator at 30,256 debug bytes per object-level call, so on this stack
 /// it exhausts at about 277 calls: `from_host` passed at n = 256 and failed
@@ -219,11 +219,37 @@ fn nat_value(value: &EvalVal, env: &ElabEnv) -> usize {
     count
 }
 
+/// Only language-layer packages (`Data.Collections.List`,
+/// `Data.Numeric.FixedWidth`), which every CI shard carries. The catalog's
+/// own `from_host`/`to_host` are exercised at n and 4n by
+/// `tests/cat_interp_constant_stack_recursion.rs`. `widened` and `narrowed`
+/// have their shapes: recursion in a constructor argument, and a match on
+/// the recursive result inside a match on a computed head.
 const PROBE: &str = r#"
-import Application.Service.Connection (from_host, to_host)
 import Data.Collections.List (length)
+import Data.Numeric.FixedWidth (intToUInt8)
 
-fn round_trip (xs : List UInt8) : Option (List UInt8) = to_host (from_host xs)
+fn widened (xs : List UInt8) : List Int =
+  match xs {
+    Nil ↦ Nil Int;
+    Cons x rest ↦ Cons Int (uint8_to_int x) (widened rest)
+  }
+
+fn narrowed (ns : List Int) : Option (List UInt8) =
+  match ns {
+    Nil ↦ Some (List UInt8) (Nil UInt8);
+    Cons n rest ↦
+      match intToUInt8 n {
+        None ↦ None (List UInt8);
+        Some byte ↦
+          match narrowed rest {
+            None ↦ None (List UInt8);
+            Some tail ↦ Some (List UInt8) (Cons UInt8 byte tail)
+          }
+      }
+  }
+
+fn round_trip (xs : List UInt8) : Option (List UInt8) = narrowed (widened xs)
 
 fn octet_count (xs : List UInt8) : Nat = length UInt8 xs
 
@@ -247,7 +273,7 @@ fn rebuilt (xs : List UInt8) : List UInt8 =
 "#;
 
 /// MEASURED: on one 8 MiB stated stack, at n = 4096 and 4n = 16384 octets:
-/// `to_host (from_host xs)` returns `Some xs`; `length` returns n; and two
+/// `narrowed (widened xs)` returns `Some xs`; `length` returns n; and two
 /// probe recursions, one through a user function's argument (`bump (bumped
 /// rest)`, the `decimal_rev` shape) and one through a `let` binding, return
 /// n and the input. CLAIMED: the evaluator's native stack does not grow
