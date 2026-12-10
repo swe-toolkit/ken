@@ -1,0 +1,50 @@
+program capabilities FS APartial
+import Capability.Process.Exit (host_pure)
+
+data Bag (a : Type) : Type where {
+  Empty : Bag a;
+  One : a -> Bag a;
+  Join : Bag a -> Bag a -> Bag a
+}
+
+fn liftAdd (x : Nat) (y : Nat) : Nat = match x {
+  Zero |-> y;
+  Suc x2 |-> Suc (liftAdd x2 y)
+}
+
+fn eqNat (x : Nat) (y : Nat) : Bool = match x {
+  Zero |-> match y {
+    Zero |-> True;
+    Suc _ |-> False
+  };
+  Suc x2 |-> match y {
+    Zero |-> False;
+    Suc y2 |-> eqNat x2 y2
+  }
+}
+
+fn code (value : Nat) : UInt8 =
+  match eqNat value (Suc (Suc (Suc Zero))) {
+    True |-> (33 : UInt8);
+    False |-> match eqNat value Zero {
+      True |-> (10 : UInt8);
+      False |-> (99 : UInt8)
+    }
+  }
+
+data LiftRose = LiftLeaf | LiftNode (Bag LiftRose)
+
+fn pick (a : Type) (x : a) (y : a) (r : LiftRose) : a = match r {
+  LiftLeaf |-> x;
+  LiftNode b |-> match b {
+    Empty |-> y;
+    One z |-> recursive result for z;
+    Join xs ys |-> recursive result for xs
+  }
+}
+
+const tree : LiftRose = LiftNode (One LiftRose LiftLeaf)
+
+fn main (input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode =
+  host_pure APartial ExitCode (ExitCode.Failure (code (pick Nat (Suc (Suc (Suc Zero))) Zero tree)))
