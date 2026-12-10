@@ -1,7 +1,7 @@
 ---
 id: SPEC-PROTOCOL-HTTP1-STATUS-REPLY
-title: "The shared status reply that APP-SERVICE-HTTP1-STATUS-REPLY places in Protocol.Http1.Message adds eleven public names (a closed ReplyStatus with seven constructors, status_code, refusal_status, reply_fields_ok, status_reply) that spec 75 §1.1 does not list. Specify them in spec 75 §1.1 and §1.4 so the package can be built against /spec"
-status: ready
+title: "The shared status reply that APP-SERVICE-HTTP1-STATUS-REPLY places in Protocol.Http1.Message adds twelve public names (a closed ReplyStatus with seven constructors, status_code, refusal_status, reply_fields_ok, status_reply) that spec 75 §1.1 does not list. Specify them in spec 75 §1.1 and §1.4 so the package can be built against /spec"
+status: merged
 owner: spec
 size: S
 tier: T1
@@ -39,12 +39,12 @@ it.
 
 ## Scope
 
-The eleven names enter spec 75 §1.1. Their prose and laws go in §1.4;
+The twelve names enter spec 75 §1.1. Their prose and laws go in §1.4;
 the enclave decides the wording and which laws are stated.
 
 ## Acceptance
 
-- **AC-1.** Spec 75 §1.1 lists all eleven names with signatures that
+- **AC-1.** Spec 75 §1.1 lists all twelve names with signatures that
   match the Architect's probe. §1.4 states the `refusal_status` mapping
   for each `Refusal` constructor and the `status_reply` law against
   `render_response`. Conformance-validator and Architect approve the
