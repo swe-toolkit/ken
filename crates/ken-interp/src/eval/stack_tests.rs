@@ -32,7 +32,10 @@ const EVALUATOR_STACK_BYTES: usize = 8 * 1024 * 1024;
 const SPINE_CELLS: usize = 1 << 20;
 const N: usize = 4096;
 
-fn on_stated_stack<R: Send + 'static>(bytes: usize, work: impl FnOnce() -> R + Send + 'static) -> R {
+fn on_stated_stack<R: Send + 'static>(
+    bytes: usize,
+    work: impl FnOnce() -> R + Send + 'static,
+) -> R {
     thread::Builder::new()
         .name("stated-stack".to_owned())
         .stack_size(bytes)
@@ -53,7 +56,11 @@ fn spine_over(cells: usize, label: i64, base: EvalVal) -> EvalVal {
     for cell in 0..cells {
         value = EvalVal::Ctor {
             id: GlobalId(2),
-            args: Fields::new(vec![EvalVal::Bool(false), EvalVal::Int(label + cell as i64 % 7), value]),
+            args: Fields::new(vec![
+                EvalVal::Bool(false),
+                EvalVal::Int(label + cell as i64 % 7),
+                value,
+            ]),
         };
     }
     value
@@ -106,7 +113,10 @@ fn dropping_a_million_cell_spine_fits_a_small_stated_stack() {
 fn comparing_million_cell_spines_fits_a_small_stated_stack() {
     on_stated_stack(WALKER_STACK_BYTES, || {
         assert!(spine(SPINE_CELLS, 0) == spine(SPINE_CELLS, 0));
-        assert!(spine_over(SPINE_CELLS, 0, EvalVal::Int(0)) != spine_over(SPINE_CELLS, 0, EvalVal::Int(1)));
+        assert!(
+            spine_over(SPINE_CELLS, 0, EvalVal::Int(0))
+                != spine_over(SPINE_CELLS, 0, EvalVal::Int(1))
+        );
         assert!(pair_spine(SPINE_CELLS) == pair_spine(SPINE_CELLS));
     });
 }
@@ -165,14 +175,19 @@ fn agreement_and_publication_of_a_million_cell_spine_fit_a_small_stated_stack() 
                 args: Fields::new(vec![EvalVal::Int(cell as i64), tail]),
             };
         }
-        assert!(to_rt(&tail).is_none(), "a nested closure refuses the whole value");
+        assert!(
+            to_rt(&tail).is_none(),
+            "a nested closure refuses the whole value"
+        );
     });
 }
 
 fn catalog_env(source: &str) -> (ElabEnv, EvalStore) {
     let mut env = ElabEnv::new().expect("base env");
-    env.set_catalog_roots_v1(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")])
-        .expect("checked catalog root");
+    env.set_catalog_roots_v1(&[
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")
+    ])
+    .expect("checked catalog root");
     env.elaborate_file(source).expect("probe source elaborates");
     let mut store = EvalStore::new();
     for (id, literal) in &env.num_values {
@@ -200,7 +215,10 @@ fn call_on_octets(env: &ElabEnv, store: &mut EvalStore, name: &str, n: usize) ->
     let ids = store.list_char_ids.clone().expect("list ids");
     let bytes: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();
     let input = build_list_uint8(&bytes, &ids, EvalVal::Unknown, store);
-    let id = *env.globals.get(name).unwrap_or_else(|| panic!("{name} is declared"));
+    let id = *env
+        .globals
+        .get(name)
+        .unwrap_or_else(|| panic!("{name} is declared"));
     let call = Term::App(Box::new(Term::const_(id, vec![])), Box::new(Term::Var(0)));
     eval(&[input], &call, &env.env, store)
 }
@@ -304,7 +322,11 @@ fn structural_recursions_at_n_and_4n_share_one_small_stated_stack() {
             let bumped = call_on_octets(&env, &mut store, "bumped", n);
             assert_eq!(nat_value(&bumped, &env), n, "bumped at {n}");
             let rebuilt = call_on_octets(&env, &mut store, "rebuilt", n);
-            assert_eq!(list_uint8_to_bytes(&rebuilt, &ids), Some(bytes), "rebuilt at {n}");
+            assert_eq!(
+                list_uint8_to_bytes(&rebuilt, &ids),
+                Some(bytes),
+                "rebuilt at {n}"
+            );
         }
     });
 }

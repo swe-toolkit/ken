@@ -1,6 +1,5 @@
 //! Public application runner shared by the ken binary and deterministic tests.
 
-
 mod diagnostic_codes;
 
 /// Selects the source front end used by run_program.
@@ -51,8 +50,10 @@ pub fn build_native_program_with_roots(
     };
     ken_elaborator::compiler_driver::compile_native_program_sources(
         package_name,
-        vec![ken_elaborator::compiler_driver::CompilerSource::new(name, source)
-            .with_roots(roots.to_vec())],
+        vec![
+            ken_elaborator::compiler_driver::CompilerSource::new(name, source)
+                .with_roots(roots.to_vec()),
+        ],
         output_dir,
         profile,
     )
@@ -88,7 +89,16 @@ pub fn run_program<H: ken_interp::HostHandler>(
     cwd: &[u8],
     host: &mut H,
 ) -> Result<ProgramOutcome, RunError> {
-    run_program_with_obligations(source, format, roots, arguments, environment, cwd, host, |_| {})
+    run_program_with_obligations(
+        source,
+        format,
+        roots,
+        arguments,
+        environment,
+        cwd,
+        host,
+        |_| {},
+    )
 }
 
 /// Elaborate and run one Ken application, delivering open-obligation reports
@@ -147,8 +157,18 @@ where
     let effective_uid = ken_runtime::observe_effective_uid_v1()
         .map_err(|_| RunError::RootExecutionObservationUnavailable)?;
     run_program_inner(
-        source, format, roots, arguments, environment, cwd, host, false,
-        effective_uid, report_obligations, |line| eprintln!("{line}"), report_resolution,
+        source,
+        format,
+        roots,
+        arguments,
+        environment,
+        cwd,
+        host,
+        false,
+        effective_uid,
+        report_obligations,
+        |line| eprintln!("{line}"),
+        report_resolution,
     )
     .map(|(outcome, _)| outcome)
 }
@@ -395,14 +415,19 @@ where
         effective_uid,
     ) {
         Ok(cap) => {
-            let cap = if admitted.process_declared { cap.with_declared_process_grant() } else { cap };
+            let cap = if admitted.process_declared {
+                cap.with_declared_process_grant()
+            } else {
+                cap
+            };
             let cap = cap.with_declared_net_grant(&admitted.net_classes);
             // Spec 38 §1.13.3: the declared table is read once, here, and
             // its parsed contents or load failure are fixed for the run.
             let cap = match &admitted.resolve_table {
-                Some(table) => cap.with_declared_resolver(
-                    ken_runtime::load_resolver_table_v1(table, effective_uid),
-                ),
+                Some(table) => cap.with_declared_resolver(ken_runtime::load_resolver_table_v1(
+                    table,
+                    effective_uid,
+                )),
                 None => cap,
             };
             ken_interp::EvalVal::Cap(cap)

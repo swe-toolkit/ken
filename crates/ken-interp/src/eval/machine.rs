@@ -11,10 +11,13 @@
 //! left to right, the selected method before its constructor arguments and
 //! then the recursive-position values in order.
 //!
-//! A few helpers still call back into [`eval`]/[`apply`] for a bounded piece
-//! of work: J, the C6 parameters push, `eq_reduce`, checked type values and
-//! the effect drivers. None of those re-entries happens once per element of
-//! the data being walked.
+//! A few helpers still call back into [`eval`]/[`apply`]: J, the C6
+//! parameters push, `eq_reduce`, checked type values and the effect drivers.
+//! The list bounds where native re-entry can happen, not how often. Each
+//! re-entry is one native nesting, so a J, cast or `Eq` node inside a
+//! recursive body nests once per level of that recursion. Recursions without
+//! such a node, which include the reply path's `from_host`/`to_host`, run in
+//! constant native stack.
 
 use super::*;
 
@@ -266,7 +269,12 @@ pub(super) enum Ctl<'a> {
     Project(Rc<Env>, TermRef<'a>, Vec<Projection>),
     Apply(EvalVal, EvalVal),
     Elim(ElimCx<'a>, EvalVal),
-    Lift(ElimCx<'a>, Rc<RecursiveShape>, EvalVal, Option<AllSupportSort>),
+    Lift(
+        ElimCx<'a>,
+        Rc<RecursiveShape>,
+        EvalVal,
+        Option<AllSupportSort>,
+    ),
     Return(EvalVal),
 }
 
@@ -305,7 +313,14 @@ enum Kont<'a> {
     /// The value is the next recursive-position value for this method.
     SpineIh(EvalVal, Box<Spine<'a>>),
     /// The value is the first Sigma component's lift.
-    LiftSigma(Box<(ElimCx<'a>, Option<AllSupportSort>, Rc<RecursiveShape>, EvalVal)>),
+    LiftSigma(
+        Box<(
+            ElimCx<'a>,
+            Option<AllSupportSort>,
+            Rc<RecursiveShape>,
+            EvalVal,
+        )>,
+    ),
     /// The value is both Sigma components' second lift; pair it with this.
     LiftSigmaPair(EvalVal),
     LiftFormer(Box<FormerLift<'a>>),
@@ -321,10 +336,14 @@ pub(super) fn run<'a>(mut ctl: Ctl<'a>, globals: &GlobalEnv, store: &mut EvalSto
                 Some(kont) => resume(kont, value, &mut stack, globals, store),
             },
             Ctl::Eval(env, term) => eval_step(env, term, &mut stack, globals, store),
-            Ctl::Project(env, term, path) => project_step(env, term, path, &mut stack, globals, store),
+            Ctl::Project(env, term, path) => {
+                project_step(env, term, path, &mut stack, globals, store)
+            }
             Ctl::Apply(fun, arg) => apply_step(fun, arg, &mut stack, globals, store),
             Ctl::Elim(cx, scrut) => elim_step(cx, scrut, &mut stack, globals, store),
-            Ctl::Lift(cx, shape, value, sort) => lift_step(cx, &shape, value, sort, &mut stack, globals, store),
+            Ctl::Lift(cx, shape, value, sort) => {
+                lift_step(cx, &shape, value, sort, &mut stack, globals, store)
+            }
         };
     }
 }
@@ -750,7 +769,12 @@ fn apply_step<'a>(
 }
 
 /// A saturated constructor or primitive application.
-fn saturate(id: GlobalId, args: Vec<EvalVal>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
+fn saturate(
+    id: GlobalId,
+    args: Vec<EvalVal>,
+    globals: &GlobalEnv,
+    store: &mut EvalStore,
+) -> EvalVal {
     if let Some(Decl::Primitive {
         reduction: PrimReduction::Op { symbol },
         ..
@@ -870,7 +894,9 @@ fn elim_step<'a>(
                 let ih_type = &method_domains[n_specific + j];
                 let (ih_head, _) = peel_app(ih_type);
                 let support_sort = match ih_head {
-                    Term::IndFormer { id, .. } => globals.all_support_origin(id).map(|(_, _, sort)| sort),
+                    Term::IndFormer { id, .. } => {
+                        globals.all_support_origin(id).map(|(_, _, sort)| sort)
+                    }
                     _ => None,
                 };
                 ihs.push(IhJob::Lift(Rc::new(shape.shape), rec_arg, support_sort));
@@ -896,7 +922,11 @@ fn elim_step<'a>(
 
 /// Apply the next spine entry to `method`. The last application is a tail
 /// position.
-fn spine_step<'a>(mut spine: Box<Spine<'a>>, method: EvalVal, stack: &mut Vec<Kont<'a>>) -> Ctl<'a> {
+fn spine_step<'a>(
+    mut spine: Box<Spine<'a>>,
+    method: EvalVal,
+    stack: &mut Vec<Kont<'a>>,
+) -> Ctl<'a> {
     if spine.next < spine.args.len() {
         let arg = spine.args[spine.next].clone();
         spine.next += 1;
@@ -955,8 +985,12 @@ fn lift_step<'a>(
             let EvalVal::Pair { fst, snd } = value else {
                 return Ctl::Return(EvalVal::Neutral);
             };
-            let first = domain.as_ref().map(|shape| (Rc::new((**shape).clone()), (*fst).clone()));
-            let second = codomain.as_ref().map(|shape| (Rc::new((**shape).clone()), (*snd).clone()));
+            let first = domain
+                .as_ref()
+                .map(|shape| (Rc::new((**shape).clone()), (*fst).clone()));
+            let second = codomain
+                .as_ref()
+                .map(|shape| (Rc::new((**shape).clone()), (*snd).clone()));
             match (first, second) {
                 (Some((s1, v1)), Some((s2, v2))) => {
                     stack.push(Kont::LiftSigma(Box::new((cx.clone(), sort, s2, v2))));
@@ -985,7 +1019,16 @@ fn lift_step<'a>(
             if host.id != *former {
                 return Ctl::Return(EvalVal::Neutral);
             }
-            let ops = former_plan(shape, *former, arguments, host, ordinal, &source_args, sort, globals);
+            let ops = former_plan(
+                shape,
+                *former,
+                arguments,
+                host,
+                ordinal,
+                &source_args,
+                sort,
+                globals,
+            );
             former_step(
                 Box::new(FormerLift {
                     cx,
@@ -1033,11 +1076,17 @@ fn former_plan(
             ops.push(FormerOp::Abort);
             return ops;
         };
-        let Ok(host_recursive) = recursive_shapes(globals, &host.constructors[ordinal], former, host.params.len()) else {
+        let Ok(host_recursive) = recursive_shapes(
+            globals,
+            &host.constructors[ordinal],
+            former,
+            host.params.len(),
+        ) else {
             ops.push(FormerOp::Abort);
             return ops;
         };
-        let Ok(evidence_positions) = all_support_evidence_positions(globals, support, ordinal) else {
+        let Ok(evidence_positions) = all_support_evidence_positions(globals, support, ordinal)
+        else {
             ops.push(FormerOp::Abort);
             return ops;
         };
@@ -1050,7 +1099,10 @@ fn former_plan(
                 ops.push(FormerOp::Abort);
                 return ops;
             };
-            let evidence_shape = match host_recursive.iter().find(|recursive| recursive.position == position) {
+            let evidence_shape = match host_recursive
+                .iter()
+                .find(|recursive| recursive.position == position)
+            {
                 Some(recursive) if matches!(&recursive.shape, RecursiveShape::Direct { .. }) => {
                     whole.get_or_insert_with(|| Rc::new(shape.clone())).clone()
                 }
@@ -1069,7 +1121,11 @@ fn former_plan(
     ops
 }
 
-fn former_step<'a>(mut state: Box<FormerLift<'a>>, stack: &mut Vec<Kont<'a>>, store: &mut EvalStore) -> Ctl<'a> {
+fn former_step<'a>(
+    mut state: Box<FormerLift<'a>>,
+    stack: &mut Vec<Kont<'a>>,
+    store: &mut EvalStore,
+) -> Ctl<'a> {
     loop {
         match state.ops.next() {
             Some(FormerOp::Begin(ctor, base)) => state.current = Some((ctor, base)),
@@ -1168,7 +1224,11 @@ fn resume<'a>(
             let Term::Cast(a, b, ..) = node.get() else {
                 unreachable!()
             };
-            if a == b && ![&av, &bv, &ev, &tv].iter().any(|v| matches!(v, EvalVal::Unknown)) {
+            if a == b
+                && ![&av, &bv, &ev, &tv]
+                    .iter()
+                    .any(|v| matches!(v, EvalVal::Unknown))
+            {
                 return Ctl::Return(tv);
             }
             Ctl::Return(cast_reduce_in(av, bv, ev, tv, globals, store))

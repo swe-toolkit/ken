@@ -33,8 +33,10 @@ fn round_trip (xs : List UInt8) : Option (List UInt8) = to_host (from_host xs)
 
 fn catalog_env() -> (ElabEnv, EvalStore) {
     let mut env = ElabEnv::new().expect("base env");
-    env.set_catalog_roots_v1(&[PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")])
-        .expect("checked catalog root");
+    env.set_catalog_roots_v1(&[
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")
+    ])
+    .expect("checked catalog root");
     env.elaborate_file(PROBE).expect("probe source elaborates");
     let mut store = EvalStore::new();
     for (id, literal) in &env.num_values {
@@ -105,7 +107,10 @@ fn connection_round_trip_at_n_and_4n_shares_one_small_stated_stack() {
         .stack_size(STATED_STACK_BYTES)
         .spawn(|| {
             let (env, mut store) = catalog_env();
-            let id = *env.globals.get("round_trip").expect("round_trip is declared");
+            let id = *env
+                .globals
+                .get("round_trip")
+                .expect("round_trip is declared");
             let call = Term::App(Box::new(Term::const_(id, vec![])), Box::new(Term::Var(0)));
             for n in [N, 4 * N] {
                 let bytes: Vec<u8> = (0..n).map(|i| (i % 251) as u8).collect();

@@ -623,6 +623,9 @@ mod show_val_stack_tests {
         let id1 = GlobalId(1);
         let id2 = GlobalId(2);
         assert_eq!(show_val(&small), format!("ctor({id2}) 5 ctor({id1})"));
-        assert_eq!(show_val(&pair), format!("(true, ctor({id2}) 5 ctor({id1}))"));
+        assert_eq!(
+            show_val(&pair),
+            format!("(true, ctor({id2}) 5 ctor({id1}))")
+        );
     }
 }

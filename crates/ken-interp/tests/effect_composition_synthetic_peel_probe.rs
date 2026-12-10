@@ -10,7 +10,9 @@
 //! an acceptance e2e (AC7 governs the acceptance path only, §2).
 
 use ken_elaborator::ElabEnv;
-use ken_interp::{run_io, CaptureHost, ConsoleIds, CoproductIds, EvalStore, EvalVal, Fields, RunIoError};
+use ken_interp::{
+    run_io, CaptureHost, ConsoleIds, CoproductIds, EvalStore, EvalVal, Fields, RunIoError,
+};
 use ken_kernel::{declare_inductive, CtorSpec, GlobalId, InductiveSpec, Level};
 
 /// A synthetic third op-family, unknown to `run_io`'s Console/FS base

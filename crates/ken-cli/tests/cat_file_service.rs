@@ -597,11 +597,12 @@ fn idle_close_counts_from_the_last_receipt() {
 fn connection_round_trips_one_mib_of_octets() {
     use std::fmt::Write as _;
 
-    // The interpreter evaluates this round trip at about 0.55 ms per octet
-    // in a debug build, the same rate before and after the heap-continuation
-    // change (2048 octets: 1.83 s before, 1.81 s after), so 1 MiB took 1132 s
-    // locally. Three times that leaves room for a slower shared runner; the
-    // row is a liveness bound, not a performance claim.
+    // The interpreter evaluates this round trip at about 0.9 ms per octet in
+    // a debug build, the same rate before and after the heap-continuation
+    // change (2048 octets: 1.83 s before, 1.81 s after, in-process), and the
+    // whole 1 MiB row took 1132 s locally. Three times that leaves room for a
+    // slower shared runner; the row is a liveness bound, not a performance
+    // claim.
     const DEADLINE: Duration = Duration::from_secs(3600);
     const PATTERN: &str = "a9-bC+De_0z?FG!x";
     const DOUBLINGS: u32 = 16;

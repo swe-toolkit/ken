@@ -36,8 +36,8 @@ mod machine;
 mod stack_tests;
 mod value;
 
-pub use value::{Fields, PairPart};
 use ken_host::{OpenRequest as HostOpenRequest, PathComponent, RemoveKind, RootedHandle};
+pub use value::{Fields, PairPart};
 
 pub const INTERPRETER_TARGET_ABI_MANIFEST_HASH: [u8; 32] = ken_host::TARGET_ABI_MANIFEST_HASH;
 
@@ -292,9 +292,15 @@ pub enum EvalVal {
     // --- Compound evaluator values (no K3 identity during evaluation) ---
     /// Fully-applied constructor: `cₖ v̄`. `args` holds ALL applied arguments
     /// (params then ctor-specific).
-    Ctor { id: GlobalId, args: Fields },
+    Ctor {
+        id: GlobalId,
+        args: Fields,
+    },
     /// Dependent pair `(v₁, v₂)` (Σ-type intro).
-    Pair { fst: PairPart, snd: PairPart },
+    Pair {
+        fst: PairPart,
+        snd: PairPart,
+    },
     /// Ordinary closure `⟨λ(x:A).t ; ρ⟩`; refused at publication.
     /// `code_id` is assigned by `EvalStore::assign_code_id` — a sequential integer
     /// keyed on the body `Term` by structural equality, so distinct bodies always
@@ -699,7 +705,6 @@ fn erased_transparent_body(
     erased
 }
 
-
 fn projection_path_from_var0(term: &Term) -> Option<Vec<Projection>> {
     match term {
         Term::Var(0) => Some(Vec::new()),
@@ -743,7 +748,6 @@ fn projection_accessor_path(
         _ => None,
     }
 }
-
 
 // ── ι (eliminator) reduction ──────────────────────────────────────────────────
 
@@ -1021,7 +1025,6 @@ fn term_var_free(t: &Term, target: usize) -> bool {
     }
 }
 
-
 // ── observational reductions ─────────────────────────────────────────────────
 
 /// `castReduce A B e a` — C5 regularity: when `A` and `B` are the same
@@ -1274,7 +1277,10 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
             // Distinct bit patterns are distinct literal identities for C5.
             (EvalVal::Float(x), EvalVal::Float(y)) => x.to_bits() == y.to_bits(),
             (EvalVal::Float32(x), EvalVal::Float32(y)) => x.to_bits() == y.to_bits(),
-            (EvalVal::IndTypeApp { id: ia, args: aa }, EvalVal::IndTypeApp { id: ib, args: ba }) => {
+            (
+                EvalVal::IndTypeApp { id: ia, args: aa },
+                EvalVal::IndTypeApp { id: ib, args: ba },
+            ) => {
                 work.extend(aa.iter().zip(ba.iter()));
                 ia == ib && aa.len() == ba.len()
             }
@@ -2559,7 +2565,11 @@ pub fn eval_checked(
 
 /// `eval ρ t` — value-only evaluation in environment `ρ` (`42 §3.2`).
 pub fn eval(env: &[EvalVal], term: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
-    run_scoped(machine::eval_ctl(Rc::new(env.to_vec()), term), globals, store)
+    run_scoped(
+        machine::eval_ctl(Rc::new(env.to_vec()), term),
+        globals,
+        store,
+    )
 }
 
 /// Run the evaluator loop, opening the erasure scope if no outer call has.
@@ -2778,9 +2788,10 @@ fn reduce_safe_bytes_primitive(
         }
         // `18a §5.7.1`: total into `Option`; `None` is constructor 0.
         ("string_to_float", [EvalVal::Str(text)]) => {
-            let (Some(none), Some(some)) =
-                (result_decl.constructors.first(), result_decl.constructors.get(1))
-            else {
+            let (Some(none), Some(some)) = (
+                result_decl.constructors.first(),
+                result_decl.constructors.get(1),
+            ) else {
                 return EvalVal::Neutral;
             };
             match crate::binary64_text::string_to_float(text.as_str()) {
@@ -2793,9 +2804,10 @@ fn reduce_safe_bytes_primitive(
             }
         }
         ("float_to_string", [EvalVal::Float(value)]) => {
-            let (Some(none), Some(some)) =
-                (result_decl.constructors.first(), result_decl.constructors.get(1))
-            else {
+            let (Some(none), Some(some)) = (
+                result_decl.constructors.first(),
+                result_decl.constructors.get(1),
+            ) else {
                 return EvalVal::Neutral;
             };
             match crate::binary64_text::float_to_string(*value) {
@@ -4764,7 +4776,6 @@ impl HostHandler for CaptureHost {
     }
 }
 
-
 fn stream_index(stream: ConsoleStream) -> usize {
     match stream {
         ConsoleStream::Stdin => 0,
@@ -4984,7 +4995,10 @@ impl FSIds {
             px12_mode_ids: prelude.px12_mode_ids,
             px12_event_ids: prelude.px12_event_ids,
             px12_outcome_ids: prelude.px12_outcome_ids,
-            readiness_deadline_ids: [roles.deadline_constructor, roles.monotonic_instant_constructor],
+            readiness_deadline_ids: [
+                roles.deadline_constructor,
+                roles.monotonic_instant_constructor,
+            ],
             px10_exit_ids: prelude.px10_exit_ids,
             private_resource_release_id: prelude.private_resource_release_id,
             private_bracket_release_id: prelude.private_bracket_release_id,
@@ -5218,10 +5232,17 @@ fn decode_bool(value: &EvalVal, ids: &ConsoleIds) -> Option<bool> {
 /// (the WALL clock's response) decodes to `None` rather than being read as a
 /// monotonic value.
 fn decode_deadline(value: &EvalVal, clock: &ClockIds) -> Option<u64> {
-    u64::try_from(deadline_nanoseconds(value, [clock.mk_deadline_id, clock.mk_monotonic_instant_id])?).ok()
+    u64::try_from(deadline_nanoseconds(
+        value,
+        [clock.mk_deadline_id, clock.mk_monotonic_instant_id],
+    )?)
+    .ok()
 }
 
-fn deadline_nanoseconds(value: &EvalVal, [deadline_id, monotonic_id]: [GlobalId; 2]) -> Option<BigInt> {
+fn deadline_nanoseconds(
+    value: &EvalVal,
+    [deadline_id, monotonic_id]: [GlobalId; 2],
+) -> Option<BigInt> {
     let EvalVal::Ctor { id, args, .. } = value else {
         return None;
     };
@@ -5563,9 +5584,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
         };
-        self.handler
-            .fs_metadata_at(&handle)
-            .map_err(host_error_v1)
+        self.handler.fs_metadata_at(&handle).map_err(host_error_v1)
     }
 
     fn fs_create_directory(
@@ -5724,7 +5743,6 @@ fn to_console_stream_v1(stream: ConsoleStream) -> ken_host::ConsoleStreamV1 {
     }
 }
 
-
 fn narrow_host_u64(
     value: &EvalVal,
     error: ken_host::ResourceErrorV1,
@@ -5773,17 +5791,37 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::FsHandle => make_ctor(fs.fs_handle_id, vec![], store),
                 ken_host::ResourceKindV1::Buffer => make_ctor(fs.buffer_id, vec![], store),
                 ken_host::ResourceKindV1::Mapping => make_ctor(fs.mapping_id, vec![], store),
-                ken_host::ResourceKindV1::SpawnPlan => make_ctor(fs.px10_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::ChildProcess => make_ctor(fs.px10_kind_ids[1], vec![], store),
+                ken_host::ResourceKindV1::SpawnPlan => {
+                    make_ctor(fs.px10_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::ChildProcess => {
+                    make_ctor(fs.px10_kind_ids[1], vec![], store)
+                }
                 ken_host::ResourceKindV1::PipeRead => make_ctor(fs.px10_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::PipeWrite => make_ctor(fs.px10_kind_ids[3], vec![], store),
-                ken_host::ResourceKindV1::SocketListener => make_ctor(fs.px11_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::SocketStream => make_ctor(fs.px11_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::SignalClaim => make_ctor(fs.px12_kind_ids[3], vec![], store),
+                ken_host::ResourceKindV1::PipeWrite => {
+                    make_ctor(fs.px10_kind_ids[3], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketListener => {
+                    make_ctor(fs.px11_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketStream => {
+                    make_ctor(fs.px11_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketDatagram => {
+                    make_ctor(fs.px11_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::ReadinessSet => {
+                    make_ctor(fs.px12_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::EventCounter => {
+                    make_ctor(fs.px12_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::MonotonicTimer => {
+                    make_ctor(fs.px12_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::SignalClaim => {
+                    make_ctor(fs.px12_kind_ids[3], vec![], store)
+                }
             };
             let trace = make_ctor(
                 fs.private_resource_trace_identity_id,
@@ -5801,17 +5839,37 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::FsHandle => make_ctor(fs.fs_handle_id, vec![], store),
                 ken_host::ResourceKindV1::Buffer => make_ctor(fs.buffer_id, vec![], store),
                 ken_host::ResourceKindV1::Mapping => make_ctor(fs.mapping_id, vec![], store),
-                ken_host::ResourceKindV1::SpawnPlan => make_ctor(fs.px10_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::ChildProcess => make_ctor(fs.px10_kind_ids[1], vec![], store),
+                ken_host::ResourceKindV1::SpawnPlan => {
+                    make_ctor(fs.px10_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::ChildProcess => {
+                    make_ctor(fs.px10_kind_ids[1], vec![], store)
+                }
                 ken_host::ResourceKindV1::PipeRead => make_ctor(fs.px10_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::PipeWrite => make_ctor(fs.px10_kind_ids[3], vec![], store),
-                ken_host::ResourceKindV1::SocketListener => make_ctor(fs.px11_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::SocketStream => make_ctor(fs.px11_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::SignalClaim => make_ctor(fs.px12_kind_ids[3], vec![], store),
+                ken_host::ResourceKindV1::PipeWrite => {
+                    make_ctor(fs.px10_kind_ids[3], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketListener => {
+                    make_ctor(fs.px11_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketStream => {
+                    make_ctor(fs.px11_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketDatagram => {
+                    make_ctor(fs.px11_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::ReadinessSet => {
+                    make_ctor(fs.px12_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::EventCounter => {
+                    make_ctor(fs.px12_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::MonotonicTimer => {
+                    make_ctor(fs.px12_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::SignalClaim => {
+                    make_ctor(fs.px12_kind_ids[3], vec![], store)
+                }
             };
             let expected = kind(expected, store);
             let actual = kind(actual, store);
@@ -5829,7 +5887,9 @@ fn resource_error_value_v1(
 }
 
 fn decode_socket_address_v1(value: &EvalVal, fs: &FSIds) -> Option<ken_host::SocketAddressV1> {
-    let EvalVal::Ctor { id, args, .. } = value else { return None };
+    let EvalVal::Ctor { id, args, .. } = value else {
+        return None;
+    };
     match (*id, args.as_slice()) {
         (id, [EvalVal::Bytes(bytes), port]) if id == fs.px11_address_ids[0] => {
             Some(ken_host::SocketAddressV1::Inet4 {
@@ -5858,15 +5918,23 @@ fn socket_address_value_v1(
     match address {
         ken_host::SocketAddressV1::Inet4 { octets, port } => make_ctor(
             fs.px11_address_ids[0],
-            vec![EvalVal::Bytes(octets.to_vec()), EvalVal::Int(i64::from(port))], store,
+            vec![
+                EvalVal::Bytes(octets.to_vec()),
+                EvalVal::Int(i64::from(port)),
+            ],
+            store,
         ),
         ken_host::SocketAddressV1::Inet6 { octets, port } => make_ctor(
             fs.px11_address_ids[1],
-            vec![EvalVal::Bytes(octets.to_vec()), EvalVal::Int(i64::from(port))], store,
+            vec![
+                EvalVal::Bytes(octets.to_vec()),
+                EvalVal::Int(i64::from(port)),
+            ],
+            store,
         ),
-        ken_host::SocketAddressV1::Unix { path } => make_ctor(
-            fs.px11_address_ids[2], vec![EvalVal::Bytes(path)], store,
-        ),
+        ken_host::SocketAddressV1::Unix { path } => {
+            make_ctor(fs.px11_address_ids[2], vec![EvalVal::Bytes(path)], store)
+        }
     }
 }
 
@@ -5880,29 +5948,33 @@ fn nullary_id(value: &EvalVal) -> Option<GlobalId> {
 fn decode_readiness_kind(value: &EvalVal, fs: &FSIds) -> Option<ken_host::ResourceKindV1> {
     use ken_host::ResourceKindV1 as Kind;
     let id = nullary_id(value)?;
-    ken_host::resource_kind_population_v1()?.into_iter().find_map(|(kind, _)| {
-        let expected = match kind {
-            Kind::FsHandle => fs.fs_handle_id,
-            Kind::Buffer => fs.buffer_id,
-            Kind::Mapping => fs.mapping_id,
-            Kind::SpawnPlan => fs.px10_kind_ids[0],
-            Kind::ChildProcess => fs.px10_kind_ids[1],
-            Kind::PipeRead => fs.px10_kind_ids[2],
-            Kind::PipeWrite => fs.px10_kind_ids[3],
-            Kind::SocketListener => fs.px11_kind_ids[0],
-            Kind::SocketStream => fs.px11_kind_ids[1],
-            Kind::SocketDatagram => fs.px11_kind_ids[2],
-            Kind::ReadinessSet => fs.px12_kind_ids[0],
-            Kind::EventCounter => fs.px12_kind_ids[1],
-            Kind::MonotonicTimer => fs.px12_kind_ids[2],
-            Kind::SignalClaim => fs.px12_kind_ids[3],
-        };
-        (id == expected).then_some(kind)
-    })
+    ken_host::resource_kind_population_v1()?
+        .into_iter()
+        .find_map(|(kind, _)| {
+            let expected = match kind {
+                Kind::FsHandle => fs.fs_handle_id,
+                Kind::Buffer => fs.buffer_id,
+                Kind::Mapping => fs.mapping_id,
+                Kind::SpawnPlan => fs.px10_kind_ids[0],
+                Kind::ChildProcess => fs.px10_kind_ids[1],
+                Kind::PipeRead => fs.px10_kind_ids[2],
+                Kind::PipeWrite => fs.px10_kind_ids[3],
+                Kind::SocketListener => fs.px11_kind_ids[0],
+                Kind::SocketStream => fs.px11_kind_ids[1],
+                Kind::SocketDatagram => fs.px11_kind_ids[2],
+                Kind::ReadinessSet => fs.px12_kind_ids[0],
+                Kind::EventCounter => fs.px12_kind_ids[1],
+                Kind::MonotonicTimer => fs.px12_kind_ids[2],
+                Kind::SignalClaim => fs.px12_kind_ids[3],
+            };
+            (id == expected).then_some(kind)
+        })
 }
 
 fn readiness_event_value(
-    event: ken_host::ReadinessEventV1, fs: &FSIds, store: &mut EvalStore,
+    event: ken_host::ReadinessEventV1,
+    fs: &FSIds,
+    store: &mut EvalStore,
 ) -> EvalVal {
     let tag = EvalVal::Int(i64::from(event.tag()));
     match event {
@@ -6183,18 +6255,19 @@ fn fs_dispatch<H: HostHandler>(
     } else if op_id == fs.private_fs_sync_id {
         (
             ken_host::HostOpV1::FsSync,
-            ken_host::CanonicalRequestV1::FsSync { mode: ken_host::FsSyncModeV1::SyncFull },
+            ken_host::CanonicalRequestV1::FsSync {
+                mode: ken_host::FsSyncModeV1::SyncFull,
+            },
             fs.op_metadata_id,
         )
     } else if op_id == fs.private_fs_read_at_id {
-        let file_offset =
-            match narrow_host_file_position(args.get(2)?) {
-                Ok(file_offset) => file_offset,
-                Err(error) => {
-                    let error = resource_error_value_v1(error, fs, ids, store);
-                    return Some(Ok(make_result(false, error, reply_slots, ids, store)));
-                }
-            };
+        let file_offset = match narrow_host_file_position(args.get(2)?) {
+            Ok(file_offset) => file_offset,
+            Err(error) => {
+                let error = resource_error_value_v1(error, fs, ids, store);
+                return Some(Ok(make_result(false, error, reply_slots, ids, store)));
+            }
+        };
         let buffer_start =
             match narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds) {
                 Ok(buffer_start) => buffer_start,
@@ -6220,14 +6293,13 @@ fn fs_dispatch<H: HostHandler>(
             fs.op_read_file_id,
         )
     } else if op_id == fs.private_fs_write_at_id {
-        let file_offset =
-            match narrow_host_file_position(args.get(2)?) {
-                Ok(file_offset) => file_offset,
-                Err(error) => {
-                    let error = resource_error_value_v1(error, fs, ids, store);
-                    return Some(Ok(make_result(false, error, reply_slots, ids, store)));
-                }
-            };
+        let file_offset = match narrow_host_file_position(args.get(2)?) {
+            Ok(file_offset) => file_offset,
+            Err(error) => {
+                let error = resource_error_value_v1(error, fs, ids, store);
+                return Some(Ok(make_result(false, error, reply_slots, ids, store)));
+            }
+        };
         let buffer_start =
             match narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds) {
                 Ok(buffer_start) => buffer_start,
@@ -6262,7 +6334,10 @@ fn fs_dispatch<H: HostHandler>(
         };
         (
             ken_host::HostOpV1::BufferThaw,
-            ken_host::CanonicalRequestV1::BufferThaw { start, bytes: bytes_at(3)? },
+            ken_host::CanonicalRequestV1::BufferThaw {
+                start,
+                bytes: bytes_at(3)?,
+            },
             fs.op_metadata_id,
         )
     } else if op_id == fs.private_buffer_freeze_id {
@@ -6288,63 +6363,124 @@ fn fs_dispatch<H: HostHandler>(
     } else if op_id == fs.px10_op_ids[0] {
         (
             ken_host::HostOpV1::ProcessPlanOpen,
-            ken_host::CanonicalRequestV1::ProcessPlanOpen { program: bytes_at(2)? },
+            ken_host::CanonicalRequestV1::ProcessPlanOpen {
+                program: bytes_at(2)?,
+            },
             fs.op_metadata_id,
         )
     } else if op_id == fs.px10_op_ids[1] {
         let field = narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let scalar = narrow_host_u64(args.get(5)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let scalar =
+            narrow_host_u64(args.get(5)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         (
             ken_host::HostOpV1::ProcessPlanPush,
             ken_host::CanonicalRequestV1::ProcessPlanPush {
-                field, first: bytes_at(3)?, second: bytes_at(4)?, scalar,
+                field,
+                first: bytes_at(3)?,
+                second: bytes_at(4)?,
+                scalar,
             },
             fs.op_metadata_id,
         )
     } else if op_id == fs.px10_op_ids[2] {
-        (ken_host::HostOpV1::ProcessSpawn, ken_host::CanonicalRequestV1::ProcessSpawn, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ProcessSpawn,
+            ken_host::CanonicalRequestV1::ProcessSpawn,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[3] || op_id == fs.px10_op_ids[4] {
-        let fd = if op_id == fs.px10_op_ids[3] { 0 } else {
+        let fd = if op_id == fs.px10_op_ids[3] {
+            0
+        } else {
             narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?
         };
-        (ken_host::HostOpV1::ProcessTakePipe,
-         ken_host::CanonicalRequestV1::ProcessTakePipe { fd }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ProcessTakePipe,
+            ken_host::CanonicalRequestV1::ProcessTakePipe { fd },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[5] {
-        (ken_host::HostOpV1::ProcessWait, ken_host::CanonicalRequestV1::ProcessWait, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ProcessWait,
+            ken_host::CanonicalRequestV1::ProcessWait,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[8] {
-        let signal = narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        (ken_host::HostOpV1::ProcessSignal,
-         ken_host::CanonicalRequestV1::ProcessSignal { signal }, fs.op_metadata_id)
+        let signal =
+            narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        (
+            ken_host::HostOpV1::ProcessSignal,
+            ken_host::CanonicalRequestV1::ProcessSignal { signal },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[6] || op_id == fs.px10_op_ids[7] {
-        let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let buffer_start =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let length =
+            narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         if op_id == fs.px10_op_ids[6] {
-            (ken_host::HostOpV1::ResourceStreamRead,
-             ken_host::CanonicalRequestV1::ResourceStreamRead { buffer_start, length },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::ResourceStreamRead,
+                ken_host::CanonicalRequestV1::ResourceStreamRead {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::ResourceStreamWrite,
-             ken_host::CanonicalRequestV1::ResourceStreamWrite { buffer_start, length },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::ResourceStreamWrite,
+                ken_host::CanonicalRequestV1::ResourceStreamWrite {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[0] || op_id == fs.px11_op_ids[2] {
         let address = decode_socket_address_v1(args.get(2)?, fs)?;
         if op_id == fs.px11_op_ids[0] {
-            (ken_host::HostOpV1::NetListen, ken_host::CanonicalRequestV1::NetListen { address }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetListen,
+                ken_host::CanonicalRequestV1::NetListen { address },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetConnect, ken_host::CanonicalRequestV1::NetConnect { address }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetConnect,
+                ken_host::CanonicalRequestV1::NetConnect { address },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[1] {
-        (ken_host::HostOpV1::NetAccept, ken_host::CanonicalRequestV1::NetAccept, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetAccept,
+            ken_host::CanonicalRequestV1::NetAccept,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[3] || op_id == fs.px11_op_ids[4] {
-        let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let buffer_start =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let length =
+            narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         if op_id == fs.px11_op_ids[3] {
-            (ken_host::HostOpV1::NetReceive,
-             ken_host::CanonicalRequestV1::NetReceive { buffer_start, length }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetReceive,
+                ken_host::CanonicalRequestV1::NetReceive {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetSend,
-             ken_host::CanonicalRequestV1::NetSend { buffer_start, length }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetSend,
+                ken_host::CanonicalRequestV1::NetSend {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[5] {
         let how = match args.get(2) {
@@ -6353,35 +6489,63 @@ fn fs_dispatch<H: HostHandler>(
             Some(EvalVal::Ctor { id, .. }) if *id == fs.px11_how_ids[2] => 2,
             _ => return Some(Err(())),
         };
-        (ken_host::HostOpV1::NetShutdown,
-         ken_host::CanonicalRequestV1::NetShutdown { how }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetShutdown,
+            ken_host::CanonicalRequestV1::NetShutdown { how },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[6] {
-        (ken_host::HostOpV1::NetLocalAddress,
-         ken_host::CanonicalRequestV1::NetLocalAddress, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetLocalAddress,
+            ken_host::CanonicalRequestV1::NetLocalAddress,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[7] {
         let address = decode_socket_address_v1(args.get(2)?, fs)?;
-        (ken_host::HostOpV1::NetDatagramBind,
-         ken_host::CanonicalRequestV1::NetDatagramBind { address }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetDatagramBind,
+            ken_host::CanonicalRequestV1::NetDatagramBind { address },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[8] || op_id == fs.px11_op_ids[9] {
-        let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let buffer_start =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let length =
+            narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         if op_id == fs.px11_op_ids[8] {
             let peer = decode_socket_address_v1(args.get(6)?, fs)?;
-            (ken_host::HostOpV1::NetDatagramSendTo,
-             ken_host::CanonicalRequestV1::NetDatagramSendTo { buffer_start, length, peer },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetDatagramSendTo,
+                ken_host::CanonicalRequestV1::NetDatagramSendTo {
+                    buffer_start,
+                    length,
+                    peer,
+                },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetDatagramReceiveFrom,
-             ken_host::CanonicalRequestV1::NetDatagramReceiveFrom { buffer_start, length },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetDatagramReceiveFrom,
+                ken_host::CanonicalRequestV1::NetDatagramReceiveFrom {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[10] {
-        (ken_host::HostOpV1::NetDatagramLocalAddress,
-         ken_host::CanonicalRequestV1::NetDatagramLocalAddress, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetDatagramLocalAddress,
+            ken_host::CanonicalRequestV1::NetDatagramLocalAddress,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[11] {
         let address = decode_socket_address_v1(args.get(2)?, fs)?;
-        (ken_host::HostOpV1::NetListenReusable,
-         ken_host::CanonicalRequestV1::NetListenReusable { address }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetListenReusable,
+            ken_host::CanonicalRequestV1::NetListenReusable { address },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[12] || op_id == fs.px11_op_ids[13] {
         // Spec 38 §1.13.2: the option is decoded by its checked constructor
         // identity, never by spelling; its position is the wire code.
@@ -6394,11 +6558,17 @@ fn fs_dispatch<H: HostHandler>(
             let Some(enabled) = args.get(3).and_then(|value| decode_bool(value, ids)) else {
                 return Some(Err(()));
             };
-            (ken_host::HostOpV1::NetStreamOptionSet,
-             ken_host::CanonicalRequestV1::NetStreamOptionSet { option, enabled }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetStreamOptionSet,
+                ken_host::CanonicalRequestV1::NetStreamOptionSet { option, enabled },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetStreamOptionGet,
-             ken_host::CanonicalRequestV1::NetStreamOptionGet { option }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetStreamOptionGet,
+                ken_host::CanonicalRequestV1::NetStreamOptionGet { option },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.resolve_op_id {
         // Spec 38 §1.13.3: the capability is args[1], the name args[2] and
@@ -6407,34 +6577,78 @@ fn fs_dispatch<H: HostHandler>(
             Some(EvalVal::Bytes(name)) => name.clone(),
             _ => return Some(Err(())),
         };
-        let Some(port) = args.get(3).and_then(eval_to_bigint).and_then(|port| port.to_u16()) else {
+        let Some(port) = args
+            .get(3)
+            .and_then(eval_to_bigint)
+            .and_then(|port| port.to_u16())
+        else {
             return Some(Err(()));
         };
-        (ken_host::HostOpV1::ResolveName,
-         ken_host::CanonicalRequestV1::ResolveName { name, port }, fs.op_metadata_id)
-    } else if let Some(index) = fs.px12_nonblocking_op_ids.iter().position(|&id| id == op_id) {
+        (
+            ken_host::HostOpV1::ResolveName,
+            ken_host::CanonicalRequestV1::ResolveName { name, port },
+            fs.op_metadata_id,
+        )
+    } else if let Some(index) = fs
+        .px12_nonblocking_op_ids
+        .iter()
+        .position(|&id| id == op_id)
+    {
         use ken_host::{CanonicalRequestV1 as Request, HostOpV1 as Op};
         let (operation, request) = if index == 0 {
             (Op::NetAcceptNonblocking, Request::NetAcceptNonblocking)
         } else {
-            let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-            let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+            let buffer_start =
+                narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+            let length =
+                narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
             match index {
-                1 => (Op::NetReceiveNonblocking, Request::NetReceiveNonblocking { buffer_start, length }),
-                2 => (Op::NetSendNonblocking, Request::NetSendNonblocking { buffer_start, length }),
-                3 => (Op::NetDatagramSendToNonblocking, Request::NetDatagramSendToNonblocking {
-                    buffer_start, length, peer: decode_socket_address_v1(args.get(6)?, fs)?,
-                }),
-                4 => (Op::NetDatagramReceiveFromNonblocking, Request::NetDatagramReceiveFromNonblocking { buffer_start, length }),
+                1 => (
+                    Op::NetReceiveNonblocking,
+                    Request::NetReceiveNonblocking {
+                        buffer_start,
+                        length,
+                    },
+                ),
+                2 => (
+                    Op::NetSendNonblocking,
+                    Request::NetSendNonblocking {
+                        buffer_start,
+                        length,
+                    },
+                ),
+                3 => (
+                    Op::NetDatagramSendToNonblocking,
+                    Request::NetDatagramSendToNonblocking {
+                        buffer_start,
+                        length,
+                        peer: decode_socket_address_v1(args.get(6)?, fs)?,
+                    },
+                ),
+                4 => (
+                    Op::NetDatagramReceiveFromNonblocking,
+                    Request::NetDatagramReceiveFromNonblocking {
+                        buffer_start,
+                        length,
+                    },
+                ),
                 _ => unreachable!("checked nonblocking operation inventory"),
             }
         };
         (operation, request, fs.op_metadata_id)
     } else if op_id == fs.px12_op_ids[0] {
-        let [_auth] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::ReadinessOpen, ken_host::CanonicalRequestV1::ReadinessOpen, fs.op_metadata_id)
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::ReadinessOpen,
+            ken_host::CanonicalRequestV1::ReadinessOpen,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[1] {
-        let [_auth, _set, kind, _member, interest, mode, tag] = args else { return Some(Err(())); };
+        let [_auth, _set, kind, _member, interest, mode, tag] = args else {
+            return Some(Err(()));
+        };
         let kind = decode_readiness_kind(kind, fs)?;
         let interest = nullary_id(interest)?;
         let interest = fs.px12_interest_ids.iter().position(|&id| id == interest)?;
@@ -6445,60 +6659,136 @@ fn fs_dispatch<H: HostHandler>(
         };
         let mode = ken_host::ReadinessModeV1::from_code(code as u8)?;
         let tag = eval_to_bigint(tag)?.to_u16()?;
-        (ken_host::HostOpV1::ReadinessRegister, ken_host::CanonicalRequestV1::ReadinessRegister {
-            kind, interest, mode, tag,
-        }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessRegister,
+            ken_host::CanonicalRequestV1::ReadinessRegister {
+                kind,
+                interest,
+                mode,
+                tag,
+            },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[2] {
-        let [_auth, _set, tag] = args else { return Some(Err(())); };
+        let [_auth, _set, tag] = args else {
+            return Some(Err(()));
+        };
         let tag = eval_to_bigint(tag)?.to_u16()?;
-        (ken_host::HostOpV1::ReadinessDeregister, ken_host::CanonicalRequestV1::ReadinessDeregister { tag }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessDeregister,
+            ken_host::CanonicalRequestV1::ReadinessDeregister { tag },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[3] {
-        let [_auth, _set, deadline] = args else { return Some(Err(())); };
+        let [_auth, _set, deadline] = args else {
+            return Some(Err(()));
+        };
         let deadline = deadline_nanoseconds(deadline, fs.readiness_deadline_ids)?.to_u64();
-        (ken_host::HostOpV1::ReadinessWait, ken_host::CanonicalRequestV1::ReadinessWait { deadline }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessWait,
+            ken_host::CanonicalRequestV1::ReadinessWait { deadline },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[4] {
-        let [_auth, _set, tag] = args else { return Some(Err(())); };
+        let [_auth, _set, tag] = args else {
+            return Some(Err(()));
+        };
         let tag = eval_to_bigint(tag)?.to_u16()?;
-        (ken_host::HostOpV1::ReadinessRearm, ken_host::CanonicalRequestV1::ReadinessRearm { tag }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessRearm,
+            ken_host::CanonicalRequestV1::ReadinessRearm { tag },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_counter_op_ids[0] {
-        let [_auth] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::EventCounterOpen, ken_host::CanonicalRequestV1::EventCounterOpen, fs.op_metadata_id)
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::EventCounterOpen,
+            ken_host::CanonicalRequestV1::EventCounterOpen,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_counter_op_ids[1] {
-        let [_auth, _counter, amount] = args else { return Some(Err(())); };
+        let [_auth, _counter, amount] = args else {
+            return Some(Err(()));
+        };
         let amount = eval_to_bigint(amount)?.to_u64()?;
-        (ken_host::HostOpV1::EventCounterAdd, ken_host::CanonicalRequestV1::EventCounterAdd { amount }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::EventCounterAdd,
+            ken_host::CanonicalRequestV1::EventCounterAdd { amount },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_counter_op_ids[2] {
-        let [_auth, _counter] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::EventCounterTake, ken_host::CanonicalRequestV1::EventCounterTake, fs.op_metadata_id)
+        let [_auth, _counter] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::EventCounterTake,
+            ken_host::CanonicalRequestV1::EventCounterTake,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[0] {
-        let [_auth] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::MonotonicTimerOpen, ken_host::CanonicalRequestV1::MonotonicTimerOpen, fs.op_metadata_id)
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::MonotonicTimerOpen,
+            ken_host::CanonicalRequestV1::MonotonicTimerOpen,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[1] {
-        let [_auth, _timer, first, period] = args else { return Some(Err(())); };
+        let [_auth, _timer, first, period] = args else {
+            return Some(Err(()));
+        };
         let first = deadline_nanoseconds(first, fs.readiness_deadline_ids)?.to_u64();
-        let EvalVal::Ctor { id, args, .. } = period else { return None; };
+        let EvalVal::Ctor { id, args, .. } = period else {
+            return None;
+        };
         let period = match (*id, args.as_slice()) {
             (id, [_type]) if id == fs.none_id => None,
             (id, [_type, payload]) if id == fs.some_id => Some(eval_to_bigint(payload)?.to_u64()),
             _ => return None,
         };
-        (ken_host::HostOpV1::MonotonicTimerArm, ken_host::CanonicalRequestV1::MonotonicTimerArm { first, period }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::MonotonicTimerArm,
+            ken_host::CanonicalRequestV1::MonotonicTimerArm { first, period },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[2] {
-        let [_auth, _timer] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::MonotonicTimerDisarm, ken_host::CanonicalRequestV1::MonotonicTimerDisarm, fs.op_metadata_id)
+        let [_auth, _timer] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::MonotonicTimerDisarm,
+            ken_host::CanonicalRequestV1::MonotonicTimerDisarm,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[3] {
-        let [_auth, _timer] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::MonotonicTimerTake, ken_host::CanonicalRequestV1::MonotonicTimerTake, fs.op_metadata_id)
+        let [_auth, _timer] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::MonotonicTimerTake,
+            ken_host::CanonicalRequestV1::MonotonicTimerTake,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_signal_op_ids[0] {
-        let [_auth, signals] = args else { return Some(Err(())); };
+        let [_auth, signals] = args else {
+            return Some(Err(()));
+        };
         let mut current = signals;
         let mut mask = 0;
         loop {
             match current {
                 EvalVal::Ctor { id, args, .. } if *id == fs.nil_id && args.len() == 1 => break,
                 EvalVal::Ctor { id, args, .. } if *id == fs.cons_id => {
-                    let [_element, EvalVal::Ctor { id, args: head, .. }, tail] = args.as_slice() else { return None; };
-                    if !head.is_empty() { return None; }
+                    let [_element, EvalVal::Ctor { id, args: head, .. }, tail] = args.as_slice()
+                    else {
+                        return None;
+                    };
+                    if !head.is_empty() {
+                        return None;
+                    }
                     let i = fs.px12_signal_ids.iter().position(|ctor| ctor == id)?;
                     mask |= 1 << i;
                     current = tail;
@@ -6506,10 +6796,20 @@ fn fs_dispatch<H: HostHandler>(
                 _ => return None,
             }
         }
-        (ken_host::HostOpV1::SignalClaimOpen, ken_host::CanonicalRequestV1::SignalClaimOpen { signals: mask }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::SignalClaimOpen,
+            ken_host::CanonicalRequestV1::SignalClaimOpen { signals: mask },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_signal_op_ids[1] {
-        let [_auth, _claim] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::SignalClaimTake, ken_host::CanonicalRequestV1::SignalClaimTake, fs.op_metadata_id)
+        let [_auth, _claim] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::SignalClaimTake,
+            ken_host::CanonicalRequestV1::SignalClaimTake,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.private_resource_release_id || op_id == fs.private_bracket_release_id {
         (
             ken_host::HostOpV1::ResourceRelease,
@@ -6543,13 +6843,18 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::ProcessTakePipe
             | ken_host::HostOpV1::ProcessWait
             | ken_host::HostOpV1::ProcessSignal
-            | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
-            | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking
-            | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
+            | ken_host::HostOpV1::NetAccept
+            | ken_host::HostOpV1::NetAcceptNonblocking
+            | ken_host::HostOpV1::NetReceive
+            | ken_host::HostOpV1::NetReceiveNonblocking
+            | ken_host::HostOpV1::NetSend
+            | ken_host::HostOpV1::NetSendNonblocking
             | ken_host::HostOpV1::NetShutdown
             | ken_host::HostOpV1::NetLocalAddress
-            | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking
-            | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking
+            | ken_host::HostOpV1::NetDatagramSendTo
+            | ken_host::HostOpV1::NetDatagramSendToNonblocking
+            | ken_host::HostOpV1::NetDatagramReceiveFrom
+            | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
             | ken_host::HostOpV1::NetStreamOptionGet
@@ -6584,14 +6889,19 @@ fn fs_dispatch<H: HostHandler>(
     };
     let resource = if matches!(
         operation,
-        ken_host::HostOpV1::FsHandleMetadata | ken_host::HostOpV1::FsReadDirectoryBatch
-            | ken_host::HostOpV1::FsSetLength | ken_host::HostOpV1::FsSync
+        ken_host::HostOpV1::FsHandleMetadata
+            | ken_host::HostOpV1::FsReadDirectoryBatch
+            | ken_host::HostOpV1::FsSetLength
+            | ken_host::HostOpV1::FsSync
             | ken_host::HostOpV1::MappingAcquireFile
             | ken_host::HostOpV1::BufferThaw
-            | ken_host::HostOpV1::ProcessPlanPush | ken_host::HostOpV1::ProcessSpawn
-            | ken_host::HostOpV1::ProcessTakePipe | ken_host::HostOpV1::ProcessWait
+            | ken_host::HostOpV1::ProcessPlanPush
+            | ken_host::HostOpV1::ProcessSpawn
+            | ken_host::HostOpV1::ProcessTakePipe
+            | ken_host::HostOpV1::ProcessWait
             | ken_host::HostOpV1::ProcessSignal
-            | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
+            | ken_host::HostOpV1::NetAccept
+            | ken_host::HostOpV1::NetAcceptNonblocking
             | ken_host::HostOpV1::NetShutdown
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
@@ -6612,11 +6922,12 @@ fn fs_dispatch<H: HostHandler>(
         }
     } else if operation == ken_host::HostOpV1::NetLocalAddress {
         match args.get(1) {
-            Some(EvalVal::Ctor { id, args, .. })
-                if fs.px11_target_ids.contains(id) => match args.first() {
+            Some(EvalVal::Ctor { id, args, .. }) if fs.px11_target_ids.contains(id) => {
+                match args.first() {
                     Some(EvalVal::ResourceToken(token)) => Some(*token),
                     _ => None,
-                },
+                }
+            }
             _ => None,
         }
     } else if operation == ken_host::HostOpV1::ResourceRelease {
@@ -6628,20 +6939,38 @@ fn fs_dispatch<H: HostHandler>(
         None
     };
     let resource_inputs = match operation {
-        ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking
-        | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => match (args.get(1), args.get(2)) {
-            (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer))) =>
-                ken_host::ResourceInputsV1::FileBuffer { file: *stream, buffer: *buffer },
+        ken_host::HostOpV1::ResourceStreamRead
+        | ken_host::HostOpV1::NetReceive
+        | ken_host::HostOpV1::NetReceiveNonblocking
+        | ken_host::HostOpV1::NetDatagramReceiveFrom
+        | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => match (args.get(1), args.get(2))
+        {
+            (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer))) => {
+                ken_host::ResourceInputsV1::FileBuffer {
+                    file: *stream,
+                    buffer: *buffer,
+                }
+            }
             _ => return Some(Err(())),
         },
-        ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
-        | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking => match (args.get(1), args.get(2), args.get(5)) {
-            (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer)),
-             Some(EvalVal::ResourceToken(origin))) => ken_host::ResourceInputsV1::FileBufferSpan {
-                file: *stream, target_buffer: *buffer, span_origin: *origin,
-            },
-            _ => return Some(Err(())),
-        },
+        ken_host::HostOpV1::ResourceStreamWrite
+        | ken_host::HostOpV1::NetSend
+        | ken_host::HostOpV1::NetSendNonblocking
+        | ken_host::HostOpV1::NetDatagramSendTo
+        | ken_host::HostOpV1::NetDatagramSendToNonblocking => {
+            match (args.get(1), args.get(2), args.get(5)) {
+                (
+                    Some(EvalVal::ResourceToken(stream)),
+                    Some(EvalVal::ResourceToken(buffer)),
+                    Some(EvalVal::ResourceToken(origin)),
+                ) => ken_host::ResourceInputsV1::FileBufferSpan {
+                    file: *stream,
+                    target_buffer: *buffer,
+                    span_origin: *origin,
+                },
+                _ => return Some(Err(())),
+            }
+        }
         ken_host::HostOpV1::FsReadAt => match (args.get(1), args.get(3)) {
             (Some(EvalVal::ResourceToken(file)), Some(EvalVal::ResourceToken(buffer))) => {
                 ken_host::ResourceInputsV1::FileBuffer {
@@ -6691,7 +7020,10 @@ fn fs_dispatch<H: HostHandler>(
         }
         ken_host::HostOpV1::ReadinessRegister => match (args.get(1), args.get(3)) {
             (Some(EvalVal::ResourceToken(set)), Some(EvalVal::ResourceToken(member))) => {
-                ken_host::ResourceInputsV1::ReadinessMember { set: *set, member: *member }
+                ken_host::ResourceInputsV1::ReadinessMember {
+                    set: *set,
+                    member: *member,
+                }
             }
             _ => return Some(Err(())),
         },
@@ -6766,19 +7098,19 @@ fn validate_transfer_request_bound(
 ) -> Result<(), ()> {
     match outcome.transfer_request_bound() {
         None => Ok(()),
-        Some(ken_host::TransferRequestBoundV1::ReadAt(transferred)) => match request {
-            ken_host::CanonicalRequestV1::FsReadAt { length, .. }
-            | ken_host::CanonicalRequestV1::ResourceStreamRead { length, .. }
-            | ken_host::CanonicalRequestV1::NetReceive { length, .. }
-            | ken_host::CanonicalRequestV1::NetReceiveNonblocking { length, .. }
-            | ken_host::CanonicalRequestV1::NetDatagramReceiveFrom { length, .. }
-            | ken_host::CanonicalRequestV1::NetDatagramReceiveFromNonblocking { length, .. }
-                if transferred.effective_request() <= *length =>
-            {
-                Ok(())
+        Some(ken_host::TransferRequestBoundV1::ReadAt(transferred)) => {
+            match request {
+                ken_host::CanonicalRequestV1::FsReadAt { length, .. }
+                | ken_host::CanonicalRequestV1::ResourceStreamRead { length, .. }
+                | ken_host::CanonicalRequestV1::NetReceive { length, .. }
+                | ken_host::CanonicalRequestV1::NetReceiveNonblocking { length, .. }
+                | ken_host::CanonicalRequestV1::NetDatagramReceiveFrom { length, .. }
+                | ken_host::CanonicalRequestV1::NetDatagramReceiveFromNonblocking {
+                    length, ..
+                } if transferred.effective_request() <= *length => Ok(()),
+                _ => Err(()),
             }
-            _ => Err(()),
-        },
+        }
         Some(ken_host::TransferRequestBoundV1::WriteAt(transferred)) => match request {
             ken_host::CanonicalRequestV1::FsWriteAt { length, .. }
             | ken_host::CanonicalRequestV1::ResourceStreamWrite { length, .. }
@@ -6806,8 +7138,8 @@ fn reify_host_reply_v1(
     store: &mut EvalStore,
 ) -> Result<EvalVal, ()> {
     validate_transfer_request_bound(request, &outcome)?;
-    use ken_host::{CanonicalOutcomeV1 as Outcome, CanonicalReplyV1 as Reply};
     use ken_host::CanonicalRequestV1 as Request;
+    use ken_host::{CanonicalOutcomeV1 as Outcome, CanonicalReplyV1 as Reply};
     let nonblocking = match request {
         Request::NetAcceptNonblocking => Some(0),
         Request::NetReceiveNonblocking { .. } => Some(1),
@@ -6820,14 +7152,23 @@ fn reify_host_reply_v1(
         Request::SignalClaimTake => Some(8),
         _ => None,
     };
-    let completed_payload = if let (Some(index), Outcome::Success(reply)) = (nonblocking, &outcome) {
-        let family = globals.constructor(fs.px12_nonblocking_ids[0]).ok_or(())?.0.id;
+    let completed_payload = if let (Some(index), Outcome::Success(reply)) = (nonblocking, &outcome)
+    {
+        let family = globals
+            .constructor(fs.px12_nonblocking_ids[0])
+            .ok_or(())?
+            .0
+            .id;
         let slots = reply_slots.ok_or(())?;
         let payload = type_value_slots(slots.get(1).ok_or(())?, family, globals)
             .and_then(|mut slots| (slots.len() == 1).then(|| slots.remove(0)))
             .ok_or(())?;
         let payload = if index == 8 {
-            checked_type_value(&Term::indformer(fs.px12_signal_type_id, vec![]), globals, store)
+            checked_type_value(
+                &Term::indformer(fs.px12_signal_type_id, vec![]),
+                globals,
+                store,
+            )
         } else {
             payload
         };
@@ -6835,10 +7176,21 @@ fn reify_host_reply_v1(
             let value = make_ctor(fs.px12_nonblocking_ids[1], vec![payload], store);
             return Ok(make_result(true, value, reply_slots, ids, store));
         }
-        if !matches!((index, reply),
-            (0, Reply::ResourceAcquired { resource_kind: ken_host::ResourceKindV1::SocketStream, .. })
-            | (1, Reply::ReadProgress(_)) | (2, Reply::WriteProgress(_))
-            | (3 | 5, Reply::Unit) | (4, Reply::DatagramReceipt(_)) | (6 | 7, Reply::EventCount(_)) | (8, Reply::SignalReceived(_))) {
+        if !matches!(
+            (index, reply),
+            (
+                0,
+                Reply::ResourceAcquired {
+                    resource_kind: ken_host::ResourceKindV1::SocketStream,
+                    ..
+                }
+            ) | (1, Reply::ReadProgress(_))
+                | (2, Reply::WriteProgress(_))
+                | (3 | 5, Reply::Unit)
+                | (4, Reply::DatagramReceipt(_))
+                | (6 | 7, Reply::EventCount(_))
+                | (8, Reply::SignalReceived(_))
+        ) {
             return Err(());
         }
         Some(payload)
@@ -6846,9 +7198,11 @@ fn reify_host_reply_v1(
         None
     };
     let value = match outcome {
-        Outcome::Success(Reply::SignalReceived(signal)) if nonblocking == Some(8) => {
-            make_ctor(fs.px12_signal_ids[usize::from(signal.index())], vec![], store)
-        }
+        Outcome::Success(Reply::SignalReceived(signal)) if nonblocking == Some(8) => make_ctor(
+            fs.px12_signal_ids[usize::from(signal.index())],
+            vec![],
+            store,
+        ),
         Outcome::Success(Reply::EventCount(count)) if matches!(nonblocking, Some(6 | 7)) => {
             EvalVal::from(count as i128)
         }
@@ -6943,16 +7297,21 @@ fn reify_host_reply_v1(
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ResourceAcquired {
             ..
         }) => EvalVal::ResourceToken(resource_token.ok_or(())?),
-        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddress(address)) => {
-            socket_address_value_v1(address, fs, store)
-        },
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddress(
+            address,
+        )) => socket_address_value_v1(address, fs, store),
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Readiness(outcome)) => {
             match outcome {
-                ken_host::ReadinessOutcomeV1::Expired => make_ctor(fs.px12_outcome_ids[1], vec![], store),
+                ken_host::ReadinessOutcomeV1::Expired => {
+                    make_ctor(fs.px12_outcome_ids[1], vec![], store)
+                }
                 ken_host::ReadinessOutcomeV1::Ready(head, tail) => {
-                    let event_type = globals.constructor(fs.px12_event_ids[0])
+                    let event_type = globals
+                        .constructor(fs.px12_event_ids[0])
                         .and_then(|(decl, index)| decl.constructors.get(index))
-                        .map(|ctor| checked_type_value(checked_codomain(&ctor.type_), globals, store))
+                        .map(|ctor| {
+                            checked_type_value(checked_codomain(&ctor.type_), globals, store)
+                        })
                         .ok_or(())?;
                     let head = readiness_event_value(head, fs, store);
                     let tail = tail.into_iter().rev().fold(
@@ -6968,7 +7327,9 @@ fn reify_host_reply_v1(
         }
         // PX11-INJECTED-RESOLVER: a checked `List SocketAddress`, built as
         // DirectoryEntries builds its list; the FS success arm wraps it in Ok.
-        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddresses(addresses)) => {
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddresses(
+            addresses,
+        )) => {
             let address_type = globals
                 .constructor(fs.px11_address_ids[2])
                 .and_then(|(decl, index)| decl.constructors.get(index))
@@ -6981,27 +7342,35 @@ fn reify_host_reply_v1(
                     make_ctor(fs.cons_id, vec![address_type.clone(), value, tail], store)
                 },
             )
-        },
-        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::DatagramReceipt(receipt)) => {
+        }
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::DatagramReceipt(
+            receipt,
+        )) => {
             // The sender's `Option` is indexed by the checked SocketAddress type.
             let address_type = globals
                 .constructor(fs.px11_address_ids[2])
                 .and_then(|(decl, index)| decl.constructors.get(index))
                 .map(|ctor| checked_type_value(checked_codomain(&ctor.type_), globals, store))
                 .ok_or(())?;
-            let sender = |sender: Option<ken_host::SocketAddressV1>, store: &mut EvalStore| match sender {
-                Some(address) => {
-                    let address = socket_address_value_v1(address, fs, store);
-                    make_ctor(fs.some_id, vec![address_type.clone(), address], store)
-                }
-                None => make_ctor(fs.none_id, vec![address_type.clone()], store),
-            };
+            let sender =
+                |sender: Option<ken_host::SocketAddressV1>, store: &mut EvalStore| match sender {
+                    Some(address) => {
+                        let address = socket_address_value_v1(address, fs, store);
+                        make_ctor(fs.some_id, vec![address_type.clone(), address], store)
+                    }
+                    None => make_ctor(fs.none_id, vec![address_type.clone()], store),
+                };
             match receipt {
                 ken_host::DatagramReceiptV1::Empty { sender: from } => {
                     let from = sender(from, store);
                     make_ctor(fs.px11_datagram_ids[2], vec![from], store)
                 }
-                ken_host::DatagramReceiptV1::Received { span, transferred, truncated, sender: from } => {
+                ken_host::DatagramReceiptV1::Received {
+                    span,
+                    transferred,
+                    truncated,
+                    sender: from,
+                } => {
                     // Shape correlation and `effective_request <= raw length`
                     // are enforced up front by `validate_transfer_request_bound`.
                     let budget = buffer_nat_value(span.length(), fs, store)?;
@@ -7034,12 +7403,16 @@ fn reify_host_reply_v1(
                     make_ctor(fs.px11_datagram_ids[3], vec![span, count, fit, from], store)
                 }
             }
-        },
+        }
         // PX11-SOCKET-OPTION-FAMILIES: `stream_option`'s kernel readback.
         // The ambient path has its own unwrapped Bool arm; this FS arm's
         // value is wrapped in `Ok` below like every other FS success.
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Bool(value)) => {
-            make_ctor(if value { ids.true_id } else { ids.false_id }, vec![], store)
+            make_ctor(
+                if value { ids.true_id } else { ids.false_id },
+                vec![],
+                store,
+            )
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ChildExit(exit)) => {
             let (ctor, value) = match exit {
@@ -7437,10 +7810,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                         let op = match args.get(m).cloned() {
                             Some(v) => v,
                             None => {
-                                return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
-                                    id,
-                                    args,
-                                }));
+                                return Err(RunIoError::NotAnIOTree(EvalVal::Ctor { id, args }));
                             }
                         };
                         let k = match args.get(m + 1).cloned() {
@@ -7630,10 +8000,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                         apply(k, resp, globals, store)
                     } else {
                         // Unrecognised ITree constructor
-                        return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
-                            id,
-                            args,
-                        }));
+                        return Err(RunIoError::NotAnIOTree(EvalVal::Ctor { id, args }));
                     }
                 }
                 other => return Err(RunIoError::NotAnIOTree(other)),
@@ -8798,18 +9165,25 @@ mod px5b_effect_observation_tests {
             "ken-interp-revoked-child-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let marker = root.join("pid");
         let pending_marker = root.join("pid.pending");
         let program = b"/bin/sh".to_vec();
         let opened = ken_host::dispatch_host_op_v1(
-            &mut backend, &capabilities, &revocation, &mut resources,
-            ken_host::HostOpV1::ProcessPlanOpen, Some(capability),
+            &mut backend,
+            &capabilities,
+            &revocation,
+            &mut resources,
+            ken_host::HostOpV1::ProcessPlanOpen,
+            Some(capability),
             ken_host::ResourceInputsV1::None,
             &ken_host::CanonicalRequestV1::ProcessPlanOpen { program },
-        ).unwrap();
+        )
+        .unwrap();
         let plan = opened.resource_token.expect("spawn plan token");
         // Publish the PID only after the shell has written it completely.
         // Both paths share a filesystem, so rename cannot expose an empty marker.
@@ -8821,22 +9195,37 @@ mod px5b_effect_observation_tests {
         );
         for arg in [b"sh".as_slice(), b"-c".as_slice(), script.as_bytes()] {
             let pushed = ken_host::dispatch_host_op_v1(
-                &mut backend, &capabilities, &revocation, &mut resources,
-                ken_host::HostOpV1::ProcessPlanPush, None,
+                &mut backend,
+                &capabilities,
+                &revocation,
+                &mut resources,
+                ken_host::HostOpV1::ProcessPlanPush,
+                None,
                 ken_host::ResourceInputsV1::Target(plan),
                 &ken_host::CanonicalRequestV1::ProcessPlanPush {
-                    field: 0, first: arg.to_vec(), second: Vec::new(), scalar: 0,
+                    field: 0,
+                    first: arg.to_vec(),
+                    second: Vec::new(),
+                    scalar: 0,
                 },
-            ).unwrap();
-            assert_eq!(pushed.outcome,
-                ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit));
+            )
+            .unwrap();
+            assert_eq!(
+                pushed.outcome,
+                ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit)
+            );
         }
         let spawned = ken_host::dispatch_host_op_v1(
-            &mut backend, &capabilities, &revocation, &mut resources,
-            ken_host::HostOpV1::ProcessSpawn, None,
+            &mut backend,
+            &capabilities,
+            &revocation,
+            &mut resources,
+            ken_host::HostOpV1::ProcessSpawn,
+            None,
             ken_host::ResourceInputsV1::Target(plan),
             &ken_host::CanonicalRequestV1::ProcessSpawn,
-        ).unwrap();
+        )
+        .unwrap();
         let child = spawned.resource_token.expect("spawned child token");
         let deadline = Instant::now() + Duration::from_secs(3);
         let pid = loop {
@@ -8857,8 +9246,17 @@ mod px5b_effect_observation_tests {
         let mut host = CaptureHost::new(Vec::new());
         let result = run_fs(
             fs.px10_op_ids[8],
-            &[EvalVal::Unknown, EvalVal::ResourceToken(child), EvalVal::Int(15)],
-            &mut host, &mut resources, &mut revocation, &fs, &ids, &mut store,
+            &[
+                EvalVal::Unknown,
+                EvalVal::ResourceToken(child),
+                EvalVal::Int(15),
+            ],
+            &mut host,
+            &mut resources,
+            &mut revocation,
+            &fs,
+            &ids,
+            &mut store,
         );
         std::thread::sleep(Duration::from_millis(250));
         let (state_after, identity_after) = stat();
@@ -9325,9 +9723,9 @@ mod px5b_effect_observation_tests {
             );
             metadata.inode = Some(value);
             let result = super::reify_host_reply_v1(
-                ken_host::CanonicalOutcomeV1::Success(
-                    ken_host::CanonicalReplyV1::FileMetadata(metadata),
-                ),
+                ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::FileMetadata(
+                    metadata,
+                )),
                 None,
                 None,
                 &ken_host::CanonicalRequestV1::FsHandleMetadata,
@@ -10588,10 +10986,7 @@ mod px5b_effect_observation_tests {
         // they reify to DIFFERENT constructors, so a wall reading cannot be
         // substituted where a monotonic one is required.
         assert_eq!(constructor(&wall_first), clock.mkinstant_id);
-        assert_eq!(
-            constructor(&monotonic_first),
-            clock.mk_monotonic_instant_id
-        );
+        assert_eq!(constructor(&monotonic_first), clock.mk_monotonic_instant_id);
         assert_ne!(constructor(&wall_first), constructor(&monotonic_first));
     }
 
@@ -10646,7 +11041,10 @@ mod px5b_effect_observation_tests {
             }]),
         };
         let max = BigInt::from(u64::MAX);
-        assert_eq!(decode_deadline(&deadline(max.clone()), &clock), Some(u64::MAX));
+        assert_eq!(
+            decode_deadline(&deadline(max.clone()), &clock),
+            Some(u64::MAX)
+        );
         assert_eq!(decode_deadline(&deadline(max + 1), &clock), None);
     }
 

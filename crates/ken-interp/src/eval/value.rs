@@ -302,7 +302,12 @@ fn push_tuple<'v>(stack: &mut Vec<Task<'v>>, name: &'static str, field: Item<'v>
             Task::Text(")"),
         ]
     } else {
-        vec![Task::Text(name), Task::Text("("), Task::Item(field), Task::Text(")")]
+        vec![
+            Task::Text(name),
+            Task::Text("("),
+            Task::Item(field),
+            Task::Text(")"),
+        ]
     };
     push_in_order(stack, tasks);
 }
