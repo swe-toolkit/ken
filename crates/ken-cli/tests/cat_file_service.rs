@@ -373,6 +373,68 @@ fn file_reply_exceeds_one_send_buffer_by_one_octet() {
     serves_sized_reply(2049 - success_head(2000).len(), Some(2049));
 }
 
+/// SOURCE: §76.1.3; RT-INTERP-CONSTANT-STACK-RECURSION AC-1.
+/// MEASURED: exact 200 wire bytes for a 65536-octet file, then an independent
+/// connection to the same child gets a 404 (HTTP bytes are a compatibility
+/// vector). CLAIMED: a large reply does not abort the service (durable).
+/// GAP: this size and successful-send path do not cover forced short writes
+/// or bound stack use for arbitrarily many chunks.
+#[test]
+fn file_reply_64_kib_leaves_service_running() {
+    // Only the first reply's I/O watchdog is larger; the service's idle
+    // allowance and all existing rows' limits are unchanged.
+    const LARGE_IO: Duration = Duration::from_secs(360);
+    let started = Instant::now();
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("root");
+    fs::create_dir(&root).unwrap();
+    let body: Vec<u8> = (0..65536).map(|i| (i % 251) as u8).collect();
+    fs::write(root.join("blob"), &body).unwrap();
+    let mut expected = success_head(body.len()).into_bytes();
+    expected.extend(&body);
+
+    let mut run = Run::start(fixture);
+    let mut first = run.connect();
+    first.get_ref().set_read_timeout(Some(LARGE_IO)).unwrap();
+    let sent = Instant::now();
+    send(&mut first, b"GET /files/blob HTTP/1.1\r\n\r\n");
+    let mut received = Vec::new();
+    let read = first.take(expected.len() as u64).read_to_end(&mut received);
+    if read.is_err() || received.len() != expected.len() {
+        // The worker can close the socket just before its supervisor logs
+        // the exit diagnostic. Give that diagnostic time to reach stderr.
+        let limit = Instant::now() + Duration::from_secs(2);
+        while !run.exited() && Instant::now() < limit {
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!(
+            "large HTTP reply: {read:?}, {} of {} octets after {:?}: {}",
+            received.len(),
+            expected.len(),
+            sent.elapsed(),
+            run.log()
+        );
+    }
+    let first_mismatch = received.iter().zip(&expected).position(|(a, b)| a != b);
+    assert_eq!(first_mismatch, None, "whole reply byte equality");
+    eprintln!(
+        "{} reply octets: {:?} (per-read watchdog {LARGE_IO:?})",
+        received.len(),
+        sent.elapsed()
+    );
+
+    let mut second = run.connect();
+    let next = Instant::now();
+    send(&mut second, b"GET /files/missing HTTP/1.1\r\n\r\n");
+    reply(&mut second, 404, b"", b"unservable sentinel");
+    eprintln!(
+        "second peer's 404: {:?} (per-read watchdog {IO:?})",
+        next.elapsed()
+    );
+    run.stop();
+    eprintln!("64 KiB file row: {:?}", started.elapsed());
+}
+
 // The production example chooses two seconds. The extra time is for host
 // dispatch and scheduling on a shared runner, not part of the allowance.
 const IDLE_ALLOWANCE: Duration = Duration::from_secs(2);
@@ -523,6 +585,79 @@ fn idle_close_counts_from_the_last_receipt() {
         "idle EOF {close:?} after the last write is earlier than the allowance"
     );
     run.stop();
+}
+
+/// SOURCE: §76.1.2; RT-INTERP-CONSTANT-STACK-RECURSION AC-2.
+/// MEASURED: exact bytes of the successful pure round-trip result, observed
+/// through the console, on the default worker stack. CLAIMED: this 1 MiB wire
+/// round-trips in order without stack exhaustion (durable invariant). GAP: a
+/// finite default-stack run is not a stack bound; the n and 4n stated-stack
+/// rows in ken-interp (`eval::stack_tests`) carry the length-independence.
+#[test]
+fn connection_round_trips_one_mib_of_octets() {
+    // The interpreter evaluates this round trip at about 0.9 ms per octet in
+    // a debug build, the same rate before and after the heap-continuation
+    // change (2048 octets: 1.83 s before, 1.81 s after, in-process), and the
+    // whole 1 MiB row took 1132 s locally. Three times that leaves room for a
+    // slower shared runner; the row is a liveness bound, not a performance
+    // claim.
+    const DEADLINE: Duration = Duration::from_secs(3600);
+    // The fixture doubles `bytes_encode PATTERN` DOUBLINGS times and prints
+    // the round trip of the result. It lives in the repository because
+    // `ken run` finds the catalog from the source file's own ancestors: a
+    // program written to a temporary directory resolves no catalog at all
+    // on a CI runner, and locally resolves whichever checkout encloses
+    // TMPDIR, not this one.
+    const PATTERN: &str = "a9-bC+De_0z?FG!x";
+    const DOUBLINGS: u32 = 16;
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/cat_connection_round_trip.ken");
+    let temp = tempfile::tempdir().unwrap();
+    let stdout = temp.path().join("stdout");
+    let stderr = temp.path().join("stderr");
+    let started = Instant::now();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ken"))
+        .arg("run")
+        .arg(&source)
+        .current_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .process_group(0)
+        .env_remove("RUST_MIN_STACK")
+        .stdin(Stdio::null())
+        .stdout(File::create(&stdout).unwrap())
+        .stderr(File::create(&stderr).unwrap())
+        .spawn()
+        .expect("spawn pure Connection witness");
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() >= DEADLINE {
+            // SAFETY: this unreaped child leads its own process group.
+            unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+            child.wait().unwrap();
+            panic!(
+                "Connection round trip exceeded {DEADLINE:?}: {}",
+                fs::read_to_string(&stderr).unwrap()
+            );
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    eprintln!(
+        "Connection round trip: {:?} (watchdog {DEADLINE:?})",
+        started.elapsed()
+    );
+    assert!(
+        status.success(),
+        "Connection round trip {status}: {}",
+        fs::read_to_string(&stderr).unwrap()
+    );
+    let mut expected = PATTERN.as_bytes().repeat(1 << DOUBLINGS);
+    assert_eq!(expected.len(), 1024 * 1024);
+    expected.push(b'\n');
+    let actual = fs::read(stdout).unwrap();
+    assert_eq!(actual.len(), expected.len(), "printed round-trip length");
+    let first_mismatch = actual.iter().zip(&expected).position(|(a, b)| a != b);
+    assert_eq!(first_mismatch, None, "round-trip byte equality");
 }
 
 /// MEASURED: load both packages from real roots, with the providers already

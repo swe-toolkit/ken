@@ -10,9 +10,10 @@
 //! an acceptance e2e (AC7 governs the acceptance path only, §2).
 
 use ken_elaborator::ElabEnv;
-use ken_interp::{run_io, CaptureHost, ConsoleIds, CoproductIds, EvalStore, EvalVal, RunIoError};
+use ken_interp::{
+    run_io, CaptureHost, ConsoleIds, CoproductIds, EvalStore, EvalVal, Fields, RunIoError,
+};
 use ken_kernel::{declare_inductive, CtorSpec, GlobalId, InductiveSpec, Level};
-use std::rc::Rc;
 
 /// A synthetic third op-family, unknown to `run_io`'s Console/FS base
 /// table — a single nullary `Ping` constructor.
@@ -39,13 +40,13 @@ fn wrap(id: GlobalId, coproduct_ids: &CoproductIds, on_left: bool) -> EvalVal {
     };
     let inner = EvalVal::Ctor {
         id,
-        args: Rc::new(vec![]),
+        args: Fields::new(vec![]),
     };
     // InL/InR ctor_arity = 2 params (g,h, both Unknown fillers here — the
     // peel never inspects them) + 1 arg (the payload) = 3.
     EvalVal::Ctor {
         id: tag,
-        args: Rc::new(vec![EvalVal::Unknown, EvalVal::Unknown, inner]),
+        args: Fields::new(vec![EvalVal::Unknown, EvalVal::Unknown, inner]),
     }
 }
 
@@ -65,7 +66,7 @@ fn single_wrap_peels_to_the_synthetic_base_tag() {
     let k = EvalVal::Unknown;
     let vis = EvalVal::Ctor {
         id: elab.prelude_env.vis_id,
-        args: Rc::new(vec![
+        args: Fields::new(vec![
             EvalVal::Unknown,
             EvalVal::Unknown,
             EvalVal::Unknown,
@@ -117,13 +118,13 @@ fn nested_wrap_peels_through_multiple_layers_to_the_synthetic_base_tag() {
         // InR (InL Ping) — wrap `inner` in InR by hand (mirrors `wrap`'s shape).
         EvalVal::Ctor {
             id: coproduct_ids.inr_id,
-            args: Rc::new(vec![EvalVal::Unknown, EvalVal::Unknown, inner]),
+            args: Fields::new(vec![EvalVal::Unknown, EvalVal::Unknown, inner]),
         }
     };
     let k = EvalVal::Unknown;
     let vis = EvalVal::Ctor {
         id: elab.prelude_env.vis_id,
-        args: Rc::new(vec![
+        args: Fields::new(vec![
             EvalVal::Unknown,
             EvalVal::Unknown,
             EvalVal::Unknown,
@@ -172,7 +173,7 @@ fn no_coproduct_ids_disables_peeling() {
     let k = EvalVal::Unknown;
     let vis = EvalVal::Ctor {
         id: elab.prelude_env.vis_id,
-        args: Rc::new(vec![
+        args: Fields::new(vec![
             EvalVal::Unknown,
             EvalVal::Unknown,
             EvalVal::Unknown,

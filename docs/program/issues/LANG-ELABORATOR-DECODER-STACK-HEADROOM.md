@@ -1,7 +1,7 @@
 ---
 id: LANG-ELABORATOR-DECODER-STACK-HEADROOM
 title: "The checked-core body decoder's recursive frame is about 33.7 KB at opt-level 0, so rt_bracket_normalized_regions already needs 97.4% of the 2 MiB default stack on main and any arm added to decode_supported_body_term_after_tag overflows it. Outline the arm bodies so the recursive frame carries only dispatch state, and pin the margin"
-status: active
+status: merged
 owner: language
 size: S
 tier: T2
@@ -106,3 +106,13 @@ Hand back with the measured frame sizes if outlining every arm still leaves
 the isolated minimum above 786,432 B (768 KiB). Hand back the same way if
 the depth, not the frames, turns out to dominate. The Architect then rules
 between iterative decoding and a different margin.
+
+## Closure
+
+Landed `c77f2884d` against A1-A3 as amended. **Residual (MEASURED, not
+closed by this node):** the end-to-end row
+`socket_brackets_pair_each_checked_acquisition_with_its_finalizer` still
+needs about 1.95 MiB (fails at 1,982,464 B, passes at 1,998,848 B, on
+`c77f2884d`), set by `omega_erasure::visit` and `parse_atom_expr_base`,
+which this node does not touch. A frame added in either stage can overflow
+that row at the 2 MiB default; no pin names those stages.

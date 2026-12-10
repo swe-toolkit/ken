@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-JSON-BODY-ENCODE
 title: "kv_service builds every response body by hand: it spells an Int as decimal octets through decimal_wire and octet_of_code, wraps it as a TextNumber, and assembles the object's member list itself. Specify the encoder paired with decode_body (spec 71 §4), from member declarations and values to a JSON object body, with a round-trip law against decode_body, and migrate kv_service's responses onto it"
-status: ready
+status: closed
 owner: foundation
 size: M
 tier: T1

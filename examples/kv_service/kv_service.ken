@@ -1,6 +1,6 @@
 program capabilities FS AFull, Net Loopback Unix
 
-import Application.Service.Connection (Wire, from_host, http1_reader, octet_of_code, to_host)
+import Application.Service.Connection (Wire, from_host, http1_reader, to_host)
 
 import Application.Service.Lifecycle (serve)
 
@@ -58,12 +58,16 @@ import Data.Serialization.JsonMembers
   (MemberSpec,
     MkMemberSpec,
     MemberRequired,
+    MemberOptional,
     ShapeNatural,
     ShapeAny,
     Decoded,
     Present,
     Absent,
-    decode_body)
+    decode_body,
+    encode_body,
+    natural_digits,
+    natural_value)
 
 import Protocol.Encoding.Frame
   (FrameResult, FrameValue, FrameIncomplete, FrameMalformed, frame, unframe, unframe_frame)
@@ -321,12 +325,6 @@ fn reply (status : Status) (body : Wire) : Wire =
         (Proved, (Proved, (Proved, Proved)))
   }
 
-fn decimal_wire (digits : List Char) : Wire =
-  match digits {
-    Nil ↦ empty;
-    Cons c rest ↦ Cons Octet (octet_of_code (charToInt c)) (decimal_wire rest)
-  }
-
 fn wire_eq (a : Wire) (b : Wire) : Bool = list_eq Octet octet_eq a b
 
 -- Our route accepts a raw path suffix, not a query or a fragment.
@@ -365,8 +363,6 @@ const kv_routes : List (Route KvHandler) =
       (Route KvHandler)
       (MkRoute KvHandler put_method key_prefix KvPut)
       (Nil (Route KvHandler)))
-
-const Member : Type = Pair Wire JsonText
 
 data Replacement = Replace Wire JsonText
 
@@ -416,7 +412,7 @@ fn put_version (version : JsonText) (value : JsonText) : Option Replacement =
     TextObject _ ↦ None Replacement
   }
 
-data Entry = MkEntry Wire Int JsonText
+data Entry = MkEntry Wire Nat JsonText
 
 const Store : Type = List Entry
 
@@ -446,35 +442,39 @@ fn set_key (key : Wire) (updated : Entry) (entries : Store) : Store =
       }
   }
 
-fn version_text (version : Int) : Wire = decimal_wire (render_decimal version)
+-- Every response body is an object with an optional `version` and then an
+-- optional `value`. The encoder writes the present members in that order
+-- and omits an absent one, so a refusal's body is `{}`.
+const response_specs : List MemberSpec =
+  Cons
+    MemberSpec
+    (MkMemberSpec version_key MemberOptional ShapeNatural)
+    (Cons MemberSpec (MkMemberSpec value_key MemberOptional ShapeAny) (Nil MemberSpec))
 
-fn member (name : Wire) (value : JsonText) : Member = mk_pair Wire JsonText name value
+fn response_body (version : Decoded) (value : Decoded) : Wire =
+  encode_body response_specs (Cons Decoded version (Cons Decoded value (Nil Decoded)))
 
-fn version_body (version : Int) (fields : List Member) : Wire =
-  render
-    (TextObject (Cons Member (member version_key (TextNumber (version_text version))) fields))
+fn version_only (version : Nat) : Wire = response_body (Present (natural_value version)) Absent
 
 data Answer = Respond Status Wire | Commit Wire JsonText
 
-const error_body : Wire = render (TextObject (Nil Member))
-
-fn error_answer (status : Status) : Answer = Respond status error_body
+fn error_answer (status : Status) : Answer = Respond status (response_body Absent Absent)
 
 fn get_key (key : Wire) (entries : Store) : Answer =
   match find_key key entries {
     None ↦ error_answer Missing;
     Some (MkEntry _ version value) ↦
-      Respond Success (version_body version (Cons Member (member value_key value) (Nil Member)))
+      Respond Success (response_body (Present (natural_value version)) (Present value))
   }
 
-fn current_version (key : Wire) (entries : Store) : Int =
+fn current_version (key : Wire) (entries : Store) : Nat =
   match find_key key entries {
-    None ↦ 0;
+    None ↦ Zero;
     Some (MkEntry _ version _) ↦ version
   }
 
 fn apply_write (key : Wire) (value : JsonText) (entries : Store) : Store =
-  set_key key (MkEntry key (add_int (current_version key entries) (1 : Int)) value) entries
+  set_key key (MkEntry key (Suc (current_version key entries)) value) entries
 
 fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
   match read_put wire {
@@ -483,8 +483,8 @@ fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
       let current =
         current_version key entries
       in
-        match wire_eq expected (version_text current) {
-          False ↦ Respond Stale (version_body current (Nil Member));
+        match wire_eq expected (natural_digits current) {
+          False ↦ Respond Stale (version_only current);
           True ↦ Commit key value
         }
   }
@@ -748,7 +748,7 @@ fn refusal_wire (refusal : Refusal) : Wire =
       RefusedBodyTooLarge ↦ BodyTooLarge
     }
   in
-    reply status (render (TextObject (Nil Member)))
+    reply status (response_body Absent Absent)
 
 const File : Type = Resource ResourceKind.FsHandle
 
@@ -882,14 +882,15 @@ proc commit
     : HostIO AFull Handled
     visits [FS] =
   match to_host (encode_record (encode_write key value)) {
-    None ↦ respond (Running entries offset False) LogFailure error_body;
+    None ↦ respond (Running entries offset False) LogFailure (response_body Absent Absent);
     Some octets ↦
       let
         bytes = list_to_bytes octets;
         size = bytes_length bytes
       in
         match leq_int size log_capacity {
-          False ↦ respond (Running entries offset False) LogFailure error_body;
+          False ↦
+            respond (Running entries offset False) LogFailure (response_body Absent Absent);
           True ↦
             host_bind
               AFull
@@ -898,7 +899,11 @@ proc commit
               (append_synced file buffer offset bytes)
               (λdurable.
                 match durable {
-                  False ↦ respond (Running entries offset True) LogFailure error_body;
+                  False ↦
+                    respond
+                      (Running entries offset True)
+                      LogFailure
+                      (response_body Absent Absent);
                   True ↦
                     let updated =
                       apply_write key value entries
@@ -906,7 +911,7 @@ proc commit
                       respond
                         (Running updated (add_int offset size) False)
                         Success
-                        (version_body (current_version key updated) (Nil Member))
+                        (version_only (current_version key updated))
                 })
         }
   }

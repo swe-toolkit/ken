@@ -11523,6 +11523,8 @@ mod cat_protocol_encoding_public_export_tests {
                 "incomplete_prefix",
                 "octet_eq_self",
                 "octet_eq_sound",
+                "octets_eq_self",
+                "octets_eq_sound",
                 "decode_within_agrees",
                 "decode_within_refuses",
                 "decode_within_fits",
@@ -11745,15 +11747,17 @@ mod cat_serialization_public_export_tests {
     /// SOURCE: spec/50-stdlib/71-serialization.md §4.1 and §4.3 (the public
     /// types, `export` lists, `decode_body`, the law vocabulary and the two
     /// completion laws; `Member` is not an export, and the decoder, private
-    /// predicates, proof steps and witnesses are private).
+    /// predicates, proof steps and witnesses are private) and §4.5 (the
+    /// encoder, its three predicates, the natural spelling and the three
+    /// completion laws; the spelling carrier and its steps are private).
     /// PROMISE CLASS: transition sentinel; a future member-decoding API
     /// extension must update this roster with the deliberate new names.
     /// MEASURED: after roots-loading JsonMembers, its owning-file public
     /// table and resolver export table list exactly the §4 names, and the
     /// file declares no other public module.
-    /// CLAIMED: no decoder step, occurrence, private predicate, proof
-    /// lemma, witness, octet constant, re-export of an imported provider
-    /// name or export alias is published by JsonMembers.
+    /// CLAIMED: no decoder or encoder step, occurrence, private predicate,
+    /// spelling carrier, proof lemma, witness, octet constant, re-export of
+    /// an imported provider name or export alias is published by JsonMembers.
     /// THE GAP: the cat_serialization_json_members integration test
     /// separately checks the client imports, the owned checked laws and the
     /// §4.4 rows.
@@ -11796,6 +11800,16 @@ mod cat_serialization_public_export_tests {
                 "body_law",
                 "decode_body_sound",
                 "decode_body_complete",
+                "encode_body",
+                "value_fits",
+                "fits",
+                "distinct_names",
+                "natural_digits",
+                "natural_value",
+                "digits_value",
+                "encode_body_round_trip",
+                "natural_fits",
+                "natural_digits_value",
             ],
         );
     }

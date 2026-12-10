@@ -18,7 +18,7 @@ use crate::env::{
 };
 use crate::error::{KernelError, KernelResult};
 use crate::inductive::{
-    build_all_support_decl, check_positivity, check_support_positivity, method_type,
+    build_all_support_decl, check_positivity, check_support_positivity, method_type_in,
 };
 use crate::subst::{apply_args, subst0, subst_levels, subst_outer, subst_tel, weaken};
 use crate::term::{GlobalId, Level, LevelVar, Term};
@@ -700,7 +700,7 @@ fn infer_elim(
         )));
     }
     for (k, m) in methods.iter().enumerate() {
-        let mt = method_type(env, ind, k, motive, params, level_args)?;
+        let mt = method_type_in(env, ctx, ind, k, motive, params, level_args)?;
         check(env, ctx, m, &mt)?;
     }
 

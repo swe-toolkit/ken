@@ -1524,6 +1524,12 @@ struct NativeLoweringPlanCollector {
     bracket_constructor: Option<StableSymbol>,
     pending_brackets: BTreeMap<(StableSymbol, u32), PendingBracketMark>,
     consumed_brackets: BTreeMap<(StableSymbol, u32), BoundBracketMark>,
+    /// Finalizer key -> its region's Acquire key, both by checked identity
+    /// `(owner, checked Constructor node id)`. Written once by
+    /// `with_bracket_regions` and never changed by consumption, unlike
+    /// `pending_brackets`, so a reroute gate that reads it decides the same
+    /// way in both erasure passes and at any point in a pass.
+    bracket_acquire_of: BTreeMap<(StableSymbol, u32), (StableSymbol, u32)>,
     recursive_invocations: BTreeMap<(StableSymbol, u64), CheckedRecursiveInvocationSeed>,
     consumed_recursive_invocations: BTreeSet<u64>,
     next_recursive_ordinal: BTreeMap<StableSymbol, u64>,
@@ -1722,6 +1728,7 @@ impl NativeLoweringPlanCollector {
             bracket_constructor: None,
             pending_brackets: BTreeMap::new(),
             consumed_brackets: BTreeMap::new(),
+            bracket_acquire_of: BTreeMap::new(),
             recursive_invocations,
             consumed_recursive_invocations: BTreeSet::new(),
             next_recursive_ordinal: BTreeMap::new(),
@@ -1768,6 +1775,7 @@ impl NativeLoweringPlanCollector {
                 finalizer_path: region.finalizer_paths[0].clone(),
             };
             let key = (region.owner.clone(), region.acquire_constructor_node_id);
+            let acquire_key = key.clone();
             if self.pending_brackets.insert(key, acquire).is_some() {
                 return Err(expression_lowering_error(
                     &region.owner,
@@ -1782,6 +1790,7 @@ impl NativeLoweringPlanCollector {
                 .zip(&region.finalizer_paths)
             {
                 let key = (region.owner.clone(), node_id);
+                self.bracket_acquire_of.insert(key.clone(), acquire_key.clone());
                 let finalizer = PendingBracketMark {
                     region: region.clone(),
                     role: ken_runtime::CheckedBracketMarkRole::Finalizer,
@@ -1798,6 +1807,34 @@ impl NativeLoweringPlanCollector {
             }
         }
         Ok(self)
+    }
+
+    /// True iff `scrutinee` holds a registered Finalizer for `owner` whose
+    /// region's Acquire node is not also in `scrutinee`: lowering it in
+    /// direct style would split that region, sending its release to the
+    /// static Effect route while its acquire stays outside.
+    fn scrutinee_splits_region(
+        &self,
+        owner: &StableSymbol,
+        scrutinee: &CheckedCoreBodyTerm,
+    ) -> bool {
+        if self.bracket_acquire_of.is_empty() {
+            return false;
+        }
+        let mut nodes = BTreeSet::new();
+        checked_subterm_any(scrutinee, &mut |subterm| {
+            if let CheckedCoreBodyTerm::ConstructorReference(constructor) = subterm {
+                if let Some(node_id) = constructor.checked_node_id {
+                    nodes.insert((owner.clone(), node_id));
+                }
+            }
+            false
+        });
+        nodes.iter().any(|node| {
+            self.bracket_acquire_of
+                .get(node)
+                .is_some_and(|acquire| !nodes.contains(acquire))
+        })
     }
 
     fn consume_bracket_constructor(
@@ -4501,6 +4538,51 @@ fn refuse_unperformed_host_answer(
     Ok(())
 }
 
+/// The Ret branch of a left-nested host bind `bind (bind m k) f` whose
+/// discarded Vis branch is exactly `λop. λcont. λih. Vis .. op ih`: it
+/// re-emits its own operation (de Bruijn index 2) and recursive hypothesis
+/// (index 0) and nothing else. Keyed on checked shape and `spine` only, so
+/// the classification and performed passes decide alike. Any other shape is
+/// `None` and keeps its current route.
+fn left_nested_bind_ret_branch(
+    view: &checked_core::CheckedCoreMatchView,
+    spine: &CheckedHostSpineV1,
+) -> Option<usize> {
+    if view.branches.len() != 2 {
+        return None;
+    }
+    let mut ret = None;
+    for (index, branch) in view.branches.iter().enumerate() {
+        if branch.constructor.symbol == spine.ret {
+            if branch.constructor.argument_count != 1
+                || !branch.constructor.recursive_positions.is_empty()
+            {
+                return None;
+            }
+            ret = Some(index);
+        } else if branch.constructor.symbol == spine.vis {
+            let mut body: &CheckedCoreBodyTerm = &branch.method;
+            for _ in 0..3 {
+                let CheckedCoreBodyTerm::Lambda { body: inner, .. } = body else {
+                    return None;
+                };
+                body = inner;
+            }
+            let (constructor, args) = constructor_application_spine(body)?;
+            if constructor.symbol != spine.vis
+                || args.len() < 2
+                || !matches!(args[args.len() - 2], CheckedCoreBodyTerm::Variable { de_bruijn_index: 2 })
+                || !matches!(args[args.len() - 1], CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 })
+            {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    ret
+}
+
 fn lower_checked_host_computation(
     term: &CheckedCoreBodyTerm,
     declarations: &BTreeMap<StableSymbol, checked_core::CheckedCoreDeclarationBodyView>,
@@ -4601,6 +4683,67 @@ fn lower_checked_host_computation(
     if let CheckedCoreBodyTerm::Match(view) = term {
         reject_level_args_for_family(root, &view.level_args, semantic, &view.family_symbol)?;
         let computational = match_uses_computational_recursive_hypothesis(view, root)?;
+        // Left-nested bind: lower the inner bind in direct style, so its bare
+        // recursive hypothesis takes the checked host Vis-continuation route
+        // instead of escaping as data, then bind the Ret payload. Only a
+        // scrutinee that is a match on the outer view's own family (checked
+        // identity) is a bind of a bind; a data case-split whose arms are host
+        // computations keeps main's selected-pending-call route. A scrutinee
+        // that holds a region's Finalizer but not its Acquire keeps the data
+        // route: in direct style that release would reach the static Effect
+        // route outside its acquire. A whole region in the scrutinee reroutes;
+        // its Acquire then takes the static acquire route.
+        let left_nested_ret = match native_plans.as_deref() {
+            Some(plans)
+                if computational
+                    && matches!(&*view.scrutinee,
+                        CheckedCoreBodyTerm::Match(inner) if inner.family_symbol == view.family_symbol) =>
+            {
+                left_nested_bind_ret_branch(view, spine)
+                    .filter(|_| !plans.scrutinee_splits_region(&owner, &view.scrutinee))
+            }
+            _ => None,
+        };
+        if let (Some(ret_branch), Some(plans)) = (left_nested_ret, native_plans.as_deref_mut()) {
+            // Retire first, so the per-owner match ordinals are unchanged.
+            plans.retire_performed_bind_match(&owner, view)?;
+            let mut scrutinee_path = path.to_vec();
+            scrutinee_path.push(0);
+            let call = lower_checked_host_computation(
+                &view.scrutinee,
+                declarations,
+                semantic,
+                stack,
+                root,
+                context_depth,
+                spine,
+                branch_remap,
+                &scrutinee_path,
+                native_plans.as_deref_mut(),
+                parent_oriented_frame,
+            )?;
+            let branch = &view.branches[ret_branch];
+            let method =
+                peel_match_branch_method(&branch.method, 1, root, &branch.constructor.symbol)?;
+            let remap =
+                branch_remap.cloned().unwrap_or_default().enter_match(1, 0, computational, Vec::new());
+            let mut body_path = path.to_vec();
+            body_path.extend([1, ret_branch as u64]);
+            let body = lower_checked_host_computation(
+                method,
+                declarations,
+                semantic,
+                stack,
+                root,
+                context_depth + 1,
+                spine,
+                Some(&remap),
+                &body_path,
+                native_plans.as_deref_mut(),
+                parent_oriented_frame,
+            )?;
+            return Ok(RuntimeExpr::Let { value: Box::new(call), body: Box::new(body) });
+        }
         if let Some(plans) = native_plans.as_deref_mut() {
             let mut scrutinee_path = path.to_vec();
             scrutinee_path.push(0);
@@ -8551,6 +8694,75 @@ fn reject_level_args(
             "level_arguments_unsupported",
             "runtime expression lowering does not instantiate level-polymorphic direct calls",
         ))
+    }
+}
+
+/// Whether `predicate` holds for `term` or any checked subterm of it. Every
+/// runtime child is visited; erased and type-level children carry no checked
+/// Constructor node.
+fn checked_subterm_any(
+    term: &CheckedCoreBodyTerm,
+    predicate: &mut impl FnMut(&CheckedCoreBodyTerm) -> bool,
+) -> bool {
+    if predicate(term) {
+        return true;
+    }
+    match term {
+        CheckedCoreBodyTerm::Variable { .. }
+        | CheckedCoreBodyTerm::IntegerLiteral { .. }
+        | CheckedCoreBodyTerm::DirectDeclarationCall { .. }
+        | CheckedCoreBodyTerm::RecursiveDeclarationCall(_)
+        | CheckedCoreBodyTerm::ImportedDeclarationCall(_)
+        | CheckedCoreBodyTerm::PrimitiveLiteral(_)
+        | CheckedCoreBodyTerm::ConstructorReference(_)
+        | CheckedCoreBodyTerm::ErasedConstructorArgument { .. }
+        | CheckedCoreBodyTerm::CarriedTypeArgument { .. }
+        | CheckedCoreBodyTerm::ErasedOmegaSubterm
+        | CheckedCoreBodyTerm::Unreachable => false,
+        CheckedCoreBodyTerm::PrimitiveApplication(view) => view
+            .arguments
+            .iter()
+            .any(|argument| checked_subterm_any(argument, predicate)),
+        CheckedCoreBodyTerm::Lambda { body, .. } => checked_subterm_any(body, predicate),
+        CheckedCoreBodyTerm::Application { function, argument } => {
+            checked_subterm_any(function, predicate) || checked_subterm_any(argument, predicate)
+        }
+        CheckedCoreBodyTerm::Let { value, body, .. } => {
+            checked_subterm_any(value, predicate) || checked_subterm_any(body, predicate)
+        }
+        CheckedCoreBodyTerm::Match(view) => {
+            checked_subterm_any(&view.scrutinee, predicate)
+                || view
+                    .branches
+                    .iter()
+                    .any(|branch| checked_subterm_any(&branch.method, predicate))
+        }
+        CheckedCoreBodyTerm::StructuralPair { first, second } => {
+            checked_subterm_any(first, predicate) || checked_subterm_any(second, predicate)
+        }
+        CheckedCoreBodyTerm::StructuralFirstProjection(pair)
+        | CheckedCoreBodyTerm::StructuralSecondProjection(pair) => {
+            checked_subterm_any(pair, predicate)
+        }
+        CheckedCoreBodyTerm::RecordSigmaConstruction(view) => {
+            view.fields.iter().any(|field| match field {
+                checked_core::CheckedCoreRecordSigmaFieldValue::Runtime { value, .. } => {
+                    checked_subterm_any(value, predicate)
+                }
+                checked_core::CheckedCoreRecordSigmaFieldValue::Erased { .. } => false,
+            })
+        }
+        CheckedCoreBodyTerm::RecordSigmaProjection(view) => {
+            checked_subterm_any(&view.base, predicate)
+        }
+        CheckedCoreBodyTerm::DictionaryConstruction(view) => {
+            view.fields.iter().any(|field| match field {
+                checked_core::CheckedCoreDictionaryFieldValue::Runtime { value, .. } => {
+                    checked_subterm_any(value, predicate)
+                }
+                checked_core::CheckedCoreDictionaryFieldValue::Erased { .. } => false,
+            })
+        }
     }
 }
 

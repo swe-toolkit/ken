@@ -3152,7 +3152,11 @@ fn prepare_native_program_from_elaborated(
         .metadata
         .trusted_base_delta
         .retain(|symbol, _| runtime_targets.contains(symbol));
+    #[cfg(test)]
+    let normalized_host_view = (Box::new(normalized_host_package), normalized_body_view_selection);
     Ok(NativeProgramPreparationV1 {
+        #[cfg(test)]
+        normalized_host_view,
         package: Box::new(package),
         plan: Box::new(plan),
         plan_bytes: plan_bytes_retained,
@@ -3183,6 +3187,8 @@ fn prepare_native_program_from_elaborated(
 /// the final output only after emission succeeds.
 #[derive(Clone, Debug)]
 pub struct NativeProgramPreparationV1 {
+    #[cfg(test)]
+    normalized_host_view: (Box<CheckedCorePackage>, CheckedCoreBodyViewSelection),
     package: Box<CheckedCorePackage>,
     plan: Box<NativeEntrypointPlanV1>,
     plan_bytes: Vec<u8>,
@@ -3218,6 +3224,13 @@ impl NativeProgramPreparationV1 {
     #[cfg(test)]
     pub(crate) fn checked_package_for_test(&self) -> &CheckedCorePackage {
         &self.package
+    }
+
+    #[cfg(test)]
+    pub(crate) fn normalized_host_body_view_input_for_test(
+        &self,
+    ) -> (&CheckedCorePackage, &CheckedCoreBodyViewSelection) {
+        (&self.normalized_host_view.0, &self.normalized_host_view.1)
     }
 
     #[cfg(test)]
@@ -3433,6 +3446,8 @@ fn emit_native_program_preparation(
         open_obligation_reports,
         bracket_regions: _,
         resolution_report: _,
+        #[cfg(test)]
+        normalized_host_view: _,
     } = preparation;
     let package = *package;
     let plan = *plan;
@@ -7943,7 +7958,7 @@ proc main
     #[test]
     fn open_parameterized_lifted_ih_refuses_nat_and_function_motives() {
         use crate::erasure::{erase_checked_core_package_for_target, ErasureError};
-        use ken_kernel::{declare_def, inductive::method_type, Level};
+        use ken_kernel::{declare_def, inductive::method_type_in, Level};
 
         let pkg = "open_lifted_ih";
         let mut env = ElabEnv::new().expect("prelude");
@@ -7962,6 +7977,8 @@ proc main
             id: env.globals["Zero"],
             level_args: vec![],
         };
+        let mut method_ctx = Context::new();
+        method_ctx.extend_tel(&[type0.clone(), type0.clone(), rose_type(Term::var(1), Term::var(0))]);
         let params = [Term::var(2), Term::var(1)]; // Γ = [a, b, r]
         let instance = rose_type(params[0].clone(), params[1].clone());
         for function_result in [false, true] {
@@ -7976,12 +7993,14 @@ proc main
             );
             let family = env.env.inductive(rose).expect("kernel Rose");
             let Term::Pi(leaf_field, _) =
-                method_type(&env.env, family, 0, &motive, &params, &[]).expect("Leaf method")
+                method_type_in(&env.env, &method_ctx, family, 0, &motive, &params, &[])
+                    .expect("Leaf method")
             else {
                 panic!("Leaf binds a field of type a")
             };
             let Term::Pi(branch_field, ih_pi) =
-                method_type(&env.env, family, 1, &motive, &params, &[]).expect("Branch method")
+                method_type_in(&env.env, &method_ctx, family, 1, &motive, &params, &[])
+                    .expect("Branch method")
             else {
                 panic!("Branch binds the nested Sigma field")
             };

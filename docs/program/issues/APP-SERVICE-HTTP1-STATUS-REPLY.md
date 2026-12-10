@@ -6,7 +6,7 @@ owner: ergo
 size: M
 tier: T2
 gate: architect
-depends_on: [APP-SERVICE-WIRE-TO-HOST-STACK, SPEC-DATA-JSON-BODY-DECODE]
+depends_on: [APP-SERVICE-WIRE-TO-HOST-STACK, SPEC-DATA-JSON-BODY-DECODE, SPEC-PROTOCOL-HTTP1-STATUS-REPLY]
 blocks: []
 github: null
 origin: "L3b successor to APP-SERVICE-WIRE-TO-HOST-STACK. docs/PRACTICAL-CATALOG-STEWARD-BRIEFING.md, Proposed Steward action 3 (duplicate glue first); docs/program/06-catalog-campaign.md, Ring roles (a second endpoint tests a shared interface). Measured duplication on main 101b67576. Steward-framed."
@@ -48,6 +48,14 @@ file_service are the two clients.
   roster, the Spec enclave writes that roster text first, as a spec
   child of this node.
 
+**AC-0 ruled (Architect `evt_4w187dxr0xrhp`).** The home is
+`Protocol.Http1.Message` only. Each client proves its field list once,
+for example `json_fields_ok : reply_fields_ok json_fields = (Proved,
+Proved)`, or the theorem for `Nil Field`; `const` is rejected for this
+proof (E0038). kv domain statuses may stay and map to `ReplyStatus`. The
+roster text is the spec child `SPEC-PROTOCOL-HTTP1-STATUS-REPLY`, which
+lands first.
+
 ## Deliverable
 
 1. The shared status reply and refusal mapping, in the home that AC-0
@@ -66,8 +74,10 @@ file_service are the two clients.
 - **AC-2.** `git grep -n 'render_response\|MkResponse' examples/` is
   empty. `git grep -n 'RefusedHeadTooLarge' examples/` shows no local
   match arm.
-- **AC-3.** Mutation: change the code for 413 in the shared mapping.
-  The 413 rows of both services turn red. Restore afterwards.
+- **AC-3.** Mutation: change the code for 413 in the shared mapping to
+  another admitted code such as 414 (not 204, 205 or 304, which fail
+  package checking first). The 413 rows of both services turn red.
+  Restore afterwards.
 
 ## Stop conditions
 

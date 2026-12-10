@@ -1,57 +1,61 @@
 ---
 id: RT-NATIVE-BRACKETED-CLOCK-SLEEP-PARITY
-title: "A clock sleep inside a counter bracket (probe c1) still refuses N0003 natively: the carried resume of a planned Vis K whose result path crosses a planned CarrierWord join has no route. Design and build that carried resume so c1 runs native with interpreter parity"
+title: "Pin probe c1 (a clock sleep inside a counter bracket) as a durable native/interpreter parity row, tied by a single-mechanism revert to the N0003 seat refusal it used to hit"
 status: ready
 owner: runtime
-size: M
-tier: T1
+size: S
+tier: T2
 gate: architect
 depends_on: [RT-NATIVE-EVENT-COUNTER-TIMER-PARITY]
 blocks: []
 github: null
-origin: "Architect ruling evt_74ny2k3qyw34v (missing capability, not a fourth edit on EVENT-COUNTER); Steward recut evt_5tffrbbwg81rm item 2, narrowed to c1. Steward-filed per COORDINATION section 2."
+origin: "Architect ruling evt_74ny2k3qyw34v; Steward recut evt_5tffrbbwg81rm item 2, narrowed to c1. Recut test-only after Architect D0 premise return evt_3489zn52vm19m: c1 already passes native on main 7d738e3c0. Steward-filed per COORDINATION section 2."
 ---
 
-# Carried resume across a planned CarrierWord join
+# Pin c1 as a paired row and tie it to its mechanism
 
 ## Objective
 
-The c1 probe (a `ClockSleepUntil` inside a counter bracket) native-builds
-and runs with the same stdout, stderr and status as `ken run`.
+The c1 probe (a `ClockSleepUntil` inside a counter bracket) stays native
+with the same stdout, stderr and status as `ken run`, guarded by a durable
+row whose failure mode is the old N0003 seat refusal.
 
-## Settled inputs (EVENT-COUNTER increment C; anchors re-checked at release)
+## Settled inputs (Architect D0 return `evt_3489zn52vm19m`)
 
-- **The refused path.** B2's exact path `[(S990,0),(S790,1)]`. The
-  predicate is keyed on planned join tokens, so a ComputationalMatch
-  counts, not only an ordinary Match or If.
-- **Prefusion groups.** B4 measured three Single-over-CarrierWord
-  prefusion groups, with one refusal observed.
-- **Nearest existing drive.** The S986 relay membership.
-- **What C already carries.** The carried ClockSleepUntil deadline
-  reader, the bare Sleep matcher and the AC-0a owner-planted endpoint.
-  The periodic timer row passes without this WP.
+- **c1 already passes on main.** Measured on `7d738e3c0` (1/1, two runs),
+  `1fb134288` and `7d345c485` (EC C r1 as landed). At `4f291a818` the same
+  harness gives N0003 at the detached-result seat: "a projected causal call
+  reached the detached-result seat with a unit result that is not a
+  specialized constructor".
+- **Fixture.** `4f291a818:crates/ken-cli/tests/fixtures/px12_clock_sleep_in_counter_bracket.ken`,
+  copied byte-for-byte. Main has no copy.
+- **Discharging mechanism unnamed.** Read-only candidates: the checked-IH /
+  KCallPlacement transport (core.rs ~13468); `handler_resumption_at_vis`
+  with `PlannedResumptionExecution::Transfer` (resumptions.rs:196); relay
+  drive pairs (responses/relay_settlement.rs:262).
 
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
 ## Scope
 
-The carried resume route for this shape, with c1 restored as a paired
-row (its fixture was dropped from increment C). No timer or clock
-behavior change.
+Test-only: the fixture and one row in
+`crates/ken-cli/tests/px12_readiness_wait.rs`. No production change.
 
 ## Acceptance
 
-- **AC-0 (D0, Architect, before code).** Design the carried resume of a
-  planned Vis K across a planned CarrierWord join, from the inputs above.
-  Name the edit set and the mutation.
-- **AC-1.** c1 as a paired row, exec = run with identical stdout, stderr
-  and status. Reverting the route returns c1 to N0003; restore it
-  byte-identically.
-- **AC-2.** Each touched package target passes by name, and Full CI is
-  green on the exact candidate.
+- **AC-1.** Row `clock_sleep_inside_counter_bracket_matches_both_lanes`
+  (body and MEASURED/CLAIMED/GAP comment as in `evt_3489zn52vm19m`) calls
+  `assert_native_parity` on the fixture and passes.
+- **AC-2 (scratch mutation).** On main, name the one mechanism that carries
+  S990/S963 for c1 past the seat. Its single revert turns c1 red with N0003
+  at the seat message above; restore it byte-identically. The cross-commit
+  observation (red at `4f291a818`, green on main) does not substitute.
+- **AC-3.** The touched package target passes by name, and Full CI is green
+  on the exact candidate.
 
 ## Stop conditions
 
-- The route needs a kernel, surface or new operation change, or a new
-  runtime value representation. Return to the Architect.
+- No single-mechanism revert yields that N0003: stop and report to the
+  Architect.
+- Any production change appears necessary: return to the Architect.

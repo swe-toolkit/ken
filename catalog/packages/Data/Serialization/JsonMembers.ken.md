@@ -2,7 +2,8 @@
 
 Decode a whole JSON body into the object members an endpoint declares, each
 with a presence and a value shape, or say which member or which part of the
-document is at fault.
+document is at fault. Encode a response body from the same declarations, with
+a proof that it decodes back.
 
 ## Contents
 
@@ -31,18 +32,33 @@ refusal to its own.
 
 ## Definition
 
-The package reads documents with `Data.Serialization.JsonText` and compares
-names with Varint's shared `octet_eq`. `is_white` is JsonText's test for
-the four JSON whitespace octets. `IsTrue`, `bool_not`, `bool_or`, `or_left`
-and `or_right` come from the lawful classes, `list_eq` compares names, and
-`sym` carries the proofs.
+The package reads and renders documents with `Data.Serialization.JsonText`
+and compares names with Varint's shared `octet_eq`. `is_white` is
+JsonText's test for the four JSON whitespace octets, and `read_render` and
+`text_well_formed` carry the encoder's round trip. The Boolean operations
+and their eliminations come from the lawful classes, `list_eq` compares
+names, `list_append`, `add` and `mul` build and read decimal spellings, and
+`sym`, `cong` and `trans` carry the proofs.
 
 ```ken
-import Core.Classes.LawfulClasses (IsTrue, bool_not, bool_or, or_left, or_right)
+import Core.Classes.LawfulClasses
+  (IsTrue,
+    bool_and,
+    bool_not,
+    bool_or,
+    or_left,
+    or_right,
+    and_cases,
+    and_true,
+    bool_false_of_not_true)
 
 import Core.Logic.Compare (list_eq)
 
-import Core.Logic.Transport (sym)
+import Core.Logic.Transport (cong, sym, trans)
+
+import Data.Collections.Derived (list_append)
+
+import Data.Numeric.Nat.Arithmetic (add, mul)
 
 import Data.Serialization.JsonText
   (JsonText,
@@ -57,9 +73,12 @@ import Data.Serialization.JsonText
     TextUnexpected,
     read,
     number_has_marker,
-    is_white)
+    is_white,
+    render,
+    read_render,
+    text_well_formed)
 
-import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq, octet_eq_self)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq, octets_eq_self, octets_eq_sound)
 ```
 
 ### Declarations and results
@@ -701,12 +720,8 @@ finds an undeclared name that occurs or proves `all_declared`, with
 `occurrence_sound` shows that `occurrence` reports the members truly,
 `one_sound` turns that report into the declaration's law, and
 `cons_sound` combines it with the rest; `refusal_later` lifts a refusal
-from a later declaration to the whole list.
-
-`octets_eq_self` says that a name equals itself under `list_eq`. It rewrites
-the head comparison with `J`, using Varint's `octet_eq_self`, because
-`list_eq` matches on that comparison's result. RecordLog and Route keep
-private copies of the same lemma.
+from a later declaration to the whole list. Where a step compares a name
+with itself, Varint's `octets_eq_self` says the comparison is `True`.
 
 ```ken
 theorem read_sound
@@ -1072,23 +1087,6 @@ theorem sole_map_step
   match hit {
     True ↦ λs. (f_here s.1, s.2);
     False ↦ λs. f_later s
-  }
-
-theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True =
-  match xs {
-    Nil ↦ Proved;
-    Cons x rest ↦
-      J
-        (λb _.
-          Equal
-            Bool
-            (match b {
-              True ↦ list_eq Octet octet_eq rest rest;
-              False ↦ False
-            })
-            True)
-        (octets_eq_self rest)
-        (sym Bool (octet_eq x x) True (octet_eq_self x))
   }
 
 theorem some_later (hit : Bool) (later : Omega) : later → some_step hit later =
@@ -2030,6 +2028,1022 @@ theorem witness_natural_refuses_exponent
   Refl
 ```
 
+### Encoding a body
+
+`encode_body specs values` renders one object member per `Present v`, in
+declaration order, named by its declaration; an `Absent` writes nothing.
+Encoding is total, as `render` is. Its round trip needs two facts about the
+input, both decidable: `distinct_names specs` says no two declarations share
+a name, and `fits specs values` says the lists have the same length, each
+`Present v` is well formed and passes its declaration's shape
+(`value_fits`), and each `Absent` stands at an optional declaration.
+
+`natural_digits n` is the canonical decimal spelling of `n`: no sign, no
+leading zero, no fraction or exponent. `natural_value n` wraps it as a JSON
+number. `natural_fits` says it passes `ShapeNatural` and is well formed, and
+`natural_digits_value` says that reading the spelling's ASCII digits back
+gives `n`.
+
+```ken
+pub fn encode_body (specs : List MemberSpec) (values : List Decoded) : List Octet =
+  render (TextObject (encode_members specs values))
+
+pub fn value_fits (shape : MemberShape) (v : JsonText) : Bool =
+  bool_and (text_well_formed v) (shape_ok shape v)
+
+pub fn fits (specs : List MemberSpec) (values : List Decoded) : Bool =
+  match specs {
+    Nil ↦
+      match values {
+        Nil ↦ True;
+        Cons d dt ↦ False
+      };
+    Cons s rest ↦
+      match values {
+        Nil ↦ False;
+        Cons d dt ↦ bool_and (decoded_fits s d) (fits rest dt)
+      }
+  }
+
+pub fn distinct_names (specs : List MemberSpec) : Bool =
+  match specs {
+    Nil ↦ True;
+    Cons s rest ↦ bool_and (bool_not (declared (spec_name s) rest)) (distinct_names rest)
+  }
+
+pub theorem encode_body_round_trip
+      (specs : List MemberSpec)
+      (values : List Decoded)
+      (distinct : IsTrue (distinct_names specs))
+      (fitting : IsTrue (fits specs values))
+    : Equal Decoding
+        (decode_body specs (encode_body specs values))
+        (Ok BodyRefusal (List Decoded) values) =
+  decode_body_complete
+    specs
+    (encode_body specs values)
+    (encode_members specs values)
+    (Nil Octet)
+    values
+    (encoded_reads (encode_members specs values) (encoded_well_formed specs values fitting))
+    Proved
+    (encoded_declared specs values)
+    (encoded_agree (Nil Member) specs values Proved distinct fitting)
+
+pub fn natural_digits (n : Nat) : List Octet = spelling (decimal_of n)
+
+pub fn natural_value (n : Nat) : JsonText = TextNumber (natural_digits n)
+
+pub fn digits_value (ds : List Octet) : Nat =
+  match ds {
+    Nil ↦ Zero;
+    Cons o rest ↦ digits_from (octet_digit o) rest
+  }
+
+pub theorem natural_fits (n : Nat) : IsTrue (value_fits ShapeNatural (natural_value n)) =
+  spelling_fits (decimal_of n)
+
+pub theorem natural_digits_value (n : Nat) : Equal Nat (digits_value (natural_digits n)) n =
+  trans
+    Nat
+    (digits_value (spelling (decimal_of n)))
+    (decimal_value (decimal_of n))
+    n
+    (spelling_value (decimal_of n))
+    (decimal_of_value n)
+```
+
+The encoder's private parts. `encode_member` writes one declaration's
+member, if any. `decoded_fits` is one position of `fits`.
+
+```ken
+fn encode_members (specs : List MemberSpec) (values : List Decoded) : List Member =
+  match specs {
+    Nil ↦ Nil Member;
+    Cons s rest ↦
+      match values {
+        Nil ↦ Nil Member;
+        Cons d dt ↦ encode_member (spec_name s) d (encode_members rest dt)
+      }
+  }
+
+fn encode_member (name : Name) (d : Decoded) (later : List Member) : List Member =
+  match d {
+    Present v ↦ Cons Member (mk_pair (List Octet) JsonText name v) later;
+    Absent ↦ later
+  }
+
+fn optional_ok (presence : MemberPresence) : Bool =
+  match presence {
+    MemberRequired ↦ False;
+    MemberOptional ↦ True
+  }
+
+fn decoded_fits (s : MemberSpec) (d : Decoded) : Bool =
+  match s {
+    MkMemberSpec name presence shape ↦
+      match d {
+        Present v ↦ value_fits shape v;
+        Absent ↦ optional_ok presence
+      }
+  }
+```
+
+The decimal spelling. A positive `Numeral` keeps its low digits least
+significant first and its leading digit apart, so the leading digit is never
+zero. `decimal_of` counts up from `DecZero` with `inc`; `bump` adds one to
+the low digits and says whether it carried into the leading digit, and
+`raise` takes the carry, growing the number by one digit after a `9`.
+`spelling` writes the leading digit and then the low digits most significant
+first. `digits_from` reads ASCII digits most significant first,
+independently of the encoder's digit table, and `decimal_value` is the value
+a `Numeral` denotes.
+
+```ken
+data NumDigit = D0 | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8 | D9
+
+data NumLead = L1 | L2 | L3 | L4 | L5 | L6 | L7 | L8 | L9
+
+data Numeral = DecZero | DecPos (List NumDigit) NumLead
+
+data Bump = NoCarry (List NumDigit) | Carry (List NumDigit)
+
+fn digit_octet (d : NumDigit) : Octet =
+  match d {
+    D0 ↦ MkOctet False False False False True True False False;
+    D1 ↦ MkOctet True False False False True True False False;
+    D2 ↦ MkOctet False True False False True True False False;
+    D3 ↦ MkOctet True True False False True True False False;
+    D4 ↦ MkOctet False False True False True True False False;
+    D5 ↦ MkOctet True False True False True True False False;
+    D6 ↦ MkOctet False True True False True True False False;
+    D7 ↦ MkOctet True True True False True True False False;
+    D8 ↦ MkOctet False False False True True True False False;
+    D9 ↦ MkOctet True False False True True True False False
+  }
+
+fn lead_digit (l : NumLead) : NumDigit =
+  match l {
+    L1 ↦ D1;
+    L2 ↦ D2;
+    L3 ↦ D3;
+    L4 ↦ D4;
+    L5 ↦ D5;
+    L6 ↦ D6;
+    L7 ↦ D7;
+    L8 ↦ D8;
+    L9 ↦ D9
+  }
+
+fn lead_octet (l : NumLead) : Octet = digit_octet (lead_digit l)
+
+fn shift (b : Bump) : Bump =
+  match b {
+    NoCarry r ↦ NoCarry (Cons NumDigit D0 r);
+    Carry r ↦ Carry (Cons NumDigit D0 r)
+  }
+
+fn bump (lows : List NumDigit) : Bump =
+  match lows {
+    Nil ↦ Carry (Nil NumDigit);
+    Cons d rest ↦
+      match d {
+        D0 ↦ NoCarry (Cons NumDigit D1 rest);
+        D1 ↦ NoCarry (Cons NumDigit D2 rest);
+        D2 ↦ NoCarry (Cons NumDigit D3 rest);
+        D3 ↦ NoCarry (Cons NumDigit D4 rest);
+        D4 ↦ NoCarry (Cons NumDigit D5 rest);
+        D5 ↦ NoCarry (Cons NumDigit D6 rest);
+        D6 ↦ NoCarry (Cons NumDigit D7 rest);
+        D7 ↦ NoCarry (Cons NumDigit D8 rest);
+        D8 ↦ NoCarry (Cons NumDigit D9 rest);
+        D9 ↦ shift (bump rest)
+      }
+  }
+
+fn raise (r : List NumDigit) (lead : NumLead) : Numeral =
+  match lead {
+    L1 ↦ DecPos r L2;
+    L2 ↦ DecPos r L3;
+    L3 ↦ DecPos r L4;
+    L4 ↦ DecPos r L5;
+    L5 ↦ DecPos r L6;
+    L6 ↦ DecPos r L7;
+    L7 ↦ DecPos r L8;
+    L8 ↦ DecPos r L9;
+    L9 ↦ DecPos (list_append NumDigit r (Cons NumDigit D0 (Nil NumDigit))) L1
+  }
+
+fn settle (b : Bump) (lead : NumLead) : Numeral =
+  match b {
+    NoCarry r ↦ DecPos r lead;
+    Carry r ↦ raise r lead
+  }
+
+fn inc (x : Numeral) : Numeral =
+  match x {
+    DecZero ↦ DecPos (Nil NumDigit) L1;
+    DecPos lows lead ↦ settle (bump lows) lead
+  }
+
+fn decimal_of (n : Nat) : Numeral =
+  match n {
+    Zero ↦ DecZero;
+    Suc m ↦ inc (decimal_of m)
+  }
+
+fn digits_onto (lows : List NumDigit) (acc : List Octet) : List Octet =
+  match lows {
+    Nil ↦ acc;
+    Cons d rest ↦ digits_onto rest (Cons Octet (digit_octet d) acc)
+  }
+
+fn spelling (x : Numeral) : List Octet =
+  match x {
+    DecZero ↦ Cons Octet (digit_octet D0) (Nil Octet);
+    DecPos lows lead ↦ Cons Octet (lead_octet lead) (digits_onto lows (Nil Octet))
+  }
+
+const nat_one : Nat = Suc Zero
+
+const nat_two : Nat = Suc nat_one
+
+const nat_four : Nat = Suc (Suc nat_two)
+
+const nat_eight : Nat = Suc (Suc (Suc (Suc nat_four)))
+
+const nat_ten : Nat = Suc (Suc nat_eight)
+
+fn bit_weight (b : Bool) (w : Nat) : Nat =
+  match b {
+    True ↦ w;
+    False ↦ Zero
+  }
+
+fn octet_digit (o : Octet) : Nat =
+  match o {
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
+      add
+        (bit_weight b0 nat_one)
+        (add (bit_weight b1 nat_two) (add (bit_weight b2 nat_four) (bit_weight b3 nat_eight)))
+  }
+
+fn digits_from (acc : Nat) (ds : List Octet) : Nat =
+  match ds {
+    Nil ↦ acc;
+    Cons o rest ↦ digits_from (add (mul nat_ten acc) (octet_digit o)) rest
+  }
+
+fn digit_nat (d : NumDigit) : Nat = octet_digit (digit_octet d)
+
+fn lead_nat (l : NumLead) : Nat = octet_digit (lead_octet l)
+
+fn value_from (lows : List NumDigit) (top : Nat) : Nat =
+  match lows {
+    Nil ↦ top;
+    Cons d rest ↦ add (mul nat_ten (value_from rest top)) (digit_nat d)
+  }
+
+fn decimal_value (x : Numeral) : Nat =
+  match x {
+    DecZero ↦ Zero;
+    DecPos lows lead ↦ value_from lows (lead_nat lead)
+  }
+
+fn carry_value (b : Bump) (top : Nat) : Nat =
+  match b {
+    NoCarry r ↦ value_from r top;
+    Carry r ↦ value_from r (Suc top)
+  }
+
+fn natural_ok (ds : List Octet) : Bool = value_fits ShapeNatural (TextNumber ds)
+```
+
+### Proof steps: encoding
+
+`encoded_agree` walks the declarations with the members already written,
+`pre`, in hand; `clear pre specs` says none of them is named by a
+declaration still to come. Its steps are `sole_after` and `none_after`,
+which step over `pre`, `sole_head`, and `encoded_none`, which shows that the
+members written after a declaration do not use its name. That last step
+needs `name_eq` to be symmetric, which Varint's `octets_eq_sound` gives.
+
+```ken
+theorem encoded_reads
+      (ms : List Member) (wf : IsTrue (text_well_formed (TextObject ms)))
+    : Equal
+        (Result TextError (Pair JsonText (List Octet)))
+        (read (render (TextObject ms)))
+        (Ok
+          TextError
+          (Pair JsonText (List Octet))
+          (mk_pair JsonText (List Octet) (TextObject ms) (Nil Octet))) =
+  trans
+    (Result TextError (Pair JsonText (List Octet)))
+    (read (render (TextObject ms)))
+    (read (list_append Octet (render (TextObject ms)) (Nil Octet)))
+    (Ok
+      TextError
+      (Pair JsonText (List Octet))
+      (mk_pair JsonText (List Octet) (TextObject ms) (Nil Octet)))
+    (cong
+      (List Octet)
+      (Result TextError (Pair JsonText (List Octet)))
+      (render (TextObject ms))
+      (list_append Octet (render (TextObject ms)) (Nil Octet))
+      read
+      (sym
+        (List Octet)
+        (list_append Octet (render (TextObject ms)) (Nil Octet))
+        (render (TextObject ms))
+        ((proof right_unit for list_append) Octet (render (TextObject ms)))))
+    (read_render (TextObject ms) (Nil Octet) wf Proved)
+
+theorem encoded_well_formed
+      (specs : List MemberSpec) (values : List Decoded)
+    : IsTrue (fits specs values)
+      → IsTrue (text_well_formed (TextObject (encode_members specs values))) =
+  match specs {
+    Nil ↦ λf. Proved;
+    Cons s rest ↦
+      match values {
+        Nil ↦ λf. Proved;
+        Cons d dt ↦
+          match s {
+            MkMemberSpec name presence shape ↦
+              match d {
+                Present v ↦
+                  λf.
+                    and_cases
+                      (value_fits shape v)
+                      (fits rest dt)
+                      (IsTrue
+                        (text_well_formed
+                          (TextObject
+                            (Cons
+                              Member
+                              (mk_pair (List Octet) JsonText name v)
+                              (encode_members rest dt)))))
+                      f
+                      (λhv.
+                        λht.
+                          and_cases
+                            (text_well_formed v)
+                            (shape_ok shape v)
+                            (IsTrue
+                              (text_well_formed
+                                (TextObject
+                                  (Cons
+                                    Member
+                                    (mk_pair (List Octet) JsonText name v)
+                                    (encode_members rest dt)))))
+                            hv
+                            (λhw.
+                              λhs.
+                                and_true
+                                  (text_well_formed v)
+                                  (text_well_formed (TextObject (encode_members rest dt)))
+                                  hw
+                                  (encoded_well_formed rest dt ht)));
+                Absent ↦
+                  λf.
+                    encoded_well_formed
+                      rest
+                      dt
+                      (and_cases
+                        (optional_ok presence)
+                        (fits rest dt)
+                        (IsTrue (fits rest dt))
+                        f
+                        (λho. λht. ht))
+              }
+          }
+      }
+  }
+
+theorem encoded_declared
+      (specs : List MemberSpec) (values : List Decoded)
+    : all_declared specs (encode_members specs values) =
+  match specs {
+    Nil ↦ Proved;
+    Cons s rest ↦
+      match values {
+        Nil ↦ Proved;
+        Cons d dt ↦
+          match d {
+            Present v ↦
+              let
+                n = spec_name s;
+                here = or_left (name_eq n n) (declared n rest) (octets_eq_self n)
+              in
+                (here,
+                  declared_later s rest (encode_members rest dt) (encoded_declared rest dt));
+            Absent ↦ declared_later s rest (encode_members rest dt) (encoded_declared rest dt)
+          }
+      }
+  }
+
+theorem declared_later
+      (s : MemberSpec) (rest : List MemberSpec) (ms : List Member)
+    : all_declared rest ms → all_declared (Cons MemberSpec s rest) ms =
+  match ms {
+    Nil ↦ λa. Proved;
+    Cons m tail ↦
+      λa.
+        (or_right (name_eq (member_name m) (spec_name s)) (declared (member_name m) rest) a.1,
+          declared_later s rest tail a.2)
+  }
+
+fn clear (pre : List Member) (specs : List MemberSpec) : Omega =
+  match pre {
+    Nil ↦ Top;
+    Cons p tail ↦ (x : Equal Bool (declared (member_name p) specs) False) × clear tail specs
+  }
+
+fn clear_of (name : Name) (pre : List Member) : Omega =
+  match pre {
+    Nil ↦ Top;
+    Cons p tail ↦ (x : Equal Bool (name_eq (member_name p) name) False) × clear_of name tail
+  }
+
+theorem encoded_agree
+      (pre : List Member) (specs : List MemberSpec) (values : List Decoded)
+    : clear pre specs
+      → IsTrue (distinct_names specs)
+      → IsTrue (fits specs values)
+      → agree (list_append Member pre (encode_members specs values)) specs values =
+  match specs {
+    Nil ↦
+      match values {
+        Nil ↦ λc. λdn. λf. Proved;
+        Cons d dt ↦ λc. λdn. λf. absurd f
+      };
+    Cons s rest ↦
+      match values {
+        Nil ↦ λc. λdn. λf. absurd f;
+        Cons d dt ↦
+          match s {
+            MkMemberSpec name presence shape ↦
+              match d {
+                Present v ↦
+                  λc.
+                    λdn.
+                      λf.
+                        let
+                          m = mk_pair (List Octet) JsonText name v;
+                          later = encode_members rest dt;
+                          fresh = distinct_fresh name rest dn;
+                          head_fits =
+                            and_cases
+                              (value_fits shape v)
+                              (fits rest dt)
+                              (IsTrue (value_fits shape v))
+                              f
+                              (λhv. λht. hv);
+                          rest_fits =
+                            and_cases
+                              (value_fits shape v)
+                              (fits rest dt)
+                              (IsTrue (fits rest dt))
+                              f
+                              (λhv. λht. ht);
+                          spec = MkMemberSpec name presence shape;
+                          one = Cons Member m (Nil Member);
+                          sole_here =
+                            sole_after
+                              name
+                              v
+                              pre
+                              (Cons Member m later)
+                              (clear_head pre spec rest c)
+                              (sole_head name v later (encoded_none name rest dt fresh));
+                          shape_here =
+                            and_cases
+                              (text_well_formed v)
+                              (shape_ok shape v)
+                              (IsTrue (shape_ok shape v))
+                              head_fits
+                              (λhw. λhs. hs);
+                          rest_agree =
+                            encoded_agree
+                              (list_append Member pre one)
+                              rest
+                              dt
+                              (clear_snoc pre m spec rest c fresh)
+                              (distinct_later name presence shape rest dn)
+                              rest_fits;
+                          regroup = (proof assoc for list_append) Member pre one later
+                        in
+                          ((sole_here, shape_here),
+                            J (λx _.agree x rest dt) rest_agree regroup);
+                Absent ↦
+                  λc.
+                    λdn.
+                      λf.
+                        let
+                          spec = MkMemberSpec name presence shape;
+                          fresh = distinct_fresh name rest dn;
+                          none_here =
+                            none_after
+                              name
+                              pre
+                              (encode_members rest dt)
+                              (clear_head pre spec rest c)
+                              (encoded_none name rest dt fresh);
+                          head_ok =
+                            and_cases
+                              (optional_ok presence)
+                              (fits rest dt)
+                              (IsTrue (optional_ok presence))
+                              f
+                              (λho. λht. ho);
+                          rest_fits =
+                            and_cases
+                              (optional_ok presence)
+                              (fits rest dt)
+                              (IsTrue (fits rest dt))
+                              f
+                              (λho. λht. ht);
+                          rest_agree =
+                            encoded_agree
+                              pre
+                              rest
+                              dt
+                              (clear_tail pre spec rest c)
+                              (distinct_later name presence shape rest dn)
+                              rest_fits
+                        in
+                          ((none_here, optional_is presence head_ok), rest_agree)
+              }
+          }
+      }
+  }
+
+theorem distinct_fresh
+      (name : Name) (rest : List MemberSpec)
+    : IsTrue (bool_and (bool_not (declared name rest)) (distinct_names rest))
+      → Equal Bool (declared name rest) False =
+  λdn.
+    bool_false_of_not_true
+      (declared name rest)
+      (λt. absurd (J (λb _. IsTrue (bool_and (bool_not b) (distinct_names rest))) dn t))
+
+theorem distinct_later
+      (name : Name) (presence : MemberPresence) (shape : MemberShape) (rest : List MemberSpec)
+    : IsTrue (distinct_names (Cons MemberSpec (MkMemberSpec name presence shape) rest))
+      → IsTrue (distinct_names rest) =
+  λdn.
+    and_cases
+      (bool_not (declared name rest))
+      (distinct_names rest)
+      (IsTrue (distinct_names rest))
+      dn
+      (λhn. λhd. hd)
+
+theorem optional_is
+      (presence : MemberPresence)
+    : IsTrue (optional_ok presence) → Equal MemberPresence presence MemberOptional =
+  match presence {
+    MemberRequired ↦ λh. absurd h;
+    MemberOptional ↦ λh. Proved
+  }
+
+theorem or_false_left
+      (a : Bool) (b : Bool) (h : Equal Bool (bool_or a b) False)
+    : Equal Bool a False =
+  bool_false_of_not_true
+    a
+    (λt.
+      absurd
+        (trans Bool True (bool_or a b) False (sym Bool (bool_or a b) True (or_left a b t)) h))
+
+theorem or_false_right
+      (a : Bool) (b : Bool) (h : Equal Bool (bool_or a b) False)
+    : Equal Bool b False =
+  bool_false_of_not_true
+    b
+    (λt.
+      absurd
+        (trans Bool True (bool_or a b) False (sym Bool (bool_or a b) True (or_right a b t)) h))
+
+theorem clear_head
+      (pre : List Member) (s : MemberSpec) (rest : List MemberSpec)
+    : clear pre (Cons MemberSpec s rest) → clear_of (spec_name s) pre =
+  match pre {
+    Nil ↦ λc. Proved;
+    Cons p tail ↦
+      λc.
+        let
+          n = member_name p;
+          miss = or_false_left (name_eq n (spec_name s)) (declared n rest) c.1
+        in
+          (miss, clear_head tail s rest c.2)
+  }
+
+theorem clear_tail
+      (pre : List Member) (s : MemberSpec) (rest : List MemberSpec)
+    : clear pre (Cons MemberSpec s rest) → clear pre rest =
+  match pre {
+    Nil ↦ λc. Proved;
+    Cons p tail ↦
+      λc.
+        let
+          n = member_name p;
+          miss = or_false_right (name_eq n (spec_name s)) (declared n rest) c.1
+        in
+          (miss, clear_tail tail s rest c.2)
+  }
+
+theorem clear_snoc
+      (pre : List Member) (m : Member) (s : MemberSpec) (rest : List MemberSpec)
+    : clear pre (Cons MemberSpec s rest)
+      → Equal Bool (declared (member_name m) rest) False
+      → clear (list_append Member pre (Cons Member m (Nil Member))) rest =
+  match pre {
+    Nil ↦ λc. λh. (h, Proved);
+    Cons p tail ↦
+      λc.
+        λh.
+          (or_false_right (name_eq (member_name p) (spec_name s)) (declared
+            (member_name p)
+            rest) c.1,
+            clear_snoc tail m s rest c.2 h)
+  }
+
+theorem sole_after
+      (name : Name) (v : JsonText) (pre : List Member) (ms : List Member)
+    : clear_of name pre → sole name v ms → sole name v (list_append Member pre ms) =
+  match pre {
+    Nil ↦ λc. λh. h;
+    Cons p tail ↦
+      λc.
+        λh.
+          J
+            (λb _.
+              sole_step
+                b
+                (Equal JsonText (member_value p) v)
+                (named_none name (list_append Member tail ms))
+                (sole name v (list_append Member tail ms)))
+            (sole_after name v tail ms c.2 h)
+            (sym Bool (name_eq (member_name p) name) False c.1)
+  }
+
+theorem none_after
+      (name : Name) (pre : List Member) (ms : List Member)
+    : clear_of name pre → named_none name ms → named_none name (list_append Member pre ms) =
+  match pre {
+    Nil ↦ λc. λh. h;
+    Cons p tail ↦
+      λc.
+        λh.
+          J
+            (λb _. none_step b (named_none name (list_append Member tail ms)))
+            (none_after name tail ms c.2 h)
+            (sym Bool (name_eq (member_name p) name) False c.1)
+  }
+
+theorem sole_head
+      (name : Name) (v : JsonText) (later : List Member)
+    : named_none name later
+      → sole name v (Cons Member (mk_pair (List Octet) JsonText name v) later) =
+  λn.
+    J
+      (λb _. sole_step b (Equal JsonText v v) (named_none name later) (sole name v later))
+      (Refl, n)
+      (sym Bool (name_eq name name) True (octets_eq_self name))
+
+theorem encoded_none
+      (name : Name) (specs : List MemberSpec) (values : List Decoded)
+    : Equal Bool (declared name specs) False → named_none name (encode_members specs values) =
+  match specs {
+    Nil ↦ λh. Proved;
+    Cons s rest ↦
+      match values {
+        Nil ↦ λh. Proved;
+        Cons d dt ↦
+          match d {
+            Present v ↦
+              λh.
+                J
+                  (λb _. none_step b (named_none name (encode_members rest dt)))
+                  (encoded_none
+                    name
+                    rest
+                    dt
+                    (or_false_right (name_eq name (spec_name s)) (declared name rest) h))
+                  (sym
+                    Bool
+                    (name_eq (spec_name s) name)
+                    False
+                    (names_ne_flip
+                      name
+                      (spec_name s)
+                      (or_false_left (name_eq name (spec_name s)) (declared name rest) h)));
+            Absent ↦
+              λh.
+                encoded_none
+                  name
+                  rest
+                  dt
+                  (or_false_right (name_eq name (spec_name s)) (declared name rest) h)
+          }
+      }
+  }
+
+theorem names_eq_flip (a : Name) (b : Name) (h : IsTrue (name_eq a b)) : IsTrue (name_eq b a) =
+  J (λy _. IsTrue (name_eq y a)) (octets_eq_self a) (octets_eq_sound a b h)
+
+theorem names_ne_flip
+      (a : Name) (b : Name) (h : Equal Bool (name_eq a b) False)
+    : Equal Bool (name_eq b a) False =
+  bool_false_of_not_true
+    (name_eq b a)
+    (λt.
+      absurd
+        (trans
+          Bool
+          True
+          (name_eq a b)
+          False
+          (sym Bool (name_eq a b) True (names_eq_flip b a t))
+          h))
+```
+
+### Proof steps: the decimal spelling
+
+`spelling_fits` reduces any leading digit to `1` with `lead_fits` and then
+drops one low digit at a time with `digit_fits`; each is a closed row per
+digit. `spelling_value` reads the low digits back with `read_onto`, and
+`decimal_of_value` counts: `inc_value` adds one through `bump_value`, whose
+carry case is `shift_value`, and `raise_value`, whose carry past `9` is
+`append_value`.
+
+```ken
+theorem lead_fits
+      (l : NumLead) (xs : List Octet)
+    : Equal Bool
+        (natural_ok (Cons Octet (lead_octet l) xs))
+        (natural_ok (Cons Octet (digit_octet D1) xs)) =
+  match l {
+    L1 ↦ Refl;
+    L2 ↦ Refl;
+    L3 ↦ Refl;
+    L4 ↦ Refl;
+    L5 ↦ Refl;
+    L6 ↦ Refl;
+    L7 ↦ Refl;
+    L8 ↦ Refl;
+    L9 ↦ Refl
+  }
+
+theorem digit_fits
+      (d : NumDigit) (xs : List Octet)
+    : Equal Bool
+        (natural_ok (Cons Octet (digit_octet D1) (Cons Octet (digit_octet d) xs)))
+        (natural_ok (Cons Octet (digit_octet D1) xs)) =
+  match d {
+    D0 ↦ Refl;
+    D1 ↦ Refl;
+    D2 ↦ Refl;
+    D3 ↦ Refl;
+    D4 ↦ Refl;
+    D5 ↦ Refl;
+    D6 ↦ Refl;
+    D7 ↦ Refl;
+    D8 ↦ Refl;
+    D9 ↦ Refl
+  }
+
+theorem onto_fits
+      (lows : List NumDigit)
+    : (acc : List Octet)
+      → IsTrue (natural_ok (Cons Octet (digit_octet D1) acc))
+      → IsTrue (natural_ok (Cons Octet (digit_octet D1) (digits_onto lows acc))) =
+  match lows {
+    Nil ↦ λacc. λh. h;
+    Cons d rest ↦
+      λacc.
+        λh.
+          onto_fits
+            rest
+            (Cons Octet (digit_octet d) acc)
+            (trans
+              Bool
+              (natural_ok (Cons Octet (digit_octet D1) (Cons Octet (digit_octet d) acc)))
+              (natural_ok (Cons Octet (digit_octet D1) acc))
+              True
+              (digit_fits d acc)
+              h)
+  }
+
+theorem spelling_fits (x : Numeral) : IsTrue (natural_ok (spelling x)) =
+  match x {
+    DecZero ↦ Proved;
+    DecPos lows lead ↦
+      trans
+        Bool
+        (natural_ok (Cons Octet (lead_octet lead) (digits_onto lows (Nil Octet))))
+        (natural_ok (Cons Octet (digit_octet D1) (digits_onto lows (Nil Octet))))
+        True
+        (lead_fits lead (digits_onto lows (Nil Octet)))
+        (onto_fits lows (Nil Octet) Proved)
+  }
+
+theorem read_onto
+      (lows : List NumDigit)
+    : (top : Nat)
+      → (acc : List Octet)
+      → Equal Nat
+        (digits_from top (digits_onto lows acc))
+        (digits_from (value_from lows top) acc) =
+  match lows {
+    Nil ↦ λtop. λacc. Refl;
+    Cons d rest ↦ λtop. λacc. read_onto rest top (Cons Octet (digit_octet d) acc)
+  }
+
+theorem spelling_value (x : Numeral) : Equal Nat (digits_value (spelling x)) (decimal_value x) =
+  match x {
+    DecZero ↦ Proved;
+    DecPos lows lead ↦ read_onto lows (lead_nat lead) (Nil Octet)
+  }
+
+theorem shift_value
+      (b : Bump) (top : Nat)
+    : Equal Nat (carry_value (shift b) top) (mul nat_ten (carry_value b top)) =
+  match b {
+    NoCarry r ↦ Refl;
+    Carry r ↦ Refl
+  }
+
+theorem bump_value
+      (lows : List NumDigit)
+    : (top : Nat) → Equal Nat (carry_value (bump lows) top) (Suc (value_from lows top)) =
+  match lows {
+    Nil ↦ λtop. Refl;
+    Cons d rest ↦
+      match d {
+        D0 ↦ λtop. Refl;
+        D1 ↦ λtop. Refl;
+        D2 ↦ λtop. Refl;
+        D3 ↦ λtop. Refl;
+        D4 ↦ λtop. Refl;
+        D5 ↦ λtop. Refl;
+        D6 ↦ λtop. Refl;
+        D7 ↦ λtop. Refl;
+        D8 ↦ λtop. Refl;
+        D9 ↦
+          λtop.
+            trans
+              Nat
+              (carry_value (shift (bump rest)) top)
+              (mul nat_ten (carry_value (bump rest) top))
+              (mul nat_ten (Suc (value_from rest top)))
+              (shift_value (bump rest) top)
+              (cong
+                Nat
+                Nat
+                (carry_value (bump rest) top)
+                (Suc (value_from rest top))
+                (λw. mul nat_ten w)
+                (bump_value rest top))
+      }
+  }
+
+theorem append_value
+      (r : List NumDigit) (d : NumDigit)
+    : (top : Nat)
+      → Equal Nat
+        (value_from (list_append NumDigit r (Cons NumDigit d (Nil NumDigit))) top)
+        (value_from r (add (mul nat_ten top) (digit_nat d))) =
+  match r {
+    Nil ↦ λtop. Refl;
+    Cons e rest ↦
+      λtop.
+        cong
+          Nat
+          Nat
+          (value_from (list_append NumDigit rest (Cons NumDigit d (Nil NumDigit))) top)
+          (value_from rest (add (mul nat_ten top) (digit_nat d)))
+          (λw. add (mul nat_ten w) (digit_nat e))
+          (append_value rest d top)
+  }
+
+theorem raise_value
+      (r : List NumDigit) (lead : NumLead)
+    : Equal Nat (decimal_value (raise r lead)) (value_from r (Suc (lead_nat lead))) =
+  match lead {
+    L1 ↦ Refl;
+    L2 ↦ Refl;
+    L3 ↦ Refl;
+    L4 ↦ Refl;
+    L5 ↦ Refl;
+    L6 ↦ Refl;
+    L7 ↦ Refl;
+    L8 ↦ Refl;
+    L9 ↦ append_value r D0 (lead_nat L1)
+  }
+
+theorem settle_value
+      (b : Bump) (lead : NumLead)
+    : Equal Nat (decimal_value (settle b lead)) (carry_value b (lead_nat lead)) =
+  match b {
+    NoCarry r ↦ Refl;
+    Carry r ↦ raise_value r lead
+  }
+
+theorem inc_value (x : Numeral) : Equal Nat (decimal_value (inc x)) (Suc (decimal_value x)) =
+  match x {
+    DecZero ↦ Proved;
+    DecPos lows lead ↦
+      trans
+        Nat
+        (decimal_value (settle (bump lows) lead))
+        (carry_value (bump lows) (lead_nat lead))
+        (Suc (value_from lows (lead_nat lead)))
+        (settle_value (bump lows) lead)
+        (bump_value lows (lead_nat lead))
+  }
+
+theorem decimal_of_value (n : Nat) : Equal Nat (decimal_value (decimal_of n)) n =
+  match n {
+    Zero ↦ Proved;
+    Suc m ↦
+      trans
+        Nat
+        (decimal_value (inc (decimal_of m)))
+        (Suc (decimal_value (decimal_of m)))
+        (Suc m)
+        (inc_value (decimal_of m))
+        (cong Nat Nat (decimal_value (decimal_of m)) m (λw. Suc w) (decimal_of_value m))
+  }
+```
+
+### Encoding witnesses
+
+Closed rows, checked when the package loads. The spellings are compared
+against literal octets, not against the encoder's digit table. The last
+row renders `{"a":12}` for the witness declarations, byte for byte.
+Three-digit rows are left to the package tests: converting a unary hundred
+here would deepen the load of every module that imports this one.
+
+```ken
+const digit_nine : Octet = MkOctet True False False True True True False False
+
+theorem natural_witness_zero
+    : Equal (List Octet) (natural_digits Zero) (Cons Octet digit_zero (Nil Octet)) =
+  Refl
+
+theorem natural_witness_nine
+    : Equal (List Octet) (natural_digits (Suc nat_eight)) (Cons Octet digit_nine (Nil Octet)) =
+  Refl
+
+theorem natural_witness_ten
+    : Equal
+        (List Octet)
+        (natural_digits nat_ten)
+        (Cons Octet digit_one (Cons Octet digit_zero (Nil Octet))) =
+  Refl
+
+theorem natural_witness_twelve
+    : Equal
+        (List Octet)
+        (natural_digits (Suc (Suc nat_ten)))
+        (Cons Octet digit_one (Cons Octet digit_two (Nil Octet))) =
+  Refl
+
+-- {"a":12}
+theorem encode_witness
+    : Equal
+        (List Octet)
+        (encode_body
+          witness_specs
+          (Cons
+            Decoded
+            (Present (natural_value (Suc (Suc nat_ten))))
+            (Cons Decoded Absent (Nil Decoded))))
+        (Cons
+          Octet
+          brace_open
+          (Cons
+            Octet
+            quote
+            (Cons
+              Octet
+              letter_a
+              (Cons
+                Octet
+                quote
+                (Cons
+                  Octet
+                  colon
+                  (Cons
+                    Octet
+                    digit_one
+                    (Cons Octet digit_two (Cons Octet brace_close (Nil Octet))))))))) =
+  Refl
+```
+
 ## Using it
 
 An endpoint declares its members once and matches on the result. The
@@ -2090,6 +3104,53 @@ declarations; `decode_body_sound` says why. A proof about an endpoint uses
 particular list, from the body's `read` result, `json_blank` of its
 remainder, `all_declared` and `agree`.
 
+A response uses the same declarations and the same `Decoded` values. The
+encoder writes each present member in declaration order and leaves out an
+absent one, so this body is `{"version":3}` when there is no value.
+`natural_value` spells a `Nat` the way `ShapeNatural` accepts it.
+
+```ken example
+import Data.Serialization.JsonText (JsonText)
+
+import Data.Serialization.JsonMembers
+  (MemberSpec,
+    MkMemberSpec,
+    MemberOptional,
+    ShapeNatural,
+    ShapeAny,
+    Decoded,
+    Present,
+    Absent,
+    encode_body,
+    natural_value)
+
+import Protocol.Encoding.Varint (Octet)
+
+fn slot (value : Option JsonText) : Decoded =
+  match value {
+    None ↦ Absent;
+    Some v ↦ Present v
+  }
+
+fn reply
+      (version_name : List Octet)
+      (value_name : List Octet)
+      (version : Nat)
+      (value : Option JsonText)
+    : List Octet =
+  encode_body
+    (Cons
+      MemberSpec
+      (MkMemberSpec version_name MemberOptional ShapeNatural)
+      (Cons MemberSpec (MkMemberSpec value_name MemberOptional ShapeAny) (Nil MemberSpec)))
+    (Cons Decoded (Present (natural_value version)) (Cons Decoded (slot value) (Nil Decoded)))
+```
+
+An endpoint that needs the body to decode back applies
+`encode_body_round_trip` with `distinct_names` and `fits` of its
+declarations and values. Both are Boolean tests, so closed arguments
+discharge them by computation.
+
 ## Laws & proofs
 
 - `decode_body_sound`: every answer satisfies `body_law`. The proof follows
@@ -2106,8 +3167,23 @@ remainder, `all_declared` and `agree`.
   to `True`, then shows that the undeclared-name scan finds nothing and
   that each declaration's `occurrence` is the one `agree` demands.
 
-The witnesses at the end of the definition are closed rows the kernel
-checks by computation.
+- `encode_body_round_trip`: when no two declarations share a name and the
+  values fit them, decoding the encoded body returns the values, absent
+  slots included. The proof builds the rendered object's members, shows by
+  `read_render` that they read back with an empty remainder, that every
+  member is declared, and that each declaration finds exactly its own
+  member or none; then `decode_body_complete` gives the answer.
+- `natural_fits`: `natural_value n` is well formed and passes
+  `ShapeNatural`. The spelling has a nonzero leading digit or is the single
+  digit `0`, and each digit octet passes JsonText's grammar.
+- `natural_digits_value`: reading the spelling's digits back gives `n`.
+  The spelling is built by counting up in a private decimal carrier, and
+  the proof follows the count; `digits_value` takes each digit from its
+  octet's low bits, not from the encoder's digit table. Together with
+  `natural_fits` this rules out a fixed spelling for every input.
+
+The witnesses at the end of each part of the definition are closed rows
+the kernel checks by computation.
 
 ## Design notes
 
@@ -2131,37 +3207,59 @@ integer spelling, and the application decides what range it accepts.
 A dependent match on `JsonText` together with another parameter does not
 check today, and the `Option` avoids it.
 
+The encoder takes `Decoded` values, the decoder's own result, rather than a
+separate response type. It is total, like `render`: it does not check
+shapes, presence or duplicate names. The round trip states those checks as
+premises, so a caller proves them once for its declarations rather than
+handling a refusal on every response.
+
+No catalog module spells a `Nat` in decimal octets. Numeric
+`render_decimal` takes an `Int` to characters and has no laws, so the
+package keeps its own carrier, `Numeral`, private.
+
 ## References
 
 - [Ken specification, §71.4](../../../../spec/50-stdlib/71-serialization.md#4-typed-json-object-bodies)
-  — the public types, the refusal order, the law vocabulary, the two
-  completion laws and the witness rows.
+  — the public types, the refusal order, the law vocabulary, the
+  completion laws and the witness rows, with §4.5 for the encoder.
 - [JSON text](JsonText.ken.md) — `JsonText`, `TextError`, `read`,
-  `number_has_marker` and `is_white`.
+  `render`, `read_render`, `text_well_formed`, `number_has_marker` and
+  `is_white`.
 - [Unsigned varints](../../Protocol/Encoding/Varint.ken.md) — `Octet`,
-  `MkOctet`, `octet_eq` and `octet_eq_self`.
+  `MkOctet`, `octet_eq`, `octets_eq_self` and `octets_eq_sound`.
 - [Structural comparison](../../Core/Logic/Compare.ken.md) — `list_eq`.
-- [Lawful classes](../../Core/Classes/LawfulClasses.ken.md) — `IsTrue`
-  and `bool_not`.
-- [Transport](../../Core/Logic/Transport.ken.md) — `sym`.
+- [Lawful classes](../../Core/Classes/LawfulClasses.ken.md) — `IsTrue`,
+  the Boolean operations and their eliminations.
+- [Derived collections](../../Data/Collections/Derived.ken.md) —
+  `list_append`.
+- [Nat arithmetic](../../Data/Numeric/Nat/Arithmetic.ken.md) — `add` and
+  `mul`.
+- [Transport](../../Core/Logic/Transport.ken.md) — `sym`, `cong` and
+  `trans`.
 
 ## Trust & derivation
 
 1. **Public API.** `MemberPresence`, `MemberShape`, `MemberSpec`,
    `Decoded` and `BodyRefusal` with their constructors; `Decoding`; the
    operation `decode_body`; the law vocabulary `json_blank`,
-   `all_declared`, `agree` and `body_law`; and the two checked laws
-   `decode_body_sound` and `decode_body_complete`. The decoder, the
-   private predicates, every proof step and the witnesses are private.
+   `all_declared`, `agree` and `body_law`; the encoder `encode_body` and
+   its tests `value_fits`, `fits` and `distinct_names`; the natural
+   spelling `natural_digits`, `natural_value` and `digits_value`; and the
+   five checked laws `decode_body_sound`, `decode_body_complete`,
+   `encode_body_round_trip`, `natural_fits` and `natural_digits_value`.
+   The decoder, the private predicates, the decimal carrier, every proof
+   step and the witnesses are private.
 2. **Derivation.** `List`, `Option`, `Pair`, `Result`, `Bool` and the
    `JsonText` values are existing carriers. The decoder is structural
-   recursion on the declarations and the member list. The proofs use
-   `Refl`, `Proved`, `J`, `absurd`, `sym` and Varint's `octet_eq_self`.
-3. **Trusted-base delta.** Zero: both laws have checked proof bodies, and
+   recursion on the declarations and the member list, and so is the
+   encoder; the decimal spelling counts up from zero. The proofs use
+   `Refl`, `Proved`, `J`, `absurd`, `sym`, `cong`, `trans`, JsonText's
+   `read_render` and Varint's `octets_eq_self` and `octets_eq_sound`.
+3. **Trusted-base delta.** Zero: all five laws have checked proof bodies, and
    the package adds no `Axiom`, postulate, primitive or foreign operation.
 4. **Validation.** The `cat_serialization_json_members` package test
    compares exact trusted identity sets across the package load and its
-   clients, applies both laws at open arguments and the completion law at
-   a concrete body, and evaluates the §71.4 rows and the shape matrix
-   against independent expected values. None of these is official
-   conformance-runner execution or CI.
+   clients, applies the five laws at open arguments and both completion
+   laws at concrete bodies, and evaluates the §71.4 and §71.4.5 rows and
+   shape matrices against independent expected values. None of these is
+   official conformance-runner execution or CI.

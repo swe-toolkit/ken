@@ -161,6 +161,35 @@ pub theorem octet_eq_sound (x : Octet)
   : (y : Octet) → Equal Bool (octet_eq x y) True → Equal Octet x y
 ```
 
+The two list-level laws use the existing `Core.Logic.Compare.list_eq`
+with `Octet` and `octet_eq`, not a new comparator.
+
+6. `octets_eq_self` lets RecordLog match a stored checksum against itself,
+   Route match a method against itself, and JsonMembers match a declared
+   name against itself. Build the proof by list induction, using
+   `octet_eq_self` to rewrite the head comparison in each `Cons` case.
+7. `octets_eq_sound` lets Route recover exact method-list equality from
+   a successful comparison. The statement is the existing Route lemma:
+   each successful head comparison gives equality via `octet_eq_sound`,
+   and recursion gives equality of the tails.
+
+```ken
+pub theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True
+
+pub theorem octets_eq_sound
+      (xs : List Octet)
+    : (ys : List Octet)
+      → Equal Bool (list_eq Octet octet_eq xs ys) True
+      → Equal (List Octet) xs ys
+```
+
+For example, the comparison of `[0x01, 0x80]` with itself is `True` and
+supports both laws. With the same left list, a right list of `[0x01]`
+(shorter), `[0x01, 0x00]` (different high bit) or `[0x80, 0x01]`
+(reordered) compares `False`, so none supplies the soundness premise.
+The promotion changes no comparison behavior and requires no kernel or
+trusted-base change.
+
 ### 1.4 Examples and proof evidence
 
 For each row, `decode` on the listed octets followed by `[0x01]` must

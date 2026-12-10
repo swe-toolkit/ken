@@ -4,7 +4,6 @@
 mod catalog_or;
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
 use ken_interp::eval::{apply, eval, EvalStore, EvalVal, ListCharIds};
@@ -84,12 +83,12 @@ fn nat_count(env: &ElabEnv, value: &EvalVal) -> usize {
 fn list_uint8(env: &ElabEnv, bytes: &[u8]) -> EvalVal {
     let mut value = EvalVal::Ctor {
         id: env.prelude_env.nil_id,
-        args: Rc::new(vec![EvalVal::Unknown]),
+        args: ken_interp::Fields::new(vec![EvalVal::Unknown]),
     };
     for byte in bytes.iter().rev() {
         value = EvalVal::Ctor {
             id: env.prelude_env.cons_id,
-            args: Rc::new(vec![
+            args: ken_interp::Fields::new(vec![
                 EvalVal::Unknown,
                 EvalVal::Int(i64::from(*byte)),
                 value,

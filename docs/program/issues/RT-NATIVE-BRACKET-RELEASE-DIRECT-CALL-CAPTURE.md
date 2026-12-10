@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-RELEASE-DIRECT-CALL-CAPTURE
 title: "A self-recursive call lowered direct-style inside a bracket body fails the static response planner: the ResourceRelease continuation captures the call's result, whose source is not a closed static coordinate, so phase A is SsaInfeasible. Admit a K capture sourced from a direct-style call result, so b1 builds with exec = run"
-status: active
+status: merged
 owner: runtime
 size: L
 tier: T1

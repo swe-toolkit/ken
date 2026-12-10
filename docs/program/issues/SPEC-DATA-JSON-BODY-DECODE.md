@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-JSON-BODY-DECODE
 title: "kv_service hand-decodes its PUT body: it reads JSON text, checks the trailing octets are whitespace by a local scan, matches a two-member object in either order by local name comparison, and refuses signed or fractional versions by inspecting number octets. Specify a typed decoder from a complete JSON document to named object members with presence and value-shape refusals, and migrate kv_service onto it"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

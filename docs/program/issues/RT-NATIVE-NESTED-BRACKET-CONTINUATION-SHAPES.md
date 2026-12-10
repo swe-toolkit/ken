@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NESTED-BRACKET-CONTINUATION-SHAPES
 title: "Two continuation shapes of a bracket in nested bind position are refused natively though the interpreter runs them: a continuation that binds and then matches (N0003 PlannerInvariant, no runtime binding for index 1), and a further bracket inside the continuation (N0001 root Deferred settlement inside a pending-Vis frame). Lower both with exec = run"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
@@ -31,8 +31,13 @@ bracket, in tail or nested position.
   captured from outside the bracket fails the same way. With extra outer
   captures the index is still 1, so the inner lambda's environment holds
   only its own binder. Controls that build and match: the same
-  continuation with the bracket as main's tail; a plain `read_bytes` in
-  place of the bracket; `say (btag o)` in place of the match.
+  continuation with the bracket as main's tail; `say (btag o)` in place
+  of the match.
+- **Fixed-input mismatch.** At `daaf063a1` a plain `read_bytes` in place
+  of the bracket refuses with N0001 `PendingCallAdmission:
+  UnsupportedRouteEdge` (`g1_ctl_read.ken`); out of scope, owned by
+  RT-NATIVE-PENDING-CALL-ROUTE-EDGE (Architect `evt_3mcy7a6ac9bqg`,
+  runtime-leader `evt_3jjc1zb8tq1kf`).
 - **G2.** A `withDirectory` bound inside a nested bracket's continuation
   is refused with N0001 "a root Deferred bracket settlement cannot
   settle locally inside a pending-Vis frame"
