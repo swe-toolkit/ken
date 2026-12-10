@@ -5,10 +5,11 @@ self-delimiting form. `encode` writes the canonical spelling; `decode` reads
 one varint at the head of its input and reports a value with the untouched
 remainder, incomplete input, or a malformed spelling. Three checked laws
 cover the round trip, canonicality and strict prefixes. `octet_eq` is the
-shared bit-by-bit octet comparison, with checked reflexivity and soundness.
-`decode_within`
-reads the same spelling under a caller's cap and refuses a larger length
-without building it; three more checked laws tie it to `decode`.
+shared bit-by-bit octet comparison, with checked reflexivity and soundness
+for single octets and for octet lists compared with `list_eq`.
+`decode_within` reads the same spelling under a caller's cap and refuses a
+larger length without building it; three more checked laws tie it to
+`decode`.
 
 ## Contents
 
@@ -69,12 +70,17 @@ host representation. HTTP/1.1 framing and routing, RecordLog and JsonText
 import this one comparison rather than keeping private copies.
 `octet_eq_self` says every octet equals itself under it, and
 `octet_eq_sound` turns a `True` comparison into equality of the octets.
+`octets_eq_self` and `octets_eq_sound` say the same of octet lists compared
+with `Core.Logic.Compare`'s `list_eq` and `octet_eq`, so a client that
+compares names, methods or checksums does not keep its own copy of either
+lemma.
 
 The public declarations lead the source: `Octet`, `VarintResult`,
 `octet_value`, `octet_eq`, `encode`, `decode`, then `decode_encode`,
-`encode_decode`, `incomplete_prefix`, `octet_eq_self` and `octet_eq_sound`,
-then `VarintBounded`, `decode_within` and its laws
-`decode_within_agrees`, `decode_within_refuses` and `decode_within_fits`.
+`encode_decode`, `incomplete_prefix`, `octet_eq_self`, `octet_eq_sound`,
+`octets_eq_self` and `octets_eq_sound`, then `VarintBounded`,
+`decode_within` and its laws `decode_within_agrees`,
+`decode_within_refuses` and `decode_within_fits`.
 The private code follows: the bit helpers `push_bit` and `bit_int` behind
 `octet_value`, then a canonical binary carrier (`BinPos`,
 `BinNat`) with no leading zero bits, the reader result `Step`, the
@@ -82,13 +88,16 @@ seven-bit accumulator `Partial`, the reader and writer functions, and the
 capped reader `bound`, `admit`, `fits`, `pos_dec` and `odd_of`. The proof
 lemmas come last: the codec's, ending with the strict-prefix predicate
 `final_last` and its three lemmas, then the capped reader's, then the bit
-lemmas behind the two octet-equality laws. The package imports
-`Core.Logic.Transport`, `Data.Collections.Derived`'s `list_append` and
-`Core.Classes.LawfulClasses`' `leq_nat`, `bool_eq`, `bool_and` and
-`and_cases`.
+lemmas behind the single-octet laws, and `cons_eq` behind
+`octets_eq_sound`. The package imports `Core.Logic.Transport`,
+`Core.Logic.Compare`'s `list_eq`, `Data.Collections.Derived`'s
+`list_append` and `Core.Classes.LawfulClasses`' `leq_nat`, `bool_eq`,
+`bool_and` and `and_cases`.
 
 ```ken
 import Core.Classes.LawfulClasses (and_cases, bool_and, bool_eq, leq_nat)
+
+import Core.Logic.Compare (list_eq)
 
 import Core.Logic.Transport (cong, sym, trans)
 
@@ -281,6 +290,81 @@ pub theorem octet_eq_sound
                   (bit_head f n from_g after_e)
                   (bit_head g p from_h after_f)
                   (bool_eq_sound h q after_g)
+        }
+  }
+
+pub theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True =
+  match xs {
+    Nil ↦ Proved;
+    Cons x rest ↦
+      J
+        (λb _.
+          Equal
+            Bool
+            (match b {
+              True ↦ list_eq Octet octet_eq rest rest;
+              False ↦ False
+            })
+            True)
+        (octets_eq_self rest)
+        (sym Bool (octet_eq x x) True (octet_eq_self x))
+  }
+
+pub theorem octets_eq_sound
+      (xs : List Octet)
+    : (ys : List Octet)
+      → Equal Bool (list_eq Octet octet_eq xs ys) True
+      → Equal (List Octet) xs ys =
+  match xs {
+    Nil ↦
+      λys.
+        match ys {
+          Nil ↦ λh. Proved;
+          Cons _ _ ↦ λh. absurd h
+        };
+    Cons x more ↦
+      λys.
+        match ys {
+          Nil ↦ λh. absurd h;
+          Cons y later ↦
+            λh.
+              match octet_eq x y eqn : e {
+                True ↦
+                  cons_eq
+                    Octet
+                    x
+                    y
+                    more
+                    later
+                    (octet_eq_sound x y e)
+                    (octets_eq_sound
+                      more
+                      later
+                      (J
+                        (λb _.
+                          Equal
+                            Bool
+                            (match b {
+                              True ↦ list_eq Octet octet_eq more later;
+                              False ↦ False
+                            })
+                            True)
+                        h
+                        e));
+                False ↦
+                  absurd
+                    (J
+                      (λb _.
+                        Equal
+                          Bool
+                          (match b {
+                            True ↦ list_eq Octet octet_eq more later;
+                            False ↦ False
+                          })
+                          True)
+                      h
+                      e)
+              }
         }
   }
 
@@ -1268,6 +1352,20 @@ theorem octet_build
         ec)
       eb)
     ea
+
+theorem cons_eq
+      (a : Type)
+      (x : a)
+      (y : a)
+      (xs : List a)
+      (ys : List a)
+      (e1 : Equal a x y)
+      (e2 : Equal (List a) xs ys)
+    : Equal (List a) (Cons a x xs) (Cons a y ys) =
+  J
+    (λz _. Equal (List a) (Cons a x xs) (Cons a z ys))
+    (cong (List a) (List a) xs ys (λw. Cons a x w) e2)
+    e1
 ```
 
 ## 3. Using it
@@ -1303,7 +1401,8 @@ rely on the cap for every value it is handed, without decoding again.
 A parser that compares an input octet with a literal uses `octet_eq`.
 A proof about that parser uses `octet_eq_self` to accept the literal
 itself, and `octet_eq_sound` to learn that an accepted octet is the
-literal.
+literal. A parser that compares a whole name or method with `list_eq
+Octet octet_eq` uses `octets_eq_self` and `octets_eq_sound` the same way.
 
 ## 4. Laws & proofs
 
@@ -1359,6 +1458,14 @@ over the premise transports that to the returned value.
 conjunct into equality of the two bits, and `octet_build` rebuilds equal
 octets from the eight bit equations by `J`.
 
+`octets_eq_self` and `octets_eq_sound` follow `list_eq` one octet at a
+time. Each rewrites the head comparison with `J`, because `list_eq`
+matches on that comparison's result, which is not a constructor until it
+is rewritten. `octets_eq_self` uses `octet_eq_self` at the head and
+recursion on the tail. `octets_eq_sound` uses `octet_eq_sound` at the
+head and recursion on the tails, and `cons_eq` joins the two equations;
+a `False` head comparison or a length mismatch makes the premise absurd.
+
 ## 5. Design notes
 
 The structural octet keeps the digit and the continuation flag visible to
@@ -1401,6 +1508,10 @@ the interpreter.
 - **Transport provider** —
   [Transport](../../Core/Logic/Transport.ken.md)
   — `cong`, `sym` and `trans` over equality.
+- **Comparison provider** —
+  [Structural comparison](../../Core/Logic/Compare.ken.md)
+  — `list_eq`, the list comparison the two list-level laws are stated
+  with.
 - **Order and Boolean provider** —
   [Lawful classes](../../Core/Classes/LawfulClasses.ken.md)
   — `leq_nat`, the order test the capped laws compare the cap with, and
@@ -1412,9 +1523,10 @@ the interpreter.
    `VarintValue`, `VarintIncomplete` and `VarintMalformed`,
    `VarintBounded` with `VarintWithin` and `VarintOverCap`, the octet
    reader `octet_value`, the octet comparison `octet_eq`, the three
-   operations `encode`, `decode` and `decode_within`, and eight checked
+   operations `encode`, `decode` and `decode_within`, and ten checked
    laws: `decode_encode`, `encode_decode`, `incomplete_prefix`,
-   `octet_eq_self`, `octet_eq_sound`, `decode_within_agrees`,
+   `octet_eq_self`, `octet_eq_sound`, `octets_eq_self`, `octets_eq_sound`,
+   `decode_within_agrees`,
    `decode_within_refuses` and `decode_within_fits`.
 2. **Derivation.** `Bool`, `Nat` and `List` are existing carriers. The
    private binary carrier, reader, writer and capped comparison are
@@ -1423,7 +1535,9 @@ the interpreter.
    `octet_value` folds the eight bits with the prelude's `add_int` and
    `mul_int`; no law mentions it. `octet_eq` is a conjunction of eight
    `bool_eq` tests, and its laws use `and_cases`, `sym`, `J` and `absurd`.
-3. **Trusted-base delta.** Zero: all eight laws have checked proof bodies,
+   The list-level laws are structural recursion on the left list over
+   `list_eq`, using `cong`, `sym`, `J` and `absurd`.
+3. **Trusted-base delta.** Zero: all ten laws have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
    operation. Inherited trust from the prelude and the three providers
    stays distinct from local trust.
@@ -1438,7 +1552,10 @@ the interpreter.
    128 encoding after its first octet. For `octet_eq` it applies both laws
    at open arguments, compares `0x01` with itself and with the eight
    octets that differ from it at exactly one bit, and refuses each claim
-   that one of those eight compares equal. The
+   that one of those eight compares equal. For the list-level laws it
+   applies both at open arguments, compares `[0x01, 0x80]` with itself,
+   and refuses each claim that the shorter, high-bit-changed or reordered
+   control compares equal. The
    [capped seed](../../../../conformance/stdlib/protocol-encoding/seed-bounded-decode.md)
    states the cap boundaries and the timed pair. The package test checks
    the capped laws' owned bodies and open applications, the at-cap,

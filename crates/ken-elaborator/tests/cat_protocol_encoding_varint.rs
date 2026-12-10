@@ -21,8 +21,11 @@ const CAPPED_LAWS: [&str; 3] = [
 ];
 /// The shared octet comparison's laws (spec 73 §1.3 laws 4 and 5).
 const OCTET_LAWS: [&str; 2] = ["octet_eq_self", "octet_eq_sound"];
+/// The list-level comparison's laws (spec 73 §1.3 laws 6 and 7), stated with
+/// `Core.Logic.Compare.list_eq` and `octet_eq`.
+const LIST_LAWS: [&str; 2] = ["octets_eq_self", "octets_eq_sound"];
 /// The client-visible surface, exactly (spec 73 §§1.1, 1.3 and 1.5).
-const PUBLIC: [&str; 22] = [
+const PUBLIC: [&str; 24] = [
     "Octet",
     "MkOctet",
     "VarintResult",
@@ -42,6 +45,8 @@ const PUBLIC: [&str; 22] = [
     "incomplete_prefix",
     "octet_eq_self",
     "octet_eq_sound",
+    "octets_eq_self",
+    "octets_eq_sound",
     "decode_within_agrees",
     "decode_within_refuses",
     "decode_within_fits",
@@ -171,7 +176,9 @@ theorem empty_prefix_of_zero_is_incomplete
 /// exactly one bit, bit 0 through bit 7 in order. The partners are spelled
 /// here bit by bit, independently of the package.
 const OCTET_ROWS: &str = r#"
-import Protocol.Encoding.Varint (octet_eq, octet_eq_self, octet_eq_sound)
+import Protocol.Encoding.Varint
+  (octet_eq, octet_eq_self, octet_eq_sound, octets_eq_self, octets_eq_sound)
+import Core.Logic.Compare (list_eq)
 
 theorem octet_eq_self_open (x : Octet) : Equal Bool (octet_eq x x) True = octet_eq_self x
 
@@ -202,7 +209,50 @@ theorem octet_eq_bit7 : Equal Bool (octet_eq x01 flip7) False = Proved
 theorem octet_eq_sound_at_one
     : Equal Octet x01 x01 =
   octet_eq_sound x01 x01 octet_eq_identity
+
+theorem octets_eq_self_open (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True =
+  octets_eq_self xs
+
+theorem octets_eq_sound_open
+      (xs : List Octet) (ys : List Octet)
+    : Equal Bool (list_eq Octet octet_eq xs ys) True → Equal (List Octet) xs ys =
+  octets_eq_sound xs ys
+
+const witness : List Octet = Cons Octet x01 (Cons Octet x80 (Nil Octet))
+const shorter : List Octet = Cons Octet x01 (Nil Octet)
+const high_bit_cleared : List Octet = Cons Octet x01 (Cons Octet x00 (Nil Octet))
+const reordered : List Octet = Cons Octet x80 (Cons Octet x01 (Nil Octet))
+
+theorem octets_eq_witness : Equal Bool (list_eq Octet octet_eq witness witness) True = Proved
+theorem octets_eq_shorter : Equal Bool (list_eq Octet octet_eq witness shorter) False = Proved
+theorem octets_eq_high_bit : Equal Bool (list_eq Octet octet_eq witness high_bit_cleared) False = Proved
+theorem octets_eq_reordered : Equal Bool (list_eq Octet octet_eq witness reordered) False = Proved
+
+theorem octets_eq_self_at_witness : Equal Bool (list_eq Octet octet_eq witness witness) True =
+  octets_eq_self witness
+
+theorem octets_eq_sound_at_witness
+    : Equal (List Octet) witness witness =
+  octets_eq_sound witness witness octets_eq_witness
 "#;
+
+/// A list comparison that accepted a control: each twin claims that the
+/// spec 73 §1.3 witness `[0x01, 0x80]` compares `True` with the shorter,
+/// high-bit-cleared or reordered control.
+const LIST_TWINS: [(&str, &str); 3] = [
+    (
+        "refuse_shorter_as_equal",
+        "theorem refuse_shorter_as_equal : Equal Bool (list_eq Octet octet_eq witness shorter) True = Proved",
+    ),
+    (
+        "refuse_high_bit_as_equal",
+        "theorem refuse_high_bit_as_equal : Equal Bool (list_eq Octet octet_eq witness high_bit_cleared) True = Proved",
+    ),
+    (
+        "refuse_reordered_as_equal",
+        "theorem refuse_reordered_as_equal : Equal Bool (list_eq Octet octet_eq witness reordered) True = Proved",
+    ),
+];
 
 /// A comparison that reported a differing bit as equal: each twin claims one
 /// single-bit partner compares `True`.
@@ -368,6 +418,7 @@ fn provider_env() -> ElabEnv {
     let mut env = ElabEnv::new().expect("compiler base");
     for provider in [
         "Core.Classes.LawfulClasses",
+        "Core.Logic.Compare",
         "Core.Logic.Transport",
         "Data.Collections.Derived",
         "Data.Numeric.Nat.Arithmetic",
@@ -550,6 +601,7 @@ fn laws_are_owned_checked_and_trust_neutral() {
             .into_iter()
             .chain(LAWS)
             .chain(OCTET_LAWS)
+            .chain(LIST_LAWS)
             .chain(CAPPED_LAWS)
         {
             body(&env, owned_id(&env, &owned, &format!("{VARINT}.{name}")));
@@ -571,6 +623,9 @@ fn laws_are_owned_checked_and_trust_neutral() {
             ("octet_eq_self", "and_bit_eq_self"),
             ("octet_eq_sound", "octet_build"),
             ("octet_eq_sound", "bool_eq_sound"),
+            ("octets_eq_self", "octet_eq_self"),
+            ("octets_eq_sound", "octet_eq_sound"),
+            ("octets_eq_sound", "cons_eq"),
         ] {
             assert!(
                 cites(
@@ -901,6 +956,84 @@ fn octet_eq_rows_and_open_laws_check() {
     });
 }
 
+/// SOURCE: spec 73 §1.1 and §1.3 laws 6 and 7 (the CAT-OCTETS-EQ-LIST-LAWS
+/// Spec child's witness and controls).
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: the two open clients apply `octets_eq_self` and
+/// `octets_eq_sound` to all of their binders in order; `[0x01, 0x80]`
+/// compares `True` with itself and `False` with `[0x01]`, `[0x01, 0x00]` and
+/// `[0x80, 0x01]`, each closed row checking without citing a law; both laws
+/// apply at the witness, the soundness law to the closed identity row.
+/// CLAIMED: the list-level laws are usable at open arguments, and `list_eq`
+/// with `octet_eq` separates the witness from a control on each axis:
+/// length, one bit, and order.
+/// THE GAP: one witness; the general reflexivity and soundness are the
+/// checked bodies.
+#[test]
+fn octets_eq_rows_and_open_laws_check() {
+    on_stated_stack(|| {
+        let (env, owned, clients) = octet_prefix();
+        let law = |name: &str| owned_id(&env, &owned, &format!("{VARINT}.{name}"));
+        let client = |name: &str| body(&env, owned_id(&env, &clients, name));
+        assert_open_application(
+            client("octets_eq_self_open"),
+            "octets_eq_self_open",
+            law("octets_eq_self"),
+            1,
+        );
+        assert_open_application(
+            client("octets_eq_sound_open"),
+            "octets_eq_sound_open",
+            law("octets_eq_sound"),
+            2,
+        );
+        for (name, target) in [
+            ("octets_eq_self_at_witness", "octets_eq_self"),
+            ("octets_eq_sound_at_witness", "octets_eq_sound"),
+        ] {
+            assert!(
+                cites(client(name), law(target)),
+                "{name} must cite {target}"
+            );
+        }
+        for name in [
+            "octets_eq_witness",
+            "octets_eq_shorter",
+            "octets_eq_high_bit",
+            "octets_eq_reordered",
+        ] {
+            let closed = client(name);
+            assert!(
+                OCTET_LAWS
+                    .iter()
+                    .chain(LIST_LAWS.iter())
+                    .all(|target| !cites(closed, law(target))),
+                "{name} must check independently of the laws"
+            );
+        }
+    });
+}
+
+fn assert_octet_refusal(subject: &'static str, source: &'static str) {
+    on_stated_stack(move || {
+        let (mut env, _, _) = octet_prefix();
+        let ast = parse_decls(source).expect("twin parses");
+        let [SourceDecl::TheoremDecl { name, span, .. }] = ast.as_slice() else {
+            panic!("{subject} must be one theorem");
+        };
+        assert_eq!(name, subject);
+        let at = match env.elaborate_file(source) {
+            Err(ElabError::TypeMismatch { span: at, .. })
+            | Err(ElabError::KernelRejected { span: at, .. }) => at,
+            other => panic!("{subject} must refuse: {other:?}"),
+        };
+        assert!(
+            span.start <= at.start && at.end <= span.end,
+            "{subject} must refuse within its own declaration"
+        );
+    });
+}
+
 /// SOURCE: spec 75 §2.3 (each single-bit partner compares `False`).
 /// PROMISE CLASS: durable invariant.
 /// MEASURED: on a fresh prefix holding the octet rows, claiming that `0x01`
@@ -911,22 +1044,22 @@ fn octet_eq_rows_and_open_laws_check() {
 #[test]
 fn single_bit_twins_refuse() {
     for (subject, source) in OCTET_TWINS {
-        on_stated_stack(move || {
-            let (mut env, _, _) = octet_prefix();
-            let ast = parse_decls(source).expect("twin parses");
-            let [SourceDecl::TheoremDecl { name, span, .. }] = ast.as_slice() else {
-                panic!("{subject} must be one theorem");
-            };
-            assert_eq!(name, subject);
-            let at = match env.elaborate_file(source) {
-                Err(ElabError::TypeMismatch { span: at, .. })
-                | Err(ElabError::KernelRejected { span: at, .. }) => at,
-                other => panic!("{subject} must refuse: {other:?}"),
-            };
-            assert!(
-                span.start <= at.start && at.end <= span.end,
-                "{subject} must refuse within its own declaration"
-            );
-        });
+        assert_octet_refusal(subject, source);
+    }
+}
+
+/// SOURCE: spec 73 §1.3 (none of the three controls supplies the soundness
+/// premise).
+/// PROMISE CLASS: durable invariant.
+/// MEASURED: on a fresh prefix holding the octet rows, claiming under
+/// `Proved` that the witness compares `True` with each control refuses
+/// within its own declaration; the same terminal accepts the witness
+/// compared with itself (`octets_eq_witness`).
+/// CLAIMED: the list comparison reads length, every octet and order.
+/// THE GAP: no diagnostic class or text is pinned.
+#[test]
+fn list_controls_refuse() {
+    for (subject, source) in LIST_TWINS {
+        assert_octet_refusal(subject, source);
     }
 }

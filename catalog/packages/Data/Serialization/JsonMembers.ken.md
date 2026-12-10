@@ -78,7 +78,7 @@ import Data.Serialization.JsonText
     read_render,
     text_well_formed)
 
-import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq, octet_eq_self, octet_eq_sound)
+import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq, octets_eq_self, octets_eq_sound)
 ```
 
 ### Declarations and results
@@ -720,12 +720,8 @@ finds an undeclared name that occurs or proves `all_declared`, with
 `occurrence_sound` shows that `occurrence` reports the members truly,
 `one_sound` turns that report into the declaration's law, and
 `cons_sound` combines it with the rest; `refusal_later` lifts a refusal
-from a later declaration to the whole list.
-
-`octets_eq_self` says that a name equals itself under `list_eq`. It rewrites
-the head comparison with `J`, using Varint's `octet_eq_self`, because
-`list_eq` matches on that comparison's result. RecordLog and Route keep
-private copies of the same lemma.
+from a later declaration to the whole list. Where a step compares a name
+with itself, Varint's `octets_eq_self` says the comparison is `True`.
 
 ```ken
 theorem read_sound
@@ -1091,23 +1087,6 @@ theorem sole_map_step
   match hit {
     True ↦ λs. (f_here s.1, s.2);
     False ↦ λs. f_later s
-  }
-
-theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True =
-  match xs {
-    Nil ↦ Proved;
-    Cons x rest ↦
-      J
-        (λb _.
-          Equal
-            Bool
-            (match b {
-              True ↦ list_eq Octet octet_eq rest rest;
-              False ↦ False
-            })
-            True)
-        (octets_eq_self rest)
-        (sym Bool (octet_eq x x) True (octet_eq_self x))
   }
 
 theorem some_later (hit : Bool) (later : Omega) : later → some_step hit later =
@@ -2347,8 +2326,7 @@ fn natural_ok (ds : List Octet) : Bool = value_fits ShapeNatural (TextNumber ds)
 declaration still to come. Its steps are `sole_after` and `none_after`,
 which step over `pre`, `sole_head`, and `encoded_none`, which shows that the
 members written after a declaration do not use its name. That last step
-needs `name_eq` to be symmetric, which `names_eq_sound` gives through
-Varint's `octet_eq_sound`.
+needs `name_eq` to be symmetric, which Varint's `octets_eq_sound` gives.
 
 ```ken
 theorem encoded_reads
@@ -2773,63 +2751,8 @@ theorem encoded_none
       }
   }
 
-theorem names_eq_sound
-      (xs : Name)
-    : (ys : Name) → IsTrue (name_eq xs ys) → Equal (List Octet) xs ys =
-  match xs {
-    Nil ↦
-      λys.
-        match ys {
-          Nil ↦ λh. Proved;
-          Cons y yt ↦ λh. absurd h
-        };
-    Cons x xt ↦
-      λys.
-        match ys {
-          Nil ↦ λh. absurd h;
-          Cons y yt ↦
-            λh.
-              match octet_eq x y eqn : same {
-                True ↦
-                  J
-                    (λy2 _. Equal (List Octet) (Cons Octet x xt) (Cons Octet y2 yt))
-                    (J
-                      (λt _. Equal (List Octet) (Cons Octet x xt) (Cons Octet x t))
-                      Refl
-                      (names_eq_sound
-                        xt
-                        yt
-                        (J
-                          (λb _.
-                            Equal
-                              Bool
-                              (match b {
-                                True ↦ list_eq Octet octet_eq xt yt;
-                                False ↦ False
-                              })
-                              True)
-                          h
-                          same)))
-                    (octet_eq_sound x y same);
-                False ↦
-                  absurd
-                    (J
-                      (λb _.
-                        Equal
-                          Bool
-                          (match b {
-                            True ↦ list_eq Octet octet_eq xt yt;
-                            False ↦ False
-                          })
-                          True)
-                      h
-                      same)
-              }
-        }
-  }
-
 theorem names_eq_flip (a : Name) (b : Name) (h : IsTrue (name_eq a b)) : IsTrue (name_eq b a) =
-  J (λy _. IsTrue (name_eq y a)) (octets_eq_self a) (names_eq_sound a b h)
+  J (λy _. IsTrue (name_eq y a)) (octets_eq_self a) (octets_eq_sound a b h)
 
 theorem names_ne_flip
       (a : Name) (b : Name) (h : Equal Bool (name_eq a b) False)
@@ -3303,7 +3226,7 @@ package keeps its own carrier, `Numeral`, private.
   `render`, `read_render`, `text_well_formed`, `number_has_marker` and
   `is_white`.
 - [Unsigned varints](../../Protocol/Encoding/Varint.ken.md) — `Octet`,
-  `MkOctet`, `octet_eq`, `octet_eq_self` and `octet_eq_sound`.
+  `MkOctet`, `octet_eq`, `octets_eq_self` and `octets_eq_sound`.
 - [Structural comparison](../../Core/Logic/Compare.ken.md) — `list_eq`.
 - [Lawful classes](../../Core/Classes/LawfulClasses.ken.md) — `IsTrue`,
   the Boolean operations and their eliminations.
@@ -3331,7 +3254,7 @@ package keeps its own carrier, `Numeral`, private.
    recursion on the declarations and the member list, and so is the
    encoder; the decimal spelling counts up from zero. The proofs use
    `Refl`, `Proved`, `J`, `absurd`, `sym`, `cong`, `trans`, JsonText's
-   `read_render` and Varint's `octet_eq_self` and `octet_eq_sound`.
+   `read_render` and Varint's `octets_eq_self` and `octets_eq_sound`.
 3. **Trusted-base delta.** Zero: all five laws have checked proof bodies, and
    the package adds no `Axiom`, postulate, primitive or foreign operation.
 4. **Validation.** The `cat_serialization_json_members` package test

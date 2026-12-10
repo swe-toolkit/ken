@@ -71,7 +71,7 @@ import Protocol.Encoding.Frame
     unframe_frame,
     frame_incomplete_prefix)
 
-import Protocol.Encoding.Varint (Octet, encode, octet_eq, octet_eq_self)
+import Protocol.Encoding.Varint (Octet, encode, octet_eq, octets_eq_self)
 ```
 
 ### The record layout
@@ -259,33 +259,11 @@ pub theorem recover_torn_tail
 
 ### Proof steps
 
-These private lemmas carry the two laws. The first group shows that a
-stored checksum always matches itself: Varint's `octet_eq_self` says
-`octet_eq` is reflexive, so `list_eq` with it is reflexive too.
-`octets_eq_self` rewrites the head comparison with `J` because `list_eq`
-matches on the comparison's result, which is not a constructor until it
-is rewritten.
+These private lemmas carry the two laws. A stored checksum always matches
+itself by Varint's `octets_eq_self`: `list_eq` with `octet_eq` is
+reflexive.
 
-```ken
-theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True =
-  match xs {
-    Nil ↦ Proved;
-    Cons x rest ↦
-      J
-        (λb _.
-          Equal
-            Bool
-            (match b {
-              True ↦ list_eq Octet octet_eq rest rest;
-              False ↦ False
-            })
-            True)
-        (octets_eq_self rest)
-        (sym Bool (octet_eq x x) True (octet_eq_self x))
-  }
-```
-
-The second group reads one record. `split_checksum` shows that
+The first group reads one record. `split_checksum` shows that
 `read_body` splits a body `crc32_octets c ++ payload` into exactly those
 two parts. It matches on a variable checksum `c`, because
 `crc32_octets (crc32 payload)` cannot reduce while `crc32 payload` is
@@ -475,7 +453,7 @@ theorem recover_records
   }
 ```
 
-The third group supplies the steps. `recover` takes one step per octet,
+The second group supplies the steps. `recover` takes one step per octet,
 and `recover_records` needs the step count written as some spare amount
 plus one per record. `record_length` shows that an encoded record is at
 least one octet long, `log_fuel` writes the length of a log followed by
@@ -730,8 +708,8 @@ the two offsets into the length of the encoded log.
 `read_record` follows the reader's own steps. `unframe_frame` gives the
 frame's body and the remainder, `split_checksum` splits the body, and
 `checksum_matches` takes the accepting branch. The last of these rewrites
-the comparison's result to `True` with `J`, using `octets_eq_self`, which
-holds for any octet list.
+the comparison's result to `True` with `J`, using Varint's
+`octets_eq_self`, which holds for any octet list.
 
 `recover_prefix` meets `recover`'s step count, one per octet, with the
 form `recover_records` needs. `log_fuel` proves by induction that the
@@ -774,9 +752,10 @@ the bound that needs no reasoning about the format to see that recovery
 always ends. The fuel lemmas in [Proof steps](#proof-steps) are the cost
 of that choice.
 
-The octet comparison is Varint's `octet_eq`, with its reflexivity law
-`octet_eq_self`. Varint owns `Octet`, so the comparison lives beside it
-and every protocol package that compares octets shares the one
+The octet comparison is Varint's `octet_eq`, and the checksum comparison
+is `list_eq` with it, whose reflexivity law `octets_eq_self` Varint also
+provides. Varint owns `Octet`, so the comparison and its laws live beside
+it and every protocol package that compares octets shares the one
 definition.
 
 ## 6. References
@@ -792,7 +771,7 @@ definition.
   — `crc32` and `crc32_octets`.
 - **Octet provider** —
   [Unsigned varints](Varint.ken.md)
-  — `Octet`, `encode`, `octet_eq` and `octet_eq_self`.
+  — `Octet`, `encode`, `octet_eq` and `octets_eq_self`.
 - **Comparison provider** —
   [Structural comparison](../../Core/Logic/Compare.ken.md)
   — `list_eq`.
