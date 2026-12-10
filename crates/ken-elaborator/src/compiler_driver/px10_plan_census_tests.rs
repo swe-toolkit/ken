@@ -439,7 +439,7 @@ fn px10_argv_below_process_gate_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_g_erasure_argv_emits_binder_field_artifacts() {
-    assert_retained_binder_field_seals("px10_g_erasure_argv", ARGV_ENV_PIPE, 1714, 1720);
+    assert_retained_binder_field_seals("px10_g_erasure_argv", ARGV_ENV_PIPE, 1704, 1710);
 }
 
 #[test]
