@@ -14,9 +14,8 @@ pub use eval::{
     apply, check_fs_capability, decimal_value, drive_h, drive_h_instrumented, eval,
     fs_target_components, run_io, run_io_effect_observation, CapabilityDenied, CaptureHost,
     ClockIds, ClockTrace, ConsoleIds, ConsoleStream, ConsoleTrace, CoproductIds, Env, EvalStore,
-    EvalVal, FSIds, FsOpKind, FsTrace, HostCreatePolicy, HostFileKind,
-    HostFileMetadata, HostHandler, HostRead, ITreeIds, PosixHost, Publication, Resolution,
-    ResolveError,
+    EvalVal, FSIds, Fields, FsOpKind, FsTrace, HostCreatePolicy, HostFileKind, HostFileMetadata,
+    HostHandler, HostRead, ITreeIds, PairPart, PosixHost, Publication, Resolution, ResolveError,
     RunIoError, SlotId, VfsNodeId, VirtualFsNode, INTERPRETER_TARGET_ABI_MANIFEST_HASH,
 };
 pub use proof_erasure_checker::{
@@ -360,7 +359,10 @@ mod tests {
         let top = ken_kernel::obs::top_term(&env);
         let tt = ken_kernel::obs::tt_term(&env);
         let total_relation = Term::Ascript(
-            Box::new(Term::lam(nat_ty.clone(), Term::lam(nat_ty.clone(), top.clone()))),
+            Box::new(Term::lam(
+                nat_ty.clone(),
+                Term::lam(nat_ty.clone(), top.clone()),
+            )),
             Box::new(Term::pi(
                 nat_ty.clone(),
                 Term::pi(nat_ty.clone(), Term::Omega(Level::zero())),
@@ -377,10 +379,7 @@ mod tests {
                     nat_ty.clone(),
                     Term::lam(
                         nat_ty.clone(),
-                        Term::lam(
-                            nat_ty.clone(),
-                            Term::lam(top.clone(), Term::lam(top, tt)),
-                        ),
+                        Term::lam(nat_ty.clone(), Term::lam(top.clone(), Term::lam(top, tt))),
                     ),
                 ),
             ),
@@ -452,7 +451,11 @@ mod tests {
         );
         let class = |value: Term| Term::QuotClass(Box::new(value));
         let eq = |left: Term, right: Term| {
-            Term::Eq(Box::new(quot.clone()), Box::new(class(left)), Box::new(class(right)))
+            Term::Eq(
+                Box::new(quot.clone()),
+                Box::new(class(left)),
+                Box::new(class(right)),
+            )
         };
         assert_eq!(
             eval(&[], &eq(true_t(), true_t()), &env, &mut store),
@@ -460,7 +463,9 @@ mod tests {
         );
         assert_eq!(
             eval(&[], &eq(true_t(), false_t()), &env, &mut store),
-            EvalVal::IndFormerVal { id: env.bottom_id() }
+            EvalVal::IndFormerVal {
+                id: env.bottom_id()
+            }
         );
     }
 
@@ -1614,7 +1619,12 @@ mod tests {
         let mut store = mk_store();
 
         // (a) DIRECTLY — a bare closure.
-        let direct = eval(&[], &empty_capture_closure(nat_ty.clone()), &env, &mut store);
+        let direct = eval(
+            &[],
+            &empty_capture_closure(nat_ty.clone()),
+            &env,
+            &mut store,
+        );
         assert!(matches!(direct, EvalVal::Closure { .. }));
         assert_eq!(
             store.publish(&direct),
@@ -1736,7 +1746,12 @@ mod tests {
         };
         let mut store = mk_store();
 
-        let empty = eval(&[], &empty_capture_closure(nat_ty.clone()), &env, &mut store);
+        let empty = eval(
+            &[],
+            &empty_capture_closure(nat_ty.clone()),
+            &env,
+            &mut store,
+        );
         assert!(matches!(empty, EvalVal::Closure { .. }));
         assert_eq!(
             store.publish(&empty),
@@ -3014,10 +3029,10 @@ mod console_io_tests {
         // reuses its sole nullary ctor as the synthetic Stdout tag.
         let write_op = EvalVal::Ctor {
             id: ce.write_id,
-            args: std::rc::Rc::new(vec![
+            args: crate::eval::Fields::new(vec![
                 EvalVal::Ctor {
                     id: ce.unit_id,
-                    args: std::rc::Rc::new(vec![]),
+                    args: crate::eval::Fields::new(vec![]),
                 },
                 EvalVal::Bytes(b"hello".to_vec()),
             ]),
@@ -3039,7 +3054,7 @@ mod console_io_tests {
         // Build the Vis node directly as an EvalVal.
         let vis_val = EvalVal::Ctor {
             id: ce.vis_id,
-            args: std::rc::Rc::new(vec![write_op, k_val]),
+            args: crate::eval::Fields::new(vec![write_op, k_val]),
         };
 
         let mut host = CaptureHost::new(Vec::new());
@@ -3084,7 +3099,7 @@ mod console_io_tests {
 
         let bad_op = EvalVal::Ctor {
             id: other_id,
-            args: std::rc::Rc::new(vec![]),
+            args: crate::eval::Fields::new(vec![]),
         };
 
         // k is irrelevant — the driver must reject before calling it.
@@ -3092,7 +3107,7 @@ mod console_io_tests {
 
         let vis_val = EvalVal::Ctor {
             id: ce.vis_id,
-            args: std::rc::Rc::new(vec![bad_op, k_val]),
+            args: crate::eval::Fields::new(vec![bad_op, k_val]),
         };
 
         let mut host = CaptureHost::new(Vec::new());

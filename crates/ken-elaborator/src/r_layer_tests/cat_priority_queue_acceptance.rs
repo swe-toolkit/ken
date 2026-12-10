@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use ken_elaborator::{ElabEnv, ElabError};
 use ken_interp::eval::{apply, eval, eval_checked, EvalStore, EvalVal};
@@ -472,7 +471,7 @@ fn node_view<'a>(
                 tag: decode_tag(values, &args[5]),
                 left: &args[6],
                 right: &args[7],
-                identity: Rc::as_ptr(args) as usize,
+                identity: ken_interp::Fields::as_ptr(args) as usize,
             })
         }
         other => panic!("expected a private PriorityQueue constructor, got {other:?}"),
@@ -577,7 +576,7 @@ fn rewrite_root(api: &Api, queue: &EvalVal, rewrite: impl FnOnce(&mut Vec<EvalVa
     rewrite(&mut rewritten);
     EvalVal::Ctor {
         id: *id,
-        args: Rc::new(rewritten),
+        args: ken_interp::Fields::new(rewritten),
     }
 }
 

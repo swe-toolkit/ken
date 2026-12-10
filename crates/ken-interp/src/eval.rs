@@ -30,7 +30,14 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::rc::Rc;
 
 use ken_elaborator::capabilities;
+
+mod machine;
+#[cfg(test)]
+mod stack_tests;
+mod value;
+
 use ken_host::{OpenRequest as HostOpenRequest, PathComponent, RemoveKind, RootedHandle};
+pub use value::{Fields, PairPart};
 
 pub const INTERPRETER_TARGET_ABI_MANIFEST_HASH: [u8; 32] = ken_host::TARGET_ABI_MANIFEST_HASH;
 
@@ -101,7 +108,7 @@ pub enum Publication {
 /// it is consulted only for the environment it was opened on.
 struct ErasureScope {
     env: usize,
-    bodies: HashMap<GlobalId, Term>,
+    bodies: HashMap<GlobalId, Rc<Term>>,
 }
 
 /// Evaluation-time store: wraps the K3 content-addressed heap with a
@@ -251,7 +258,10 @@ fn env_extend(env: &[EvalVal], val: EvalVal) -> Env {
 }
 
 /// Runtime value — the output type of `eval` (`spec/40-runtime/41`, `42 §3.1`).
-#[derive(Clone, Debug, PartialEq)]
+///
+/// `Debug` is written out in `value.rs` so that printing a long constructor
+/// spine does not recurse once per cell; its output is the derived layout.
+#[derive(Clone, PartialEq)]
 pub enum EvalVal {
     // --- Scalar immediates (K3 stores these without interning) ---
     Bool(bool),
@@ -284,12 +294,12 @@ pub enum EvalVal {
     /// (params then ctor-specific).
     Ctor {
         id: GlobalId,
-        args: Rc<Vec<EvalVal>>,
+        args: Fields,
     },
     /// Dependent pair `(v₁, v₂)` (Σ-type intro).
     Pair {
-        fst: Rc<EvalVal>,
-        snd: Rc<EvalVal>,
+        fst: PairPart,
+        snd: PairPart,
     },
     /// Ordinary closure `⟨λ(x:A).t ; ρ⟩`; refused at publication.
     /// `code_id` is assigned by `EvalStore::assign_code_id` — a sequential integer
@@ -395,29 +405,50 @@ const QUOT_CLASS_TYPE_ID: u32 = u32::MAX - 1;
 /// Returns `None` if the value cannot be represented as a K3 compound
 /// (type-former values, Unknown, Neutral, pending).
 fn to_rt(val: &EvalVal) -> Option<RtValue> {
+    /// Post-order work: visit a value, or assemble a record from the
+    /// conversions of its last `n` visited components.
+    enum Work<'v> {
+        Visit(&'v EvalVal),
+        Record { type_id: u32, fields: usize },
+    }
+    let mut work = vec![Work::Visit(val)];
+    let mut done: Vec<Option<RtValue>> = Vec::new();
+    while let Some(step) = work.pop() {
+        match step {
+            Work::Visit(EvalVal::Ctor { id, args }) => {
+                work.push(Work::Record {
+                    type_id: id.0,
+                    fields: args.len(),
+                });
+                work.extend(args.iter().rev().map(Work::Visit));
+            }
+            Work::Visit(EvalVal::Pair { fst, snd }) => {
+                work.push(Work::Record {
+                    type_id: PAIR_TYPE_ID,
+                    fields: 2,
+                });
+                work.push(Work::Visit(snd));
+                work.push(Work::Visit(fst));
+            }
+            Work::Visit(leaf) => done.push(leaf_to_rt(leaf)),
+            // A record with any unrepresentable component is refused, so a
+            // refused closure carries its refusal outward to every parent.
+            Work::Record { type_id, fields } => {
+                let start = done.len() - fields;
+                let fields: Option<Vec<RtValue>> = done.drain(start..).collect();
+                done.push(fields.map(|fields| RtValue::Record { type_id, fields }));
+            }
+        }
+    }
+    done.pop().expect("one converted root")
+}
+
+/// The K3 image of a value with no `Ctor`/`Pair` structure of its own.
+fn leaf_to_rt(val: &EvalVal) -> Option<RtValue> {
     match val {
         EvalVal::Bool(b) => Some(RtValue::Bool(*b)),
         EvalVal::Int(n) => Some(RtValue::SmallInt(*n)),
         EvalVal::BigInt(n) => Some(bigint_to_rt(n)),
-        EvalVal::Ctor { id, args, .. } => {
-            let fields: Vec<RtValue> = args.iter().filter_map(to_rt).collect();
-            if fields.len() == args.len() {
-                Some(RtValue::Record {
-                    type_id: id.0,
-                    fields,
-                })
-            } else {
-                None
-            }
-        }
-        EvalVal::Pair { fst, snd, .. } => {
-            let f = to_rt(fst)?;
-            let s = to_rt(snd)?;
-            Some(RtValue::Record {
-                type_id: PAIR_TYPE_ID,
-                fields: vec![f, s],
-            })
-        }
         // ⛔ **A closure is REFUSED, transitively and unconditionally.**
         // `spec/40-runtime/41-values.md §2.1`: an ordinary closure is not
         // persistable, and refusal must happen **before** canonical bytes, a
@@ -432,10 +463,8 @@ fn to_rt(val: &EvalVal) -> Option<RtValue> {
         //
         // ⚠ Refusing the whole closure — rather than its unrepresentable
         // captures — is what makes this transitive: a closure nested as a
-        // record field or constructor argument fails its parent's
-        // `fields.len() == args.len()` check above, so the parent is refused
-        // too. The recursion carries the refusal outward without a second
-        // mechanism.
+        // record field or constructor argument makes its parent's record
+        // refused in `to_rt`, and so on outward, without a second mechanism.
         EvalVal::Closure { .. } => None,
         // Type-level identities are not K3 values, even when they occur
         // inside a constructor or a pair being considered for interning.
@@ -604,15 +633,15 @@ mod nfc_construction_tests {
 fn make_ctor(id: GlobalId, args: Vec<EvalVal>, _store: &mut EvalStore) -> EvalVal {
     EvalVal::Ctor {
         id,
-        args: Rc::new(args),
+        args: Fields::new(args),
     }
 }
 
 /// Build a pair without publishing it.
 fn make_pair(fst: EvalVal, snd: EvalVal, _store: &mut EvalStore) -> EvalVal {
     EvalVal::Pair {
-        fst: Rc::new(fst),
-        snd: Rc::new(snd),
+        fst: PairPart::new(fst),
+        snd: PairPart::new(snd),
     }
 }
 
@@ -653,7 +682,7 @@ fn erased_transparent_body(
     ty: &Term,
     globals: &GlobalEnv,
     store: &mut EvalStore,
-) -> Term {
+) -> Rc<Term> {
     let env = globals as *const GlobalEnv as usize;
     let scope = store
         .erasure_scope
@@ -662,8 +691,10 @@ fn erased_transparent_body(
     if let Some(cached) = scope.as_ref().and_then(|scope| scope.bodies.get(&id)) {
         return cached.clone();
     }
-    let erased = ken_elaborator::omega_erasure::erase_for_interpreter(globals, body, ty)
-        .unwrap_or_else(|error| panic!("checked Ω erasure failed at {id:?}: {error}"));
+    let erased = Rc::new(
+        ken_elaborator::omega_erasure::erase_for_interpreter(globals, body, ty)
+            .unwrap_or_else(|error| panic!("checked Ω erasure failed at {id:?}: {error}")),
+    );
     if let Some(scope) = store
         .erasure_scope
         .as_mut()
@@ -672,54 +703,6 @@ fn erased_transparent_body(
         scope.bodies.insert(id, erased.clone());
     }
     erased
-}
-
-fn eval_projection_path(
-    env: &[EvalVal],
-    term: &Term,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-    path: &[Projection],
-) -> EvalVal {
-    if path.is_empty() {
-        return eval(env, term, globals, store);
-    }
-
-    match term {
-        Term::Ascript(inner, _) => eval_projection_path(env, inner, globals, store, path),
-        Term::Proj1(inner) => {
-            let mut inner_path = Vec::with_capacity(path.len() + 1);
-            inner_path.push(Projection::Fst);
-            inner_path.extend_from_slice(path);
-            eval_projection_path(env, inner, globals, store, &inner_path)
-        }
-        Term::Proj2(inner) => {
-            let mut inner_path = Vec::with_capacity(path.len() + 1);
-            inner_path.push(Projection::Snd);
-            inner_path.extend_from_slice(path);
-            eval_projection_path(env, inner, globals, store, &inner_path)
-        }
-        Term::Pair(fst, snd) => {
-            let selected = match path[0] {
-                Projection::Fst => fst,
-                Projection::Snd => snd,
-            };
-            if path.len() == 1 {
-                eval(env, selected, globals, store)
-            } else {
-                eval_projection_path(env, selected, globals, store, &path[1..])
-            }
-        }
-        Term::Const { id, .. } => {
-            if let Some(Decl::Transparent { body, ty, .. }) = globals.lookup(*id) {
-                let computational = erased_transparent_body(*id, body, ty, globals, store);
-                eval_projection_path(&[], &computational, globals, store, path)
-            } else {
-                project_value(eval(env, term, globals, store), path)
-            }
-        }
-        _ => project_value(eval(env, term, globals, store), path),
-    }
 }
 
 fn projection_path_from_var0(term: &Term) -> Option<Vec<Projection>> {
@@ -766,17 +749,6 @@ fn projection_accessor_path(
     }
 }
 
-fn eval_projection_accessor_app(
-    env: &[EvalVal],
-    fun: &Term,
-    arg: &Term,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-) -> Option<EvalVal> {
-    let path = projection_accessor_path(fun, globals, store)?;
-    Some(eval_projection_path(env, arg, globals, store, &path))
-}
-
 // ── ι (eliminator) reduction ──────────────────────────────────────────────────
 
 /// Fire the ι reduct for an eliminator (`42 §3.3`).
@@ -787,6 +759,8 @@ fn eval_projection_accessor_app(
 /// Method application order (matching `iota_reduct` in `ken-kernel`):
 ///   1. Apply all constructor-specific args (args[m..] where m = params.len()).
 ///   2. Then apply the IH for each recursive position.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn lift_recursive_value(
     env: &[EvalVal],
     shape: &RecursiveShape,
@@ -800,171 +774,21 @@ fn lift_recursive_value(
     globals: &GlobalEnv,
     store: &mut EvalStore,
 ) -> EvalVal {
-    match shape {
-        RecursiveShape::Direct { .. } => {
-            if let EvalVal::Ctor { id, .. } = &value {
-                let Some((host, _)) = globals.constructor(*id) else {
-                    return EvalVal::Neutral;
-                };
-                if host.id != fam {
-                    return EvalVal::Neutral;
-                }
-            }
-            elim_reduce(
-                env, fam, level_args, params, motive, methods, value, globals, store,
-            )
-        }
-        RecursiveShape::Pi { domains, body } => {
-            if matches!(body.as_ref(), RecursiveShape::Direct { .. }) {
-                EvalVal::IhClosure {
-                    rec_field: Rc::new(value),
-                    fam,
-                    level_args: Rc::from(level_args.to_vec().into_boxed_slice()),
-                    params: Rc::from(params.to_vec().into_boxed_slice()),
-                    motive: Rc::new(motive.clone()),
-                    methods: Rc::from(methods.to_vec().into_boxed_slice()),
-                    ih_env: Rc::new(env.to_vec()),
-                    nb: domains.len(),
-                    applied: Rc::new(Vec::new()),
-                }
-            } else {
-                EvalVal::Neutral
-            }
-        }
-        RecursiveShape::Sigma { domain, codomain } => {
-            let EvalVal::Pair { fst, snd, .. } = value else {
-                return EvalVal::Neutral;
-            };
-            let mut components = Vec::new();
-            if let Some(shape) = domain {
-                components.push(lift_recursive_value(
-                    env,
-                    shape,
-                    (*fst).clone(),
-                    fam,
-                    level_args,
-                    params,
-                    motive,
-                    methods,
-                    support_sort,
-                    globals,
-                    store,
-                ));
-            }
-            if let Some(shape) = codomain {
-                components.push(lift_recursive_value(
-                    env,
-                    shape,
-                    (*snd).clone(),
-                    fam,
-                    level_args,
-                    params,
-                    motive,
-                    methods,
-                    support_sort,
-                    globals,
-                    store,
-                ));
-            }
-            match components.len() {
-                1 => components.pop().expect("one component"),
-                2 => make_pair(components.remove(0), components.remove(0), store),
-                _ => EvalVal::Neutral,
-            }
-        }
-        RecursiveShape::Former {
-            former, arguments, ..
-        } => {
-            let Some(sort) = support_sort else {
-                return EvalVal::Neutral;
-            };
-            let EvalVal::Ctor {
-                id: source_ctor,
-                args: source_args,
-                ..
-            } = value
-            else {
-                return EvalVal::Neutral;
-            };
-            let Some((host, ordinal)) = globals.constructor(source_ctor) else {
-                return EvalVal::Neutral;
-            };
-            if host.id != *former {
-                return EvalVal::Neutral;
-            }
-            let source_fields = &source_args[host.params.len()..];
-            let mut components = Vec::new();
-            for (parameter, argument) in arguments.iter().enumerate() {
-                let Some(argument_shape) = argument.shape.as_deref() else {
-                    continue;
-                };
-                let Some(support) = globals.all_support(*former, parameter, sort) else {
-                    return EvalVal::Neutral;
-                };
-                let Some(support_decl) = globals.inductive(support) else {
-                    return EvalVal::Neutral;
-                };
-                let Some(support_ctor) = support_decl.constructors.get(ordinal) else {
-                    return EvalVal::Neutral;
-                };
-                let Ok(host_recursive) = recursive_shapes(
-                    globals,
-                    &host.constructors[ordinal],
-                    *former,
-                    host.params.len(),
-                ) else {
-                    return EvalVal::Neutral;
-                };
-                let Ok(evidence_positions) =
-                    all_support_evidence_positions(globals, support, ordinal)
-                else {
-                    return EvalVal::Neutral;
-                };
-                let mut support_args = vec![EvalVal::Neutral; support_decl.params.len()];
-                support_args.extend(source_fields.iter().cloned());
-                for position in evidence_positions {
-                    let Some(field) = source_fields.get(position) else {
-                        return EvalVal::Neutral;
-                    };
-                    let evidence_shape = match host_recursive
-                        .iter()
-                        .find(|recursive| recursive.position == position)
-                    {
-                        Some(recursive)
-                            if matches!(&recursive.shape, RecursiveShape::Direct { .. }) =>
-                        {
-                            shape
-                        }
-                        Some(_) => return EvalVal::Neutral,
-                        None => argument_shape,
-                    };
-                    support_args.push(lift_recursive_value(
-                        env,
-                        evidence_shape,
-                        field.clone(),
-                        fam,
-                        level_args,
-                        params,
-                        motive,
-                        methods,
-                        Some(sort),
-                        globals,
-                        store,
-                    ));
-                }
-                components.push(make_ctor(support_ctor.id, support_args, store));
-            }
-            match components.len() {
-                1 => components.pop().expect("one component"),
-                _ if !components.is_empty() => components
-                    .into_iter()
-                    .rev()
-                    .reduce(|tail, head| make_pair(head, tail, store))
-                    .expect("non-empty components"),
-                _ => EvalVal::Neutral,
-            }
-        }
-    }
+    run_scoped(
+        machine::lift_ctl(
+            Rc::new(env.to_vec()),
+            shape,
+            value,
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            support_sort,
+        ),
+        globals,
+        store,
+    )
 }
 
 #[cfg(test)]
@@ -1201,141 +1025,6 @@ fn term_var_free(t: &Term, target: usize) -> bool {
     }
 }
 
-fn elim_reduce(
-    env: &[EvalVal],
-    fam: GlobalId,
-    level_args: &[Level],
-    params: &[Term],
-    motive: &Term,
-    methods: &[Term],
-    scrut: EvalVal,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-) -> EvalVal {
-    match scrut {
-        EvalVal::Unknown => EvalVal::Unknown,
-        EvalVal::Neutral => EvalVal::Neutral,
-        // `eq_int`/`leq_int`/`not_bool`/`and_bool`/`or_bool`/`eq_float(32)`
-        // return the interpreter's native `EvalVal::Bool` immediate, but
-        // `Bool` is a REAL inductive (`data Bool = True | False`) and
-        // `Term::Elim` dispatches by constructor INDEX — a bare `True`/
-        // `False` literal instead reduces to `EvalVal::Ctor{id:true/false_id}`
-        // (`make_ctor`), which the arm below already handles. `True`/`False`
-        // are declared in that exact index order (0/1) with arity 0 (no
-        // constructor-specific args), so the selected method needs no
-        // argument application — this is the zero-arg `Ctor` case, just
-        // reached from the other value representation of the same `Bool`.
-        // Without this arm, any `match` scrutinizing a *computed* `Bool`
-        // (as opposed to a literal `True`/`False`) falls through to the
-        // catch-all below and gets stuck at `Neutral` — the bug this fixes.
-        EvalVal::Bool(b) => {
-            let k = if b { 0 } else { 1 };
-            eval(env, &methods[k], globals, store)
-        }
-        EvalVal::Ctor {
-            id: ctor_id,
-            ref args,
-            ..
-        } => {
-            let (ind, k) = match globals.constructor(ctor_id) {
-                Some(x) => x,
-                None => return EvalVal::Neutral,
-            };
-            let m = ind.params.len();
-            let ctor_decl = &ind.constructors[k];
-            let ctor_specific: &[EvalVal] = &args[m..];
-
-            let shapes = match recursive_shapes(globals, ctor_decl, fam, m) {
-                Ok(shapes) => shapes,
-                Err(_) => return EvalVal::Neutral,
-            };
-            let method_ty = match method_type(globals, ind, k, motive, params, level_args) {
-                Ok(method_ty) => method_ty,
-                Err(_) => return EvalVal::Neutral,
-            };
-            let (method_domains, _) = peel_pi(&method_ty);
-            if method_domains.len() != ctor_specific.len() + shapes.len() {
-                return EvalVal::Neutral;
-            }
-
-            // Evaluate ONLY the selected method (the others are never touched).
-            let mut mval = eval(env, &methods[k], globals, store);
-
-            // Apply all ctor-specific args left-to-right.
-            for arg in ctor_specific {
-                mval = apply(mval, arg.clone(), globals, store);
-            }
-
-            // Apply IH values for recursive positions (in order). RTP1 (B'):
-            // the pattern-matrix compiler (`build_ctor_buckets`) always wraps
-            // one `Lam` per recursive position, whether or not the arm body
-            // actually references it (`ColKind::Ih` columns are unconditional
-            // per constructor, not per-use) — a plain self-recursive `view`
-            // compiles its own recursion as an ordinary `Term::Const`
-            // δ-unfold, so this IH binder is very often DEAD. Eagerly
-            // computing it here was a redundant full recursive `elim_reduce`
-            // walk whose result `apply`'s catch-all silently drops when
-            // unused — the confirmed root cause of the exponential blowup
-            // (D1: `single`/`doubleLet` both 2.00×/+depth with nothing to
-            // share; `natGcd`'s own large-fuel recursion pays the same tax
-            // independent of any downstream consumer).
-            //
-            // Fix: a pure static free-variable check on the UNEVALUATED
-            // method term — dead-code elimination, not laziness/memoisation.
-            // `ih_region` is what remains of `methods[k]` after peeling the
-            // `ctor_specific.len()` field-lambdas already applied above;
-            // `body_only` is what remains after further peeling all
-            // `rec_positions.len()` IH-lambdas. Bound-variable index for the
-            // `j`-th IH (0 = outermost) inside `body_only` is
-            // `rec_positions.len() - 1 - j` (standard de Bruijn: the
-            // innermost binder is `Var(0)`). A used slot still costs exactly
-            // one `elim_reduce` call, applied once — unchanged from before
-            // (this is dead-code skip, not memoisation; nothing here needed
-            // sharing, per D1's `doubleLet` finding).
-            let ih_region = peel_lams(&methods[k], ctor_specific.len());
-            let body_only = peel_lams(ih_region, shapes.len());
-            let p = shapes.len();
-            for (j, shape) in shapes.iter().enumerate() {
-                let used = term_var_free(body_only, p - 1 - j);
-                let ih = if !used {
-                    // Provably dead — any value is behaviorally inert here;
-                    // skip the recursive walk entirely (RTP1 (B') fix).
-                    EvalVal::Unknown
-                } else {
-                    let Some(rec_arg) = ctor_specific.get(shape.position).cloned() else {
-                        return EvalVal::Neutral;
-                    };
-                    let ih_type = &method_domains[ctor_specific.len() + j];
-                    let (ih_head, _) = peel_app(ih_type);
-                    let support_sort = match ih_head {
-                        Term::IndFormer { id, .. } => {
-                            globals.all_support_origin(id).map(|(_, _, sort)| sort)
-                        }
-                        _ => None,
-                    };
-                    lift_recursive_value(
-                        env,
-                        &shape.shape,
-                        rec_arg,
-                        fam,
-                        level_args,
-                        params,
-                        motive,
-                        methods,
-                        support_sort,
-                        globals,
-                        store,
-                    )
-                };
-                mval = apply(mval, ih, globals, store);
-            }
-
-            mval
-        }
-        _ => EvalVal::Neutral,
-    }
-}
-
 // ── observational reductions ─────────────────────────────────────────────────
 
 /// `castReduce A B e a` — C5 regularity: when `A` and `B` are the same
@@ -1549,100 +1238,103 @@ fn eq_type_eq(a: &EvalVal, b: &EvalVal) -> bool {
 /// value layer can neither confirm nor deny it (`42 §1`), so a checked cast's
 /// typing is the only evidence. Every other position must still agree.
 fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
-    match (a, b) {
-        (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
-        (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
-        (EvalVal::IndFormerVal { id: ia }, EvalVal::IndFormerVal { id: ib }) => ia == ib,
-        (
-            EvalVal::QuotTy {
-                carrier: a,
-                relation: r,
-            },
-            EvalVal::QuotTy {
-                carrier: b,
-                relation: s,
-            },
-        ) => values_agree(a, b, up_to_closures) && r == s,
-        (
-            EvalVal::OpaquePrimType { id: ia, args: aa },
-            EvalVal::OpaquePrimType { id: ib, args: ba },
-        ) => {
-            ia == ib
-                && aa.len() == ba.len()
-                && aa
-                    .iter()
-                    .zip(ba.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
+    // Pairs still to compare. Compound values push their components, so a
+    // long constructor spine is walked on the heap, not the native stack.
+    let mut work = vec![(a, b)];
+    while let Some((a, b)) = work.pop() {
+        let agree = match (a, b) {
+            (EvalVal::TypeUniverse(la), EvalVal::TypeUniverse(lb)) => la.equiv(lb),
+            (EvalVal::OmegaUniverse(la), EvalVal::OmegaUniverse(lb)) => la.equiv(lb),
+            (EvalVal::IndFormerVal { id: ia }, EvalVal::IndFormerVal { id: ib }) => ia == ib,
+            (
+                EvalVal::QuotTy {
+                    carrier: a,
+                    relation: r,
+                },
+                EvalVal::QuotTy {
+                    carrier: b,
+                    relation: s,
+                },
+            ) => {
+                work.push((a, b));
+                r == s
+            }
+            (
+                EvalVal::OpaquePrimType { id: ia, args: aa },
+                EvalVal::OpaquePrimType { id: ib, args: ba },
+            ) => {
+                work.extend(aa.iter().zip(ba.iter()));
+                ia == ib && aa.len() == ba.len()
+            }
+            (EvalVal::Int(x), EvalVal::Int(y)) => x == y,
+            (EvalVal::BigInt(x), EvalVal::BigInt(y)) => x == y,
+            (EvalVal::Int(x), EvalVal::BigInt(y)) => BigInt::from(*x) == *y,
+            (EvalVal::BigInt(x), EvalVal::Int(y)) => *x == BigInt::from(*y),
+            (EvalVal::Bool(x), EvalVal::Bool(y)) => x == y,
+            (EvalVal::Bytes(x), EvalVal::Bytes(y)) => x == y,
+            (EvalVal::Str(x), EvalVal::Str(y)) => x == y,
+            // IEEE `==` is neither reflexive on NaN nor sound for signed zero.
+            // Distinct bit patterns are distinct literal identities for C5.
+            (EvalVal::Float(x), EvalVal::Float(y)) => x.to_bits() == y.to_bits(),
+            (EvalVal::Float32(x), EvalVal::Float32(y)) => x.to_bits() == y.to_bits(),
+            (
+                EvalVal::IndTypeApp { id: ia, args: aa },
+                EvalVal::IndTypeApp { id: ib, args: ba },
+            ) => {
+                work.extend(aa.iter().zip(ba.iter()));
+                ia == ib && aa.len() == ba.len()
+            }
+            (
+                EvalVal::Pair {
+                    fst: af, snd: asnd, ..
+                },
+                EvalVal::Pair {
+                    fst: bf, snd: bsnd, ..
+                },
+            ) => {
+                work.push((&**af, &**bf));
+                work.push((&**asnd, &**bsnd));
+                true
+            }
+            (
+                EvalVal::SigmaTy {
+                    dom: ad,
+                    cod: ac,
+                    env: ae,
+                },
+                EvalVal::SigmaTy {
+                    dom: bd,
+                    cod: bc,
+                    env: be,
+                },
+            ) => {
+                work.push((&**ad, &**bd));
+                work.extend(ae.iter().zip(be.iter()));
+                ac == bc && ae.len() == be.len()
+            }
+            (
+                EvalVal::Ctor {
+                    id: a, args: aa, ..
+                },
+                EvalVal::Ctor {
+                    id: b, args: ba, ..
+                },
+            ) => {
+                work.extend(aa.iter().zip(ba.iter()));
+                a == b && aa.len() == ba.len()
+            }
+            // A function pair is never compared (`42 §1`), whichever values
+            // represent the two functions. Only the parameters-only push asks
+            // whether the value layer can refute agreement, and for functions it
+            // cannot.
+            (a, b) if is_function_value(a) && is_function_value(b) => up_to_closures,
+            _ => false,
+        };
+        if !agree {
+            return false;
         }
-        (EvalVal::Int(x), EvalVal::Int(y)) => x == y,
-        (EvalVal::BigInt(x), EvalVal::BigInt(y)) => x == y,
-        (EvalVal::Int(x), EvalVal::BigInt(y)) => BigInt::from(*x) == *y,
-        (EvalVal::BigInt(x), EvalVal::Int(y)) => *x == BigInt::from(*y),
-        (EvalVal::Bool(x), EvalVal::Bool(y)) => x == y,
-        (EvalVal::Bytes(x), EvalVal::Bytes(y)) => x == y,
-        (EvalVal::Str(x), EvalVal::Str(y)) => x == y,
-        // IEEE `==` is neither reflexive on NaN nor sound for signed zero.
-        // Distinct bit patterns are distinct literal identities for C5.
-        (EvalVal::Float(x), EvalVal::Float(y)) => x.to_bits() == y.to_bits(),
-        (EvalVal::Float32(x), EvalVal::Float32(y)) => x.to_bits() == y.to_bits(),
-        (EvalVal::IndTypeApp { id: ia, args: aa }, EvalVal::IndTypeApp { id: ib, args: ba }) => {
-            ia == ib
-                && aa.len() == ba.len()
-                && aa
-                    .iter()
-                    .zip(ba.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
-        }
-        (
-            EvalVal::Pair {
-                fst: af, snd: asnd, ..
-            },
-            EvalVal::Pair {
-                fst: bf, snd: bsnd, ..
-            },
-        ) => values_agree(af, bf, up_to_closures) && values_agree(asnd, bsnd, up_to_closures),
-        (
-            EvalVal::SigmaTy {
-                dom: ad,
-                cod: ac,
-                env: ae,
-            },
-            EvalVal::SigmaTy {
-                dom: bd,
-                cod: bc,
-                env: be,
-            },
-        ) => {
-            values_agree(ad, bd, up_to_closures)
-                && ac == bc
-                && ae.len() == be.len()
-                && ae
-                    .iter()
-                    .zip(be.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
-        }
-        (
-            EvalVal::Ctor {
-                id: a, args: aa, ..
-            },
-            EvalVal::Ctor {
-                id: b, args: ba, ..
-            },
-        ) => {
-            a == b
-                && aa.len() == ba.len()
-                && aa
-                    .iter()
-                    .zip(ba.iter())
-                    .all(|(x, y)| values_agree(x, y, up_to_closures))
-        }
-        // A function pair is never compared (`42 §1`), whichever values
-        // represent the two functions. Only the parameters-only push asks
-        // whether the value layer can refute agreement, and for functions it
-        // cannot.
-        (a, b) if is_function_value(a) && is_function_value(b) => up_to_closures,
-        _ => false,
     }
+    true
 }
 
 /// A value that only application can observe: a closure, an unsaturated
@@ -1752,14 +1444,14 @@ mod ds5b_cast_regular_tests {
     fn zero() -> EvalVal {
         EvalVal::Ctor {
             id: GlobalId(18),
-            args: Rc::new(vec![]),
+            args: Fields::new(vec![]),
         }
     }
 
     fn suc(index: EvalVal) -> EvalVal {
         EvalVal::Ctor {
             id: GlobalId(19),
-            args: Rc::new(vec![index]),
+            args: Fields::new(vec![index]),
         }
     }
 
@@ -1984,7 +1676,7 @@ mod primitive_type_cast_tests {
         // Bool immediates and constructor values are deliberately not equated.
         let true_ctor = EvalVal::Ctor {
             id: GlobalId(504),
-            args: Rc::new(vec![]),
+            args: Fields::new(vec![]),
         };
         assert_eq!(cast_index(EvalVal::Bool(true), true_ctor), EvalVal::Unknown);
     }
@@ -2244,8 +1936,8 @@ mod primitive_type_cast_tests {
         // K3 must not intern a primitive type, nor a container carrying it.
         assert!(to_rt(&opaque(int_id.0)).is_none());
         assert!(to_rt(&EvalVal::Pair {
-            fst: Rc::new(opaque(int_id.0)),
-            snd: Rc::new(EvalVal::Int(0)),
+            fst: PairPart::new(opaque(int_id.0)),
+            snd: PairPart::new(EvalVal::Int(0)),
         })
         .is_none());
     }
@@ -2382,7 +2074,7 @@ impl From<BigInt> for EvalVal {
 pub fn decimal_value(mkdecimalpair_id: GlobalId, coeff: BigInt, exp: i32) -> EvalVal {
     EvalVal::Ctor {
         id: mkdecimalpair_id,
-        args: Rc::new(vec![EvalVal::from(coeff), EvalVal::Int(exp as i64)]),
+        args: Fields::new(vec![EvalVal::from(coeff), EvalVal::Int(exp as i64)]),
     }
 }
 
@@ -2873,418 +2565,32 @@ pub fn eval_checked(
 
 /// `eval ρ t` — value-only evaluation in environment `ρ` (`42 §3.2`).
 pub fn eval(env: &[EvalVal], term: &Term, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
+    run_scoped(
+        machine::eval_ctl(Rc::new(env.to_vec()), term),
+        globals,
+        store,
+    )
+}
+
+/// Run the evaluator loop, opening the erasure scope if no outer call has.
+fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     if store.erasure_scope.is_some() {
-        return eval_in_erasure_scope(env, term, globals, store);
+        return machine::run(ctl, globals, store);
     }
     store.erasure_scope = Some(ErasureScope {
         env: globals as *const GlobalEnv as usize,
         bodies: HashMap::new(),
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        eval_in_erasure_scope(env, term, globals, store)
+        machine::run(ctl, globals, store)
     }));
     store.erasure_scope = None;
     result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
-fn eval_in_erasure_scope(
-    env: &[EvalVal],
-    term: &Term,
-    globals: &GlobalEnv,
-    store: &mut EvalStore,
-) -> EvalVal {
-    #[cfg(test)]
-    if let Some((watched, visits)) = &mut store.watched_term {
-        if &*watched == term {
-            *visits += 1;
-        }
-    }
-    match term {
-        // --- Var: environment lookup ---
-        Term::Var(i) => env_lookup(env, *i),
-
-        // --- Type universe and Ω ---
-        Term::Type(l) => EvalVal::TypeUniverse(l.clone()),
-        Term::Omega(l) => EvalVal::OmegaUniverse(l.clone()),
-
-        // --- IntLit: a checked, already-canonical Int value
-        // (`docs/adr/0013-int-decidable-equality-kernel-posture.md`
-        // Layer 2) — narrows to the `Int`/`BigInt` fast-path split exactly
-        // like every other BigInt-producing arithmetic result.
-        Term::IntLit(n) => bigint_to_int_val(n.clone()),
-
-        // --- Lambda: form a closure (body NOT reduced under binder) ---
-        Term::Lam(_dom, body) => make_closure(Rc::new(*body.clone()), Rc::new(env.to_vec()), store),
-
-        // --- Application: CBV — force operator then argument ---
-        Term::App(f, u) => {
-            if let Some(projected) = eval_projection_accessor_app(env, f, u, globals, store) {
-                return projected;
-            }
-            let fv = eval(env, f, globals, store);
-            let uv = eval(env, u, globals, store);
-            apply(fv, uv, globals, store)
-        }
-
-        // --- Pi / Sigma type formers ---
-        Term::Pi(a, b) => {
-            let dom = eval(env, a, globals, store);
-            EvalVal::PiTy {
-                dom: Rc::new(dom),
-                cod: Rc::new(*b.clone()),
-                env: Rc::new(env.to_vec()),
-            }
-        }
-        Term::Sigma(a, b) => {
-            let dom = eval(env, a, globals, store);
-            EvalVal::SigmaTy {
-                dom: Rc::new(dom),
-                cod: Rc::new(*b.clone()),
-                env: Rc::new(env.to_vec()),
-            }
-        }
-
-        // --- Pair intro / projections (Σ-β) ---
-        Term::Pair(a, b) => {
-            let av = eval(env, a, globals, store);
-            let bv = eval(env, b, globals, store);
-            if matches!(av, EvalVal::Unknown) || matches!(bv, EvalVal::Unknown) {
-                return EvalVal::Unknown;
-            }
-            make_pair(av, bv, store)
-        }
-        Term::Proj1(p) => eval_projection_path(env, p, globals, store, &[Projection::Fst]),
-        Term::Proj2(p) => eval_projection_path(env, p, globals, store, &[Projection::Snd]),
-
-        // --- Let: strict binding, shared result ---
-        Term::Let { val, body, .. } => {
-            let vv = eval(env, val, globals, store);
-            let env2 = env_extend(env, vv);
-            eval(&env2, body, globals, store)
-        }
-
-        // --- Ascription: erased at runtime ---
-        Term::Ascript(t, _) => eval(env, t, globals, store),
-
-        // --- Const: δ-unfold transparent; postulate → Unknown; prim → pending ---
-        Term::Const { id, .. } => {
-            // The two kernel-owned Ω constants are rigid proposition values.
-            // In particular, quotient relations may compute to Top/Bottom.
-            if *id == globals.top_id() || *id == globals.bottom_id() {
-                return EvalVal::IndFormerVal { id: *id };
-            }
-            if *id == globals.tt_id() {
-                // Canonical erasure witness. Its Ω binder slot is retained by
-                // the interpreter but its proof cannot become Unknown.
-                return EvalVal::Neutral;
-            }
-            // The checked String payload is authoritative even if an
-            // independent evaluation-side table disagrees. Char literals
-            // are already core IntLit values, not Const-backed side entries.
-            if let Some(literal) = globals.checked_literal(*id) {
-                return EvalVal::Str(ken_elaborator::NfcString::new(literal.as_str()));
-            }
-            // Other numeric literals retain their original side table.
-            if let Some(v) = store.num_values.get(id) {
-                return v.clone();
-            }
-            match globals.lookup(*id) {
-                Some(Decl::Transparent { body, ty, .. }) => {
-                    let computational = erased_transparent_body(*id, body, ty, globals, store);
-                    eval(&[], &computational, globals, store)
-                }
-                Some(Decl::Primitive { reduction, .. }) => match reduction {
-                    PrimReduction::OpaqueType => EvalVal::OpaquePrimType {
-                        id: *id,
-                        args: Rc::new(Vec::new()),
-                    },
-                    PrimReduction::Literal => EvalVal::Neutral,
-                    PrimReduction::Op { symbol } => EvalVal::CtorPending {
-                        id: *id,
-                        args: vec![],
-                        need: prim_arity(symbol),
-                    },
-                },
-                Some(Decl::Inductive(_)) => EvalVal::IndFormerVal { id: *id },
-                // Opaque constant / postulate: no body → unknown (`42 §3.3`, `§4`).
-                _ => EvalVal::Unknown,
-            }
-        }
-
-        // --- IndFormer: a type-former value ---
-        Term::IndFormer { id, .. } => EvalVal::IndFormerVal { id: *id },
-
-        // --- Constructor: return a pending or saturated ctor value ---
-        Term::Constructor { id, .. } => {
-            let arity = ctor_arity(*id, globals);
-            if arity == 0 {
-                make_ctor(*id, vec![], store)
-            } else {
-                EvalVal::CtorPending {
-                    id: *id,
-                    args: vec![],
-                    need: arity,
-                }
-            }
-        }
-
-        // --- Elim: ι fires only the selected method (branch laziness) ---
-        Term::Elim {
-            fam,
-            level_args,
-            params,
-            motive,
-            methods,
-            scrut,
-            ..
-        } => {
-            let sv = eval(env, scrut, globals, store);
-            elim_reduce(
-                env, *fam, level_args, params, motive, methods, sv, globals, store,
-            )
-        }
-
-        // --- Refl: carry the type and value for cast C5 ---
-        Term::Refl(t) => {
-            let tv = eval(env, t, globals, store);
-            EvalVal::ReflVal {
-                ty: Rc::new(tv.clone()),
-                val: Rc::new(tv),
-            }
-        }
-
-        // --- Cast: observational regularity C5 + structural C6 ---
-        Term::Cast(a, b, e, t) => {
-            let av = eval(env, a, globals, store);
-            let bv = eval(env, b, globals, store);
-            let ev = eval(env, e, globals, store);
-            let tv = eval(env, t, globals, store);
-            if a == b
-                && ![&av, &bv, &ev, &tv]
-                    .iter()
-                    .any(|v| matches!(v, EvalVal::Unknown))
-            {
-                return tv;
-            }
-            cast_reduce_in(av, bv, ev, tv, globals, store)
-        }
-
-        // --- Checked quotient carrier (`16 §5`) ---
-        Term::Quot(a, r, _e) => EvalVal::QuotTy {
-            carrier: Rc::new(eval(env, a, globals, store)),
-            relation: Rc::new(eval(env, r, globals, store)),
-        },
-
-        // --- Eq by type (`16 §2.2`, C2–C4) ---
-        Term::Eq(a, l, r) => {
-            let av = eval(env, a, globals, store);
-            let lv = eval(env, l, globals, store);
-            let rv = eval(env, r, globals, store);
-            eq_reduce(av, lv, rv, globals, store)
-        }
-
-        // --- Quotient eliminator: C9 `elim_/ M f r [a] → f a` ---
-        Term::QuotElim { method, scrut, .. } => {
-            let sv = eval(env, scrut, globals, store);
-            match sv {
-                EvalVal::Unknown => EvalVal::Unknown,
-                EvalVal::Ctor { args, .. } => {
-                    // QuotClass constructor: apply f to the representative.
-                    let fv = eval(env, method, globals, store);
-                    // args[0] is the representative `a`.
-                    if let Some(rep) = args.first() {
-                        apply(fv, rep.clone(), globals, store)
-                    } else {
-                        EvalVal::Neutral
-                    }
-                }
-                _ => EvalVal::Neutral,
-            }
-        }
-
-        // --- QuotClass: wrap in a constructor-like value ---
-        Term::QuotClass(t) => {
-            let tv = eval(env, t, globals, store);
-            // Represent [a] as a 1-arg constructor with a synthetic type_id.
-            // Uses QUOT_CLASS_TYPE_ID (u32::MAX - 1) which is disjoint from both
-            // real GlobalIds and PAIR_TYPE_ID (u32::MAX).
-            EvalVal::Ctor {
-                id: GlobalId(QUOT_CLASS_TYPE_ID),
-                args: Rc::new(vec![tv]),
-            }
-        }
-
-        // --- Open hole → unknown (`42 §4`) ---
-        // (No Hole variant in Term — holes are represented as opaque Consts
-        // with no body, handled in the Const case above.)
-
-        // --- J (`15 §4`): see `eval_j`. ---
-        Term::J(motive, base, evidence) => eval_j(env, motive, base, evidence, globals, store),
-
-        // --- Remaining K2 forms: not reduced in the G1 scope ---
-        _ => EvalVal::Neutral,
-    }
-}
-
 /// `apply f u` — apply a value to an argument (`42 §3.2`).
 pub fn apply(f: EvalVal, u: EvalVal, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
-    match f {
-        // --- β: closure application extends the captured env ---
-        EvalVal::Closure { body, captured, .. } => {
-            let mut env2 = (*captured).clone();
-            env2.push(u);
-            eval(&env2, &body, globals, store)
-        }
-
-        // --- Constructor pending: collect args until saturated ---
-        EvalVal::CtorPending { id, mut args, need } => {
-            // Unknown propagates strictly through constructor arguments.
-            // (A data constructor VALUE depends on all its fields; if a field
-            // is unknown the whole constructor application is unknown.)
-            if matches!(u, EvalVal::Unknown) {
-                return EvalVal::Unknown;
-            }
-            args.push(u);
-            if args.len() >= need {
-                // Saturated — check if this is a prim or a data constructor.
-                if let Some(Decl::Primitive { reduction, .. }) = globals.lookup(id) {
-                    if let PrimReduction::Op { symbol } = reduction {
-                        // Structural String/Bytes views are intercepted here:
-                        // they need `store` (make_ctor) and the polymorphic
-                        // `Nil`/`Cons` ids, neither available to the pure
-                        // `prim_reduce(symbol, args)` helper. They fall through
-                        // to Neutral when the constructor ids are unwired.
-                        if let Some(ids) = store.list_char_ids.clone() {
-                            if *symbol == "string_to_list_char" {
-                                if let [EvalVal::Str(s)] = args.as_slice() {
-                                    let elem = list_element_slot(id, &ids, globals, store);
-                                    return build_list_char(s, &ids, elem, store);
-                                }
-                            } else if *symbol == "list_char_to_string" {
-                                if let [v] = args.as_slice() {
-                                    return list_char_to_evalval_string(v, &ids)
-                                        .map(ken_elaborator::NfcString::new)
-                                        .map(EvalVal::Str)
-                                        .unwrap_or(EvalVal::Neutral);
-                                }
-                            } else if *symbol == "bytes_to_list" {
-                                if let [EvalVal::Bytes(bytes)] = args.as_slice() {
-                                    let elem = list_element_slot(id, &ids, globals, store);
-                                    return build_list_uint8(bytes, &ids, elem, store);
-                                }
-                            } else if *symbol == "list_to_bytes" {
-                                if let [v] = args.as_slice() {
-                                    return list_uint8_to_bytes(v, &ids)
-                                        .map(EvalVal::Bytes)
-                                        .unwrap_or(EvalVal::Neutral);
-                                }
-                            }
-                        }
-                        if is_safe_constructor_primitive(symbol) {
-                            return reduce_safe_bytes_primitive(id, symbol, &args, globals, store);
-                        }
-                        return prim_reduce(symbol, &args);
-                    }
-                }
-                make_ctor(id, args, store)
-            } else {
-                EvalVal::CtorPending { id, args, need }
-            }
-        }
-
-        // --- K1.5 W-style IH: accumulate branch args, fold when saturated ---
-        EvalVal::IhClosure {
-            rec_field,
-            fam,
-            level_args,
-            params,
-            motive,
-            methods,
-            ih_env,
-            nb,
-            applied,
-        } => {
-            let mut applied2 = (*applied).clone();
-            applied2.push(u);
-            if applied2.len() >= nb {
-                let mut branch_val = (*rec_field).clone();
-                for a in applied2 {
-                    branch_val = apply(branch_val, a, globals, store);
-                }
-                elim_reduce(
-                    &ih_env,
-                    fam,
-                    &level_args,
-                    &params,
-                    &motive,
-                    &methods,
-                    branch_val,
-                    globals,
-                    store,
-                )
-            } else {
-                EvalVal::IhClosure {
-                    rec_field,
-                    fam,
-                    level_args,
-                    params,
-                    motive,
-                    methods,
-                    ih_env,
-                    nb,
-                    applied: Rc::new(applied2),
-                }
-            }
-        }
-
-        // --- Checked opaque primitive former: only its declared Π arity ---
-        EvalVal::OpaquePrimType { id, args } => {
-            let Some(Decl::Primitive {
-                ty,
-                reduction: PrimReduction::OpaqueType,
-                ..
-            }) = globals.lookup(id)
-            else {
-                return EvalVal::Neutral;
-            };
-            let mut remaining = ty;
-            for _ in 0..args.len() {
-                let Term::Pi(_, codomain) = remaining else {
-                    return EvalVal::Neutral;
-                };
-                remaining = codomain;
-            }
-            if !matches!(remaining, Term::Pi(_, _)) {
-                return EvalVal::Neutral;
-            }
-            let mut applied = (*args).clone();
-            applied.push(u);
-            EvalVal::OpaquePrimType {
-                id,
-                args: Rc::new(applied),
-            }
-        }
-
-        // --- Inductive type former: accumulate its type/index arguments ---
-        EvalVal::IndFormerVal { id } => EvalVal::IndTypeApp {
-            id,
-            args: Rc::new(vec![u]),
-        },
-        EvalVal::IndTypeApp { id, args } => {
-            let mut args = (*args).clone();
-            args.push(u);
-            EvalVal::IndTypeApp {
-                id,
-                args: Rc::new(args),
-            }
-        }
-
-        // --- Unknown: propagate strictly ---
-        EvalVal::Unknown => EvalVal::Unknown,
-
-        // --- Neutral: remain stuck ---
-        _ => EvalVal::Neutral,
-    }
+    run_scoped(machine::apply_ctl(f, u), globals, store)
 }
 
 fn checked_codomain(mut ty: &Term) -> &Term {
@@ -3482,9 +2788,10 @@ fn reduce_safe_bytes_primitive(
         }
         // `18a §5.7.1`: total into `Option`; `None` is constructor 0.
         ("string_to_float", [EvalVal::Str(text)]) => {
-            let (Some(none), Some(some)) =
-                (result_decl.constructors.first(), result_decl.constructors.get(1))
-            else {
+            let (Some(none), Some(some)) = (
+                result_decl.constructors.first(),
+                result_decl.constructors.get(1),
+            ) else {
                 return EvalVal::Neutral;
             };
             match crate::binary64_text::string_to_float(text.as_str()) {
@@ -3497,9 +2804,10 @@ fn reduce_safe_bytes_primitive(
             }
         }
         ("float_to_string", [EvalVal::Float(value)]) => {
-            let (Some(none), Some(some)) =
-                (result_decl.constructors.first(), result_decl.constructors.get(1))
-            else {
+            let (Some(none), Some(some)) = (
+                result_decl.constructors.first(),
+                result_decl.constructors.get(1),
+            ) else {
                 return EvalVal::Neutral;
             };
             match crate::binary64_text::float_to_string(*value) {
@@ -5468,7 +4776,6 @@ impl HostHandler for CaptureHost {
     }
 }
 
-
 fn stream_index(stream: ConsoleStream) -> usize {
     match stream {
         ConsoleStream::Stdin => 0,
@@ -5688,7 +4995,10 @@ impl FSIds {
             px12_mode_ids: prelude.px12_mode_ids,
             px12_event_ids: prelude.px12_event_ids,
             px12_outcome_ids: prelude.px12_outcome_ids,
-            readiness_deadline_ids: [roles.deadline_constructor, roles.monotonic_instant_constructor],
+            readiness_deadline_ids: [
+                roles.deadline_constructor,
+                roles.monotonic_instant_constructor,
+            ],
             px10_exit_ids: prelude.px10_exit_ids,
             private_resource_release_id: prelude.private_resource_release_id,
             private_bracket_release_id: prelude.private_bracket_release_id,
@@ -5922,10 +5232,17 @@ fn decode_bool(value: &EvalVal, ids: &ConsoleIds) -> Option<bool> {
 /// (the WALL clock's response) decodes to `None` rather than being read as a
 /// monotonic value.
 fn decode_deadline(value: &EvalVal, clock: &ClockIds) -> Option<u64> {
-    u64::try_from(deadline_nanoseconds(value, [clock.mk_deadline_id, clock.mk_monotonic_instant_id])?).ok()
+    u64::try_from(deadline_nanoseconds(
+        value,
+        [clock.mk_deadline_id, clock.mk_monotonic_instant_id],
+    )?)
+    .ok()
 }
 
-fn deadline_nanoseconds(value: &EvalVal, [deadline_id, monotonic_id]: [GlobalId; 2]) -> Option<BigInt> {
+fn deadline_nanoseconds(
+    value: &EvalVal,
+    [deadline_id, monotonic_id]: [GlobalId; 2],
+) -> Option<BigInt> {
     let EvalVal::Ctor { id, args, .. } = value else {
         return None;
     };
@@ -6267,9 +5584,7 @@ impl<H: HostHandler> ken_host::HostEffectBackendV1 for InterpreterHostBackend<'_
                 ken_host::IoErrorIdentityV1::InvalidInput,
             ));
         };
-        self.handler
-            .fs_metadata_at(&handle)
-            .map_err(host_error_v1)
+        self.handler.fs_metadata_at(&handle).map_err(host_error_v1)
     }
 
     fn fs_create_directory(
@@ -6428,7 +5743,6 @@ fn to_console_stream_v1(stream: ConsoleStream) -> ken_host::ConsoleStreamV1 {
     }
 }
 
-
 fn narrow_host_u64(
     value: &EvalVal,
     error: ken_host::ResourceErrorV1,
@@ -6477,17 +5791,37 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::FsHandle => make_ctor(fs.fs_handle_id, vec![], store),
                 ken_host::ResourceKindV1::Buffer => make_ctor(fs.buffer_id, vec![], store),
                 ken_host::ResourceKindV1::Mapping => make_ctor(fs.mapping_id, vec![], store),
-                ken_host::ResourceKindV1::SpawnPlan => make_ctor(fs.px10_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::ChildProcess => make_ctor(fs.px10_kind_ids[1], vec![], store),
+                ken_host::ResourceKindV1::SpawnPlan => {
+                    make_ctor(fs.px10_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::ChildProcess => {
+                    make_ctor(fs.px10_kind_ids[1], vec![], store)
+                }
                 ken_host::ResourceKindV1::PipeRead => make_ctor(fs.px10_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::PipeWrite => make_ctor(fs.px10_kind_ids[3], vec![], store),
-                ken_host::ResourceKindV1::SocketListener => make_ctor(fs.px11_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::SocketStream => make_ctor(fs.px11_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::SignalClaim => make_ctor(fs.px12_kind_ids[3], vec![], store),
+                ken_host::ResourceKindV1::PipeWrite => {
+                    make_ctor(fs.px10_kind_ids[3], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketListener => {
+                    make_ctor(fs.px11_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketStream => {
+                    make_ctor(fs.px11_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketDatagram => {
+                    make_ctor(fs.px11_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::ReadinessSet => {
+                    make_ctor(fs.px12_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::EventCounter => {
+                    make_ctor(fs.px12_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::MonotonicTimer => {
+                    make_ctor(fs.px12_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::SignalClaim => {
+                    make_ctor(fs.px12_kind_ids[3], vec![], store)
+                }
             };
             let trace = make_ctor(
                 fs.private_resource_trace_identity_id,
@@ -6505,17 +5839,37 @@ fn resource_error_value_v1(
                 ken_host::ResourceKindV1::FsHandle => make_ctor(fs.fs_handle_id, vec![], store),
                 ken_host::ResourceKindV1::Buffer => make_ctor(fs.buffer_id, vec![], store),
                 ken_host::ResourceKindV1::Mapping => make_ctor(fs.mapping_id, vec![], store),
-                ken_host::ResourceKindV1::SpawnPlan => make_ctor(fs.px10_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::ChildProcess => make_ctor(fs.px10_kind_ids[1], vec![], store),
+                ken_host::ResourceKindV1::SpawnPlan => {
+                    make_ctor(fs.px10_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::ChildProcess => {
+                    make_ctor(fs.px10_kind_ids[1], vec![], store)
+                }
                 ken_host::ResourceKindV1::PipeRead => make_ctor(fs.px10_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::PipeWrite => make_ctor(fs.px10_kind_ids[3], vec![], store),
-                ken_host::ResourceKindV1::SocketListener => make_ctor(fs.px11_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::SocketStream => make_ctor(fs.px11_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::SocketDatagram => make_ctor(fs.px11_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::ReadinessSet => make_ctor(fs.px12_kind_ids[0], vec![], store),
-                ken_host::ResourceKindV1::EventCounter => make_ctor(fs.px12_kind_ids[1], vec![], store),
-                ken_host::ResourceKindV1::MonotonicTimer => make_ctor(fs.px12_kind_ids[2], vec![], store),
-                ken_host::ResourceKindV1::SignalClaim => make_ctor(fs.px12_kind_ids[3], vec![], store),
+                ken_host::ResourceKindV1::PipeWrite => {
+                    make_ctor(fs.px10_kind_ids[3], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketListener => {
+                    make_ctor(fs.px11_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketStream => {
+                    make_ctor(fs.px11_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::SocketDatagram => {
+                    make_ctor(fs.px11_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::ReadinessSet => {
+                    make_ctor(fs.px12_kind_ids[0], vec![], store)
+                }
+                ken_host::ResourceKindV1::EventCounter => {
+                    make_ctor(fs.px12_kind_ids[1], vec![], store)
+                }
+                ken_host::ResourceKindV1::MonotonicTimer => {
+                    make_ctor(fs.px12_kind_ids[2], vec![], store)
+                }
+                ken_host::ResourceKindV1::SignalClaim => {
+                    make_ctor(fs.px12_kind_ids[3], vec![], store)
+                }
             };
             let expected = kind(expected, store);
             let actual = kind(actual, store);
@@ -6533,7 +5887,9 @@ fn resource_error_value_v1(
 }
 
 fn decode_socket_address_v1(value: &EvalVal, fs: &FSIds) -> Option<ken_host::SocketAddressV1> {
-    let EvalVal::Ctor { id, args, .. } = value else { return None };
+    let EvalVal::Ctor { id, args, .. } = value else {
+        return None;
+    };
     match (*id, args.as_slice()) {
         (id, [EvalVal::Bytes(bytes), port]) if id == fs.px11_address_ids[0] => {
             Some(ken_host::SocketAddressV1::Inet4 {
@@ -6562,15 +5918,23 @@ fn socket_address_value_v1(
     match address {
         ken_host::SocketAddressV1::Inet4 { octets, port } => make_ctor(
             fs.px11_address_ids[0],
-            vec![EvalVal::Bytes(octets.to_vec()), EvalVal::Int(i64::from(port))], store,
+            vec![
+                EvalVal::Bytes(octets.to_vec()),
+                EvalVal::Int(i64::from(port)),
+            ],
+            store,
         ),
         ken_host::SocketAddressV1::Inet6 { octets, port } => make_ctor(
             fs.px11_address_ids[1],
-            vec![EvalVal::Bytes(octets.to_vec()), EvalVal::Int(i64::from(port))], store,
+            vec![
+                EvalVal::Bytes(octets.to_vec()),
+                EvalVal::Int(i64::from(port)),
+            ],
+            store,
         ),
-        ken_host::SocketAddressV1::Unix { path } => make_ctor(
-            fs.px11_address_ids[2], vec![EvalVal::Bytes(path)], store,
-        ),
+        ken_host::SocketAddressV1::Unix { path } => {
+            make_ctor(fs.px11_address_ids[2], vec![EvalVal::Bytes(path)], store)
+        }
     }
 }
 
@@ -6584,29 +5948,33 @@ fn nullary_id(value: &EvalVal) -> Option<GlobalId> {
 fn decode_readiness_kind(value: &EvalVal, fs: &FSIds) -> Option<ken_host::ResourceKindV1> {
     use ken_host::ResourceKindV1 as Kind;
     let id = nullary_id(value)?;
-    ken_host::resource_kind_population_v1()?.into_iter().find_map(|(kind, _)| {
-        let expected = match kind {
-            Kind::FsHandle => fs.fs_handle_id,
-            Kind::Buffer => fs.buffer_id,
-            Kind::Mapping => fs.mapping_id,
-            Kind::SpawnPlan => fs.px10_kind_ids[0],
-            Kind::ChildProcess => fs.px10_kind_ids[1],
-            Kind::PipeRead => fs.px10_kind_ids[2],
-            Kind::PipeWrite => fs.px10_kind_ids[3],
-            Kind::SocketListener => fs.px11_kind_ids[0],
-            Kind::SocketStream => fs.px11_kind_ids[1],
-            Kind::SocketDatagram => fs.px11_kind_ids[2],
-            Kind::ReadinessSet => fs.px12_kind_ids[0],
-            Kind::EventCounter => fs.px12_kind_ids[1],
-            Kind::MonotonicTimer => fs.px12_kind_ids[2],
-            Kind::SignalClaim => fs.px12_kind_ids[3],
-        };
-        (id == expected).then_some(kind)
-    })
+    ken_host::resource_kind_population_v1()?
+        .into_iter()
+        .find_map(|(kind, _)| {
+            let expected = match kind {
+                Kind::FsHandle => fs.fs_handle_id,
+                Kind::Buffer => fs.buffer_id,
+                Kind::Mapping => fs.mapping_id,
+                Kind::SpawnPlan => fs.px10_kind_ids[0],
+                Kind::ChildProcess => fs.px10_kind_ids[1],
+                Kind::PipeRead => fs.px10_kind_ids[2],
+                Kind::PipeWrite => fs.px10_kind_ids[3],
+                Kind::SocketListener => fs.px11_kind_ids[0],
+                Kind::SocketStream => fs.px11_kind_ids[1],
+                Kind::SocketDatagram => fs.px11_kind_ids[2],
+                Kind::ReadinessSet => fs.px12_kind_ids[0],
+                Kind::EventCounter => fs.px12_kind_ids[1],
+                Kind::MonotonicTimer => fs.px12_kind_ids[2],
+                Kind::SignalClaim => fs.px12_kind_ids[3],
+            };
+            (id == expected).then_some(kind)
+        })
 }
 
 fn readiness_event_value(
-    event: ken_host::ReadinessEventV1, fs: &FSIds, store: &mut EvalStore,
+    event: ken_host::ReadinessEventV1,
+    fs: &FSIds,
+    store: &mut EvalStore,
 ) -> EvalVal {
     let tag = EvalVal::Int(i64::from(event.tag()));
     match event {
@@ -6887,18 +6255,19 @@ fn fs_dispatch<H: HostHandler>(
     } else if op_id == fs.private_fs_sync_id {
         (
             ken_host::HostOpV1::FsSync,
-            ken_host::CanonicalRequestV1::FsSync { mode: ken_host::FsSyncModeV1::SyncFull },
+            ken_host::CanonicalRequestV1::FsSync {
+                mode: ken_host::FsSyncModeV1::SyncFull,
+            },
             fs.op_metadata_id,
         )
     } else if op_id == fs.private_fs_read_at_id {
-        let file_offset =
-            match narrow_host_file_position(args.get(2)?) {
-                Ok(file_offset) => file_offset,
-                Err(error) => {
-                    let error = resource_error_value_v1(error, fs, ids, store);
-                    return Some(Ok(make_result(false, error, reply_slots, ids, store)));
-                }
-            };
+        let file_offset = match narrow_host_file_position(args.get(2)?) {
+            Ok(file_offset) => file_offset,
+            Err(error) => {
+                let error = resource_error_value_v1(error, fs, ids, store);
+                return Some(Ok(make_result(false, error, reply_slots, ids, store)));
+            }
+        };
         let buffer_start =
             match narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds) {
                 Ok(buffer_start) => buffer_start,
@@ -6924,14 +6293,13 @@ fn fs_dispatch<H: HostHandler>(
             fs.op_read_file_id,
         )
     } else if op_id == fs.private_fs_write_at_id {
-        let file_offset =
-            match narrow_host_file_position(args.get(2)?) {
-                Ok(file_offset) => file_offset,
-                Err(error) => {
-                    let error = resource_error_value_v1(error, fs, ids, store);
-                    return Some(Ok(make_result(false, error, reply_slots, ids, store)));
-                }
-            };
+        let file_offset = match narrow_host_file_position(args.get(2)?) {
+            Ok(file_offset) => file_offset,
+            Err(error) => {
+                let error = resource_error_value_v1(error, fs, ids, store);
+                return Some(Ok(make_result(false, error, reply_slots, ids, store)));
+            }
+        };
         let buffer_start =
             match narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds) {
                 Ok(buffer_start) => buffer_start,
@@ -6966,7 +6334,10 @@ fn fs_dispatch<H: HostHandler>(
         };
         (
             ken_host::HostOpV1::BufferThaw,
-            ken_host::CanonicalRequestV1::BufferThaw { start, bytes: bytes_at(3)? },
+            ken_host::CanonicalRequestV1::BufferThaw {
+                start,
+                bytes: bytes_at(3)?,
+            },
             fs.op_metadata_id,
         )
     } else if op_id == fs.private_buffer_freeze_id {
@@ -6992,63 +6363,124 @@ fn fs_dispatch<H: HostHandler>(
     } else if op_id == fs.px10_op_ids[0] {
         (
             ken_host::HostOpV1::ProcessPlanOpen,
-            ken_host::CanonicalRequestV1::ProcessPlanOpen { program: bytes_at(2)? },
+            ken_host::CanonicalRequestV1::ProcessPlanOpen {
+                program: bytes_at(2)?,
+            },
             fs.op_metadata_id,
         )
     } else if op_id == fs.px10_op_ids[1] {
         let field = narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let scalar = narrow_host_u64(args.get(5)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let scalar =
+            narrow_host_u64(args.get(5)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         (
             ken_host::HostOpV1::ProcessPlanPush,
             ken_host::CanonicalRequestV1::ProcessPlanPush {
-                field, first: bytes_at(3)?, second: bytes_at(4)?, scalar,
+                field,
+                first: bytes_at(3)?,
+                second: bytes_at(4)?,
+                scalar,
             },
             fs.op_metadata_id,
         )
     } else if op_id == fs.px10_op_ids[2] {
-        (ken_host::HostOpV1::ProcessSpawn, ken_host::CanonicalRequestV1::ProcessSpawn, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ProcessSpawn,
+            ken_host::CanonicalRequestV1::ProcessSpawn,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[3] || op_id == fs.px10_op_ids[4] {
-        let fd = if op_id == fs.px10_op_ids[3] { 0 } else {
+        let fd = if op_id == fs.px10_op_ids[3] {
+            0
+        } else {
             narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?
         };
-        (ken_host::HostOpV1::ProcessTakePipe,
-         ken_host::CanonicalRequestV1::ProcessTakePipe { fd }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ProcessTakePipe,
+            ken_host::CanonicalRequestV1::ProcessTakePipe { fd },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[5] {
-        (ken_host::HostOpV1::ProcessWait, ken_host::CanonicalRequestV1::ProcessWait, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ProcessWait,
+            ken_host::CanonicalRequestV1::ProcessWait,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[8] {
-        let signal = narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        (ken_host::HostOpV1::ProcessSignal,
-         ken_host::CanonicalRequestV1::ProcessSignal { signal }, fs.op_metadata_id)
+        let signal =
+            narrow_host_u64(args.get(2)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        (
+            ken_host::HostOpV1::ProcessSignal,
+            ken_host::CanonicalRequestV1::ProcessSignal { signal },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px10_op_ids[6] || op_id == fs.px10_op_ids[7] {
-        let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let buffer_start =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let length =
+            narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         if op_id == fs.px10_op_ids[6] {
-            (ken_host::HostOpV1::ResourceStreamRead,
-             ken_host::CanonicalRequestV1::ResourceStreamRead { buffer_start, length },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::ResourceStreamRead,
+                ken_host::CanonicalRequestV1::ResourceStreamRead {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::ResourceStreamWrite,
-             ken_host::CanonicalRequestV1::ResourceStreamWrite { buffer_start, length },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::ResourceStreamWrite,
+                ken_host::CanonicalRequestV1::ResourceStreamWrite {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[0] || op_id == fs.px11_op_ids[2] {
         let address = decode_socket_address_v1(args.get(2)?, fs)?;
         if op_id == fs.px11_op_ids[0] {
-            (ken_host::HostOpV1::NetListen, ken_host::CanonicalRequestV1::NetListen { address }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetListen,
+                ken_host::CanonicalRequestV1::NetListen { address },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetConnect, ken_host::CanonicalRequestV1::NetConnect { address }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetConnect,
+                ken_host::CanonicalRequestV1::NetConnect { address },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[1] {
-        (ken_host::HostOpV1::NetAccept, ken_host::CanonicalRequestV1::NetAccept, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetAccept,
+            ken_host::CanonicalRequestV1::NetAccept,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[3] || op_id == fs.px11_op_ids[4] {
-        let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let buffer_start =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let length =
+            narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         if op_id == fs.px11_op_ids[3] {
-            (ken_host::HostOpV1::NetReceive,
-             ken_host::CanonicalRequestV1::NetReceive { buffer_start, length }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetReceive,
+                ken_host::CanonicalRequestV1::NetReceive {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetSend,
-             ken_host::CanonicalRequestV1::NetSend { buffer_start, length }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetSend,
+                ken_host::CanonicalRequestV1::NetSend {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[5] {
         let how = match args.get(2) {
@@ -7057,35 +6489,63 @@ fn fs_dispatch<H: HostHandler>(
             Some(EvalVal::Ctor { id, .. }) if *id == fs.px11_how_ids[2] => 2,
             _ => return Some(Err(())),
         };
-        (ken_host::HostOpV1::NetShutdown,
-         ken_host::CanonicalRequestV1::NetShutdown { how }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetShutdown,
+            ken_host::CanonicalRequestV1::NetShutdown { how },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[6] {
-        (ken_host::HostOpV1::NetLocalAddress,
-         ken_host::CanonicalRequestV1::NetLocalAddress, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetLocalAddress,
+            ken_host::CanonicalRequestV1::NetLocalAddress,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[7] {
         let address = decode_socket_address_v1(args.get(2)?, fs)?;
-        (ken_host::HostOpV1::NetDatagramBind,
-         ken_host::CanonicalRequestV1::NetDatagramBind { address }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetDatagramBind,
+            ken_host::CanonicalRequestV1::NetDatagramBind { address },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[8] || op_id == fs.px11_op_ids[9] {
-        let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-        let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let buffer_start =
+            narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+        let length =
+            narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
         if op_id == fs.px11_op_ids[8] {
             let peer = decode_socket_address_v1(args.get(6)?, fs)?;
-            (ken_host::HostOpV1::NetDatagramSendTo,
-             ken_host::CanonicalRequestV1::NetDatagramSendTo { buffer_start, length, peer },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetDatagramSendTo,
+                ken_host::CanonicalRequestV1::NetDatagramSendTo {
+                    buffer_start,
+                    length,
+                    peer,
+                },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetDatagramReceiveFrom,
-             ken_host::CanonicalRequestV1::NetDatagramReceiveFrom { buffer_start, length },
-             fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetDatagramReceiveFrom,
+                ken_host::CanonicalRequestV1::NetDatagramReceiveFrom {
+                    buffer_start,
+                    length,
+                },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.px11_op_ids[10] {
-        (ken_host::HostOpV1::NetDatagramLocalAddress,
-         ken_host::CanonicalRequestV1::NetDatagramLocalAddress, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetDatagramLocalAddress,
+            ken_host::CanonicalRequestV1::NetDatagramLocalAddress,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[11] {
         let address = decode_socket_address_v1(args.get(2)?, fs)?;
-        (ken_host::HostOpV1::NetListenReusable,
-         ken_host::CanonicalRequestV1::NetListenReusable { address }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::NetListenReusable,
+            ken_host::CanonicalRequestV1::NetListenReusable { address },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px11_op_ids[12] || op_id == fs.px11_op_ids[13] {
         // Spec 38 §1.13.2: the option is decoded by its checked constructor
         // identity, never by spelling; its position is the wire code.
@@ -7098,11 +6558,17 @@ fn fs_dispatch<H: HostHandler>(
             let Some(enabled) = args.get(3).and_then(|value| decode_bool(value, ids)) else {
                 return Some(Err(()));
             };
-            (ken_host::HostOpV1::NetStreamOptionSet,
-             ken_host::CanonicalRequestV1::NetStreamOptionSet { option, enabled }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetStreamOptionSet,
+                ken_host::CanonicalRequestV1::NetStreamOptionSet { option, enabled },
+                fs.op_metadata_id,
+            )
         } else {
-            (ken_host::HostOpV1::NetStreamOptionGet,
-             ken_host::CanonicalRequestV1::NetStreamOptionGet { option }, fs.op_metadata_id)
+            (
+                ken_host::HostOpV1::NetStreamOptionGet,
+                ken_host::CanonicalRequestV1::NetStreamOptionGet { option },
+                fs.op_metadata_id,
+            )
         }
     } else if op_id == fs.resolve_op_id {
         // Spec 38 §1.13.3: the capability is args[1], the name args[2] and
@@ -7111,34 +6577,78 @@ fn fs_dispatch<H: HostHandler>(
             Some(EvalVal::Bytes(name)) => name.clone(),
             _ => return Some(Err(())),
         };
-        let Some(port) = args.get(3).and_then(eval_to_bigint).and_then(|port| port.to_u16()) else {
+        let Some(port) = args
+            .get(3)
+            .and_then(eval_to_bigint)
+            .and_then(|port| port.to_u16())
+        else {
             return Some(Err(()));
         };
-        (ken_host::HostOpV1::ResolveName,
-         ken_host::CanonicalRequestV1::ResolveName { name, port }, fs.op_metadata_id)
-    } else if let Some(index) = fs.px12_nonblocking_op_ids.iter().position(|&id| id == op_id) {
+        (
+            ken_host::HostOpV1::ResolveName,
+            ken_host::CanonicalRequestV1::ResolveName { name, port },
+            fs.op_metadata_id,
+        )
+    } else if let Some(index) = fs
+        .px12_nonblocking_op_ids
+        .iter()
+        .position(|&id| id == op_id)
+    {
         use ken_host::{CanonicalRequestV1 as Request, HostOpV1 as Op};
         let (operation, request) = if index == 0 {
             (Op::NetAcceptNonblocking, Request::NetAcceptNonblocking)
         } else {
-            let buffer_start = narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
-            let length = narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+            let buffer_start =
+                narrow_host_u64(args.get(3)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
+            let length =
+                narrow_host_u64(args.get(4)?, ken_host::ResourceErrorV1::InvalidBounds).ok()?;
             match index {
-                1 => (Op::NetReceiveNonblocking, Request::NetReceiveNonblocking { buffer_start, length }),
-                2 => (Op::NetSendNonblocking, Request::NetSendNonblocking { buffer_start, length }),
-                3 => (Op::NetDatagramSendToNonblocking, Request::NetDatagramSendToNonblocking {
-                    buffer_start, length, peer: decode_socket_address_v1(args.get(6)?, fs)?,
-                }),
-                4 => (Op::NetDatagramReceiveFromNonblocking, Request::NetDatagramReceiveFromNonblocking { buffer_start, length }),
+                1 => (
+                    Op::NetReceiveNonblocking,
+                    Request::NetReceiveNonblocking {
+                        buffer_start,
+                        length,
+                    },
+                ),
+                2 => (
+                    Op::NetSendNonblocking,
+                    Request::NetSendNonblocking {
+                        buffer_start,
+                        length,
+                    },
+                ),
+                3 => (
+                    Op::NetDatagramSendToNonblocking,
+                    Request::NetDatagramSendToNonblocking {
+                        buffer_start,
+                        length,
+                        peer: decode_socket_address_v1(args.get(6)?, fs)?,
+                    },
+                ),
+                4 => (
+                    Op::NetDatagramReceiveFromNonblocking,
+                    Request::NetDatagramReceiveFromNonblocking {
+                        buffer_start,
+                        length,
+                    },
+                ),
                 _ => unreachable!("checked nonblocking operation inventory"),
             }
         };
         (operation, request, fs.op_metadata_id)
     } else if op_id == fs.px12_op_ids[0] {
-        let [_auth] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::ReadinessOpen, ken_host::CanonicalRequestV1::ReadinessOpen, fs.op_metadata_id)
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::ReadinessOpen,
+            ken_host::CanonicalRequestV1::ReadinessOpen,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[1] {
-        let [_auth, _set, kind, _member, interest, mode, tag] = args else { return Some(Err(())); };
+        let [_auth, _set, kind, _member, interest, mode, tag] = args else {
+            return Some(Err(()));
+        };
         let kind = decode_readiness_kind(kind, fs)?;
         let interest = nullary_id(interest)?;
         let interest = fs.px12_interest_ids.iter().position(|&id| id == interest)?;
@@ -7149,60 +6659,136 @@ fn fs_dispatch<H: HostHandler>(
         };
         let mode = ken_host::ReadinessModeV1::from_code(code as u8)?;
         let tag = eval_to_bigint(tag)?.to_u16()?;
-        (ken_host::HostOpV1::ReadinessRegister, ken_host::CanonicalRequestV1::ReadinessRegister {
-            kind, interest, mode, tag,
-        }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessRegister,
+            ken_host::CanonicalRequestV1::ReadinessRegister {
+                kind,
+                interest,
+                mode,
+                tag,
+            },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[2] {
-        let [_auth, _set, tag] = args else { return Some(Err(())); };
+        let [_auth, _set, tag] = args else {
+            return Some(Err(()));
+        };
         let tag = eval_to_bigint(tag)?.to_u16()?;
-        (ken_host::HostOpV1::ReadinessDeregister, ken_host::CanonicalRequestV1::ReadinessDeregister { tag }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessDeregister,
+            ken_host::CanonicalRequestV1::ReadinessDeregister { tag },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[3] {
-        let [_auth, _set, deadline] = args else { return Some(Err(())); };
+        let [_auth, _set, deadline] = args else {
+            return Some(Err(()));
+        };
         let deadline = deadline_nanoseconds(deadline, fs.readiness_deadline_ids)?.to_u64();
-        (ken_host::HostOpV1::ReadinessWait, ken_host::CanonicalRequestV1::ReadinessWait { deadline }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessWait,
+            ken_host::CanonicalRequestV1::ReadinessWait { deadline },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_op_ids[4] {
-        let [_auth, _set, tag] = args else { return Some(Err(())); };
+        let [_auth, _set, tag] = args else {
+            return Some(Err(()));
+        };
         let tag = eval_to_bigint(tag)?.to_u16()?;
-        (ken_host::HostOpV1::ReadinessRearm, ken_host::CanonicalRequestV1::ReadinessRearm { tag }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::ReadinessRearm,
+            ken_host::CanonicalRequestV1::ReadinessRearm { tag },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_counter_op_ids[0] {
-        let [_auth] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::EventCounterOpen, ken_host::CanonicalRequestV1::EventCounterOpen, fs.op_metadata_id)
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::EventCounterOpen,
+            ken_host::CanonicalRequestV1::EventCounterOpen,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_counter_op_ids[1] {
-        let [_auth, _counter, amount] = args else { return Some(Err(())); };
+        let [_auth, _counter, amount] = args else {
+            return Some(Err(()));
+        };
         let amount = eval_to_bigint(amount)?.to_u64()?;
-        (ken_host::HostOpV1::EventCounterAdd, ken_host::CanonicalRequestV1::EventCounterAdd { amount }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::EventCounterAdd,
+            ken_host::CanonicalRequestV1::EventCounterAdd { amount },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_counter_op_ids[2] {
-        let [_auth, _counter] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::EventCounterTake, ken_host::CanonicalRequestV1::EventCounterTake, fs.op_metadata_id)
+        let [_auth, _counter] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::EventCounterTake,
+            ken_host::CanonicalRequestV1::EventCounterTake,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[0] {
-        let [_auth] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::MonotonicTimerOpen, ken_host::CanonicalRequestV1::MonotonicTimerOpen, fs.op_metadata_id)
+        let [_auth] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::MonotonicTimerOpen,
+            ken_host::CanonicalRequestV1::MonotonicTimerOpen,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[1] {
-        let [_auth, _timer, first, period] = args else { return Some(Err(())); };
+        let [_auth, _timer, first, period] = args else {
+            return Some(Err(()));
+        };
         let first = deadline_nanoseconds(first, fs.readiness_deadline_ids)?.to_u64();
-        let EvalVal::Ctor { id, args, .. } = period else { return None; };
+        let EvalVal::Ctor { id, args, .. } = period else {
+            return None;
+        };
         let period = match (*id, args.as_slice()) {
             (id, [_type]) if id == fs.none_id => None,
             (id, [_type, payload]) if id == fs.some_id => Some(eval_to_bigint(payload)?.to_u64()),
             _ => return None,
         };
-        (ken_host::HostOpV1::MonotonicTimerArm, ken_host::CanonicalRequestV1::MonotonicTimerArm { first, period }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::MonotonicTimerArm,
+            ken_host::CanonicalRequestV1::MonotonicTimerArm { first, period },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[2] {
-        let [_auth, _timer] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::MonotonicTimerDisarm, ken_host::CanonicalRequestV1::MonotonicTimerDisarm, fs.op_metadata_id)
+        let [_auth, _timer] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::MonotonicTimerDisarm,
+            ken_host::CanonicalRequestV1::MonotonicTimerDisarm,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_timer_op_ids[3] {
-        let [_auth, _timer] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::MonotonicTimerTake, ken_host::CanonicalRequestV1::MonotonicTimerTake, fs.op_metadata_id)
+        let [_auth, _timer] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::MonotonicTimerTake,
+            ken_host::CanonicalRequestV1::MonotonicTimerTake,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_signal_op_ids[0] {
-        let [_auth, signals] = args else { return Some(Err(())); };
+        let [_auth, signals] = args else {
+            return Some(Err(()));
+        };
         let mut current = signals;
         let mut mask = 0;
         loop {
             match current {
                 EvalVal::Ctor { id, args, .. } if *id == fs.nil_id && args.len() == 1 => break,
                 EvalVal::Ctor { id, args, .. } if *id == fs.cons_id => {
-                    let [_element, EvalVal::Ctor { id, args: head, .. }, tail] = args.as_slice() else { return None; };
-                    if !head.is_empty() { return None; }
+                    let [_element, EvalVal::Ctor { id, args: head, .. }, tail] = args.as_slice()
+                    else {
+                        return None;
+                    };
+                    if !head.is_empty() {
+                        return None;
+                    }
                     let i = fs.px12_signal_ids.iter().position(|ctor| ctor == id)?;
                     mask |= 1 << i;
                     current = tail;
@@ -7210,10 +6796,20 @@ fn fs_dispatch<H: HostHandler>(
                 _ => return None,
             }
         }
-        (ken_host::HostOpV1::SignalClaimOpen, ken_host::CanonicalRequestV1::SignalClaimOpen { signals: mask }, fs.op_metadata_id)
+        (
+            ken_host::HostOpV1::SignalClaimOpen,
+            ken_host::CanonicalRequestV1::SignalClaimOpen { signals: mask },
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.px12_signal_op_ids[1] {
-        let [_auth, _claim] = args else { return Some(Err(())); };
-        (ken_host::HostOpV1::SignalClaimTake, ken_host::CanonicalRequestV1::SignalClaimTake, fs.op_metadata_id)
+        let [_auth, _claim] = args else {
+            return Some(Err(()));
+        };
+        (
+            ken_host::HostOpV1::SignalClaimTake,
+            ken_host::CanonicalRequestV1::SignalClaimTake,
+            fs.op_metadata_id,
+        )
     } else if op_id == fs.private_resource_release_id || op_id == fs.private_bracket_release_id {
         (
             ken_host::HostOpV1::ResourceRelease,
@@ -7247,13 +6843,18 @@ fn fs_dispatch<H: HostHandler>(
             | ken_host::HostOpV1::ProcessTakePipe
             | ken_host::HostOpV1::ProcessWait
             | ken_host::HostOpV1::ProcessSignal
-            | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
-            | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking
-            | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
+            | ken_host::HostOpV1::NetAccept
+            | ken_host::HostOpV1::NetAcceptNonblocking
+            | ken_host::HostOpV1::NetReceive
+            | ken_host::HostOpV1::NetReceiveNonblocking
+            | ken_host::HostOpV1::NetSend
+            | ken_host::HostOpV1::NetSendNonblocking
             | ken_host::HostOpV1::NetShutdown
             | ken_host::HostOpV1::NetLocalAddress
-            | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking
-            | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking
+            | ken_host::HostOpV1::NetDatagramSendTo
+            | ken_host::HostOpV1::NetDatagramSendToNonblocking
+            | ken_host::HostOpV1::NetDatagramReceiveFrom
+            | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
             | ken_host::HostOpV1::NetStreamOptionGet
@@ -7288,14 +6889,19 @@ fn fs_dispatch<H: HostHandler>(
     };
     let resource = if matches!(
         operation,
-        ken_host::HostOpV1::FsHandleMetadata | ken_host::HostOpV1::FsReadDirectoryBatch
-            | ken_host::HostOpV1::FsSetLength | ken_host::HostOpV1::FsSync
+        ken_host::HostOpV1::FsHandleMetadata
+            | ken_host::HostOpV1::FsReadDirectoryBatch
+            | ken_host::HostOpV1::FsSetLength
+            | ken_host::HostOpV1::FsSync
             | ken_host::HostOpV1::MappingAcquireFile
             | ken_host::HostOpV1::BufferThaw
-            | ken_host::HostOpV1::ProcessPlanPush | ken_host::HostOpV1::ProcessSpawn
-            | ken_host::HostOpV1::ProcessTakePipe | ken_host::HostOpV1::ProcessWait
+            | ken_host::HostOpV1::ProcessPlanPush
+            | ken_host::HostOpV1::ProcessSpawn
+            | ken_host::HostOpV1::ProcessTakePipe
+            | ken_host::HostOpV1::ProcessWait
             | ken_host::HostOpV1::ProcessSignal
-            | ken_host::HostOpV1::NetAccept | ken_host::HostOpV1::NetAcceptNonblocking
+            | ken_host::HostOpV1::NetAccept
+            | ken_host::HostOpV1::NetAcceptNonblocking
             | ken_host::HostOpV1::NetShutdown
             | ken_host::HostOpV1::NetDatagramLocalAddress
             | ken_host::HostOpV1::NetStreamOptionSet
@@ -7316,11 +6922,12 @@ fn fs_dispatch<H: HostHandler>(
         }
     } else if operation == ken_host::HostOpV1::NetLocalAddress {
         match args.get(1) {
-            Some(EvalVal::Ctor { id, args, .. })
-                if fs.px11_target_ids.contains(id) => match args.first() {
+            Some(EvalVal::Ctor { id, args, .. }) if fs.px11_target_ids.contains(id) => {
+                match args.first() {
                     Some(EvalVal::ResourceToken(token)) => Some(*token),
                     _ => None,
-                },
+                }
+            }
             _ => None,
         }
     } else if operation == ken_host::HostOpV1::ResourceRelease {
@@ -7332,20 +6939,38 @@ fn fs_dispatch<H: HostHandler>(
         None
     };
     let resource_inputs = match operation {
-        ken_host::HostOpV1::ResourceStreamRead | ken_host::HostOpV1::NetReceive | ken_host::HostOpV1::NetReceiveNonblocking
-        | ken_host::HostOpV1::NetDatagramReceiveFrom | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => match (args.get(1), args.get(2)) {
-            (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer))) =>
-                ken_host::ResourceInputsV1::FileBuffer { file: *stream, buffer: *buffer },
+        ken_host::HostOpV1::ResourceStreamRead
+        | ken_host::HostOpV1::NetReceive
+        | ken_host::HostOpV1::NetReceiveNonblocking
+        | ken_host::HostOpV1::NetDatagramReceiveFrom
+        | ken_host::HostOpV1::NetDatagramReceiveFromNonblocking => match (args.get(1), args.get(2))
+        {
+            (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer))) => {
+                ken_host::ResourceInputsV1::FileBuffer {
+                    file: *stream,
+                    buffer: *buffer,
+                }
+            }
             _ => return Some(Err(())),
         },
-        ken_host::HostOpV1::ResourceStreamWrite | ken_host::HostOpV1::NetSend | ken_host::HostOpV1::NetSendNonblocking
-        | ken_host::HostOpV1::NetDatagramSendTo | ken_host::HostOpV1::NetDatagramSendToNonblocking => match (args.get(1), args.get(2), args.get(5)) {
-            (Some(EvalVal::ResourceToken(stream)), Some(EvalVal::ResourceToken(buffer)),
-             Some(EvalVal::ResourceToken(origin))) => ken_host::ResourceInputsV1::FileBufferSpan {
-                file: *stream, target_buffer: *buffer, span_origin: *origin,
-            },
-            _ => return Some(Err(())),
-        },
+        ken_host::HostOpV1::ResourceStreamWrite
+        | ken_host::HostOpV1::NetSend
+        | ken_host::HostOpV1::NetSendNonblocking
+        | ken_host::HostOpV1::NetDatagramSendTo
+        | ken_host::HostOpV1::NetDatagramSendToNonblocking => {
+            match (args.get(1), args.get(2), args.get(5)) {
+                (
+                    Some(EvalVal::ResourceToken(stream)),
+                    Some(EvalVal::ResourceToken(buffer)),
+                    Some(EvalVal::ResourceToken(origin)),
+                ) => ken_host::ResourceInputsV1::FileBufferSpan {
+                    file: *stream,
+                    target_buffer: *buffer,
+                    span_origin: *origin,
+                },
+                _ => return Some(Err(())),
+            }
+        }
         ken_host::HostOpV1::FsReadAt => match (args.get(1), args.get(3)) {
             (Some(EvalVal::ResourceToken(file)), Some(EvalVal::ResourceToken(buffer))) => {
                 ken_host::ResourceInputsV1::FileBuffer {
@@ -7395,7 +7020,10 @@ fn fs_dispatch<H: HostHandler>(
         }
         ken_host::HostOpV1::ReadinessRegister => match (args.get(1), args.get(3)) {
             (Some(EvalVal::ResourceToken(set)), Some(EvalVal::ResourceToken(member))) => {
-                ken_host::ResourceInputsV1::ReadinessMember { set: *set, member: *member }
+                ken_host::ResourceInputsV1::ReadinessMember {
+                    set: *set,
+                    member: *member,
+                }
             }
             _ => return Some(Err(())),
         },
@@ -7470,19 +7098,19 @@ fn validate_transfer_request_bound(
 ) -> Result<(), ()> {
     match outcome.transfer_request_bound() {
         None => Ok(()),
-        Some(ken_host::TransferRequestBoundV1::ReadAt(transferred)) => match request {
-            ken_host::CanonicalRequestV1::FsReadAt { length, .. }
-            | ken_host::CanonicalRequestV1::ResourceStreamRead { length, .. }
-            | ken_host::CanonicalRequestV1::NetReceive { length, .. }
-            | ken_host::CanonicalRequestV1::NetReceiveNonblocking { length, .. }
-            | ken_host::CanonicalRequestV1::NetDatagramReceiveFrom { length, .. }
-            | ken_host::CanonicalRequestV1::NetDatagramReceiveFromNonblocking { length, .. }
-                if transferred.effective_request() <= *length =>
-            {
-                Ok(())
+        Some(ken_host::TransferRequestBoundV1::ReadAt(transferred)) => {
+            match request {
+                ken_host::CanonicalRequestV1::FsReadAt { length, .. }
+                | ken_host::CanonicalRequestV1::ResourceStreamRead { length, .. }
+                | ken_host::CanonicalRequestV1::NetReceive { length, .. }
+                | ken_host::CanonicalRequestV1::NetReceiveNonblocking { length, .. }
+                | ken_host::CanonicalRequestV1::NetDatagramReceiveFrom { length, .. }
+                | ken_host::CanonicalRequestV1::NetDatagramReceiveFromNonblocking {
+                    length, ..
+                } if transferred.effective_request() <= *length => Ok(()),
+                _ => Err(()),
             }
-            _ => Err(()),
-        },
+        }
         Some(ken_host::TransferRequestBoundV1::WriteAt(transferred)) => match request {
             ken_host::CanonicalRequestV1::FsWriteAt { length, .. }
             | ken_host::CanonicalRequestV1::ResourceStreamWrite { length, .. }
@@ -7510,8 +7138,8 @@ fn reify_host_reply_v1(
     store: &mut EvalStore,
 ) -> Result<EvalVal, ()> {
     validate_transfer_request_bound(request, &outcome)?;
-    use ken_host::{CanonicalOutcomeV1 as Outcome, CanonicalReplyV1 as Reply};
     use ken_host::CanonicalRequestV1 as Request;
+    use ken_host::{CanonicalOutcomeV1 as Outcome, CanonicalReplyV1 as Reply};
     let nonblocking = match request {
         Request::NetAcceptNonblocking => Some(0),
         Request::NetReceiveNonblocking { .. } => Some(1),
@@ -7524,14 +7152,23 @@ fn reify_host_reply_v1(
         Request::SignalClaimTake => Some(8),
         _ => None,
     };
-    let completed_payload = if let (Some(index), Outcome::Success(reply)) = (nonblocking, &outcome) {
-        let family = globals.constructor(fs.px12_nonblocking_ids[0]).ok_or(())?.0.id;
+    let completed_payload = if let (Some(index), Outcome::Success(reply)) = (nonblocking, &outcome)
+    {
+        let family = globals
+            .constructor(fs.px12_nonblocking_ids[0])
+            .ok_or(())?
+            .0
+            .id;
         let slots = reply_slots.ok_or(())?;
         let payload = type_value_slots(slots.get(1).ok_or(())?, family, globals)
             .and_then(|mut slots| (slots.len() == 1).then(|| slots.remove(0)))
             .ok_or(())?;
         let payload = if index == 8 {
-            checked_type_value(&Term::indformer(fs.px12_signal_type_id, vec![]), globals, store)
+            checked_type_value(
+                &Term::indformer(fs.px12_signal_type_id, vec![]),
+                globals,
+                store,
+            )
         } else {
             payload
         };
@@ -7539,10 +7176,21 @@ fn reify_host_reply_v1(
             let value = make_ctor(fs.px12_nonblocking_ids[1], vec![payload], store);
             return Ok(make_result(true, value, reply_slots, ids, store));
         }
-        if !matches!((index, reply),
-            (0, Reply::ResourceAcquired { resource_kind: ken_host::ResourceKindV1::SocketStream, .. })
-            | (1, Reply::ReadProgress(_)) | (2, Reply::WriteProgress(_))
-            | (3 | 5, Reply::Unit) | (4, Reply::DatagramReceipt(_)) | (6 | 7, Reply::EventCount(_)) | (8, Reply::SignalReceived(_))) {
+        if !matches!(
+            (index, reply),
+            (
+                0,
+                Reply::ResourceAcquired {
+                    resource_kind: ken_host::ResourceKindV1::SocketStream,
+                    ..
+                }
+            ) | (1, Reply::ReadProgress(_))
+                | (2, Reply::WriteProgress(_))
+                | (3 | 5, Reply::Unit)
+                | (4, Reply::DatagramReceipt(_))
+                | (6 | 7, Reply::EventCount(_))
+                | (8, Reply::SignalReceived(_))
+        ) {
             return Err(());
         }
         Some(payload)
@@ -7550,9 +7198,11 @@ fn reify_host_reply_v1(
         None
     };
     let value = match outcome {
-        Outcome::Success(Reply::SignalReceived(signal)) if nonblocking == Some(8) => {
-            make_ctor(fs.px12_signal_ids[usize::from(signal.index())], vec![], store)
-        }
+        Outcome::Success(Reply::SignalReceived(signal)) if nonblocking == Some(8) => make_ctor(
+            fs.px12_signal_ids[usize::from(signal.index())],
+            vec![],
+            store,
+        ),
         Outcome::Success(Reply::EventCount(count)) if matches!(nonblocking, Some(6 | 7)) => {
             EvalVal::from(count as i128)
         }
@@ -7647,16 +7297,21 @@ fn reify_host_reply_v1(
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ResourceAcquired {
             ..
         }) => EvalVal::ResourceToken(resource_token.ok_or(())?),
-        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddress(address)) => {
-            socket_address_value_v1(address, fs, store)
-        },
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddress(
+            address,
+        )) => socket_address_value_v1(address, fs, store),
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Readiness(outcome)) => {
             match outcome {
-                ken_host::ReadinessOutcomeV1::Expired => make_ctor(fs.px12_outcome_ids[1], vec![], store),
+                ken_host::ReadinessOutcomeV1::Expired => {
+                    make_ctor(fs.px12_outcome_ids[1], vec![], store)
+                }
                 ken_host::ReadinessOutcomeV1::Ready(head, tail) => {
-                    let event_type = globals.constructor(fs.px12_event_ids[0])
+                    let event_type = globals
+                        .constructor(fs.px12_event_ids[0])
                         .and_then(|(decl, index)| decl.constructors.get(index))
-                        .map(|ctor| checked_type_value(checked_codomain(&ctor.type_), globals, store))
+                        .map(|ctor| {
+                            checked_type_value(checked_codomain(&ctor.type_), globals, store)
+                        })
                         .ok_or(())?;
                     let head = readiness_event_value(head, fs, store);
                     let tail = tail.into_iter().rev().fold(
@@ -7672,7 +7327,9 @@ fn reify_host_reply_v1(
         }
         // PX11-INJECTED-RESOLVER: a checked `List SocketAddress`, built as
         // DirectoryEntries builds its list; the FS success arm wraps it in Ok.
-        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddresses(addresses)) => {
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::SocketAddresses(
+            addresses,
+        )) => {
             let address_type = globals
                 .constructor(fs.px11_address_ids[2])
                 .and_then(|(decl, index)| decl.constructors.get(index))
@@ -7685,27 +7342,35 @@ fn reify_host_reply_v1(
                     make_ctor(fs.cons_id, vec![address_type.clone(), value, tail], store)
                 },
             )
-        },
-        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::DatagramReceipt(receipt)) => {
+        }
+        ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::DatagramReceipt(
+            receipt,
+        )) => {
             // The sender's `Option` is indexed by the checked SocketAddress type.
             let address_type = globals
                 .constructor(fs.px11_address_ids[2])
                 .and_then(|(decl, index)| decl.constructors.get(index))
                 .map(|ctor| checked_type_value(checked_codomain(&ctor.type_), globals, store))
                 .ok_or(())?;
-            let sender = |sender: Option<ken_host::SocketAddressV1>, store: &mut EvalStore| match sender {
-                Some(address) => {
-                    let address = socket_address_value_v1(address, fs, store);
-                    make_ctor(fs.some_id, vec![address_type.clone(), address], store)
-                }
-                None => make_ctor(fs.none_id, vec![address_type.clone()], store),
-            };
+            let sender =
+                |sender: Option<ken_host::SocketAddressV1>, store: &mut EvalStore| match sender {
+                    Some(address) => {
+                        let address = socket_address_value_v1(address, fs, store);
+                        make_ctor(fs.some_id, vec![address_type.clone(), address], store)
+                    }
+                    None => make_ctor(fs.none_id, vec![address_type.clone()], store),
+                };
             match receipt {
                 ken_host::DatagramReceiptV1::Empty { sender: from } => {
                     let from = sender(from, store);
                     make_ctor(fs.px11_datagram_ids[2], vec![from], store)
                 }
-                ken_host::DatagramReceiptV1::Received { span, transferred, truncated, sender: from } => {
+                ken_host::DatagramReceiptV1::Received {
+                    span,
+                    transferred,
+                    truncated,
+                    sender: from,
+                } => {
                     // Shape correlation and `effective_request <= raw length`
                     // are enforced up front by `validate_transfer_request_bound`.
                     let budget = buffer_nat_value(span.length(), fs, store)?;
@@ -7738,12 +7403,16 @@ fn reify_host_reply_v1(
                     make_ctor(fs.px11_datagram_ids[3], vec![span, count, fit, from], store)
                 }
             }
-        },
+        }
         // PX11-SOCKET-OPTION-FAMILIES: `stream_option`'s kernel readback.
         // The ambient path has its own unwrapped Bool arm; this FS arm's
         // value is wrapped in `Ok` below like every other FS success.
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Bool(value)) => {
-            make_ctor(if value { ids.true_id } else { ids.false_id }, vec![], store)
+            make_ctor(
+                if value { ids.true_id } else { ids.false_id },
+                vec![],
+                store,
+            )
         }
         ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::ChildExit(exit)) => {
             let (ctor, value) = match exit {
@@ -8141,10 +7810,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                         let op = match args.get(m).cloned() {
                             Some(v) => v,
                             None => {
-                                return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
-                                    id,
-                                    args,
-                                }));
+                                return Err(RunIoError::NotAnIOTree(EvalVal::Ctor { id, args }));
                             }
                         };
                         let k = match args.get(m + 1).cloned() {
@@ -8152,7 +7818,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                             None => {
                                 return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
                                     id,
-                                    args: Rc::new(vec![op]),
+                                    args: Fields::new(vec![op]),
                                 }));
                             }
                         };
@@ -8334,10 +8000,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                         apply(k, resp, globals, store)
                     } else {
                         // Unrecognised ITree constructor
-                        return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
-                            id,
-                            args,
-                        }));
+                        return Err(RunIoError::NotAnIOTree(EvalVal::Ctor { id, args }));
                     }
                 }
                 other => return Err(RunIoError::NotAnIOTree(other)),
@@ -9502,18 +9165,25 @@ mod px5b_effect_observation_tests {
             "ken-interp-revoked-child-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let marker = root.join("pid");
         let pending_marker = root.join("pid.pending");
         let program = b"/bin/sh".to_vec();
         let opened = ken_host::dispatch_host_op_v1(
-            &mut backend, &capabilities, &revocation, &mut resources,
-            ken_host::HostOpV1::ProcessPlanOpen, Some(capability),
+            &mut backend,
+            &capabilities,
+            &revocation,
+            &mut resources,
+            ken_host::HostOpV1::ProcessPlanOpen,
+            Some(capability),
             ken_host::ResourceInputsV1::None,
             &ken_host::CanonicalRequestV1::ProcessPlanOpen { program },
-        ).unwrap();
+        )
+        .unwrap();
         let plan = opened.resource_token.expect("spawn plan token");
         // Publish the PID only after the shell has written it completely.
         // Both paths share a filesystem, so rename cannot expose an empty marker.
@@ -9525,22 +9195,37 @@ mod px5b_effect_observation_tests {
         );
         for arg in [b"sh".as_slice(), b"-c".as_slice(), script.as_bytes()] {
             let pushed = ken_host::dispatch_host_op_v1(
-                &mut backend, &capabilities, &revocation, &mut resources,
-                ken_host::HostOpV1::ProcessPlanPush, None,
+                &mut backend,
+                &capabilities,
+                &revocation,
+                &mut resources,
+                ken_host::HostOpV1::ProcessPlanPush,
+                None,
                 ken_host::ResourceInputsV1::Target(plan),
                 &ken_host::CanonicalRequestV1::ProcessPlanPush {
-                    field: 0, first: arg.to_vec(), second: Vec::new(), scalar: 0,
+                    field: 0,
+                    first: arg.to_vec(),
+                    second: Vec::new(),
+                    scalar: 0,
                 },
-            ).unwrap();
-            assert_eq!(pushed.outcome,
-                ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit));
+            )
+            .unwrap();
+            assert_eq!(
+                pushed.outcome,
+                ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::Unit)
+            );
         }
         let spawned = ken_host::dispatch_host_op_v1(
-            &mut backend, &capabilities, &revocation, &mut resources,
-            ken_host::HostOpV1::ProcessSpawn, None,
+            &mut backend,
+            &capabilities,
+            &revocation,
+            &mut resources,
+            ken_host::HostOpV1::ProcessSpawn,
+            None,
             ken_host::ResourceInputsV1::Target(plan),
             &ken_host::CanonicalRequestV1::ProcessSpawn,
-        ).unwrap();
+        )
+        .unwrap();
         let child = spawned.resource_token.expect("spawned child token");
         let deadline = Instant::now() + Duration::from_secs(3);
         let pid = loop {
@@ -9561,8 +9246,17 @@ mod px5b_effect_observation_tests {
         let mut host = CaptureHost::new(Vec::new());
         let result = run_fs(
             fs.px10_op_ids[8],
-            &[EvalVal::Unknown, EvalVal::ResourceToken(child), EvalVal::Int(15)],
-            &mut host, &mut resources, &mut revocation, &fs, &ids, &mut store,
+            &[
+                EvalVal::Unknown,
+                EvalVal::ResourceToken(child),
+                EvalVal::Int(15),
+            ],
+            &mut host,
+            &mut resources,
+            &mut revocation,
+            &fs,
+            &ids,
+            &mut store,
         );
         std::thread::sleep(Duration::from_millis(250));
         let (state_after, identity_after) = stat();
@@ -10029,9 +9723,9 @@ mod px5b_effect_observation_tests {
             );
             metadata.inode = Some(value);
             let result = super::reify_host_reply_v1(
-                ken_host::CanonicalOutcomeV1::Success(
-                    ken_host::CanonicalReplyV1::FileMetadata(metadata),
-                ),
+                ken_host::CanonicalOutcomeV1::Success(ken_host::CanonicalReplyV1::FileMetadata(
+                    metadata,
+                )),
                 None,
                 None,
                 &ken_host::CanonicalRequestV1::FsHandleMetadata,
@@ -11292,10 +10986,7 @@ mod px5b_effect_observation_tests {
         // they reify to DIFFERENT constructors, so a wall reading cannot be
         // substituted where a monotonic one is required.
         assert_eq!(constructor(&wall_first), clock.mkinstant_id);
-        assert_eq!(
-            constructor(&monotonic_first),
-            clock.mk_monotonic_instant_id
-        );
+        assert_eq!(constructor(&monotonic_first), clock.mk_monotonic_instant_id);
         assert_ne!(constructor(&wall_first), constructor(&monotonic_first));
     }
 
@@ -11344,13 +11035,16 @@ mod px5b_effect_observation_tests {
         let clock = abi_s3_clock_ids();
         let deadline = |value| EvalVal::Ctor {
             id: clock.mk_deadline_id,
-            args: Rc::new(vec![EvalVal::Ctor {
+            args: Fields::new(vec![EvalVal::Ctor {
                 id: clock.mk_monotonic_instant_id,
-                args: Rc::new(vec![bigint_to_int_val(value)]),
+                args: Fields::new(vec![bigint_to_int_val(value)]),
             }]),
         };
         let max = BigInt::from(u64::MAX);
-        assert_eq!(decode_deadline(&deadline(max.clone()), &clock), Some(u64::MAX));
+        assert_eq!(
+            decode_deadline(&deadline(max.clone()), &clock),
+            Some(u64::MAX)
+        );
         assert_eq!(decode_deadline(&deadline(max + 1), &clock), None);
     }
 
@@ -11376,7 +11070,7 @@ mod px5b_effect_observation_tests {
         let clock = abi_s3_clock_ids();
         let ctor = |id: GlobalId, args: Vec<EvalVal>| EvalVal::Ctor {
             id,
-            args: Rc::new(args),
+            args: Fields::new(args),
         };
         let instant = |args: Vec<EvalVal>| ctor(clock.mk_monotonic_instant_id, args);
         let cancellation = EvalVal::Int(1);
@@ -11469,9 +11163,9 @@ mod px5b_effect_observation_tests {
         let clock = abi_s3_clock_ids();
         let reading = |id: GlobalId, inner: GlobalId| EvalVal::Ctor {
             id,
-            args: Rc::new(vec![EvalVal::Ctor {
+            args: Fields::new(vec![EvalVal::Ctor {
                 id: inner,
-                args: Rc::new(vec![EvalVal::Int(77)]),
+                args: Fields::new(vec![EvalVal::Int(77)]),
             }]),
         };
 
@@ -11571,9 +11265,9 @@ mod px5b_effect_observation_tests {
         let failure_id = GlobalId(501);
         let tree = EvalVal::Ctor {
             id: ids.ret_id,
-            args: Rc::new(vec![EvalVal::Ctor {
+            args: Fields::new(vec![EvalVal::Ctor {
                 id: success_id,
-                args: Rc::new(Vec::new()),
+                args: Fields::new(Vec::new()),
             }]),
         };
         let mut host = CaptureHost::new(Vec::new());
@@ -11612,15 +11306,15 @@ mod px5b_effect_observation_tests {
         let failure_id = GlobalId(501);
         let returned = |value| EvalVal::Ctor {
             id: ids.ret_id,
-            args: Rc::new(vec![value]),
+            args: Fields::new(vec![value]),
         };
         let success = returned(EvalVal::Ctor {
             id: success_id,
-            args: Rc::new(Vec::new()),
+            args: Fields::new(Vec::new()),
         });
         let failure = returned(EvalVal::Ctor {
             id: failure_id,
-            args: Rc::new(vec![EvalVal::Int(7)]),
+            args: Fields::new(vec![EvalVal::Int(7)]),
         });
 
         for (tree, expected) in [
@@ -11744,11 +11438,11 @@ mod capacity_tests {
         // Two distinct compound values fill the store.
         let v1 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(1)]),
+            args: Fields::new(vec![EvalVal::Int(1)]),
         };
         let v2 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(2)]),
+            args: Fields::new(vec![EvalVal::Int(2)]),
         };
         assert!(matches!(store.publish(&v1), Publication::Slot(_)));
         assert!(matches!(store.publish(&v2), Publication::Slot(_)));
@@ -11760,7 +11454,7 @@ mod capacity_tests {
         // Third distinct value hits the limit.
         let v3 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(3)]),
+            args: Fields::new(vec![EvalVal::Int(3)]),
         };
         assert_eq!(
             store.publish(&v3),
@@ -11780,11 +11474,11 @@ mod capacity_tests {
         let mut store = EvalStore::with_capacity_limit(2);
         let v1 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(1)]),
+            args: Fields::new(vec![EvalVal::Int(1)]),
         };
         let v2 = EvalVal::Ctor {
             id: GlobalId(1),
-            args: Rc::new(vec![EvalVal::Int(2)]),
+            args: Fields::new(vec![EvalVal::Int(2)]),
         };
         let first = store.publish(&v1);
         assert!(matches!(first, Publication::Slot(_)));

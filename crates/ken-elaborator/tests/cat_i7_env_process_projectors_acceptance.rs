@@ -1,7 +1,6 @@
 //! I-7 pure `ProcessInput` environment and working-directory projectors.
 
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
 use ken_interp::eval::{apply, eval, EvalStore, EvalVal};
@@ -48,7 +47,7 @@ fn make_store(env: &ElabEnv) -> EvalStore {
 fn constructor_value(id: GlobalId, args: Vec<EvalVal>) -> EvalVal {
     EvalVal::Ctor {
         id,
-        args: Rc::new(args),
+        args: ken_interp::Fields::new(args),
     }
 }
 
