@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-REGION-IN-DIRECT-STYLE-HOST-COMPUTATION
 title: "A native build combining console output, a directory walk and a buffered file copy (P-slice) is refused: its left-nested binds hold all four bracket regions inside one host-match scrutinee, so the direct-style reroute either cannot fire (N0001 UnsupportedRouteEdge) or turns each release into a performed Effect the planner refuses (E0079). Let a direct-style host computation consume a bracket region on its data route so the program builds and runs with exec = run"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
