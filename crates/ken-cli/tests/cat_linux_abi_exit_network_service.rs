@@ -410,12 +410,13 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel for the B1a computational-match scrutinee gap.
-/// MEASURED: the first coded error is at run_actions and no artifacts are
-/// emitted. CLAIMED: the full example gets beyond the previous serve_loop
-/// refusal. GAP: this does not identify the producer or establish native parity.
+/// Transition sentinel for RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE.
+/// MEASURED: native build first refuses at the ClosureArgument guard (a
+/// closure capturing a static closure argument), with no artifacts.
+/// CLAIMED: the run_actions bind scrutinee now lowers direct-style under D0.
+/// GAP: this does not pin native parity or which closure is captured.
 #[test]
-fn line_service_native_build_refuses_performed_call_scrutinee() {
+fn line_service_native_build_refuses_static_closure_argument_capture() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();
@@ -435,9 +436,9 @@ fn line_service_native_build_refuses_performed_call_scrutinee() {
     assert_eq!(
         first_error,
         concat!(
-            "error[E0079]: ken native-build: unsupported checked-core expression lowering for ",
-            "decl:native-program::run_actions [performed_call_scrutinee_not_direct]: ",
-            "a performed call is a computational match's scrutinee that B1a direct-style lowering did not consume"
+            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
+            "unsupported runtime-IR lowering: ClosureArgument: ",
+            "a closure capturing a static closure argument is not admitted"
         )
     );
     assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
