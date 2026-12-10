@@ -2454,9 +2454,12 @@ theorem encoded_declared
         Cons d dt ↦
           match d {
             Present v ↦
-              (or_left (name_eq (spec_name s) (spec_name s)) (declared (spec_name s) rest) (octets_eq_self
-                (spec_name s)),
-                declared_later s rest (encode_members rest dt) (encoded_declared rest dt));
+              let
+                n = spec_name s;
+                here = or_left (name_eq n n) (declared n rest) (octets_eq_self n)
+              in
+                (here,
+                  declared_later s rest (encode_members rest dt) (encoded_declared rest dt));
             Absent ↦ declared_later s rest (encode_members rest dt) (encoded_declared rest dt)
           }
       }
@@ -2525,51 +2528,74 @@ theorem encoded_agree
                               (fits rest dt)
                               (IsTrue (fits rest dt))
                               f
-                              (λhv. λht. ht)
-                        in
-                          ((sole_after name v pre (Cons Member m later) (clear_head
-                            pre
-                            (MkMemberSpec name presence shape)
-                            rest
-                            c) (sole_head name v later (encoded_none name rest dt fresh)),
-                            and_cases (text_well_formed v) (shape_ok shape v) (IsTrue
-                              (shape_ok shape v)) head_fits (λhw.λhs.hs)),
-                            J (λx _.agree x rest dt) (encoded_agree
-                              (list_append Member pre (Cons Member m (Nil Member)))
+                              (λhv. λht. ht);
+                          spec = MkMemberSpec name presence shape;
+                          one = Cons Member m (Nil Member);
+                          sole_here =
+                            sole_after
+                              name
+                              v
+                              pre
+                              (Cons Member m later)
+                              (clear_head pre spec rest c)
+                              (sole_head name v later (encoded_none name rest dt fresh));
+                          shape_here =
+                            and_cases
+                              (text_well_formed v)
+                              (shape_ok shape v)
+                              (IsTrue (shape_ok shape v))
+                              head_fits
+                              (λhw. λhs. hs);
+                          rest_agree =
+                            encoded_agree
+                              (list_append Member pre one)
                               rest
                               dt
-                              (clear_snoc pre m (MkMemberSpec name presence shape) rest c fresh)
+                              (clear_snoc pre m spec rest c fresh)
                               (distinct_later name presence shape rest dn)
-                              rest_fits) ((proof assoc for list_append)
-                              Member
-                              pre
-                              (Cons Member m (Nil Member))
-                              later));
+                              rest_fits;
+                          regroup = (proof assoc for list_append) Member pre one later
+                        in
+                          ((sole_here, shape_here),
+                            J (λx _.agree x rest dt) rest_agree regroup);
                 Absent ↦
                   λc.
                     λdn.
                       λf.
-                        ((none_after name pre (encode_members rest dt) (clear_head
-                          pre
-                          (MkMemberSpec name presence shape)
-                          rest
-                          c) (encoded_none name rest dt (distinct_fresh name rest dn)),
-                          optional_is presence (and_cases
-                            (optional_ok presence)
-                            (fits rest dt)
-                            (IsTrue (optional_ok presence))
-                            f
-                            (λho.λht.ho))),
-                          encoded_agree pre rest dt (clear_tail
-                            pre
-                            (MkMemberSpec name presence shape)
-                            rest
-                            c) (distinct_later name presence shape rest dn) (and_cases
-                            (optional_ok presence)
-                            (fits rest dt)
-                            (IsTrue (fits rest dt))
-                            f
-                            (λho.λht.ht)))
+                        let
+                          spec = MkMemberSpec name presence shape;
+                          fresh = distinct_fresh name rest dn;
+                          none_here =
+                            none_after
+                              name
+                              pre
+                              (encode_members rest dt)
+                              (clear_head pre spec rest c)
+                              (encoded_none name rest dt fresh);
+                          head_ok =
+                            and_cases
+                              (optional_ok presence)
+                              (fits rest dt)
+                              (IsTrue (optional_ok presence))
+                              f
+                              (λho. λht. ho);
+                          rest_fits =
+                            and_cases
+                              (optional_ok presence)
+                              (fits rest dt)
+                              (IsTrue (fits rest dt))
+                              f
+                              (λho. λht. ht);
+                          rest_agree =
+                            encoded_agree
+                              pre
+                              rest
+                              dt
+                              (clear_tail pre spec rest c)
+                              (distinct_later name presence shape rest dn)
+                              rest_fits
+                        in
+                          ((none_here, optional_is presence head_ok), rest_agree)
               }
           }
       }
@@ -2629,8 +2655,11 @@ theorem clear_head
     Nil ↦ λc. Proved;
     Cons p tail ↦
       λc.
-        (or_false_left (name_eq (member_name p) (spec_name s)) (declared (member_name p) rest) c.1,
-          clear_head tail s rest c.2)
+        let
+          n = member_name p;
+          miss = or_false_left (name_eq n (spec_name s)) (declared n rest) c.1
+        in
+          (miss, clear_head tail s rest c.2)
   }
 
 theorem clear_tail
@@ -2640,8 +2669,11 @@ theorem clear_tail
     Nil ↦ λc. Proved;
     Cons p tail ↦
       λc.
-        (or_false_right (name_eq (member_name p) (spec_name s)) (declared (member_name p) rest) c.1,
-          clear_tail tail s rest c.2)
+        let
+          n = member_name p;
+          miss = or_false_right (name_eq n (spec_name s)) (declared n rest) c.1
+        in
+          (miss, clear_tail tail s rest c.2)
   }
 
 theorem clear_snoc
