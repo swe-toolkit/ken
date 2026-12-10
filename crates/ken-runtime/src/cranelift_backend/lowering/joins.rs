@@ -2511,11 +2511,11 @@ impl<'a> Lowering<'a> {
                     EliminatorFrame::Computational(frame) => Some(frame.static_origin),
                     EliminatorFrame::Ordinary(frame) => Some(frame.static_origin),
                     EliminatorFrame::PendingLet(_)
-                    | EliminatorFrame::InvocationReturn
+                    | EliminatorFrame::InvocationReturn(_)
                     | EliminatorFrame::Active(_) => None,
                 })
                 .or_else(|| active.selected_scope.map(|scope| scope.frame.static_origin)),
-            EliminatorFrame::PendingLet(_) | EliminatorFrame::InvocationReturn => None,
+            EliminatorFrame::PendingLet(_) | EliminatorFrame::InvocationReturn(_) => None,
         });
         match result_origin {
             Some(result_origin) => self
@@ -2716,10 +2716,38 @@ impl<'a> Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
+        fn carried_recursor_local_joins(
+            &self,
+            required: &BTreeSet<StaticOriginId>,
+        ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+            let mut required = required.clone();
+            // A delegated case can also be specialized in this function. Only
+            // the joins not realized here belong solely to the returning unit.
+            for origin in &self.function_local.delegated_carried_recursors {
+                for root in self.static_transition_plan.source_match_case_body_origins(*origin)? {
+                    for join in self.static_transition_plan.source_join_origins_in_owner_subtree(root)? {
+                        if !self.function_local.consumed_join_origins.contains(&join)
+                            && !self.function_local.dispositioned_join_origins.contains(&join)
+                        {
+                            required.remove(&join);
+                        }
+                    }
+                }
+            }
+            if let Some(key) = self.function_local.carried_recursor_body {
+                let scrutinee = self.static_transition_plan.child_static_origin(key.origin, 0)?;
+                for join in self.static_transition_plan.source_join_origins_in_owner_subtree(scrutinee)? {
+                    required.remove(&join);
+                }
+            }
+            Ok(required)
+        }
+
         fn finalize_join_disposition(
             &mut self,
             required: &BTreeSet<StaticOriginId>,
         ) -> Result<(), CraneliftBackendError> {
+            let required = self.carried_recursor_local_joins(required)?;
             // `D2b` — OBSERVATION ONLY. Records the three sets at the instant the
             // guard reads them, so a control can assert the accounting rather than
             // infer it from a refusal message. It removes nothing, adds nothing and
@@ -2764,7 +2792,7 @@ impl<'a> Lowering<'a> {
                     .iter()
                     .copied(),
             );
-            if let Some(origin) = covered.difference(required).next() {
+            if let Some(origin) = covered.difference(&required).next() {
                 return Err(backend_module(LoweringCause::PlannerInvariant, format!(
                     "source join {origin:?} was classified outside its owning function",
                 )));
@@ -2831,7 +2859,7 @@ impl<'a> Lowering<'a> {
                     .iter()
                     .copied(),
             );
-            if &final_covered != required
+            if final_covered != self.carried_recursor_local_joins(required)?
                 || !self
                     .function_local
                     .final_reachable_join_origins
