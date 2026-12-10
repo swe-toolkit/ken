@@ -83,9 +83,15 @@ leaves them on their current fail-closed route.
 - **AC-1.** g1_ctl_read runs native with the interpreter's observations
   on both the read-ok and read-err arms, plus a minimal row for the
   reroute. A mutation reverting the reroute returns N0001 at
-  `selected_pending_calls.rs:1117`. A row keeps landed P-copy green, and
-  a mutation dropping O4' turns P-copy back to E0079. Restore each
-  mutation byte-identically.
+  `selected_pending_calls.rs:1117`. The P-copy row
+  `rt_native_dynamic_match_nonscalar_arms -- --exact
+  buffered_copy_resumes_after_outer_bracket_settlement` is 1/1 on the
+  candidate. Gate mutation (Architect `evt_5d0a4wth7pksr`, replacing the
+  stale r1 E0079 clause): delete only the `subtree_holds_bracket_node`
+  filter at erasure.rs:4686, keeping the family conjunct; the same row
+  then fails native-build with nonzero exit and stderr containing
+  `error[N0003]` and `acquire dispatch has no positional return fold`.
+  Restore each mutation byte-identically.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
 - **AC-3 (respin, Architect `evt_5n0dbxygpx25a`).** Strict extension:
@@ -100,7 +106,13 @@ leaves them on their current fail-closed route.
   owner_vis_verifier_bypass_drives_a_returned_member}` and
   `rt_selected_pending_call_admission::checked_double_bind_admits_and_runs_with_native_parity`
   has zero firings and keeps rows 2 and owners 1. The (b) firing census
-  is attached to the handoff as the population record.
+  is attached to the handoff as the population record. Census scope
+  (Steward `evt_51bgc9c9jd9sq`, COORDINATION §12): the census is MEASURED
+  over named binaries only. Those are the AC-3 rows, g1, the 15 tests of
+  measurement (a)-(c), and binaries that directly consume the changed
+  gate symbol, found by grepping every source root at the respin SHA. No
+  whole-crate run. Reach beyond that population rests on CI green, or on
+  a fail-closed check inside the gate if the Architect requires one.
 
 ## Hard stops
 
