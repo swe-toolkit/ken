@@ -154,6 +154,65 @@ pub fn render_response (r : Response) (ok : response_ok r) : List Octet =
 pub fn declared_response_length (wire : List Octet) : LengthDecl =
   finish_response_observation (scan UnlimitedHead (Version ResponseHead http11) wire)
 
+pub data ReplyStatus : Type where {
+  StatusOk : ReplyStatus;
+  StatusBadRequest : ReplyStatus;
+  StatusNotFound : ReplyStatus;
+  StatusConflict : ReplyStatus;
+  StatusContentTooLarge : ReplyStatus;
+  StatusHeaderFieldsTooLarge : ReplyStatus;
+  StatusInternalError : ReplyStatus
+}
+
+export StatusOk,
+  StatusBadRequest,
+  StatusNotFound,
+  StatusConflict,
+  StatusContentTooLarge,
+  StatusHeaderFieldsTooLarge,
+  StatusInternalError
+
+pub fn status_code (s : ReplyStatus) : Nat =
+  match s {
+    StatusOk ↦ n200;
+    StatusBadRequest ↦ n400;
+    StatusNotFound ↦ n404;
+    StatusConflict ↦ n409;
+    StatusContentTooLarge ↦ n413;
+    StatusHeaderFieldsTooLarge ↦ n431;
+    StatusInternalError ↦ n500
+  }
+
+pub fn refusal_status (why : Refusal) : ReplyStatus =
+  match why {
+    RefusedMalformed ↦ StatusBadRequest;
+    RefusedHeadTooLarge ↦ StatusHeaderFieldsTooLarge;
+    RefusedBodyTooLarge ↦ StatusContentTooLarge
+  }
+
+pub fn reply_fields_ok (fs : List Field) : Prop =
+  (pf : IsTrue (fields_ok fs)) × IsTrue (no_transfer fs)
+
+pub fn status_reply
+      (s : ReplyStatus) (fs : List Field) (ok : reply_fields_ok fs) (body : List Octet)
+    : List Octet =
+  render_response
+    (MkResponse (status_code s) (Nil Octet) fs body)
+    (status_code_ok s, (Proved, ok))
+
+-- Every roster code passes `check_status`, so no caller supplies status
+-- evidence. A new constructor needs a new arm here.
+theorem status_code_ok (s : ReplyStatus) : IsTrue (check_status (status_code s)) =
+  match s {
+    StatusOk ↦ Proved;
+    StatusBadRequest ↦ Proved;
+    StatusNotFound ↦ Proved;
+    StatusConflict ↦ Proved;
+    StatusContentTooLarge ↦ Proved;
+    StatusHeaderFieldsTooLarge ↦ Proved;
+    StatusInternalError ↦ Proved
+  }
+
 fn fields_ok (fields : List Field) : Bool =
   match fields {
     Nil ↦ True;
@@ -909,6 +968,18 @@ const n205 : Nat = add n128 (add n64 (add n8 n5))
 const n256 : Nat = add n128 n128
 
 const n304 : Nat = add n256 n48
+
+const n400 : Nat = add n256 (add n128 n16)
+
+const n404 : Nat = add n400 n4
+
+const n409 : Nat = add n400 n9
+
+const n413 : Nat = add n400 (add n8 n5)
+
+const n431 : Nat = add n400 (add n16 (add n8 n7))
+
+const n500 : Nat = add n400 (add n64 (add n32 n4))
 
 const n512 : Nat = add n256 n256
 
@@ -4811,6 +4882,12 @@ Pass separate head and body allowances to `read_request`. Incomplete means the
 current input can be extended. A refusal distinguishes malformed input, head
 exhaustion, and a declared body over budget. The response writer recomputes its
 length from the body rather than trusting fields supplied by the caller.
+
+A service answers with `status_reply`, naming a `ReplyStatus` rather than a
+code. `refusal_status` gives the reply for each refusal. The package proves
+the status and the empty reason. The caller proves its field list once with
+`reply_fields_ok`, usually `(Proved, Proved)` for a closed list, and reuses
+that proof for every status and body.
 
 ## 4. Laws & proofs
 

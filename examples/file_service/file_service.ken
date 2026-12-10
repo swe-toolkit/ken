@@ -28,12 +28,14 @@ import Protocol.Http1.Message
   (Field,
     Request,
     Refusal,
-    RefusedMalformed,
-    RefusedHeadTooLarge,
-    RefusedBodyTooLarge,
     MkAllowance,
-    MkResponse,
-    render_response)
+    ReplyStatus,
+    StatusOk,
+    StatusBadRequest,
+    StatusNotFound,
+    refusal_status,
+    reply_fields_ok,
+    status_reply)
 
 import Protocol.Http1.Route (Route, MkRoute, Matched, NotAllowed, NoRoute, lookup)
 
@@ -55,44 +57,13 @@ const n64 : Nat = add n32 n32
 
 const n128 : Nat = add n64 n64
 
-const n256 : Nat = add n128 n128
+-- No reply carries a field of its own; the renderer adds Content-Length.
+theorem no_fields_ok : reply_fields_ok (Nil Field) = (Proved, Proved)
 
-data Status = Found | BadRequest | Missing | BodyTooLarge | HeadTooLarge
+fn reply (status : ReplyStatus) (body : Wire) : Wire =
+  status_reply status (Nil Field) no_fields_ok body
 
-fn reply (status : Status) (body : Wire) : Wire =
-  match status {
-    Found ↦
-      render_response
-        (MkResponse (add n128 (add n64 n8)) empty (Nil Field) body)
-        (Proved, (Proved, (Proved, Proved)));
-    BadRequest ↦
-      render_response
-        (MkResponse (add n256 (add n128 n16)) empty (Nil Field) body)
-        (Proved, (Proved, (Proved, Proved)));
-    Missing ↦
-      render_response
-        (MkResponse (add n256 (add n128 (add n16 n4))) empty (Nil Field) body)
-        (Proved, (Proved, (Proved, Proved)));
-    BodyTooLarge ↦
-      render_response
-        (MkResponse (add n256 (add n128 (add n16 (add n8 (add n4 n1))))) empty (Nil Field) body)
-        (Proved, (Proved, (Proved, Proved)));
-    HeadTooLarge ↦
-      render_response
-        (MkResponse
-          (add n256 (add n128 (add n32 (add n8 (add n4 (add n2 n1))))))
-          empty
-          (Nil Field)
-          body)
-        (Proved, (Proved, (Proved, Proved)))
-  }
-
-fn refusal_wire (why : Refusal) : Wire =
-  match why {
-    RefusedMalformed ↦ reply BadRequest empty;
-    RefusedBodyTooLarge ↦ reply BodyTooLarge empty;
-    RefusedHeadTooLarge ↦ reply HeadTooLarge empty
-  }
+fn refusal_wire (why : Refusal) : Wire = reply (refusal_status why) empty
 
 fn ordinary (segments : List (List UInt8)) : Bool =
   match segments {
@@ -159,7 +130,7 @@ proc handle
     : HostIO APartial (Pair Unit Wire)
     visits [FS] =
   match route request {
-    None ↦ answered (reply BadRequest empty);
+    None ↦ answered (reply StatusBadRequest empty);
     Some path ↦
       host_bind
         APartial
@@ -168,8 +139,8 @@ proc handle
         (host_fs APartial (Result FileError Bytes) (read_bytes APartial cap path))
         (λreadback.
           match readback {
-            Err _ ↦ answered (reply Missing empty);
-            Ok payload ↦ answered (reply Found (from_host (bytes_to_list payload)))
+            Err _ ↦ answered (reply StatusNotFound empty);
+            Ok payload ↦ answered (reply StatusOk (from_host (bytes_to_list payload)))
           })
   }
 

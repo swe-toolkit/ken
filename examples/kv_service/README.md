@@ -45,8 +45,10 @@ an optional `value`), and `Data.Serialization.JsonText` for JSON. The head
 allowance is 128 bytes and the body allowance is 1024 bytes. An HTTP framing
 refusal returns 400 for malformed input, 431 for an oversized head, or 413 for an
 oversized body; then it closes only that client connection. Complete requests
-on the same stream are answered in order, including when pipelined. Reply
-length is emitted by `render_response`, not supplied by the service.
+on the same stream are answered in order, including when pipelined. Each
+reply, refusals included, comes from the shared `status_reply` in
+`Protocol.Http1.Message`; the service names the status and supplies the JSON
+body, and the reply length is computed from that body.
 
 As in [line_service](../line_service/README.md), a shared host buffer is used
 for frozen reads and short-write-complete replies. Each read takes up to 128
