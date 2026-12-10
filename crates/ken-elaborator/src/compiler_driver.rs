@@ -2823,7 +2823,29 @@ fn prepare_native_program_from_elaborated(
         .filter(|symbol| recursive_members.contains(*symbol))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let mut executable_declarations = reachable_recursive.clone();
+    // A recursive type former (a declaration whose type ends in a sort, such
+    // as `list_elem : (a : Type) → a → List a → Omega`) computes a type, never
+    // a runtime value. It stays a normalization barrier below but is not an
+    // executable declaration: its body has no runtime lowering, and the
+    // closure is restricted to the executable set.
+    let type_formers = reachable_recursive
+        .iter()
+        .filter(|symbol| {
+            symbols
+                .iter()
+                .find_map(|(id, candidate)| (candidate == *symbol).then_some(*id))
+                .and_then(|id| env.env.lookup(id))
+                .is_some_and(|decl| match decl {
+                    Decl::Transparent { ty, .. } => codomain_is_sort(&env.env, ty),
+                    _ => false,
+                })
+        })
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut executable_declarations = reachable_recursive
+        .difference(&type_formers)
+        .cloned()
+        .collect::<BTreeSet<_>>();
     executable_declarations.insert(plan.main.clone());
     closure.reachable_declarations = executable_declarations.clone();
     closure.report.reachable_declarations = executable_declarations.clone();
@@ -2922,8 +2944,13 @@ fn prepare_native_program_from_elaborated(
                 },
             ));
         };
-        let normalized_body =
-            ken_kernel::normalize_folding(&normalization_env, &Context::new(), body, &type_level);
+        let normalized_body = crate::omega_erasure::normalize_runtime_body(
+            &normalization_env,
+            &mut ken_kernel::Context::new(),
+            body,
+            &type_level,
+            &mut normalized_omega_memo,
+        );
         // Extract only from the actual normalized body, before rewriting its
         // checked declaration or erasing it. A group is keyed by the Ok
         // resource binder. The current linear bind has one static finalizer
@@ -3980,6 +4007,23 @@ fn add_obligation_metadata(
         );
     }
     Ok(())
+}
+
+/// True when `ty`, after whnf-peeling its Π telescope, is a sort: the
+/// declaration it types is a type former.
+fn codomain_is_sort(env: &GlobalEnv, ty: &Term) -> bool {
+    let mut ctx = Context::new();
+    let mut t = ken_kernel::whnf(env, &ctx, ty);
+    loop {
+        match t {
+            Term::Pi(domain, codomain) => {
+                ctx.push((*domain).clone());
+                t = ken_kernel::whnf(env, &ctx, &codomain);
+            }
+            Term::Type(_) | Term::Omega(_) => return true,
+            _ => return false,
+        }
+    }
 }
 
 /// Store one checked transparent body and its plan as a single body-version

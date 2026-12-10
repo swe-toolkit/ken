@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use ken_kernel::subst::{subst0, subst_levels, subst_outer, subst_tel, weaken};
-use ken_kernel::{infer, whnf, Context, GlobalEnv, InductiveDecl, KernelError, Level, Term};
+use ken_kernel::{infer, whnf, Context, GlobalEnv, GlobalId, InductiveDecl, KernelError, Level, Term};
 
 /// Kernel inference over a normalized body. `ken_kernel::normalize` drops the
 /// ascriptions the elaborator places on motives, while the kernel infers
@@ -264,6 +264,139 @@ impl ClassifyMemo {
         self.scoped.pop();
         ctx.pop();
         result
+    }
+}
+
+/// Runtime-build normalization of a checked executable body. This uses the
+/// kernel's folding normal form, but returns a subterm whose kernel-inferred
+/// type is Ω-classified (the predicate `visit` erases on) as written before
+/// weak-head reduction. An unclassified subterm is not skipped. After whnf,
+/// selected noncanonical applications keep their heads folded; their arguments
+/// still go through both gates. Each gate only declines kernel reductions,
+/// so the result is a reduct of `t`, convertible at the same type (`16 §8.2`).
+/// J subtrees keep the kernel's folding treatment, including recorded endpoints.
+pub(crate) fn normalize_runtime_body(
+    env: &GlobalEnv,
+    ctx: &mut Context,
+    t: &Term,
+    folds: &BTreeSet<GlobalId>,
+    memo: &mut ClassifyMemo,
+) -> Term {
+    let is_proof = infer_node(env, ctx, t)
+        .and_then(|ty| memo.classify(env, ctx, &ty))
+        .unwrap_or(false);
+    if is_proof {
+        return t.clone();
+    }
+    let h = whnf(env, ctx, t);
+    if let Some((head, args)) = ken_kernel::folded_application(t, &h, folds) {
+        return args.into_iter().fold(head.clone(), |f, a| {
+            Term::app(f, normalize_runtime_body(env, ctx, a, folds, memo))
+        });
+    }
+    let n = |ctx: &mut Context, memo: &mut ClassifyMemo, s: &Term| {
+        normalize_runtime_body(env, ctx, s, folds, memo)
+    };
+    fn under(
+        env: &GlobalEnv,
+        ctx: &mut Context,
+        folds: &BTreeSet<GlobalId>,
+        memo: &mut ClassifyMemo,
+        domain: &Term,
+        body: &Term,
+    ) -> Term {
+        match memo.under_binding(ctx, domain.clone(), |ctx, memo| {
+            Ok(normalize_runtime_body(env, ctx, body, folds, memo))
+        }) {
+            Ok(term) => term,
+            Err(_) => unreachable!("the binding body is infallible"),
+        }
+    }
+    match &h {
+        Term::Pi(a, b) => {
+            let a_n = n(ctx, memo, a);
+            Term::pi(a_n, under(env, ctx, folds, memo, a, b))
+        }
+        Term::Lam(a, body) => {
+            let a_n = n(ctx, memo, a);
+            Term::lam(a_n, under(env, ctx, folds, memo, a, body))
+        }
+        Term::Sigma(a, b) => {
+            let a_n = n(ctx, memo, a);
+            Term::sigma(a_n, under(env, ctx, folds, memo, a, b))
+        }
+        Term::Pair(a, b) => {
+            let a_n = n(ctx, memo, a);
+            Term::pair(a_n, n(ctx, memo, b))
+        }
+        Term::App(f, a) => {
+            let f_n = n(ctx, memo, f);
+            Term::app(f_n, n(ctx, memo, a))
+        }
+        Term::Proj1(p) => Term::proj1(n(ctx, memo, p)),
+        Term::Proj2(p) => Term::proj2(n(ctx, memo, p)),
+        Term::Elim {
+            fam,
+            level_args,
+            params,
+            motive,
+            methods,
+            indices,
+            scrut,
+        } => Term::Elim {
+            fam: *fam,
+            level_args: level_args.clone(),
+            params: params.iter().map(|p| n(ctx, memo, p)).collect(),
+            motive: Box::new(n(ctx, memo, motive)),
+            methods: methods.iter().map(|m| n(ctx, memo, m)).collect(),
+            indices: indices.iter().map(|i| n(ctx, memo, i)).collect(),
+            scrut: Box::new(n(ctx, memo, scrut)),
+        },
+        Term::Eq(a, x, y) => Term::Eq(
+            Box::new(n(ctx, memo, a)),
+            Box::new(n(ctx, memo, x)),
+            Box::new(n(ctx, memo, y)),
+        ),
+        Term::Cast(a, b, e, x) => Term::Cast(
+            Box::new(n(ctx, memo, a)),
+            Box::new(n(ctx, memo, b)),
+            Box::new(n(ctx, memo, e)),
+            Box::new(n(ctx, memo, x)),
+        ),
+        Term::J(..) => ken_kernel::normalize_folding(env, ctx, &h, folds),
+        Term::Quot(a, r, e) => Term::Quot(
+            Box::new(n(ctx, memo, a)),
+            Box::new(n(ctx, memo, r)),
+            Box::new(n(ctx, memo, e)),
+        ),
+        Term::QuotClass(x) => Term::QuotClass(Box::new(n(ctx, memo, x))),
+        Term::Trunc(a) => Term::Trunc(Box::new(n(ctx, memo, a))),
+        Term::TruncProj(x) => Term::TruncProj(Box::new(n(ctx, memo, x))),
+        Term::Refl(x) => Term::Refl(Box::new(n(ctx, memo, x))),
+        Term::QuotElim {
+            motive,
+            method,
+            respect,
+            scrut,
+        } => Term::QuotElim {
+            motive: Box::new(n(ctx, memo, motive)),
+            method: Box::new(n(ctx, memo, method)),
+            respect: Box::new(n(ctx, memo, respect)),
+            scrut: Box::new(n(ctx, memo, scrut)),
+        },
+        Term::Let { ty: _, val, body } => n(ctx, memo, &subst0(body, val)),
+        Term::Ascript(x, _) => n(ctx, memo, x),
+        Term::Absurd(motive, proof) => Term::Absurd(
+            Box::new(n(ctx, memo, motive)),
+            Box::new(n(ctx, memo, proof)),
+        ),
+        Term::Type(_)
+        | Term::Omega(_)
+        | Term::Var(_)
+        | Term::Const { .. }
+        | Term::IndFormer { .. }
+        | Term::Constructor { .. }
+        | Term::IntLit(_) => h,
     }
 }
 
@@ -613,11 +746,33 @@ fn visit(
                 }
                 #[cfg(test)]
                 record_visit_infer(head);
-                let mut ty = infer_node(env, ctx, head).map_err(|error| {
-                    KernelError::Msg(format!(
-                        "Ω erasure application head at node {here}: {error}"
-                    ))
-                })?;
+                // A checked eliminator head has the kernel's result type
+                // `M ī s` (`14 §3`; `infer_elim` step 6). Read it off the node
+                // instead of re-inferring: re-inference re-checks every method,
+                // including Ω-classified proof methods, which `visit` erases
+                // and need not be typable under the recursion-barrier
+                // environment (a folded Ω-valued recursive definition such as
+                // `list_elem` no longer unfolds there). The Elim node itself is
+                // still visited below with its method types passed down.
+                let mut ty = match head {
+                    Term::Elim {
+                        motive,
+                        indices,
+                        scrut,
+                        ..
+                    } => {
+                        let mut result = (**motive).clone();
+                        for index in indices {
+                            result = Term::app(result, index.clone());
+                        }
+                        Term::app(result, (**scrut).clone())
+                    }
+                    _ => infer_node(env, ctx, head).map_err(|error| {
+                        KernelError::Msg(format!(
+                            "Ω erasure application head at node {here}: {error}"
+                        ))
+                    })?,
+                };
                 for (app, argument) in nodes.into_iter().rev() {
                     let Term::Pi(domain, codomain) = whnf(env, ctx, &ty) else {
                         return Err(KernelError::Msg(
@@ -1008,6 +1163,147 @@ fn rewrite(
 mod tests {
     use super::*;
     use crate::ElabEnv;
+
+    /// Durable invariant (16 §8.2, 42 §5). On the checked `go` body under
+    /// its recursion barrier, DECISION's empty-fold result agrees with full
+    /// normalization except that it retains the classified `one_refl` proof
+    /// constant. This pins the measured old-walk result, not native cost.
+    #[test]
+    fn runtime_normalization_empty_folds_preserves_singleton_proof() {
+        let source = include_str!(concat!(
+            "../../ken-cli/tests/fixtures/",
+            "rt_native_decision_normalization_singleton.ken"
+        ));
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let roots = [std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../catalog/packages")];
+        env.elaborate_isolated_file_strict_v1(&roots, source)
+            .expect("checked singleton parity fixture");
+        let count = env.globals["count"];
+        let ken_kernel::Decl::Transparent { body, .. } =
+            env.env.lookup(env.globals["go"]).expect("checked go")
+        else {
+            panic!("go must have a body");
+        };
+        let barrier = env.env.with_recursion_barriers(&[count]).expect("count barrier");
+        let Term::Lam(domain, branch) = ken_kernel::normalize(&barrier, &Context::new(), body)
+        else {
+            panic!("go takes fuel");
+        };
+        let Term::App(call, proof) = *branch else {
+            panic!("go supplies the membership proof");
+        };
+        assert_eq!(*call, Term::app(Term::const_(count, vec![]), Term::var(0)));
+        let Term::TruncProj(member) = *proof else {
+            panic!("go supplies a truncated membership witness");
+        };
+        let Term::App(constructor, normalized_leaf) = *member else {
+            panic!("expected the membership constructor applied to its proof");
+        };
+        assert!(matches!(*normalized_leaf, Term::Refl(_)));
+        let proof_constant = Term::const_(env.globals["one_refl"], vec![]);
+        let expected = Term::lam(
+            *domain,
+            Term::app(
+                *call,
+                Term::TruncProj(Box::new(Term::app(*constructor, proof_constant))),
+            ),
+        );
+        assert_eq!(
+            normalize_runtime_body(
+                &barrier,
+                &mut Context::new(),
+                body,
+                &BTreeSet::new(),
+                &mut ClassifyMemo::new(),
+            ),
+            expected,
+        );
+    }
+
+    fn folding_family(env: &mut GlobalEnv, argument_type: &Term) -> Term {
+        let universe = Term::Type(Level::zero());
+        let family = ken_kernel::declare_def(
+            env,
+            vec![],
+            Term::pi(
+                universe.clone(),
+                Term::pi(argument_type.clone(), universe.clone()),
+            ),
+            Term::lam(universe, Term::lam(argument_type.clone(), Term::var(1))),
+        )
+        .expect("checked type family");
+        Term::const_(family, vec![])
+    }
+
+    fn applied_family(head: Term, argument: Term) -> Term {
+        Term::app(Term::app(head, Term::var(0)), argument)
+    }
+
+    fn combined_normal_form(env: &GlobalEnv, ctx: &mut Context, head: &Term, t: &Term) -> Term {
+        let Term::Const { id, .. } = head else {
+            panic!("expected the checked type family head");
+        };
+        normalize_runtime_body(env, ctx, t, &BTreeSet::from([*id]), &mut ClassifyMemo::new())
+    }
+
+    /// Durable invariant. MEASURED: for a checked non-proof application the
+    /// combined walk retains the same head and reduces the same argument as
+    /// kernel folding. CLAIMED: the Ω gate does not change THAW's handling
+    /// of this neutral family. THE GAP: this is one open type-family spine.
+    #[test]
+    fn runtime_normalization_matches_kernel_folding_without_proofs() {
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let bool_ty = Term::indformer(env.globals["Bool"], vec![]);
+        let truth = Term::constructor(env.globals["True"], vec![]);
+        let head = folding_family(&mut env.env, &bool_ty);
+        let Term::Const { id, .. } = &head else {
+            unreachable!("folding_family returns a constant");
+        };
+        let mut ctx = Context::new();
+        ctx.push(Term::Type(Level::zero()));
+        let t = applied_family(
+            head.clone(),
+            Term::Ascript(Box::new(truth.clone()), Box::new(bool_ty)),
+        );
+        ken_kernel::check(&env.env, &ctx, &t, &Term::Type(Level::zero()))
+            .expect("typed neutral application");
+        let kernel = ken_kernel::normalize_folding(&env.env, &ctx, &t, &BTreeSet::from([*id]));
+        assert_eq!(kernel, applied_family(head.clone(), truth));
+        assert_eq!(combined_normal_form(&env.env, &mut ctx, &head, &t), kernel);
+    }
+
+    /// Durable invariant (16 §8.2; inspection normal form, 13 §6.2).
+    /// MEASURED: the selected head survives and a reducible proof argument
+    /// stays as written. CLAIMED: both gates apply on a single folded spine.
+    /// THE GAP: the test pins syntax on this checked spine, not native cost.
+    #[test]
+    fn runtime_normalization_folds_head_and_skips_proof_argument() {
+        let mut env = ElabEnv::new().expect("checked prelude");
+        let bool_ty = Term::indformer(env.globals["Bool"], vec![]);
+        let truth = Term::constructor(env.globals["True"], vec![]);
+        let equality = Term::Eq(
+            Box::new(bool_ty),
+            Box::new(truth.clone()),
+            Box::new(truth.clone()),
+        );
+        let proof = Term::Ascript(Box::new(Term::Refl(Box::new(truth))), Box::new(equality.clone()));
+        let head = folding_family(&mut env.env, &equality);
+        let Term::Const { id, .. } = &head else {
+            unreachable!("folding_family returns a constant");
+        };
+        let mut ctx = Context::new();
+        ctx.push(Term::Type(Level::zero()));
+        let t = applied_family(head.clone(), proof);
+        ken_kernel::check(&env.env, &ctx, &t, &Term::Type(Level::zero()))
+            .expect("typed neutral application with proof argument");
+        assert_ne!(
+            ken_kernel::normalize_folding(&env.env, &ctx, &t, &BTreeSet::from([*id])),
+            t,
+            "kernel folding alone must reduce the proof argument",
+        );
+        assert_eq!(combined_normal_form(&env.env, &mut ctx, &head, &t), t);
+    }
 
     /// Durable invariant. MEASURED: the inference inputs sent by `visit`
     /// total at most twice the size of an admitted, normalized Bool chain.

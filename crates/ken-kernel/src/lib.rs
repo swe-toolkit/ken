@@ -74,7 +74,9 @@ pub use check::{
     rollback_pending, rollback_to_mark, stage_placeholders, CompanionRefusal, CtorSpec, EnvMark,
     InductiveSpec, PendingAdmission,
 };
-pub use conv::{convert, convert_type, level_eq, normalize, normalize_folding, whnf};
+pub use conv::{
+    convert, convert_type, folded_application, level_eq, normalize, normalize_folding, whnf,
+};
 pub use env::{
     postulates_reachable, AllSupportSort, BarrierEnv, ConstructorDecl, Context, DecEqCert, Decl,
     GlobalEnv, InductiveDecl, ParameterPolarity, PrimReduction,

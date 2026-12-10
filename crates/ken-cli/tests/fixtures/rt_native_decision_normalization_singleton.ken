@@ -1,0 +1,29 @@
+program capabilities FS AFull
+
+import Capability.Process.Exit (host_pure)
+import Core.Logic.Or (Or, Inl, Inr)
+import Data.Collections.Derived (list_elem)
+
+const one : UInt8 = 1
+
+const singleton : List UInt8 = Cons UInt8 one (Nil UInt8)
+
+theorem one_refl : Equal UInt8 one one = Refl
+
+fn count (fuel : Nat) (member : list_elem UInt8 one singleton) : UInt8 =
+  match fuel {
+    Zero ↦ (12 : UInt8);
+    Suc previous ↦ count previous member
+  }
+
+fn go (fuel : Nat) : UInt8 =
+  count
+    fuel
+    (trunc_intro
+      (Inl
+        (Equal UInt8 one one)
+        (list_elem UInt8 one (Nil UInt8))
+        one_refl))
+
+proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (go (Suc Zero)))
