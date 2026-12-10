@@ -180,8 +180,22 @@ Symptom inventory:
    RUSTC_WRAPPER inherited by a test's nested cargo. Keyed on
    runner/instrumentation population (A, C) and undeclared negative
    lookups (B).
+8. #5898 shard 8: `exit(0 <detached ...>` from hosted strace 6.19,
+   unmeasured locally (6.13); keyed on strace's record grammar under the
+   hosted tool version (`evt_4kr8qhhqyqpcw`).
+9. Closure-witness vocabulary (the `+++` banners) taken from a local probe
+   under a print configuration different from the producer's; strace's
+   `-e signal` filter also gates `+++ killed by` banners. Keyed on producer
+   print configuration (`evt_7408kp0kvafr1`).
 
-§1b count 7. Shared predicate for entries 3 to 6: the admission data
+§1b count 9. Entries 3 to 9 share one predicate: the audit admits shapes
+enumerated from observed output of a black-box tool, and that output varies
+along an axis the observer did not hold fixed (environment, tool version,
+cache state, print flags). A further vocabulary entry is not the fix;
+Research is pulled at 9 on trace-completeness certification, and the next
+re-trigger is at 12.
+
+As stated at count 7, the shared predicate for entries 3 to 6: the admission data
 (trace grammar, read inventory) was enumerated from the population local
 runs observe, and the audit judges it against the population the hosted
 runner reaches. Closure: measure the inventory against the hosted logs,
