@@ -15,7 +15,7 @@ use ken_kernel::{
     declare_primitive, declare_recursive_group,
     env::PrimReduction,
     inductive::{
-        all_support_evidence_positions, iota_reduct, method_type, peel_app, peel_pi,
+        all_support_evidence_positions, iota_reduct_in, method_type, method_type_in, peel_app, peel_pi,
         recursive_shapes, RecursiveArgumentShape,
     },
     infer as kernel_infer_raw, recorded_eq_endpoints,
@@ -4754,8 +4754,9 @@ fn plan_embedded_method_convoy(
             ))
         })?;
         for method_ordinal in 0..ambient.methods.len() {
-            let ambient_ty = method_type(
+            let ambient_ty = method_type_in(
                 env,
+                ambient_ctx,
                 ind,
                 method_ordinal,
                 &ambient.motive,
@@ -4780,8 +4781,9 @@ fn plan_embedded_method_convoy(
                 )),
             })?;
 
-            let motive_ty = method_type(
+            let motive_ty = method_type_in(
                 env,
+                motive_ctx,
                 ind,
                 method_ordinal,
                 &rebased.motive,
@@ -5104,8 +5106,12 @@ fn install_embedded_method_sentinels(
                             )
                         } else if repairs.contains(&(ordinal, method_ordinal)) {
                             let repaired_ty = env.inductive(*fam).and_then(|ind| {
-                                method_type(env, ind, method_ordinal, &motive, &params, level_args)
-                                    .ok()
+                                if local == 0 {
+                                    method_type_in(env, ctx, ind, method_ordinal, &motive, &params, level_args)
+                                } else {
+                                    // The traversal tracks depth, not a typed local telescope.
+                                    method_type(env, ind, method_ordinal, &motive, &params, level_args)
+                                }.ok()
                             });
                             match repaired_ty.as_ref().map(|expected| {
                                 repair_embedded_method_from_ih(cx, ctx, &rewritten, expected)
@@ -5762,8 +5768,9 @@ fn build_index_equation_convoy_body(
 
     let mut selector_methods = Vec::with_capacity(index_ind.constructors.len());
     for (constructor_ordinal, constructor) in index_ind.constructors.iter().enumerate() {
-        let index_method_ty = method_type(
+        let index_method_ty = method_type_in(
             env,
+            outer_ctx,
             index_ind,
             constructor_ordinal,
             &selector_motive,
@@ -6689,8 +6696,9 @@ fn stated_equality(env: &GlobalEnv, ctx: &Context, term: &Term) -> Option<(Term,
                 if ind.id != fam {
                     return None;
                 }
-                iota_reduct(
+                iota_reduct_in(
                     env,
+                    ctx,
                     ind,
                     k,
                     &level_args,
@@ -8047,8 +8055,9 @@ fn check_match_with_lift_with_predicates(
             ));
         }
 
-        let method_ty = method_type(
+        let method_ty = method_type_in(
             cx.env,
+            &cx.ctx,
             &support_decl,
             ordinal,
             &motive,
@@ -8286,7 +8295,7 @@ fn check_structured_constructor_method(
         ));
     }
     let method_ty =
-        method_type(cx.env, ind, ordinal, motive, params, level_args).map_err(|error| {
+        method_type_in(cx.env, &cx.ctx, ind, ordinal, motive, params, level_args).map_err(|error| {
             ElabError::KernelRejected {
                 error,
                 span: arm.span.clone(),
@@ -9741,7 +9750,7 @@ fn finalize_large_convoy_refl_method(
         return Ok(fallback);
     };
     let exact_ty =
-        method_type(env, ind, constructor_ordinal, motive, params, &[]).map_err(|error| {
+        method_type_in(env, ctx, ind, constructor_ordinal, motive, params, &[]).map_err(|error| {
             ElabError::KernelRejected {
                 error,
                 span: span.clone(),
@@ -28050,8 +28059,8 @@ fn compile_match_matrix(
                 for (ordinal, (ctor, method)) in ind0.constructors.iter()
                     .zip(methods.iter()).enumerate()
                 {
-                    let expected = method_type(
-                        cx.env, &ind0, ordinal, motive, params, &level_args,
+                    let expected = method_type_in(
+                        cx.env, &nested_ctx, &ind0, ordinal, motive, params, &level_args,
                     ).map_err(|error| ElabError::KernelRejected {
                         error,
                         span: split_span.clone(),
@@ -28391,8 +28400,8 @@ fn build_ctor_buckets_once(
             } else {
                 params0[..m0].to_vec()
             };
-            let mut method_ty = method_type(
-                cx.env, ind0, k0, motive, &params, split_level_args,
+            let mut method_ty = method_type_in(
+                cx.env, &cx.ctx, ind0, k0, motive, &params, split_level_args,
             ).map_err(|error| ElabError::KernelRejected {
                 error, span: top_span.clone(),
             })?;
@@ -28680,7 +28689,7 @@ fn finish_inferred_indexed_match(
             .len();
         let targets = ctor_target_indices(ctor, ind, params, level_args, field_count);
         let premises = method_index_premises(ind, params, &targets, scrut_indices, field_count);
-        let expected_method = method_type(cx.env, ind, ordinal, &motive, params, level_args)
+        let expected_method = method_type_in(cx.env, &cx.ctx, ind, ordinal, &motive, params, level_args)
             .map_err(|error| ElabError::KernelRejected {
                 error,
                 span: span.clone(),

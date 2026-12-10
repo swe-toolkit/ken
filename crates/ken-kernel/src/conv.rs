@@ -17,7 +17,7 @@
 //! definition the gate has already certified.
 
 use crate::env::{Context, Decl, GlobalEnv, PrimReduction};
-use crate::inductive::{iota_reduct, peel_app};
+use crate::inductive::{iota_reduct_in, peel_app};
 use crate::subst::{subst0, subst_levels, weaken};
 use crate::term::{GlobalId, Level, Term};
 use std::collections::BTreeSet;
@@ -44,7 +44,7 @@ fn unfold_const(env: &GlobalEnv, id: crate::term::GlobalId, level_args: &[Level]
 }
 
 /// Whether a weak-head reduction made **ι-progress**: a successfully taken
-/// [`iota_reduct`] somewhere in the reduction (directly at the head, or in a
+/// [`iota_reduct_in`] somewhere in the reduction (directly at the head, or in a
 /// nested head reduction of a sub-term). This is the ONLY event the recursive-
 /// head totality guard ([`conv_struct_path`]) counts as progress — never β, δ,
 /// `let`, ascription removal, stuck-`Elim` rebuilding, an observational
@@ -350,8 +350,9 @@ fn whnf_progress_mode(
                 if let Term::Constructor { id, .. } = head {
                     if let Some((ind, k)) = env.constructor(id) {
                         if ind.id == *fam {
-                            if let Ok(reduct) = iota_reduct(
-                                env, ind, k, level_args, params, motive, methods, &all_args,
+                            if let Ok(reduct) = iota_reduct_in(
+                                env,
+                                ctx, ind, k, level_args, params, motive, methods, &all_args,
                             ) {
                                 // This ι step subsumes both nested progress
                                 // flags (`14 §7.2`).

@@ -7958,7 +7958,7 @@ proc main
     #[test]
     fn open_parameterized_lifted_ih_refuses_nat_and_function_motives() {
         use crate::erasure::{erase_checked_core_package_for_target, ErasureError};
-        use ken_kernel::{declare_def, inductive::method_type, Level};
+        use ken_kernel::{declare_def, inductive::method_type_in, Level};
 
         let pkg = "open_lifted_ih";
         let mut env = ElabEnv::new().expect("prelude");
@@ -7977,6 +7977,8 @@ proc main
             id: env.globals["Zero"],
             level_args: vec![],
         };
+        let mut method_ctx = Context::new();
+        method_ctx.extend_tel(&[type0.clone(), type0.clone(), rose_type(Term::var(1), Term::var(0))]);
         let params = [Term::var(2), Term::var(1)]; // Γ = [a, b, r]
         let instance = rose_type(params[0].clone(), params[1].clone());
         for function_result in [false, true] {
@@ -7991,12 +7993,14 @@ proc main
             );
             let family = env.env.inductive(rose).expect("kernel Rose");
             let Term::Pi(leaf_field, _) =
-                method_type(&env.env, family, 0, &motive, &params, &[]).expect("Leaf method")
+                method_type_in(&env.env, &method_ctx, family, 0, &motive, &params, &[])
+                    .expect("Leaf method")
             else {
                 panic!("Leaf binds a field of type a")
             };
             let Term::Pi(branch_field, ih_pi) =
-                method_type(&env.env, family, 1, &motive, &params, &[]).expect("Branch method")
+                method_type_in(&env.env, &method_ctx, family, 1, &motive, &params, &[])
+                    .expect("Branch method")
             else {
                 panic!("Branch binds the nested Sigma field")
             };
