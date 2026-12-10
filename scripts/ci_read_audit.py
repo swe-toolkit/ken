@@ -93,6 +93,7 @@ SUPERSEDED = re.compile(r"(\d+)\s+\+\+\+ superseded by execve in pid (\d+) \+\+\
 TID_PREFIX = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))\s+")
 SIGNAL = re.compile(r"\d+\s+--- (?:SIG[A-Z0-9_]+ \{.*\}|stopped by SIG[A-Z0-9_]+) ---$")
 CHILD_TID = re.compile(r"[1-9]\d*$")
+CLONE_FLAG = re.compile(r"[A-Z][A-Z0-9_]*")
 ERRNO_RESULT = re.compile(r"-1 [A-Z][A-Z0-9_]*(?: \(.*\))?$")
 FILE_RESULT = re.compile(r"-?\d+(?:<.*>(?:\(deleted\))?)?$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
@@ -250,6 +251,18 @@ def forget_fds(table, span):
             del table[fd]
 
 
+def creation_traces_child(syscall, args, line):
+    # ptrace attaches a traced creator's child in copy_process unless
+    # CLONE_UNTRACED, so any child that ran is recorded under its own TID.
+    if syscall in {"fork", "vfork"}:
+        return
+    found = re.search(r"\bflags=([^,})]*)", args)
+    names = found[1].split("|") if found else []
+    decoded = names == ["0"] or (names and all(CLONE_FLAG.fullmatch(name) for name in names))
+    if not decoded or "CLONE_UNTRACED" in names:
+        raise AuditError(f"missing result for {syscall} without decoded traced-child flags: {line!r}")
+
+
 def trace_records(lines, *, require_closed=True):
     # Hold records behind an unfinished creation. A child can report calls
     # before the parent's clone result names its TID. Emit fd invalidators at
@@ -261,7 +274,9 @@ def trace_records(lines, *, require_closed=True):
     paired, terminal = set(), set()
     root = None
     population, reaped, awaiting_reap, crossed = set(), set(), set(), set()
+    unreturned, first_seen, named = {}, {}, set()
     for index, raw in enumerate(lines):
+        detached = False
         line = raw.strip()
         if not line:
             continue
@@ -273,10 +288,13 @@ def trace_records(lines, *, require_closed=True):
             tid = prefix[2]
             if root is None:
                 root = tid
+                named.add(tid)
             population.add(tid)
             if tid in reaped:
                 raise AuditError(f"record after reap of TID {tid}: {line!r}")
             reap = EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line) or KILLED.fullmatch(line)
+            if not reap:
+                first_seen.setdefault(tid, index)
             if tid in awaiting_reap and not reap:
                 raise AuditError(f"record before reap after result placeholder of TID {tid}: {line!r}")
             if reap:
@@ -291,6 +309,7 @@ def trace_records(lines, *, require_closed=True):
                 awaiting_reap.add(tid)
                 continue
             if match := DETACHED.fullmatch(line):
+                detached = True
                 pid, syscall, args = match.groups()
                 line = f"{pid} {syscall}({args.rstrip()}) = ?"
         if require_closed and (EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line)):
@@ -365,12 +384,17 @@ def trace_records(lines, *, require_closed=True):
                 if syscall in {"exit", "exit_group"} and not re.fullmatch(r"-?\d+", args):
                     raise AuditError(f"unrecognized terminal call: {line!r}")
                 if syscall in CREATION:
-                    raise AuditError(f"missing result for {syscall}: {line!r}")
+                    if detached:
+                        raise AuditError(f"missing result for detached {syscall}: {line!r}")
+                    creation_traces_child(syscall, args, line)
+                    unreturned[index] = pid
+                    creations.add(index)  # hold later records for EOF attribution
                 awaiting_reap.add(pid)
                 result = "?"  # one census class, regardless of printed ending
             elif syscall in CREATION:
                 if CHILD_TID.fullmatch(result):
                     population.add(result)
+                    named.add(result)
                 elif not ERRNO_RESULT.fullmatch(result):
                     raise AuditError(f"unrecognized creation result: {line!r}")
             elif syscall in NEEDS_RESULT and not (
@@ -389,12 +413,25 @@ def trace_records(lines, *, require_closed=True):
     unfinished = []
     for pid, (index, syscall, prefix, line) in pending.items():
         if require_closed and syscall in CREATION:
-            raise AuditError(f"missing result for {syscall}: {line!r}")
+            creation_traces_child(syscall, prefix, line)
+            unreturned[index] = pid
         record = (pid, syscall, prefix, "?" if require_closed else None, line)
         if index in creations:
             queued[index] = record
         elif syscall not in FD_INVALIDATORS and syscall != "exit_group":
             unfinished.append(record)
+    if require_closed:
+        adopted = {}
+        for tid, first in first_seen.items():  # insertion order is trace order
+            if tid in named:
+                continue
+            candidates = [i for i in unreturned if i < first and i not in adopted]
+            if len(candidates) != 1:
+                raise AuditError(f"unattributed TID {tid}: {len(candidates)} unreturned creations precede it")
+            adopted[candidates[0]] = tid
+        for index, child in adopted.items():
+            pid, syscall, args, _, line = queued[index]
+            queued[index] = (pid, syscall, args, child, line)
     yield from queued.values()
     yield from unfinished
 

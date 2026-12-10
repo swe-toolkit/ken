@@ -76,13 +76,14 @@ class ParserTests(unittest.TestCase):
         # trace is unavailable; this is a constructed parser control.
         for line in ('18814 exit(0 <detached ...>', '18814 exit_group(0 <detached ...>'):
             root = '18815 access("/checkout/examples/kept", R_OK) = 0'
-            closed = [root, line, '18815 +++ exited with 0 +++', '18814 +++ exited with 0 +++']
+            closed = [root, '18815 clone(child_stack=NULL, flags=SIGCHLD) = 18814', line,
+                      '18815 +++ exited with 0 +++', '18814 +++ exited with 0 +++']
             with self.subTest(line=line):
                 self.assertEqual(list(trace_paths(closed, '/checkout')), ['/checkout/examples/kept'])
                 with self.assertRaisesRegex(AuditError, 'missing reap records for TIDs 18814'):
                     list(trace_paths(closed[:-1], '/checkout'))
                 with self.assertRaisesRegex(AuditError, 'record before reap after result placeholder of TID 18814'):
-                    list(trace_paths([*closed[:2], root.replace('18815', '18814'), *closed[2:]], '/checkout'))
+                    list(trace_paths([*closed[:3], root.replace('18815', '18814'), *closed[3:]], '/checkout'))
 
     def test_nonreturning_calls_require_inputs_and_reap(self):
         reaped = '1 +++ exited with 0 +++'
@@ -116,7 +117,6 @@ class ParserTests(unittest.TestCase):
         for row, error in (
             ('1 openat(4</checkout/dir>, "input"... <unfinished ...>) = ?', 'undecodable file argument'),
             ('1 openat(4, "input", O_RDONLY) = ?', 'undecoded dirfd'),
-            ('1 clone(child_stack=NULL, flags=SIGCHLD) = ?', 'missing result for clone'),
             ('1 getdents64(4, 0x1, 8192) = ?', 'undecoded unfinished getdents64 fd'),
         ):
             with self.subTest(row=row), self.assertRaisesRegex(AuditError, error):
@@ -131,6 +131,65 @@ class ParserTests(unittest.TestCase):
         for tail in (['1 <... newfstatat resumed>)        = ? <unavailable>'], []):
             reads = list(trace_events([a1[0], *tail, root], '/var'))
             self.assertEqual({(r.path, r.result, r.fd) for r in reads}, {('/checkout', '?', None)})
+
+    def test_reaped_creator_without_result_requires_traced_child_flags(self):
+        pthread = ('CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD|CLONE_SYSVSEM|'
+                   'CLONE_SETTLS|CLONE_PARENT_SETTID|CLONE_CHILD_CLEARTID')
+        reap = '1 +++ killed by SIGKILL +++'
+        for ending in (') = ?', ') = ? <unavailable>', ' <unfinished ...>'):
+            call = f'1 clone3({{flags={pthread}}}, 88' + ending
+            self.assertEqual(list(trace_paths([call, reap], '/checkout')), [])
+        for flags in (pthread + '|CLONE_UNTRACED', 'CLONE_VM|0x80000000', 'CLONE_VM|...', 'CLONE_VM...'):
+            for ending in (') = ?', ' <unfinished ...>'):
+                call = f'1 clone3({{flags={flags}}}, 88' + ending
+                with self.subTest(call=call), self.assertRaisesRegex(AuditError, 'without decoded traced-child flags'):
+                    list(trace_paths([call, reap], '/checkout'))
+        for syscall in ('fork', 'vfork'):
+            self.assertEqual(list(trace_paths([f'1 {syscall}() = ?', reap], '/checkout')), [])
+        detached = f'1 clone3({{flags={pthread}}}, 88 <detached ...>'
+        with self.assertRaisesRegex(AuditError, 'missing result for detached clone3'):
+            list(trace_paths([detached, reap], '/checkout'))
+        for ending, error in ((') = ?', 'record before reap after result placeholder'),
+                              (' <unfinished ...>', 'record before reap after unresumed call')):
+            with self.subTest(ending=ending), self.assertRaisesRegex(AuditError, error):
+                list(trace_paths([f'1 clone3({{flags={pthread}}}, 88' + ending,
+                                  '1 --- stopped by SIGSTOP ---', reap], '/checkout'))
+
+    def test_orphan_requires_one_earlier_unadopted_creation(self):
+        clone = '1 clone(child_stack=NULL, flags=SIGCHLD) = ?'
+        root_reap = '1 +++ killed by SIGKILL +++'
+        child_reap = '2 +++ exited with 0 +++'
+        child_call = '2 access("/checkout/child", R_OK) = 0'
+        self.assertEqual(list(trace_paths([clone, child_reap, root_reap], '/checkout')), [])
+        with self.assertRaisesRegex(AuditError, 'unattributed TID 2: 0 unreturned creations precede it'):
+            list(trace_paths(['1 access("/checkout/root", R_OK) = 0', child_call, clone, child_reap, root_reap],
+                             '/checkout'))
+        with self.assertRaisesRegex(AuditError, 'unattributed TID 4: 2 unreturned creations precede it'):
+            list(trace_paths(['1 fork() = 3', clone, '3 vfork() = ?', child_call.replace('2 ', '4 ', 1),
+                              root_reap, '3 +++ exited with 0 +++', '4 +++ exited with 0 +++'], '/checkout'))
+        with self.assertRaisesRegex(AuditError, 'unattributed TID 4: 0 unreturned creations precede it'):
+            list(trace_paths([clone, child_call, child_call.replace('2 ', '4 ', 1), child_reap,
+                              '4 +++ exited with 0 +++', root_reap], '/checkout'))
+
+    def test_adopted_orphan_inherits_creation_state(self):
+        start = ['# ken-read-trace: %file,%process,fstat,close,close_range,dup2,dup3,io_uring_setup',
+                 '1 execve("/checkout/bin", [], 0x1) = 0', '1 chdir("/checkout/sub") = 0',
+                 '1 openat(AT_FDCWD</checkout/sub>, ".", O_RDONLY|O_DIRECTORY) = 4</checkout/sub>']
+        clone = '1 clone(child_stack=NULL, flags=CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_THREAD'
+        child = ['2 open("relative", O_RDONLY) = 5</checkout/sub/relative>',
+                 '2 openat(4</checkout/sub>, "fd-input", O_RDONLY) = 6</checkout/sub/fd-input>',
+                 '2 fstat(4</checkout/sub>, {st_mode=S_IFDIR|0755}) = 0']
+        reaps = ['1 +++ killed by SIGKILL +++', '2 +++ killed by SIGKILL +++']
+        named = list(trace_events([*start, clone + ') = 2', *child, *reaps], '/wrong'))
+        self.assertEqual([(r.path, r.image, r.from_directory_open) for r in named[-3:]],
+                         [('/checkout/sub/relative', '/checkout/bin', False),
+                          ('/checkout/sub/fd-input', '/checkout/bin', False),
+                          ('/checkout/sub', '/checkout/bin', True)])
+        for records in ([clone + ') = ?', *child],
+                        [clone + ' <unfinished ...>', *child],
+                        [clone + ' <unfinished ...>', *child, '1 <... clone resumed>) = ?']):
+            with self.subTest(records=records):
+                self.assertEqual(list(trace_events([*start, *records, *reaps], '/wrong')), named)
 
     def test_reap_must_be_the_last_record_for_its_tid(self):
         # Use only completed calls so the non-returning-call guard cannot
@@ -568,7 +627,7 @@ class PolicyTests(unittest.TestCase):
 3 execve("/toolchains/current/bin/cargo", [], 0x1) = 0
 3 clone(child_stack=NULL, flags=SIGCHLD) = 4
 4 {root_stat}
-5 {root_stat}
+1 clone(child_stack=NULL, flags=SIGCHLD) = 6
 6 execve("/usr/bin/cargo-other", [], 0x1) = 0
 6 {root_stat}
 '''
@@ -578,7 +637,7 @@ class PolicyTests(unittest.TestCase):
         key = ("unmapped read root", "probe", ".")
         self.assertEqual(findings, {key: {("statx", "ok")}})
         self.assertEqual({(row[2], row[3]) for row in findings.provenance[key]},
-                         {("5", None), ("6", "/usr/bin/cargo-other")})
+                         {("6", "/usr/bin/cargo-other")})
 
     def test_ancestor_open_requires_identity_and_listing_has_separate_ownership(self):
         policy = self.policy()
@@ -586,13 +645,14 @@ class PolicyTests(unittest.TestCase):
         opened = '1 openat(AT_FDCWD</checkout>, "examples", O_RDONLY|O_NOFOLLOW|O_DIRECTORY|O_LARGEFILE'
         full = opened + ') = 3</checkout/examples>\n'
         self.assertEqual(self.structural_fixture(full, policy=policy)[0], {})
-        actual, _ = self.structural_fixture(full + '2 getdents64(3</checkout/examples>, [], 32768) = 0\n',
+        inherited = full + '1 fork() = 2\n'
+        actual, _ = self.structural_fixture(inherited + '2 getdents64(3</checkout/examples>, [], 32768) = 0\n',
                                            policy=policy)
         self.assertEqual(actual, {('uncovered listing', 'probe', 'examples'): {('getdents64', 'ok')}})
         policy.membership['probe'] = {'examples'}
-        self.assertEqual(self.structural_fixture(full + '2 getdents64(3</checkout/examples>, [], 32768) = 0\n',
+        self.assertEqual(self.structural_fixture(inherited + '2 getdents64(3</checkout/examples>, [], 32768) = 0\n',
                                                  policy=policy)[0], {})
-        missing = full + '2 openat(3</checkout/examples>, "other", O_RDONLY) = 5</checkout/examples/other>\n'
+        missing = inherited + '2 openat(3</checkout/examples>, "other", O_RDONLY) = 5</checkout/examples/other>\n'
         self.assertEqual(self.structural_fixture(missing, policy=policy)[0],
                          {('uncovered read', 'probe', 'examples/other'): {('openat', 'ok')}})
         actual, _ = self.structural_fixture(opened + ' <unfinished ...>\n1 <... openat resumed>) = ?\n',
