@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,38 @@ from ci_read_sets import (MEMBERSHIP, ROOTS, artifact_declarations, covers, exec
 
 class AuditError(ValueError):
     pass
+
+
+class TraceAuditError(AuditError):
+    def __init__(self, trace, detail):
+        super().__init__(detail)
+        self.trace = trace
+
+
+ERROR_TRACE_BYTES = 8 * 1024 * 1024
+
+
+def save_error_trace(trace, report):
+    """Keep one offending trace per report in the existing artifact directory."""
+    out = report.with_name(report.name + '.error-trace')
+    fd = os.open(trace, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as raw:
+        info = os.fstat(raw.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise AuditError('offending trace is not a regular file')
+        if info.st_size <= ERROR_TRACE_BYTES:
+            out.write_bytes(raw.read(ERROR_TRACE_BYTES))
+        else:
+            # Keep the producer header and trace tail; say what was omitted.
+            marker = f'\n# truncated raw trace (original {info.st_size} bytes)\n'.encode()
+            head = (ERROR_TRACE_BYTES - len(marker)) // 2
+            tail = ERROR_TRACE_BYTES - len(marker) - head
+            with out.open('wb') as evidence:
+                evidence.write(raw.read(head))
+                evidence.write(marker)
+                raw.seek(-tail, os.SEEK_END)
+                evidence.write(raw.read(tail))
+    return out
 
 
 # (path argument, associated dirfd argument if any). Do not search arbitrary
@@ -58,7 +91,8 @@ SUPERSEDED = re.compile(r"(\d+)\s+\+\+\+ superseded by execve in pid (\d+) \+\+\
 TID_PREFIX = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))\s+")
 SIGNAL = re.compile(r"\d+\s+--- (?:SIG[A-Z0-9_]+ \{.*\}|stopped by SIG[A-Z0-9_]+) ---$")
 CHILD_TID = re.compile(r"[1-9]\d*$")
-FAILED_CREATION = re.compile(r"-1 [A-Z][A-Z0-9_]*(?: \(.*\))?$")
+ERRNO_RESULT = re.compile(r"-1 [A-Z][A-Z0-9_]*(?: \(.*\))?$")
+FILE_RESULT = re.compile(r"-?\d+(?:<.*>(?:\(deleted\))?)?$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
 
 
@@ -100,9 +134,9 @@ def file_name(arg):
     return os.fsdecode(ast.literal_eval("b" + arg))
 
 
-def unfinished_reads(syscall, prefix, cwd):
-    # A tracee killed inside a syscall may have no exit record. Consume only
-    # the arguments needed for the input: trailing argv/flags may be absent.
+def unfinished_reads(syscall, prefix, cwd, *, include_dirfd=False):
+    # A tracee reaped inside a syscall may lack a result. Consume only the
+    # arguments needed for the input: trailing argv/flags may be absent.
     if syscall in FD_READS:
         descriptor = next(arguments(prefix))
         path = descriptor_path(descriptor)
@@ -119,7 +153,10 @@ def unfinished_reads(syscall, prefix, cwd):
         raise AuditError(f"missing unfinished {syscall} path argument")
     for index, fd in indexes:
         path = file_name(args[index])
-        yield Read(syscall, absolute(path, args[fd] if fd is not None else None, cwd), "?")
+        descriptor = args[fd] if fd is not None else None
+        if include_dirfd and descriptor is not None and (base := descriptor_path(descriptor)):
+            yield Read(syscall, os.path.normpath(base), "?")
+        yield Read(syscall, absolute(path, descriptor, cwd), "?")
 
 
 def descriptor_path(descriptor):
@@ -161,7 +198,8 @@ LISTINGS = {"getdents", "getdents64"}
 CREATION = {"clone", "clone3", "fork", "vfork"}
 PROCESS = CREATION | {"exit", "exit_group", "wait4", "waitid", "waitpid", "kill", "tkill", "tgkill", "pidfd_send_signal"}
 EXECS = {"execve", "execveat"}
-NEEDS_RESULT = PATH_ARGS.keys() | FD_READS | CREATION | {"getcwd"}
+ATTEMPTED_INPUT = PATH_ARGS.keys() | (FD_READS - LISTINGS)
+NEEDS_RESULT = ATTEMPTED_INPUT | LISTINGS | CREATION | {"getcwd"}
 FD_INVALIDATORS = {"close", "close_range", "dup2", "dup3", "io_uring_setup"}
 TRACE_HEADER = "# ken-read-trace: "
 FD_PROOF_SYSCALLS = FD_INVALIDATORS | {"%file", "%process", "fstat"}
@@ -220,7 +258,7 @@ def trace_records(lines, *, require_closed=True):
     opaque = {}
     paired, terminal = set(), set()
     root = None
-    population, reaped = set(), set()
+    population, reaped, awaiting_reap = set(), set(), set()
     for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
@@ -236,7 +274,10 @@ def trace_records(lines, *, require_closed=True):
             population.add(tid)
             if tid in reaped:
                 raise AuditError(f"record after reap of TID {tid}: {line!r}")
-            if EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line) or KILLED.fullmatch(line):
+            reap = EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line) or KILLED.fullmatch(line)
+            if tid in awaiting_reap and not reap:
+                raise AuditError(f"record before reap after result placeholder of TID {tid}: {line!r}")
+            if reap:
                 reaped.add(tid)
             if SIGNAL.fullmatch(line):
                 continue
@@ -244,14 +285,14 @@ def trace_records(lines, *, require_closed=True):
             pid, syscall, status = match.groups()
             if pid in pending or pid in opaque:
                 raise AuditError(f"detached exit before pending call resumed: {line!r}")
+            awaiting_reap.add(pid)
             queued[index] = (pid, syscall, status, "?", line)
             while queued and (first := next(iter(queued))) not in creations:
                 yield queued.pop(first)
             continue
         if require_closed and (EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line)):
-            if pid := TID_PREFIX.match(line)[2]:
-                if pid in opaque:
-                    terminal.add(pid)
+            if tid in opaque:
+                terminal.add(tid)
             continue
         if (match := OPAQUE_START.fullmatch(line)) or (killed := KILLED.fullmatch(line)):
             if match:
@@ -314,12 +355,17 @@ def trace_records(lines, *, require_closed=True):
         syscall, args, result = match[3], match[4], match[5]
         if require_closed:
             if syscall in NEEDS_RESULT and result.startswith("?"):
-                raise AuditError(f"missing result for {syscall}: {line!r}")
+                if syscall not in ATTEMPTED_INPUT or result != "?":
+                    raise AuditError(f"missing result for {syscall}: {line!r}")
+                awaiting_reap.add(pid)
             if syscall in CREATION:
                 if CHILD_TID.fullmatch(result):
                     population.add(result)
-                elif not FAILED_CREATION.fullmatch(result):
+                elif not ERRNO_RESULT.fullmatch(result):
                     raise AuditError(f"unrecognized creation result: {line!r}")
+            elif syscall in NEEDS_RESULT and result != "?" and not (
+                    FILE_RESULT.fullmatch(result) or ERRNO_RESULT.fullmatch(result)):
+                raise AuditError(f"unrecognized file result: {line!r}")
         queued[index] = (pid, syscall, args, result, line)
         while queued and (first := next(iter(queued))) not in creations:
             yield queued.pop(first)
@@ -398,7 +444,12 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, r
                         if syscall == "io_uring_setup" and result is not None:
                             affected[None] = None  # opaque fd operations may now occur
                 continue
-            for read in record_reads(pid, syscall, args, result, cwds, initial_cwd, root):
+            if require_closed and result == "?" and syscall in ATTEMPTED_INPUT:
+                reads = unfinished_reads(syscall, args.removesuffix("<unfinished ...>").rstrip(),
+                                         cwds.get(pid, initial_cwd), include_dirfd=True)
+            else:
+                reads = record_reads(pid, syscall, args, result, cwds, initial_cwd, root)
+            for read in reads:
                 if syscall in EXECS and result == "0":
                     if (old := images.get(pid)) and old != read.path:
                         parents[pid] = (*parents.get(pid, ()), old)
@@ -826,15 +877,15 @@ def audit_runtime(policy, listing, directory, expected=None, scope=None):
     for trace in sorted(directory.iterdir()):
         name, sep, pid = trace.name.rpartition(".")
         if not sep or not pid.isdecimal() or name not in binaries:
-            raise AuditError(f"unknown trace basename: {trace.name}")
+            raise TraceAuditError(trace, f"unknown trace basename: {trace.name}")
         binary, suite = binaries[name]
         if binary in allowed:
-            raise AuditError(f"unexpected trace for untraced binary: {binary}")
+            raise TraceAuditError(trace, f"unexpected trace for untraced binary: {binary}")
         package, _, _ = policy.targets[binary]
         saw_call = audit_trace(policy, binary, package, trace, suite["cwd"], findings, kept,
                                executable=suite["binary-path"])
         if not saw_call:
-            raise AuditError(f"empty syscall trace for executed binary {binary}: {trace.name}")
+            raise TraceAuditError(trace, f"empty syscall trace for executed binary {binary}: {trace.name}")
         observed.add(binary)
     if missing := expected - observed - allowed.keys():
         raise AuditError("missing trace for executed binaries: " + ", ".join(sorted(missing)))
@@ -851,8 +902,8 @@ def audit_trace(policy, binary, package, trace, cwd, findings, kept, *, executab
                 saw_call = True
                 record_read(policy, binary, package, read, findings, kept, executable=executable)
             return saw_call
-    except AuditError as error:
-        raise AuditError(f"{binary}: {trace.name}: {error}") from error
+    except (AuditError, OSError, UnicodeError) as error:
+        raise TraceAuditError(trace, f"{binary}: {trace.name}: {error}") from error
 
 
 DOCTEST_HEADER = re.compile(r"^\s*Doc-tests (\S+)$")
@@ -894,11 +945,11 @@ def audit_doctest(policy, packages_file, log_file, directory):
         stem, sep, pid = trace.name.rpartition(".")
         prefix, dot, package = stem.partition(".")
         if not sep or not pid.isdecimal() or prefix != "doctest" or not dot or package not in executed:
-            raise AuditError(f"unknown doctest trace: {trace.name}")
+            raise TraceAuditError(trace, f"unknown doctest trace: {trace.name}")
         cwd = (policy.root / policy.members[package]).as_posix()
         saw_call = audit_trace(policy, package, package, trace, cwd, findings, kept)
         if not saw_call:
-            raise AuditError(f"empty syscall trace for doctest of {package}: {trace.name}")
+            raise TraceAuditError(trace, f"empty syscall trace for doctest of {package}: {trace.name}")
         observed.add(package)
     if missing := executed - observed:
         raise AuditError("doctest trace missing for: " + ", ".join(sorted(missing)))
@@ -1055,7 +1106,11 @@ print(sub)
         gone = result.stdout.rstrip("\n")
         if not any(read.syscall == "getdents64" and read.fd_path == gone for read in reads):
             raise AuditError(f"strace-selftest missing deleted directory listing: {gone!r}")
-        print(f"CI_READ_AUDIT strace-selftest: {len(reads)} reads; deleted directory listing decoded")
+        fifo = str(Path(gone).with_name("f"))
+        if not any(read.syscall == "openat" and read.path == fifo and read.result == "?"
+                   and read.fd is None and read.fd_path is None and not read.from_directory_open for read in reads):
+            raise AuditError(f"strace-selftest missing reaped FIFO open attempt: {fifo!r}")
+        print(f"CI_READ_AUDIT strace-selftest: {len(reads)} reads; deleted directory listing and FIFO attempt decoded")
 
 
 def group_exit_selftest():
@@ -1097,7 +1152,8 @@ os._exit(0)
 def main(argv=None, *, diagnostic_fd=2):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path.cwd())
-    parser.add_argument("--report", type=Path, help="write observed owner/path pairs as TSV")
+    parser.add_argument("--report", type=Path,
+                        help="write observed owner/path pairs as TSV, or bounded raw trace evidence on a trace error")
     parser.add_argument("--tree", type=Path, default=os.getenv("KEN_READ_AUDIT_TREE"), help="candidate git ls-tree -r -t -z HEAD snapshot")
     parser.add_argument("--projected", action="store_true", default=os.getenv("KEN_READ_AUDIT_PROJECTED") == "1",
                         help="use the inventory view for a projected language checkout")
@@ -1154,6 +1210,12 @@ def main(argv=None, *, diagnostic_fd=2):
         return 0
     except (OSError, ValueError, KeyError, IndexError, SyntaxError, TypeError, subprocess.SubprocessError) as exc:
         sys.stdout.flush()
+        if args.report and isinstance(exc, TraceAuditError):
+            try:
+                evidence = save_error_trace(exc.trace, args.report)
+                write_line(diagnostic_fd, f"CI_READ_AUDIT raw trace: {exc.trace.name} -> {evidence.name}")
+            except (OSError, AuditError) as error:
+                write_line(diagnostic_fd, f"CI_READ_AUDIT could not retain raw trace: {error}")
         try:
             write_line(diagnostic_fd, f"CI_READ_AUDIT error: {exc}")
         except AuditError as detail:

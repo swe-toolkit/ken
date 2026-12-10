@@ -7,6 +7,7 @@ import json
 from io import StringIO
 import os
 import re
+import select
 from pathlib import Path
 import shutil
 import subprocess
@@ -18,8 +19,8 @@ from unittest.mock import patch
 
 from ci_audit_exclusions import INVENTORY as UNTRACED_INVENTORY
 from ci_group_selection import projection
-from ci_read_audit import (AuditError, Policy, Read, RuntimeFindings, audit_build, audit_runtime, dep_inputs,
-                           emit_findings, main, root_fd_probe, tracked_inputs, trace_events, trace_paths)
+from ci_read_audit import (ERROR_TRACE_BYTES, AuditError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
+                           dep_inputs, emit_findings, main, root_fd_probe, tracked_inputs, trace_events, trace_paths)
 
 
 class ParserTests(unittest.TestCase):
@@ -69,25 +70,66 @@ class ParserTests(unittest.TestCase):
                          [('newfstatat', '/opt/pipx_bin/sleep', '?'),
                           ('fstat', '/checkout/examples/a', '?')])
 
-    def test_detached_terminal_exit_preserves_other_reads(self):
-        # Exact rejected line from shard 8 in hosted run 48468609008.
-        observed = '18814 exit(0 <detached ...>'
-        sibling = '18815 access("/checkout/examples/kept", R_OK) = 0'
-        for line in (observed, '18814 exit_group(0 <detached ...>'):
-            with self.subTest(line=line):
-                self.assertEqual(self.read(line), [])
-                self.assertEqual(self.read(line + '\n' + sibling), ['/checkout/examples/kept'])
-
-    def test_detached_nonterminal_or_contradicted_exit_fails_closed(self):
-        for line in ('18814 openat(AT_FDCWD</checkout>, "input", O_RDONLY <detached ...>',
-                     '18814 read(4</checkout/input>, 0x1, 8 <detached ...>',
-                     '18814 fstat(4</checkout/input>, 0x1 <detached ...>',
-                     '18814 mystery(0 <detached ...>', '18814 exit(<detached ...>'):
-            with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'unrecognized strace record'):
-                self.read(line)
+    def test_detached_terminal_exit_needs_own_reap(self):
+        # Exact rejected spelling from hosted shard 8. The surrounding raw
+        # trace is unavailable; this is a constructed parser control.
         for line in ('18814 exit(0 <detached ...>', '18814 exit_group(0 <detached ...>'):
-            with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'record after detached terminal exit'):
-                self.read(line + '\n18814 access("/checkout/examples/live", R_OK) = 0')
+            root = '18815 access("/checkout/examples/kept", R_OK) = 0'
+            closed = [root, line, '18815 +++ exited with 0 +++', '18814 +++ exited with 0 +++']
+            with self.subTest(line=line):
+                self.assertEqual(list(trace_paths(closed, '/checkout')), ['/checkout/examples/kept'])
+                with self.assertRaisesRegex(AuditError, 'missing reap records for TIDs 18814'):
+                    list(trace_paths(closed[:-1], '/checkout'))
+                with self.assertRaisesRegex(AuditError, 'record before reap after result placeholder of TID 18814'):
+                    list(trace_paths([*closed[:2], root.replace('18815', '18814'), *closed[2:]], '/checkout'))
+
+    def test_detached_live_and_unknown_forms_are_not_inputs(self):
+        for line in ('1 openat(AT_FDCWD</checkout>, "input", O_RDONLY <detached ...>',
+                     '1 read(4</checkout/input>, 0x1, 8 <detached ...>',
+                     '1 fstat(4</checkout/input>, 0x1 <detached ...>',
+                     '1 mystery(0 <detached ...>', '1 exit(<detached ...>'):
+            with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'unrecognized strace record'):
+                list(trace_paths([line, '1 +++ exited with 0 +++'], '/checkout'))
+
+    def test_a1_known_file_inputs_require_reap_next_on_same_tid(self):
+        # Reduced from real quiet=attach/signal=all group-exit output, with
+        # the TID and repository path normalized.
+        a1 = ['1 newfstatat(AT_FDCWD</checkout>, ".",  <unfinished ...>',
+              '1 <... newfstatat resumed> <unfinished ...>) = ?', '1 +++ exited with 0 +++']
+        observed = list(trace_events(a1, '/var'))
+        self.assertTrue(observed)
+        self.assertEqual({(r.path, r.result, r.fd, r.fd_path, r.from_directory_open) for r in observed},
+                         {('/checkout', '?', None, None, False)})
+        root = '1 +++ exited with 0 +++'
+        for row, error in (
+            ('1 openat(4</checkout/dir>, "input", O_RDONLY <unfinished ...>', 'missing result for openat'),
+            ('1 openat(4</checkout/dir>, "input"... <unfinished ...>) = ?', 'undecodable file argument'),
+            ('1 openat(4, "input", O_RDONLY) = ?', 'undecoded dirfd'),
+            ('1 clone(child_stack=NULL, flags=SIGCHLD) = ?', 'missing result for clone'),
+            ('1 getdents64(4</checkout/dir>, 0x1, 8192) = ?', 'missing result for getdents64'),
+        ):
+            with self.subTest(row=row), self.assertRaisesRegex(AuditError, error):
+                list(trace_events([row, root], '/checkout'))
+        opened = '1 openat(4</checkout/dir>, "input", O_RDONLY) = ?'
+        self.assertEqual(list(trace_paths([opened, root], '/var')), ['/checkout/dir', '/checkout/dir/input'])
+        with self.assertRaisesRegex(AuditError, 'record before reap after result placeholder of TID 1'):
+            list(trace_events([opened, '1 --- SIGCHLD {si_signo=SIGCHLD} ---', root], '/checkout'))
+
+    def test_clone_return_alone_cannot_close_and_unknown_lifecycle_stays_red(self):
+        root = '1 +++ exited with 0 +++'
+        for call in (['1 clone3({flags=CLONE_UNTRACED}, 88) = 2'],
+                     ['1 clone(child_stack=NULL, flags=CLONE_UNTRACED <unfinished ...>',
+                      '1 <... clone resumed>) = 2'], ['1 fork() = 2'], ['1 vfork() = 2']):
+            with self.subTest(call=call), self.assertRaisesRegex(AuditError, 'missing reap records for TIDs 2$'):
+                list(trace_events([*call, root], '/checkout'))
+            self.assertEqual(list(trace_events([*call, root, '2 +++ exited with 0 +++'], '/checkout')), [])
+        for row in ('1 +++ detached from 1 +++', '1 [ Process PID=1 runs in 32 bit mode. ]',
+                    '[pid 1] +++ exited with 0 +++'):
+            with self.subTest(row=row), self.assertRaisesRegex(AuditError, 'unrecognized strace record'):
+                list(trace_events([row, root], '/checkout'))
+        for reap in ('+++ exited with 0 +++', '+++ killed by SIGSEGV (core dumped) +++',
+                     '+++ superseded by execve in pid 2 +++'):
+            self.assertEqual(list(trace_events([f'1 {reap}'], '/checkout')), [])
 
     def test_identity_free_record_requires_known_ended_group_and_no_later_syscall(self):
         start = ['1 execve("/tmp/probe", [], 0x1) = 0']
@@ -172,6 +214,89 @@ class ParserTests(unittest.TestCase):
                          ['crates/q/src/lib.rs', 'library/a b', 'library/c'])
 
 
+@unittest.skipUnless(shutil.which('strace'), 'strace is not installed')
+class ReapProducerTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.env = {**os.environ, 'KEN_READ_AUDIT_DIR': str(self.root)}
+        self.env.pop('KEN_READ_AUDIT_UNTRACED', None)
+        self.wrapper = Path(__file__).resolve().with_name('ci-read-audit-run')
+
+    def run_fixture(self, *argv):
+        subprocess.run([self.wrapper, *argv], cwd=self.root, env=self.env, check=True, timeout=12)
+        trace, = self.root.glob(f'{Path(argv[0]).name}.*')
+        return trace.read_text().splitlines()
+
+    def parse(self, lines):
+        return list(trace_events(lines, str(self.root)))
+
+    def test_root_children_and_orphans_have_real_reap_records(self):
+        normal = self.run_fixture('/bin/sh', '-c', '/bin/true; :')
+        self.assertTrue(self.parse(normal))
+        root = normal[1].split()[0]
+        reaps = [line for line in normal if '+++ exited with 0 +++' in line]
+        self.assertEqual(len(reaps), 2)
+        child = next(line.split()[0] for line in reaps if line.split()[0] != root)
+        read_index = max(i for i, line in enumerate(normal) if line.startswith(child + ' openat('))
+        truncated = [line for i, line in enumerate(normal) if i <= read_index or not line.startswith(child + ' ')]
+        with self.assertRaisesRegex(AuditError, f'missing reap records for TIDs {child}$'):
+            self.parse(truncated)
+        with self.assertRaisesRegex(AuditError, f'record after reap of TID {child}:'):
+            self.parse([*normal, normal[read_index]])
+        with self.assertRaisesRegex(AuditError, f'record after reap of TID {child}:'):
+            self.parse([*normal, next(line for line in reaps if line.startswith(child + ' '))])
+        next(self.root.glob('sh.*')).unlink()
+        orphan = self.run_fixture('/bin/sh', '-c', '/bin/sleep 2 & :')
+        self.assertTrue(self.parse(orphan))
+        reaps = [line.split()[0] for line in orphan if '+++ exited with 0 +++' in line]
+        self.assertEqual(len(reaps), 2)
+        self.assertEqual(reaps[0], orphan[1].split()[0])  # root reaped before child
+        self.assertNotEqual(reaps[0], reaps[1])
+
+    def test_threads_and_killed_child_have_real_reap_records(self):
+        threads = self.run_fixture(sys.executable, '-I', '-c', '''
+from threading import Barrier, Thread
+barrier = Barrier(4)
+threads = [Thread(target=barrier.wait) for _ in range(3)]
+for t in threads: t.start()
+barrier.wait()
+for t in threads: t.join()
+''')
+        self.assertTrue(self.parse(threads))
+        exited_threads = [line.split()[0] for line in threads if re.search(r'\bexit\(0\)\s+= \?$', line)]
+        self.assertEqual(len(exited_threads), 3)
+        for tid in exited_threads:
+            self.assertIn(f'{tid} +++ exited with 0 +++', threads)
+        self.assertEqual(sum('+++ exited with 0 +++' in line for line in threads), 4)
+        killed = self.run_fixture('/bin/sh', '-c', '/bin/sleep 5 & kill -9 "$!"; wait; :')
+        self.assertTrue(self.parse(killed))
+        self.assertTrue(any('+++ killed by SIGKILL +++' in line for line in killed))
+        self.assertTrue(any('--- SIGCHLD ' in line for line in killed))
+
+    def test_real_killed_tracer_has_no_root_reap(self):
+        # The child announces readiness, then blocks in an untraced syscall.
+        # Kill only this fixture's tracer; no target outside this test is used.
+        with subprocess.Popen([self.wrapper, '/bin/sh', '-c', 'printf r; read value'],
+                              cwd=self.root, env=self.env, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as process:
+            try:
+                self.assertTrue(select.select([process.stdout], [], [], 10)[0])
+                self.assertEqual(process.stdout.read(1), b'r')
+                process.kill()
+                process.wait(timeout=5)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        trace, = self.root.glob('sh.*')
+        lines = trace.read_text().splitlines()
+        root = lines[1].split()[0]
+        self.assertTrue(any(line.startswith(f'{root} execve(') for line in lines))
+        with self.assertRaisesRegex(AuditError, f'root TID {root} missing reap record$'):
+            self.parse(lines)
+
+
 class PolicyTests(unittest.TestCase):
     def policy(self):
         policy = Policy.__new__(Policy)
@@ -217,7 +342,7 @@ class PolicyTests(unittest.TestCase):
                  "/checkout/library/data", "/checkout/library/covered/data")
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "probe-123.42"
-            path.write_text("".join(f'1 access("{f}", R_OK) = 0\n' for f in paths))
+            path.write_text("".join(f'1 access("{f}", R_OK) = 0\n' for f in paths) + "1 +++ exited with 0 +++\n")
             findings, kept = audit_runtime(policy, self.listing(), d)
             self.assertEqual(set(findings), {("unmapped read root", "probe", "agent/x"),
                                             ("unmapped read root", "probe", "."),
@@ -281,7 +406,11 @@ class PolicyTests(unittest.TestCase):
 
     def structural_fixture(self, lines, *, policy=None):
         with tempfile.TemporaryDirectory() as d, redirect_stdout(StringIO()) as log:
-            (Path(d) / "probe-123.42").write_text(lines)
+            # These policy fixtures exercise chosen syscalls, not the
+            # completeness oracle; finish each listed fixture TID.
+            tids = dict.fromkeys(re.findall(r"^(\d+) ", lines, re.MULTILINE))
+            (Path(d) / "probe-123.42").write_text(
+                lines.rstrip() + "\n" + "".join(f"{tid} +++ exited with 0 +++\n" for tid in tids))
             findings, _ = audit_runtime(policy or self.policy(), self.listing(), d)
             return findings, log.getvalue().splitlines()
 
@@ -357,7 +486,7 @@ class PolicyTests(unittest.TestCase):
             return f'1 openat(AT_FDCWD</checkout/crates/probe>, "{path}", {flags}) = {result}'
 
         ordinary = 'O_RDONLY|O_CLOEXEC'
-        good = next(trace_events([line('../..', ordinary, '3</checkout>')], '/checkout'))
+        good = next(trace_events([line('../..', ordinary, '3</checkout>')], '/checkout', require_closed=False))
         self.assertTrue(root_fd_probe(good, '/checkout'))
         for row in (
             line('/checkout-sibling', ordinary, '3</checkout>'),
@@ -370,7 +499,7 @@ class PolicyTests(unittest.TestCase):
             line('/checkout', 'O_RDONLY|O_LARGEFILE', '3</checkout>'),
         ):
             with self.subTest(row=row):
-                read = next(trace_events([row], '/checkout', root='/checkout'))
+                read = next(trace_events([row], '/checkout', root='/checkout', require_closed=False))
                 self.assertFalse(root_fd_probe(read, '/checkout'))
 
     def test_root_fd_metadata_is_not_a_directory_listing(self):
@@ -423,8 +552,9 @@ class PolicyTests(unittest.TestCase):
         missing = full + '2 openat(3</checkout/examples>, "other", O_RDONLY) = 5</checkout/examples/other>\n'
         self.assertEqual(self.structural_fixture(missing, policy=policy)[0],
                          {('uncovered read', 'probe', 'examples/other'): {('openat', 'ok')}})
-        actual, _ = self.structural_fixture(opened + ' <unfinished ...>\n', policy=policy)
-        self.assertEqual(actual, {('uncovered read', 'probe', 'examples'): {('openat', 'attempted')}})
+        actual, _ = self.structural_fixture(opened + ' <unfinished ...>\n1 <... openat resumed>) = ?\n',
+                                           policy=policy)
+        self.assertIn(('openat', 'attempted'), actual[('uncovered read', 'probe', 'examples')])
 
     def test_negative_probe_requires_deepest_tracked_membership_or_content(self):
         policy = self.policy()
@@ -494,7 +624,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(fixture(directory + stat.replace('S_IFDIR', 'S_IFREG')),
                          {('unmapped read root', 'probe', 'crates'): {('fstat', 'ok')}})
         untracked = directory.replace('crates', 'target')
-        read = next(trace_events([untracked], '/checkout'))
+        read = next(trace_events([untracked], '/checkout', require_closed=False))
         self.assertFalse(policy.membership_handle('probe', 'probe', read))
         self.assertEqual(fixture(untracked), {})  # ordinary output handling
 
@@ -512,7 +642,7 @@ class PolicyTests(unittest.TestCase):
 
         def check(name, seq, fstat_proofs):
             with self.subTest(case=name):
-                self.assertEqual([r.from_directory_open for r in trace_events(seq.splitlines(), '/checkout')
+                self.assertEqual([r.from_directory_open for r in trace_events(seq.splitlines(), '/checkout', require_closed=False)
                                   if r.syscall == 'fstat'], fstat_proofs)
                 self.assertEqual(self.structural_fixture(seq, policy=policy)[0],
                                  missing_proof if False in fstat_proofs else {})
@@ -604,7 +734,7 @@ class PolicyTests(unittest.TestCase):
         source['rust-suites'][candidate] = suite
         with tempfile.TemporaryDirectory() as d:
             trace = Path(d) / 'probe-123.42'
-            trace.write_text('1 access("/checkout/Cargo.lock", R_OK) = 0\n')
+            trace.write_text('1 access("/checkout/Cargo.lock", R_OK) = 0\n1 +++ exited with 0 +++\n')
             self.assertEqual(audit_runtime(policy, source, d, scope=source), ({}, set()))
             extra = Path(d) / 'untraced-234.43'
             extra.write_bytes(trace.read_bytes())
@@ -616,6 +746,37 @@ class PolicyTests(unittest.TestCase):
                 audit_runtime(policy, source, d, scope=source)
             with self.assertRaisesRegex(AuditError, 'missing or ambiguous untraced binary'):
                 audit_runtime(policy, source, d, scope=self.listing())
+
+    def test_runtime_parser_error_retains_bounded_raw_trace(self):
+        with tempfile.TemporaryDirectory() as d, patch('ci_read_audit.Policy', return_value=self.policy()):
+            root = Path(d)
+            traces = root / 'traces'
+            traces.mkdir()
+            (root / 'metadata.json').write_text('{}')
+            (root / 'listing.json').write_text(json.dumps(self.listing()))
+            report = root / 'report.tsv'
+            evidence = root / 'report.tsv.error-trace'
+            trace = traces / 'probe-123.42'
+            head, tail = b'1 +++ malformed +++\n', b'2 +++ exited with 0 +++\n'
+            for filler in (b'', b'\n' * ERROR_TRACE_BYTES):
+                payload = head + filler + tail
+                trace.write_bytes(payload)
+                with (root / 'stderr').open('w+') as err:
+                    self.assertEqual(main(['--report', str(report), str(root / 'metadata.json'), 'runtime',
+                                           str(root / 'listing.json'), str(traces)], diagnostic_fd=err.fileno()), 2)
+                    err.seek(0)
+                    diagnostic = err.read()
+                self.assertIn('CI_READ_AUDIT error: probe: probe-123.42: unrecognized strace record:', diagnostic)
+                self.assertIn(f'CI_READ_AUDIT raw trace: {trace.name} -> {evidence.name}', diagnostic)
+                self.assertFalse(report.exists())
+                raw = evidence.read_bytes()
+                self.assertEqual(len(raw), min(len(payload), ERROR_TRACE_BYTES))
+                if filler:
+                    self.assertTrue(raw.startswith(head))
+                    self.assertTrue(raw.endswith(tail))
+                    self.assertIn(f'truncated raw trace (original {len(payload)} bytes)'.encode(), raw)
+                else:
+                    self.assertEqual(raw, payload)
 
     def test_missing_trace_for_executed_binary_fails_closed(self):
         with tempfile.TemporaryDirectory() as d:
@@ -640,7 +801,7 @@ class PolicyTests(unittest.TestCase):
             traces.mkdir()
             if filename is not None:
                 (traces / filename).write_text(f'1 openat(AT_FDCWD</checkout/crates/probe>, '
-                                              f'"../../{path}", O_RDONLY) = 3\n')
+                                              f'"../../{path}", O_RDONLY) = 3\n1 +++ exited with 0 +++\n')
             (root / "metadata.json").write_text("{}")
             (root / "packages").write_text(packages + "\n")
             if log is None:
@@ -653,6 +814,11 @@ class PolicyTests(unittest.TestCase):
                            *map(str, inputs), str(traces)], diagnostic_fd=err.fileno())
                 err.seek(0)
                 diagnostics = err.read().splitlines()
+            evidence = report.with_name(report.name + '.error-trace')
+            if evidence.exists():
+                self.assertEqual(diagnostics.pop(0),
+                                 f'CI_READ_AUDIT raw trace: {filename} -> {evidence.name}')
+                self.assertEqual(evidence.read_bytes(), (traces / filename).read_bytes())
             kept = report.read_text().splitlines() if report.is_file() else []
             return rc, diagnostics, kept
 
@@ -846,7 +1012,7 @@ class ProjectedPolicyTests(unittest.TestCase):
         self.trace_dir.mkdir()
         (self.trace_dir / "probe.42").write_text(
             f'1 openat(AT_FDCWD<{self.root}/crates/ken-cli>, '
-            f'"../../{self.input_path}", O_RDONLY) = 3\n')
+            f'"../../{self.input_path}", O_RDONLY) = 3\n1 +++ exited with 0 +++\n')
         self.listing = self.temp / "listing.json"
         self.listing.write_text(json.dumps({"rust-suites": {"suite": {
             "binary-id": self.language_owner, "binary-path": "target/debug/deps/probe",
@@ -948,7 +1114,7 @@ class ProjectedPolicyTests(unittest.TestCase):
         trace = self.trace_dir / 'probe.42'
         original = trace.read_text()
         for listing in ('', f'1 getdents64(3<{self.root}>, [], 32768) = 0\n'):
-            trace.write_text(original + listing)
+            trace.write_text(listing + original)
             self.rows.write_text(content + root_row)
             rc, err, report = self.audit(projected=False)
             self.assertEqual((rc, err), (0, ''))
