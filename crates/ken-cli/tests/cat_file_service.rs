@@ -757,3 +757,36 @@ fn stream_service_laws_check_at_inherited_trust() {
         );
     }
 }
+
+/// SOURCE: spec 75 §1.4 (`refusal_status`: `RefusedHeadTooLarge` is
+/// `StatusHeaderFieldsTooLarge`, 431); APP-SERVICE-HTTP1-STATUS-REPLY AC-1.
+/// MEASURED: the exact reply bytes to a 129-octet unfinished head against
+/// the 128-octet head allowance, the refused peer's closure, and a second
+/// peer's 404.
+/// CLAIMED: file_service answers head exhaustion with 431 and an empty body,
+/// and keeps serving (durable invariant; the reply bytes are a compatibility
+/// vector).
+/// GAP: one over-allowance size; the package rows own the mapping itself.
+#[test]
+fn head_over_allowance_answers_431() {
+    let fixture = tempfile::tempdir().unwrap();
+    fs::create_dir(fixture.path().join("root")).unwrap();
+    let mut run = Run::start(fixture);
+    let mut peer = run.connect();
+    let mut head = b"GET /files/blob HTTP/1.1\r\nX-Long: ".to_vec();
+    head.resize(129, b'x');
+    send(&mut peer, &head);
+    let expected = b"HTTP/1.1 431 \r\nContent-Length: 0\r\n\r\n";
+    let mut raw = vec![0; expected.len()];
+    peer.read_exact(&mut raw).expect("read the 431 reply");
+    assert_eq!(raw, expected);
+    match peer.read(&mut [0]) {
+        Ok(0) => (),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
+        other => panic!("expected closure after exactly one refusal, got {other:?}"),
+    }
+    let mut other = run.connect();
+    send(&mut other, b"GET /files/missing HTTP/1.1\r\n\r\n");
+    reply(&mut other, 404, b"", b"unused sentinel");
+    run.stop();
+}

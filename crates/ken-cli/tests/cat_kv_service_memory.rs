@@ -745,3 +745,33 @@ fn write_error_latches_put_without_another_append() {
     peer.finish();
     run.stop(libc::SIGTERM);
 }
+
+/// SOURCE: spec 75 §1.4 (`refusal_status`: `RefusedBodyTooLarge` is
+/// `StatusContentTooLarge`, 413); APP-SERVICE-HTTP1-STATUS-REPLY AC-1.
+/// MEASURED: the exact reply bytes to a PUT head declaring one octet more
+/// than the 1024-octet body allowance, the refused peer's closure, and a
+/// second peer's GET of the same key.
+/// CLAIMED: kv_service answers a declared body over its allowance with 413
+/// and the JSON `{}` body, without storing anything (durable invariant; the
+/// reply bytes are a compatibility vector).
+/// GAP: one over-allowance length; the package rows own the mapping itself.
+#[test]
+fn body_over_allowance_answers_413() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    peer.send(b"PUT /kv/a HTTP/1.1\r\nContent-Length: 1025\r\n\r\n");
+    let refused = peer.reply(413, EMPTY);
+    assert_eq!(
+        refused.raw,
+        b"HTTP/1.1 413 \r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
+    );
+    match peer.0.read(&mut [0]) {
+        Ok(0) => (),
+        Err(error) if error.kind() == io::ErrorKind::ConnectionReset => (),
+        other => panic!("expected closure after exactly one refusal, got {other:?}"),
+    }
+    let mut other = run.client();
+    other.ask(GET_A, 404, EMPTY);
+    other.finish();
+    run.stop(libc::SIGTERM);
+}
