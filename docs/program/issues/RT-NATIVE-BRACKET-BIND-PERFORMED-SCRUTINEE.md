@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE
 title: "Inside a bracket body, a value-route bind whose scrutinee is a performing call refuses native at R4 (the supervisor's main, run_actions formal 7), and a trial host-route lowering of that scrutinee passes erasure but fails the static transition planner with N0003. Lower a performed call in a bind scrutinee within a bracket body, in erasure and the planner, so the supervisor's main skeleton builds with exec = run"
-status: active
+status: merged
 owner: verify
 size: L
 tier: T1
