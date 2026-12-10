@@ -4,7 +4,9 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 
 from ci_formatter_corpus import CATALOG_FORMATTER_CORPUS_TESTS
 from ci_workspace_timings import listed_identities, parse_terminal_log, TimingArtifactError
@@ -66,9 +68,9 @@ def record_partition(off, on, selected, log, relevant):
     return [row["test_id"] for row in records]
 
 
-def check_union(parts, relevant):
-    if len(parts) != PARTS:
-        raise ValueError(f"expected exactly {PARTS} catalog partitions")
+def check_union(parts, relevant, count=PARTS):
+    if len(parts) != count:
+        raise ValueError(f"expected exactly {count} catalog partitions")
     seen = set()
     for part in parts:
         if not isinstance(part, list) or not part or not all(isinstance(row, str) for row in part):
@@ -90,6 +92,53 @@ def assert_rejected(action):
     except ValueError:
         return
     raise AssertionError("bad catalog inventory or partition passed")
+
+
+def matrix_union_self_test():
+    expected = sorted(identities(CATALOG))
+    with tempfile.TemporaryDirectory() as scratch:
+        directory = Path(scratch) / "artifacts"
+        first = directory / "catalog-lib-part-7"
+        second = directory / "catalog-lib-part-10"
+        for artifact, rows in ((first, expected[::2]), (second, expected[1::2])):
+            artifact.mkdir(parents=True)
+            (artifact / "catalog-unit-partition.json").write_text(json.dumps(rows))
+        env = {**os.environ, "CI_FORMATTER_CORPUS_RELEVANT": "true",
+               "CI_GROUP_SELECTION": json.dumps({"matrix": {"include": [
+                   {"shard": 4, "catalog_part": 0},
+                   {"shard": 7, "catalog_part": 1},
+                   {"shard": 10, "catalog_part": 2},
+               ]}})}
+        command = [sys.executable, str(Path(__file__).resolve()), "check-matrix-union", str(directory)]
+
+        def run():
+            return subprocess.run(command, env=env, text=True, capture_output=True)
+
+        good = run()
+        partition = second / "catalog-unit-partition.json"
+        original = partition.read_text()
+        partition.write_text(json.dumps(expected[3::2]))
+        missing_identity = run()
+        partition.write_text(original)
+        # Move the artifact out of the input directory without changing its contents.
+        parked = Path(scratch) / second.name
+        second.rename(parked)
+        missing_artifact = run()
+        parked.rename(second)
+        (directory / "catalog-lib-part-4").mkdir()
+        extra_artifact = run()
+
+        controls = (
+            ("two parts", good, 0, f"{len(expected)} realized identities"),
+            ("missing identity", missing_identity, 2, f"missing={[expected[1]]}"),
+            ("missing artifact", missing_artifact, 2, "catalog artifacts differ:"),
+            ("extra artifact", extra_artifact, 2, "catalog artifacts differ:"),
+        )
+        failures = [f"{name}: expected rc{rc} and {message!r}, got rc{result.returncode}: "
+                    f"{result.stdout}{result.stderr}"
+                    for name, result, rc, message in controls
+                    if result.returncode != rc or message not in (result.stdout if rc == 0 else result.stderr)]
+        assert not failures, "matrix union controls:\n" + "\n".join(failures)
 
 
 def self_test():
@@ -114,6 +163,7 @@ def self_test():
         assert check_union(realized, relevant) == len(expected)
         assert_rejected(lambda: check_union([realized[0], realized[0], realized[2]], relevant))
         assert_rejected(lambda: check_union([realized[0], realized[1], realized[2][1:]], relevant))
+    matrix_union_self_test()
 
 
 def main(argv):
@@ -132,6 +182,18 @@ def main(argv):
             else:
                 realized = record_partition(off, on, selected, Path(argv[4]).read_text(), relevant)
                 Path(argv[5]).write_text(json.dumps(realized, indent=2) + "\n")
+        elif len(argv) == 2 and argv[0] == "check-matrix-union":
+            seats = json.loads(os.environ["CI_GROUP_SELECTION"])["matrix"]["include"]
+            directory = Path(argv[1])
+            expected = {f'catalog-lib-part-{seat["shard"]}' for seat in seats if seat["catalog_part"]}
+            actual = {p.name for p in directory.iterdir()} if directory.is_dir() else set()
+            if actual != expected:
+                raise ValueError(f"catalog artifacts differ: expected {sorted(expected)}, got {sorted(actual)}")
+            if expected:
+                parts = [json.loads((directory / name / "catalog-unit-partition.json").read_text())
+                         for name in sorted(expected)]
+                count = check_union(parts, relevant, count=len(expected))
+                print(f"catalog lib partition union verified: {count} realized identities")
         elif len(argv) == PARTS + 1 and argv[0] == "check-union":
             count = check_union([json.loads(Path(path).read_text()) for path in argv[1:]], relevant)
             print(f"catalog lib partition union verified: {count} realized identities")

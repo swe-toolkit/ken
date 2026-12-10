@@ -1387,10 +1387,18 @@ mod tests {
         let mut plan = SpawnPlanV1::new(b"/bin/sh".to_vec()).unwrap();
         plan.push_argument(b"/bin/sh".to_vec()).unwrap();
         plan.push_argument(b"-c".to_vec()).unwrap();
-        plan.push_argument(b"read child_ready".to_vec()).unwrap();
+        plan.push_argument(b"printf r; read child_ready".to_vec()).unwrap();
         plan.set_stdio(0, ChildStdioV1::Pipe).unwrap();
+        plan.set_stdio(1, ChildStdioV1::Pipe).unwrap();
         let mut child = plan.spawn().expect("PX10 child spawn");
         let parent_pipe = child.take_pipe(0).unwrap();
+        // Observe the shell after startup, while stdin still keeps it alive.
+        use std::io::Read as _;
+        let mut ready = [0];
+        std::fs::File::from(child.take_pipe(1).unwrap())
+            .read_exact(&mut ready)
+            .expect("shell signals readiness before waiting for stdin");
+        assert_eq!(ready, *b"r");
         let fds = std::fs::read_dir(format!("/proc/{}/fd", child.pid()))
             .expect("child remains alive on its stdin pipe")
             .map(|entry| {

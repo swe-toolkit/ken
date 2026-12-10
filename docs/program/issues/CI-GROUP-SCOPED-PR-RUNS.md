@@ -143,9 +143,25 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   run wall and queue waits reported against the last same-kind run under
   the 13-shard layout. The backstop run on main is green after it lands.
 
+## Runtime audit residual
+
+The audit observes file syscalls in the traced process tree. File reads
+performed through `io_uring` or by an already-running external daemon
+would not appear in those traces. This is a limitation, not a CI gate.
+
+On base `b6dbcb151`, `git grep -n -i -e io_uring -e io-uring` over
+`crates/`, `Cargo.lock`, and `scripts/` returned no matches. A source scan
+for daemon commands, client libraries, socket connects, and resolver use
+found no tests contacting an already-running external daemon. The socket
+connects inspected were to test-created TCP or Unix peers, including the
+file, KV, datagram, network-service, and PX11 socket fixtures. The PX11
+resolver uses a fixture table rather than an external resolver. These
+source scans do not establish absence of dynamically reached mechanisms.
+
 ## Hard stops
 
-§1a count 7 (next trigger at 9; entry 7 ruled `evt_52gk3wcqhg39j`;
+§1a count 13 (next research trigger at 15; `evt_14gy7e34f4zqg`).
+At count 7 the next trigger was 9 (entry 7 ruled `evt_52gk3wcqhg39j`;
 Research advisory `evt_6qqzm0a7nrqk0`,
 closure ruling `evt_4cc92qvgw45`; count rulings `evt_pedzd15tby16`,
 `evt_7fc7ywecmwn8c`, `evt_4dh4m8rywg7b`). Rule 6 (`evt_6nttfpymk3tfy`,
@@ -204,15 +220,17 @@ Symptom inventory:
    keyed on the printed result class (`evt_2nh97nr1d0394`). Blocks QA and
    routing; ruling held for the count-12 Research advisory
    (`evt_7wyya1zvmjc0p`).
+13. opaque `???(` entry discharged only on a group-kill witness printed
+    before it — keyed on strace print order around a kill
 
-§1b count 12. Entries 3 to 12 share one predicate: the audit admits shapes
+§1b count 13. Entries 3 to 13 share one predicate: the audit admits shapes
 enumerated from observed output of a black-box tool, and that output varies
 along an axis the observer did not hold fixed (environment, tool version,
 cache state, print flags). A further vocabulary entry is not the fix;
 Research is pulled at 9 on trace-completeness certification and again at
 12. Entries 10 to 12 narrow it: an admission arm keyed on a call's printed
 result, while kill timing decides whether any result is printed. The
-closure is structural, not entry 13: every result-keyed admission arm
+result-side closure is structural: every result-keyed admission arm
 states its verdict for the no-result class explicitly, in one pass. At
 ec3aa98c1 that population is six arms (`root_fd_probe`, the :636 gate,
 `root_probe_role`, `structural`, `negative_lookup_directory`,
@@ -220,7 +238,10 @@ ec3aa98c1 that population is six arms (`root_fd_probe`, the :636 gate,
 omission (`evt_7wyya1zvmjc0p`). Closed by ruling `evt_7ace6qh30ak8g`: one
 `?` verdict per result-keyed arm, by the over-approximation rule (a `?`
 call is every result it could return; an arm admits it only on premises
-from arguments, the fd table or the path's class). The inventory stays 12.
+from arguments, the fd table or the path's class). Entry 13 covers the
+remaining print-order guard. With no earlier witness, an attributed opaque
+entry needs its own TID's SIGKILL reap, whether or not strace prints a resume
+(`evt_3yxkcg9yjzwg7`).
 
 As stated at count 7, the shared predicate for entries 3 to 6: the admission data
 (trace grammar, read inventory) was enumerated from the population local

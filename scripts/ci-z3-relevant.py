@@ -114,7 +114,7 @@ def relative_dir(path, root):
     return rel
 
 
-def closure(metadata):
+def closure(metadata, root_package):
     """Return (closure dirs, every member dir, every member Cargo.toml)."""
     require(isinstance(metadata, dict), "metadata is not an object")
     root = metadata.get("workspace_root")
@@ -131,8 +131,8 @@ def closure(metadata):
         require(isinstance(manifest, str) and manifest.endswith("Cargo.toml"), "manifest_path is malformed")
         by_dir[relative_dir(os.path.dirname(manifest), root)] = pkg
     require(len(by_dir) == len(member_ids), "workspace members do not map to distinct directories")
-    roots = [d for d, p in by_dir.items() if p.get("name") == ROOT_PACKAGE]
-    require(len(roots) == 1, f"expected one {ROOT_PACKAGE} member, found {len(roots)}")
+    roots = [d for d, p in by_dir.items() if p.get("name") == root_package]
+    require(len(roots) == 1, f"expected one {root_package} member, found {len(roots)}")
 
     seen = set()
     todo = [(roots[0], True)]
@@ -172,7 +172,7 @@ def classify(paths, metadata):
     try:
         require(isinstance(paths, list), "changed paths are not a list")
         require(paths, "changed-path list is empty")
-        closure_dirs, member_dirs, manifests = closure(metadata)
+        closure_dirs, member_dirs, manifests = closure(metadata, ROOT_PACKAGE)
         for path in paths:
             require(valid_path(path), f"path {path!r} is malformed")
             if (path in RELEVANT_FILES or path in manifests
