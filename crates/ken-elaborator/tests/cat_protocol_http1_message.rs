@@ -29,7 +29,10 @@ import Protocol.Http1.Message
    token, target_ok, value_ok, request_ok, response_ok, render_response,
    declared_response_length, read_render_one_field, read_render_request,
    read_render_incomplete_prefix, read_head_over_allowance,
-   read_body_over_allowance, render_response_content_length)
+   read_body_over_allowance, render_response_content_length,
+   ReplyStatus, StatusOk, StatusBadRequest, StatusNotFound, StatusConflict,
+   StatusContentTooLarge, StatusHeaderFieldsTooLarge, StatusInternalError,
+   status_code, refusal_status, reply_fields_ok, status_reply)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 import Data.Numeric.Nat.Arithmetic (add)
 import Data.Numeric.Nat.Order (lt_nat)
@@ -124,6 +127,15 @@ theorem client_render_response_content_length
           (render_response (MkResponse status reason fields body) ok))
         (LengthIs (length Octet body)) =
   render_response_content_length status reason fields body ok
+
+theorem client_status_reply
+      (s : ReplyStatus) (fs : List Field) (ok : reply_fields_ok fs)
+      (body : List Octet)
+      (e : response_ok (MkResponse (status_code s) (Nil Octet) fs body))
+    : Equal (List Octet)
+        (status_reply s fs ok body)
+        (render_response (MkResponse (status_code s) (Nil Octet) fs body) e) =
+  Refl
 "#;
 
 fn roots() -> Vec<PathBuf> {
@@ -477,5 +489,96 @@ fn response_length_depends_on_the_serialized_body_octet_count() {
             ),
             "LengthBad",
         );
+    });
+}
+
+/// SOURCE: spec 75 §1.4, "Shared status replies" and "Status-reply
+/// completion law"; APP-SERVICE-HTTP1-STATUS-REPLY.
+/// PROMISE CLASS: the reply bytes are a normative compatibility vector (the
+/// spec's own exact replies); the roster and refusal tables are the closed
+/// sets spec 75 states, so a roster edit must update these rows.
+/// MEASURED: each roster status and each refusal, with no fields and no
+/// body, renders exactly `HTTP/1.1 <code> \r\nContent-Length: 0\r\n\r\n`;
+/// the spec's two-field example renders exactly; `(Proved, Proved)` is
+/// refused as field evidence for the transfer-coding, bad-name and
+/// leading-space variants of that same field list. `client_status_reply`
+/// (in COMPLETION_CLIENTS) checks the defining equation for open terms.
+/// CLAIMED: `status_code`, `refusal_status` and `status_reply` follow the
+/// spec tables, and `reply_fields_ok` is exactly the field part of
+/// `response_ok`.
+/// THE GAP: the negative evidence rows show refusal, not which conjunct
+/// refuses; the spec names the conjunct and the positive control differs
+/// from each negative only in the one field.
+#[test]
+fn status_replies_follow_the_roster_and_refusal_tables() {
+    check_rows(|env| {
+        env.elaborate_file("theorem no_fields_ok : reply_fields_ok (Nil Field) = (Proved, Proved)")
+            .expect("empty field list evidence");
+        let empty = |code: u16| format!("HTTP/1.1 {code} \r\nContent-Length: 0\r\n\r\n");
+        for (status, code) in [
+            ("StatusOk", 200),
+            ("StatusBadRequest", 400),
+            ("StatusNotFound", 404),
+            ("StatusConflict", 409),
+            ("StatusContentTooLarge", 413),
+            ("StatusHeaderFieldsTooLarge", 431),
+            ("StatusInternalError", 500),
+        ] {
+            row(
+                env,
+                &format!("roster_{code}"),
+                "List Octet",
+                &format!("status_reply {status} (Nil Field) no_fields_ok (Nil Octet)"),
+                &wire(empty(code).as_bytes()),
+            );
+        }
+        for (refusal, code) in [
+            ("RefusedMalformed", 400),
+            ("RefusedHeadTooLarge", 431),
+            ("RefusedBodyTooLarge", 413),
+        ] {
+            row(
+                env,
+                &format!("refusal_{code}"),
+                "List Octet",
+                &format!(
+                    "status_reply (refusal_status {refusal}) (Nil Field) no_fields_ok (Nil Octet)"
+                ),
+                &wire(empty(code).as_bytes()),
+            );
+        }
+        let evidence = |name: &str, first: (&[u8], &[u8]), second: &[u8]| {
+            format!(
+                "const {name}_fields : List Field = {}\n\
+                 theorem {name}_ok : reply_fields_ok {name}_fields = (Proved, Proved)",
+                fields(&[first, (second, b"99")])
+            )
+        };
+        env.elaborate_file(&evidence("tagged", (b"X-Tag", b"v"), b"content-length"))
+            .expect("the spec's admitted field list");
+        row(
+            env,
+            "tagged_reply",
+            "List Octet",
+            &format!(
+                "status_reply StatusOk tagged_fields tagged_ok {}",
+                wire(b"{}")
+            ),
+            &wire(b"HTTP/1.1 200 \r\nX-Tag: v\r\nContent-Length: 2\r\n\r\n{}"),
+        );
+        for (name, first, second) in [
+            (
+                "transfer",
+                (&b"X-Tag"[..], &b"v"[..]),
+                &b"tRaNsFeR-EnCoDiNg"[..],
+            ),
+            ("bad_name", (b"X(Tag", b"v"), b"content-length"),
+            ("leading_space", (b"X-Tag", b" v"), b"content-length"),
+        ] {
+            assert!(
+                env.elaborate_file(&evidence(name, first, second)).is_err(),
+                "{name}: (Proved, Proved) must not prove reply_fields_ok"
+            );
+        }
     });
 }

@@ -83,13 +83,17 @@ import Protocol.Http1.Message
     Request,
     MkRequest,
     Refusal,
-    RefusedMalformed,
-    RefusedHeadTooLarge,
-    RefusedBodyTooLarge,
     MkAllowance,
     Allowance,
-    MkResponse,
-    render_response)
+    ReplyStatus,
+    StatusOk,
+    StatusBadRequest,
+    StatusNotFound,
+    StatusConflict,
+    StatusInternalError,
+    refusal_status,
+    reply_fields_ok,
+    status_reply)
 
 import Protocol.Http1.Route (Route, MkRoute, Matched, NotAllowed, NoRoute, lookup)
 
@@ -281,49 +285,11 @@ const body_allowance : Nat = add n512 n512
 
 const allowance : Allowance = MkAllowance head_allowance body_allowance
 
-data Status = Success | BadRequest | Missing | Stale | BodyTooLarge | HeadTooLarge | LogFailure
+-- One proof for the fixed field list serves every status and body.
+theorem json_fields_ok : reply_fields_ok json_fields = (Proved, Proved)
 
--- The response check is independent of the body. All four closed
--- conjuncts for each fixed status and header list compute to truth.
-fn reply (status : Status) (body : Wire) : Wire =
-  match status {
-    Success ↦
-      render_response
-        (MkResponse (add n128 (add n64 n8)) empty json_fields body)
-        (Proved, (Proved, (Proved, Proved)));
-    BadRequest ↦
-      render_response
-        (MkResponse (add n256 (add n128 n16)) empty json_fields body)
-        (Proved, (Proved, (Proved, Proved)));
-    Missing ↦
-      render_response
-        (MkResponse (add n256 (add n128 (add n16 n4))) empty json_fields body)
-        (Proved, (Proved, (Proved, Proved)));
-    Stale ↦
-      render_response
-        (MkResponse (add n256 (add n128 (add n16 (add n8 n1)))) empty json_fields body)
-        (Proved, (Proved, (Proved, Proved)));
-    BodyTooLarge ↦
-      render_response
-        (MkResponse (add n256 (add n128 (add n16 (add n8 (add n4 n1))))) empty json_fields body)
-        (Proved, (Proved, (Proved, Proved)));
-    HeadTooLarge ↦
-      render_response
-        (MkResponse
-          (add n256 (add n128 (add n32 (add n8 (add n4 (add n2 n1))))))
-          empty
-          json_fields
-          body)
-        (Proved, (Proved, (Proved, Proved)));
-    LogFailure ↦
-      render_response
-        (MkResponse
-          (add n256 (add n128 (add n64 (add n32 (add n16 n4)))))
-          empty
-          json_fields
-          body)
-        (Proved, (Proved, (Proved, Proved)))
-  }
+fn reply (status : ReplyStatus) (body : Wire) : Wire =
+  status_reply status json_fields json_fields_ok body
 
 fn wire_eq (a : Wire) (b : Wire) : Bool = list_eq Octet octet_eq a b
 
@@ -369,7 +335,7 @@ data Replacement = Replace Wire JsonText
 -- A PUT body is an object with exactly the members `replace`, an unsigned
 -- integral version spelling, and `value`, any JSON value, in either order,
 -- with only JSON whitespace after it. The decoder names each refusal; this
--- service answers every one of them with BadRequest.
+-- service answers every one of them with StatusBadRequest.
 const put_specs : List MemberSpec =
   Cons
     MemberSpec
@@ -456,15 +422,15 @@ fn response_body (version : Decoded) (value : Decoded) : Wire =
 
 fn version_only (version : Nat) : Wire = response_body (Present (natural_value version)) Absent
 
-data Answer = Respond Status Wire | Commit Wire JsonText
+data Answer = Respond ReplyStatus Wire | Commit Wire JsonText
 
-fn error_answer (status : Status) : Answer = Respond status (response_body Absent Absent)
+fn error_answer (status : ReplyStatus) : Answer = Respond status (response_body Absent Absent)
 
 fn get_key (key : Wire) (entries : Store) : Answer =
   match find_key key entries {
-    None ↦ error_answer Missing;
+    None ↦ error_answer StatusNotFound;
     Some (MkEntry _ version value) ↦
-      Respond Success (response_body (Present (natural_value version)) (Present value))
+      Respond StatusOk (response_body (Present (natural_value version)) (Present value))
   }
 
 fn current_version (key : Wire) (entries : Store) : Nat =
@@ -478,13 +444,13 @@ fn apply_write (key : Wire) (value : JsonText) (entries : Store) : Store =
 
 fn put_key (key : Wire) (wire : Wire) (entries : Store) : Answer =
   match read_put wire {
-    None ↦ error_answer BadRequest;
+    None ↦ error_answer StatusBadRequest;
     Some (Replace expected value) ↦
       let current =
         current_version key entries
       in
         match wire_eq expected (natural_digits current) {
-          False ↦ Respond Stale (version_only current);
+          False ↦ Respond StatusConflict (version_only current);
           True ↦ Commit key value
         }
   }
@@ -496,21 +462,21 @@ fn dispatch (handler : KvHandler) (key : Wire) (body : Wire) (entries : Store) :
   }
 
 -- The route table finds the handler; this service keeps its own key check
--- and status policy. An unknown path or a refused key is Missing, and
--- another method on a valid key is BadRequest.
+-- and status policy. An unknown path or a refused key is StatusNotFound, and
+-- another method on a valid key is StatusBadRequest.
 fn routed (request : Request) (body : Wire) (entries : Store) : Answer =
   match lookup KvHandler kv_routes request {
     Matched handler rest ↦
       match checked_key rest {
-        None ↦ error_answer Missing;
+        None ↦ error_answer StatusNotFound;
         Some key ↦ dispatch handler key body entries
       };
     NotAllowed _ rest _ ↦
       match checked_key rest {
-        None ↦ error_answer Missing;
-        Some _ ↦ error_answer BadRequest
+        None ↦ error_answer StatusNotFound;
+        Some _ ↦ error_answer StatusBadRequest
       };
-    NoRoute ↦ error_answer Missing
+    NoRoute ↦ error_answer StatusNotFound
   }
 
 -- The empty prefix matches every target, so this table matches every PUT.
@@ -518,7 +484,7 @@ const any_put : List (Route KvHandler) =
   Cons (Route KvHandler) (MkRoute KvHandler put_method empty KvPut) (Nil (Route KvHandler))
 
 -- After a log failure the service is read-only: every PUT, whatever its
--- target, is refused with LogFailure before routing. Other methods route.
+-- target, is refused with StatusInternalError before routing. Other methods route.
 fn answer_request (request : Request) (entries : Store) (latched : Bool) : Answer =
   match request {
     MkRequest _ _ _ body ↦
@@ -526,7 +492,7 @@ fn answer_request (request : Request) (entries : Store) (latched : Bool) : Answe
         False ↦ routed request body entries;
         True ↦
           match lookup KvHandler any_put request {
-            Matched _ _ ↦ error_answer LogFailure;
+            Matched _ _ ↦ error_answer StatusInternalError;
             NotAllowed _ _ _ ↦ routed request body entries;
             NoRoute ↦ routed request body entries
           }
@@ -741,14 +707,7 @@ theorem restart_torn_tail
           (replay_writes writes entries good))
 
 fn refusal_wire (refusal : Refusal) : Wire =
-  let status =
-    match refusal {
-      RefusedMalformed ↦ BadRequest;
-      RefusedHeadTooLarge ↦ HeadTooLarge;
-      RefusedBodyTooLarge ↦ BodyTooLarge
-    }
-  in
-    reply status (response_body Absent Absent)
+  reply (refusal_status refusal) (response_body Absent Absent)
 
 const File : Type = Resource ResourceKind.FsHandle
 
@@ -867,7 +826,9 @@ data ServiceState = Running Store Int Bool
 
 const Handled : Type = Pair ServiceState Wire
 
-fn respond (state : ServiceState) (status : Status) (payload : Wire) : HostIO AFull Handled =
+fn respond
+      (state : ServiceState) (status : ReplyStatus) (payload : Wire)
+    : HostIO AFull Handled =
   host_pure AFull Handled (mk_pair ServiceState Wire state (reply status payload))
 
 -- Pre-log refusals never call append_synced. A write or sync failure keeps
@@ -882,7 +843,8 @@ proc commit
     : HostIO AFull Handled
     visits [FS] =
   match to_host (encode_record (encode_write key value)) {
-    None ↦ respond (Running entries offset False) LogFailure (response_body Absent Absent);
+    None ↦
+      respond (Running entries offset False) StatusInternalError (response_body Absent Absent);
     Some octets ↦
       let
         bytes = list_to_bytes octets;
@@ -890,7 +852,10 @@ proc commit
       in
         match leq_int size log_capacity {
           False ↦
-            respond (Running entries offset False) LogFailure (response_body Absent Absent);
+            respond
+              (Running entries offset False)
+              StatusInternalError
+              (response_body Absent Absent);
           True ↦
             host_bind
               AFull
@@ -902,7 +867,7 @@ proc commit
                   False ↦
                     respond
                       (Running entries offset True)
-                      LogFailure
+                      StatusInternalError
                       (response_body Absent Absent);
                   True ↦
                     let updated =
@@ -910,7 +875,7 @@ proc commit
                     in
                       respond
                         (Running updated (add_int offset size) False)
-                        Success
+                        StatusOk
                         (version_only (current_version key updated))
                 })
         }
