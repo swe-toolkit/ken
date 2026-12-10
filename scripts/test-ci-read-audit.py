@@ -83,13 +83,24 @@ class ParserTests(unittest.TestCase):
                 with self.assertRaisesRegex(AuditError, 'record before reap after result placeholder of TID 18814'):
                     list(trace_paths([*closed[:2], root.replace('18815', '18814'), *closed[2:]], '/checkout'))
 
-    def test_detached_live_and_unknown_forms_are_not_inputs(self):
-        for line in ('1 openat(AT_FDCWD</checkout>, "input", O_RDONLY <detached ...>',
-                     '1 read(4</checkout/input>, 0x1, 8 <detached ...>',
-                     '1 fstat(4</checkout/input>, 0x1 <detached ...>',
-                     '1 mystery(0 <detached ...>', '1 exit(<detached ...>'):
-            with self.subTest(line=line), self.assertRaisesRegex(AuditError, 'unrecognized strace record'):
-                list(trace_paths([line, '1 +++ exited with 0 +++'], '/checkout'))
+    def test_nonreturning_calls_require_inputs_and_reap(self):
+        reaped = '1 +++ exited with 0 +++'
+        for line, error in (
+            ('1 openat(AT_FDCWD, "input", O_RDONLY <detached ...>', 'undecoded dirfd'),
+            ('1 fstat(4, 0x1 <detached ...>', 'undecoded unfinished fstat fd'),
+            ('1 mystery(0 <detached ...>', 'unsupported file syscall'),
+            ('1 exit(<detached ...>', 'unrecognized terminal call'),
+        ):
+            with self.subTest(line=line), self.assertRaisesRegex(AuditError, error):
+                list(trace_paths([line, reaped], '/checkout'))
+        opaque = '1 ???()                            = ?'
+        self.assertEqual(list(trace_paths([opaque, reaped], '/checkout')), [])
+        for later in ('1 access("/checkout/input", R_OK) = 0', '1 --- stopped by SIGSTOP ---'):
+            with self.subTest(later=later), self.assertRaisesRegex(AuditError, 'record before reap'):
+                list(trace_paths([opaque, later, reaped], '/checkout'))
+        with self.assertRaisesRegex(AuditError, 'identity-free call after known unfinished entry'):
+            list(trace_paths(['1 openat(AT_FDCWD</checkout>, "input", O_RDONLY <unfinished ...>',
+                              opaque, reaped], '/checkout'))
 
     def test_a1_known_file_inputs_require_reap_next_on_same_tid(self):
         # Reduced from real quiet=attach/signal=all group-exit output, with
@@ -102,18 +113,23 @@ class ParserTests(unittest.TestCase):
                          {('/checkout', '?', None, None, False)})
         root = '1 +++ exited with 0 +++'
         for row, error in (
-            ('1 openat(4</checkout/dir>, "input", O_RDONLY <unfinished ...>', 'missing result for openat'),
             ('1 openat(4</checkout/dir>, "input"... <unfinished ...>) = ?', 'undecodable file argument'),
             ('1 openat(4, "input", O_RDONLY) = ?', 'undecoded dirfd'),
             ('1 clone(child_stack=NULL, flags=SIGCHLD) = ?', 'missing result for clone'),
-            ('1 getdents64(4</checkout/dir>, 0x1, 8192) = ?', 'missing result for getdents64'),
+            ('1 getdents64(4, 0x1, 8192) = ?', 'undecoded unfinished getdents64 fd'),
         ):
             with self.subTest(row=row), self.assertRaisesRegex(AuditError, error):
                 list(trace_events([row, root], '/checkout'))
-        opened = '1 openat(4</checkout/dir>, "input", O_RDONLY) = ?'
-        self.assertEqual(list(trace_paths([opened, root], '/var')), ['/checkout/dir', '/checkout/dir/input'])
-        with self.assertRaisesRegex(AuditError, 'record before reap after result placeholder of TID 1'):
-            list(trace_events([opened, '1 --- SIGCHLD {si_signo=SIGCHLD} ---', root], '/checkout'))
+        for ending in (') = ?', ') = ? <unavailable>', ' <unfinished ...>', ' <detached ...>'):
+            opened = '1 openat(4</checkout/dir>, "input", O_RDONLY' + ending
+            with self.subTest(ending=ending):
+                self.assertEqual(list(trace_paths([opened, root], '/var')), ['/checkout/dir', '/checkout/dir/input'])
+                with self.assertRaisesRegex(AuditError, 'record before reap'):
+                    list(trace_events([opened, '1 --- SIGCHLD {si_signo=SIGCHLD} ---', root], '/checkout'))
+        # Real-producer shapes from captures python3.798628 and python3.798976.
+        for tail in (['1 <... newfstatat resumed>)        = ? <unavailable>'], []):
+            reads = list(trace_events([a1[0], *tail, root], '/var'))
+            self.assertEqual({(r.path, r.result, r.fd) for r in reads}, {('/checkout', '?', None)})
 
     def test_clone_return_alone_cannot_close_and_unknown_lifecycle_stays_red(self):
         root = '1 +++ exited with 0 +++'
@@ -713,6 +729,17 @@ class PolicyTests(unittest.TestCase):
             for fd in (rd, wr):
                 if fd is not None:
                     os.close(fd)
+
+    def test_reaped_getdents_attempt_is_membership_not_content(self):
+        policy = self.policy()
+        for ending in (') = ?', ' <detached ...>', ' <unfinished ...>'):
+            trace = '1 getdents64(4</checkout/catalog>, 0x1, 8192' + ending
+            with self.subTest(ending=ending):
+                self.assertEqual(self.structural_fixture(trace, policy=policy)[0],
+                                 {('uncovered listing', 'probe', 'catalog'): {('getdents64', 'attempted')}})
+                policy.membership['probe'] = {'catalog'}
+                self.assertEqual(self.structural_fixture(trace, policy=policy)[0], {})
+                policy.membership.pop('probe')
 
     def test_getdents_requires_a_directory_prefix(self):
         policy = self.policy()

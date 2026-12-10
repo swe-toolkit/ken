@@ -82,7 +82,9 @@ CALL = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))?\s*(\w+)\((.*)\)\s+=\s+(.*)$")
 PROBES = frozenset("chdir readlink readlinkat stat lstat newfstatat fstatat64 statx access faccessat faccessat2".split())
 START = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<unfinished \.\.\.>$")
 RESUME = re.compile(r"(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
-DETACHED_EXIT = re.compile(r"(\d+)\s+(exit|exit_group)\((-?\d+)\s+<detached \.\.\.>$")
+DETACHED = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<detached \.\.\.>$")
+NONRETURN = {"?", "? <unavailable>"}
+OPAQUE_CALL = re.compile(r"(\d+)\s+\?\?\?\(\)\s+=\s+(\?|\? <unavailable>)$")
 OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
 OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
 EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
@@ -198,8 +200,8 @@ LISTINGS = {"getdents", "getdents64"}
 CREATION = {"clone", "clone3", "fork", "vfork"}
 PROCESS = CREATION | {"exit", "exit_group", "wait4", "waitid", "waitpid", "kill", "tkill", "tgkill", "pidfd_send_signal"}
 EXECS = {"execve", "execveat"}
-ATTEMPTED_INPUT = PATH_ARGS.keys() | (FD_READS - LISTINGS)
-NEEDS_RESULT = ATTEMPTED_INPUT | LISTINGS | CREATION | {"getcwd"}
+ATTEMPTED_INPUT = PATH_ARGS.keys() | FD_READS
+NEEDS_RESULT = ATTEMPTED_INPUT | CREATION | {"getcwd"}
 FD_INVALIDATORS = {"close", "close_range", "dup2", "dup3", "io_uring_setup"}
 TRACE_HEADER = "# ken-read-trace: "
 FD_PROOF_SYSCALLS = FD_INVALIDATORS | {"%file", "%process", "fstat"}
@@ -258,7 +260,7 @@ def trace_records(lines, *, require_closed=True):
     opaque = {}
     paired, terminal = set(), set()
     root = None
-    population, reaped, awaiting_reap = set(), set(), set()
+    population, reaped, awaiting_reap, crossed = set(), set(), set(), set()
     for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
@@ -280,16 +282,17 @@ def trace_records(lines, *, require_closed=True):
             if reap:
                 reaped.add(tid)
             if SIGNAL.fullmatch(line):
+                if tid in pending or tid in opaque:
+                    crossed.add(tid)
                 continue
-        if require_closed and (match := DETACHED_EXIT.fullmatch(line)):
-            pid, syscall, status = match.groups()
-            if pid in pending or pid in opaque:
-                raise AuditError(f"detached exit before pending call resumed: {line!r}")
-            awaiting_reap.add(pid)
-            queued[index] = (pid, syscall, status, "?", line)
-            while queued and (first := next(iter(queued))) not in creations:
-                yield queued.pop(first)
-            continue
+            if OPAQUE_CALL.fullmatch(line):
+                if tid in pending or tid in opaque:
+                    raise AuditError(f"identity-free call after known unfinished entry: {line!r}")
+                awaiting_reap.add(tid)
+                continue
+            if match := DETACHED.fullmatch(line):
+                pid, syscall, args = match.groups()
+                line = f"{pid} {syscall}({args.rstrip()}) = ?"
         if require_closed and (EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line)):
             if tid in opaque:
                 terminal.add(tid)
@@ -313,6 +316,9 @@ def trace_records(lines, *, require_closed=True):
             if pid not in opaque or pid in paired or pid in terminal:
                 raise AuditError(f"unpaired, repeated, or late identity-free resume: {line!r}")
             paired.add(pid)
+            if require_closed:
+                crossed.discard(pid)
+                awaiting_reap.add(pid)
             queued[index] = (pid, "??? resumed", "", None, line)
             while queued and (first := next(iter(queued))) not in creations:
                 yield queued.pop(first)
@@ -342,6 +348,7 @@ def trace_records(lines, *, require_closed=True):
             if pid not in pending or pending[pid][1] != syscall:
                 raise AuditError(f"unpaired resumed call: {line!r}")
             began, _, prefix, _ = pending.pop(pid)
+            crossed.discard(pid)
             if began in creations:
                 index = began
                 creations.remove(began)
@@ -354,16 +361,19 @@ def trace_records(lines, *, require_closed=True):
             raise AuditError(f"syscall before pending call resumed: {line!r}")
         syscall, args, result = match[3], match[4], match[5]
         if require_closed:
-            if syscall in NEEDS_RESULT and result.startswith("?"):
-                if syscall not in ATTEMPTED_INPUT or result != "?":
+            if result in NONRETURN:
+                if syscall in {"exit", "exit_group"} and not re.fullmatch(r"-?\d+", args):
+                    raise AuditError(f"unrecognized terminal call: {line!r}")
+                if syscall in CREATION:
                     raise AuditError(f"missing result for {syscall}: {line!r}")
                 awaiting_reap.add(pid)
-            if syscall in CREATION:
+                result = "?"  # one census class, regardless of printed ending
+            elif syscall in CREATION:
                 if CHILD_TID.fullmatch(result):
                     population.add(result)
                 elif not ERRNO_RESULT.fullmatch(result):
                     raise AuditError(f"unrecognized creation result: {line!r}")
-            elif syscall in NEEDS_RESULT and result != "?" and not (
+            elif syscall in NEEDS_RESULT and not (
                     FILE_RESULT.fullmatch(result) or ERRNO_RESULT.fullmatch(result)):
                 raise AuditError(f"unrecognized file result: {line!r}")
         queued[index] = (pid, syscall, args, result, line)
@@ -374,11 +384,13 @@ def trace_records(lines, *, require_closed=True):
             raise AuditError(f"incomplete trace: root TID {root} missing reap record")
         if missing := population - reaped:
             raise AuditError(f"incomplete trace: missing reap records for TIDs {', '.join(sorted(missing))}")
+        if crossed:
+            raise AuditError(f"record before reap after unresumed call of TIDs {', '.join(sorted(crossed))}")
     unfinished = []
     for pid, (index, syscall, prefix, line) in pending.items():
-        if require_closed and syscall in NEEDS_RESULT:
+        if require_closed and syscall in CREATION:
             raise AuditError(f"missing result for {syscall}: {line!r}")
-        record = (pid, syscall, prefix, None, line)
+        record = (pid, syscall, prefix, "?" if require_closed else None, line)
         if index in creations:
             queued[index] = record
         elif syscall not in FD_INVALIDATORS and syscall != "exit_group":
@@ -507,6 +519,8 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
             and argtext.endswith("<unfinished ...>")):
         yield from unfinished_reads(syscall, argtext.removesuffix("<unfinished ...>").rstrip(), cwd)
         return
+    if syscall == "getcwd" and result == "?":
+        return  # no cwd update was observed
     if syscall == "getcwd":
         # getcwd returns process state, not a read dependency.
         arg = next(arguments(argtext))
