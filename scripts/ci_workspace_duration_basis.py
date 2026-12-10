@@ -87,9 +87,12 @@ def derive(source_dir, output, commit):
     git = ["git", "-C", str(Path(__file__).resolve().parent.parent), "show"]
     if subprocess.check_output(git + [f"{commit}:{DERIVER}"]) != Path(__file__).read_bytes():
         raise ValueError("deriver differs from named commit")
+    paths = {p.parent.name: p for p in source_dir.glob("realized-shard-*/workspace-timings.json")}
+    if set(paths) != {f"realized-shard-{i}" for i in range(1, len(SHARD_COUNTS) + 1)}:
+        raise ValueError("raw timing shard set must be exactly 1 through 13")
     raw_hashes, rows, identities = [], [], set()
     for shard, count in enumerate(SHARD_COUNTS, 1):
-        raw = (source_dir / f"realized-shard-{shard}" / "workspace-timings.json").read_bytes()
+        raw = paths[f"realized-shard-{shard}"].read_bytes()
         raw_hashes.append(sha256(raw))
         observed = validate_artifact(json.loads(raw), expected_run_id=int(RUN), expected_shard=shard,
                                      expected_shard_count=len(SHARD_COUNTS))
