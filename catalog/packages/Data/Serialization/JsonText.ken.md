@@ -24,11 +24,11 @@ to `Json`'s numeric carrier.
 
 ## Definition
 
-The public carrier, `read`, `render`, the law predicates and the two
-number-spelling helpers come first. The octet constants, the number phase
-table, the renderer's pieces and the byte scanner follow, and the completion
-proofs follow the scanner. All phases, modes, slots, transition functions and
-proof helpers are private.
+The public carrier, `read`, `render`, the law predicates, the two
+number-spelling helpers and the whitespace test `is_white` come first. The
+octet constants, the number phase table, the renderer's pieces and the byte
+scanner follow, and the completion proofs follow the scanner. All phases,
+modes, slots, transition functions and proof helpers are private.
 
 ```ken
 import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq)
@@ -154,6 +154,11 @@ pub theorem ensure_fraction_marked
     : Equal Bool (number_has_marker (ensure_fraction spelling)) True =
   mark_unless_marked (number_has_marker spelling) spelling Refl
 
+pub fn is_white (o : Octet) : Bool =
+  bool_or
+    (octet_eq o blank)
+    (bool_or (octet_eq o tab) (bool_or (octet_eq o lf) (octet_eq o cr)))
+
 const quote : Octet = MkOctet False True False False False True False False
 
 const backslash : Octet = MkOctet False False True True True False True False
@@ -225,11 +230,6 @@ fn is_digit (o : Octet) : Bool =
             b5
             (bool_and b4 (bool_or (bool_not b3) (bool_and (bool_not b2) (bool_not b1))))))
   }
-
-fn is_white (o : Octet) : Bool =
-  bool_or
-    (octet_eq o blank)
-    (bool_or (octet_eq o tab) (bool_or (octet_eq o lf) (octet_eq o cr)))
 
 fn one (o : Octet) : List Octet = Cons Octet o (Nil Octet)
 
@@ -2690,7 +2690,9 @@ constructors. For example, reading the bytes for `{"k":1}` followed by
 `2C 00` returns a `TextObject` with one key `6B` and one `TextNumber`
 with spelling `31`, leaving `2C 00` in the remainder. To require a whole
 JSON body, also check that the returned remainder contains only JSON
-whitespace. The codec does not inspect the suffix of a completed value.
+whitespace: `is_white` is `True` for exactly SPACE, TAB, LF and CR.
+`Data.Serialization.JsonMembers` does that check for an object body. The
+codec does not inspect the suffix of a completed value.
 
 A number leaf keeps its spelling exactly: `1E+2` reads as the four octets
 `31 45 2B 32` and renders back to them, and `-0.0` stays distinct from `0`.

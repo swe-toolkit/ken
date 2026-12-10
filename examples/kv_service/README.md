@@ -26,17 +26,20 @@ fragment suffixes are not accepted. For example, `/kv/a` names key `a`.
   next version, e.g. `{"version":1}`. A stale replacement returns 409 with
   the current version and changes nothing.
 - A PUT body must be one whole JSON value of that shape. Trailing JSON
-  whitespace is allowed, but other trailing bytes, missing or duplicate
-  members, a negative `replace` (including `-0`), and a `replace` with a
-  fraction or exponent (such as `1.0` or `1e0`) return 400 with `{}`.
-  These application errors do not close the connection.
+  whitespace is allowed, but other trailing bytes, missing, duplicate or
+  extra members, a negative `replace` (including `-0`), and a `replace`
+  with a fraction or exponent (such as `1.0` or `1e0`) return 400 with
+  `{}`. `Data.Serialization.JsonMembers` decodes the body and names each
+  refusal; the service answers all of them with 400. These application
+  errors do not close the connection.
 - Any other method on a valid key returns 400 with `{}`. A path outside
   `/kv/`, or a key that is empty or carries a query or fragment, returns 404
   with `{}` whatever the method, except that a latched service (G4 below)
   answers every PUT with 500.
 
 The program uses `Protocol.Http1.Message` for HTTP framing and responses,
-`Protocol.Http1.Route` to dispatch GET and PUT under `/kv/`, and
+`Protocol.Http1.Route` to dispatch GET and PUT under `/kv/`,
+`Data.Serialization.JsonMembers` to decode PUT bodies, and
 `Data.Serialization.JsonText` for JSON. The head allowance is 128 bytes and
 the body allowance is 1024 bytes. An HTTP framing refusal
 returns 400 for malformed input, 431 for an oversized head, or 413 for an

@@ -52,8 +52,18 @@ import Data.Serialization.JsonText
     TextObject,
     TextError,
     read,
-    render,
-    number_has_marker)
+    render)
+
+import Data.Serialization.JsonMembers
+  (MemberSpec,
+    MkMemberSpec,
+    MemberRequired,
+    ShapeNatural,
+    ShapeAny,
+    Decoded,
+    Present,
+    Absent,
+    decode_body)
 
 import Protocol.Encoding.Frame
   (FrameResult, FrameValue, FrameIncomplete, FrameMalformed, frame, unframe, unframe_frame)
@@ -356,106 +366,54 @@ const kv_routes : List (Route KvHandler) =
       (MkRoute KvHandler put_method key_prefix KvPut)
       (Nil (Route KvHandler)))
 
--- JsonText.read returns the untouched suffix. Only JSON whitespace may
--- remain; the decoder itself owns all JSON grammar and spelling decisions.
-fn json_space (o : Octet) : Bool =
-  let code =
-    octet_value o
-  in
-    match eq_int code (32 : Int) {
-      True ↦ True;
-      False ↦
-        match eq_int code (9 : Int) {
-          True ↦ True;
-          False ↦
-            match eq_int code (10 : Int) {
-              True ↦ True;
-              False ↦ eq_int code (13 : Int)
-            }
-        }
-    }
-
-fn whitespace_only (wire : Wire) : Bool =
-  match wire {
-    Nil ↦ True;
-    Cons o rest ↦
-      match json_space o {
-        False ↦ False;
-        True ↦ whitespace_only rest
-      }
-  }
-
 const Member : Type = Pair Wire JsonText
 
 data Replacement = Replace Wire JsonText
 
--- A version is an unsigned integral spelling. A sign, fraction or exponent
--- makes the request malformed, not stale.
-fn replacement (version : JsonText) (value : JsonText) : Option Replacement =
-  match version {
-    TextNumber digits ↦
-      match number_has_marker digits {
-        True ↦ None Replacement;
-        False ↦
-          match digits {
-            Nil ↦ None Replacement;
-            Cons first rest ↦
-              match eq_int (octet_value first) (45 : Int) {
-                True ↦ None Replacement;
-                False ↦ Some Replacement (Replace digits value)
-              }
-          }
+-- A PUT body is an object with exactly the members `replace`, an unsigned
+-- integral version spelling, and `value`, any JSON value, in either order,
+-- with only JSON whitespace after it. The decoder names each refusal; this
+-- service answers every one of them with BadRequest.
+const put_specs : List MemberSpec =
+  Cons
+    MemberSpec
+    (MkMemberSpec replace_key MemberRequired ShapeNatural)
+    (Cons MemberSpec (MkMemberSpec value_key MemberRequired ShapeAny) (Nil MemberSpec))
+
+fn read_put (wire : Wire) : Option Replacement =
+  match decode_body put_specs wire {
+    Err _ ↦ None Replacement;
+    Ok decoded ↦ put_values decoded
+  }
+
+-- On success the decoder gives one Present per required declaration, in
+-- declaration order, and `replace` is a number; the other arms cannot occur.
+fn put_values (decoded : List Decoded) : Option Replacement =
+  match decoded {
+    Cons first rest ↦
+      match rest {
+        Cons second _ ↦
+          match first {
+            Present version ↦
+              match second {
+                Present value ↦ put_version version value;
+                Absent ↦ None Replacement
+              };
+            Absent ↦ None Replacement
+          };
+        Nil ↦ None Replacement
       };
+    Nil ↦ None Replacement
+  }
+
+fn put_version (version : JsonText) (value : JsonText) : Option Replacement =
+  match version {
+    TextNumber digits ↦ Some Replacement (Replace digits value);
     TextNull ↦ None Replacement;
     TextBool _ ↦ None Replacement;
     TextString _ ↦ None Replacement;
     TextArray _ ↦ None Replacement;
     TextObject _ ↦ None Replacement
-  }
-
-fn member_named (item : Member) (name : Wire) : Bool =
-  wire_eq (pair_fst Wire JsonText item) name
-
-fn named_replacement (version : Member) (value : Member) : Option Replacement =
-  match member_named value value_key {
-    False ↦ None Replacement;
-    True ↦ replacement (pair_snd Wire JsonText version) (pair_snd Wire JsonText value)
-  }
-
-fn put_fields (fields : List Member) : Option Replacement =
-  match fields {
-    Cons x (Cons y Nil) ↦
-      match member_named x replace_key {
-        True ↦ named_replacement x y;
-        False ↦
-          match member_named y replace_key {
-            True ↦ named_replacement y x;
-            False ↦ None Replacement
-          }
-      };
-    Cons _ (Cons _ (Cons _ _)) ↦ None Replacement;
-    Cons _ Nil ↦ None Replacement;
-    Nil ↦ None Replacement
-  }
-
-fn put_shape (parsed : JsonText) : Option Replacement =
-  match parsed {
-    TextObject fields ↦ put_fields fields;
-    TextNull ↦ None Replacement;
-    TextBool _ ↦ None Replacement;
-    TextString _ ↦ None Replacement;
-    TextNumber _ ↦ None Replacement;
-    TextArray _ ↦ None Replacement
-  }
-
-fn read_put (wire : Wire) : Option Replacement =
-  match read wire {
-    Err _ ↦ None Replacement;
-    Ok parsed ↦
-      match whitespace_only (pair_snd JsonText Wire parsed) {
-        False ↦ None Replacement;
-        True ↦ put_shape (pair_fst JsonText Wire parsed)
-      }
   }
 
 data Entry = MkEntry Wire Int JsonText
