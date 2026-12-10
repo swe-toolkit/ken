@@ -133,14 +133,19 @@ impl StaticTransitionPlan<'_> {
                 let RuntimeExpr::CheckedComputationalIHSlots { slot_template_ids, body, .. } = &case.body else {
                     continue;
                 };
-                if slot_template_ids.len() != case.recursive_positions.len() {
+                if slot_template_ids.len() != case.ih_binder_count() {
                     return Err(planner_error("carried recursor method has a non-bijective IH slot run"));
                 }
+                // Only the same-frame IHs can re-enter this eliminator. The
+                // lifted-host binders are innermost in the checked telescope;
+                // retain their depth without treating their uses as candidates.
+                let (same_frame_slots, lifted_slots) =
+                    slot_template_ids.split_at(case.recursive_positions.len());
                 let mut used = BTreeSet::new();
-                collect_non_tail_ih_slots(body, slot_template_ids, 0, false, &mut used)?;
+                collect_non_tail_ih_slots(body, same_frame_slots, lifted_slots.len(), false, &mut used)?;
                 if !used.is_empty() {
                     let mut distinct = BTreeSet::new();
-                    for (&slot, &position) in slot_template_ids.iter().zip(&case.recursive_positions) {
+                    for (&slot, &position) in same_frame_slots.iter().zip(&case.recursive_positions) {
                         let template = oriented.computational_ih_slot(slot).ok_or_else(|| {
                             planner_error("carried recursor method has no checked IH slot template")
                         })?;
@@ -148,6 +153,7 @@ impl StaticTransitionPlan<'_> {
                             || template.frame_template_id != *frame_id
                             || template.constructor != case.constructor
                             || template.recursive_position != position as u64
+                            || !matches!(template.target, crate::CheckedComputationalIHSlotTarget::SameFrame)
                         {
                             return Err(planner_error("carried recursor method has a stale checked slot binding"));
                         }
@@ -240,7 +246,7 @@ fn collect_non_tail_ih_slots(
         RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
             child(scrutinee, 0, true, used)?;
             for case in cases {
-                let binders = case.argument_binders.checked_add(case.recursive_positions.len())
+                let binders = case.argument_binders.checked_add(case.ih_binder_count())
                     .ok_or_else(|| planner_error("carried recursor method binder count overflow"))?;
                 child(&case.body, binders, pending, used)?;
             }
