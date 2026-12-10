@@ -8,6 +8,7 @@ from io import StringIO
 import os
 import re
 import select
+import signal
 from pathlib import Path
 import shutil
 import subprocess
@@ -260,20 +261,23 @@ class ReapProducerTests(unittest.TestCase):
         return list(trace_events(lines, str(self.root)))
 
     def test_root_children_and_orphans_have_real_reap_records(self):
-        normal = self.run_fixture('/bin/sh', '-c', '/bin/true; :')
-        self.assertTrue(self.parse(normal))
+        probe = self.root / 'child-input'
+        probe.touch()
+        normal = self.run_fixture('/bin/sh', '-c', '/bin/sh -c \'test -r "$1"\' sh "$1"; exit "$?"',
+                                  'sh', str(probe))
+        reads = self.parse(normal)
         root = normal[1].split()[0]
-        reaps = [line for line in normal if '+++ exited with 0 +++' in line]
+        reaps = [line for line in normal if line.endswith('+++ exited with 0 +++')]
         self.assertEqual(len(reaps), 2)
-        child = next(line.split()[0] for line in reaps if line.split()[0] != root)
-        read_index = max(i for i, line in enumerate(normal) if line.startswith(child + ' openat('))
-        truncated = [line for i, line in enumerate(normal) if i <= read_index or not line.startswith(child + ' ')]
+        child_reap = next(line for line in reaps if line.split()[0] != root)
+        child = child_reap.split()[0]
+        # Require a real child input, but not a particular syscall or print
+        # form. Withhold only its reap from the unchanged producer output.
+        self.assertIn((child, str(probe)), {(read.pid, read.path) for read in reads})
         with self.assertRaisesRegex(AuditError, f'missing reap records for TIDs {child}$'):
-            self.parse(truncated)
+            self.parse([line for line in normal if line != child_reap])
         with self.assertRaisesRegex(AuditError, f'record after reap of TID {child}:'):
-            self.parse([*normal, normal[read_index]])
-        with self.assertRaisesRegex(AuditError, f'record after reap of TID {child}:'):
-            self.parse([*normal, next(line for line in reaps if line.startswith(child + ' '))])
+            self.parse([*normal, child_reap])
         next(self.root.glob('sh.*')).unlink()
         orphan = self.run_fixture('/bin/sh', '-c', '/bin/sleep 2 & :')
         self.assertTrue(self.parse(orphan))
@@ -304,25 +308,36 @@ for t in threads: t.join()
         self.assertTrue(any('--- SIGCHLD ' in line for line in killed))
 
     def test_real_killed_tracer_has_no_root_reap(self):
-        # The child announces readiness, then blocks in an untraced syscall.
-        # Kill only this fixture's tracer; no target outside this test is used.
-        with subprocess.Popen([self.wrapper, '/bin/sh', '-c', 'printf r; read value'],
-                              cwd=self.root, env=self.env, stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE) as process:
-            try:
-                self.assertTrue(select.select([process.stdout], [], [], 10)[0])
-                self.assertEqual(process.stdout.read(1), b'r')
-                process.kill()
-                process.wait(timeout=5)
-            finally:
-                if process.poll() is None:
-                    process.kill()
-        trace, = self.root.glob('sh.*')
-        lines = trace.read_text().splitlines()
-        root = lines[1].split()[0]
-        self.assertTrue(any(line.startswith(f'{root} execve(') for line in lines))
-        with self.assertRaisesRegex(AuditError, f'root TID {root} missing reap record$'):
-            self.parse(lines)
+        probe = self.root / 'root-input'
+        probe.touch()
+        # The root probes an input, reports its own PID, then blocks on a
+        # private pipe. A normal release and tracer death share that prelude.
+        argv = [self.wrapper, '/bin/sh', '-c', 'test -r "$1" || exit 1; printf "%s\\n" "$$"; read value',
+                'sh', str(probe)]
+        for kill_tracer in (False, True):
+            with self.subTest(kill_tracer=kill_tracer), subprocess.Popen(
+                    argv, cwd=self.root, env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                try:
+                    self.assertTrue(select.select([process.stdout], [], [], 10)[0])
+                    root = process.stdout.readline().strip().decode('ascii')
+                    self.assertRegex(root, r'^[1-9][0-9]*$')
+                    if kill_tracer:
+                        process.kill()
+                        self.assertEqual(process.wait(timeout=5), -signal.SIGKILL)
+                    else:
+                        process.communicate(input=b'continue\n', timeout=5)
+                        self.assertEqual(process.returncode, 0)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                trace = self.root / f'sh.{process.pid}'
+                lines = trace.read_text().splitlines()
+                if kill_tracer:
+                    with self.assertRaisesRegex(AuditError, f'root TID {root} missing reap record$'):
+                        self.parse(lines)
+                else:
+                    self.assertIn((root, str(probe)), {(read.pid, read.path) for read in self.parse(lines)})
+                trace.unlink()
 
 
 class PolicyTests(unittest.TestCase):
