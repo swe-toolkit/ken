@@ -1025,6 +1025,40 @@ order. The following are requirements, not executed conformance results.
 | Two declarations named `a`, both optional `ShapeAny`, paired with `[Absent, Absent]` | `fits` is `True` but `distinct_names` is `False`; the round-trip law does not apply. |
 | The same duplicate declarations paired with `[Present TextNull, Present (natural_value 12)]` | Exact octets `{"a":null,"a":12}`; encoding neither refuses nor collapses the duplicate. |
 
+The empty pair has `fits [] [] = True` and encodes to `{}`.
+`distinct_names` returns `True` for `[]` and for declarations named `a`
+then `ab`: sharing a prefix is not equality. A required `a: ShapeNatural`
+and an optional `b: ShapeAny` fit `[Present (natural_value 12), Absent]`.
+
+For each value below, call `value_fits` with each of the seven shapes in
+§4.1. The result is `True` exactly for the shapes listed in the row and
+`False` for all the others. Number and string arguments denote octet
+lists, not host numbers or strings.
+
+| Value | Shapes for which `value_fits` is `True` |
+|---|---|
+| `TextNull` | `ShapeAny` |
+| `TextNumber` with spelling `12` | `ShapeAny`, `ShapeNumber`, `ShapeNatural` |
+| `TextNumber` with spelling `-1.5e0` | `ShapeAny`, `ShapeNumber` |
+| `TextString` containing octet `s` | `ShapeAny`, `ShapeString` |
+| `TextBool True` | `ShapeAny`, `ShapeBool` |
+| `TextArray` containing only `TextNull` | `ShapeAny`, `ShapeArray` |
+| `TextObject` with one member, name `n` and value `TextBool False` | `ShapeAny`, `ShapeObject` |
+| `TextArray` containing only a `TextNumber` spelled `01` | None, including `ShapeAny` and `ShapeArray` |
+
+For the exact-output rows below, use one required declaration named `a`
+with `ShapeAny` and encode `[Present v]`. The expected octets include the
+whole body. Construct the number with spelling `01` directly rather than
+trying to read it from JSON text.
+
+| `v` | Exact octets from `encode_body` |
+|---|---|
+| `TextNumber` with spelling `01` | `{"a":01}` even though `fits` is `False` |
+| `TextString` with octets `[0x22, 0x2F, 0x0A]` (quote, slash, LF) | `{"a":"\"/\n"}` (with the two literal backslashes shown) |
+| `TextBool False` | `{"a":false}` |
+| `TextArray` with `TextBool True` then a `TextNumber` spelled `1E+2` | `{"a":[true,1E+2]}` |
+| `TextObject` with member `z` equal to `TextBool False`, then member `b` equal to `TextNull` | `{"a":{"z":false,"b":null}}` |
+
 Architect AC-0 (`evt_g71bm0ratj6q`) reports a check with rc 0 on
 `1fb134288` for the scratch module at
 `bf47eb579:ac0/SPEC-DATA-JSON-BODY-ENCODE/JsonMembers.checked.ken.md`.
