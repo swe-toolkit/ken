@@ -11523,6 +11523,8 @@ mod cat_protocol_encoding_public_export_tests {
                 "incomplete_prefix",
                 "octet_eq_self",
                 "octet_eq_sound",
+                "octets_eq_self",
+                "octets_eq_sound",
                 "decode_within_agrees",
                 "decode_within_refuses",
                 "decode_within_fits",

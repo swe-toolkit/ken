@@ -33,7 +33,8 @@ application, which receives enough from `lookup` to make each decision.
 ## 2. Definition
 
 The package reads requests from `Protocol.Http1.Message` and compares octets
-with Varint's shared `octet_eq`. Its laws are stated with `And` and with
+with Varint's shared `octet_eq`, whose list-level laws `octets_eq_self` and
+`octets_eq_sound` it imports too. Its laws are stated with `And` and with
 `list_append`; `list_eq` compares methods, and the transport lemmas carry
 the proofs.
 
@@ -46,7 +47,8 @@ import Core.Logic.Transport (cong, sym, trans)
 
 import Data.Collections.Derived (list_append)
 
-import Protocol.Encoding.Varint (Octet, octet_eq, octet_eq_self, octet_eq_sound)
+import Protocol.Encoding.Varint
+  (Octet, octet_eq, octet_eq_self, octet_eq_sound, octets_eq_self, octets_eq_sound)
 
 import Protocol.Http1.Message (Request, MkRequest)
 ```
@@ -1309,10 +1311,10 @@ theorem na_allowed
     h
 ```
 
-The octet plumbing comes last. `octets_eq_sound` and `octets_eq_self` lift
-Varint's `octet_eq_sound` and `octet_eq_self` to `list_eq` over octet lists.
-`strip_sound` and `strip_complete` say that `strip_prefix prefix target`
-returns `rest` exactly when the target is the prefix followed by `rest`.
+The octet plumbing comes last. `cons_eq` rebuilds a list equality from its
+head and tail equalities. `strip_sound` and `strip_complete` say that
+`strip_prefix prefix target` returns `rest` exactly when the target is the
+prefix followed by `rest`.
 
 ```ken
 theorem cons_eq
@@ -1362,81 +1364,6 @@ theorem some_inj
         None ↦ x
       })
     h
-
-theorem octets_eq_sound
-      (xs : List Octet)
-    : (ys : List Octet)
-      → Equal Bool (list_eq Octet octet_eq xs ys) True
-      → Equal (List Octet) xs ys =
-  match xs {
-    Nil ↦
-      λys.
-        match ys {
-          Nil ↦ λh. Proved;
-          Cons _ _ ↦ λh. absurd h
-        };
-    Cons x more ↦
-      λys.
-        match ys {
-          Nil ↦ λh. absurd h;
-          Cons y later ↦
-            λh.
-              match octet_eq x y eqn : e {
-                True ↦
-                  cons_eq
-                    Octet
-                    x
-                    y
-                    more
-                    later
-                    (octet_eq_sound x y e)
-                    (octets_eq_sound
-                      more
-                      later
-                      (J
-                        (λb _.
-                          Equal
-                            Bool
-                            (match b {
-                              True ↦ list_eq Octet octet_eq more later;
-                              False ↦ False
-                            })
-                            True)
-                        h
-                        e));
-                False ↦
-                  absurd
-                    (J
-                      (λb _.
-                        Equal
-                          Bool
-                          (match b {
-                            True ↦ list_eq Octet octet_eq more later;
-                            False ↦ False
-                          })
-                          True)
-                      h
-                      e)
-              }
-        }
-  }
-
-theorem octets_eq_self (xs : List Octet) : Equal Bool (list_eq Octet octet_eq xs xs) True =
-  match xs {
-    Nil ↦ Proved;
-    Cons x rest ↦
-      J
-        (λb _.
-          Equal
-            Bool
-            (match b {
-              True ↦ list_eq Octet octet_eq rest rest;
-              False ↦ False
-            })
-            True)
-        (octets_eq_self rest)
-        (sym Bool (octet_eq x x) True (octet_eq_self x))
-  }
 
 theorem strip_sound
       (prefix : List Octet)
@@ -1550,9 +1477,8 @@ composes `skip_hits`, which walks past every route by `hit_false_of_miss`
 and `pick_skip`, with `path_found`, which reaches the first prefix match by
 `path_step`.
 
-`octets_eq_sound` and `octets_eq_self` follow `list_eq` one octet at a
-time; each rewrites the head comparison with `J` because `list_eq` matches
-on that comparison's result. `strip_complete` shows that `strip_prefix`
+Varint's `octets_eq_sound` and `octets_eq_self` carry a method comparison
+between `list_eq` and list equality. `strip_complete` shows that `strip_prefix`
 takes a prefix back off `list_append` of that prefix, by `octet_eq_self` at
 each octet. `strip_sound` shows the converse by `octet_eq_sound` at each
 octet.
@@ -1593,7 +1519,8 @@ Method comparison does not fold case. HTTP methods are case-sensitive, so
   — `Request` and `MkRequest`.
 - **Octet provider** —
   [Unsigned varints](../Encoding/Varint.ken.md)
-  — `Octet`, `octet_eq`, `octet_eq_self` and `octet_eq_sound`.
+  — `Octet`, `octet_eq`, and its laws `octet_eq_self`, `octet_eq_sound`,
+  `octets_eq_self` and `octets_eq_sound`.
 - **Comparison provider** —
   [Structural comparison](../../Core/Logic/Compare.ken.md)
   — `list_eq`.
@@ -1619,7 +1546,7 @@ Method comparison does not fold case. HTTP methods are case-sensitive, so
    existing carriers. Lookup is structural recursion on the table, and
    `strip_prefix` is structural recursion on the prefix. The proofs use
    `Refl`, `Proved`, `J`, `absurd`, `cong`, `sym`, `trans` and Varint's
-   two octet-equality laws.
+   four octet-equality laws.
 3. **Trusted-base delta.** Zero: all four laws have checked proof bodies,
    and the package adds no `Axiom`, postulate, primitive or foreign
    operation. Inherited trust from the prelude and the providers stays
