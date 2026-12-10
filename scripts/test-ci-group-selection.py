@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Changed-path, budget, and lane isolation controls for the real workspace map."""
+import importlib
 import json
+import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -144,7 +147,7 @@ class SelectionTests(unittest.TestCase):
         for seat in result["matrix"]["include"]:
             self.assertEqual(groups.accepts(result, (NESTED, "archived::buffer_n"),
                                            "rt_native_nested_outcome_order", seat),
-                             (seat["lane"], seat["pool"]) == ("language", "cli"))
+                             seat["lane"] == "language")
 
     def test_layer_module_directory_conflict_is_global(self):
         path = BUFFER + "/x.ken.md"
@@ -177,6 +180,73 @@ class SelectionTests(unittest.TestCase):
         self.assertTrue(fallback)
         self.assertGreater(wall, 2030)
         self.assertEqual(sum(count for _, _, count in groups_used), 13)
+
+    def test_full_uses_the_fallback_allocator_on_the_same_duration_basis(self):
+        targets = groups.metadata_targets(METADATA)[0]
+        # Same historical identities on both paths; the separate feature-only
+        # partition and newly discovered live tests are not terminal observations.
+        population = groups.timing_population(ROOT)
+        common = (targets.keys() & population.keys()) - groups.DEDICATED - {"ken-elaborator"}
+        observed = {binary: targets[binary] for binary in common}
+        weights, _ = groups.measured_weights(observed, dict.fromkeys(observed, "all"), population)
+        fallback, used, _ = groups.allocate(weights, fixed=7)
+        self.assertTrue(used)
+        full = groups.full(ROOT, "same observed population", observed)
+        self.assertEqual(full["matrix"], groups.matrix(fallback, catalog_unit=True))
+        self.assertEqual(len(full["matrix"]["include"]) + 7, 20)
+        self.assertEqual({s["pool"] for s in full["matrix"]["include"]}, {"mixed"})
+
+        planner = importlib.import_module("ci-duration-shard")
+        planned = {"language": [], "catalog": []}
+        for binary in common:
+            for name, _ in population[binary]:
+                lane = groups.test_lane(targets[binary][1], (binary, name))
+                planned[lane].append((f"{binary} {name}", binary, name))
+        with tempfile.TemporaryDirectory() as scratch:
+            for lane, live in planned.items():
+                seat = next(s for s in full["matrix"]["include"] if s["lane"] == lane)
+                suites = {}
+                for _, binary, name in live:
+                    suite = suites.setdefault(binary, {"binary-id": binary,
+                        "binary-name": targets[binary][1], "testcases": {}})
+                    suite["testcases"][name] = {"filter-match": {"status": "matches"}}
+                listing = Path(scratch) / "filtered.json"
+                listing.write_text(json.dumps({"rust-suites": suites, "test-count": len(live)}))
+                env = {**os.environ, "CI_GROUP_SELECTION": json.dumps(full),
+                       "CI_TIMING_SHARD": str(seat["shard"])}
+                command = [sys.executable, planner.__file__, str(listing), "--lane", lane]
+                result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr[:500])
+                assigned = json.loads(result.stdout)
+                self.assertFalse(assigned["fallbacks"])
+                self.assertEqual({tuple(row) for b in assigned["bins"] for row in b["tests"]},
+                                 {(binary, name) for _, binary, name in live})
+                self.assertAlmostEqual(math.fsum(b["seconds"] for b in assigned["bins"]),
+                                       math.fsum(weights[lane]), delta=0.007)
+                missing = subprocess.run(command, cwd=scratch, env=env, capture_output=True, text=True)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("invalid workspace duration basis", missing.stderr)
+
+    def test_invalid_shared_basis_does_not_fall_back(self):
+        basis = importlib.import_module("ci_workspace_duration_basis")
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            with self.assertRaisesRegex(SystemExit, "invalid workspace duration basis"):
+                groups.classify(root, [], METADATA)
+            path = root / basis.PATH
+            path.parent.mkdir(parents=True)
+            h, body = (ROOT / basis.PATH).read_bytes().split(b"\n", 1)
+            header = json.loads(h)
+            for key, value in [("terminal_count", 0), ("run_id", "1"), ("raw_sha256", [])]:
+                with self.subTest(key=key):
+                    path.write_bytes(json.dumps({**header, key: value}).encode() + b"\n" + body)
+                    with self.assertRaisesRegex(SystemExit, "invalid workspace duration basis"):
+                        basis.validate(path)
+            altered = body + body.splitlines(keepends=True)[0]
+            header["records_sha256"] = basis.sha256(altered)
+            path.write_bytes(json.dumps(header).encode() + b"\n" + altered)
+            with self.assertRaisesRegex(SystemExit, "duration rows do not match"):
+                basis.validate(path)
 
     def test_workspace_read_set_inventory_covers_observed_read_mechanisms(self):
         targets, closures, packages, crate_dirs, _ = groups.metadata_targets(METADATA)

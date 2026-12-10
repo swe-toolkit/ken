@@ -13,6 +13,7 @@ from ci_read_sets import (ROOTS, artifact_declarations, covers, executor_owners,
                           missing_reads, owners_for, read_inventory, valid_path, validate_consumer_membership,
                           validate_inventory)
 from ci_shard_lanes import binary_lane, test_lane
+from ci_workspace_duration_basis import PATH as DURATION_BASIS, read_workspace_durations
 
 z3 = importlib.import_module("ci-z3-relevant")
 projection = importlib.import_module("ci-strip-catalog")
@@ -22,10 +23,9 @@ PARITY = "ken-cli::rt_parity_native"
 WRITE = frozenset({"ken-cli::px8f_buffer_native", "ken-verify::px8f_write_partition"})
 DEDICATED = WRITE | {PARITY}
 POOLS = ("core", "cli", "catalog")
-FULL = (("language", "core", 4), ("language", "cli", 6), ("catalog", "catalog", 3))
-TIMINGS = "docs/program/evidence/ci-workspace-run-46853851813"
+WORKSPACE_SHARDS = 13
 GLOBAL = {"Cargo.toml", "Cargo.lock", "Dockerfile", ".github/workflows/ci.yml",
-          ".config/nextest.toml"}
+          ".config/nextest.toml", DURATION_BASIS.as_posix()}
 
 
 def pool(binary, identity):
@@ -57,11 +57,25 @@ def matrix(groups, catalog_unit):
     return {"include": seats}
 
 
-def allocate(weights, fixed):
+def proportional_groups(totals):
+    counts = dict.fromkeys(totals, 1)
+    while sum(counts.values()) < WORKSPACE_SHARDS:
+        lane = max(counts, key=lambda lane: (totals[lane] / (counts[lane] + 1), lane))
+        counts[lane] += 1
+    return lane_groups(counts)
+
+
+def lane_groups(counts):
+    return tuple((lane, "mixed", n) for lane, n in sorted(counts.items(), reverse=True))
+
+
+def allocate(weights, fixed, *, full=False):
     """Per-lane rounded budget, then rank, not a wall-time forecast."""
     totals = {lane: sum(values) for lane, values in weights.items() if values}
     if not totals:
         return (), False, 0
+    if full:
+        return proportional_groups(totals), False, 0
     counts = {lane: max(1, math.ceil(total / 1520)) for lane, total in totals.items()}
     while sum(counts.values()) > 10 - fixed:
         lane = max((lane for lane in counts if counts[lane] > 1),
@@ -70,18 +84,24 @@ def allocate(weights, fixed):
     projected = max(380 + max(totals[lane] / (4 * n), max(weights[lane]))
                     for lane, n in counts.items())
     fallback = projected > 2030
-    if fallback:
-        counts = {lane: 1 for lane in totals}
-        while sum(counts.values()) < 13:
-            lane = max(counts, key=lambda lane: (totals[lane] / (counts[lane] + 1), lane))
-            counts[lane] += 1
-    return tuple((lane, "mixed", n) for lane, n in sorted(counts.items(), reverse=True)), fallback, projected
+    groups = proportional_groups(totals) if fallback else lane_groups(counts)
+    return groups, fallback, projected
 
 
-def full(reason):
+def full(root, reason, targets=None):
+    # A classifier failure never narrows execution. Even without usable
+    # metadata, both lanes can be sized from the committed timing roster.
+    population = timing_population(root)
+    if targets is None:
+        targets = {binary: (package, target.removeprefix("bin/") if target else package, None)
+                   for binary in population for package, _, target in [binary.partition("::")]}
+    weights, _ = measured_weights(targets, dict.fromkeys(targets, "all"), population)
+    if set(weights) != {"language", "catalog"}:
+        raise SystemExit("full workspace duration evidence must size both lanes")
+    groups, _, _ = allocate(weights, fixed=7, full=True)
     return {"mode": "full", "reason": reason, "targets": None, "pools": list(POOLS),
             "parity": True, "write": sorted(WRITE), "z3": True, "fallback": False,
-            "matrix": matrix(FULL, catalog_unit=True)}
+            "matrix": matrix(groups, catalog_unit=True)}
 
 
 def metadata_targets(metadata):
@@ -207,20 +227,23 @@ def path_targets(paths, targets, closures, package_dirs, manifests, inventory, l
     return selected
 
 
-def measured_weights(root, targets, selection):
+def timing_population(root):
+    by_target = collections.defaultdict(list)
+    for identity, observations in read_workspace_durations(root).items():
+        binary, testcase = identity.split(" ", 1)
+        seconds, = observations.values()
+        by_target[binary].append((testcase, seconds))
+    if not by_target:
+        raise SystemExit("no committed workspace duration observations")
+    return by_target
+
+
+def measured_weights(targets, selection, by_target):
+    # Classification precedes the test build and live nextest listing. New
+    # targets get a sizing estimate here; the live planner still assigns every
+    # actual row, including rows added to existing targets since the evidence.
     weights = collections.defaultdict(list)
     pools = set()
-    by_target = collections.defaultdict(list)
-    for path in sorted((root / TIMINGS).glob("shard-*.json")):
-        artifact = z3.load(path)
-        for row in artifact["records"]:
-            binary_id, testcase = row["test_id"].split(" ", 1)
-            seconds = row["seconds"]
-            if not math.isfinite(seconds) or seconds < 0:
-                raise ValueError(f"invalid timing for {row['test_id']}")
-            by_target[binary_id].append((testcase, seconds))
-    if not by_target:
-        raise ValueError("no committed shard timing observations")
     default = statistics.median(sec for rows in by_target.values() for _, sec in rows)
     for binary_id, coverage in selection.items():
         if binary_id in DEDICATED:
@@ -241,10 +264,11 @@ def measured_weights(root, targets, selection):
 
 
 def classify(root, paths, metadata, *, verify_sources=True, base=None):
+    targets = None
     try:
+        targets, closures, package_dirs, dirs, manifests = metadata_targets(metadata)
         if not isinstance(paths, list) or not paths or not all(valid_path(p) for p in paths):
             raise ValueError("empty or malformed changed paths")
-        targets, closures, package_dirs, dirs, manifests = metadata_targets(metadata)
         inventory = read_inventory(root)
         for src, entries in inventory.items():
             if not (root / src).is_file():
@@ -266,7 +290,8 @@ def classify(root, paths, metadata, *, verify_sources=True, base=None):
             raise ValueError("no target reached")
         # Keep the changed-input classification distinct from the mandatory
         # untraced language rows; neither doc nor catalog inputs trigger Z3.
-        _, changed_pools = measured_weights(root, targets, selected) if selected else ({}, set())
+        population = timing_population(root)
+        _, changed_pools = measured_weights(targets, selected, population)
         parity = PARITY in selected
         write = sorted(WRITE & selected.keys())
         if not selected:
@@ -277,7 +302,7 @@ def classify(root, paths, metadata, *, verify_sources=True, base=None):
         untraced = read_exclusions(root)
         validate_exclusions(untraced, targets, layer, projection.excluded, binary_lane)
         selected.update(dict.fromkeys(untraced, "all"))
-        weights, pools = measured_weights(root, targets, selected) if selected else ({}, set())
+        weights, pools = measured_weights(targets, selected, population)
         if parity or write:
             pools.add("cli")
         groups, fallback, projected = allocate(weights, 5 * parity + 2 * z3_relevant)
@@ -286,7 +311,7 @@ def classify(root, paths, metadata, *, verify_sources=True, base=None):
                 "z3": z3_relevant, "fallback": fallback, "scoped_rank_seconds": projected,
                 "matrix": matrix(groups, catalog_unit="ken-elaborator" in selected)}
     except Exception as exc:
-        return full(f"{type(exc).__name__}: {exc}")
+        return full(root, f"{type(exc).__name__}: {exc}", targets)
 
 
 def main():
@@ -300,7 +325,7 @@ def main():
             raise ValueError("PR base required for directory membership")
         result = classify(Path.cwd(), changed, z3.load(metadata), base=base)
     except Exception as exc:
-        result = full(f"{type(exc).__name__}: {exc}")
+        result = full(Path.cwd(), f"{type(exc).__name__}: {exc}")
     seats = result["matrix"]["include"]
     lanes = collections.Counter(seat["lane"] for seat in seats)
     target_count = "all" if result["targets"] is None else len(result["targets"])

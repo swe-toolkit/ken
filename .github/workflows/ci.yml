@@ -108,8 +108,9 @@ jobs:
   # first waves debit the parity/Z3 jobs actually scheduled. The px8f and
   # tracker jobs wait for the first wave.
   # The publisher checks the 20-job cap and start times after classification.
-  # The workspace planner balances sums of per-test means from three timing
-  # runs, with binary, crate and global medians for unmeasured identities.
+  # Full mode uses the same proportional lane allocator as scoped fallback.
+  # The workspace planner uses the shared baseline weights, with medians for
+  # unmeasured identities. Each seat has exactly one checkout lane.
   #
   # Increment 8's 1,056s projected job wall did not predict the next landed
   # run: run 36348681380 measured shard walls of 610-1,190s (median 724s,
@@ -276,37 +277,9 @@ jobs:
           python3 scripts/ci-duration-shard.py project-filtered unfiltered-inventory.json inventory.json --lane "$CI_SHARD_LANE"
           phase_timestamp project-filtered end
           phase_timestamp planner start
-          # Three recent runs supply the per-test timing weights. The inventory
-          # baseline and reference are unchanged. Run 46853851813 also supplies
-          # the wall calibration for the projected fields.
+          # The classifier and planner use the same pinned untraced weights.
+          # Run 46853851813 remains wall calibration only.
           python3 scripts/ci-duration-shard.py inventory.json \
-            docs/program/evidence/ci-workspace-run-46814361913/shard-1.json \
-            docs/program/evidence/ci-workspace-run-46814361913/shard-2.json \
-            docs/program/evidence/ci-workspace-run-46814361913/shard-3.json \
-            docs/program/evidence/ci-workspace-run-46814361913/shard-4.json \
-            docs/program/evidence/ci-workspace-run-46814361913/shard-5.json \
-            docs/program/evidence/ci-workspace-run-46814361913/shard-6.json \
-            docs/program/evidence/ci-workspace-run-46814361913/shard-7.json \
-            docs/program/evidence/ci-workspace-run-46806625208/shard-1.json \
-            docs/program/evidence/ci-workspace-run-46806625208/shard-2.json \
-            docs/program/evidence/ci-workspace-run-46806625208/shard-3.json \
-            docs/program/evidence/ci-workspace-run-46806625208/shard-4.json \
-            docs/program/evidence/ci-workspace-run-46806625208/shard-5.json \
-            docs/program/evidence/ci-workspace-run-46806625208/shard-6.json \
-            docs/program/evidence/ci-workspace-run-46806625208/shard-7.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-1.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-2.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-3.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-4.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-5.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-6.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-7.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-8.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-9.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-10.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-11.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-12.json \
-            docs/program/evidence/ci-workspace-run-46853851813/shard-13.json \
             --objective sum-lpt --lane "$CI_SHARD_LANE" \
             --population-baseline \
             docs/program/evidence/ci-workspace-run-36419387050/inventory.json \
@@ -367,6 +340,7 @@ jobs:
       # partway through. It reorders the selection only; it never adds to or
       # removes from it, so the shard union is unchanged.
       - name: Test
+        timeout-minutes: 45
         run: >-
           scripts/run-ci-shard.sh
           "$(python3 -c 'import json; print(len(json.load(open("duration-filters/assignments.json"))["bins"][${{ matrix.shard }} - 1]["tests"]))')"

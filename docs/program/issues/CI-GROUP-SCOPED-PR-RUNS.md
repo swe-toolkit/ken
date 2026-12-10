@@ -82,7 +82,8 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
   hand row if it appears.
 - **Budget (Steward `evt_7hz1wat8q6wcr`, amended by Architect
   `evt_3tp23ehavyry6` and `evt_e403he5vwdb9`).** Full mode: 13 shards
-  (core 4, cli 6, catalog 3) plus 7 fixed jobs. Scoped mode: F counts
+  split by lane in proportion to test-seconds (the fallback allocator),
+  plus 7 fixed jobs. Scoped mode: F counts
   native parity as 5 only when the `rt_parity_native` target is
   selected and Z3 as 2 when its gate fires. N_lang = ceil(S_lang/1520)
   and N_cat = ceil(S_cat/1520), each at least 1 when that lane has rows,
@@ -142,6 +143,13 @@ origin: "Operator 2026-12-09: break the tests into logical groups, make each PR 
 - **AC-3 (measured).** One single-group PR under the new layout, with its
   run wall and queue waits reported against the last same-kind run under
   the 13-shard layout. The backstop run on main is green after it lands.
+- **AC-4 (stop 14, `evt_62fn0mbtvyf18`, `evt_5c9y9fhxqpzj3`).** Full mode
+  and scoped fallback use the same proportional allocator and duration
+  basis. Report all 13 candidate and baseline Test-step walls and both
+  realized lane splits. A Test wall over 40 minutes stops routing rather
+  than increasing the 45-minute Test timeout. Tracing stays on; live
+  progress is separate from terminal timing evidence. The one-run timing
+  snapshot goes stale as the test population moves; refresh is follow-up.
 
 ## Runtime audit residual
 
@@ -160,7 +168,7 @@ source scans do not establish absence of dynamically reached mechanisms.
 
 ## Hard stops
 
-§1a count 13 (next research trigger at 15; `evt_14gy7e34f4zqg`).
+§1a count 14 (next research trigger at 15; `evt_5m6qqpyhpgr9b`).
 At count 7 the next trigger was 9 (entry 7 ruled `evt_52gk3wcqhg39j`;
 Research advisory `evt_6qqzm0a7nrqk0`,
 closure ruling `evt_4cc92qvgw45`; count rulings `evt_pedzd15tby16`,
@@ -223,7 +231,12 @@ Symptom inventory:
 13. opaque `???(` entry discharged only on a group-kill witness printed
     before it — keyed on strace print order around a kill
 
-§1b count 13. Entries 3 to 13 share one predicate: the audit admits shapes
+14. e02a7be66 retrigger run 48585532494: catalog Test 11/13 and 13/13 still
+    running past the 45-minute rule under the read-audit tracer (shard 12
+    passed at 32m35s; untraced main baseline 26/42/41m); keyed on per-shard
+    traced wall time on hosted runners, never measured against a stated budget.
+
+§1b count 14. Entries 3 to 13 share one predicate: the audit admits shapes
 enumerated from observed output of a black-box tool, and that output varies
 along an axis the observer did not hold fixed (environment, tool version,
 cache state, print flags). A further vocabulary entry is not the fix;

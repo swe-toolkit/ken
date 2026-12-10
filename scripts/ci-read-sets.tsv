@@ -140,6 +140,7 @@ crates/ken-cli/tests/rt_native_bracket_body_once.rs	catalog/packages/	ken-cli::r
 crates/ken-cli/tests/rt_native_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_bytes_to_list
 crates/ken-cli/tests/rt_native_carried_bytes_primitive_operand.rs	catalog/packages/	ken-cli::rt_native_carried_bytes_primitive_operand
 crates/ken-cli/tests/rt_native_carried_response_match.rs	catalog/packages/	ken-cli::rt_native_carried_response_match
+crates/ken-cli/tests/rt_native_decision_normalization_transition.rs	catalog/packages/	ken-cli::rt_native_decision_normalization_transition
 crates/ken-cli/tests/rt_native_dynamic_match_nonscalar_arms.rs	catalog/packages/	ken-cli::rt_native_dynamic_match_nonscalar_arms
 crates/ken-cli/tests/rt_native_erased_omega_call_argument.rs	catalog/packages/	ken-cli::rt_native_erased_omega_call_argument
 crates/ken-cli/tests/rt_native_exitcode_failure_out_of_range.rs	catalog/packages/	ken-cli::rt_native_exitcode_failure_out_of_range
@@ -202,6 +203,8 @@ crates/ken-elaborator/src/erasure/performed_call_scrutinee_tests.rs	crates/ken-c
 crates/ken-elaborator/src/export.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/modules.rs	catalog/	-
 crates/ken-elaborator/src/modules.rs	catalog/packages/	ken-elaborator
+crates/ken-elaborator/src/omega_erasure.rs	catalog/packages/	ken-elaborator
+crates/ken-elaborator/src/omega_erasure.rs	crates/ken-cli/tests/fixtures/	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_lang_mod_catalog_evidence_frontier.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_cursor_import.rs	catalog/packages/Capability/Diagnostics/Core.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_cursor_import.rs	catalog/packages/Capability/Formatting/Doc.ken.md	ken-elaborator

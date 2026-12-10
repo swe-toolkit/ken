@@ -14,6 +14,9 @@ HEAD = "44f6075c234f092ed072ccb0a08c987944ee5e70"
 SHARD_COUNTS = (912, 912, 912, 913, 914, 914, 913, 230, 230, 232, 232, 231, 232)
 PATH = Path(f"docs/program/evidence/ci-workspace-run-{RUN}/duration-basis.jsonl")
 DERIVER = "scripts/ci_workspace_duration_basis.py"
+# To reproduce the snapshot, run the deriver at this commit.
+DERIVER_COMMIT = "41fb6125b8017781e3d173fb1ba8626615008609"
+DERIVER_SHA256 = "dbf4e35c1689bc6eff01b2b7d30c5df4b3607e1181a89d06a4af1e0885a108aa"
 RULE = "passed terminal records only; exclude all fallback estimates"
 RECORDS_SHA256 = "306108d9da2958d9c480501295f75ef86429e2f8c315ee00de3f8ec00f4bb649"
 RAW_SHA256 = (
@@ -44,9 +47,9 @@ def validate(path):
         if (h["run_id"], h["head"], h["shard_count"], h["terminal_count"], h["exclusion"],
             h["deriver"]["path"], h["deriver"]["sha256"]) != (
                 RUN, HEAD, len(SHARD_COUNTS), sum(SHARD_COUNTS), RULE, DERIVER,
-                sha256(Path(__file__).read_bytes())):
+                DERIVER_SHA256):
             raise ValueError("incorrect source or derivation provenance")
-        if not re.fullmatch(r"[0-9a-f]{40}", h["deriver"]["commit"]):
+        if h["deriver"]["commit"] != DERIVER_COMMIT:
             raise ValueError("invalid derivation commit")
         if tuple(h["raw_sha256"]) != RAW_SHA256:
             raise ValueError("incorrect raw artifact SHA-256 list in shard order")

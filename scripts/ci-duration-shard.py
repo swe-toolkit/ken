@@ -5,6 +5,7 @@ import glob
 import json
 import math
 import os
+from pathlib import Path
 import re
 import statistics
 import subprocess
@@ -12,12 +13,13 @@ import sys
 import warnings
 
 import ci_workspace_timings
+from ci_workspace_duration_basis import read_workspace_durations
 from ci_formatter_corpus import FORMATTER_CORPUS_TESTS
 from ci_shard_lanes import SHARD_LANES, SHARD_LANES_BY_MODE, binary_lane, has_catalog_module_rows, test_lane
 import ci_group_selection as scoped
 
 
-N = 13
+N = scoped.WORKSPACE_SHARDS
 # Use the plain quadratic convex marginal cost, without fitting its power to
 # the A/B exploratory scores or the 90s target.
 WALL_BALANCE_POWER = 2.0
@@ -637,7 +639,13 @@ def bounded_groups(items, cost, budget, oversized):
         yield group
 
 
-def run_filtersets(planned, filter_file):
+# Nextest reports live outcomes before Summary and its final roster after
+# Summary. Prefix the former for humans; only the latter certify completeness.
+LIVE_OUTCOME = re.compile(r"^\s*(?:PASS|FAIL)\s+\[\s*[0-9.]+s\]\s+(?![\s(])(?P<test_id>\S+ \S.*)$")
+NEXTTEST_SUMMARY = re.compile(r"^\s*Summary\s+\[\s*[0-9.]+s\]\s+")
+
+
+def run_filtersets(planned, filter_file, live_progress=False):
     with open(filter_file, encoding="utf-8") as file:
         chunks = json.load(file)
     filters = []
@@ -664,24 +672,26 @@ def run_filtersets(planned, filter_file):
     ))
     command = [
         "cargo", "nextest", "run", "--workspace", "--locked",
-        "--status-level", "none", "--final-status-level", "pass", "--color", "never",
+        "--status-level", "pass" if live_progress else "none",
+        "--final-status-level", "pass", "--color", "never",
     ]
     result = 0
     for batch in batches:
         sibling_ids = all_ids.difference(*(identities for _, _, identities in batch))
         args = [arg for expression, _, _ in batch for arg in ("-E", expression)]
-        if not sibling_ids:
-            status = subprocess.call(command + args)
+        if sibling_ids or live_progress:
+            status = run_filter_batch(command + args, sibling_ids, live_progress)
         else:
-            status = run_filter_batch(command + args, sibling_ids)
+            status = subprocess.call(command + args)
         # Continue through all disjoint groups even on red and keep the
         # first failure (with shell-compatible signal status).
         result = result or (128 - status if status < 0 else status)
     return result
 
 
-def run_filter_batch(command, sibling_ids):
+def run_filter_batch(command, sibling_ids, live_progress=False):
     unexpected_terminal = False
+    final_roster = not live_progress
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
         for raw in child.stdout:
             line = raw.decode("utf-8", errors="surrogateescape").rstrip("\r\n")
@@ -693,6 +703,13 @@ def run_filter_batch(command, sibling_ids):
             match = ci_workspace_timings.TERMINAL_LINE.fullmatch(line)
             if match is not None and match.group("test_id").strip() in sibling_ids:
                 unexpected_terminal = True
+            if not final_roster:
+                if NEXTTEST_SUMMARY.match(line):
+                    final_roster = True
+                elif (progress := match or LIVE_OUTCOME.fullmatch(line)) is not None:
+                    if progress.group("test_id").strip() in sibling_ids:
+                        unexpected_terminal = True
+                    raw = b"CI_TEST_PROGRESS " + raw.lstrip()
             sys.stdout.buffer.write(raw)
             sys.stdout.buffer.flush()
         result = child.wait()
@@ -707,7 +724,7 @@ def main():
     seat = (selection["matrix"]["include"][int(os.environ["CI_TIMING_SHARD"]) - 1]
             if selection is not None else None)
     if len(sys.argv) == 4 and sys.argv[1] == "run-filtersets":
-        raise SystemExit(run_filtersets(int(sys.argv[2]), sys.argv[3]))
+        raise SystemExit(run_filtersets(int(sys.argv[2]), sys.argv[3], live_progress=selection is not None))
     if len(sys.argv) >= 4 and sys.argv[1] == "project-filtered":
         options = sys.argv[4:]
         skip = "--skip-formatter-corpus" in options
@@ -730,6 +747,7 @@ def main():
         validate_plan(sys.argv[2], int(sys.argv[3]), sys.argv[4])
         return
     arguments = sys.argv[1:]
+    first_option = 1 if selection is not None else 2
     output = None
     wall_calibration = None
     wall_calibration_artifacts = None
@@ -740,19 +758,19 @@ def main():
     lane = None
     if "--mode" in arguments:
         option = arguments.index("--mode")
-        if option < 2 or option + 1 >= len(arguments) or arguments[option + 1] not in SHARD_LANES_BY_MODE:
+        if option < first_option or option + 1 >= len(arguments) or arguments[option + 1] not in SHARD_LANES_BY_MODE:
             raise SystemExit("--mode must follow timing files and name full or catalog-only")
         mode = arguments[option + 1]
         del arguments[option : option + 2]
     if "--lane" in arguments:
         option = arguments.index("--lane")
-        if option < 2 or option + 1 >= len(arguments) or arguments[option + 1] not in SHARD_LANES:
+        if option < first_option or option + 1 >= len(arguments) or arguments[option + 1] not in SHARD_LANES:
             raise SystemExit("--lane must follow timing files and name language or catalog")
         lane = arguments[option + 1]
         del arguments[option : option + 2]
     if "--objective" in arguments:
         option = arguments.index("--objective")
-        if option < 2 or option + 1 >= len(arguments):
+        if option < first_option or option + 1 >= len(arguments):
             raise SystemExit("--objective must follow timing files and name an objective")
         objective = arguments[option + 1]
         if objective not in WORKSPACE_OBJECTIVES:
@@ -760,7 +778,7 @@ def main():
         del arguments[option : option + 2]
     if "--population-reference" in arguments:
         option = arguments.index("--population-reference")
-        if option < 2 or option + 1 >= len(arguments):
+        if option < first_option or option + 1 >= len(arguments):
             raise SystemExit(
                 "--population-reference must follow timing files and name an inventory"
             )
@@ -768,7 +786,7 @@ def main():
         del arguments[option : option + 2]
     if "--population-baseline" in arguments:
         option = arguments.index("--population-baseline")
-        if option < 2 or option + 1 >= len(arguments):
+        if option < first_option or option + 1 >= len(arguments):
             raise SystemExit(
                 "--population-baseline must follow timing files and name an inventory"
             )
@@ -776,7 +794,7 @@ def main():
         del arguments[option : option + 2]
     if "--wall-calibration-artifacts" in arguments:
         option = arguments.index("--wall-calibration-artifacts")
-        if option < 2 or option + 1 >= len(arguments):
+        if option < first_option or option + 1 >= len(arguments):
             raise SystemExit(
                 "--wall-calibration-artifacts must follow timing files and name a directory"
             )
@@ -787,13 +805,13 @@ def main():
         del arguments[option : option + 2]
     if "--wall-calibration" in arguments:
         option = arguments.index("--wall-calibration")
-        if option < 2 or option + 1 >= len(arguments):
+        if option < first_option or option + 1 >= len(arguments):
             raise SystemExit("--wall-calibration must follow timing files and name a TSV")
         wall_calibration = arguments[option + 1]
         del arguments[option : option + 2]
     if "--output-dir" in arguments:
         option = arguments.index("--output-dir")
-        if option != len(arguments) - 2 or option < 2:
+        if option != len(arguments) - 2 or option < first_option:
             raise SystemExit("--output-dir must follow at least one timing file")
         output = arguments[-1]
         arguments = arguments[:-2]
@@ -801,9 +819,11 @@ def main():
         raise SystemExit("--wall-calibration-artifacts requires --wall-calibration")
     if (population_baseline is not None or population_reference is not None) and output is None:
         raise SystemExit("population inventory options require --output-dir")
-    if len(arguments) < 2:
+    # A classified run uses exactly the shared basis, never the historical
+    # positional weights accepted by standalone replays.
+    if (selection is not None and len(arguments) != 1) or (selection is None and len(arguments) < 2):
         raise SystemExit(
-            "usage: ci-duration-shard.py INVENTORY TIMING... "
+            "usage: ci-duration-shard.py INVENTORY [TIMING... for standalone replays] "
             "[--population-baseline INVENTORY] [--population-reference INVENTORY] "
             "[--wall-calibration TSV [--wall-calibration-artifacts DIR]] "
             f"[--objective {'|'.join(WORKSPACE_OBJECTIVES)}] [--output-dir DIR]"
@@ -811,13 +831,16 @@ def main():
     inventory = json.load(open(arguments[0]))
     timing_paths = arguments[1:]
     source_shards = {}
-    samples = read_duration_sources(timing_paths, source_shards)
+    samples = (read_workspace_durations(Path.cwd(), source_shards) if selection is not None
+               else read_duration_sources(timing_paths, source_shards))
     durations = {
         test_id: SOURCE_AGGREGATE(observations.values())
         for test_id, observations in samples.items()
     }
     # The calibration does not add any sources to the per-test weights.
     calibration_paths = wall_calibration_artifacts or timing_paths
+    if wall_calibration is not None and not calibration_paths:
+        raise SystemExit("wall calibration requires a separate calibration artifact directory")
     wall_model = (
         fit_workspace_wall_model(calibration_paths, wall_calibration)
         if wall_calibration is not None else None
