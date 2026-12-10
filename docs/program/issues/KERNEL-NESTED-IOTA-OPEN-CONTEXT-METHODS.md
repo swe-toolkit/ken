@@ -83,8 +83,14 @@ and none accepts a false term.
   28053, 28394, 28683, 31218) one by one, not by assumption.
 - **A5.** Record a per-site classification of the remaining
   `Context::new()` uses in inductive.rs: :122, 1047, 1259, 1415, 1548,
-  1578, 1624-5, 1720, 1782-3. `classify` at :673 and :748 must run on
-  closed, declaration-time constructor domains.
+  1578, 1624-5, 1720, 1782-3. :1548, :1720 and :1782-3 move to the
+  threaded ctx; the type side passes the empty context. Each unchanged
+  site outside the threaded set is either exact-or-empty with its Err
+  propagated and never defaulted, or builds a real ctx (:1047). The two
+  `classify` sites :673 and :748 are recorded as pre-existing fail-closed
+  residuals, with probe receipts a5-{base,probe}.log. They go to
+  `KERNEL-FIELD-DOMAIN-SORT-IN-TELESCOPE` (Architect amendment
+  `evt_ccg49k2d9jf`, replacing the closed-domain premise).
 - **A6.** Name the kernel and elaborator targets run. Full CI is green on
   the exact candidate.
 
