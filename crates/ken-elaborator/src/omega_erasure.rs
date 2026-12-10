@@ -22,7 +22,7 @@ fn infer_node(env: &GlobalEnv, ctx: &Context, t: &Term) -> Result<Term, KernelEr
     }
 }
 
-/// `inductive::method_type` infers the motive when it builds a nested
+/// `inductive::method_type_in` infers the motive when it builds a nested
 /// (All-lift) IH type. A normalized body's motive is a bare λ, so retry with a
 /// re-ascribed copy. The kernel checks the ascription, so the hint can refuse
 /// but never admit; the copy only supplies the expected method type, and the
@@ -36,11 +36,11 @@ pub(crate) fn method_type_node(
     params: &[Term],
     level_args: &[Level],
 ) -> Result<Term, KernelError> {
-    match ken_kernel::inductive::method_type(env, ind, k, motive, params, level_args) {
+    match ken_kernel::inductive::method_type_in(env, ctx, ind, k, motive, params, level_args) {
         Err(KernelError::Msg(reason)) if reason.contains("cannot infer an introduction form") => {
             let inner = reascribe_motives(env, &mut ctx.clone(), motive)?;
             let hinted = ascribe_motive(env, &mut ctx.clone(), inner)?;
-            ken_kernel::inductive::method_type(env, ind, k, &hinted, params, level_args)
+            ken_kernel::inductive::method_type_in(env, ctx, ind, k, &hinted, params, level_args)
         }
         other => other,
     }

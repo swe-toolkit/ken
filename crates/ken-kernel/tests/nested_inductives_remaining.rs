@@ -826,3 +826,86 @@ fn nested_recursive_host_composes_method_lift_and_iota() {
     .expect("composed nested-former iota term is generated");
     assert_eq!(whnf(&env, &Context::new(), &eliminator), scrutinee);
 }
+
+/// Build an eliminator with an explicit, independently constructed All domain.
+/// `k : Bool` is free in the ascribed motive even though its result type
+/// reduces to Bool. The nested method consumes the evidence in a checked let.
+fn open_list_tree_eliminator() -> (GlobalEnv, Context, Term, Term) {
+    use ken_kernel::AllSupportSort;
+
+    let mut env = GlobalEnv::new();
+    let boolean = former(declare_bool(&mut env));
+    let list = declare_list(&mut env);
+    let tree = declare_inductive(&mut env, |tree| InductiveSpec {
+        level_params: vec![],
+        params: vec![],
+        indices: vec![],
+        level: Level::zero(),
+        constructors: vec![
+            CtorSpec { args: vec![], target_indices: vec![] },
+            CtorSpec {
+                args: vec![Term::app(former(list), former(tree))],
+                target_indices: vec![],
+            },
+        ],
+    }).expect("nested tree");
+    let result_family = declare_def(
+        &mut env, vec![], Term::pi(boolean.clone(), ty0()),
+        Term::lam(boolean.clone(), boolean.clone()),
+    ).expect("type family depending on the outer argument syntactically");
+    let tree_type = former(tree);
+    let list_tree = Term::app(former(list), tree_type.clone());
+    let mut ctx = Context::new();
+    ctx.push(boolean.clone());
+    let motive = Term::Ascript(
+        Box::new(Term::lam(tree_type.clone(), Term::app(
+            Term::const_(result_family, vec![]), Term::var(1),
+        ))),
+        Box::new(Term::pi(tree_type.clone(), ty0())),
+    );
+    let support = env.all_support(list, 0, AllSupportSort::Type).expect("List All support");
+    let evidence = Term::app(
+        app2(Term::indformer(support, vec![Level::zero()]), tree_type.clone(), weaken(&motive, 1)),
+        Term::var(0),
+    );
+    let branch_method = Term::lam(list_tree, Term::lam(evidence.clone(), Term::Let {
+        ty: Box::new(weaken(&evidence, 1)),
+        val: Box::new(Term::var(0)),
+        body: Box::new(Term::var(3)),
+    }));
+    let nil = constructor(env.inductive(list).unwrap().constructors[0].id);
+    let branch = constructor(env.inductive(tree).unwrap().constructors[1].id);
+    let elim = Term::Elim {
+        fam: tree,
+        level_args: vec![],
+        params: vec![],
+        motive: Box::new(motive),
+        methods: vec![Term::var(0), branch_method],
+        indices: vec![],
+        scrut: Box::new(Term::app(branch, Term::app(nil, tree_type))),
+    };
+    (env, ctx, boolean, elim)
+}
+
+#[test]
+fn open_nested_motive_infers_before_method_type_drops_context() {
+    // Durable invariant (14 §3.2). MEASURED: infer_elim accepts the checked
+    // motive and the independently built All domain in the same telescope.
+    // CLAIMED: a free motive variable survives method-type construction.
+    // THE GAP: one unindexed List carrier and a Type-valued motive.
+    let (env, ctx, boolean, elim) = open_list_tree_eliminator();
+    let inferred = infer(&env, &ctx, &elim).expect("open nested eliminator infers");
+    assert!(ken_kernel::convert_type(&env, &ctx, &inferred, &boolean));
+}
+
+#[test]
+fn open_nested_motive_iota_converts_to_the_captured_value() {
+    // Durable invariant (14 §7.8). MEASURED: conversion at Bool reduces the
+    // nested eliminator to k (so proof irrelevance cannot answer for iota).
+    // CLAIMED: demanded Former evidence is constructed in the open context.
+    // THE GAP: this consumes one List lift; it is not a Pi or Sigma lift pin.
+    let (env, ctx, boolean, elim) = open_list_tree_eliminator();
+    let normal_head = whnf(&env, &ctx, &elim);
+    assert!(ken_kernel::convert(&env, &ctx, &boolean, &elim, &Term::var(0)),
+        "open nested iota must reduce to k, got {normal_head:?}");
+}

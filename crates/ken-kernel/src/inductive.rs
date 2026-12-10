@@ -1450,9 +1450,34 @@ fn guest_params_from_shape(
     }
 }
 
+/// Cache the sort of the original motive, in its own context. Weakening the
+/// motive under new binders does not change its sort.
+struct MotiveLeafSort<'a> {
+    env: &'a GlobalEnv,
+    ctx: &'a Context,
+    ind: &'a InductiveDecl,
+    level_args: &'a [Level],
+    params: &'a [Term],
+    motive: &'a Term,
+    sort: std::cell::OnceCell<Sort>,
+}
+
+impl MotiveLeafSort<'_> {
+    fn get(&self) -> KernelResult<&Sort> {
+        if let Some(sort) = self.sort.get() {
+            return Ok(sort);
+        }
+        let sort = infer_motive_level(
+            self.env, self.ctx, self.ind, self.level_args, self.params, self.motive,
+        )?;
+        Ok(self.sort.get_or_init(|| sort))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn intrinsic_former_lift_type(
     env: &GlobalEnv,
+    leaf: &MotiveLeafSort<'_>,
     former: GlobalId,
     former_level_args: &[Level],
     arguments: &[RecursiveFormerArgument],
@@ -1460,12 +1485,11 @@ fn intrinsic_former_lift_type(
     motive: &Term,
     d: GlobalId,
     parameter_count: usize,
-    guest_level_args: &[Level],
 ) -> KernelResult<Term> {
     let former_decl = env.inductive(former).ok_or_else(|| {
         unsupported_recursive_shape("intrinsic All lift lost its host declaration")
     })?;
-    let guest_decl = env.inductive(d).ok_or_else(|| {
+    env.inductive(d).ok_or_else(|| {
         unsupported_recursive_shape("intrinsic All lift lost its guest declaration")
     })?;
     if arguments.len() < former_decl.params.len() {
@@ -1473,7 +1497,7 @@ fn intrinsic_former_lift_type(
             "intrinsic All lift is under-saturated",
         ));
     }
-    let guest_params = arguments
+    arguments
         .iter()
         .find_map(|argument| {
             argument.shape.as_deref().and_then(|shape| {
@@ -1481,14 +1505,7 @@ fn intrinsic_former_lift_type(
             })
         })
         .ok_or_else(|| unsupported_recursive_shape("intrinsic All lift has no guest path"))?;
-    let leaf_sort = infer_motive_level(
-        env,
-        &Context::new(),
-        guest_decl,
-        guest_level_args,
-        &guest_params,
-        motive,
-    )?;
+    let leaf_sort = leaf.get()?;
     let actual_arguments = arguments
         .iter()
         .map(|argument| argument.term.clone())
@@ -1505,15 +1522,15 @@ fn intrinsic_former_lift_type(
         }
         let predicate_body = structured_lift_type(
             env,
+            leaf,
             shape,
             &weaken(&argument.term, 1),
             &Term::var(0),
             &weaken(motive, 1),
             d,
             parameter_count,
-            guest_level_args,
         )?;
-        let predicate_sort = recursive_shape_sort(env, shape, &leaf_sort)?;
+        let predicate_sort = recursive_shape_sort(env, shape, leaf_sort)?;
         let support_sort = match predicate_sort {
             Sort::Type(_) => AllSupportSort::Type,
             Sort::Omega(_) => AllSupportSort::Omega,
@@ -1541,12 +1558,14 @@ fn intrinsic_former_lift_type(
 /// Expose exactly one Π layer at a time until the retained skeleton's group is
 /// complete. A codomain may reveal the next layer only after δ/β reduction, so
 /// a single WHNF followed by a syntactic [`peel_pi`] can under-count the group.
-fn whnf_pi_spine(env: &GlobalEnv, field_type: &Term, expected_domains: usize) -> (Vec<Term>, Term) {
+fn whnf_pi_spine(env: &GlobalEnv, ctx: &Context, field_type: &Term, expected_domains: usize) -> (Vec<Term>, Term) {
     let mut actual_domains = Vec::with_capacity(expected_domains);
     let mut actual_body = field_type.clone();
+    let mut spine_ctx = ctx.clone();
     while actual_domains.len() < expected_domains {
-        match whnf(env, &Context::new(), &actual_body) {
+        match whnf(env, &spine_ctx, &actual_body) {
             Term::Pi(domain, body) => {
+                spine_ctx.push((*domain).clone());
                 actual_domains.push(*domain);
                 actual_body = *body;
             }
@@ -1567,13 +1586,13 @@ fn whnf_pi_spine(env: &GlobalEnv, field_type: &Term, expected_domains: usize) ->
 /// canonical representative of conversion.
 fn structured_lift_type(
     env: &GlobalEnv,
+    leaf: &MotiveLeafSort<'_>,
     shape: &RecursiveShape,
     field_type: &Term,
     value: &Term,
     motive: &Term,
     d: GlobalId,
     parameter_count: usize,
-    guest_level_args: &[Level],
 ) -> KernelResult<Term> {
     let field_type = whnf(env, &Context::new(), field_type);
     match shape {
@@ -1589,7 +1608,7 @@ fn structured_lift_type(
             }
         }
         RecursiveShape::Pi { domains, body } => {
-            let (actual_domains, actual_body) = whnf_pi_spine(env, &field_type, domains.len());
+            let (actual_domains, actual_body) = whnf_pi_spine(env, &Context::new(), &field_type, domains.len());
             if actual_domains.len() != domains.len() {
                 return Err(unsupported_recursive_shape(
                     "Pi lift skeleton and normalized field arity disagree",
@@ -1602,13 +1621,13 @@ fn structured_lift_type(
             }
             let mut lifted = structured_lift_type(
                 env,
+                leaf,
                 body,
                 &actual_body,
                 &applied_value,
                 &weaken(motive, binder_count as i64),
                 d,
                 parameter_count,
-                guest_level_args,
             )?;
             for domain in actual_domains.into_iter().rev() {
                 lifted = Term::pi(domain, lifted);
@@ -1628,13 +1647,13 @@ fn structured_lift_type(
                 .map(|shape| {
                     structured_lift_type(
                         env,
+                        leaf,
                         shape,
                         &actual_domain,
                         &first_value,
                         motive,
                         d,
                         parameter_count,
-                        guest_level_args,
                     )
                 })
                 .transpose()?;
@@ -1644,13 +1663,13 @@ fn structured_lift_type(
                 .map(|shape| {
                     structured_lift_type(
                         env,
+                        leaf,
                         shape,
                         &second_type,
                         &second_value,
                         motive,
                         d,
                         parameter_count,
-                        guest_level_args,
                     )
                 })
                 .transpose()?;
@@ -1692,6 +1711,7 @@ fn structured_lift_type(
                 .collect::<Vec<_>>();
             intrinsic_former_lift_type(
                 env,
+                leaf,
                 *former,
                 &actual_former_level_args,
                 &actual_arguments,
@@ -1699,14 +1719,16 @@ fn structured_lift_type(
                 motive,
                 d,
                 parameter_count,
-                guest_level_args,
             )
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn structured_lift_term(
     env: &GlobalEnv,
+    ctx: &Context,
+    leaf: &MotiveLeafSort<'_>,
     shape: &RecursiveShape,
     field_type: &Term,
     value: &Term,
@@ -1717,7 +1739,7 @@ fn structured_lift_term(
     level_args: &[Level],
     params: &[Term],
 ) -> KernelResult<Term> {
-    let field_type = whnf(env, &Context::new(), field_type);
+    let field_type = whnf(env, ctx, field_type);
     match shape {
         RecursiveShape::Direct { .. } => {
             let (head, arguments) = peel_app(&field_type);
@@ -1739,7 +1761,7 @@ fn structured_lift_term(
             }
         }
         RecursiveShape::Pi { domains, body } => {
-            let (actual_domains, actual_body) = whnf_pi_spine(env, &field_type, domains.len());
+            let (actual_domains, actual_body) = whnf_pi_spine(env, ctx, &field_type, domains.len());
             if actual_domains.len() != domains.len() {
                 return Err(unsupported_recursive_shape(
                     "Pi lifted term skeleton and normalized field arity disagree",
@@ -1750,8 +1772,12 @@ fn structured_lift_term(
             for binder in 0..binder_count {
                 applied_value = Term::app(applied_value, Term::var(binder_count - 1 - binder));
             }
+            let mut inner = ctx.clone();
+            inner.extend_tel(&actual_domains);
             let mut lifted = structured_lift_term(
                 env,
+                &inner,
+                leaf,
                 body,
                 &actual_body,
                 &applied_value,
@@ -1779,13 +1805,15 @@ fn structured_lift_term(
                     "Sigma lifted term skeleton no longer has a normalized Sigma field",
                 ));
             };
-            let first_value = normalize(env, &Context::new(), &Term::proj1(value.clone()));
-            let second_value = normalize(env, &Context::new(), &Term::proj2(value.clone()));
+            let first_value = normalize(env, ctx, &Term::proj1(value.clone()));
+            let second_value = normalize(env, ctx, &Term::proj2(value.clone()));
             let first = domain
                 .as_deref()
                 .map(|shape| {
                     structured_lift_term(
                         env,
+                        ctx,
+                        leaf,
                         shape,
                         &actual_domain,
                         &first_value,
@@ -1804,6 +1832,8 @@ fn structured_lift_term(
                 .map(|shape| {
                     structured_lift_term(
                         env,
+                        ctx,
+                        leaf,
                         shape,
                         &second_type,
                         &second_value,
@@ -1854,6 +1884,8 @@ fn structured_lift_term(
                 .collect::<Vec<_>>();
             intrinsic_former_lift_term(
                 env,
+                ctx,
+                leaf,
                 *former,
                 &actual_former_level_args,
                 &actual_arguments,
@@ -1872,6 +1904,8 @@ fn structured_lift_term(
 #[allow(clippy::too_many_arguments)]
 fn single_all_lift_term(
     env: &GlobalEnv,
+    ctx: &Context,
+    leaf: &MotiveLeafSort<'_>,
     former: GlobalId,
     former_level_args: &[Level],
     arguments: &[RecursiveFormerArgument],
@@ -1905,13 +1939,13 @@ fn single_all_lift_term(
         .collect::<Vec<_>>();
     let predicate_body = structured_lift_type(
         env,
+        leaf,
         parameter_shape,
         &weaken(&arguments[parameter].term, 1),
         &Term::var(0),
         &weaken(motive, 1),
         d,
         parameter_count,
-        d_level_args,
     )?;
     let predicate = Term::lam(arguments[parameter].term.clone(), predicate_body);
     let mut source_type = Term::indformer(former, former_level_args.to_vec());
@@ -1950,8 +1984,9 @@ fn single_all_lift_term(
     let mut host_methods = Vec::with_capacity(former_decl.constructors.len());
     for (constructor_index, constructor) in former_decl.constructors.iter().enumerate() {
         let host_recursive = recursive_shapes(env, constructor, former, former_decl.params.len())?;
-        let host_method_type = method_type(
+        let host_method_type = method_type_in(
             env,
+            ctx,
             former_decl,
             constructor_index,
             &host_motive,
@@ -1967,6 +2002,8 @@ fn single_all_lift_term(
                 "All host method binder count disagrees with its shape",
             ));
         }
+        let mut method_ctx = ctx.clone();
+        method_ctx.extend_tel(&method_domains);
         let mut evidence = Vec::new();
         for position in 0..field_count {
             let carrier_target = position + former_decl.params.len() - 1 - parameter;
@@ -2004,6 +2041,8 @@ fn single_all_lift_term(
             };
             evidence.push(structured_lift_term(
                 env,
+                &method_ctx,
+                leaf,
                 &shape,
                 &field_type,
                 &Term::var(ih_count + field_count - 1 - position),
@@ -2042,7 +2081,7 @@ fn single_all_lift_term(
         for domain in method_domains.into_iter().rev() {
             body = Term::lam(domain, body);
         }
-        crate::check::check(env, &Context::new(), &body, &host_method_type)?;
+        crate::check::check(env, ctx, &body, &host_method_type)?;
         host_methods.push(body);
     }
     Ok(Term::Elim {
@@ -2059,6 +2098,8 @@ fn single_all_lift_term(
 #[allow(clippy::too_many_arguments)]
 fn intrinsic_former_lift_term(
     env: &GlobalEnv,
+    ctx: &Context,
+    leaf: &MotiveLeafSort<'_>,
     former: GlobalId,
     former_level_args: &[Level],
     arguments: &[RecursiveFormerArgument],
@@ -2070,10 +2111,10 @@ fn intrinsic_former_lift_term(
     d_level_args: &[Level],
     d_params: &[Term],
 ) -> KernelResult<Term> {
-    let guest = env
+    env
         .inductive(d)
         .ok_or_else(|| unsupported_recursive_shape("intrinsic All term lost guest declaration"))?;
-    let guest_params = arguments
+    arguments
         .iter()
         .find_map(|argument| {
             argument.shape.as_deref().and_then(|shape| {
@@ -2081,22 +2122,17 @@ fn intrinsic_former_lift_term(
             })
         })
         .ok_or_else(|| unsupported_recursive_shape("intrinsic All term has no guest path"))?;
-    let leaf_sort = infer_motive_level(
-        env,
-        &Context::new(),
-        guest,
-        d_level_args,
-        &guest_params,
-        motive,
-    )?;
+    let leaf_sort = leaf.get()?;
     let mut components = Vec::new();
     for (parameter, argument) in arguments.iter().enumerate() {
         let Some(shape) = argument.shape.as_deref() else {
             continue;
         };
-        let predicate_sort = recursive_shape_sort(env, shape, &leaf_sort)?;
+        let predicate_sort = recursive_shape_sort(env, shape, leaf_sort)?;
         components.push(single_all_lift_term(
             env,
+            ctx,
+            leaf,
             former,
             former_level_args,
             arguments,
@@ -2143,6 +2179,22 @@ pub fn method_type(
     params: &[Term],
     level_args: &[Level],
 ) -> KernelResult<Term> {
+    method_type_in(env, &Context::new(), ind, k, motive, params, level_args)
+}
+
+/// Build a method type for a motive and parameters scoped in `ctx`.
+pub fn method_type_in(
+    env: &GlobalEnv,
+    ctx: &Context,
+    ind: &InductiveDecl,
+    k: usize,
+    motive: &Term,
+    params: &[Term],
+    level_args: &[Level],
+) -> KernelResult<Term> {
+    let leaf = MotiveLeafSort {
+        env, ctx, ind, level_args, params, motive, sort: std::cell::OnceCell::new(),
+    };
     let c = &ind.constructors[k];
     let m = ind.params.len();
     let n = c.args.len();
@@ -2201,13 +2253,13 @@ pub fn method_type(
         let field_value = Term::var(n - 1 - pos + j);
         let ih_ty = structured_lift_type(
             env,
+            &leaf,
             &rec[j].shape,
             &field_type,
             &field_value,
             &weaken(motive, (n + j) as i64),
             ind.id,
             m,
-            level_args,
         )?;
         ty = Term::pi(ih_ty, ty);
     }
@@ -2300,6 +2352,25 @@ pub fn iota_reduct(
     methods: &[Term],
     ctor_all_args: &[Term],
 ) -> KernelResult<Term> {
+    iota_reduct_in(env, &Context::new(), ind, k, level_args, params, motive, methods, ctor_all_args)
+}
+
+/// Reduce a constructor-headed eliminator scoped in `ctx`.
+#[allow(clippy::too_many_arguments)]
+pub fn iota_reduct_in(
+    env: &GlobalEnv,
+    ctx: &Context,
+    ind: &InductiveDecl,
+    k: usize,
+    level_args: &[Level],
+    params: &[Term],
+    motive: &Term,
+    methods: &[Term],
+    ctor_all_args: &[Term],
+) -> KernelResult<Term> {
+    let leaf = MotiveLeafSort {
+        env, ctx, ind, level_args, params, motive, sort: std::cell::OnceCell::new(),
+    };
     let c = &ind.constructors[k];
     let m = ind.params.len();
     let n = c.args.len();
@@ -2371,6 +2442,8 @@ pub fn iota_reduct(
         );
         ihs.push(structured_lift_term(
             env,
+            ctx,
+            &leaf,
             &argument.shape,
             &field_type,
             &ctor_args[pos],
