@@ -48,6 +48,7 @@ class Fixtures(unittest.TestCase):
         catalog = ("fixture::cat_bin", "catalog_row")
         native = [("ken-cli::rt_parity_native", arm) for arm in sorted(REQUIRED_RT_PARITY_ARMS)]
         projected = [language, *CATALOG_MODULE_ROWS, *native]
+        run_id = 123
         with tempfile.TemporaryDirectory() as temporary:
             for index, visible, row in ((1, projected, language), (2, projected + [catalog], catalog)):
                 artifact = Path(temporary) / "realized-shards" / f"realized-shard-{index}"
@@ -56,13 +57,14 @@ class Fixtures(unittest.TestCase):
                                           ("inventory.json", {row}), (f"selected-{index}.json", {row})):
                     (artifact / filename).write_text(json.dumps(listing(visible, matches)))
                 (artifact / "workspace-timings.json").write_text(json.dumps({
-                    "run_id": 123, "shard": index, "shard_count": 2, "unit": "seconds",
+                    "run_id": run_id, "shard": index, "shard_count": 2, "unit": "seconds",
                     "records": [{"test_id": " ".join(row), "seconds": 1.0, "result": "PASS"}],
                     "fallbacks": [],
                 }))
             def check(data):
                 return subprocess.run([sys.executable, str(SCRIPT)], cwd=temporary,
-                                      env={**os.environ, "CI_GROUP_SELECTION": json.dumps(data)},
+                                      env={**os.environ, "GITHUB_RUN_ID": str(run_id),
+                                           "CI_GROUP_SELECTION": json.dumps(data)},
                                       capture_output=True, text=True)
             good = check(selection)
             self.assertEqual(good.returncode, 0, good.stderr)
