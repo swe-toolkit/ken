@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 import json
 from io import StringIO
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ from ci_read_audit import (AuditError, Policy, Read, RuntimeFindings, audit_buil
 
 class ParserTests(unittest.TestCase):
     def read(self, text):
-        return list(trace_paths(text.splitlines(), "/checkout/crates/probe"))
+        return list(trace_paths(text.splitlines(), "/checkout/crates/probe", require_closed=False))
 
     def test_relative_fd_and_absolute_paths(self):
         self.assertEqual(self.read('''
@@ -51,7 +52,7 @@ class ParserTests(unittest.TestCase):
         pending = '1 execve("/snap/bin/sleep"  <unfinished ...>'
         killed = '1 <... execve resumed> <unfinished ...>) = ?'
         for lines in ([pending], [pending, killed]):
-            reads = list(trace_events(lines, '/checkout'))
+            reads = list(trace_events(lines, '/checkout', require_closed=False))
             self.assertEqual([(r.syscall, r.path, r.result) for r in reads],
                              [('execve', '/snap/bin/sleep', '?')])
         bad = '1 execve(0x123 <unfinished ...>'
@@ -63,7 +64,7 @@ class ParserTests(unittest.TestCase):
         records = ['23143 newfstatat(AT_FDCWD</home/runner/work/ken/ken/crates/ken-host>, '
                    '"/opt/pipx_bin/sleep" <unfinished ...>) = ?',
                    '23143 fstat(7</checkout/examples/a>, <unfinished ...>) = ?']
-        reads = list(trace_events(records, '/checkout'))
+        reads = list(trace_events(records, '/checkout', require_closed=False))
         self.assertEqual([(r.syscall, r.path, r.result) for r in reads],
                          [('newfstatat', '/opt/pipx_bin/sleep', '?'),
                           ('fstat', '/checkout/examples/a', '?')])
@@ -98,7 +99,7 @@ class ParserTests(unittest.TestCase):
             for tail, form in (([], 'unpaired'), ([resume, '2 +++ exited with 0 +++'], 'paired')):
                 discharged = []
                 list(trace_events(start + [clone, end, opaque, *tail], '/',
-                                  group_exit_unfinished=lambda *item: discharged.append(item)))
+                                  group_exit_unfinished=lambda *item: discharged.append(item), require_closed=False))
                 self.assertEqual(discharged, [('2', form)])
         for label, records in (
             ('no exit', [clone, opaque]),
@@ -118,7 +119,7 @@ class ParserTests(unittest.TestCase):
                 discharged = []
                 with self.assertRaises(AuditError) as error:
                     list(trace_events(start + records, '/',
-                                      group_exit_unfinished=lambda *item: discharged.append(item)))
+                                      group_exit_unfinished=lambda *item: discharged.append(item), require_closed=False))
                 self.assertIn(resume if label in {'two resumes', 'late resume', 'resume without entry'} else opaque,
                               str(error.exception))
                 self.assertEqual(discharged, [])
@@ -134,7 +135,7 @@ class ParserTests(unittest.TestCase):
 1699346 <... exit_group resumed>)       = ?
 '''
         discharged = []
-        list(trace_events(trace.splitlines(), '/', group_exit_unfinished=lambda *item: discharged.append(item)))
+        list(trace_events(trace.splitlines(), '/', group_exit_unfinished=lambda *item: discharged.append(item), require_closed=False))
         self.assertEqual(discharged, [('1699348', 'unpaired')])
 
     def test_escaped_path_and_unresolved_descriptor(self):
@@ -152,7 +153,7 @@ class ParserTests(unittest.TestCase):
                 self.read(line)
 
     def test_deleted_directory_fd_decodes_for_listing(self):
-        reads = list(trace_events(['1 getdents64(5</x/directory>(deleted), [], 32768) = 0'], '/'))
+        reads = list(trace_events(['1 getdents64(5</x/directory>(deleted), [], 32768) = 0'], '/', require_closed=False))
         self.assertEqual([(r.path, r.fd_path) for r in reads], [('/x/directory', '/x/directory')])
 
     def test_deleted_cwd_decodes_for_relative_read(self):

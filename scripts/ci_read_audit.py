@@ -54,6 +54,9 @@ OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
 OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
 EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
 KILLED = re.compile(r"(\d+)\s+\+\+\+ killed by SIG[A-Z0-9]+(?: \(core dumped\))? \+\+\+$")
+SUPERSEDED = re.compile(r"(\d+)\s+\+\+\+ superseded by execve in pid (\d+) \+\+\+$")
+TID_PREFIX = re.compile(r"(?:\[pid\s+(\d+)\]|(\d+))\s+")
+TERMINAL_RESUME = re.compile(r"\)\s+= \?$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
 
 
@@ -204,7 +207,60 @@ def forget_fds(table, span):
             del table[fd]
 
 
-def trace_records(lines):
+def closed_trace_lines(lines):
+    # Check physical record order, independent of deferred syscall parsing.
+    # The parser drains this stream before certifying any trace.
+    root = None
+    population, ended, stopping = set(), {}, {}
+    for raw in lines:
+        line = raw.strip()
+        if not line:
+            continue
+        prefix = TID_PREFIX.match(line)
+        if prefix is None:
+            raise AuditError(f"unrecognized strace record: {line!r}")
+        tid = prefix[1] or prefix[2]
+        if root is None:
+            root = tid
+        population.add(tid)
+        exited, killed, superseded = EXITED.fullmatch(line), KILLED.fullmatch(line), SUPERSEDED.fullmatch(line)
+        banner = exited or killed or superseded
+        if tid in ended and not (ended[tid] == "detached" and banner):
+            raise AuditError(f"record after terminal lifecycle of TID {tid}: {line!r}")
+        resumed = RESUME.fullmatch(line)
+        if tid in stopping and not (banner or (resumed and resumed[2] == stopping[tid]
+                                                 and TERMINAL_RESUME.fullmatch(resumed[3]))):
+            raise AuditError(f"record after terminal call of TID {tid}: {line!r}")
+        if banner:
+            ended[tid] = "exited" if exited else "killed" if killed else "superseded"
+            if superseded:
+                population.add(superseded[2])
+        elif DETACHED_EXIT.fullmatch(line):
+            ended[tid] = "detached"
+        elif (start := START.fullmatch(line)) and start[2] in {"exit", "exit_group"}:
+            stopping[tid] = start[2]
+        elif resumed:
+            if resumed[2] in {"exit", "exit_group"}:
+                if not TERMINAL_RESUME.fullmatch(resumed[3]):
+                    raise AuditError(f"invalid terminal resume: {line!r}")
+                stopping[tid] = None
+            elif resumed[2] in CREATION and (child := re.search(r"\)\s+= ([1-9]\d*)$", resumed[3])):
+                population.add(child[1])
+        elif call := CALL.fullmatch(line):
+            if call[3] in {"exit", "exit_group"}:
+                if call[5] != "?":
+                    raise AuditError(f"invalid terminal result: {line!r}")
+                stopping[tid] = None
+            elif call[3] in CREATION and re.fullmatch(r"[1-9]\d*", call[5]):
+                population.add(call[5])
+        yield raw
+    if root is None or ended.get(root) != "exited":
+        raise AuditError(f"incomplete trace: root TID {root} missing explicit exit status")
+    if missing := population - ended.keys():
+        raise AuditError(f"incomplete trace: missing terminal lifecycle for TIDs {', '.join(sorted(missing))}")
+
+
+def trace_records(lines, *, require_closed=True):
     # Hold records behind an unfinished creation. A child can report calls
     # before the parent's clone result names its TID. Emit fd invalidators at
     # entry too; ordinary unfinished reads still resolve at completion or EOF.
@@ -212,27 +268,22 @@ def trace_records(lines):
     queued = {}
     creations = set()
     opaque = {}
-    detached = {}
     paired, terminal = set(), set()
+    if require_closed:
+        lines = closed_trace_lines(lines)
     for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
             continue
-        if detached and (number := re.match(r"(?:\[pid\s+(\d+)\]|(\d+))\s+", line)):
-            if original := detached.get(number[1] or number[2]):
-                if EXITED.fullmatch(line) or KILLED.fullmatch(line):
-                    continue
-                raise AuditError(f"record after detached terminal exit {original!r}: {line!r}")
-        if match := DETACHED_EXIT.fullmatch(line):
+        if require_closed and (match := DETACHED_EXIT.fullmatch(line)):
             pid, syscall, status = match.groups()
             if pid in pending or pid in opaque:
                 raise AuditError(f"detached exit before pending call resumed: {line!r}")
-            # Only a terminal call is safe at detach. Keep other TIDs and
-            # their reads intact, and reject any later call on this TID.
-            detached[pid] = line
             queued[index] = (pid, syscall, status, "?", line)
             while queued and (first := next(iter(queued))) not in creations:
                 yield queued.pop(first)
+            continue
+        if require_closed and (EXITED.fullmatch(line) or SUPERSEDED.fullmatch(line)):
             continue
         if (match := OPAQUE_START.fullmatch(line)) or (killed := KILLED.fullmatch(line)):
             if match:
@@ -314,7 +365,7 @@ def trace_body(lines):
     return itertools.chain([first], lines), set()
 
 
-def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
+def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, require_closed=True):
     cwds, images, parents = {}, {}, {}
     fd_tables = {}
     pending_fds = {}
@@ -322,7 +373,7 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
     first_record = True
     lines, traced = trace_body(lines)
     fd_protocol = FD_PROOF_SYSCALLS <= traced
-    for pid, syscall, args, result, line in trace_records(lines):
+    for pid, syscall, args, result, line in trace_records(lines, require_closed=require_closed):
         try:
             if first_record and syscall in EXECS and pid.isdecimal():
                 groups[pid] = pid
@@ -331,9 +382,10 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
             if syscall == "exit_group" and group is not None:
                 group_exits[group].add(pid)
             if syscall == "killed":
-                if group is None:
+                if group is not None:
+                    killed_groups.add(group)
+                elif not require_closed:
                     raise AuditError(f"unrecognized strace record without known thread group: {line!r}")
-                killed_groups.add(group)
                 continue
             if syscall == "???":
                 if group is None or (group not in killed_groups and not group_exits[group] - {pid}):
@@ -477,8 +529,8 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
             cwds[pid] = resolved
 
 
-def trace_paths(lines, initial_cwd):
-    for read in trace_events(lines, initial_cwd):
+def trace_paths(lines, initial_cwd, *, require_closed=True):
+    for read in trace_events(lines, initial_cwd, require_closed=require_closed):
         yield read.path
 
 
@@ -967,7 +1019,7 @@ def unfinished_selftest():
           '2 <... openat resumed>) = 3</checkout/other>'],
          [('1', 'execve', '/snap/bin/sleep', 'ENOENT'), ('2', 'openat', '/checkout/other', 'ok')]),
     ):
-        observed = [(r.pid, r.syscall, r.path, result_class(r.result)) for r in trace_events(lines, "/checkout")]
+        observed = [(r.pid, r.syscall, r.path, result_class(r.result)) for r in trace_events(lines, "/checkout", require_closed=False)]
         if observed != expected:
             raise AuditError(f"strace-selftest unfinished calls: {observed!r} != {expected!r}")
 
