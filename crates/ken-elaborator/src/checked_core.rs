@@ -3457,38 +3457,9 @@ fn decode_supported_body_term(
     )
 }
 
-// Keep the application-argument decoder's scratch out of the shared recursive
-// tag frame. Otherwise even non-application nodes reserve space for the Pi
-// lookup and argument decode at every level (the socket bracket row overflows
-// the default test stack).
-#[inline(never)]
-fn decode_supported_body_application_argument(
-    cursor: &mut CanonicalCursor<'_>,
-    semantic: &CheckedCoreSemanticInputs,
-    selection: &CheckedCoreBodyViewSelection,
-    owner: &StableSymbol,
-    type_context: &[Vec<u8>],
-    plan: Option<&ErasureDecodeContext<'_>>,
-    function_start: usize,
-) -> Result<Box<CheckedCoreBodyTerm>, CheckedCoreBodyViewError> {
-    let mut peek = *cursor;
-    let expected = if peek.read_tag_ref().map_err(|e| malformed_body(owner, e))? == "pair" {
-        pair_argument_expected_type(semantic, &cursor.bytes[function_start..cursor.pos])
-            .map_err(|e| malformed_body(owner, e))?
-    } else {
-        None
-    };
-    Ok(Box::new(decode_supported_body_term(
-        cursor,
-        semantic,
-        selection,
-        owner,
-        type_context,
-        expected.as_deref(),
-        plan,
-    )?))
-}
-
+// Keep arm-local work out of this shared recursive frame. At opt-level 0 even
+// a different arm's temporaries add to the stack at every decoded node. The
+// preparation and finish helpers return before (or run after) child decoding.
 fn decode_supported_body_term_after_tag(
     tag: String,
     cursor: &mut CanonicalCursor<'_>,
@@ -3514,290 +3485,436 @@ fn decode_supported_body_term_after_tag(
         // The bytes remain checked and hash-covered, but an Ω subterm must
         // never enter the executable decoder (refl/proj2 are not runtime IR).
         cursor.pos = start;
-        capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
+        decode_body_canonical_term(cursor, owner)?;
         return Ok(CheckedCoreBodyTerm::ErasedOmegaSubterm);
     }
-    if node_id.is_some_and(|id| plan.is_some_and(|ctx| ctx.plan.collapsed_sigmas.contains(&id))) {
-        if tag == "pair" {
-            let first = decode_supported_body_term(
+    let collapsed_sigma =
+        node_id.is_some_and(|id| plan.is_some_and(|ctx| ctx.plan.collapsed_sigmas.contains(&id)));
+    let children = match tag.as_str() {
+        "var" => return decode_body_var(cursor, owner),
+        "int_lit" => return decode_body_int_lit(cursor, owner),
+        "const" => return decode_body_const(cursor, semantic, selection, owner),
+        "constructor_ref" => return decode_body_constructor_ref(cursor, semantic, owner, node_id),
+        "elim" => {
+            return decode_supported_match_view(
                 cursor,
                 semantic,
                 selection,
                 owner,
                 type_context,
-                None,
-                plan,
-            )?;
-            capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            return Ok(first);
-        }
-        if tag == "proj1" {
-            return decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                type_context,
-                None,
                 plan,
             );
         }
-    }
-    match tag.as_str() {
-        "var" => {
-            let raw = cursor
-                .read_u64()
-                .map_err(|reason| malformed_body(owner, reason))?;
-            let de_bruijn_index = usize::try_from(raw).map_err(|_| {
-                malformed_body(owner, format!("variable index {raw} does not fit usize"))
-            })?;
-            Ok(CheckedCoreBodyTerm::Variable { de_bruijn_index })
-        }
-        "int_lit" => {
-            let len = cursor
-                .read_len()
-                .map_err(|reason| malformed_body(owner, reason))?;
-            let bytes = cursor
-                .read_exact(len)
-                .map_err(|reason| malformed_body(owner, reason))?;
-            let value = BigInt::from_signed_bytes_be(bytes);
-            Ok(CheckedCoreBodyTerm::IntegerLiteral { value })
-        }
-        "const" => {
-            let symbol =
-                decode_stable_symbol(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            let level_args =
-                decode_levels(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            if semantic.primitive_metadata.contains_key(&symbol)
-                || semantic.primitive_refs.contains_key(&symbol)
-                || symbol.namespace == SymbolNamespace::Primitive
-            {
-                reject_primitive_level_args(owner, &symbol, &level_args)?;
-                let primitive = checked_primitive_view(semantic, owner, &symbol)?;
-                return match primitive.reduction {
-                    PrimitiveReductionMetadata::Literal => {
-                        Ok(CheckedCoreBodyTerm::PrimitiveLiteral(primitive))
-                    }
-                    PrimitiveReductionMetadata::Op => {
-                        Ok(CheckedCoreBodyTerm::PrimitiveApplication(
-                            CheckedCorePrimitiveApplicationView {
-                                primitive,
-                                arguments: Vec::new(),
-                            },
-                        ))
-                    }
-                    PrimitiveReductionMetadata::OpaqueType => {
-                        Err(CheckedCoreBodyViewError::UnsupportedPrimitiveName {
-                            symbol: owner.clone(),
-                            primitive: symbol,
-                        })
-                    }
-                };
-            }
-            if &symbol == owner {
-                return checked_recursive_call_view(semantic, selection, owner, symbol, level_args)
-                    .map(CheckedCoreBodyTerm::RecursiveDeclarationCall);
-            }
-            if is_same_recursive_group_reference(semantic, owner, &symbol) {
-                return checked_recursive_call_view(semantic, selection, owner, symbol, level_args)
-                    .map(CheckedCoreBodyTerm::RecursiveDeclarationCall);
-            }
-            if !selection.reachable_declarations.contains(&symbol) {
-                if selection.external_symbols.contains(&symbol) {
-                    return checked_imported_declaration_call_view(
-                        semantic, selection, owner, symbol, level_args,
-                    )
-                    .map(CheckedCoreBodyTerm::ImportedDeclarationCall);
-                }
-                return Err(
-                    CheckedCoreBodyViewError::BodyReferenceOutsideSelectedClosure {
-                        owner: owner.clone(),
-                        referenced: symbol,
-                    },
-                );
-            }
-            if !semantic.declarations.contains_key(&symbol) {
-                return Err(CheckedCoreBodyViewError::BodyReferenceWithoutDeclaration {
-                    owner: owner.clone(),
-                    referenced: symbol,
-                });
-            }
-            Ok(CheckedCoreBodyTerm::DirectDeclarationCall { symbol, level_args })
-        }
-        "constructor_ref" => {
-            let symbol =
-                decode_stable_symbol(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            let level_args =
-                decode_levels(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            let mut constructor = checked_constructor_view(semantic, owner, &symbol, level_args)?;
-            constructor.checked_node_id = node_id;
-            Ok(CheckedCoreBodyTerm::ConstructorReference(constructor))
-        }
-        "elim" => {
-            decode_supported_match_view(cursor, semantic, selection, owner, type_context, plan)
-        }
-        "lam" => {
-            let parameter_type =
-                capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            let body_expected = expected_type
-                .map(canonical_pi_codomain)
-                .transpose()
-                .map_err(|reason| malformed_body(owner, reason))?
-                .flatten();
-            let mut inner_context = Vec::with_capacity(type_context.len() + 1);
-            inner_context.push(parameter_type.clone());
-            inner_context.extend_from_slice(type_context);
-            let body = Box::new(decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                &inner_context,
-                body_expected.as_deref(),
-                plan,
-            )?);
-            Ok(CheckedCoreBodyTerm::Lambda {
-                parameter_type,
-                erased_parameter: node_id.is_some_and(|id| {
-                    plan.is_some_and(|ctx| ctx.plan.erased_binders.contains(&id))
-                }),
-                body,
-            })
-        }
-        "app" => {
-            let function_start = cursor.pos;
-            let function = Box::new(decode_supported_body_term(
+        "absurd" => return decode_body_absurd(cursor, owner, plan),
+        "pair" if collapsed_sigma => BodyChildren::CollapsedPair,
+        "pair" => {
+            return decode_supported_pair_construction(
                 cursor,
                 semantic,
                 selection,
                 owner,
                 type_context,
-                None,
-                plan,
-            )?);
-            let argument = if constructor_spine_needs_erased_family_argument(&function) {
-                Box::new(CheckedCoreBodyTerm::ErasedConstructorArgument {
-                    term: capture_canonical_term(cursor)
-                        .map_err(|reason| malformed_body(owner, reason))?,
-                })
-            } else if let Some(term) =
-                carried_type_argument(cursor, semantic, type_context)
-                    .map_err(|reason| malformed_body(owner, reason))?
-            {
-                Box::new(CheckedCoreBodyTerm::CarriedTypeArgument { term })
-            } else {
-                decode_supported_body_application_argument(
-                    cursor,
-                    semantic,
-                    selection,
-                    owner,
-                    type_context,
-                    plan,
-                    function_start,
-                )?
-            };
-            if let CheckedCoreBodyTerm::PrimitiveApplication(mut view) = *function {
-                view.arguments.push(*argument);
-                return Ok(CheckedCoreBodyTerm::PrimitiveApplication(view));
-            }
-            Ok(CheckedCoreBodyTerm::Application { function, argument })
-        }
-        "let" => {
-            let value_type =
-                capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            let value = Box::new(decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                type_context,
-                Some(&value_type),
-                plan,
-            )?);
-            let mut inner_context = Vec::with_capacity(type_context.len() + 1);
-            inner_context.push(value_type.clone());
-            inner_context.extend_from_slice(type_context);
-            let body = Box::new(decode_supported_body_term(
-                cursor,
-                semantic,
-                selection,
-                owner,
-                &inner_context,
                 expected_type,
                 plan,
-            )?);
-            Ok(CheckedCoreBodyTerm::Let {
-                value_type,
-                erased_value: node_id.is_some_and(|id| {
-                    plan.is_some_and(|ctx| ctx.plan.erased_binders.contains(&id))
-                }),
-                value,
-                body,
-            })
+            );
         }
-        "absurd" => {
-            skip_term(cursor).map_err(|reason| malformed_body(owner, reason))?; // motive
-            let erased_proof = plan.is_some_and(|ctx| {
-                ctx.indices
-                    .get(&cursor.pos)
-                    .is_some_and(|id| ctx.plan.erased_subterms.contains(id))
-            });
-            if !erased_proof {
-                return Err(CheckedCoreBodyViewError::UnjustifiedImpossibleBranch {
-                    symbol: owner.clone(),
-                });
-            }
-            skip_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            Ok(CheckedCoreBodyTerm::Unreachable)
+        "proj1" if collapsed_sigma => BodyChildren::Identity(None),
+        "proj1" | "proj2" => {
+            return decode_supported_record_sigma_projection(
+                tag,
+                cursor,
+                semantic,
+                selection,
+                owner,
+                type_context,
+                plan,
+            );
         }
-        "pair" => decode_supported_pair_construction(
+        "cast" => {
+            BodyChildren::Identity(Some(decode_body_cast_prefix(tag, cursor, semantic, owner)?))
+        }
+        "lam" => BodyChildren::Lambda(decode_body_lambda_header(
             cursor,
-            semantic,
-            selection,
             owner,
             type_context,
             expected_type,
-            plan,
-        ),
-        "proj1" | "proj2" => decode_supported_record_sigma_projection(
-            tag,
-            cursor,
-            semantic,
-            selection,
-            owner,
-            type_context,
-            plan,
-        ),
-        "cast" => {
-            // Index refinement changes types but not the stored representation.
-            let source =
-                capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            let target =
-                capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
-            if !index_erased_equal(semantic, &source, &target)
-                .map_err(|reason| malformed_body(owner, reason))?
-            {
-                return Err(CheckedCoreBodyViewError::UnsupportedTermShape {
-                    symbol: owner.clone(),
-                    tag,
-                });
-            }
-            skip_term(cursor).map_err(|reason| malformed_body(owner, reason))?; // evidence
-            decode_supported_body_term(
+        )?),
+        "app" => BodyChildren::Application {
+            function_start: cursor.pos,
+        },
+        "let" => BodyChildren::Let(decode_body_canonical_term(cursor, owner)?),
+        _ => {
+            return Err(CheckedCoreBodyViewError::UnsupportedTermShape {
+                symbol: owner.clone(),
+                tag,
+            });
+        }
+    };
+    let (child_context, child_expected) = children.first_child(type_context);
+    let first = decode_supported_body_term(
+        cursor,
+        semantic,
+        selection,
+        owner,
+        child_context,
+        child_expected,
+        plan,
+    )?;
+    let second = match children {
+        BodyChildren::Identity(_) => return Ok(first),
+        BodyChildren::CollapsedPair => {
+            decode_body_canonical_term(cursor, owner)?;
+            return Ok(first);
+        }
+        BodyChildren::Lambda(header) => {
+            return Ok(finish_body_lambda(
+                header.parameter_type,
+                erased_binder(plan, node_id),
+                first,
+            ));
+        }
+        BodyChildren::Application { function_start } => {
+            match prepare_body_argument(
                 cursor,
                 semantic,
-                selection,
                 owner,
                 type_context,
-                Some(&source),
-                plan,
-            )
+                function_start,
+                &first,
+            )? {
+                BodyArgument::Value(value) => return Ok(finish_body_application(first, value)),
+                BodyArgument::Decode(expected) => BodySecondChild::Argument(expected),
+            }
         }
-        _ => Err(CheckedCoreBodyViewError::UnsupportedTermShape {
+        BodyChildren::Let(value_type) => BodySecondChild::Let {
+            inner_context: extend_body_type_context(&value_type, type_context),
+            value_type,
+        },
+    };
+    let (child_context, child_expected) = match &second {
+        BodySecondChild::Argument(expected) => (type_context, expected.as_deref()),
+        BodySecondChild::Let { inner_context, .. } => (inner_context.as_slice(), expected_type),
+    };
+    let child = decode_supported_body_term(
+        cursor,
+        semantic,
+        selection,
+        owner,
+        child_context,
+        child_expected,
+        plan,
+    )?;
+    Ok(match second {
+        BodySecondChild::Argument(_) => finish_body_application(first, child),
+        BodySecondChild::Let { value_type, .. } => {
+            finish_body_let(value_type, erased_binder(plan, node_id), first, child)
+        }
+    })
+}
+
+// The non-leaf arms that decode one or two immediate children share the
+// recursive call sites, not the work of interpreting the enclosing node.
+enum BodyChildren {
+    Identity(Option<Vec<u8>>),
+    CollapsedPair,
+    Lambda(BodyLambdaHeader),
+    Application { function_start: usize },
+    Let(Vec<u8>),
+}
+
+impl BodyChildren {
+    fn first_child<'a>(&'a self, type_context: &'a [Vec<u8>]) -> (&'a [Vec<u8>], Option<&'a [u8]>) {
+        match self {
+            Self::Identity(expected) => (type_context, expected.as_deref()),
+            Self::Lambda(header) => (&header.inner_context, header.body_expected.as_deref()),
+            Self::Let(value_type) => (type_context, Some(value_type)),
+            Self::Application { .. } | Self::CollapsedPair => (type_context, None),
+        }
+    }
+}
+
+enum BodySecondChild {
+    Argument(Option<Vec<u8>>),
+    Let {
+        value_type: Vec<u8>,
+        inner_context: Vec<Vec<u8>>,
+    },
+}
+
+#[inline(never)]
+fn decode_body_var(
+    cursor: &mut CanonicalCursor<'_>,
+    owner: &StableSymbol,
+) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
+    let raw = cursor
+        .read_u64()
+        .map_err(|reason| malformed_body(owner, reason))?;
+    let de_bruijn_index = usize::try_from(raw)
+        .map_err(|_| malformed_body(owner, format!("variable index {raw} does not fit usize")))?;
+    Ok(CheckedCoreBodyTerm::Variable { de_bruijn_index })
+}
+
+#[inline(never)]
+fn decode_body_int_lit(
+    cursor: &mut CanonicalCursor<'_>,
+    owner: &StableSymbol,
+) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
+    let len = cursor
+        .read_len()
+        .map_err(|reason| malformed_body(owner, reason))?;
+    let bytes = cursor
+        .read_exact(len)
+        .map_err(|reason| malformed_body(owner, reason))?;
+    let value = BigInt::from_signed_bytes_be(bytes);
+    Ok(CheckedCoreBodyTerm::IntegerLiteral { value })
+}
+
+#[inline(never)]
+fn decode_body_const(
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
+    selection: &CheckedCoreBodyViewSelection,
+    owner: &StableSymbol,
+) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
+    let symbol = decode_stable_symbol(cursor).map_err(|reason| malformed_body(owner, reason))?;
+    let level_args = decode_levels(cursor).map_err(|reason| malformed_body(owner, reason))?;
+    if semantic.primitive_metadata.contains_key(&symbol)
+        || semantic.primitive_refs.contains_key(&symbol)
+        || symbol.namespace == SymbolNamespace::Primitive
+    {
+        reject_primitive_level_args(owner, &symbol, &level_args)?;
+        let primitive = checked_primitive_view(semantic, owner, &symbol)?;
+        return match primitive.reduction {
+            PrimitiveReductionMetadata::Literal => {
+                Ok(CheckedCoreBodyTerm::PrimitiveLiteral(primitive))
+            }
+            PrimitiveReductionMetadata::Op => Ok(CheckedCoreBodyTerm::PrimitiveApplication(
+                CheckedCorePrimitiveApplicationView {
+                    primitive,
+                    arguments: Vec::new(),
+                },
+            )),
+            PrimitiveReductionMetadata::OpaqueType => {
+                Err(CheckedCoreBodyViewError::UnsupportedPrimitiveName {
+                    symbol: owner.clone(),
+                    primitive: symbol,
+                })
+            }
+        };
+    }
+    if &symbol == owner {
+        return checked_recursive_call_view(semantic, selection, owner, symbol, level_args)
+            .map(CheckedCoreBodyTerm::RecursiveDeclarationCall);
+    }
+    if is_same_recursive_group_reference(semantic, owner, &symbol) {
+        return checked_recursive_call_view(semantic, selection, owner, symbol, level_args)
+            .map(CheckedCoreBodyTerm::RecursiveDeclarationCall);
+    }
+    if !selection.reachable_declarations.contains(&symbol) {
+        if selection.external_symbols.contains(&symbol) {
+            return checked_imported_declaration_call_view(
+                semantic, selection, owner, symbol, level_args,
+            )
+            .map(CheckedCoreBodyTerm::ImportedDeclarationCall);
+        }
+        return Err(
+            CheckedCoreBodyViewError::BodyReferenceOutsideSelectedClosure {
+                owner: owner.clone(),
+                referenced: symbol,
+            },
+        );
+    }
+    if !semantic.declarations.contains_key(&symbol) {
+        return Err(CheckedCoreBodyViewError::BodyReferenceWithoutDeclaration {
+            owner: owner.clone(),
+            referenced: symbol,
+        });
+    }
+    Ok(CheckedCoreBodyTerm::DirectDeclarationCall { symbol, level_args })
+}
+
+#[inline(never)]
+fn decode_body_constructor_ref(
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
+    owner: &StableSymbol,
+    node_id: Option<u32>,
+) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
+    let symbol = decode_stable_symbol(cursor).map_err(|reason| malformed_body(owner, reason))?;
+    let level_args = decode_levels(cursor).map_err(|reason| malformed_body(owner, reason))?;
+    let mut constructor = checked_constructor_view(semantic, owner, &symbol, level_args)?;
+    constructor.checked_node_id = node_id;
+    Ok(CheckedCoreBodyTerm::ConstructorReference(constructor))
+}
+
+#[inline(never)]
+fn decode_body_absurd(
+    cursor: &mut CanonicalCursor<'_>,
+    owner: &StableSymbol,
+    plan: Option<&ErasureDecodeContext<'_>>,
+) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
+    skip_term(cursor).map_err(|reason| malformed_body(owner, reason))?; // motive
+    let erased_proof = plan.is_some_and(|ctx| {
+        ctx.indices
+            .get(&cursor.pos)
+            .is_some_and(|id| ctx.plan.erased_subterms.contains(id))
+    });
+    if !erased_proof {
+        return Err(CheckedCoreBodyViewError::UnjustifiedImpossibleBranch {
+            symbol: owner.clone(),
+        });
+    }
+    skip_term(cursor).map_err(|reason| malformed_body(owner, reason))?;
+    Ok(CheckedCoreBodyTerm::Unreachable)
+}
+
+struct BodyLambdaHeader {
+    parameter_type: Vec<u8>,
+    body_expected: Option<Vec<u8>>,
+    inner_context: Vec<Vec<u8>>,
+}
+
+fn extend_body_type_context(parameter_type: &[u8], type_context: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut inner_context = Vec::with_capacity(type_context.len() + 1);
+    inner_context.push(parameter_type.to_vec());
+    inner_context.extend_from_slice(type_context);
+    inner_context
+}
+
+fn erased_binder(plan: Option<&ErasureDecodeContext<'_>>, node_id: Option<u32>) -> bool {
+    node_id.is_some_and(|id| plan.is_some_and(|ctx| ctx.plan.erased_binders.contains(&id)))
+}
+
+#[inline(never)]
+fn decode_body_lambda_header(
+    cursor: &mut CanonicalCursor<'_>,
+    owner: &StableSymbol,
+    type_context: &[Vec<u8>],
+    expected_type: Option<&[u8]>,
+) -> Result<BodyLambdaHeader, CheckedCoreBodyViewError> {
+    let parameter_type = decode_body_canonical_term(cursor, owner)?;
+    let body_expected = expected_type
+        .map(canonical_pi_codomain)
+        .transpose()
+        .map_err(|reason| malformed_body(owner, reason))?
+        .flatten();
+    let inner_context = extend_body_type_context(&parameter_type, type_context);
+    Ok(BodyLambdaHeader {
+        parameter_type,
+        body_expected,
+        inner_context,
+    })
+}
+
+#[inline(never)]
+fn finish_body_lambda(
+    parameter_type: Vec<u8>,
+    erased_parameter: bool,
+    body: CheckedCoreBodyTerm,
+) -> CheckedCoreBodyTerm {
+    CheckedCoreBodyTerm::Lambda {
+        parameter_type,
+        erased_parameter,
+        body: Box::new(body),
+    }
+}
+
+enum BodyArgument {
+    Value(CheckedCoreBodyTerm),
+    Decode(Option<Vec<u8>>),
+}
+
+#[inline(never)]
+fn prepare_body_argument(
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
+    owner: &StableSymbol,
+    type_context: &[Vec<u8>],
+    function_start: usize,
+    function: &CheckedCoreBodyTerm,
+) -> Result<BodyArgument, CheckedCoreBodyViewError> {
+    if constructor_spine_needs_erased_family_argument(function) {
+        return Ok(BodyArgument::Value(
+            CheckedCoreBodyTerm::ErasedConstructorArgument {
+                term: decode_body_canonical_term(cursor, owner)?,
+            },
+        ));
+    }
+    if let Some(term) = carried_type_argument(cursor, semantic, type_context)
+        .map_err(|reason| malformed_body(owner, reason))?
+    {
+        return Ok(BodyArgument::Value(
+            CheckedCoreBodyTerm::CarriedTypeArgument { term },
+        ));
+    }
+    let mut peek = *cursor;
+    let expected = if peek.read_tag_ref().map_err(|e| malformed_body(owner, e))? == "pair" {
+        pair_argument_expected_type(semantic, &cursor.bytes[function_start..cursor.pos])
+            .map_err(|e| malformed_body(owner, e))?
+    } else {
+        None
+    };
+    Ok(BodyArgument::Decode(expected))
+}
+
+#[inline(never)]
+fn finish_body_application(
+    function: CheckedCoreBodyTerm,
+    argument: CheckedCoreBodyTerm,
+) -> CheckedCoreBodyTerm {
+    if let CheckedCoreBodyTerm::PrimitiveApplication(mut view) = function {
+        view.arguments.push(argument);
+        return CheckedCoreBodyTerm::PrimitiveApplication(view);
+    }
+    CheckedCoreBodyTerm::Application {
+        function: Box::new(function),
+        argument: Box::new(argument),
+    }
+}
+
+#[inline(never)]
+fn finish_body_let(
+    value_type: Vec<u8>,
+    erased_value: bool,
+    value: CheckedCoreBodyTerm,
+    body: CheckedCoreBodyTerm,
+) -> CheckedCoreBodyTerm {
+    CheckedCoreBodyTerm::Let {
+        value_type,
+        erased_value,
+        value: Box::new(value),
+        body: Box::new(body),
+    }
+}
+
+#[inline(never)]
+fn decode_body_cast_prefix(
+    tag: String,
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &CheckedCoreSemanticInputs,
+    owner: &StableSymbol,
+) -> Result<Vec<u8>, CheckedCoreBodyViewError> {
+    // Index refinement changes types but not the stored representation.
+    let source = decode_body_canonical_term(cursor, owner)?;
+    let target = decode_body_canonical_term(cursor, owner)?;
+    if !index_erased_equal(semantic, &source, &target)
+        .map_err(|reason| malformed_body(owner, reason))?
+    {
+        return Err(CheckedCoreBodyViewError::UnsupportedTermShape {
             symbol: owner.clone(),
             tag,
-        }),
+        });
     }
+    skip_term(cursor).map_err(|reason| malformed_body(owner, reason))?; // evidence
+    Ok(source)
+}
+
+#[inline(never)]
+fn decode_body_canonical_term(
+    cursor: &mut CanonicalCursor<'_>,
+    owner: &StableSymbol,
+) -> Result<Vec<u8>, CheckedCoreBodyViewError> {
+    capture_canonical_term(cursor).map_err(|reason| malformed_body(owner, reason))
 }
 
 fn constructor_spine_needs_erased_family_argument(term: &CheckedCoreBodyTerm) -> bool {
@@ -4824,6 +4941,44 @@ fn decode_supported_match_view(
     type_context: &[Vec<u8>],
     plan: Option<&ErasureDecodeContext<'_>>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
+    let header = decode_match_header(cursor, semantic, owner)?;
+    let mut branches = Vec::with_capacity(header.method_count);
+    for ctor in &header.data.constructors {
+        let constructor = decode_match_constructor(&header, ctor, owner)?;
+        let method = decode_supported_body_term(
+            cursor,
+            semantic,
+            selection,
+            owner,
+            type_context,
+            None,
+            plan,
+        )?;
+        branches.push(finish_match_branch(&header, owner, constructor, method)?);
+    }
+    let indices = decode_match_indices(cursor, owner, &header)?;
+    let scrutinee =
+        decode_supported_body_term(cursor, semantic, selection, owner, type_context, None, plan)?;
+    Ok(finish_match_view(header, indices, scrutinee, branches))
+}
+
+struct MatchDecodeHeader<'a> {
+    family_symbol: StableSymbol,
+    data: &'a DataMetadata,
+    level_args: Vec<CheckedCoreLevelView>,
+    parameters: Vec<Vec<u8>>,
+    motive: Vec<u8>,
+    computational_recursive_hypotheses: bool,
+    convoy_erased_proof_binder: bool,
+    method_count: usize,
+}
+
+#[inline(never)]
+fn decode_match_header<'a>(
+    cursor: &mut CanonicalCursor<'_>,
+    semantic: &'a CheckedCoreSemanticInputs,
+    owner: &StableSymbol,
+) -> Result<MatchDecodeHeader<'a>, CheckedCoreBodyViewError> {
     let family_symbol =
         decode_stable_symbol(cursor).map_err(|reason| malformed_body(owner, reason))?;
     let data = semantic.data_metadata.get(&family_symbol).ok_or_else(|| {
@@ -4876,91 +5031,127 @@ fn decode_supported_match_view(
             found: method_count,
         });
     }
-    let mut branches = Vec::with_capacity(method_count);
-    for ctor in &data.constructors {
-        let constructor =
-            checked_constructor_view_from_metadata(&family_symbol, data, ctor, level_args.clone())
-                .map_err(
-                    |constructor| CheckedCoreBodyViewError::StaleConstructorIdentity {
-                        owner: owner.clone(),
-                        constructor,
-                    },
-                )?;
-        let method = decode_supported_body_term(
-            cursor,
-            semantic,
-            selection,
-            owner,
-            type_context,
-            None,
-            plan,
-        )?;
-        if convoy_erased_proof_binder {
-            let mut trailing = &method;
-            for _ in 0..constructor.argument_count + constructor.ih_binder_count() {
-                let CheckedCoreBodyTerm::Lambda { body, .. } = trailing else {
-                    return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
-                        symbol: owner.clone(),
-                        family: family_symbol.clone(),
-                    });
-                };
-                trailing = body;
-            }
-            if !matches!(
-                trailing,
-                CheckedCoreBodyTerm::Lambda {
-                    erased_parameter: true,
-                    ..
-                }
-            ) {
+    Ok(MatchDecodeHeader {
+        family_symbol,
+        data,
+        level_args,
+        parameters,
+        motive,
+        computational_recursive_hypotheses,
+        convoy_erased_proof_binder,
+        method_count,
+    })
+}
+
+#[inline(never)]
+fn decode_match_constructor(
+    header: &MatchDecodeHeader<'_>,
+    ctor: &ConstructorMetadata,
+    owner: &StableSymbol,
+) -> Result<CheckedCoreConstructorView, CheckedCoreBodyViewError> {
+    checked_constructor_view_from_metadata(
+        &header.family_symbol,
+        header.data,
+        ctor,
+        header.level_args.clone(),
+    )
+    .map_err(
+        |constructor| CheckedCoreBodyViewError::StaleConstructorIdentity {
+            owner: owner.clone(),
+            constructor,
+        },
+    )
+}
+
+#[inline(never)]
+fn finish_match_branch(
+    header: &MatchDecodeHeader<'_>,
+    owner: &StableSymbol,
+    constructor: CheckedCoreConstructorView,
+    method: CheckedCoreBodyTerm,
+) -> Result<CheckedCoreMatchBranchView, CheckedCoreBodyViewError> {
+    if header.convoy_erased_proof_binder {
+        let mut trailing = &method;
+        for _ in 0..constructor.argument_count + constructor.ih_binder_count() {
+            let CheckedCoreBodyTerm::Lambda { body, .. } = trailing else {
                 return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
                     symbol: owner.clone(),
-                    family: family_symbol.clone(),
+                    family: header.family_symbol.clone(),
                 });
-            }
+            };
+            trailing = body;
         }
-        branches.push(CheckedCoreMatchBranchView {
-            constructor,
-            method,
-        });
+        if !matches!(
+            trailing,
+            CheckedCoreBodyTerm::Lambda {
+                erased_parameter: true,
+                ..
+            }
+        ) {
+            return Err(CheckedCoreBodyViewError::UnsupportedDependentMotive {
+                symbol: owner.clone(),
+                family: header.family_symbol.clone(),
+            });
+        }
     }
+    Ok(CheckedCoreMatchBranchView {
+        constructor,
+        method,
+    })
+}
 
+#[inline(never)]
+fn decode_match_indices(
+    cursor: &mut CanonicalCursor<'_>,
+    owner: &StableSymbol,
+    header: &MatchDecodeHeader<'_>,
+) -> Result<Vec<Vec<u8>>, CheckedCoreBodyViewError> {
     let indices =
         capture_canonical_terms(cursor).map_err(|reason| malformed_body(owner, reason))?;
-    if indices.len() != data.index_count {
+    if indices.len() != header.data.index_count {
         return Err(CheckedCoreBodyViewError::UnsupportedEliminatorShape {
             symbol: owner.clone(),
-            family: family_symbol,
+            family: header.family_symbol.clone(),
             reason: format!(
                 "expected {} family indices, got {}",
-                data.index_count,
+                header.data.index_count,
                 indices.len()
             ),
         });
     }
 
-    let scrutinee = Box::new(decode_supported_body_term(
-        cursor,
-        semantic,
-        selection,
-        owner,
-        type_context,
-        None,
-        plan,
-    )?);
-    Ok(CheckedCoreBodyTerm::Match(CheckedCoreMatchView {
+    Ok(indices)
+}
+
+#[inline(never)]
+fn finish_match_view(
+    header: MatchDecodeHeader<'_>,
+    indices: Vec<Vec<u8>>,
+    scrutinee: CheckedCoreBodyTerm,
+    branches: Vec<CheckedCoreMatchBranchView>,
+) -> CheckedCoreBodyTerm {
+    let MatchDecodeHeader {
+        family_symbol,
+        level_args,
+        parameters,
+        motive,
+        computational_recursive_hypotheses,
+        convoy_erased_proof_binder,
+        ..
+    } = header;
+    CheckedCoreBodyTerm::Match(CheckedCoreMatchView {
         family_symbol,
         level_args,
         parameters,
         motive,
         indices,
-        scrutinee,
+        scrutinee: Box::new(scrutinee),
         branches,
         computational_recursive_hypotheses,
         convoy_erased_proof_binder,
         support_elimination: None,
         lifted_host_match_ordinal: None,
-    }))
+    })
 }
 
 fn checked_constructor_view(
@@ -6424,6 +6615,70 @@ mod tests {
     use num_bigint::BigInt;
 
     use super::*;
+
+    /// MEASURED: decode the normalized socket package on a 1 MiB thread and
+    /// compare the complete selected body view with the preparing thread's view.
+    /// CLAIMED: this decoder workload leaves half the default 2 MiB stack free.
+    /// THE GAP: this is one workload and build, not a bound for all bodies or
+    /// for prelude parsing, normalization, or package emission.
+    #[test]
+    fn normalized_socket_body_view_fits_one_mib() {
+        const CHILD: &str = "KEN_TEST_NORMALIZED_SOCKET_BODY_VIEW_CHILD";
+        const SELECTOR: &str = "checked_core::tests::normalized_socket_body_view_fits_one_mib";
+        const COMPLETE: &str = "normalized socket body view matched";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                .args(["--exact", SELECTOR, "--nocapture"])
+                .env(CHILD, "1")
+                .env_remove("RUST_MIN_STACK")
+                .output()
+                .expect("run isolated decoder stack test");
+            assert!(
+                output.status.success(),
+                "decoder stack child exited {}:\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr),
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).lines().any(|line| line == COMPLETE),
+                "decoder stack child did not complete the bounded decode",
+            );
+            return;
+        }
+
+        use crate::compiler_driver::{CompilerSource, prepare_native_program_sources};
+        let prepared = prepare_native_program_sources(
+            "rt-bracket-region",
+            vec![CompilerSource::new(
+                "region.ken",
+                include_str!("../tests/fixtures/rt_bracket_region_net.ken"),
+            )
+            .with_roots(vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../catalog/packages")])],
+        )
+        .expect("socket workload prepares");
+        let (package, selection) = prepared.normalized_host_body_view_input_for_test();
+        let expected = checked_core_body_view_for_selection(package, selection)
+            .expect("normalized body view decodes on the preparing thread");
+        // Half the default 2 MiB test-thread stack. The measured minimum
+        // on the 4 KiB grid is 760 KiB after outlining, versus 1692 KiB
+        // on da391981b with the same normalized socket input. The fixed
+        // 1 MiB limit leaves 264 KiB for build/toolchain variation without
+        // borrowing the ambient stack. Preparation is outside the bound.
+        const PIN_STACK: usize = 1_048_576;
+        let measured = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("decoder-headroom-pin".into())
+                .stack_size(PIN_STACK)
+                .spawn_scoped(scope, || checked_core_body_view_for_selection(package, selection))
+                .expect("spawn measured decoder thread")
+                .join()
+                .expect("measured decoder thread returned")
+        })
+        .expect("normalized body view decodes on the measured thread");
+        assert_eq!(measured, expected);
+        println!("{COMPLETE}");
+    }
 
     /// Durable invariant: substituting an open type in the next parameter
     /// domain does not capture it under a Sigma binder, and level arguments

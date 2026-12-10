@@ -3152,7 +3152,11 @@ fn prepare_native_program_from_elaborated(
         .metadata
         .trusted_base_delta
         .retain(|symbol, _| runtime_targets.contains(symbol));
+    #[cfg(test)]
+    let normalized_host_view = (Box::new(normalized_host_package), normalized_body_view_selection);
     Ok(NativeProgramPreparationV1 {
+        #[cfg(test)]
+        normalized_host_view,
         package: Box::new(package),
         plan: Box::new(plan),
         plan_bytes: plan_bytes_retained,
@@ -3183,6 +3187,8 @@ fn prepare_native_program_from_elaborated(
 /// the final output only after emission succeeds.
 #[derive(Clone, Debug)]
 pub struct NativeProgramPreparationV1 {
+    #[cfg(test)]
+    normalized_host_view: (Box<CheckedCorePackage>, CheckedCoreBodyViewSelection),
     package: Box<CheckedCorePackage>,
     plan: Box<NativeEntrypointPlanV1>,
     plan_bytes: Vec<u8>,
@@ -3218,6 +3224,13 @@ impl NativeProgramPreparationV1 {
     #[cfg(test)]
     pub(crate) fn checked_package_for_test(&self) -> &CheckedCorePackage {
         &self.package
+    }
+
+    #[cfg(test)]
+    pub(crate) fn normalized_host_body_view_input_for_test(
+        &self,
+    ) -> (&CheckedCorePackage, &CheckedCoreBodyViewSelection) {
+        (&self.normalized_host_view.0, &self.normalized_host_view.1)
     }
 
     #[cfg(test)]
@@ -3433,6 +3446,8 @@ fn emit_native_program_preparation(
         open_obligation_reports,
         bracket_regions: _,
         resolution_report: _,
+        #[cfg(test)]
+        normalized_host_view: _,
     } = preparation;
     let package = *package;
     let plan = *plan;
