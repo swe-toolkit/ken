@@ -131,6 +131,17 @@ class ParserTests(unittest.TestCase):
             reads = list(trace_events([a1[0], *tail, root], '/var'))
             self.assertEqual({(r.path, r.result, r.fd) for r in reads}, {('/checkout', '?', None)})
 
+    def test_reap_must_be_the_last_record_for_its_tid(self):
+        # Use only completed calls so the non-returning-call guard cannot
+        # reject this trace before the independent post-reap guard runs.
+        closed = ['1 execve("/usr/bin/probe", [], 0x1) = 0',
+                  '1 access("/checkout/before", R_OK) = 0',
+                  '1 +++ exited with 0 +++']
+        self.assertEqual(list(trace_paths(closed, '/checkout')), ['/usr/bin/probe', '/checkout/before'])
+        after = '1 access("/checkout/after", R_OK) = 0'
+        with self.assertRaisesRegex(AuditError, 'record after reap of TID 1:'):
+            list(trace_paths([*closed, after], '/checkout'))
+
     def test_clone_return_alone_cannot_close_and_unknown_lifecycle_stays_red(self):
         root = '1 +++ exited with 0 +++'
         for call in (['1 clone3({flags=CLONE_UNTRACED}, 88) = 2'],
