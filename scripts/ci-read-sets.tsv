@@ -896,9 +896,11 @@ crates/ken-elaborator/tests/support/checked_not.rs	catalog/packages/	ken-elabora
 crates/ken-elaborator/tests/surface_def_refinement.rs	catalog/packages/	ken-elaborator::surface_def_refinement
 crates/ken-elaborator/tests/surface_transport_acceptance.rs	catalog/packages/Core/Logic/Transport.ken.md	ken-elaborator::surface_transport_acceptance
 crates/ken-elaborator/tests/verify_package_boundary_header_order.rs	catalog/packages/	ken-elaborator::verify_package_boundary_header_order
+crates/ken-interp/src/eval/stack_tests.rs	catalog/packages/	ken-interp
 crates/ken-interp/src/proof_erasure_checker.rs	catalog/packages/Tooling/Verification/ProofErasureBoundaryChecker.ken	@ken-interp
 crates/ken-interp/tests/b3_acceptance.rs	catalog/packages/	ken-interp::b3_acceptance
 crates/ken-interp/tests/cat_i3_fs_floor.rs	catalog/packages/Capability/Filesystem/Errors.ken.md	ken-interp::cat_i3_fs_floor
+crates/ken-interp/tests/cat_interp_constant_stack_recursion.rs	catalog/packages/	ken-interp::cat_interp_constant_stack_recursion
 crates/ken-interp/tests/fs_driver_build_acceptance.rs	conformance/	ken-interp::fs_driver_build_acceptance
 crates/ken-interp/tests/fs_driver_build_capability_acceptance.rs	conformance/	ken-interp::fs_driver_build_capability_acceptance
 crates/ken-interp/tests/fs_driver_build_capability_acceptance.rs	conformance/fs/fixtures/	ken-interp::fs_driver_build_capability_acceptance
