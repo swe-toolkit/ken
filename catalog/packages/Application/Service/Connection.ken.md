@@ -27,7 +27,7 @@ import Data.Collections.List (length)
 
 import Data.Numeric.Nat.Arithmetic (add)
 
-import Core.Classes.LawfulClasses (leq_nat)
+import Core.Classes.LawfulClasses (IsTrue, leq_nat)
 
 import Protocol.Encoding.Varint (Octet, MkOctet, octet_value)
 
@@ -261,6 +261,91 @@ fn remainder (take : Bool) (number : Int) (weight : Int) : Int =
   match take {
     True ↦ sub_int number weight;
     False ↦ number
+  }
+
+-- Visible ASCII text (codes 32..126) as wire octets. Each character is
+-- compared against the visible codes and counted up from space, so the
+-- result reduces in the kernel without Int arithmetic.
+
+pub fn visible_text (text : String) (ok : IsTrue (visible text)) : Wire =
+  visible_chars (string_to_list_char text)
+
+pub fn visible (text : String) : Bool = visible_chars_ok (string_to_list_char text)
+
+fn visible_chars (cs : List Char) : Wire =
+  match cs {
+    Nil ↦ Nil Octet;
+    Cons c rest ↦
+      Cons Octet (visible_scan c visible_after_space space_octet) (visible_chars rest)
+  }
+
+fn visible_chars_ok (cs : List Char) : Bool =
+  match cs {
+    Nil ↦ True;
+    Cons c rest ↦
+      match leq_int (32 : Int) c {
+        False ↦ False;
+        True ↦
+          match leq_int c (126 : Int) {
+            False ↦ False;
+            True ↦ visible_chars_ok rest
+          }
+      }
+  }
+
+fn visible_scan (c : Char) (thresholds : List Char) (here : Octet) : Octet =
+  match thresholds {
+    Nil ↦ here;
+    Cons t rest ↦
+      match leq_int t c {
+        True ↦ visible_scan c rest (octet_succ here);
+        False ↦ here
+      }
+  }
+
+const visible_after_space : List Char =
+  string_to_list_char
+    "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+const space_octet : Octet = MkOctet False False False False False True False False
+
+fn octet_succ (o : Octet) : Octet =
+  match o {
+    MkOctet b0 b1 b2 b3 b4 b5 b6 b7 ↦
+      match b0 {
+        False ↦ MkOctet True b1 b2 b3 b4 b5 b6 b7;
+        True ↦
+          match b1 {
+            False ↦ MkOctet False True b2 b3 b4 b5 b6 b7;
+            True ↦
+              match b2 {
+                False ↦ MkOctet False False True b3 b4 b5 b6 b7;
+                True ↦
+                  match b3 {
+                    False ↦ MkOctet False False False True b4 b5 b6 b7;
+                    True ↦
+                      match b4 {
+                        False ↦ MkOctet False False False False True b5 b6 b7;
+                        True ↦
+                          match b5 {
+                            False ↦ MkOctet False False False False False True b6 b7;
+                            True ↦
+                              match b6 {
+                                False ↦ MkOctet False False False False False False True b7;
+                                True ↦
+                                  match b7 {
+                                    False ↦
+                                      MkOctet False False False False False False False True;
+                                    True ↦
+                                      MkOctet False False False False False False False False
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
+          }
+      }
   }
 
 pub theorem pipelining
@@ -1394,6 +1479,12 @@ theorem append_assoc_octets
 ## 3. Using it
 
 Use `step` for one read and `resume` to combine two pure drains.
+
+Write a fixed protocol token as wire octets with `visible_text`, for
+example `visible_text "Content-Type" Proved`. The proof argument checks
+that every character is visible ASCII (codes 32 to 126). The octets reduce
+during checking, so a client can prove facts about its field list by
+computation.
 
 ## 4. Laws & proofs
 
