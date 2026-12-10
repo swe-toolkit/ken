@@ -93,11 +93,11 @@ const x7e : Octet = MkOctet False True True True True True True False
 
 theorem empty_wire : Equal Wire (visible_text text_empty Proved) (Nil Octet) = Proved
 theorem wire_in_order
-    : Equal Wire (visible_text text_forward Proved)
-        (Cons Octet x20 (Cons Octet x41 (Cons Octet x7e (Nil Octet)))) = Proved
+    : Equal (List Octet) (visible_text text_forward Proved)
+        (Cons Octet x20 (Cons Octet x41 (Cons Octet x7e (Nil Octet)))) = Refl
 theorem wire_other_order
-    : Equal Wire (visible_text text_backward Proved)
-        (Cons Octet x7e (Cons Octet x41 (Cons Octet x20 (Nil Octet)))) = Proved
+    : Equal (List Octet) (visible_text text_backward Proved)
+        (Cons Octet x7e (Cons Octet x41 (Cons Octet x20 (Nil Octet)))) = Refl
 ```
 
 ## stdlib/application-service/visible-text-proof-required
