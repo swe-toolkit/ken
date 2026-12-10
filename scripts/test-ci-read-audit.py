@@ -516,6 +516,51 @@ class PolicyTests(unittest.TestCase):
             findings, _ = audit_runtime(policy or self.policy(), self.listing(), d)
             return findings, log.getvalue().splitlines()
 
+    def attempted_runtime_case(self, record, *, policy=None):
+        with tempfile.TemporaryDirectory() as d, patch('ci_read_audit.Policy', return_value=policy or self.policy()):
+            root = Path(d)
+            traces = root / 'traces'
+            traces.mkdir()
+            (traces / 'probe-123.42').write_text(record + '\n1 +++ killed by SIGKILL +++\n')
+            (root / 'metadata.json').write_text('{}')
+            (root / 'listing.json').write_text(json.dumps(self.listing()))
+            stdout = StringIO()
+            with (root / 'stderr').open('w+') as err, redirect_stdout(stdout):
+                rc = main([str(root / 'metadata.json'), 'runtime', str(root / 'listing.json'), str(traces)],
+                          diagnostic_fd=err.fileno())
+                err.seek(0)
+                return rc, stdout.getvalue(), err.read()
+
+    def test_attempted_readlink_of_tracked_root_is_structural(self):
+        rc, stdout, stderr = self.attempted_runtime_case('1 readlink("/checkout" <unfinished ...>')
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn('CI_READ_AUDIT structural: probe\treadlink\t.\n', stdout)
+
+    def test_attempted_readlink_of_tracked_ancestor_is_structural(self):
+        rc, stdout, stderr = self.attempted_runtime_case('1 readlink("/checkout/crates" <unfinished ...>')
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn('CI_READ_AUDIT structural: probe\treadlink\tcrates\n', stdout)
+
+    def test_attempted_root_fstat_uses_only_argument_fd_identity(self):
+        rc, stdout, stderr = self.attempted_runtime_case('1 fstat(4</checkout>, 0x1 <unfinished ...>')
+        self.assertEqual(rc, 0, stderr)
+        self.assertIn('CI_READ_AUDIT checkout root identity: probe\tfstat\n', stdout)
+
+    def test_attempted_inputs_without_result_dependencies_still_need_coverage(self):
+        policy = self.policy()
+        policy.membership['probe'] = {'catalog'}
+        known_missing = '1 stat("/checkout/catalog/missing", 0x1) = -1 ENOENT (No such file or directory)'
+        self.assertEqual(self.attempted_runtime_case(known_missing, policy=policy)[0], 0)
+        for record, syscall, path in (
+            ('1 chdir("/checkout" <unfinished ...>', 'chdir', '.'),
+            ('1 stat("/checkout/catalog/missing" <unfinished ...>', 'stat', 'catalog/missing'),
+            ('1 openat(AT_FDCWD</checkout>, ".", O_RDONLY|O_DIRECTORY <unfinished ...>', 'openat', '.'),
+        ):
+            with self.subTest(record=record):
+                rc, _, stderr = self.attempted_runtime_case(record, policy=policy)
+                self.assertEqual(rc, 1, stderr)
+                self.assertIn(f': probe\t{path}\t{syscall}=attempted\t', stderr)
+
     def test_structural_probe_requires_tracked_selecting_descendant(self):
         policy = self.policy()
         policy.prefixes["probe"].add("catalog/known.ken")

@@ -633,7 +633,7 @@ def root_fd_probe(read, root):
     if read.syscall in {"open", "openat"}:
         return ("O_RDONLY" in read.flags and
                 read.flags <= READ_ONLY_FLAGS)
-    if read.result != "0":
+    if read.result not in {"0", "?"}:
         return False
     return (read.syscall == "fstat" or
             read.syscall in {"statx", "newfstatat"} and read.empty_path and "AT_EMPTY_PATH" in read.flags)
@@ -814,7 +814,10 @@ class Policy:
     def structural(self, binary, package, syscall, path, result):
         if syscall not in PROBES or (syscall == "chdir" and result != "0"):
             return False
-        if not re.match(r"(?:0|[1-9][0-9]*)(?:\s|$)|-1 EINVAL(?:\s|$)", result):
+        # A probe with no result ("?") inherits the path-only proof below: no
+        # non-selecting diff changes this tracked directory's result, whatever
+        # that result was. The gate only checks that a printed result is consistent.
+        if result != "?" and not re.match(r"(?:0|[1-9][0-9]*)(?:\s|$)|-1 EINVAL(?:\s|$)", result):
             return False
         absolute_path = Path(path)
         if not absolute_path.is_relative_to(self.root):
