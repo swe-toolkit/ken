@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NESTED-BRACKET-CONTINUATION-SHAPES
 title: "Two continuation shapes of a bracket in nested bind position are refused natively though the interpreter runs them: a continuation that binds and then matches (N0003 PlannerInvariant, no runtime binding for index 1), and a further bracket inside the continuation (N0001 root Deferred settlement inside a pending-Vis frame). Lower both with exec = run"
-status: ready
+status: merged
 owner: runtime
 size: M
 tier: T1
