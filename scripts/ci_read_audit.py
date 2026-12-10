@@ -50,6 +50,8 @@ PROBES = frozenset("chdir readlink readlinkat stat lstat newfstatat fstatat64 st
 START = re.compile(r"(\d+)\s+(\w+)\((.*)\s*<unfinished \.\.\.>$")
 RESUME = re.compile(r"(\d+)\s+<\.\.\. (\w+) resumed>(.*)$")
 OPAQUE_START = re.compile(r"(\d+)\s+\?\?\?\(\s*<unfinished \.\.\.>$")
+OPAQUE_END = re.compile(r"(\d+)\s+<\.\.\. \?\?\? resumed>\)\s+= \?$")
+EXITED = re.compile(r"(\d+)\s+\+\+\+ exited with \d+ \+\+\+$")
 KILLED = re.compile(r"(\d+)\s+\+\+\+ killed by SIG[A-Z0-9]+(?: \(core dumped\))? \+\+\+$")
 C_STRING = re.compile(r'"(?:[^"\\]|\\.)*"\Z')
 
@@ -209,6 +211,7 @@ def trace_records(lines):
     queued = {}
     creations = set()
     opaque = {}
+    paired, terminal = set(), set()
     for index, raw in enumerate(lines):
         line = raw.strip()
         if not line:
@@ -221,14 +224,27 @@ def trace_records(lines):
                 opaque[pid] = line
                 queued[index] = (pid, "???", "", None, line)
             else:
+                if killed[1] in opaque:
+                    terminal.add(killed[1])
                 queued[index] = (killed[1], "killed", "", None, line)
             while queued and (first := next(iter(queued))) not in creations:
                 yield queued.pop(first)
             continue
-        # A resumed opaque record is not in RESUME's known-name grammar;
-        # check its TID before attempting to decode the remaining syntax.
-        if (number := re.match(r"(?:\[pid\s+(\d+)\]|(\d+))\s+", line)):
-            if original := opaque.get(number[1] or number[2]):
+        if match := OPAQUE_END.fullmatch(line):
+            pid = match[1]
+            if pid not in opaque or pid in paired or pid in terminal:
+                raise AuditError(f"unpaired, repeated, or late identity-free resume: {line!r}")
+            paired.add(pid)
+            queued[index] = (pid, "??? resumed", "", None, line)
+            while queued and (first := next(iter(queued))) not in creations:
+                yield queued.pop(first)
+            continue
+        if opaque and (number := re.match(r"(?:\[pid\s+(\d+)\]|(\d+))\s+", line)):
+            pid = number[1] or number[2]
+            if original := opaque.get(pid):
+                if EXITED.fullmatch(line):
+                    terminal.add(pid)
+                    continue
                 raise AuditError(f"syscall after identity-free unfinished record {original!r}: {line!r}")
         if match := START.fullmatch(line):
             pid, syscall, prefix = match.groups()
@@ -284,7 +300,7 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
     cwds, images, parents = {}, {}, {}
     fd_tables = {}
     pending_fds = {}
-    groups, ended, discharged = {}, set(), []
+    groups, group_exits, killed_groups, discharged = {}, collections.defaultdict(set), set(), {}
     first_record = True
     lines, traced = trace_body(lines)
     fd_protocol = FD_PROOF_SYSCALLS <= traced
@@ -293,16 +309,21 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
             if first_record and syscall in EXECS and pid.isdecimal():
                 groups[pid] = pid
             first_record = False
-            if syscall in {"exit_group", "killed"} and pid in groups:
-                ended.add(groups[pid])
+            group = groups.get(pid)
+            if syscall == "exit_group" and group is not None:
+                group_exits[group].add(pid)
             if syscall == "killed":
-                if pid not in groups:
+                if group is None:
                     raise AuditError(f"unrecognized strace record without known thread group: {line!r}")
+                killed_groups.add(group)
                 continue
             if syscall == "???":
-                if pid not in groups or groups[pid] not in ended:
+                if group is None or (group not in killed_groups and not group_exits[group] - {pid}):
                     raise AuditError(f"unrecognized strace record without known group exit: {line!r}")
-                discharged.append(pid)
+                discharged[pid] = "unpaired"
+                continue
+            if syscall == "??? resumed":
+                discharged[pid] = "paired"
                 continue
             table = fd_tables.get(pid)
             if syscall in FD_INVALIDATORS:
@@ -346,7 +367,8 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
                     if re.search(r"\bflags=[\w|]*\bCLONE_THREAD\b", args):
                         groups[child] = groups[pid]
                     else:
-                        ended.discard(child)
+                        group_exits.pop(child, None)
+                        killed_groups.discard(child)
                         groups[child] = child
                 images[child] = images.get(pid)
                 parents[child] = parents.get(pid, ())
@@ -363,8 +385,8 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None):
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
     if group_exit_unfinished is not None:
-        for pid in discharged:
-            group_exit_unfinished(pid)
+        for pid, form in discharged.items():
+            group_exit_unfinished(pid, form)
 
 
 def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
@@ -769,8 +791,8 @@ def audit_trace(policy, binary, package, trace, cwd, findings, kept, *, executab
     try:
         with trace.open(encoding="utf-8") as lines:
             saw_call = False
-            for read in trace_events(lines, cwd, root=policy.root, group_exit_unfinished=lambda tid: print(
-                f"CI_READ_AUDIT group-exit unfinished: {binary}\t{tid}"
+            for read in trace_events(lines, cwd, root=policy.root, group_exit_unfinished=lambda tid, form: print(
+                f"CI_READ_AUDIT group-exit unfinished: {binary}\t{tid}\t{form}"
             )):
                 saw_call = True
                 record_read(policy, binary, package, read, findings, kept, executable=executable)
@@ -1006,10 +1028,14 @@ os._exit(0)
             if not any(OPAQUE_START.fullmatch(line.strip()) for line in lines):
                 continue
             discharged = []
-            list(trace_events(lines, scratch, group_exit_unfinished=discharged.append))
-            if not discharged:
-                raise AuditError("group-exit-selftest did not discharge a producer record")
-            print(f"CI_READ_AUDIT group-exit-selftest: {len(discharged)} records on attempt {attempt}")
+            reads = list(trace_events(lines, scratch, group_exit_unfinished=lambda *item: discharged.append(item)))
+            if not any(form == "paired" for _, form in discharged):
+                continue
+            attempts = sum(r.syscall == "newfstatat" and r.path == scratch and r.result == "?" for r in reads)
+            if not attempts:
+                continue  # witness the neighboring A1 path in the same run
+            print(f"CI_READ_AUDIT group-exit-selftest: {discharged!r}; {attempts} attempted stat records "
+                  f"on attempt {attempt}")
             return
     raise AuditError("group-exit-selftest: installed producer did not emit an identity-free record")
 

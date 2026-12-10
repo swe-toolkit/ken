@@ -73,24 +73,49 @@ class ParserTests(unittest.TestCase):
         clone = '1 clone(child_stack=NULL, flags=CLONE_FILES|CLONE_THREAD) = 2'
         opaque = '2 ???( <unfinished ...>'
         group_exit = '1 exit_group(0 <unfinished ...>'
+        resume = '2 <... ??? resumed>)              = ?'
         for end in (group_exit, '1 +++ killed by SIGKILL +++'):
-            discharged = []
-            list(trace_events(start + [clone, end, opaque], '/', group_exit_unfinished=discharged.append))
-            self.assertEqual(discharged, ['2'])
+            for tail, form in (([], 'unpaired'), ([resume, '2 +++ exited with 0 +++'], 'paired')):
+                discharged = []
+                list(trace_events(start + [clone, end, opaque, *tail], '/',
+                                  group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertEqual(discharged, [('2', form)])
         for label, records in (
             ('no exit', [clone, opaque]),
             ('exit after opaque', [clone, opaque, group_exit]),
             ('different group', [clone.replace('|CLONE_THREAD', ''), group_exit, opaque]),
             ('unknown tgid', [group_exit, opaque]),
             ('later syscall', [clone, group_exit, opaque, '2 access("/tmp/b", R_OK) = 0']),
-            ('resumed', [clone, group_exit, opaque, '2 <... ??? resumed>) = 0']),
+            ('numeric result', [clone, group_exit, opaque, '2 <... ??? resumed>) = 0']),
+            ('errno result', [clone, group_exit, opaque, '2 <... ??? resumed>) = -1 EINVAL']),
+            ('paired without exit', [clone, opaque, resume]),
+            ('paired then syscall', [clone, group_exit, opaque, resume, '2 access("/tmp/b", R_OK) = 0']),
+            ('two resumes', [clone, group_exit, opaque, resume, resume]),
+            ('late resume', [clone, group_exit, opaque, '2 +++ exited with 0 +++', resume]),
+            ('resume without entry', [clone, group_exit, resume]),
         ):
             with self.subTest(label=label):
                 discharged = []
                 with self.assertRaises(AuditError) as error:
-                    list(trace_events(start + records, '/', group_exit_unfinished=discharged.append))
-                self.assertIn(opaque, str(error.exception))
+                    list(trace_events(start + records, '/',
+                                      group_exit_unfinished=lambda *item: discharged.append(item)))
+                self.assertIn(resume if label in {'two resumes', 'late resume', 'resume without entry'} else opaque,
+                              str(error.exception))
                 self.assertEqual(discharged, [])
+
+    def test_archived_unpaired_mrc_group_exit(self):
+        # Reduced from the archived local strace 6.13 MRC capture around line
+        # 14997. Start at the decoded group parent; omit independent TIDs.
+        trace = '''1699346 execve("/toolchain/rustc", [], 0x1) = 0
+1699346 clone3({flags=CLONE_VM|CLONE_FILES|CLONE_THREAD}, 88 <unfinished ...>
+1699346 <... clone3 resumed> => {parent_tid=[1699348]}) = 1699348
+1699346 exit_group(0 <unfinished ...>
+1699348 ???( <unfinished ...>
+1699346 <... exit_group resumed>)       = ?
+'''
+        discharged = []
+        list(trace_events(trace.splitlines(), '/', group_exit_unfinished=lambda *item: discharged.append(item)))
+        self.assertEqual(discharged, [('1699348', 'unpaired')])
 
     def test_escaped_path_and_unresolved_descriptor(self):
         self.assertEqual(self.read(r'1 openat(AT_FDCWD</checkout>, "examples/a\011b", O_RDONLY) = 4'),
