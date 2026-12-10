@@ -1,0 +1,31 @@
+import Data.Serialization.JsonText (JsonText, TextNull, TextBool, TextNumber, TextString, TextArray, TextObject)
+
+fn tag (k : Bool) (doc : JsonText) : Bool =
+  match doc {
+    TextObject ms ↦ True;
+    TextNull ↦ False;
+    TextBool b ↦ False;
+    TextNumber ds ↦ False;
+    TextString s ↦ False;
+    TextArray xs ↦ False
+  }
+
+fn doc_rule (k : Bool) (doc : JsonText) (r : Bool) : Omega =
+  match doc {
+    TextObject ms ↦ Equal Bool r True;
+    TextNull ↦ Equal Bool r False;
+    TextBool b ↦ Equal Bool r False;
+    TextNumber ds ↦ Equal Bool r False;
+    TextString s ↦ Equal Bool r False;
+    TextArray xs ↦ Equal Bool r False
+  }
+
+theorem t (k : Bool) (doc : JsonText) : doc_rule k doc (tag k doc) =
+  match doc {
+    TextObject ms ↦ Proved;
+    TextNull ↦ Proved;
+    TextBool b ↦ Proved;
+    TextNumber ds ↦ Proved;
+    TextString s ↦ Proved;
+    TextArray xs ↦ Proved
+  }
