@@ -1,7 +1,7 @@
 ---
 id: CAT-JSON-NATURAL-DIGITS-DEPTH
 title: "JsonMembers.natural_digits spells a unary Nat by walking every Suc cell, and on the pre-RT-INTERP evaluator spelling 10000 through `ken run` exhausts the native stack (C0023). Pin that a kv_service-sized version spells on the fixed evaluator with one test-only consumer row of RT-INTERP-CONSTANT-STACK-RECURSION"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2
