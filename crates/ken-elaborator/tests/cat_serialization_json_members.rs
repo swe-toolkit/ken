@@ -1,7 +1,7 @@
-//! Spec 71 §4: typed JSON object bodies. Kernel-check open clients of the two
-//! completion laws and a concrete importing client of `decode_body_complete`,
-//! and evaluate the §4.4 rows and shape matrix against answers built here from
-//! independent octets.
+//! Spec 71 §4: typed JSON object bodies. Kernel-check open clients of the five
+//! completion laws and concrete importing clients of `decode_body_complete`
+//! and `encode_body_round_trip`, and evaluate the §4.4 and §4.5 rows and shape
+//! matrices against answers built here from independent octets.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -16,9 +16,17 @@ const PROVIDERS: &[&str] = &[
     "Core.Logic.Compare",
     "Core.Logic.Transport",
     "Protocol.Encoding.Varint",
+    "Data.Collections.Derived",
+    "Data.Numeric.Nat.Arithmetic",
     "Data.Serialization.JsonText",
 ];
-const LAWS: [&str; 2] = ["decode_body_sound", "decode_body_complete"];
+const LAWS: [&str; 5] = [
+    "decode_body_sound",
+    "decode_body_complete",
+    "encode_body_round_trip",
+    "natural_fits",
+    "natural_digits_value",
+];
 const IMPORTS: &str = r#"
 import Data.Serialization.JsonMembers
   (MemberPresence, MemberRequired, MemberOptional, MemberShape, ShapeAny,
@@ -27,13 +35,24 @@ import Data.Serialization.JsonMembers
    BodyMalformed, BodyTrailing, BodyNotObject, MemberUndeclared,
    MemberDuplicate, MemberMissing, MemberWrongShape, Decoding, decode_body,
    json_blank, all_declared, agree, body_law, decode_body_sound,
-   decode_body_complete)
+   decode_body_complete, encode_body, value_fits, fits, distinct_names,
+   natural_digits, natural_value, digits_value, encode_body_round_trip,
+   natural_fits, natural_digits_value)
 import Data.Serialization.JsonText
   (JsonText, TextError, TextIncomplete, TextUnexpected, TextNull, TextBool,
    TextNumber, TextString, TextArray, TextObject, read)
 import Protocol.Encoding.Varint (Octet, MkOctet)
 import Core.Classes.LawfulClasses (IsTrue)
+import Data.Numeric.Nat.Arithmetic (mul)
 "#;
+
+/// The stated stack for `three_digit_spelling_reads_back`. Measured by setting
+/// this constant on this worktree's debug build: the test aborts at 3328 KiB
+/// and passes at 3584 KiB. 8 MiB is about 2.3 times the passing size. The
+/// depth is legitimate: `natural_digits` counts up from zero, one non-tail
+/// call per unit, and the interpreter evaluates a hundred of them. Every other
+/// test here runs on the default test-thread stack.
+const THREE_DIGIT_STACK_BYTES: usize = 8 << 20;
 
 // Durable invariant: these clients depend on the law types, not proof bodies.
 const OPEN_CLIENTS: &str = r#"
@@ -60,6 +79,24 @@ theorem client_decode_body_complete
       (g : agree ms specs ds)
     : Equal Decoding (decode_body specs input) (Ok BodyRefusal (List Decoded) ds) =
   decode_body_complete specs input ms rest ds parsed blank a g
+
+theorem client_encode_body_round_trip
+      (specs : List MemberSpec)
+      (values : List Decoded)
+      (distinct : IsTrue (distinct_names specs))
+      (fitting : IsTrue (fits specs values))
+    : Equal Decoding
+        (decode_body specs (encode_body specs values))
+        (Ok BodyRefusal (List Decoded) values) =
+  encode_body_round_trip specs values distinct fitting
+
+theorem client_natural_fits (n : Nat)
+    : IsTrue (value_fits ShapeNatural (natural_value n)) =
+  natural_fits n
+
+theorem client_natural_digits_value (n : Nat)
+    : Equal Nat (digits_value (natural_digits n)) n =
+  natural_digits_value n
 "#;
 
 fn roots() -> Vec<PathBuf> {
@@ -216,18 +253,28 @@ fn same_ground(globals: &GlobalEnv, lhs: &EvalVal, rhs: &EvalVal) -> bool {
     }
 }
 
+fn nat(n: usize) -> String {
+    (0..n).fold("Zero".to_owned(), |tail, _| format!("(Suc {tail})"))
+}
+
+fn decoded(items: &[String]) -> String {
+    list("Decoded", items)
+}
+
 /// Evaluate `decode_body specs body` and the expected `Decoding`, and compare.
 fn row(env: &mut ElabEnv, label: &str, specs: &str, body: &[u8], expected: &str) {
+    let observed = format!("decode_body {specs} {}", wire(body));
+    observe(env, label, "Decoding", &observed, expected);
+}
+
+/// Evaluate both expressions at type `ty` and compare their ground values.
+fn observe(env: &mut ElabEnv, label: &str, ty: &str, observed: &str, expected: &str) {
     let elaborate = |env: &mut ElabEnv, role: &str, src: &str| {
-        env.elaborate_expr(label, &format!("({src} : Decoding)"))
+        env.elaborate_expr(label, &format!("({src} : {ty})"))
             .unwrap_or_else(|error| panic!("{label} ({role}): {error:?}"))
             .0
     };
-    let lhs = elaborate(
-        env,
-        "observed",
-        &format!("decode_body {specs} {}", wire(body)),
-    );
+    let lhs = elaborate(env, "observed", observed);
     let rhs = elaborate(env, "expected", expected);
     let mut store = EvalStore::new();
     store
@@ -241,19 +288,22 @@ fn row(env: &mut ElabEnv, label: &str, specs: &str, body: &[u8], expected: &str)
     );
 }
 
-/// SOURCE: spec 71 §4.3 (the law vocabulary and the two completion laws) and
-/// §4.4 (a client applies `decode_body_complete`).
+/// SOURCE: spec 71 §4.3 (the law vocabulary and the two completion laws),
+/// §4.4 (a client applies `decode_body_complete`) and §4.5 (the three
+/// encoding completion laws).
 /// PROMISE CLASS: durable invariant.
 /// MEASURED: the providers' exact trusted identity set is equal before and
 /// after the package load and after its clients, the package owns no trusted
-/// identity, and both laws are owned Transparent bodies. Open clients restate
+/// identity, and all five laws are owned Transparent bodies. Open clients restate
 /// each law's spec type, with `Member` spelled out, and discharge it with the
 /// law. A concrete client proves that `{"a":1}` decodes to
 /// `[Present 1, Absent]` under the §4.4 declarations by applying
-/// `decode_body_complete` to closed evidence built only from public names.
-/// CLAIMED: both laws are checked without trust growth and usable at their
-/// stated types, and the public vocabulary is enough to discharge the
-/// completion law's premises for a real body.
+/// `decode_body_complete` to closed evidence built only from public names,
+/// and a second client applies `encode_body_round_trip` to the §4.5
+/// three-declaration row with both premises discharged by computation.
+/// CLAIMED: the five laws are checked without trust growth and usable at
+/// their stated types, and the public vocabulary is enough to discharge the
+/// completion laws' premises for a real body.
 /// THE GAP: provider and prelude trust is inherited; the law bodies, not
 /// this test, carry the general proof.
 #[test]
@@ -297,7 +347,40 @@ theorem client_complete_witness
     );
     env.elaborate_file(&concrete)
         .expect("a concrete importing client of decode_body_complete");
+    // `z` required natural, `m` optional any, `a` required any, with `m`
+    // absent: both premises are closed and compute to truth.
+    let round_trip = format!(
+        r#"
+theorem client_round_trip_witness
+    : Equal Decoding
+        (decode_body {specs} (encode_body {specs} {values}))
+        (Ok BodyRefusal (List Decoded) {values}) =
+  encode_body_round_trip {specs} {values} Proved Proved
+"#,
+        specs = order_specs(),
+        values = order_values(),
+    );
+    env.elaborate_file(&round_trip)
+        .expect("a concrete importing client of encode_body_round_trip");
     assert_eq!(before, trusted(&env), "clients changed the trust set");
+}
+
+/// In order: `z` required natural, `m` optional any, `a` required any.
+fn order_specs() -> String {
+    specs(&[
+        spec(b"z", "MemberRequired", "ShapeNatural"),
+        spec(b"m", "MemberOptional", "ShapeAny"),
+        spec(b"a", "MemberRequired", "ShapeAny"),
+    ])
+}
+
+/// `[Present (natural_value 12), Absent, Present TextNull]`.
+fn order_values() -> String {
+    decoded(&[
+        present(&format!("(natural_value {})", nat(12))),
+        "Absent".to_owned(),
+        present("TextNull"),
+    ])
 }
 
 /// SOURCE: spec 71 §4.2 (refusal order) and the §4.4 witness table.
@@ -534,4 +617,338 @@ fn kv_put_declarations_name_each_refusal() {
     for (label, body, expected) in rows {
         row(&mut env, label, &kv, body, &expected);
     }
+}
+
+fn string(octets: &[u8]) -> String {
+    format!("(TextString {})", wire(octets))
+}
+
+fn array(items: &[String]) -> String {
+    format!("(TextArray {})", list("JsonText", items))
+}
+
+fn encoded(env: &mut ElabEnv, label: &str, specs: &str, values: &str, expected: &[u8]) {
+    let observed = format!("encode_body {specs} {values}");
+    observe(env, label, "List Octet", &observed, &wire(expected));
+}
+
+fn truth(value: bool) -> &'static str {
+    if value {
+        "True"
+    } else {
+        "False"
+    }
+}
+
+/// SOURCE: spec 71 §4.5 (behavioral witnesses and exact-output rows).
+/// PROMISE CLASS: normative compatibility vector for the exact octets, which
+/// are the contract; durable invariant for the predicate and round-trip rows.
+/// MEASURED: `encode_body` gives the table's whole-body octets for the
+/// optional-absent, declaration-order, unpaired, mismatched, ill-formed
+/// number, escaped string, nested and duplicate-name rows; `fits` and
+/// `distinct_names` give the table's answers on the same inputs; decoding
+/// the two fitting rows returns their values; `natural_digits` spells 0, 9,
+/// and 12 as literal ASCII, and `digits_value` reads `[]` as zero and
+/// `[0x31, 0x3A]` as 20 by low bits.
+/// CLAIMED: the encoder writes present members in declaration order, omits
+/// absent ones rather than writing `null`, copies values unchanged, refuses
+/// nothing, and the natural spelling is canonical and value-preserving.
+/// THE GAP: finite rows; the round-trip and natural laws carry the general
+/// claim, and the encoder's totality outside their premises is observed only
+/// on these rows.
+#[test]
+fn encoder_rows_match_independent_octets() {
+    let mut env = package();
+    let twelve = format!("(natural_value {})", nat(12));
+    let empty = specs(&[]);
+    let witness = witness_specs();
+    let required_a = |shape: &str| specs(&[spec(b"a", "MemberRequired", shape)]);
+    let any_a = required_a("ShapeAny");
+    let natural_a = required_a("ShapeNatural");
+    let duplicates = specs(&[
+        spec(b"a", "MemberOptional", "ShapeAny"),
+        spec(b"a", "MemberOptional", "ShapeAny"),
+    ]);
+    let absent = "Absent".to_owned();
+    let null = present("TextNull");
+
+    let witness_values = decoded(&[present(&twelve), absent.clone()]);
+    let order = order_specs();
+    let order_values = order_values();
+    let encodings: Vec<(&str, &str, String, &[u8])> = vec![
+        (
+            "optional_absent_omitted",
+            &witness,
+            witness_values.clone(),
+            br#"{"a":12}"#,
+        ),
+        (
+            "declaration_order",
+            &order,
+            order_values.clone(),
+            br#"{"z":12,"a":null}"#,
+        ),
+        ("required_absent", &any_a, decoded(&[absent.clone()]), b"{}"),
+        ("no_values", &any_a, decoded(&[]), b"{}"),
+        ("unpaired_value", &empty, decoded(&[null.clone()]), b"{}"),
+        ("empty_pair", &empty, decoded(&[]), b"{}"),
+        (
+            "shape_mismatch",
+            &natural_a,
+            decoded(&[null.clone()]),
+            br#"{"a":null}"#,
+        ),
+        (
+            "duplicates_kept",
+            &duplicates,
+            decoded(&[null.clone(), present(&twelve)]),
+            br#"{"a":null,"a":12}"#,
+        ),
+        (
+            "ill_formed_number",
+            &any_a,
+            decoded(&[present(&number(b"01"))]),
+            br#"{"a":01}"#,
+        ),
+        (
+            "escaped_string",
+            &any_a,
+            decoded(&[present(&string(&[0x22, 0x2F, 0x0A]))]),
+            br#"{"a":"\"/\n"}"#,
+        ),
+        (
+            "false",
+            &any_a,
+            decoded(&[present("(TextBool False)")]),
+            br#"{"a":false}"#,
+        ),
+        (
+            "array",
+            &any_a,
+            decoded(&[present(&array(&[
+                "(TextBool True)".to_owned(),
+                number(b"1E+2"),
+            ]))]),
+            br#"{"a":[true,1E+2]}"#,
+        ),
+        (
+            "nested_object",
+            &any_a,
+            decoded(&[present(&object(&[
+                (b"z", "(TextBool False)".to_owned()),
+                (b"b", "TextNull".to_owned()),
+            ]))]),
+            br#"{"a":{"z":false,"b":null}}"#,
+        ),
+    ];
+    for (label, specs, values, expected) in &encodings {
+        encoded(&mut env, label, specs, values, expected);
+    }
+
+    let fitting: Vec<(&str, String, String, bool)> = vec![
+        (
+            "fits_witness",
+            witness.clone(),
+            witness_values.clone(),
+            true,
+        ),
+        ("fits_order", order.clone(), order_values.clone(), true),
+        (
+            "fits_required_absent",
+            any_a.clone(),
+            decoded(&[absent.clone()]),
+            false,
+        ),
+        ("fits_no_values", any_a.clone(), decoded(&[]), false),
+        (
+            "fits_unpaired",
+            empty.clone(),
+            decoded(&[null.clone()]),
+            false,
+        ),
+        ("fits_empty", empty.clone(), decoded(&[]), true),
+        (
+            "fits_mismatch",
+            natural_a.clone(),
+            decoded(&[null.clone()]),
+            false,
+        ),
+        (
+            "fits_ill_formed",
+            any_a.clone(),
+            decoded(&[present(&number(b"01"))]),
+            false,
+        ),
+        (
+            "fits_duplicates",
+            duplicates.clone(),
+            decoded(&[absent.clone(), absent.clone()]),
+            true,
+        ),
+    ];
+    for (label, specs, values, expected) in &fitting {
+        let observed = format!("fits {specs} {values}");
+        observe(&mut env, label, "Bool", &observed, truth(*expected));
+    }
+
+    let prefix = specs(&[
+        spec(b"a", "MemberOptional", "ShapeAny"),
+        spec(b"ab", "MemberOptional", "ShapeAny"),
+    ]);
+    let distinct: [(&str, &str, bool); 4] = [
+        ("distinct_empty", &empty, true),
+        ("distinct_prefix", &prefix, true),
+        ("distinct_order", &order, true),
+        ("distinct_duplicates", &duplicates, false),
+    ];
+    for (label, specs, expected) in distinct {
+        let observed = format!("distinct_names {specs}");
+        observe(&mut env, label, "Bool", &observed, truth(expected));
+    }
+
+    for (label, specs, values) in [
+        ("round_trip_witness", &witness, &witness_values),
+        ("round_trip_order", &order, &order_values),
+    ] {
+        let observed = format!("decode_body {specs} (encode_body {specs} {values})");
+        let expected = format!("Ok BodyRefusal (List Decoded) {values}");
+        observe(&mut env, label, "Decoding", &observed, &expected);
+    }
+    // The order row decodes to a present `null` at `a`, not at `m`.
+    observe(
+        &mut env,
+        "order_decodes_slots",
+        "Decoding",
+        &format!("decode_body {order} {}", wire(br#"{"z":12,"a":null}"#)),
+        &ok(&[present(&number(b"12")), absent.clone(), null.clone()]),
+    );
+
+    for (n, spelling) in [(0, "0"), (9, "9"), (10, "10"), (12, "12")] {
+        let label = format!("natural_digits_{n}");
+        let observed = format!("natural_digits {}", nat(n));
+        observe(
+            &mut env,
+            &label,
+            "List Octet",
+            &observed,
+            &wire(spelling.as_bytes()),
+        );
+    }
+    let values: [(&str, String, usize); 2] = [
+        ("digits_value_empty", wire(b""), 0),
+        ("digits_value_low_bits", wire(&[0x31, 0x3A]), 20),
+    ];
+    for (label, digits, expected) in values {
+        let observed = format!("digits_value ({digits})");
+        observe(&mut env, label, "Nat", &observed, &nat(expected));
+    }
+}
+
+/// SOURCE: spec 71 §4.5 (the `value_fits` and direct `fits` tables).
+/// PROMISE CLASS: durable invariant; the expected shape sets are the spec
+/// table's, written here, not computed by `value_fits`.
+/// MEASURED: for each of the eight table values and each of the seven
+/// shapes, `value_fits` is `True` exactly for the listed shapes; `fits` on one
+/// declaration `a` of that shape with `[Present v]` agrees for both
+/// presences; and `[Absent]` fits each shape only when optional.
+/// CLAIMED: `value_fits` requires both well-formed text and the outer shape,
+/// and `fits` applies it per declaration while requiring presence only of
+/// required members.
+/// THE GAP: one value per row; deeper ill-formed values are represented only
+/// by the array containing `01`.
+#[test]
+fn fits_follows_the_shape_table() {
+    let mut env = package();
+    const SHAPES: [&str; 7] = [
+        "ShapeAny",
+        "ShapeNumber",
+        "ShapeNatural",
+        "ShapeString",
+        "ShapeBool",
+        "ShapeArray",
+        "ShapeObject",
+    ];
+    let table: [(&str, String, &[&str]); 8] = [
+        ("null", "TextNull".to_owned(), &["ShapeAny"]),
+        (
+            "natural",
+            number(b"12"),
+            &["ShapeAny", "ShapeNumber", "ShapeNatural"],
+        ),
+        ("number", number(b"-1.5e0"), &["ShapeAny", "ShapeNumber"]),
+        ("string", string(b"s"), &["ShapeAny", "ShapeString"]),
+        (
+            "bool",
+            "(TextBool True)".to_owned(),
+            &["ShapeAny", "ShapeBool"],
+        ),
+        (
+            "array",
+            array(&["TextNull".to_owned()]),
+            &["ShapeAny", "ShapeArray"],
+        ),
+        (
+            "object",
+            object(&[(b"n", "(TextBool False)".to_owned())]),
+            &["ShapeAny", "ShapeObject"],
+        ),
+        ("ill_formed_array", array(&[number(b"01")]), &[]),
+    ];
+    for (name, value, accepted) in &table {
+        for shape in SHAPES {
+            let expected = truth(accepted.contains(&shape));
+            let label = format!("value_fits_{name}_{shape}");
+            let observed = format!("value_fits {shape} {value}");
+            observe(&mut env, &label, "Bool", &observed, expected);
+            for presence in ["MemberRequired", "MemberOptional"] {
+                let label = format!("fits_{name}_{shape}_{presence}");
+                let one = specs(&[spec(b"a", presence, shape)]);
+                let observed = format!("fits {one} {}", decoded(&[present(value)]));
+                observe(&mut env, &label, "Bool", &observed, expected);
+            }
+        }
+    }
+    for shape in SHAPES {
+        for (presence, expected) in [("MemberRequired", false), ("MemberOptional", true)] {
+            let label = format!("fits_absent_{shape}_{presence}");
+            let one = specs(&[spec(b"a", presence, shape)]);
+            let observed = format!("fits {one} {}", decoded(&["Absent".to_owned()]));
+            observe(&mut env, &label, "Bool", &observed, truth(expected));
+        }
+    }
+}
+
+/// SOURCE: spec 71 §4.5 (the `natural_digits` row at 100 and the
+/// `digits_value (natural_digits 100)` row).
+/// PROMISE CLASS: normative compatibility vector for the octets `100`;
+/// durable invariant for the value read back.
+/// MEASURED: `natural_digits (mul 10 10)` evaluates to the octets `100`, and
+/// `digits_value` of it to the natural `mul 10 10`, on a thread whose stack is
+/// stated in `THREE_DIGIT_STACK_BYTES`.
+/// CLAIMED: a carry through two digits grows the spelling to three, with no
+/// leading zero, and the spelling preserves the value.
+/// THE GAP: one three-digit value; `natural_digits_value` carries the general
+/// claim. The package checks no witness at 100 because converting a unary
+/// hundred deepens every importer's load.
+#[test]
+fn three_digit_spelling_reads_back() {
+    std::thread::Builder::new()
+        .stack_size(THREE_DIGIT_STACK_BYTES)
+        .spawn(|| {
+            let mut env = package();
+            let hundred = format!("(mul {} {})", nat(10), nat(10));
+            let spelled = format!("natural_digits {hundred}");
+            observe(
+                &mut env,
+                "natural_digits_100",
+                "List Octet",
+                &spelled,
+                &wire(b"100"),
+            );
+            let read = format!("digits_value ({spelled})");
+            observe(&mut env, "digits_value_100", "Nat", &read, &hundred);
+        })
+        .expect("spawn the stated-stack thread")
+        .join()
+        .expect("three-digit rows");
 }

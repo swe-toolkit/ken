@@ -39,10 +39,11 @@ fragment suffixes are not accepted. For example, `/kv/a` names key `a`.
 
 The program uses `Protocol.Http1.Message` for HTTP framing and responses,
 `Protocol.Http1.Route` to dispatch GET and PUT under `/kv/`,
-`Data.Serialization.JsonMembers` to decode PUT bodies, and
-`Data.Serialization.JsonText` for JSON. The head allowance is 128 bytes and
-the body allowance is 1024 bytes. An HTTP framing refusal
-returns 400 for malformed input, 431 for an oversized head, or 413 for an
+`Data.Serialization.JsonMembers` to decode PUT bodies and to encode every
+response body from one declaration list (an optional natural `version`, then
+an optional `value`), and `Data.Serialization.JsonText` for JSON. The head
+allowance is 128 bytes and the body allowance is 1024 bytes. An HTTP framing
+refusal returns 400 for malformed input, 431 for an oversized head, or 413 for an
 oversized body; then it closes only that client connection. Complete requests
 on the same stream are answered in order, including when pipelined. Reply
 length is emitted by `render_response`, not supplied by the service.
