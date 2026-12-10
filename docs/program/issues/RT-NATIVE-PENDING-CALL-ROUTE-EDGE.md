@@ -88,10 +88,24 @@ leaves them on their current fail-closed route.
   mutation byte-identically.
 - **AC-2.** Each touched package target passes by name, and Full CI is
   green on the exact candidate.
+- **AC-3 (respin, Architect `evt_5n0dbxygpx25a`).** Strict extension:
+  every left-nested bind main lowers natively keeps its route, admission
+  rows and response owners; only shapes main refuses change. The gate is
+  a checked-shape predicate keyed on the property that makes main refuse
+  g1 (spelling ruled after measurements (a)-(c)), computed alike in both
+  erasure passes; no fallback selected by a refusal. Pin: g1 fires and
+  runs; each of
+  `px7m_hostresult_computational_match::{dynamic_ok_payload_selects_a_multistep_tree_across_real_executors,
+  owner_nonmember_refuses_at_the_loop_before_c2,
+  owner_vis_verifier_bypass_drives_a_returned_member}` and
+  `rt_selected_pending_call_admission::checked_double_bind_admits_and_runs_with_native_parity`
+  has zero firings and keeps rows 2 and owners 1. The (b) firing census
+  is attached to the handoff as the population record.
 
 ## Hard stops
 
-§1a count 1 (next research hold at 3; Architect `evt_2tp85h5tcn9p4`).
+§1a count 2 (next research hold at 3; Architect `evt_2tp85h5tcn9p4`,
+`evt_5n0dbxygpx25a`).
 Symptom inventory:
 
 1. reroute lowers a bracket region direct-style, so the release becomes a
@@ -99,6 +113,10 @@ Symptom inventory:
    checked_bracket_marker_wrong_route); also regresses landed P-copy —
    keyed on left-nested-bind shape alone, which does not see
    bracket-region boundaries.
+2. the left-nested reroute keyed on syntactic bind shape also captured
+   binds main already admits through selected-pending-call (CI shard
+   1/13 on `14ad76b7b`, four deterministic failures) — keyed on shape,
+   not on the property main refuses.
 
 ## Stop conditions
 
