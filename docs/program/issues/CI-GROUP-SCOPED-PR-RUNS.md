@@ -1,7 +1,7 @@
 ---
 id: CI-GROUP-SCOPED-PR-RUNS
 title: "Every non-catalog PR still runs both the language and the catalog shards, split 7/6 across 13 jobs. Partition the tests into groups by what a change can break, run only the groups a PR's changed paths reach, spread each group's tests across the jobs the 20-job account cap leaves free, and back the skipped groups with a full run on main after merge"
-status: ready
+status: merged
 owner: verify
 size: L
 tier: T1

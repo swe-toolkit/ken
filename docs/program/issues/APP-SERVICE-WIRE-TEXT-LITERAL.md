@@ -1,7 +1,7 @@
 ---
 id: APP-SERVICE-WIRE-TEXT-LITERAL
 title: "kv_service spells every protocol token (GET, PUT, Content-Type, application/json, its route prefix and JSON member names) as hand-built MkOctet bit constants, about 160 lines, while file_service spells the same kind of token through from_host (bytes_to_list (bytes_encode ...)). Give the shared stack one package-owned way to write a text literal as wire octets that still computes inside a client's field-list proof, and migrate both services onto it"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: APP-SERVICE-HTTP1-STATUS-REPLY
 title: "kv_service and file_service each carry their own status-to-response ladder and Refusal-to-status mapping, with each status code spelled as a sum of hand-built Nat constants and the response check re-discharged per arm. Move the status reply and the refusal mapping into the shared stack and migrate both services onto it"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
