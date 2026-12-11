@@ -735,6 +735,15 @@ impl PerformedScrutinee<'_> {
         Ok(checked_core::checked_type_head_symbol(&answer).map_err(type_error)?.as_ref() == Some(&self.spine.host_io))
     }
 
+    /// The static-Vis-arm admission is scoped to a self-recursive performing
+    /// member's own body; other owners keep their existing route.
+    fn owner_is_performing_member(&self) -> bool {
+        match &self.plans.performed_members {
+            Some(authority) => authority.members.contains(self.owner),
+            None => admitted_recursive_member(self.semantic, self.owner),
+        }
+    }
+
     fn bracket_node(&self, constructor: &checked_core::CheckedCoreConstructorView) -> bool {
         constructor.checked_node_id.is_some_and(|id| {
             let key = (self.owner.clone(), id);
@@ -796,7 +805,14 @@ impl PerformedScrutinee<'_> {
                     }
                     for branch in &view.branches {
                         let arm = self.branch_body(view, branch)?;
-                        if !self.pure_ret(arm) && !self.direct(arm, performed)? {
+                        // A static non-bracket Vis arm is a host computation;
+                        // rule two lowers the whole split once and joins the
+                        // following frame after it, so no arm copies it.
+                        let static_vis = self.owner_is_performing_member()
+                            && self
+                                .static_vis_operation(arm)
+                                .is_some_and(|op| !self.bracket_node(op.constructor));
+                        if !self.pure_ret(arm) && !static_vis && !self.direct(arm, performed)? {
                             return Ok(false);
                         }
                     }

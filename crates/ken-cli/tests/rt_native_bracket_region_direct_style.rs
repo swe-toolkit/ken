@@ -224,18 +224,14 @@ fn p_slice_matches_interpreter_on_both_read_outcomes() {
     }
 }
 
-/// Transition sentinel, named for the boundary "a lexical ClosureBody carrying
-/// a boundary environment reaches the in-place recursor invoker". Retired when
-/// a later node lowers that invocation: the row then flips to positive parity
-/// (Architect D0' `evt_5g3vdtgkk4ebk` point 4; Adversary F1 `evt_2qacktqpy1wfk`).
-/// MEASURED: the interpreter runs `seq (tagged cap) (tagged cap)` to rc 0 with
-/// `ok|after|ok|after`, and the native build refuses with N0003
-/// BoundaryClosureEnvironment, printing no starter and leaving no artifact.
-/// CLAIMED: the program is valid and native fails closed on it. THE GAP: the
-/// program is valid and native does not lower it. Any native build that emits
-/// a binary, right or wrong, turns this row red.
+/// Durable invariant. BRACKET-LET retires the former N0003 refusal sentinel
+/// at the seeded invocation boundary (Architect `evt_2rpdj4v0knfmw`).
+/// MEASURED: both engines run `seq (tagged cap) (tagged cap)` from the
+/// seeded root to exit 0 with `ok|after|ok|after` and empty stderr.
+/// CLAIMED: the second nested bracket bind keeps its continuation intact.
+/// THE GAP: this row covers the seeded successful-read outcome only.
 #[test]
-fn sequenced_left_nested_bind_is_a_fail_closed_native_limitation() {
+fn sequenced_left_nested_bind_native_matches_interpreter() {
     let scratch = tempfile::tempdir().unwrap();
     let run_root = seeded_root(scratch.path(), true);
     let run = timed(KEN, WATCHDOG)
@@ -250,21 +246,21 @@ fn sequenced_left_nested_bind_is_a_fail_closed_native_limitation() {
 
     let artifacts = tempfile::tempdir_in(scratch.path()).unwrap();
     let built = native_build("seq_tagged.ken", scratch.path(), artifacts.path(), WATCHDOG);
-    let diagnostic = String::from_utf8_lossy(&built.stderr);
-    assert!(
-        built.status.code().is_some_and(|code| code != 0),
-        "expected a native-build refusal, got {built:?}"
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "seq_tagged.ken native build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
     );
-    assert!(
-        diagnostic.contains("error[N0003]") && diagnostic.contains("BoundaryClosureEnvironment"),
-        "expected N0003 BoundaryClosureEnvironment, got {diagnostic}"
-    );
-    assert!(
-        built.stdout.is_empty(),
-        "a refused build names no starter: {built:?}"
-    );
-    assert!(
-        fs::read_dir(artifacts.path()).unwrap().next().is_none(),
-        "a refused build leaves no artifact"
+    let starter = PathBuf::from(String::from_utf8(built.stdout).unwrap().trim());
+    assert!(starter.starts_with(artifacts.path()) && starter.is_file());
+    let exec = timed(&starter, WATCHDOG)
+        .current_dir(run_root.path())
+        .output()
+        .expect("native starter");
+    assert_eq!(
+        (exec.status, &exec.stdout, &exec.stderr),
+        (run.status, &run.stdout, &run.stderr),
+        "seq_tagged.ken: native observations differ from the interpreter"
     );
 }

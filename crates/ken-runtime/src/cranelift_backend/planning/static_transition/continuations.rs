@@ -3303,8 +3303,8 @@ enum ProducerLocalKind {
     /// `CheckedRecursiveInvocation` marker. The `Call`, not the marker, owns
     /// the identity, carrier seed, and referent lifetime.
     DeclarationCallResult,
-    /// A Let-bound Match, If, or Let with a producer result on at least one
-    /// result path, and a producer result or pure data on every path.
+    /// A Let-bound join whose every result path is admitted: at least one
+    /// producer leaf, or all data over an Open walk authority.
     JoinedProducerResult,
 }
 
@@ -3595,6 +3595,71 @@ fn match_case_environment(
     Ok(nested)
 }
 
+fn computational_match_case_environment(
+    plan: &StaticTransitionPlan<'_>,
+    origin: StaticOriginId,
+    case_body: StaticOriginId,
+    case: &crate::RuntimeComputationalMatchCase,
+    environment: &[ContinuationValueSourceAuthority],
+) -> Result<Vec<ContinuationValueSourceAuthority>, CraneliftBackendError> {
+    let binders = case
+        .argument_binders
+        .checked_add(case.ih_binder_count())
+        .ok_or_else(|| {
+            planner_capacity_error("continuation case binder count exhausted")
+        })?;
+    // `D2` corrected — this case environment is
+    // `[recursive IH binders, constructor argument binders, outer
+    // environment]`, and the two runs are **not homogeneous**.
+    // `derive_occurrence_lifetime` gives every IH `ActivationOwned`
+    // and every argument binder the scrutinee's lifetime; the
+    // result-phase pass gives IHs a declared-unit-result contract
+    // and argument binders the scrutinee's representation.
+    //
+    // ⛔ The IH prefix stays `Open`. **No contract is claimed for
+    // it**, because none can be read: nothing maps a `ResultPhase`
+    // to an `AbiCarrier`; the IH's phase depends on
+    // `functionized_units`, a whole-plan argument that is not a
+    // field of `StaticTransitionPlan` and so is not edge-local; and
+    // an IH is a *callable*, and the continuation-input projection
+    // has no callable domain at all — its source vocabulary
+    // (`AbiCarrier` / `AbiOwnership` / `AbiStorageOwner`) carries
+    // values, with no representation for a static callable, so
+    // there is nothing here to name an IH with. Supplying one is
+    // [[RT-CONTSRC-CALLABLE-CONTRACT]]'s, as a closed sum beside
+    // `ContinuationSourceSlotAuthority`. Leaving it `Open` is the
+    // pre-`D2` behaviour
+    // and refuses to claim what it cannot derive; a default carrier
+    // here is exactly what `evt_9krmbv834z9p` forbids.
+    //
+    // ⭐ The ordinal still spans the whole run, so identity stays
+    // `(case body, binder ordinal)` with no new tag.
+    let recursive_binders = case.ih_binder_count();
+    let mut nested = Vec::with_capacity(binders + environment.len());
+    for binder in 0..binders {
+        if binder < recursive_binders {
+            nested.push(ContinuationValueSourceAuthority::Open);
+            continue;
+        }
+        nested.push(producer_local_value(
+            plan,
+            ProducerLocalKind::CaseArgumentBinder {
+                match_origin: origin,
+            },
+            case_body,
+            u32::try_from(binder).map_err(|_| {
+                planner_capacity_error("continuation case binder ordinal exhausted")
+            })?,
+            case_body,
+            u32::try_from(binder).map_err(|_| {
+                planner_capacity_error("continuation case binder ordinal exhausted")
+            })?,
+        )?);
+    }
+    nested.extend_from_slice(environment);
+    Ok(nested)
+}
+
 /// None: inadmissible result; Some(false): only data; Some(true): at least
 /// one producer and every result path admitted. Match binders and Let
 /// bindings use the same environments as the source-coordinate walk.
@@ -3633,6 +3698,27 @@ fn joined_result_paths(
             }
             Some(has_producer)
         }
+        RuntimeExpr::CheckedSubcontinuationFrame { .. }
+        | RuntimeExpr::CheckedComputationalIHSlots { .. } => {
+            return joined_result_paths(plan, child(0)?, env);
+        }
+        RuntimeExpr::ComputationalMatch { cases, .. } => {
+            if cases.is_empty() {
+                return Ok(None);
+            }
+            let mut has_producer = false;
+            for (index, case) in cases.iter().enumerate() {
+                let body = child(index + 1)?;
+                let nested = computational_match_case_environment(plan, origin, body, case, env)?;
+                let Some(producer) = joined_result_paths(plan, body, &nested)? else {
+                    return Ok(None);
+                };
+                has_producer |= producer;
+            }
+            Some(has_producer)
+        }
+        // The returned value, not the IH callable (whose binder stays Open).
+        RuntimeExpr::CheckedComputationalIHInvocation { .. } => Some(true),
         leaf if producer_result_leaf(plan, origin)?.is_some() => Some(true),
         leaf => pure_data_leaf(leaf, env).then_some(false),
     };
@@ -3649,13 +3735,19 @@ fn let_body_environment(
     let value = if let Some((kind, result_origin)) = producer_result_leaf(plan, bound)? {
         producer_local_value(plan, kind, result_origin, 0, body, 0)?
     } else if matches!(plan.planned_occurrence_expr(bound)?,
-        RuntimeExpr::Match { .. } | RuntimeExpr::If { .. } | RuntimeExpr::Let { .. })
-        && joined_result_paths(plan, bound, env)? == Some(true)
+        RuntimeExpr::Match { .. } | RuntimeExpr::If { .. } | RuntimeExpr::Let { .. }
+        | RuntimeExpr::CheckedSubcontinuationFrame { .. })
+        && match joined_result_paths(plan, bound, env)? {
+            Some(true) => true,
+            // An admissible all-data join is the same Let-bound runtime value at
+            // the same locator as a mixed join. Mint only over an Open authority;
+            // any existing Closed authority is preserved.
+            Some(false) => matches!(value, ContinuationValueSourceAuthority::Open),
+            None => false,
+        }
     {
         producer_local_value(plan, ProducerLocalKind::JoinedProducerResult, bound, 0, body, 0)?
     } else {
-        // Preserve existing authority. No new binding coordinate for an
-        // all-data join or a join with an inadmissible result.
         value
     };
     let mut nested = Vec::with_capacity(env.len() + 1);
@@ -3771,62 +3863,8 @@ fn walk_continuation_value_environment_impl(
             }
             let mut value = ContinuationValueSourceAuthority::Closed(Vec::new());
             for (index, case) in cases.iter().enumerate() {
-                let binders = case
-                    .argument_binders
-                    .checked_add(case.ih_binder_count())
-                    .ok_or_else(|| {
-                        planner_capacity_error("continuation case binder count exhausted")
-                    })?;
-                // `D2` corrected — this case environment is
-                // `[recursive IH binders, constructor argument binders, outer
-                // environment]`, and the two runs are **not homogeneous**.
-                // `derive_occurrence_lifetime` gives every IH `ActivationOwned`
-                // and every argument binder the scrutinee's lifetime; the
-                // result-phase pass gives IHs a declared-unit-result contract
-                // and argument binders the scrutinee's representation.
-                //
-                // ⛔ The IH prefix stays `Open`. **No contract is claimed for
-                // it**, because none can be read: nothing maps a `ResultPhase`
-                // to an `AbiCarrier`; the IH's phase depends on
-                // `functionized_units`, a whole-plan argument that is not a
-                // field of `StaticTransitionPlan` and so is not edge-local; and
-                // an IH is a *callable*, and the continuation-input projection
-                // has no callable domain at all — its source vocabulary
-                // (`AbiCarrier` / `AbiOwnership` / `AbiStorageOwner`) carries
-                // values, with no representation for a static callable, so
-                // there is nothing here to name an IH with. Supplying one is
-                // [[RT-CONTSRC-CALLABLE-CONTRACT]]'s, as a closed sum beside
-                // `ContinuationSourceSlotAuthority`. Leaving it `Open` is the
-                // pre-`D2` behaviour
-                // and refuses to claim what it cannot derive; a default carrier
-                // here is exactly what `evt_9krmbv834z9p` forbids.
-                //
-                // ⭐ The ordinal still spans the whole run, so identity stays
-                // `(case body, binder ordinal)` with no new tag.
                 let case_body = child(1 + index)?;
-                let recursive_binders = case.ih_binder_count();
-                let mut nested = Vec::with_capacity(binders + environment.len());
-                for binder in 0..binders {
-                    if binder < recursive_binders {
-                        nested.push(ContinuationValueSourceAuthority::Open);
-                        continue;
-                    }
-                    nested.push(producer_local_value(
-                        plan,
-                        ProducerLocalKind::CaseArgumentBinder {
-                            match_origin: origin,
-                        },
-                        case_body,
-                        u32::try_from(binder).map_err(|_| {
-                            planner_capacity_error("continuation case binder ordinal exhausted")
-                        })?,
-                        case_body,
-                        u32::try_from(binder).map_err(|_| {
-                            planner_capacity_error("continuation case binder ordinal exhausted")
-                        })?,
-                    )?);
-                }
-                nested.extend_from_slice(environment);
+                let nested = computational_match_case_environment(plan, origin, case_body, case, environment)?;
                 let (case_value, found) = walk(1 + index, &nested)?;
                 if found.is_some() {
                     return Ok((ContinuationValueSourceAuthority::Open, found));
@@ -9445,6 +9483,149 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                 borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
             }),
         }
+    }
+
+    fn bracket_let_frame_fixture(return_callable: bool) -> RuntimeExpr {
+        let callable = RuntimeExpr::Var(0);
+        let result = if return_callable {
+            callable
+        } else {
+            RuntimeExpr::CheckedComputationalIHInvocation {
+                call_template_id: 0,
+                checked_occurrence_path: Vec::new(),
+                kind: crate::CheckedComputationalIHInvocationKind::OrdinaryApplication,
+                binder_morphism: crate::CheckedComputationalIHBinderMorphism::identity_for_test(0),
+                body: Box::new(RuntimeExpr::Call {
+                    callee: Box::new(callable),
+                    args: Vec::new(),
+                }),
+            }
+        };
+        let constructor = "ctor:fixture::Contspec::Node".to_owned();
+        RuntimeExpr::Let {
+            value: Box::new(RuntimeExpr::CheckedSubcontinuationFrame {
+                frame_id: 0,
+                body: Box::new(RuntimeExpr::ComputationalMatch {
+                    scrutinee: Box::new(RuntimeExpr::Construct {
+                        constructor: constructor.clone(),
+                        args: vec![unit()],
+                    }),
+                    cases: vec![RuntimeComputationalMatchCase {
+                        constructor,
+                        argument_binders: 0,
+                        recursive_positions: vec![0],
+                        lifted_host_positions: Vec::new(),
+                        body: result,
+                    }],
+                    default: trap("frame producer case"),
+                }),
+            }),
+            body: Box::new(RuntimeExpr::Var(0)),
+        }
+    }
+
+    /// Durable invariant: the walk names the frame's returned value at the
+    /// exact Let-body slot. Validation re-walks that coordinate; it does not
+    /// independently cover native emission (the CLI bracket rows do).
+    #[test]
+    fn bracket_let_frame_sources_the_ih_result_at_the_let_body() {
+        let expr = bracket_let_frame_fixture(false);
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
+            .expect("the IH result fixture plans");
+        let binding = plan.semantic.child_origin(plan.root_occurrence.unwrap(), 0).unwrap();
+        let body = plan.semantic.child_origin(plan.root_occurrence.unwrap(), 1).unwrap();
+        let reached = contsrc_d2_reached_environment(&plan, body);
+        let (source, producer, locator) = contsrc_d2_local(&reached[0]);
+        assert_eq!(producer.binding_origin, binding);
+        assert_eq!(producer.binding_ordinal, 0);
+        assert_eq!(locator.environment_origin, body);
+        assert_eq!(locator.environment_index, 0);
+        assert_eq!(
+            *source,
+            producer_local_source(&plan, ProducerLocalKind::JoinedProducerResult, producer, locator)
+                .expect("the frame defines the joined result contract"),
+        );
+        validate_continuation_source_slot(&plan, source).expect("the exact frame source validates");
+    }
+
+    /// Durable invariant: the otherwise identical frame may not give a bare
+    /// IH callable a value-word source coordinate.
+    #[test]
+    fn bracket_let_frame_leaves_the_bare_ih_callable_open() {
+        let expr = bracket_let_frame_fixture(true);
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new())
+            .expect("the IH callable fixture plans");
+        let body = plan.semantic.child_origin(plan.root_occurrence.unwrap(), 1).unwrap();
+        let reached = contsrc_d2_reached_environment(&plan, body);
+        assert_eq!(reached[0], ContinuationValueSourceAuthority::Open);
+    }
+
+    fn bracket_let_data_join_fixture(inadmissible: bool) -> RuntimeExpr {
+        let first = "ctor:fixture::Data::First".to_owned();
+        let second = "ctor:fixture::Data::Second".to_owned();
+        RuntimeExpr::Let {
+            value: Box::new(RuntimeExpr::Match {
+                scrutinee: Box::new(RuntimeExpr::Construct {
+                    constructor: first.clone(),
+                    args: Vec::new(),
+                }),
+                cases: vec![
+                    RuntimeMatchCase { constructor: first, binders: 0, body: unit() },
+                    RuntimeMatchCase {
+                        constructor: second,
+                        binders: 0,
+                        body: if inadmissible {
+                            RuntimeExpr::Trap(trap("inadmissible join leaf"))
+                        } else {
+                            unit()
+                        },
+                    },
+                ],
+                default: trap("data join default"),
+                borrowed_lane: ken_runtime_support::BorrowedLaneAdmission::ByCaseFamily,
+            }),
+            body: Box::new(RuntimeExpr::Var(0)),
+        }
+    }
+
+    /// An all-data join that did not carry a source still has a Let-body slot.
+    /// The test observes that coordinate, not native execution.
+    #[test]
+    fn bracket_let_data_join_sources_the_open_match_result() {
+        let expr = bracket_let_data_join_fixture(false);
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).expect("the data join plans");
+        let root = plan.root_occurrence.unwrap();
+        let bound = plan.semantic.child_origin(root, 0).unwrap();
+        let body = plan.semantic.child_origin(root, 1).unwrap();
+        assert_eq!(joined_result_paths(&plan, bound, &[]).unwrap(), Some(false));
+        let (before, _) = walk_continuation_value_environment_impl(&plan, bound, root, &[]).unwrap();
+        assert_eq!(before, ContinuationValueSourceAuthority::Open);
+        let reached = contsrc_d2_reached_environment(&plan, body);
+        let (source, binding, locator) = contsrc_d2_local(&reached[0]);
+        assert_eq!(binding.binding_origin, bound);
+        assert_eq!(binding.binding_ordinal, 0);
+        assert_eq!(locator.environment_origin, body);
+        assert_eq!(locator.environment_index, 0);
+        assert_eq!(
+            *source,
+            producer_local_source(&plan, ProducerLocalKind::JoinedProducerResult, binding, locator)
+                .expect("the match defines the joined result contract"),
+        );
+        validate_continuation_source_slot(&plan, source).expect("the exact join source validates");
+    }
+
+    /// The non-selected case still participates in the authority check: one
+    /// inadmissible result path must prevent minting a source for the join.
+    #[test]
+    fn bracket_let_data_join_leaves_an_inadmissible_match_open() {
+        let expr = bracket_let_data_join_fixture(true);
+        let plan = plan_static_transition_graph(&expr, &BTreeMap::new()).expect("the mixed join plans");
+        let root = plan.root_occurrence.unwrap();
+        let bound = plan.semantic.child_origin(root, 0).unwrap();
+        let body = plan.semantic.child_origin(root, 1).unwrap();
+        assert_eq!(joined_result_paths(&plan, bound, &[]).unwrap(), None);
+        let reached = contsrc_d2_reached_environment(&plan, body);
+        assert_eq!(reached[0], ContinuationValueSourceAuthority::Open);
     }
 
     /// The environment the walk reaches at `target`, and that target's owner.
