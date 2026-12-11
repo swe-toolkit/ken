@@ -1,7 +1,7 @@
 ---
 id: APP-SYSTEM-IO-WRITE-BYTES-AT
 title: "kv_service (append_synced) and tree_mirror (copy_mapping) each hand-write the same thaw-into-buffer-then-writeAll sequence to put a Bytes value at a file offset. Give Capability.System.IO one package-owned procedure for it beside writeAll and readRange, and migrate both clients"
-status: draft
+status: ready
 owner: ergo
 size: S
 tier: T2
