@@ -9,10 +9,11 @@ use std::process::{Command, Output};
 
 const PROFILE: &str = r#"{"runtime":{"invocation_epochs":18446744073709551615},"call_events":{"event_generations":18446744073709551615,"live_pending_slots":256},"invocation":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536},"persistent":{"nodes":65536,"words":262144,"data_bytes":1048576,"native_int_limbs":65536}}"#;
 
-const ERASURE_REFUSAL: &str = concat!(
-    "error[E0079]: ken native-build: unsupported checked-core expression lowering for ",
-    "decl:native-program::nest [performed_call_scrutinee_not_direct]: ",
-    "a performed call is a computational match's scrutinee that B1a direct-style lowering did not consume"
+const BRACKET_CAPTURE_REFUSAL: &str = concat!(
+    "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
+    "unsupported runtime-IR lowering: StaticBracketResponsePlane: ",
+    "a bracket-bearing response plane is statically infeasible: ",
+    "a K capture has no closed static source coordinate"
 );
 
 fn check_row(fixture: &str, expected_exit: i32, expected_stdout: &[u8], refusal: Option<&str>) {
@@ -32,7 +33,11 @@ fn check_row(fixture: &str, expected_exit: i32, expected_stdout: &[u8], refusal:
         command
     };
     let assert_run = |output: &Output| {
-        assert_eq!(output.status.code(), Some(expected_exit), "{fixture}: {output:?}");
+        assert_eq!(
+            output.status.code(),
+            Some(expected_exit),
+            "{fixture}: {output:?}"
+        );
         assert_eq!(output.stdout, expected_stdout, "{fixture}: stdout");
         assert!(output.stderr.is_empty(), "{fixture}: {output:?}");
     };
@@ -54,8 +59,11 @@ fn check_row(fixture: &str, expected_exit: i32, expected_stdout: &[u8], refusal:
         let stderr = String::from_utf8_lossy(&built.stderr);
         assert_eq!(built.status.code(), Some(1), "{fixture}: {built:?}");
         assert_eq!(
-            stderr.lines().find(|line| line.starts_with("error[")),
-            Some(refusal),
+            stderr
+                .lines()
+                .filter(|line| line.starts_with("error["))
+                .collect::<Vec<_>>(),
+            [refusal],
             "{fixture}: {stderr}"
         );
         assert!(
@@ -98,21 +106,21 @@ fn b1e_release_captures_the_recursive_body_error() {
 }
 
 #[test]
-fn b1t_recursion_under_bracket_continuation_stays_outside_direct_style() {
+fn b1t_thaw_bind_reaches_static_bracket_capture_refusal() {
     check_row(
         "b1t.ken",
         0,
         b"leaf\nclosed\nclosed\nclosed\nend\n",
-        Some(ERASURE_REFUSAL),
+        Some(BRACKET_CAPTURE_REFUSAL),
     );
 }
 
 #[test]
-fn b2_recursive_case_split_stays_outside_direct_style() {
+fn b2_recursive_case_split_reaches_static_bracket_capture_refusal() {
     check_row(
         "b2.ken",
         0,
         b"leaf\nclosed\nclosed\nclosed\nend\n",
-        Some(ERASURE_REFUSAL),
+        Some(BRACKET_CAPTURE_REFUSAL),
     );
 }
