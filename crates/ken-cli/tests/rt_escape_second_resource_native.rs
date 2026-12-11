@@ -771,14 +771,27 @@ fn region_capacity_persistent_nodes_are_owner_attributed() {
         let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
         profile.invocation.nodes = 128;
         profile.persistent.nodes = 1;
-        assert_linked_region_capacity(
-            "region-persistent-nodes-1",
-            &escape_file_then_two_reads(),
-            profile,
-            ken_runtime::CapacityScopeV1::Persistent,
-            ken_runtime::CapacityResourceV1::Nodes,
-            1,
-        );
+        let (_, owners) = ken_runtime::with_carried_owner_observations((1536, 2), &[1713], || {
+            assert_linked_region_capacity(
+                "region-persistent-nodes-1",
+                &escape_file_then_two_reads(),
+                profile,
+                ken_runtime::CapacityScopeV1::Persistent,
+                ken_runtime::CapacityResourceV1::Nodes,
+                1,
+            );
+        });
+        // NONTAIL transition sentinel until owner facts can be reissued.
+        // Measure this fixture's first refusal and independently its K seat.
+        assert!(!owners.is_empty(), "capacity recursor candidate disappeared");
+        for observed in owners {
+            let first = observed.first_refusal.as_ref().expect("capacity key is not eligible");
+            assert_eq!((first.origin, first.family.as_str(), first.owner.as_str()),
+                (1707, "BoundaryClosureEnvironment", "Predeclared(PredeclaredFunctionId(5))"));
+            assert!(observed.facts.iter().any(|fact| fact.origin == 1713
+                && fact.family == "BracketSettlement"
+                && fact.owner == "Predeclared(PredeclaredFunctionId(5))"), "{observed:?}");
+        }
     });
 }
 

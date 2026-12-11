@@ -935,6 +935,28 @@ pub(in crate::cranelift_backend) struct CheckedIhGeneratedEntryCallCoordinate {
     callee_origin: StaticOriginId,
 }
 
+impl StaticTransitionPlan<'_> {
+    pub(super) fn checked_ih_entry_owners_at(
+        &self, origin: StaticOriginId,
+    ) -> BTreeSet<ContinuationEmissionOwner> {
+        let mut owners = BTreeSet::new();
+        // Confluence, inheritance and application-input rows are consumed
+        // through these closed admissions at the generated entry. Count the
+        // actual placement rather than the transport's lexical source.
+        for access in self.checked_ih_generated_entry_accesses.values() {
+            for (coordinate, admission) in &access.admissions {
+                if [coordinate.invocation_origin, coordinate.call_origin, coordinate.callee_origin].contains(&origin) {
+                    owners.insert(match admission {
+                        CheckedIhGeneratedEntryAdmission::Governed(projection) => projection.destination_owner,
+                        CheckedIhGeneratedEntryAdmission::NonGoverned => ContinuationEmissionOwner::Specialization(access.enclosing_specialization),
+                    });
+                }
+            }
+        }
+        owners
+    }
+}
+
 impl CheckedIhGeneratedEntryCallCoordinate {
     pub(in crate::cranelift_backend) fn invocation_origin(self) -> StaticOriginId {
         self.invocation_origin

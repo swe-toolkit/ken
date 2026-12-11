@@ -48,6 +48,9 @@ pub(crate) mod compiled;
 mod grafted_spine_control_graph;
 mod lowering;
 pub(crate) mod planning;
+#[cfg(feature = "checked-ih-realization-observation")]
+pub use planning::{CarriedOwnerFactObservation, CarriedOwnerObservation, with_carried_owner_observations};
+
 #[cfg(feature = "px8-ds-test-support")]
 pub use planning::with_forced_carrier_match_joins;
 pub(crate) mod surface;

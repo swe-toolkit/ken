@@ -16599,6 +16599,7 @@ impl<'a> Lowering<'a> {
         // its IH over the carried child, still puts it in `case_env`, and still
         // eliminates — everything below runs. Only re-entering *this same*
         // eliminator refuses.
+        self.assert_carried_recursor_body_eligible(eliminator)?;
         if let Some(active) = self
             .active_carried_computational_eliminations
             .iter()
@@ -16610,7 +16611,7 @@ impl<'a> Lowering<'a> {
             const CARRIED_BINDER_FIELD_TRAP_CODE: u8 = 77;
             match self_resumption {
                 CarriedSelfResumption::LiveSuffix { frame } => {
-                    if self.carried_recursor_keeps_inline(eliminator)? {
+                    if !self.has_carried_recursor(eliminator) {
                         self.deferred_carried_self_resumption.get_or_insert(
                             DeferredCarriedSelfResumption { origin: eliminator.static_origin, frame },
                         );
@@ -16663,7 +16664,7 @@ impl<'a> Lowering<'a> {
                 }
                 CarriedSelfResumption::TailAdmitted | CarriedSelfResumption::Composed => {}
             }
-            let returns = !self.carried_recursor_keeps_inline(eliminator)?
+            let returns = self.has_carried_recursor(eliminator)
                 && (matches!(self_resumption, CarriedSelfResumption::LiveSuffix { .. })
                     || carried_entry_pending(remaining_eliminators, source_pending)? != active.entry_pending);
             #[cfg(feature = "px8-ds-test-support")]
@@ -16718,10 +16719,10 @@ impl<'a> Lowering<'a> {
         )
     }
 
-    fn carried_recursor_keeps_inline(
+    fn assert_carried_recursor_body_eligible(
         &self,
         eliminator: ComputationalEliminatorFrame<'_>,
-    ) -> Result<bool, CraneliftBackendError> {
+    ) -> Result<(), CraneliftBackendError> {
         let ineligible = eliminator.checked_frame_id.is_some_and(|frame| {
             self.static_transition_plan.carried_recursor_is_ineligible(
                 super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
@@ -16731,7 +16732,7 @@ impl<'a> Lowering<'a> {
             return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
                 "an ineligible carried recursor reached a separately defined body"));
         }
-        Ok(ineligible)
+        Ok(())
     }
 
     fn has_carried_recursor(&self, eliminator: ComputationalEliminatorFrame<'_>) -> bool {
@@ -16797,7 +16798,8 @@ impl<'a> Lowering<'a> {
         source_pending: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let entry_pending = if self.carried_recursor_keeps_inline(eliminator)? {
+        self.assert_carried_recursor_body_eligible(eliminator)?;
+        let entry_pending = if !self.has_carried_recursor(eliminator) {
             Vec::new()
         } else {
             carried_entry_pending(remaining_eliminators, source_pending)?
@@ -16874,12 +16876,13 @@ impl<'a> Lowering<'a> {
         remaining_eliminators: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
+        self.assert_carried_recursor_body_eligible(eliminator)?;
         let active = self.active_carried_computational_eliminations.iter().rev().find(|active|
             active.active_frame_origin == eliminator.static_origin
                 && active.checked_frame_id == eliminator.checked_frame_id);
         if let Some(active) = active {
             let header = active.header;
-            if !self.carried_recursor_keeps_inline(eliminator)?
+            if self.has_carried_recursor(eliminator)
                 && carried_entry_pending(remaining_eliminators, &[])? != active.entry_pending
             {
                 let returned = self.call_carried_recursor(builder, scrutinee, route_control, eliminator)?;

@@ -52,7 +52,7 @@ fn native_build(root: &Path) -> Output {
 #[test]
 fn stored_continuation_call_reports_the_lowering_error() {
     let started = Instant::now();
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     write_fixture(root.path(), FIELD_CLOSURE);
     let output = native_build(root.path());
     eprintln!("stored continuation diagnostic: {:?}", started.elapsed());
@@ -64,35 +64,84 @@ fn stored_continuation_call_reports_the_lowering_error() {
         !stderr.contains("recursive invocation marker was not consumed"),
         "{stderr}"
     );
-    assert!(fs::read_dir(root.path().join("artifacts"))
-        .unwrap()
-        .next()
-        .is_none());
+    assert!(
+        fs::read_dir(root.path().join("artifacts"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
 }
 
-fn assert_drain_parity(fuel: &str, status: i32, expected_log: &[u8]) {
+fn assert_drain_parity(fuel: &'static str, status: i32, expected_log: &'static [u8]) {
+    // These lanes previously ran on the CLI's 256 MiB elaboration worker.
+    // Preserve that baseline when driving the explicit-root APIs in-process.
+    std::thread::Builder::new()
+        .name("nontail-drain-explicit-roots".into())
+        .stack_size(256 * 1024 * 1024)
+        .spawn(move || assert_drain_parity_on_worker(fuel, status, expected_log))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn assert_drain_parity_on_worker(fuel: &str, status: i32, expected_log: &[u8]) {
     let started = Instant::now();
-    let root = tempfile::tempdir().unwrap();
+    use ken_elaborator::modules::{SourcePathKind, discover_source_path};
+    use ken_runtime::boundary_resource_profile::{BoundaryRegionLimitsV1, starter_smoke_profile};
+    use std::os::unix::ffi::OsStrExt;
+
+    // The fixture is an isolated source, not a catalog unit. Both consumers
+    // take the suite's explicit root (stripped by the CI projection), without
+    // relying on discovery from the source's parent or the working directory.
+    let root = tempfile::tempdir_in("/var/tmp").unwrap();
     write_fixture(
         root.path(),
         &FIRST_ORDER.replace("NONTAIL_WITNESS_FUEL", fuel),
     );
-    let checked = ken(root.path(), &["check", "main.ken"]);
-    assert!(checked.status.success(), "{checked:?}");
-    let interpreted = ken(root.path(), &["run", "main.ken"]);
-    let built = native_build(root.path());
-    assert!(built.status.success(), "{built:?}");
+    let input = discover_source_path(&root.path().join("main.ken")).unwrap();
+    assert_eq!(input.kind, SourcePathKind::Isolated(None));
+    let source = fs::read_to_string(&input.canonical).unwrap();
+    let roots = [Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/packages")];
+    let mut host = ken_interp::CaptureHost::new(Vec::new());
+    let interpreted = ken_cli::run_program(
+        &source,
+        ken_cli::SourceFormat::Ken,
+        &roots,
+        &[],
+        &[],
+        root.path().as_os_str().as_bytes(),
+        &mut host,
+    )
+    .expect("check and interpret first-order drain against the explicit root");
+    let mut profile = starter_smoke_profile();
+    profile.call_events.live_pending_slots = 256;
+    profile.invocation = BoundaryRegionLimitsV1 {
+        nodes: 65536,
+        words: 262144,
+        data_bytes: 1048576,
+        native_int_limbs: 65536,
+    };
+    profile.persistent = profile.invocation;
+    ken_cli::build_native_program_with_roots(
+        &source,
+        ken_cli::SourceFormat::Ken,
+        &roots,
+        "native-program",
+        root.path().join("artifacts"),
+        profile,
+    )
+    .expect("build first-order drain against the explicit root");
     let native = run(root.path(), &root.path().join("artifacts/ken-starter"), &[]);
     eprintln!("first-order drain fuel {fuel}: {:?}", started.elapsed());
-    assert_eq!(interpreted.status.code(), Some(status), "{interpreted:?}");
+    assert_eq!(interpreted.exit_status, status);
     assert_eq!(
-        interpreted.stdout, expected_log,
+        host.stdout(),
+        expected_log,
         "wrong operation order or count"
     );
-    assert_eq!(
-        (native.status, &native.stdout, &native.stderr),
-        (interpreted.status, &interpreted.stdout, &interpreted.stderr),
-    );
+    assert_eq!(native.status.code(), Some(interpreted.exit_status));
+    assert_eq!(native.stdout, host.stdout());
+    assert_eq!(native.stderr, host.stderr());
 }
 
 /// Durable invariant for this deterministic drain: the recursive fold logs
@@ -108,7 +157,7 @@ fn first_order_logging_fold_observes_eof() {
 }
 
 fn assert_carried_ih_return(source: &str) {
-    let root = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     write_fixture(root.path(), source);
     let interpreted = ken(root.path(), &["run", "main.ken"]);
     let built = native_build(root.path());

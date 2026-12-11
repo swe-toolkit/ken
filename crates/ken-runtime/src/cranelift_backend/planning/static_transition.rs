@@ -20,6 +20,7 @@ pub(in crate::cranelift_backend) use brackets::{
     BracketSettlementMode,
 };
 mod carried_recursor;
+mod owner_keyed;
 pub(in crate::cranelift_backend) use carried_recursor::CarriedRecursorKey;
 mod closure;
 mod closure_arguments;
@@ -64,6 +65,9 @@ pub(in crate::cranelift_backend) use returned_vis::{
     PendingVisFrameOwner, PendingVisFrameRegion, PendingVisRecordProtocol,
     PendingVisRelay, PendingVisRelayKey, PendingVisRelayResume, ResponseOwnerSettlement,
 };
+#[cfg(feature = "checked-ih-realization-observation")]
+pub use owner_keyed::{CarriedOwnerFactObservation, CarriedOwnerObservation, with_carried_owner_observations};
+
 use crate::cranelift_backend::surface::LoweringCause;
 use returned_vis::PendingVisSettlements;
 mod selected_pending_calls;

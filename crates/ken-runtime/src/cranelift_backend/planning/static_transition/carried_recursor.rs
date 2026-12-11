@@ -1,15 +1,15 @@
 //! Static membership for value-returning carried recursor units.
 //!
-//! The source walk does not observe lowering, active headers, or carried
-//! operands. Lowering compares a different fact: the source continuation
-//! and the pending frame identities at the actual re-entry.
+//! The installed planner declaration controls the route. Lowering checks
+//! pending frame identities only to choose between a call and a header jump
+//! for that declared target; it does not classify outline eligibility.
 
 use super::{planner_capacity_error, planner_error, CraneliftBackendError, PredeclaredFunctionId, RuntimeExpr, StaticOriginId, StaticTransitionPlan};
 use super::continuations::{
     continuation_owner_entry_sources, continuation_owner_source_root,
     walk_continuation_value_environment, ContinuationValueSourceAuthority,
 };
-use super::{emission_owners_containing, occurrence_authority, occurrence_subtree_contains, ContinuationEmissionOwner};
+use super::{owner_keyed::OwnerKeyedFamily, occurrence_authority, ContinuationEmissionOwner};
 use crate::OrientedSubcontinuationPlanV1;
 use std::collections::BTreeSet;
 
@@ -21,7 +21,11 @@ pub(in crate::cranelift_backend) struct CarriedRecursorKey {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum CarriedRecursorIneligibility {
-    EmissionOwnerNotPredeclared { origin: StaticOriginId, owner: ContinuationEmissionOwner },
+    OwnerKeyedFactNotIssuedForUnit {
+        origin: StaticOriginId,
+        family: OwnerKeyedFamily,
+        owner: ContinuationEmissionOwner,
+    },
 }
 
 impl StaticTransitionPlan<'_> {
@@ -34,7 +38,10 @@ impl StaticTransitionPlan<'_> {
         // ids; a new unit must not enter the census that authorizes it.
         let mut eligible = Vec::new();
         for key in self.carried_recursor_candidates(oriented)? {
-            if let Some(reason) = self.carried_recursor_ineligibility(key)? {
+            let reason = self.carried_recursor_ineligibility(key)?;
+            #[cfg(feature = "checked-ih-realization-observation")]
+            super::owner_keyed::observe::record(self, key, reason)?;
+            if let Some(reason) = reason {
                 self.ineligible_carried_recursors.insert(key, reason);
             } else {
                 eligible.push(key);
@@ -57,30 +64,15 @@ impl StaticTransitionPlan<'_> {
         &self,
         key: CarriedRecursorKey,
     ) -> Result<Option<CarriedRecursorIneligibility>, CraneliftBackendError> {
-        let contexts = self.continuation_contexts()?;
         let mut origins = BTreeSet::from([key.origin]);
         for root in self.source_match_case_body_origins(key.origin)? {
             origins.extend(self.source_origins_in_owner_subtree(root)?);
         }
         for origin in origins {
-            let mut owners = emission_owners_containing(self, origin)?;
-            // A specialization emits both its selected case and the body of
-            // its generated execution context. The synthesized-seat census
-            // above includes the first; account for the second explicitly.
-            for context in &contexts {
-                if occurrence_subtree_contains(self, context.worker_body_origin(), origin)? {
-                    owners.push(ContinuationEmissionOwner::Specialization(context.enclosing_specialization()));
-                }
-            }
-            for (&body, region) in &self.fusion_owned_bodies {
-                if occurrence_subtree_contains(self, body, origin)? {
-                    owners.push(ContinuationEmissionOwner::Fusion(region.fusion()));
-                }
-            }
-            if let Some(owner) = owners.into_iter().find(|owner|
-                !matches!(owner, ContinuationEmissionOwner::Predeclared(_)))
-            {
-                return Ok(Some(CarriedRecursorIneligibility::EmissionOwnerNotPredeclared { origin, owner }));
+            if let Some((family, owner)) = self.owner_keyed_facts_at(origin)?.next() {
+                return Ok(Some(CarriedRecursorIneligibility::OwnerKeyedFactNotIssuedForUnit {
+                    origin, family, owner,
+                }));
             }
         }
         Ok(None)
