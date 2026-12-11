@@ -1,100 +1,90 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT
-title: "A carried-loop IH stored into a host-effect constructor field (the BinderField seats (1714,1)/(1720,1) and (791,1)/(797,1) on px10 argv_pipe) still seals to trap 77, because the checked-IH environment transport only issues for continuation units and carried-loop eliminators are not continuation units. Declare a unit for a specialization-owned carried eliminator under its own owner kind, and reuse the checked-IH functional representation with that unit as its static target"
+title: "Slice A of the carried-loop IH transport: declare a carried-recursor emission owner kind, issue case-scope records to it additively through the census, and give the class-A keys 1704 and 791 (px10 argv_pipe) carried units with their own in-case incoming checked-IH edge"
 status: ready
 owner: language
-size: L
+size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL]
-blocks: []
+blocks: [LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC]
 github: null
-origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop (branch b, split), accepted by the Steward evt_2n9cq2bw4j56n. Carries NONTAIL's former AC-5 (tripwire T-b) and A+C GAP-2. Steward-filed per COORDINATION section 2."
+origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop (branch b, split), accepted by the Steward evt_2n9cq2bw4j56n. Split into A (this node) and BC by Architect AC-0b ruling evt_18r0xfexzb9b6. Steward-filed per COORDINATION section 2."
 ---
 
-# Carried-loop IH stored into a constructor field
+# Carried-loop IH transport, slice A
 
 ## Objective
 
-At the BinderField seats, the carried IH value is stored into the
-host-effect `Vis` aggregate through the existing checked-IH functional
-representation, and the px10 rows that reach a seal native-build and
-run with exec = run. No trap 77 seal remains for those seats.
+The class-A carried keys `CarriedRecursorKey{origin: 1704}` (host S12)
+and `{origin: 791}` (host S13) on px10 argv_pipe become carried units
+under a new `CarriedRecursor` emission owner. The other five census keys
+refuse with a new, named reason. No px10 row flips native in this
+slice: each row also holds class B or C keys, which are slice BC
+(`LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC`). That is expected, not a
+failure.
 
-## Settled inputs (NONTAIL base `c868d2192`; anchors perishable)
+## Settled inputs (NONTAIL `e82457262`; anchors perishable)
 
-- **Why the seal is there.** The value's first arrival is a store, not
-  an application: it reaches `transfer_constructor_operands` and is
-  refused by `ObjectEmission/checked_process_object` (rc101, measured by
-  the Language sentinel). The `Vis` at fields (1720,1) and (797,1)
-  crosses the process boundary, so the stored IH outlives the invocation
-  that made it.
-- **The representation exists.** RT-CHECKED-IH-FUNCTIONAL-REPRESENTATION
-  (merged) stores an escaping functional IH into a constructor field via
-  a planner-issued `SynthesizedAggregateRole::CheckedIhCapturedEnvironment`
-  record, `CheckedIhEnvironmentTransport` and a static K-call target. Do
-  not build a second representation; the `boundary.rs:1258` closure arm
-  forbids a closure carrier here.
-- **Why it does not issue today.** `build_checked_ih_environment_transports`
-  (c868 `aggregates.rs:6824-7041`) issues only for
-  `plan.continuation_units()` with a `checked_ih_coordinate_run` and a
-  `KCallPlacement::Transported` destination. The 1714 and 791
-  eliminators are carried-loop eliminators, outside that population.
-- **Both px10 keys have no unit (Architect AC-0 `evt_4r3ss2ym22sr0`,
-  NONTAIL `e82457262`).** `CarriedRecursorKey{origin: 1704 | 791}` are
-  ineligible (`EmissionOwnerNotPredeclared`): their case bodies emit under
-  `Specialization(13)` and `Specialization(12)` (eligibility ruling
-  `evt_2kkk91e06fzfx`; `px10_plan_census_tests.rs:248`).
-- **Rejected:** an invocation-local record stored into the aggregate.
-  It escapes the invocation, and the transport rejects it with
-  `source_record.meet > parent_record.meet`.
-- Related contract input: SPEC-45-CLOSURE-IN-CONSTRUCTOR-EXCEPTION
-  (ready, Spec enclave): a function value in a constructor field.
+- **Why the seal is there.** The carried IH's first arrival at the
+  BinderField seats (1714,1)/(1720,1) and (791,1)/(797,1) is a store
+  into a host-effect `Vis` that crosses the process boundary. The
+  existing representation (RT-CHECKED-IH-FUNCTIONAL-REPRESENTATION:
+  `CheckedIhCapturedEnvironment`, `CheckedIhEnvironmentTransport`,
+  static K-call target) only issues for continuation units.
+- **Census (AC-0b, `evt_4v4dfn92gs1av`; ruling `evt_18r0xfexzb9b6`).**
+  Seven keys. Class A (1704, 791): case scope emitted by the host plus
+  one outside owner whose case-scope facts are one edge family (bracket
+  row by base owner, one checked-IH transport source, the synthesized
+  aggregate at that seat). Class B (1935, 1022, 1216) and class C (1883,
+  970, 12 emitters) are slice BC.
+- **Owner kind (binds both slices).** Add
+  `ContinuationEmissionOwner::CarriedRecursor(CarriedRecursorUnitId)`,
+  keyed on `CarriedRecursorKey` (origin, frame) only. No host in the
+  identity. No `PredeclaredFunctionId` is minted. Every match on the
+  owner gets an explicit arm, no `_ =>`; Fusion owners stay ineligible.
+- **Transport fan-in.** The builder (aggregates.rs ~6900) requires a
+  `Specialization` destination and rejects `destination == source`;
+  lowering resolves by `checked_ih_environment_transport_at` (core.rs
+  ~8451). Records are issued by seat containment in
+  `emission_owners_containing` (static_transition.rs ~884).
+- **Rejected:** an invocation-local record stored into the aggregate,
+  a closure carrier (`boundary.rs:1258`), and a `{key, host}` identity
+  (dynamic context naming static code; RT-NATIVE-FNSPLIT).
+
+## Deliverable
+
+Items 1-5 of `evt_18r0xfexzb9b6`: the owner kind; a third
+`emission_owners_containing` arm issuing additively through
+`carried_recursor_owns_scope` (every current owner keeps every record);
+the receiving-unit fields widened to a unit sum
+(`KCallPlacement::Transported.destination_unit`,
+`CheckedIhEnvironmentTransport.source_specialization`, the input of
+`checked_ih_coordinate_run`), with the self-transport refusal relaxed
+only for the same `CarriedRecursor(u)` on both sides; the recursive
+activation's own in-case incoming edge with destination
+`CarriedRecursor(u)`; and eligibility refusing every other shape with
+`CaseScopeEmittedByOtherSpecialization { origin, owner }`.
 
 ## Acceptance
 
-- **AC-0 (answered, Architect `evt_4r3ss2ym22sr0`).** Bytes: no change
-  needed; the plane's records are planner-internal and the stored IH
-  needs no `CheckedComputationalIHCallTemplateV1`. Enabler: absent, so
-  deliverable 0 declares a unit for a specialization-owned carried
-  eliminator under its own owner kind, keyed by (key, enclosing
-  specialization), with every owner-keyed fact for its subtree issued
-  under that owner; the plane generalizes from continuation
-  specializations to a unit sum; the descriptor keeps the lexical
-  environment's per-binding source authority, not its length (design
-  items 3a-3c).
-- **AC-0b (D0 part 2, before code).** On `e82457262`, for the G-argv and
-  live rows, the implementer lists each `ineligible_carried_recursors`
-  entry with reason and owner, and per key every owner-keyed fact issued
-  for an origin in its subtree under `Specialization(s)`, by family. The
-  Architect rules the owner-kind design on it. A family outside the five
-  in `evt_2kkk91e06fzfx`, or more than the two keys, grows the size.
-- **AC-1.** At G-argv `u3:76` and live alternate `u3:74`, none of the
-  eight seals records `CarriedLoopBinderFieldSealed`, and both rows
-  native-build and match `ken run` in stdout, stderr and status.
-- **AC-2 (tripwire T-b, carried from NONTAIL's former AC-5; Architect
-  `evt_7xzyk8pnt78b0`).** Every match arm under
-  `crates/ken-runtime/src/cranelift_backend/lowering/` that applies the
-  transported IH prints, under an env gate (not `cfg(test)`): the
-  checked `(origin: StaticOriginId, field)` pair, the physical Function,
-  and the r5 entry instruction decoded from finished CLIF. Rust
-  exhaustiveness over the carrier is the fan-in, and the receipt lists
-  every consuming arm. A call-free application in the Function holding
-  that pair's sealed header is a stop. Each converted pair needs at least
-  one application, otherwise it is "unmeasured". An undecodable r5 is a
-  stop.
-- **AC-3 (A+C GAP-2).** The same census partitions the call-free
-  floor-Vis appliers `compose_continuation_locally`, dispatch_fusion and
-  `resume_active_continuation` by activation.
-- **AC-4.** Reverting the transport brings back the eight seals and
-  NONTAIL's AC-5 pin. Restore byte-identically. Full CI green on the
-  exact candidate.
+- **AC-1.** 1704 and 791 are carried units under `CarriedRecursor`.
+  1935, 1022, 1216, 1883 and 970 refuse with
+  `CaseScopeEmittedByOtherSpecialization`. On unchanged code all seven
+  refuse with `EmissionOwnerNotPredeclared`, so the receipt names both
+  results per key.
+- **AC-2.** The first in-place activation is unchanged: every
+  pre-existing owner's records, and the host's lexical-only transports
+  (landing outside case scope, e.g. 2405/2427/2462), are identical in
+  the plan before and after.
+- **AC-3.** Reverting the owner arm restores the seven-key
+  `EmissionOwnerNotPredeclared` result; restore byte-identically. Named
+  targets pass; Full CI green on the exact candidate.
 
 ## Stop conditions
 
-- A change to either durable plan or template byte format, including a
-  driver application that needs a `CheckedComputationalIHCallTemplateV1`.
-- Issuing needs a `PredeclaredFunctionId` for a specialization-owned
-  body (`continuations.rs:93`).
-- A row passes only by jumping to the loop, a closure carrier, or an
-  invocation-local record stored into the aggregate.
+- 1704 or 791 needs any family beyond the in-case edge family
+  re-destined (advancing stop 1).
+- A change to either durable plan or template byte format.
+- A `PredeclaredFunctionId` for a specialization-owned body
+  (`continuations.rs:93`), or a host in the unit identity.
