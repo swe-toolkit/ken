@@ -45,6 +45,8 @@ import Core.Logic.Transport (cong, trans)
 
 import Core.Classes.LawfulClasses (IsTrue, bool_and, charToInt)
 
+import Data.Numeric.Nat.Arithmetic (add, mul)
+
 pub const numeric_empty_input_code : DiagnosticCode =
   MkDiagnosticCode "text.numeric.empty-input"
 
@@ -519,9 +521,9 @@ String-facing wrapper remains only a function; no universal String bijection
 law is asserted. A total `show_int : Int → String` is a named fast-follow.
 The prelude's `div_int` and `mod_int` now divide opaque `Int`, and the bounded
 `render_decimal` below uses them, but `Int` still has no destructor or
-`Int → Nat` bridge to drive a structural loop over all of its values. CC2 does
-not fake that missing operation with a bounded table or a non-structural
-loop.
+total `Int → Nat` bridge to drive a structural loop over all of its values.
+`bounded_nat_of_int` below is bounded like `render_decimal`, and CC2 does not
+fake the total operation with a table or a non-structural loop.
 
 ```ken
 data DecimalDigit : Type where {
@@ -629,6 +631,13 @@ zero up to (but excluding) 10^16. Outside that range only the digit property
 is specified. The law establishes that the output consists of decimal
 digits, not numeric injectivity or a parse/render round trip.
 
+`bounded_nat_of_int` reads the rendered digits back as a `Nat`, a bridge for
+loops whose bound is an octet count. Each digit's value is counted down from
+its character code, capped at nine. Within the rendering range the result
+equals the value; that equality is claimed, not proved, because the kernel
+leaves `leq_int` and `eq_int` unreduced on variables and `render_decimal` has
+only its digit law. Outside the range the result is unspecified.
+
 ```ken
 pub fn is_decimal (c : Char) : Bool =
   bool_and (leq_int (48 : Int) (charToInt c)) (leq_int (charToInt c) (57 : Int))
@@ -644,6 +653,29 @@ pub fn render_decimal (value : Int) : List Char =
 
 pub theorem render_decimal_digits (value : Int) : IsTrue (all_decimal (render_decimal value)) =
   digits_text_decimal (decimal_digits sixteen value (Nil Digit))
+
+pub fn bounded_nat_of_int (value : Int) : Nat = nat_of_decimal (render_decimal value) Zero
+
+fn nat_of_decimal (digits : List Char) (acc : Nat) : Nat =
+  match digits {
+    Nil ↦ acc;
+    Cons digit rest ↦
+      nat_of_decimal rest (add (mul acc ten) (decimal_digit_nat (charToInt digit) nine))
+  }
+
+fn decimal_digit_nat (code : Int) (remaining : Nat) : Nat =
+  match remaining {
+    Zero ↦
+      match eq_int code (48 : Int) {
+        True ↦ Zero;
+        False ↦ Suc Zero
+      };
+    Suc more ↦
+      match eq_int code (48 : Int) {
+        True ↦ Zero;
+        False ↦ Suc (decimal_digit_nat (sub_int code (1 : Int)) more)
+      }
+  }
 
 data Digit : Type where {
   D0 : Digit;
@@ -661,6 +693,10 @@ data Digit : Type where {
 const four : Nat = Suc (Suc (Suc (Suc Zero)))
 
 const sixteen : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc four)))))))))))
+
+const nine : Nat = Suc (Suc (Suc (Suc (Suc four))))
+
+const ten : Nat = Suc nine
 
 fn glyph_onto (glyph : List Char) (tail : List Char) : List Char =
   match glyph {

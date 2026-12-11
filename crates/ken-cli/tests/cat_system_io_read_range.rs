@@ -1,7 +1,8 @@
 //! `Capability.System.IO.readRange` on a real host, through `ken run`.
 //!
-//! The fixture reads octets 1..10 of `input.bin` and prints the result kind,
-//! the offset it reached, and every chunk the step saw as `offset:octets`.
+//! The fixture reads a range of `input.bin` from offset 1 and prints the
+//! result kind, the offset it reached, and every chunk the step saw as
+//! `offset:octets`.
 #![cfg(target_os = "linux")]
 
 use std::fs::File;
@@ -20,8 +21,8 @@ fn fixture() -> PathBuf {
 }
 
 // A test-side cap on positioned reads: every `pread`/`pread64` transfers at
-// most two octets, so `readAt` answers short without any runtime change.
-fn short_pread_preload(dir: &Path) -> PathBuf {
+// most `cap` octets, so `readAt` answers short without any runtime change.
+fn short_pread_preload(dir: &Path, cap: usize) -> PathBuf {
     let source = dir.join("short_pread.c");
     let library = dir.join("libshort_pread.so");
     std::fs::write(
@@ -35,18 +36,19 @@ fn short_pread_preload(dir: &Path) -> PathBuf {
 ssize_t pread(int fd, void *buf, size_t count, off_t offset) {
   static ssize_t (*next)(int, void *, size_t, off_t) = 0;
   if (!next) next = dlsym(RTLD_NEXT, "pread");
-  return next(fd, buf, count > 2 ? 2 : count, offset);
+  return next(fd, buf, count > CAP ? CAP : count, offset);
 }
 
 ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
   static ssize_t (*next)(int, void *, size_t, off64_t) = 0;
   if (!next) next = dlsym(RTLD_NEXT, "pread64");
-  return next(fd, buf, count > 2 ? 2 : count, offset);
+  return next(fd, buf, count > CAP ? CAP : count, offset);
 }
 "#,
     )
     .unwrap();
     let status = Command::new("cc")
+        .arg(format!("-DCAP={cap}"))
         .args(["-shared", "-fPIC", "-o"])
         .arg(&library)
         .arg(&source)
@@ -63,8 +65,15 @@ fn read_range(input: &[u8], narrow: bool, short_reads: bool) -> String {
     run_fixture(input, if narrow { "short" } else { "wide" }, short_reads)
 }
 
-/// Runs the fixture in `mode` (its argument) over `input`; returns stdout.
+/// Runs the fixture in `mode` (its argument) over `input`, under the
+/// two-octet preload when `short_reads`; returns stdout.
 fn run_fixture(input: &[u8], mode: &str, short_reads: bool) -> String {
+    run_capped(input, mode, if short_reads { Some(2) } else { None })
+}
+
+/// Runs the fixture in `mode` over `input`, with every positioned read capped
+/// at `cap` octets when given; returns stdout.
+fn run_capped(input: &[u8], mode: &str, cap: Option<usize>) -> String {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::write(dir.path().join("input.bin"), input).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
@@ -78,8 +87,8 @@ fn run_fixture(input: &[u8], mode: &str, short_reads: bool) -> String {
         .stdin(Stdio::null())
         .stdout(File::create(dir.path().join("stdout")).unwrap())
         .stderr(File::create(dir.path().join("stderr")).unwrap());
-    if short_reads {
-        command.env("LD_PRELOAD", short_pread_preload(dir.path()));
+    if let Some(cap) = cap {
+        command.env("LD_PRELOAD", short_pread_preload(dir.path(), cap));
     }
     let started = Instant::now();
     let mut child = command.spawn().expect("spawn ken run");
@@ -103,17 +112,101 @@ fn run_fixture(input: &[u8], mode: &str, short_reads: bool) -> String {
     std::fs::read_to_string(dir.path().join("stdout")).unwrap()
 }
 
-/// SOURCE: APP-SYSTEM-IO-POSITIONED-READ-LOOP AC-0 R2.
-/// MEASURED: a 9-octet range from offset 1 through a 4-octet buffer.
-/// CLAIMED: the loop's bound runs out after one full buffer, so the result is
-/// `ReadRangeShort` at offset + capacity, and the step saw exactly the
-/// capacity's octets (durable invariant). A loop that ignores its bound
-/// reads on and completes.
-/// GAP: the host transfers each request in one read here; the forced short
-/// rows below cover the remaining-count path.
+/// Parses a `complete` line into its chunks as `(offset, octets)`.
+fn complete_chunks(line: &str) -> Vec<(usize, String)> {
+    let rest = line
+        .strip_suffix('\n')
+        .and_then(|line| line.strip_prefix("complete"))
+        .unwrap_or_else(|| panic!("expected a complete result, got {line:?}"));
+    rest.split(' ')
+        .filter(|chunk| !chunk.is_empty())
+        .map(|chunk| {
+            let (offset, octets) = chunk.split_once(':').expect("offset:octets");
+            (offset.parse().expect("decimal offset"), octets.to_string())
+        })
+        .collect()
+}
+
+/// Asserts that `chunks` cover `input[offset..offset + length]` exactly:
+/// each chunk starts where the previous one ended, none exceeds `capacity`,
+/// the last ends at the range's end, and the octets in order are the slice.
+fn assert_covers(
+    chunks: &[(usize, String)],
+    input: &[u8],
+    offset: usize,
+    length: usize,
+    capacity: usize,
+) {
+    let mut reached = offset;
+    let mut folded = Vec::new();
+    for (at, octets) in chunks {
+        assert_eq!(*at, reached, "chunk offsets must be contiguous: {chunks:?}");
+        assert!(
+            !octets.is_empty() && octets.len() <= capacity,
+            "chunk length {} outside 1..={capacity}: {chunks:?}",
+            octets.len()
+        );
+        reached += octets.len();
+        folded.extend_from_slice(octets.as_bytes());
+    }
+    assert_eq!(reached, offset + length, "chunks must end at the range end");
+    assert_eq!(folded, &input[offset..offset + length]);
+}
+
+/// A file longer than the `l` mode's range: letters only, so a chunk's octets
+/// contain no separator.
+fn long_input() -> Vec<u8> {
+    (0..100u8).map(|i| b'a' + i % 26).collect()
+}
+
+/// SOURCE: APP-SYSTEM-IO-READ-RANGE-BEYOND-BUFFER AC-1 (Architect AC-0
+/// evt_4h9eft1awhpcw: the bound is the range length, not the first clamped
+/// remainder).
+/// MEASURED: a 65-octet range, 3 * 16 + 17, from offset 1 of a 100-octet file
+/// through a 16-octet buffer; every request is clamped to the buffer.
+/// CLAIMED: the result is `ReadRangeComplete`; the step saw every octet of the
+/// range once, in order, in chunks no larger than the buffer that start where
+/// the previous one ended (durable invariant). The pre-repair bound, the first
+/// response's remainder, is 0 here and ends `short 17` after one chunk.
+/// GAP: the host answers each clamped request in full; the next row forces
+/// one-octet reads.
 #[test]
-fn range_beyond_buffer_ends_short_at_offset_plus_capacity() {
-    assert_eq!(read_range(TEN, true, false), "short 5 1:bcde\n");
+fn range_of_several_windows_completes_through_a_fixed_buffer() {
+    let input = long_input();
+    let out = run_capped(&input, "long", None);
+    let chunks = complete_chunks(&out);
+    assert_covers(&chunks, &input, 1, 65, 16);
+    assert!(chunks.len() > 4, "the range must cross windows: {chunks:?}");
+}
+
+/// SOURCE: AC-1, at the bound's edge.
+/// MEASURED: the same 65-octet range while every positioned read transfers one
+/// octet, so the loop makes 65 reads: one before the bound and 64 under it.
+/// CLAIMED: a bound of `length` steps covers a range read one octet at a time,
+/// so the result is `ReadRangeComplete` with 65 one-octet chunks covering the
+/// slice (durable invariant). A bound one step smaller would end short.
+/// GAP: the `Int` half of the bound (`bounded_nat_of_int length >= length`) is
+/// measured at this length only.
+#[test]
+fn one_octet_reads_complete_a_range_at_the_bound() {
+    let input = long_input();
+    let out = run_capped(&input, "long", Some(1));
+    let chunks = complete_chunks(&out);
+    assert_covers(&chunks, &input, 1, 65, 1);
+    assert_eq!(chunks.len(), 65);
+}
+
+/// SOURCE: APP-SYSTEM-IO-POSITIONED-READ-LOOP AC-0 R2, as repaired by
+/// APP-SYSTEM-IO-READ-RANGE-BEYOND-BUFFER.
+/// MEASURED: a 9-octet range from offset 1 through a 4-octet buffer.
+/// CLAIMED: the loop reads one window at a time and completes, each chunk at
+/// its own offset (durable invariant). The pre-repair bound ended
+/// `short 5 1:bcde`.
+/// GAP: the host transfers each request in one read here; the forced short
+/// rows below cover several reads per window.
+#[test]
+fn range_beyond_buffer_completes_one_window_at_a_time() {
+    assert_eq!(read_range(TEN, true, false), "complete 1:bcde 5:fghi 9:j\n");
 }
 
 /// MEASURED: the same range through a 16-octet buffer, one host read.
@@ -125,20 +218,22 @@ fn range_within_buffer_completes_with_its_only_chunk() {
     assert_eq!(read_range(TEN, false, false), "complete 1:bcdefghij\n");
 }
 
-/// SOURCE: AC-0 R2 bound, at the capacity's neighbours.
+/// SOURCE: the range bound, at the capacity's neighbours.
 /// MEASURED: the 9-octet range through an 8-octet buffer (`m`), one under the
 /// range, and through a 10-octet buffer (`p`), one over, with the 9-octet
 /// buffer (`e`) between them.
-/// CLAIMED: one octet short of the range ends `ReadRangeShort` at
-/// offset + capacity with the capacity's octets; a buffer equal to or one
-/// over the range completes with the whole range in one chunk (durable
-/// invariant). A bound one larger than the first remainder reads the ninth
-/// octet and completes the one-under row.
-/// GAP: one read per request here; the forced short rows cover the
-/// remaining-count path.
+/// CLAIMED: one octet short of the range takes a second window for the last
+/// octet; a buffer equal to or one over the range completes with the whole
+/// range in one chunk (durable invariant). The pre-repair bound ended the
+/// one-under row `short 9 1:bcdefghi`.
+/// GAP: one read per request here; the forced short rows cover several reads
+/// per window.
 #[test]
-fn buffer_one_under_the_range_ends_short_after_its_capacity() {
-    assert_eq!(run_fixture(TEN, "minus", false), "short 9 1:bcdefghi\n");
+fn buffer_one_under_the_range_completes_in_two_windows() {
+    assert_eq!(
+        run_fixture(TEN, "minus", false),
+        "complete 1:bcdefghi 9:j\n"
+    );
 }
 
 /// The equal neighbour of the row above: same claim and promise class.
@@ -166,8 +261,8 @@ fn end_of_file_before_the_range_is_a_result() {
 /// SOURCE: AC-0 R3 (forced short reads, the `Suc` path).
 /// MEASURED: the range through a 16-octet buffer while every positioned read
 /// transfers at most two octets.
-/// CLAIMED: each short response's remainder bounds the rest, so the loop
-/// completes with every chunk, at its own offset, in order (durable
+/// CLAIMED: each read advances at least one octet and consumes one step, so
+/// the loop completes with every chunk, at its own offset, in order (durable
 /// invariant).
 /// GAP: a uniform two-octet cap; irregular short sizes are not exercised.
 #[test]
@@ -178,15 +273,20 @@ fn forced_short_reads_complete_the_range_in_order() {
     );
 }
 
-/// SOURCE: AC-0 bound: fuel is the first response's `transfer_count_remaining`.
-/// MEASURED: the 4-octet buffer under the two-octet cap. The first request is
-/// clamped to 4 and transfers 2, leaving 2 of fuel; two more reads use it.
-/// CLAIMED: the loop stops `ReadRangeShort` at offset 7 after exactly three
-/// chunks (normative vector: the ruled bound fixes the count).
-/// GAP: the vector holds for this clamp and cap only.
+/// SOURCE: APP-SYSTEM-IO-READ-RANGE-BEYOND-BUFFER AC-0: the bound does not
+/// depend on the buffer.
+/// MEASURED: the 4-octet buffer under the two-octet cap: every request is
+/// clamped to the buffer and then answered short.
+/// CLAIMED: the loop completes with five chunks at their own offsets, in
+/// order (durable invariant). The pre-repair bound, the first clamped
+/// remainder, ended `short 7 1:bc 3:de 5:fg`.
+/// GAP: a uniform two-octet cap; irregular short sizes are not exercised.
 #[test]
-fn forced_short_reads_stop_at_the_first_remainder() {
-    assert_eq!(read_range(TEN, true, true), "short 7 1:bc 3:de 5:fg\n");
+fn forced_short_reads_through_a_narrow_buffer_complete_in_order() {
+    assert_eq!(
+        read_range(TEN, true, true),
+        "complete 1:bc 3:de 5:fg 7:hi 9:j\n"
+    );
 }
 
 /// SOURCE: AC-0 L1 (zero length returns `ReadRangeComplete initial` without

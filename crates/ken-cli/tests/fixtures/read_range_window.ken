@@ -4,7 +4,8 @@ program capabilities FS AFull
 -- every chunk the step saw, as `offset:octets`. The argument's first letter
 -- picks the buffer's capacity against the 9-octet range: `s` 4, `m` 8 (one
 -- under), `e` 9 (equal), `p` 10 (one over), anything else 16. An argument
--- starting with `z` reads zero octets at offset 1 instead.
+-- starting with `z` reads zero octets at offset 1 instead, and one starting
+-- with `l` reads 65 octets, 3 * 16 + 17, through the 16-octet buffer.
 import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
@@ -133,7 +134,11 @@ fn range_length (mode : Bytes) : Int =
     Some first ↦
       match eq_int (uint8_to_int first) (122 : Int) {
         True ↦ (0 : Int);
-        False ↦ (9 : Int)
+        False ↦
+          match eq_int (uint8_to_int first) (108 : Int) {
+            True ↦ (65 : Int);
+            False ↦ (9 : Int)
+          }
       };
     None ↦ (9 : Int)
   }
