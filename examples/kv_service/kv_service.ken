@@ -10,9 +10,18 @@ import Capability.Net.Stream (SocketAddress, socket_unix_path)
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze, thaw, transfer_count_int)
+import Capability.System.Buffer (BufferHandle, freeze, thaw)
 
-import Capability.System.IO (readAt, setLength, sync, writeAll)
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeShort,
+    readRange,
+    setLength,
+    sync,
+    writeAll)
 
 import Capability.System.Resource
   (ResourceBodyResult,
@@ -26,8 +35,6 @@ import Capability.System.Resource
     withBuffer,
     withResource)
 
-import Core.Classes.LawfulClasses (charToInt)
-
 import Core.Logic.Compare (list_eq)
 
 import Core.Logic.Conjunction (And)
@@ -38,9 +45,7 @@ import Data.Collections.Derived (list_append)
 
 import Data.Collections.List (length)
 
-import Capability.Parsing.Numeric (render_decimal)
-
-import Data.Numeric.Nat.Arithmetic (add, mul)
+import Data.Numeric.Nat.Arithmetic (add)
 
 import Data.Serialization.JsonText
   (JsonText,
@@ -574,77 +579,53 @@ const log_capacity : Int = 2048
 
 const ReadLog : Type = ResourceBodyResult Unit Wire
 
-fn read_fuel (digits : List Char) (acc : Nat) : Nat =
-  match digits {
-    Nil ↦ Suc acc;
-    Cons digit rest ↦
-      read_fuel rest (add (mul acc (add n8 n2)) (decimal_digit (charToInt digit) n8))
+-- The startup buffer holds at least the whole sampled log.
+fn log_buffer_capacity (size : Int) : Int =
+  match leq_int size log_capacity {
+    True ↦ log_capacity;
+    False ↦ size
   }
 
-fn decimal_digit (code : Int) (remaining : Nat) : Nat =
-  match remaining {
-    Zero ↦
-      match eq_int code (48 : Int) {
-        True ↦ Zero;
-        False ↦ n1
-      };
-    Suc more ↦
-      match eq_int code (48 : Int) {
-        True ↦ Zero;
-        False ↦ Suc (decimal_digit (sub_int code (1 : Int)) more)
-      }
-  }
-
-fn gather_log (chunks : List Wire) (tail : Wire) : Wire =
-  match chunks {
-    Nil ↦ tail;
-    Cons chunk rest ↦ gather_log rest (list_append Octet chunk tail)
-  }
-
-proc read_chunks
-      (file : File) (buffer : BufferHandle) (offset : Int) (chunks : List Wire) (fuel : Nat)
-    : HostIO AFull ReadLog
+proc log_chunk
+      (buffer : BufferHandle) (offset : Int) (log : Wire) (span : BufferSpan)
+    : HostIO AFull (Result Unit Wire)
     visits [FS] =
-  match fuel {
-    Zero ↦ host_pure AFull ReadLog (ResourceBodyErr Unit Wire MkUnit);
-    Suc more ↦
-      host_bind
-        AFull
-        (Result ResourceError ReadProgress)
-        ReadLog
-        (readAt AFull file offset buffer (MkBufferWindow (0 : Int) log_capacity))
-        (λobserved.
-          match observed {
-            Err _ ↦ host_pure AFull ReadLog (ResourceBodyErr Unit Wire MkUnit);
-            Ok ReadProgress.ReadEof ↦
-              host_pure AFull ReadLog (ResourceBodyOk Unit Wire (gather_log chunks empty));
-            Ok (ReadProgress.ReadSome span count) ↦
-              host_bind
-                AFull
-                (Result ResourceError Bytes)
-                ReadLog
-                (freeze AFull buffer span)
-                (λfrozen.
-                  match frozen {
-                    Err _ ↦ host_pure AFull ReadLog (ResourceBodyErr Unit Wire MkUnit);
-                    Ok bytes ↦
-                      read_chunks
-                        file
-                        buffer
-                        (add_int offset (transfer_count_int count))
-                        (Cons Wire (from_host (bytes_to_list bytes)) chunks)
-                        more
-                  })
-          })
-  }
+  host_bind
+    AFull
+    (Result ResourceError Bytes)
+    (Result Unit Wire)
+    (freeze AFull buffer span)
+    (λfrozen.
+      match frozen {
+        Err _ ↦ host_pure AFull (Result Unit Wire) (Err Unit Wire MkUnit);
+        Ok bytes ↦
+          host_pure
+            AFull
+            (Result Unit Wire)
+            (Ok Unit Wire (list_append Octet log (from_host (bytes_to_list bytes))))
+      })
 
--- Each positive read advances at least one octet. File length plus one
--- permits short reads and the final EOF under single-writer use.
+-- An early EOF keeps the octets read, as reading to EOF did. A short result
+-- means the buffer was smaller than the log, so startup refuses it.
 proc read_log
       (file : File) (buffer : BufferHandle) (size : Int)
     : HostIO AFull ReadLog
     visits [FS] =
-  read_chunks file buffer (0 : Int) (Nil Wire) (read_fuel (render_decimal size) Zero)
+  host_bind
+    AFull
+    (Result (ReadRangeError Unit) (ReadRangeEnd Wire))
+    ReadLog
+    (readRange AFull Unit Wire file buffer (0 : Int) size empty (log_chunk buffer))
+    (λread.
+      host_pure
+        AFull
+        ReadLog
+        (match read {
+          Err _ ↦ ResourceBodyErr Unit Wire MkUnit;
+          Ok (ReadRangeComplete log) ↦ ResourceBodyOk Unit Wire log;
+          Ok (ReadRangeEof _ log) ↦ ResourceBodyOk Unit Wire log;
+          Ok (ReadRangeShort _ _) ↦ ResourceBodyErr Unit Wire MkUnit
+        }))
 
 proc append_synced
       (file : File) (buffer : BufferHandle) (offset : Int) (bytes : Bytes)
@@ -866,13 +847,10 @@ proc open_reader
       })
 
 -- The read resource grants transfer, not metadata. Sample size using the
--- existing root capability after CreateOrKeep and before opening the reader.
+-- existing root capability after CreateOrKeep and before allocating the
+-- buffer, which must hold the whole log.
 proc read_sized_log
-      (cap : Cap AFull)
-      (log : Bytes)
-      (address : SocketAddress)
-      (file : File)
-      (buffer : BufferHandle)
+      (cap : Cap AFull) (log : Bytes) (address : SocketAddress) (file : File)
     : HostIO AFull Session
     visits [FS, Net, Clock, Console] =
   host_bind
@@ -884,18 +862,23 @@ proc read_sized_log
       match observed {
         Err _ ↦ startup_error;
         Ok (FileMetadata.MkFileMetadata size _ _ _ _ _ _ _ _ _ _) ↦
-          open_reader cap log address file buffer size
+          open_buffer cap log address file size
       })
 
 proc open_buffer
-      (cap : Cap AFull) (log : Bytes) (address : SocketAddress) (file : File)
+      (cap : Cap AFull) (log : Bytes) (address : SocketAddress) (file : File) (size : Int)
     : HostIO AFull Session
     visits [FS, Net, Clock, Console] =
   host_bind
     AFull
     (Result ResourceError (ResourceBracketResult Unit ExitCode))
     Session
-    (withBuffer AFull Unit ExitCode log_capacity (read_sized_log cap log address file))
+    (withBuffer
+      AFull
+      Unit
+      ExitCode
+      (log_buffer_capacity size)
+      (λbuffer. open_reader cap log address file buffer size))
     (λallocated.
       match allocated {
         Err _ ↦ startup_error;
@@ -918,7 +901,7 @@ proc run_service
       cap
       log
       (ResourceOpenMode.ResourceWriteCreate CreatePolicy.CreateOrKeep)
-      (open_buffer cap log address))
+      (read_sized_log cap log address))
     (λopened.
       host_pure
         AFull

@@ -39,9 +39,21 @@ import Capability.Filesystem.TreeMirror
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.Buffer (BufferHandle, MkBufferWindow, freeze, thaw, transfer_count_int)
+import Capability.System.Buffer (BufferHandle, freeze, thaw)
 
-import Capability.System.IO (readAt, readDirectoryBatch, setLength, sync, writeAll)
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readDirectoryBatch,
+    readRange,
+    setLength,
+    sync,
+    writeAll)
 
 import Capability.System.Mapping
   (MappingHandle, MkMappingWindow, Anonymous, FileBacked, mapBytes, mapWrite)
@@ -695,84 +707,68 @@ fn checksum_bytes (bytes : List UInt8) (sum : Int) : Int =
 proc copy_error (detail : String) : HostIO AFull CopyBody visits [FS] =
   host_pure AFull CopyBody (ResourceBodyErr Bytes Int (text detail))
 
+-- One `readRange` step: write the chunk at its own offset, then fold the
+-- octets that were written into the checksum.
 proc write_chunk
-      (target : File)
-      (offset : Int)
-      (buffer : BufferHandle)
-      (span : BufferSpan)
-      (sum : Int)
-      (next : Int → HostIO AFull CopyBody)
-    : HostIO AFull CopyBody
+      (target : File) (buffer : BufferHandle) (offset : Int) (sum : Int) (span : BufferSpan)
+    : HostIO AFull CopyResult
     visits [FS] =
   host_bind
     AFull
     (Result ResourceError Unit)
-    CopyBody
+    CopyResult
     (writeAll AFull target offset buffer span)
     (λwritten.
       match written {
-        Err _ ↦ copy_error "positioned write failed";
+        Err _ ↦ host_pure AFull CopyResult (Err Bytes Int (text "positioned write failed"));
         Ok _ ↦
           host_bind
             AFull
             (Result ResourceError Bytes)
-            CopyBody
+            CopyResult
             (freeze AFull buffer span)
             (λfrozen.
               match frozen {
-                Err _ ↦ copy_error "freeze of written span failed";
-                Ok bytes ↦ next (checksum_bytes (bytes_to_list bytes) sum)
+                Err _ ↦
+                  host_pure
+                    AFull
+                    CopyResult
+                    (Err Bytes Int (text "freeze of written span failed"));
+                Ok bytes ↦
+                  host_pure
+                    AFull
+                    CopyResult
+                    (Ok Bytes Int (checksum_bytes (bytes_to_list bytes) sum))
               })
       })
 
 proc copy_small
-      (source : File)
-      (target : File)
-      (buffer : BufferHandle)
-      (size : Int)
-      (offset : Int)
-      (sum : Int)
-      (fuel : Nat)
+      (source : File) (target : File) (buffer : BufferHandle) (size : Int)
     : HostIO AFull CopyBody
     visits [FS] =
-  match eq_int offset size {
-    True ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum);
-    False ↦
-      match fuel {
-        Zero ↦ copy_error "positioned read did not reach the observed length";
-        Suc remaining ↦
-          host_bind
-            AFull
-            (Result ResourceError ReadProgress)
-            CopyBody
-            (readAt AFull source offset buffer (MkBufferWindow (0 : Int) (sub_int size offset)))
-            (λread_result.
-              match read_result {
-                Err _ ↦ copy_error "positioned read failed";
-                Ok progress ↦
-                  match progress {
-                    ReadProgress.ReadEof ↦
-                      copy_error "source is shorter than its observed length";
-                    ReadProgress.ReadSome span count ↦
-                      write_chunk
-                        target
-                        offset
-                        buffer
-                        span
-                        sum
-                        (λnew_sum.
-                          copy_small
-                            source
-                            target
-                            buffer
-                            size
-                            (add_int offset (transfer_count_int count))
-                            new_sum
-                            remaining)
-                  }
-              })
-      }
-  }
+  host_bind
+    AFull
+    (Result (ReadRangeError Bytes) (ReadRangeEnd Int))
+    CopyBody
+    (readRange
+      AFull
+      Bytes
+      Int
+      source
+      buffer
+      (0 : Int)
+      size
+      (0 : Int)
+      (write_chunk target buffer))
+    (λcopied.
+      match copied {
+        Err (ReadRangeFailed _) ↦ copy_error "positioned read failed";
+        Err (ReadRangeStepFailed detail) ↦
+          host_pure AFull CopyBody (ResourceBodyErr Bytes Int detail);
+        Ok (ReadRangeComplete sum) ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum);
+        Ok (ReadRangeEof _ _) ↦ copy_error "source is shorter than its observed length";
+        Ok (ReadRangeShort _ _) ↦ copy_error "positioned read did not reach the observed length"
+      })
 
 proc copy_mapping
       (target : File) (buffer : BufferHandle) (mapping : MappingHandle) (size : Int)
@@ -796,13 +792,17 @@ proc copy_mapping
               match thawed {
                 Err _ ↦ copy_error "thaw of mapped bytes failed";
                 Ok span ↦
-                  write_chunk
-                    target
-                    (0 : Int)
-                    buffer
-                    span
-                    (0 : Int)
-                    (λsum. host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum))
+                  host_bind
+                    AFull
+                    CopyResult
+                    CopyBody
+                    (write_chunk target buffer (0 : Int) (0 : Int) span)
+                    (λwritten.
+                      match written {
+                        Err detail ↦
+                          host_pure AFull CopyBody (ResourceBodyErr Bytes Int detail);
+                        Ok sum ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum)
+                      })
               })
       })
 
@@ -817,7 +817,7 @@ proc copy_to_buffer
     : HostIO AFull CopyBody
     visits [FS] =
   match leq_int chunk_capacity size {
-    False ↦ copy_small source target buffer size (0 : Int) (0 : Int) exclusion_read_budget;
+    False ↦ copy_small source target buffer size;
     True ↦
       host_bind
         AFull
