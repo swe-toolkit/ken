@@ -38,6 +38,9 @@ crates/ken-cli/tests/cat_linux_abi_exit_tree_verify.rs	catalog/	ken-cli::cat_lin
 crates/ken-cli/tests/cat_linux_abi_exit_tree_verify.rs	examples/tree_mirror/tree_mirror.ken	ken-cli::cat_linux_abi_exit_tree_verify
 crates/ken-cli/tests/cat_linux_abi_exit_tree_verify.rs	examples/tree_verify/tree_verify.ken	ken-cli::cat_linux_abi_exit_tree_verify
 crates/ken-cli/tests/cat_protocol_encoding_bounded_decode.rs	catalog/packages/	ken-cli::cat_protocol_encoding_bounded_decode
+crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	catalog/packages/	ken-cli::cat_rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	examples/line_service/line_service.ken	ken-cli::cat_rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	examples/supervisor/supervisor.ken	ken-cli::cat_rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/checked_export_alias_closure.rs	catalog/packages/	ken-cli::checked_export_alias_closure
 crates/ken-cli/tests/cli_i1_entrypoint_abi.rs	catalog/packages/	ken-cli::cli_i1_entrypoint_abi
 crates/ken-cli/tests/console_exec.rs	catalog/packages/	ken-cli::console_exec
@@ -140,9 +143,6 @@ crates/ken-cli/tests/rt_native_bracket_body_once.rs	catalog/packages/	ken-cli::r
 crates/ken-cli/tests/rt_native_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_bytes_to_list
 crates/ken-cli/tests/rt_native_carried_bytes_primitive_operand.rs	catalog/packages/	ken-cli::rt_native_carried_bytes_primitive_operand
 crates/ken-cli/tests/rt_native_carried_response_match.rs	catalog/packages/	ken-cli::rt_native_carried_response_match
-crates/ken-cli/tests/rt_native_closure_argument_plan_ownership.rs	catalog/packages/	ken-cli::rt_native_closure_argument_plan_ownership
-crates/ken-cli/tests/rt_native_closure_argument_plan_ownership.rs	examples/line_service/line_service.ken	ken-cli::rt_native_closure_argument_plan_ownership
-crates/ken-cli/tests/rt_native_closure_argument_plan_ownership.rs	examples/supervisor/supervisor.ken	ken-cli::rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/rt_native_decision_normalization_transition.rs	catalog/packages/	ken-cli::rt_native_decision_normalization_transition
 crates/ken-cli/tests/rt_native_dynamic_match_nonscalar_arms.rs	catalog/packages/	ken-cli::rt_native_dynamic_match_nonscalar_arms
 crates/ken-cli/tests/rt_native_erased_omega_call_argument.rs	catalog/packages/	ken-cli::rt_native_erased_omega_call_argument
@@ -937,6 +937,9 @@ crates/ken-cli/tests/cat_linux_abi_exit_supervisor.rs	membership:examples	ken-cl
 crates/ken-cli/tests/cat_linux_abi_exit_supervisor.rs	membership:examples/supervisor	ken-cli::cat_linux_abi_exit_supervisor
 crates/ken-cli/tests/cat_linux_abi_exit_tree_verify.rs	membership:examples	ken-cli::cat_linux_abi_exit_tree_verify
 crates/ken-cli/tests/cat_linux_abi_exit_tree_verify.rs	membership:examples/tree_mirror	ken-cli::cat_linux_abi_exit_tree_verify
+crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	membership:examples	ken-cli::cat_rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	membership:examples/line_service	ken-cli::cat_rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	membership:examples/supervisor	ken-cli::cat_rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	membership:conformance	ken-cli::lang_strict_isolated_routes_inc3b
 crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	membership:conformance/challenge	ken-cli::lang_strict_isolated_routes_inc3b
 crates/ken-cli/tests/lang_strict_isolated_routes_inc3b.rs	membership:conformance/challenge/C2-proof-relevant-omega	ken-cli::lang_strict_isolated_routes_inc3b
