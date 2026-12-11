@@ -13,7 +13,7 @@ use super::surface::{backend, unsupported, BackendFailure, CraneliftBackendError
 use crate::{RuntimeDeclaration, RuntimeDeclarationKind, RuntimeExpr, RuntimeProgram};
 
 mod static_transition;
-pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentScope, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use static_transition::{peel_checked_bracket_operation, ClosureArgumentOwnerFamily, ClosureArgumentScope, PlannedClosureArgumentSpecialization};
 
 #[cfg(feature = "px8-ds-test-support")]
 pub use static_transition::{
@@ -51,6 +51,8 @@ pub use static_transition::{
     with_producer_alternative_reader_negative_observations,
     ProducerAlternativeReaderNegativeObservation,
     with_pending_checked_ret_sink_applications,
+    with_closure_argument_owner_refusal_families,
+    with_suppressed_closure_argument_continuation_reissue,
     with_per_emitter_availability_diagnostics, PerEmitterAvailabilityDiagnostic,
     PerEmitterCaptureDiagnostic, PerEmitterMaterializationDiagnostic, PerEmitterOwnerDiagnostic,
     with_suppressed_execute_then_resume_response, with_suppressed_relay_promotion,

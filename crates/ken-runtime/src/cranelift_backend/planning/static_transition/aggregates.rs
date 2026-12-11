@@ -2800,7 +2800,8 @@ pub(super) fn record_checked_ih_continuation_inheritances(
             let destination_specialization = match inheritance.capability.destination_owner {
                 ContinuationEmissionOwner::Specialization(id) => id.0,
                 ContinuationEmissionOwner::Predeclared(_)
-                | ContinuationEmissionOwner::Fusion(_) => continue,
+                | ContinuationEmissionOwner::Fusion(_)
+                | ContinuationEmissionOwner::ClosureArgument(_) => continue,
             };
             let source_result_origin = inheritance.transport.source_result_origin.0;
             let destination = &inheritance.fresh_result_destination;
@@ -4870,10 +4871,40 @@ impl StaticTransitionPlan<'_> {
         if captures.is_empty() {
             return Ok(None);
         }
+        // An emission replaced by closure-argument specializations owns no
+        // crossing environment of its own: the specializations own it. This is
+        // the owner validator's refusal for a family read before the validator
+        // runs. It is applied after the result-proof arm, which raises the
+        // continuation side's own refusal for a proof the replaced owner still
+        // emits; every other read of a replaced owner refuses here.
+        let replaced_owner = match self.continuation_emission_root(owner)? {
+            ContinuationEmissionOwner::Predeclared(id) => self.excluded_closure_argument_owner(id)?,
+            ContinuationEmissionOwner::Fusion(_) | ContinuationEmissionOwner::ClosureArgument(_) => None,
+            ContinuationEmissionOwner::Specialization(_) => {
+                return Err(planner_error("a continuation emission root is a generated context"));
+            }
+        };
         let environment = self.boundary_closure_environment(owner, seat)?;
         // Independent result-edge and bind-response arms. A result proof which
         // names this exact environment is fail-closed: disagreement in any
         // joined relation is an error, never permission to try the weaker arms.
+        let environment = match (replaced_owner, environment) {
+            (Some(refusal), environment) => {
+                let proof = match environment.as_ref() {
+                    Some(environment) => boundary_continuation_result_proof_for_environment(self, environment)?,
+                    None => None,
+                };
+                if let (Some(environment), Some(proof)) = (environment.as_ref(), proof.as_ref()) {
+                    boundary_continuation_result_authorization(self, environment, Some(proof))?;
+                }
+                #[cfg(feature = "px8-ds-test-support")]
+                super::closure_arguments::record_closure_argument_owner_refusal(
+                    super::closure_arguments::ClosureArgumentOwnerFamily::RecursiveResidualDispositions,
+                );
+                return Err(refusal);
+            }
+            (None, environment) => environment,
+        };
         if let Some(environment) = environment.as_ref() {
             let result_proof =
                 boundary_continuation_result_proof_for_environment(self, environment)?;
@@ -6972,6 +7003,18 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
                         }
                         CheckedIhTransportInputDestination::LexicalEnvironment(nearest_alias_index)
                     }
+                    // The checked-IH transport family is not re-issued per
+                    // closure-argument specialization; it refuses by name.
+                    Some(ContinuationEnvironmentClaim::ClosureArgumentLexical { specialization, .. })
+                    | Some(ContinuationEnvironmentClaim::EntryFrame {
+                        frame: ContinuationFrameIdentity::ClosureArgument(specialization),
+                        ..
+                    }) => {
+                        return Err(plan.closure_argument_unowned_family_refusal(
+                            specialization,
+                            super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+                        ));
+                    }
                     Some(ContinuationEnvironmentClaim::EntryFrame {
                         frame:
                             ContinuationFrameIdentity::GeneratedContext {
@@ -8845,7 +8888,8 @@ fn mutate_checked_ih_generated_entry_projection(
                 ContinuationEmissionOwner::Predeclared(id) => {
                     ContinuationEmissionOwner::Specialization(ContinuationSpecializationId(id.0))
                 }
-                ContinuationEmissionOwner::Fusion(_) => return,
+                ContinuationEmissionOwner::Fusion(_)
+                | ContinuationEmissionOwner::ClosureArgument(_) => return,
             };
         }
         Mutation::DestinationBody => {
@@ -10788,11 +10832,52 @@ fn boundary_continuation_result_authorization(
     let Some(proof) = proof else {
         return Ok(BoundaryContinuationResultAuthorization::NotApplicable);
     };
-    // A source emission replaced by closure-argument specializations owns
-    // this proof, and no specialization owns it in its place.
-    if let Some(refusal) = plan.excluded_closure_argument_owner(proof.source_owner)? {
-        return Err(refusal);
-    }
+    // A source emission replaced by closure-argument specializations owns a
+    // proof only through one of them. The proof's emission root names that
+    // specialization S; the static-body edge is then S's own, from the
+    // replacement of the proof's source owner in S's declaration
+    // specialization, to S's worker for the seat when it has one. A proof
+    // still emitted under the replaced owner has no specialization owner.
+    let closure_argument_edge = match plan.continuation_emission_root(proof.owner)? {
+        ContinuationEmissionOwner::ClosureArgument(id) => {
+            let context = plan.closure_argument_specialization(id)?.scope_context();
+            let mut callers = Vec::new();
+            for candidate in plan.closure_argument_replacements(proof.source_owner) {
+                if plan.closure_argument_specialization(candidate)?.scope_context() == context {
+                    callers.push(candidate);
+                }
+            }
+            let [caller] = callers.as_slice() else {
+                #[cfg(feature = "px8-ds-test-support")]
+                super::closure_arguments::record_closure_argument_owner_refusal(
+                    super::closure_arguments::ClosureArgumentOwnerFamily::ProofAuthorization,
+                );
+                return Err(plan.excluded_closure_argument_owner(proof.source_owner)?.ok_or_else(|| {
+                    planner_error(
+                        "a closure-argument result proof's source owner has no replacement",
+                    )
+                })?);
+            };
+            let worker = plan.closure_arguments.workers.get(&(context, proof.seat)).copied();
+            Some((
+                plan.closure_argument_function(*caller)?,
+                worker.map(|worker| plan.closure_argument_function(worker)).transpose()?,
+            ))
+        }
+        ContinuationEmissionOwner::Predeclared(_) | ContinuationEmissionOwner::Fusion(_) => {
+            if let Some(refusal) = plan.excluded_closure_argument_owner(proof.source_owner)? {
+                #[cfg(feature = "px8-ds-test-support")]
+                super::closure_arguments::record_closure_argument_owner_refusal(
+                    super::closure_arguments::ClosureArgumentOwnerFamily::ProofAuthorization,
+                );
+                return Err(refusal);
+            }
+            None
+        }
+        ContinuationEmissionOwner::Specialization(_) => {
+            return Err(planner_error("a continuation emission root is a generated context"));
+        }
+    };
     if proof.body_origin != environment.body_origin()
         || proof.params != environment.params()
         || proof.capture_origins != environment.capture_origins()
@@ -10905,12 +10990,16 @@ fn boundary_continuation_result_authorization(
             ));
         }
     }
+    let (caller, callee) = match closure_argument_edge {
+        Some((caller, worker)) => (caller, worker.unwrap_or(target_unit.function())),
+        None => (proof.source_owner, target_unit.function()),
+    };
     if call_edges
         .iter()
         .filter(|edge| {
             edge.kind() == EmittableCallKind::StaticBody
-                && edge.caller() == proof.source_owner
-                && edge.callee() == target_unit.function()
+                && edge.caller() == caller
+                && edge.callee() == callee
                 && edge.callee_origin() == target_unit.entry_origin()
                 && edge.call_site_origin() == proof.body_origin
         })
@@ -11234,6 +11323,17 @@ fn boundary_closure_owner_returns_seat(
             // The inline-owner derivation does not issue Fusion candidates.
             // Keep this explicit so widening that producer is a reviewed choice.
             return Ok(false);
+        }
+        // A closure-argument specialization's body is its own unit; the
+        // replaced source owner's unit is never read for it.
+        ContinuationEmissionOwner::ClosureArgument(specialization) => {
+            let function = plan.closure_argument_function(specialization)?;
+            body_roots.extend(
+                plan.emittable_units()?
+                    .into_iter()
+                    .filter(|unit| unit.function() == function)
+                    .map(|unit| unit.body_occurrence()),
+            );
         }
     }
     for body in body_roots {

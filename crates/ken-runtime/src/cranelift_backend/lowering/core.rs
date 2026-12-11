@@ -11055,6 +11055,11 @@ impl<'a> Lowering<'a> {
             ));
         };
         match claim {
+            // Native lowering does not emit a closure-argument specialization's
+            // continuations; the owner validator refuses them before emission.
+            ContinuationEnvironmentClaim::ClosureArgumentLexical { specialization, .. } => {
+                return Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering));
+            }
             ContinuationEnvironmentClaim::CurrentLexical {
                 emission_owner,
                 producer_result_origin,
@@ -11194,6 +11199,7 @@ impl<'a> Lowering<'a> {
             ));
         };
         match claim {
+            ContinuationEnvironmentClaim::ClosureArgumentLexical { specialization, .. } => Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering)),
             ContinuationEnvironmentClaim::CurrentLexical { .. } => Err(unsupported(LoweringCause::PlannerInvariant,
                 "ContinuationSpecialization",
                 "a current-lexical availability claim was presented to the entry-frame capture \
@@ -11227,6 +11233,8 @@ impl<'a> Lowering<'a> {
         defining_owner: ContinuationEmissionOwner,
     ) -> Result<(), CraneliftBackendError> {
         match (frame, defining_owner) {
+            (_, ContinuationEmissionOwner::ClosureArgument(specialization))
+            | (ContinuationFrameIdentity::ClosureArgument(specialization), _) => Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering)),
             (
                 ContinuationFrameIdentity::Predeclared(named),
                 ContinuationEmissionOwner::Predeclared(held),
@@ -15056,6 +15064,9 @@ impl<'a> Lowering<'a> {
                 },
             )?;
             let value = match claim {
+                ContinuationEnvironmentClaim::ClosureArgumentLexical { specialization, .. } => {
+                    return Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering));
+                }
                 ContinuationEnvironmentClaim::CurrentLexical { .. } => env.get(slot as usize)
                     .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a creation-site lexical claim is outside the emitter environment"))?
                     .value_at("a creation-site residual Capture")?,

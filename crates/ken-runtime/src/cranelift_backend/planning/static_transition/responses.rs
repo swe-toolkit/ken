@@ -4202,6 +4202,13 @@ impl StaticTransitionPlan<'_> {
                                         && member.k_body_origin == context.worker_body_origin)),
                     ContinuationEmissionOwner::Predeclared(_)
                     | ContinuationEmissionOwner::Fusion(_) => false,
+                    // Response families are not re-issued per closure-argument
+                    // specialization; a re-issued caller refuses by name.
+                    ContinuationEmissionOwner::ClosureArgument(id) => {
+                        return Err(self.closure_argument_unowned_family_refusal(
+                            id, super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
+                        ));
+                    }
                 };
                 if results.contains(&body)
                     || results.contains(&identity.producer_result_origin())
@@ -4247,6 +4254,11 @@ impl StaticTransitionPlan<'_> {
                 ContinuationEmissionOwner::Predeclared(_) => owners.0 = true,
                 ContinuationEmissionOwner::Specialization(_)
                 | ContinuationEmissionOwner::Fusion(_) => owners.1 = true,
+                ContinuationEmissionOwner::ClosureArgument(id) => {
+                    return Err(self.closure_argument_unowned_family_refusal(
+                        id, super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
+                    ));
+                }
             }
         }
         let ordinary_stage_count = transport_producer_owners
@@ -4308,6 +4320,11 @@ impl StaticTransitionPlan<'_> {
                 }
                 ContinuationEmissionOwner::Predeclared(_)
                 | ContinuationEmissionOwner::Fusion(_) => false,
+                ContinuationEmissionOwner::ClosureArgument(id) => {
+                    return Err(self.closure_argument_unowned_family_refusal(
+                        id, super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
+                    ));
+                }
             };
             if continuation_body_tail {
                 deferred.push(DeferredResponseRow {
@@ -5133,6 +5150,11 @@ impl StaticTransitionPlan<'_> {
             Ok(())
         };
         let frame = match handler {
+            ContinuationEmissionOwner::ClosureArgument(id) => {
+                return Err(self.closure_argument_unowned_family_refusal(
+                    id, super::closure_arguments::ClosureArgumentOwnerFamily::HandlerResumptions,
+                ));
+            }
             ContinuationEmissionOwner::Predeclared(owner) => {
                 for (position, member) in continuation_owner_entry_sources(self, owner)?
                     .into_iter()
