@@ -7,7 +7,8 @@
 pub(super) mod observe;
 #[cfg(feature = "checked-ih-realization-observation")]
 pub use observe::{
-    CarriedOwnerFactObservation, CarriedOwnerObservation, with_carried_owner_observations,
+    CarriedBracketOwnerObservation, CarriedOwnerFactObservation, CarriedOwnerObservation,
+    with_carried_bracket_owner_observations, with_carried_owner_observations,
 };
 
 use super::aggregates::{AggregateOccurrenceProducer, SynthesizedAggregateRole};

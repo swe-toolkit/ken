@@ -7,7 +7,10 @@
 //! here. Depends only on `surface`.
 
 #[cfg(feature = "checked-ih-realization-observation")]
-pub use static_transition::{CarriedOwnerFactObservation, CarriedOwnerObservation, with_carried_owner_observations};
+pub use static_transition::{
+    CarriedBracketOwnerObservation, CarriedOwnerFactObservation, CarriedOwnerObservation,
+    with_carried_bracket_owner_observations, with_carried_owner_observations,
+};
 
 use crate::cranelift_backend::surface::LoweringCause;
 use std::collections::{BTreeMap, BTreeSet};

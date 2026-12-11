@@ -771,7 +771,7 @@ fn region_capacity_persistent_nodes_are_owner_attributed() {
         let mut profile = ken_runtime::boundary_resource_profile::starter_smoke_profile();
         profile.invocation.nodes = 128;
         profile.persistent.nodes = 1;
-        let (_, owners) = ken_runtime::with_carried_owner_observations((1536, 2), &[1713], || {
+        let (_, owners) = ken_runtime::with_carried_bracket_owner_observations(|| {
             assert_linked_region_capacity(
                 "region-persistent-nodes-1",
                 &escape_file_then_two_reads(),
@@ -782,15 +782,21 @@ fn region_capacity_persistent_nodes_are_owner_attributed() {
             );
         });
         // NONTAIL transition sentinel until owner facts can be reissued.
-        // Measure this fixture's first refusal and independently its K seat.
-        assert!(!owners.is_empty(), "capacity recursor candidate disappeared");
-        for observed in owners {
-            let first = observed.first_refusal.as_ref().expect("capacity key is not eligible");
-            assert_eq!((first.origin, first.family.as_str(), first.owner.as_str()),
-                (1707, "BoundaryClosureEnvironment", "Predeclared(PredeclaredFunctionId(5))"));
-            assert!(observed.facts.iter().any(|fact| fact.origin == 1713
-                && fact.family == "BracketSettlement"
-                && fact.owner == "Predeclared(PredeclaredFunctionId(5))"), "{observed:?}");
+        // MEASURED: the fixture's one bracket-bearing candidate, selected by
+        // its installed settlement row and exact K placement. CLAIMED: the
+        // earlier crossing environment refuses outlining, and both facts at
+        // the bracket seat independently participate. GAP: seeing the first
+        // refusal would not detect a missing bracket or detached family.
+        let first_row = owners.first().expect("capacity recursor bracket disappeared");
+        for row in &owners {
+            assert_eq!(row.key, first_row.key, "unexpected bracket-bearing recursor");
+            assert_eq!(row.bracket, first_row.bracket, "unexpected bracket seat");
+            let expected = row.earlier_environment.as_ref().expect("no earlier crossing environment");
+            assert_eq!(row.observed.first_refusal.as_ref(), Some(expected), "{row:?}");
+            assert!(row.observed.facts.contains(&row.bracket), "missing bracket fact: {row:?}");
+            assert!(row.observed.facts.iter().any(|fact| fact.origin == row.bracket.origin
+                && fact.family == "DetachedResultEdge"
+                && fact.owner == row.bracket.owner), "missing detached-result fact: {row:?}");
         }
     });
 }

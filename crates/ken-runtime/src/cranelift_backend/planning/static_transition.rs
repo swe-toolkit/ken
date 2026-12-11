@@ -66,7 +66,10 @@ pub(in crate::cranelift_backend) use returned_vis::{
     PendingVisRelay, PendingVisRelayKey, PendingVisRelayResume, ResponseOwnerSettlement,
 };
 #[cfg(feature = "checked-ih-realization-observation")]
-pub use owner_keyed::{CarriedOwnerFactObservation, CarriedOwnerObservation, with_carried_owner_observations};
+pub use owner_keyed::{
+    CarriedBracketOwnerObservation, CarriedOwnerFactObservation, CarriedOwnerObservation,
+    with_carried_bracket_owner_observations, with_carried_owner_observations,
+};
 
 use crate::cranelift_backend::surface::LoweringCause;
 use returned_vis::PendingVisSettlements;

@@ -64,11 +64,7 @@ impl StaticTransitionPlan<'_> {
         &self,
         key: CarriedRecursorKey,
     ) -> Result<Option<CarriedRecursorIneligibility>, CraneliftBackendError> {
-        let mut origins = BTreeSet::from([key.origin]);
-        for root in self.source_match_case_body_origins(key.origin)? {
-            origins.extend(self.source_origins_in_owner_subtree(root)?);
-        }
-        for origin in origins {
+        for origin in self.carried_recursor_origins(key)? {
             if let Some((family, owner)) = self.owner_keyed_facts_at(origin)?.next() {
                 return Ok(Some(CarriedRecursorIneligibility::OwnerKeyedFactNotIssuedForUnit {
                     origin, family, owner,
@@ -76,6 +72,17 @@ impl StaticTransitionPlan<'_> {
             }
         }
         Ok(None)
+    }
+
+    pub(super) fn carried_recursor_origins(
+        &self,
+        key: CarriedRecursorKey,
+    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        let mut origins = BTreeSet::from([key.origin]);
+        for root in self.source_match_case_body_origins(key.origin)? {
+            origins.extend(self.source_origins_in_owner_subtree(root)?);
+        }
+        Ok(origins)
     }
 
     pub(in crate::cranelift_backend) fn carried_recursor_is_ineligible(
@@ -112,6 +119,17 @@ impl StaticTransitionPlan<'_> {
         &self,
         oriented: &OrientedSubcontinuationPlanV1,
     ) -> Result<BTreeSet<CarriedRecursorKey>, CraneliftBackendError> {
+        // Outlining moves the whole checked match, not just the same-frame
+        // calls that motivated it. A mixed frame must still reach its existing
+        // inline lifted-host seating check, even when a sibling IH is callable.
+        let lifted_frames = oriented.computational_ih_slots.iter().filter_map(|slot| {
+            match slot.target {
+                crate::CheckedComputationalIHSlotTarget::SameFrame => None,
+                crate::CheckedComputationalIHSlotTarget::LiftedHost { .. } => {
+                    Some(slot.frame_template_id)
+                }
+            }
+        }).collect::<BTreeSet<_>>();
         let mut candidates = BTreeSet::new();
         for occurrence in self.source_occurrences.iter().flatten() {
             let RuntimeExpr::CheckedSubcontinuationFrame { frame_id, body } = occurrence.expr else {
@@ -150,7 +168,9 @@ impl StaticTransitionPlan<'_> {
                             return Err(planner_error("carried recursor method has a stale checked slot binding"));
                         }
                     }
-                    candidates.insert(CarriedRecursorKey { origin, frame: *frame_id });
+                    if !lifted_frames.contains(frame_id) {
+                        candidates.insert(CarriedRecursorKey { origin, frame: *frame_id });
+                    }
                 }
             }
         }

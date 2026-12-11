@@ -17,11 +17,23 @@ pub struct CarriedOwnerObservation {
     pub facts: Vec<CarriedOwnerFactObservation>,
 }
 
-#[derive(Default)]
-struct Probe {
-    key: (u32, u64),
-    origins: Vec<u32>,
-    observations: Vec<CarriedOwnerObservation>,
+/// The anchor comes from the installed bracket/K relation, independently
+/// of the eligibility inventory being observed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CarriedBracketOwnerObservation {
+    pub key: (u32, u64),
+    pub bracket: CarriedOwnerFactObservation,
+    pub earlier_environment: Option<CarriedOwnerFactObservation>,
+    pub observed: CarriedOwnerObservation,
+}
+
+enum Probe {
+    Exact {
+        key: (u32, u64),
+        origins: Vec<u32>,
+        observations: Vec<CarriedOwnerObservation>,
+    },
+    Brackets(Vec<CarriedBracketOwnerObservation>),
 }
 
 thread_local! { static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) }; }
@@ -32,25 +44,38 @@ pub fn with_carried_owner_observations<T>(
     origins: &[u32],
     compile: impl FnOnce() -> T,
 ) -> (T, Vec<CarriedOwnerObservation>) {
+    let (result, Probe::Exact { observations, .. }) = with_probe(
+        Probe::Exact { key, origins: origins.to_vec(), observations: Vec::new() },
+        compile,
+    ) else { unreachable!("exact owner probe changed variant") };
+    (result, observations)
+}
+
+/// Observe every marked bracket in a candidate's origin walk, without
+/// seeding the query with compiler-assigned origin IDs.
+pub fn with_carried_bracket_owner_observations<T>(
+    compile: impl FnOnce() -> T,
+) -> (T, Vec<CarriedBracketOwnerObservation>) {
+    let (result, Probe::Brackets(observations)) = with_probe(Probe::Brackets(Vec::new()), compile)
+        else { unreachable!("bracket owner probe changed variant") };
+    (result, observations)
+}
+
+fn with_probe<T>(probe: Probe, compile: impl FnOnce() -> T) -> (T, Probe) {
     struct Clear;
     impl Drop for Clear {
         fn drop(&mut self) {
             PROBE.with(|probe| *probe.borrow_mut() = None);
         }
     }
-    PROBE.with(|probe| {
-        let mut probe = probe.borrow_mut();
-        assert!(probe.is_none(), "nested carried owner probe");
-        *probe = Some(Probe {
-            key,
-            origins: origins.to_vec(),
-            ..Probe::default()
-        });
+    PROBE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        assert!(cell.is_none(), "nested carried owner probe");
+        *cell = Some(probe);
     });
     let _clear = Clear;
     let result = compile();
-    let observations = PROBE.with(|probe| probe.borrow_mut().take().unwrap().observations);
-    (result, observations)
+    (result, PROBE.with(|cell| cell.borrow_mut().take().unwrap()))
 }
 
 fn fact(
@@ -72,15 +97,8 @@ pub(in crate::cranelift_backend::planning::static_transition) fn record(
 ) -> Result<(), CraneliftBackendError> {
     PROBE.with(|probe| {
         let mut cell = probe.borrow_mut();
-        let Some(probe) = cell.as_mut().filter(|p| p.key == (key.origin.0, key.frame)) else {
-            return Ok(());
-        };
-        let mut facts = Vec::new();
-        for &origin in &probe.origins {
-            for (family, owner) in plan.owner_keyed_facts_at(StaticOriginId(origin))? {
-                facts.push(fact(StaticOriginId(origin), family, owner));
-            }
-        }
+        let Some(probe) = cell.as_mut() else { return Ok(()) };
+        let key_tuple = (key.origin.0, key.frame);
         let first_refusal = reason.map(
             |CarriedRecursorIneligibility::OwnerKeyedFactNotIssuedForUnit {
                  origin,
@@ -88,10 +106,49 @@ pub(in crate::cranelift_backend::planning::static_transition) fn record(
                  owner,
              }| fact(origin, family, owner),
         );
-        probe.observations.push(CarriedOwnerObservation {
-            first_refusal,
-            facts,
-        });
+        let observe = |origins: &[StaticOriginId]| {
+            let mut facts = Vec::new();
+            for &origin in origins {
+                for (family, owner) in plan.owner_keyed_facts_at(origin)? {
+                    facts.push(fact(origin, family, owner));
+                }
+            }
+            Ok::<_, CraneliftBackendError>(CarriedOwnerObservation {
+                first_refusal: first_refusal.clone(),
+                facts,
+            })
+        };
+        match probe {
+            Probe::Exact { key, origins, observations } => {
+                if *key == key_tuple {
+                    let origins = origins.iter().copied().map(StaticOriginId).collect::<Vec<_>>();
+                    observations.push(observe(&origins)?);
+                }
+            }
+            Probe::Brackets(observations) => {
+                let origins = plan.carried_recursor_origins(key)?;
+                for row in plan.bracket_rows.values() {
+                    let origin = row.vis_origin();
+                    if !origins.contains(&origin) {
+                        continue;
+                    }
+                    let owner = plan.k_emission_placement(row.k_identity())?;
+                    let mut earlier_environment = None;
+                    for &seat in origins.range(..origin) {
+                        if plan.boundary_closure_crossing_environment(owner, seat)?.is_some() {
+                            earlier_environment = Some(fact(seat, OwnerKeyedFamily::BoundaryClosureEnvironment, owner));
+                            break;
+                        }
+                    }
+                    observations.push(CarriedBracketOwnerObservation {
+                        key: key_tuple,
+                        bracket: fact(origin, OwnerKeyedFamily::BracketSettlement, owner),
+                        earlier_environment,
+                        observed: observe(&[origin])?,
+                    });
+                }
+            }
+        }
         Ok(())
     })
 }
