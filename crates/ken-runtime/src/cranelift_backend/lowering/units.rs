@@ -1669,6 +1669,10 @@ pub(in crate::cranelift_backend) struct WorkerTargets {
     /// all**, so a template-only body can be validated against its own raw
     /// contract by code that has no way to call it.
     templates: BTreeMap<StaticOriginId, WorkerTemplate>,
+    /// Capturing-closure workers of closure-argument specializations, by
+    /// their own function. They share a body origin with the raw worker, so
+    /// an emission selects them by its own specialization, never by origin.
+    specialized: BTreeMap<PredeclaredFunctionId, ResolvedUnitTarget>,
 }
 
 /// **`D5a` checkpoint 1 -- one raw worker body's descriptor contract.**
@@ -1721,6 +1725,53 @@ impl WorkerTargets {
                 )
             })
             .collect()
+    }
+
+    /// Replace the raw worker of each capturing closure an emission of a
+    /// closure-argument specialization constructs or receives with that
+    /// specialization's worker, in this function's own tables only.
+    fn override_specialized_in_func<M: Module>(
+        &self,
+        plan: &StaticTransitionPlan<'_>,
+        definition: AbiUnitDefinition,
+        module: &mut M,
+        func: &mut Function,
+        local: &mut FunctionLocalRefs,
+    ) -> Result<(), CraneliftBackendError> {
+        let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = definition else {
+            return Ok(());
+        };
+        for (body, worker) in plan.closure_argument_worker_overrides(specialization)? {
+            let function = plan.closure_argument_function(worker)?;
+            let target = self.specialized.get(&function).ok_or_else(|| backend_module(
+                LoweringCause::PlannerInvariant,
+                "a capturing closure worker has no declared function".to_string(),
+            ))?;
+            if target.origin != body {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "a capturing closure worker names another body".to_string()));
+            }
+            let call = DeclaredUnitCall {
+                function: module.declare_func_in_func(target.function, func),
+                frame_owner: Some(PendingVisFrameOwner::Unit(target.callee)),
+                origin: target.origin,
+                call_site_origin: target.call_site_origin,
+                header: target.header,
+                slots: target.slots.clone(),
+                offsets: target.offsets.clone(),
+                result_contract: None,
+            };
+            local.worker_calls.insert(body, call.clone());
+            local.raw_worker_calls.insert(body, call);
+            local.worker_templates.insert(body, WorkerTemplate {
+                origin: body,
+                call_site_origin: body,
+                header: target.header,
+                slots: target.slots.clone(),
+                offsets: target.offsets.clone(),
+            });
+        }
+        Ok(())
     }
 
     /// The raw template contract for every emittable body, executable or not.
@@ -1793,10 +1844,19 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
         }
     }
     let mut by_origin: BTreeMap<StaticOriginId, ResolvedUnitTarget> = BTreeMap::new();
+    let mut specialized = BTreeMap::new();
     for unit in plan.executable_units()? {
-        if matches!(unit.definition(), AbiUnitDefinition::ClosureArgumentSpecialization { .. }) {
-            continue;
-        }
+        let capturing_worker = match unit.definition() {
+            AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
+                if matches!(plan.closure_argument_specialization(specialization)?.scope,
+                    crate::cranelift_backend::planning::ClosureArgumentScope::Declaration)
+                {
+                    continue;
+                }
+                true
+            }
+            _ => false,
+        };
         let function = bundle.function(unit.function()).ok_or_else(|| {
             backend_module(
                 LoweringCause::PlannerInvariant,
@@ -1822,6 +1882,10 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             slots: unit.slots().to_vec(),
             offsets,
         };
+        if capturing_worker {
+            specialized.insert(unit.function(), target);
+            continue;
+        }
         if by_origin.insert(origin, target).is_some() {
             return Err(backend_module(LoweringCause::PlannerInvariant,
                 "two emittable units claim the same body origin, so no worker binding could                  name either unambiguously"
@@ -1832,6 +1896,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     Ok(WorkerTargets {
         by_origin,
         templates,
+        specialized,
     })
 }
 
@@ -11622,16 +11687,6 @@ fn define_unit_body<M: Module>(
     // of the copy measures the reconciliation itself.
     #[cfg(test)]
     d5_mutate_declared_calls(&mut function_local.declaration_calls);
-    if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
-        for (body, target) in compiler.static_transition_plan
-            .closure_argument_worker_edges(unit.function, specialization)?
-        {
-            if worker_targets.by_origin.get(&body).map(|worker| worker.callee) != Some(target) {
-                return Err(backend_module(LoweringCause::PlannerInvariant,
-                    "a closure argument's declared worker disagrees with its planned edge".to_string()));
-            }
-        }
-    }
     // `D4`: this function's own worker refs, minted here and never copied.
     function_local.worker_calls = worker_targets.declare_in_func(module, &mut func);
     // `D6b` -- an ordinary unit body performs no retarget, so the two tables
@@ -11640,6 +11695,22 @@ fn define_unit_body<M: Module>(
     // `D5a` checkpoint 1: the raw template contracts, beside the call targets
     // and deliberately not derived from them.
     function_local.worker_templates = worker_targets.templates().clone();
+    worker_targets.override_specialized_in_func(
+        &compiler.static_transition_plan, unit.definition, module, &mut func, &mut function_local,
+    )?;
+    if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition {
+        for (body, target) in compiler.static_transition_plan
+            .closure_argument_worker_edges(unit.function, specialization)?
+        {
+            if function_local.raw_worker_calls.get(&body).and_then(|call| match call.frame_owner {
+                Some(PendingVisFrameOwner::Unit(callee)) => Some(callee),
+                _ => None,
+            }) != Some(target) {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "a closure argument's declared worker disagrees with its planned edge".to_string()));
+            }
+        }
+    }
     // `D5a` checkpoint 4 step 1: this function's own context call targets.
     function_local.context_calls =
         declare_context_calls_in_func(module, &mut func, &compiler.static_transition_plan, bundle)?;
@@ -11890,11 +11961,18 @@ fn define_unit_body<M: Module>(
                     ContinuationDischarge::DirectSpecializationCall,
                 )?;
                 let position = argument.position as usize;
-                if position > parameters.len() {
+                // A declaration's static formal is a parameter; a capturing
+                // closure's static slot is a capture. Positions ascend, so
+                // each insertion lands at its source position.
+                let run = match spec.scope {
+                    crate::cranelift_backend::planning::ClosureArgumentScope::Declaration => &mut parameters,
+                    crate::cranelift_backend::planning::ClosureArgumentScope::CapturingClosure { .. } => &mut captures,
+                };
+                if position > run.len() {
                     return Err(backend_module(LoweringCause::PlannerInvariant,
-                        "closure argument parameter is outside the source run".to_string()));
+                        "closure argument position is outside the source run".to_string()));
                 }
-                parameters.insert(position, LoweringEnvironmentBinding::StaticWorker(binding));
+                run.insert(position, LoweringEnvironmentBinding::StaticWorker(binding));
             }
         }
         let converts = source_body_binding_order(unit.definition)?;

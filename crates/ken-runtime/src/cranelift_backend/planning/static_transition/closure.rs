@@ -1517,11 +1517,21 @@ impl<'src> StaticTransitionPlan<'src> {
                         "a static-body call does not name exactly one emittable callee",
                     ));
                 };
-                let AbiUnitDefinition::ClosureBody { .. } = callee.definition() else {
+                let closure_body = match callee.definition() {
+                    AbiUnitDefinition::ClosureBody { .. } => true,
+                    // A capturing closure's per-specialization worker lowers
+                    // the same closure body.
+                    AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => matches!(
+                        self.closure_argument_specialization(specialization)?.scope,
+                        super::closure_arguments::ClosureArgumentScope::CapturingClosure { .. }
+                    ),
+                    _ => false,
+                };
+                if !closure_body {
                     return Err(planner_error(
                         "a static-body call callee is not a retained closure body",
                     ));
-                };
+                }
                 if callee.entry_origin() != edge.callee_origin() {
                     return Err(planner_error(
                         "a static-body call scheduling entry disagrees with its callee descriptor",

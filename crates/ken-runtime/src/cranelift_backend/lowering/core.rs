@@ -14200,14 +14200,31 @@ impl<'a> Lowering<'a> {
         // lexical capture `i` is exact child `1 + i`. The declaration order
         // (`captures, params, body`) is NOT the child order.
         let body = self.child_occurrence(static_origin, 0, body)?;
-        let lowered_captures = captures
-            .iter()
-            .enumerate()
-            .map(|(position, capture)| {
-                let capture = self.child_occurrence(static_origin, 1 + position, capture)?;
-                self.lower_expr(builder, capture, env)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        // A capture that is exactly a static worker binding (a static closure
+        // formal) has no word. The capturing closure's specialized worker
+        // receives that binding's capture run after the dynamic captures.
+        // Only a closure the planner made a capturing worker of this emission
+        // splices; any other static binding still refuses as a value.
+        let capturing_worker = match self.defining_unit {
+            Some(unit) => self.static_transition_plan.constructs_capturing_worker(unit, static_origin)?,
+            None => false,
+        };
+        let mut lowered_captures = Vec::with_capacity(captures.len());
+        let mut static_runs = Vec::new();
+        for (position, capture) in captures.iter().enumerate() {
+            let capture = self.child_occurrence(static_origin, 1 + position, capture)?;
+            if let RuntimeExpr::Var(index) = capture.expr {
+                if let Some(LoweringEnvironmentBinding::StaticWorker(worker)) = env.get(*index as usize)
+                    .filter(|_| capturing_worker)
+                {
+                    static_runs.extend(worker.captures.iter().cloned());
+                    continue;
+                }
+            }
+            lowered_captures.push(self.lower_expr(builder, capture, env)?);
+        }
+        let has_static_slot = lowered_captures.len() != captures.len();
+        lowered_captures.extend(static_runs);
 
         // Exhaustive classification, completed before anything is selected.
         let mut carried = 0usize;
@@ -14231,7 +14248,7 @@ impl<'a> Lowering<'a> {
             == StaticWorkerMutation::RestoreCarriedCaptureNarrowing;
         #[cfg(not(test))]
         let narrowing_restored = false;
-        if carried == 0 || narrowing_restored {
+        if !has_static_slot && (carried == 0 || narrowing_restored) {
             let boundary_environment =
                 self.boundary_closure_environment_record(static_origin)?;
             // All-specialized: preserve the existing compile-time closure.
@@ -14263,11 +14280,14 @@ impl<'a> Lowering<'a> {
                 "source closure parameter count exceeds addressable range",
             )
         })?;
+        // A capturing worker's run is its own ABI's; every other closure's run
+        // is the retained definition's capture list.
+        let projected = if has_static_slot { lowered_captures.len() } else { captures.len() };
         self.construct_static_worker_binding(
             static_origin,
             body.static_origin,
             declared_arity,
-            captures.len(),
+            projected,
             lowered_captures,
             // `D6a` — an ordinary lexical closure binder. There is no enclosing
             // specialization here, so the planner issued no generated context

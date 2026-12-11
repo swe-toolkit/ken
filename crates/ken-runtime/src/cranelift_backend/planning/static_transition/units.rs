@@ -377,17 +377,30 @@ impl StaticTransitionPlan<'_> {
         }
         calls.retain(|call| !self.closure_arguments.static_declarations.contains(&call.caller));
         for edge in &mut calls {
-            if edge.kind != EmittableCallKind::Declaration {
+            let context = self.closure_argument_scope_of(edge.caller)?;
+            if edge.kind == EmittableCallKind::StaticBody {
+                // A capturing closure constructed inside a specialization is
+                // that specialization's worker, never the shared raw body.
+                let Some(context) = context else { continue };
+                let Some(AbiUnitDefinition::ClosureBody { defining_origin, .. }) = units.iter()
+                    .find(|unit| unit.function() == edge.callee).map(|unit| unit.definition())
+                else { continue };
+                if let Some(&worker) = self.closure_arguments.workers.get(&(context, defining_origin)) {
+                    edge.callee = self.closure_argument_function(worker)?;
+                }
                 continue;
             }
-            let Some(target) = self.closure_arguments.targets.get(&edge.call_site_origin) else { continue };
+            let target = context
+                .and_then(|context| self.closure_arguments.targets.get(&(Some(context), edge.call_site_origin)))
+                .or_else(|| self.closure_arguments.targets.get(&(None, edge.call_site_origin)));
+            let Some(target) = target else { continue };
             let id = match target {
                 super::closure_arguments::ClosureArgumentTarget::Interned(id) => *id,
                 super::closure_arguments::ClosureArgumentTarget::SelfForward => {
-                    let Some(unit) = units.iter().find(|unit| unit.function() == edge.caller) else {
+                    if !units.iter().any(|unit| unit.function() == edge.caller) {
                         return Err(planner_error("closure argument self-call has no emitted caller"));
-                    };
-                    let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() else {
+                    }
+                    let Some(specialization) = context else {
                         return Err(planner_error("closure argument self-forward left its specialization"));
                     };
                     specialization

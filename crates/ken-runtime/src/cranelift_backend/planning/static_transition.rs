@@ -21,7 +21,7 @@ pub(in crate::cranelift_backend) use brackets::{
 };
 mod closure;
 mod closure_arguments;
-pub(in crate::cranelift_backend) use closure_arguments::PlannedClosureArgumentSpecialization;
+pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentScope, PlannedClosureArgumentSpecialization};
 mod construction;
 mod continuations;
 mod per_emitter_availability;

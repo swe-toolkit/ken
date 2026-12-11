@@ -410,13 +410,17 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel for RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE.
-/// MEASURED: native build first refuses at the ClosureArgument guard (a
-/// closure capturing a static closure argument), with no artifacts.
-/// CLAIMED: the run_actions bind scrutinee now lowers direct-style under D0.
-/// GAP: this does not pin native parity or which closure is captured.
+/// Transition sentinel for RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT; retire it
+/// when closure-argument specializations own the plans a declaration owns
+/// today. MEASURED: the native build gets past the captured static-formal
+/// guard, then refuses with no artifacts when boundary-continuation result
+/// authorization reads a proof owned by run_actions, which the
+/// specializations replaced. CLAIMED: the closures capturing run_actions'
+/// `next` are emitted per specialization. GAP: returned-Vis settlement runs
+/// after this refusal, so its endpoints for calls of `next` are not reached
+/// here. This pins the first refusal only, not native parity.
 #[test]
-fn line_service_native_build_refuses_static_closure_argument_capture() {
+fn line_service_native_build_refuses_closure_argument_owned_plan() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();
@@ -438,7 +442,8 @@ fn line_service_native_build_refuses_static_closure_argument_capture() {
         concat!(
             "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
             "unsupported runtime-IR lowering: ClosureArgument: ",
-            "a closure capturing a static closure argument is not admitted"
+            "an occurrence in decl:native-program::run_actions has a plan owned per ",
+            "declaration, which a closure-argument specialization does not own"
         )
     );
     assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
