@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SOURCE-SELECTOR-BORROWED-PARITY
 title: "The native source machine's Match selector refuses BorrowedNativeValue and BorrowedOption scrutinees ('scrutinee is not a constructor value') that the generic Match emitter admits, so r3in cannot run natively. Bring the two source-machine selector seats to parity with the generic emitter for the borrowed variants"
-status: ready
+status: active
 owner: verify
 size: M
 tier: T2
@@ -78,6 +78,46 @@ case under the match's own continuation, with the same case selection as
 4. **The others stay refused.** A named test pins the refusal for one of
    `RecursiveBackedge`, `ProcessExitStatus` or `Opaque` at the
    source-machine seat.
+
+## Adopted rulings (binding over the text above)
+
+- **Ordinary seat only** (Architect `evt_3h4nqgp46f7nb`). Scope is the
+  ordinary seat `prepare_source_match` (`source.rs:3198-3217` at
+  `b123622bb`); the computational seat is out of scope.
+  `RecursiveBackedge` stays refused; AC-4 pins `ProcessExitStatus` or
+  `Opaque`, never `RecursiveBackedge`.
+- **Acceptance reframed at the measured boundary** (Architect
+  `evt_3bq1ngbb0hw8k`, Steward `evt_2y82mfhgyqf4v`; replaces AC-1 and
+  AC-2). r3in's plan carries a LiftedHost slot, so it cannot run on
+  selector parity alone. Do not sequence this WP behind seating; seating
+  depends on it (`lowering/mod.rs:14272`).
+  - **AC-1'. Transition pin.** r3in and r3in-swap, bytes and profile
+    unchanged. At base: `Match: scrutinee is not a constructor value`,
+    kind `BorrowedNativeValue`, at the ordinary seat. At the candidate:
+    exactly `error[N0001]: ken native-build:
+    ObjectEmission/checked_process_object: unsupported runtime-IR
+    lowering: LiftedHostReentry: native lifted-host seating is not
+    enabled`, rc 1, empty stdout, zero artifact entries. A
+    MEASURED/CLAIMED/GAP comment marks it a boundary pin, retired when
+    seating lands. The guard at `mod.rs:14272-14279` stays untouched.
+  - **AC-2'. Executable selection, unit level.** A ken-runtime test in
+    the source-machine test module drives the ordinary seat with a
+    synthesized `BorrowedNativeValue` scrutinee (operand form at
+    `lowering/core/tests/constructors.rs:3555-3591`) over a type with
+    at least three constructors (Empty / One / Join), each case with a
+    distinct result. Each tag yields its own case's result; expectations
+    come from the constructed tag, not from the generic emitter.
+    Mutation: always select case 0; at least two tags go red; restore
+    byte-identically.
+  - **AC-3** stands. If no CLI program reaches the ordinary seat with a
+    borrowed Option except through a LiftedHost slot, the AC-2' unit
+    form is acceptable: both arms, seat and kind traced.
+  - **Moved to LANG-NESTED-LIFTED-IH-NATIVE-USE increment B:** the r3in
+    and r3in-swap argv matrix (none / `alpha` / `alpha beta` at 99 / 33
+    / 17) and the end-to-end fixed-case mutation.
+- **Symptom inventory.** 1: the end-to-end witness's plan routes
+  through a LiftedHost slot whose native seating is disabled by design.
+  §1a count 1.
 
 ## Stop conditions
 
