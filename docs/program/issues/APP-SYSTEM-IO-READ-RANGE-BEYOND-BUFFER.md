@@ -1,7 +1,7 @@
 ---
 id: APP-SYSTEM-IO-READ-RANGE-BEYOND-BUFFER
 title: "readRange stops with ReadRangeShort on any range longer than its buffer, so kv_service sized its startup buffer to the whole log and cannot restart once the log exceeds the 1 MiB host buffer cap. Make readRange complete a range of any length through a fixed buffer, and give kv_service a fixed startup buffer"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
