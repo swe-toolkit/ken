@@ -9,7 +9,7 @@ gate: architect
 depends_on: [RT-NATIVE-CLOSURE-ARGUMENT-RESPONSE-FAMILY-OWNERSHIP]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
-origin: "Architect rulings evt_3vhr0r39fw5m (PLAN-OWNERSHIP P0 STOP upheld, recut slice 3), evt_p2gtqes7h1bv (per-S lineage placement), AC-0 evt_7rzwcbpfgxfqe (chain ancestry). Steward, 2026-12-11."
+origin: "Architect rulings evt_3vhr0r39fw5m (PLAN-OWNERSHIP P0 STOP upheld, recut slice 3), evt_p2gtqes7h1bv (per-S lineage placement), AC-0 evt_7rzwcbpfgxfqe (chain ancestry), evt_3y83j2trwfxzq (re-issued record identity; slice widened to the reader closure). Steward, 2026-12-11."
 ---
 
 # Closure-argument specializations own the aggregate families
@@ -45,12 +45,39 @@ program's next first error, or to a build.
   exactly 1 on-chain hit each, plus 12 Predeclared. Zero or several on-chain
   hits refuse by name (`CheckedIhEnvironmentTransports`), not as an
   invariant. Predeclared and Fusion roots keep today's behaviour.
+- **Re-issued record identity** (Architect `evt_3y83j2trwfxzq`). A
+  re-issued record is identified by its source coordinates plus its
+  emission root. Every selector over a re-issued population also filters on
+  the record's emission root equal to the reading row's
+  (`continuation_emission_root`), through one shared selector helper, not
+  per-site predicates. K-call placement is the one exception: it crosses
+  roots and keeps the chain-ancestry relation above. For Predeclared and
+  Fusion roots the filter is the identity, so non-CA output stays
+  byte-identical. This is record identity, not a lineage relation; the
+  same-root stop condition governs placement only.
 - The family has three sites, all owned here: the K-call placement
   (Edit 5), the input-claim refusal in
   `build_checked_ih_environment_transports`, and the validator row (moved
   from `unowned` to the scope_context re-issue law).
 
 ## Deliverable
+
+**First, P1 (non-advancing, disposable WIP).** Census every selector that
+filters by a `StaticOriginId` equality over continuation_units and
+continuation_contexts, `bracket_settlements.regions`,
+static_response_continuations, the deferred and returned-Vis candidate
+rows, and the three aggregate families. For each: file:line, the
+instrumented maximum match multiplicity in line_service and in supervisor,
+and whether the reading row carries its emission root on its own plane.
+Count it; do not infer it from grep (about 45 sites in 15 files at
+53545b6e4). The Architect sizes the closure from the census.
+
+**Then** apply the record-identity filter at every census site with
+multiplicity above 1 or on a re-issued population, starting with
+`carried_invocation_context` (closure.rs:1766, reading row `unit` at the
+:1675 caller) and `returned_bracket_settlement` (returned_vis.rs:846,
+reading row the response owner, region root from its `context` key). This
+slice owns the reader closure; there is no slice 3b.
 
 Place each checked-IH environment of a CA-rooted source at its on-chain
 destination (relation above), replacing the Edit 5 refusal, and admit the
@@ -87,6 +114,17 @@ enumerator and re-issue each excluded-O record once per S, owner
 - A family needs facts that are not per S.
 - The lineage relation cannot be stated without source-origin geometry or
   same-root matching.
+- A census site's reading row has no emission root on its own plane (for
+  example a region whose context is `BracketResponseContextKey::Inline`).
+  That is a representation change.
+
+## Symptom inventory
+
+1. `carried_invocation_context` (closure.rs:1766) and
+   `returned_bracket_settlement` (returned_vis.rs:846) refuse because they
+   select a per-S re-issued record by source-origin coordinates alone.
+   Keyed on source origin. (STOP `evt_4v2zb5bd8v026`, ruled
+   `evt_3y83j2trwfxzq`.)
 
 Checks: 2 fired: the N0003 at `aggregates.rs:11862` resolves to
 `recursive_residual_dispositions.owner` (Architect), one of this slice's
