@@ -423,6 +423,10 @@ no driving application is not framed.
    leaves the destination untouched after an incomplete scan. The second tool,
    `tree_verify`, checks a finished mirror against `WORK/MANIFEST` with
    read-only authority, reusing the first tool's generic pieces.
+   **Verified coreutils** (operator, 2026-12-11) follow: `wc`, `head`,
+   `sort` and `uniq` first, in the spirit of the Rust coreutils effort,
+   with each tool's semantic properties proved in the packages it
+   imports.
 2. **Stateful service: `kv_service`.** A versioned key-value API over HTTP/1.1
    with JSON bodies on a Unix stream socket, grown from `examples/line_service`.
    Its domain invariant: a write names the version it replaces, and a stale
@@ -460,7 +464,9 @@ are provisional; the Architect rules each one in the package's AC-0.
 | Data | decimal and hex text rendering (`Data.Text`) | `tree_verify`; the exit examples after the exit | with `APP-TREE-VERIFY` |
 | Data | JSON text codec, then floating-point numbers (`Data.Serialization`) | `kv_service` bodies | next |
 | Data | balanced ordered map (`Data.Collections`) | `kv_service`, when it measures the need | later |
-| Algorithm | merge sort (`Algorithm.Sorting.MergeSort`) | none yet; a `sort` or listing tool would drive it | parked |
+| Data | lawful byte order, `Ord Bytes` (`Core.Classes`) | coreutils `sort` | active (`CAT-CLASSES-ORD-BYTES`) |
+| Algorithm | merge sort (`Algorithm.Sorting.MergeSort`) | coreutils `sort`, `uniq` | ready (`SPEC-SORTING-MERGE-SORT`) |
+| Data | newline records, words and chunked counts (`Data.Text`) | coreutils `wc`, `head` | next (`SPEC-DATA-TEXT-LINES`) |
 | Capability | manifest copy-line codec (`Capability.Filesystem`) | `tree_verify`, `tree_mirror` | with `APP-TREE-VERIFY` |
 | Protocol | varint and length-prefixed frames (`Protocol.Encoding.Varint`) | `kv_service` log | active |
 | Protocol | checksummed record log with torn-tail recovery | `kv_service` persistence | next |
