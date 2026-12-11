@@ -1459,6 +1459,41 @@ impl StaticTransitionPlan<'_> {
     /// `install_closure_argument_abi` gives the specialization. `None` for a
     /// static formal (Declaration scope) or a static capture slot (capturing
     /// closure scope): the specialization has no word for it.
+    /// The static argument of specialization `id` that replaces the source
+    /// owner's entry position `source_position`, in the coordinate the record
+    /// keys its arguments by: a parameter position (Declaration scope) or a
+    /// capture ordinal (CapturingClosure scope). `None` when the position
+    /// keeps a word in the specialization.
+    pub(super) fn closure_argument_static_index(
+        &self,
+        id: ClosureArgumentSpecializationId,
+        source_position: u32,
+    ) -> Result<Option<usize>, CraneliftBackendError> {
+        let record = self.closure_argument_specialization(id)?;
+        let base = self.abi.descriptors.get(record.original_owner.0 as usize)
+            .filter(|descriptor| descriptor.function == record.original_owner)
+            .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+        let key = match record.scope {
+            ClosureArgumentScope::Declaration => source_position,
+            ClosureArgumentScope::CapturingClosure { .. } => {
+                match source_position.checked_sub(base.header.parameters) {
+                    Some(capture) => capture,
+                    // A capturing closure's own parameters are never static.
+                    None => return Ok(None),
+                }
+            }
+        };
+        let matches = record.arguments.iter().enumerate()
+            .filter(|(_, argument)| argument.position == key)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [] => Ok(None),
+            [index] => Ok(Some(*index)),
+            _ => Err(planner_error("a closure argument entry position names two static arguments")),
+        }
+    }
+
     pub(super) fn closure_argument_entry_position(
         &self,
         id: ClosureArgumentSpecializationId,
@@ -1840,5 +1875,99 @@ mod call_selector_root_tests {
             message(&elsewhere).contains("none is rooted at the caller's closure-argument specialization"),
             "{elsewhere:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod static_index_tests {
+    use super::super::abi::AbiRootIngress;
+    use super::super::plan_static_transition_graph_with_symbols;
+    use super::*;
+
+    // Durable invariant: evt_43ap16xv8serv step 0. MEASURED: on the D5a
+    // witness plan, one source owner whose entry header is planted at two
+    // parameters and two captures, with a planted CapturingClosure record and
+    // a planted Declaration record that each hold a static argument at key 0
+    // in their own coordinate. CLAIMED: the lookup
+    // keys a CapturingClosure argument by capture ordinal (the source entry
+    // position minus the owner's parameters) and a Declaration argument by
+    // parameter position, and agrees with `closure_argument_entry_position`
+    // that a static position keeps no word. THE GAP: the records are planted,
+    // not issued by the enumerator; the sentinels' static-formal run rows
+    // exercise issued capturing records and their expansion length.
+    #[test]
+    fn static_index_keys_each_scope_in_its_own_coordinate() {
+        let (entry, declarations) =
+            crate::cranelift_backend::test_objects::px8tr_nested_post_effect_planning_inputs();
+        let declarations = declarations
+            .iter()
+            .map(|declaration| (declaration.symbol.as_str(), declaration))
+            .collect::<BTreeMap<_, _>>();
+        let mut plan = plan_static_transition_graph_with_symbols(
+            &entry,
+            &declarations,
+            &crate::cranelift_backend::test_objects::px8tr_nested_post_effect_symbols(),
+            AbiRootIngress::Value,
+            true,
+        )
+        .expect("the D5a witness plans");
+        // The source owner's entry run is planted at two parameters and two
+        // captures, so capture ordinal 0 and ABI position 0 name different
+        // words and both coordinates fit inside the run.
+        let index = plan.abi.descriptors.iter().enumerate()
+            .position(|(index, descriptor)| descriptor.function.0 as usize == index)
+            .expect("the witness has an indexed source descriptor");
+        let owner = plan.abi.descriptors[index].function;
+        plan.abi.descriptors[index].header.parameters = 2;
+        plan.abi.descriptors[index].header.captures = 2;
+        let parameters = 2;
+        let (_, declaration_origin) = plan.declaration_occurrences.iter().next()
+            .map(|(symbol, origin)| (symbol.clone(), *origin))
+            .expect("the witness has a declaration");
+        let argument = |position| StaticClosureArgument {
+            position,
+            closure_origin: declaration_origin,
+            body_origin: declaration_origin,
+            arity: 0,
+            captures: 1,
+            worker: None,
+        };
+        let base = plan.closure_arguments.specializations.len() as u32;
+        let context = ClosureArgumentSpecializationId(base);
+        let capturing = ClosureArgumentSpecializationId(base + 1);
+        let declaration = ClosureArgumentSpecializationId(base + 2);
+        let ambiguous = ClosureArgumentSpecializationId(base + 3);
+        for (id, scope, arguments) in [
+            (context, ClosureArgumentScope::Declaration, Vec::new()),
+            (capturing, ClosureArgumentScope::CapturingClosure { context, retained: 1 }, vec![argument(0)]),
+            (declaration, ClosureArgumentScope::Declaration, vec![argument(0)]),
+            (ambiguous, ClosureArgumentScope::CapturingClosure { context, retained: 0 }, vec![argument(0), argument(0)]),
+        ] {
+            plan.closure_arguments.specializations.push(PlannedClosureArgumentSpecialization {
+                id,
+                original_owner: owner,
+                declaration_origin,
+                arguments,
+                scope,
+            });
+        }
+
+        // CapturingClosure: capture ordinal 0 is entry position `parameters`.
+        assert_eq!(plan.closure_argument_static_index(capturing, parameters).unwrap(), Some(0));
+        assert_eq!(plan.closure_argument_entry_position(capturing, parameters).unwrap(), None,
+            "a static capture slot keeps no word, which the index agrees with");
+        // The same number read as an ABI position is a parameter of the
+        // closure, which is never static.
+        assert_eq!(plan.closure_argument_static_index(capturing, 0).unwrap(), None);
+
+        // Declaration: the parameter position is the key.
+        assert_eq!(plan.closure_argument_static_index(declaration, 0).unwrap(), Some(0));
+        assert_eq!(plan.closure_argument_entry_position(declaration, 0).unwrap(), None);
+        assert_eq!(plan.closure_argument_static_index(declaration, parameters).unwrap(), None);
+
+        // Two arguments at one key are a planner error, not a choice.
+        let error = plan.closure_argument_static_index(ambiguous, parameters)
+            .expect_err("two static arguments at one capture ordinal");
+        assert!(format!("{error:?}").contains("names two static arguments"), "{error:?}");
     }
 }

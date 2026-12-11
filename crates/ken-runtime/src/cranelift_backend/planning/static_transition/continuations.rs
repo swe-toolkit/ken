@@ -4994,16 +4994,15 @@ pub(super) fn closure_argument_continuation_inputs(
         }
         let slots = plan.abi.slots.get(descriptor.slots.start as usize..)
             .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
-        let matches = record.arguments.iter().enumerate()
-            .filter(|(_, argument)| argument.position == source_abi_position)
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        let [index] = matches.as_slice() else {
+        // The record keys its arguments in its own coordinate; the one lookup
+        // that owns that rule answers. The error is the cross-check that it
+        // agrees with `closure_argument_entry_position` having found no word.
+        let Some(index) = plan.closure_argument_static_index(specialization, source_abi_position)? else {
             return Err(planner_error(
                 "a static formal continuation input names no unique static argument",
             ));
         };
-        let argument = &record.arguments[*index];
+        let argument = &record.arguments[index];
         if argument.worker.is_some() {
             return Err(planner_error(
                 "a static argument with a specialized worker has no lexical capture run to carry",
@@ -5013,7 +5012,7 @@ pub(super) fn closure_argument_continuation_inputs(
         #[cfg(feature = "px8-ds-test-support")]
         let mut projected = Vec::new();
         for ordinal in 0..argument.captures {
-            let capture = starts[*index].checked_add(ordinal)
+            let capture = starts[index].checked_add(ordinal)
                 .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
             if capture >= descriptor.header.captures {
                 return Err(planner_error(
