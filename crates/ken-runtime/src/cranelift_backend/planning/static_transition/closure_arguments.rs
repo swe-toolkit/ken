@@ -1419,6 +1419,28 @@ impl StaticTransitionPlan<'_> {
     /// Refuse, as a reader of `family`, a record emitted under a
     /// closure-argument root: that family is not re-issued per specialization
     /// yet, so the reader would see one source record once per replacement.
+    /// The capture words of the closure value the literal at `seat`
+    /// constructs when emitted under `owner` (Architect `evt_4b15keg5pv73q`):
+    /// a capturing worker's ABI iff `owner`'s emission root is
+    /// `ClosureArgument(R)` and `workers` has `(scope_context(R), seat)`,
+    /// otherwise every literal capture as an occurrence.
+    pub(in crate::cranelift_backend) fn closure_capture_words(
+        &self,
+        owner: ContinuationEmissionOwner,
+        seat: StaticOriginId,
+    ) -> Result<Vec<super::continuations::ClosureCaptureWord>, CraneliftBackendError> {
+        use super::continuations::{ClosureCaptureSlot, ClosureCaptureWord};
+        let root = match self.continuation_emission_root(owner)? {
+            ContinuationEmissionOwner::ClosureArgument(root) => Some(root),
+            _ => None,
+        };
+        let (_, slots) = super::continuations::closure_capture_slots(self, root, seat)?;
+        Ok(slots.into_iter().map(|slot| match slot {
+            ClosureCaptureSlot::Literal { origin, .. } => ClosureCaptureWord::Occurrence(origin),
+            ClosureCaptureSlot::Run { source, .. } => ClosureCaptureWord::StaticArgumentRun(source),
+        }).collect())
+    }
+
     /// The named refusal for a reader of a worker capture list that has no
     /// law for a closure-argument capturing worker's ABI: a static argument's
     /// run word, or a retained word whose ordinal is not its source capture

@@ -343,7 +343,9 @@ pub(in crate::cranelift_backend) struct BoundaryClosureEnvironment {
     seat: StaticOriginId,
     body_origin: StaticOriginId,
     params: Vec<String>,
-    capture_origins: Vec<StaticOriginId>,
+    /// The capture words of the closure value the seat constructs under the
+    /// owner ([`StaticTransitionPlan::closure_capture_words`]).
+    capture_words: Vec<super::continuations::ClosureCaptureWord>,
     record: AggregateOccurrenceId,
 }
 
@@ -364,8 +366,8 @@ impl BoundaryClosureEnvironment {
         &self.params
     }
 
-    pub(in crate::cranelift_backend) fn capture_origins(&self) -> &[StaticOriginId] {
-        &self.capture_origins
+    pub(in crate::cranelift_backend) fn capture_words(&self) -> &[super::continuations::ClosureCaptureWord] {
+        &self.capture_words
     }
 
     pub(in crate::cranelift_backend) fn record(&self) -> AggregateOccurrenceId {
@@ -4838,19 +4840,26 @@ impl StaticTransitionPlan<'_> {
                 "a boundary closure environment record names a non-lexical-closure source seat",
             ));
         };
+        let _ = captures;
         let body_origin = self.semantic.child_origin(seat, 0)?;
-        let capture_origins = (0..captures.len())
-            .map(|ordinal| self.semantic.child_origin(seat, 1 + ordinal))
-            .collect::<Result<Vec<_>, _>>()?;
+        let capture_words = self.closure_capture_words(owner, seat)?;
         if record.shape != PlannedAggregateShape::Constructor
-            || record.children.len() != capture_origins.len()
+            || record.children.len() != capture_words.len()
             || record
                 .children
                 .iter()
-                .zip(&capture_origins)
+                .zip(&capture_words)
                 .enumerate()
-                .any(|(ordinal, (child, origin))| {
-                    child.position as usize != ordinal || child.origin != Some(*origin)
+                .any(|(ordinal, (child, word))| {
+                    child.position as usize != ordinal
+                        || match word {
+                            super::continuations::ClosureCaptureWord::Occurrence(origin) => {
+                                child.origin != Some(*origin)
+                            }
+                            super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => {
+                                child.origin.is_some()
+                            }
+                        }
                 })
         {
             return Err(planner_error(
@@ -4862,7 +4871,7 @@ impl StaticTransitionPlan<'_> {
             seat,
             body_origin,
             params: params.clone(),
-            capture_origins,
+            capture_words,
             record: record.id,
         }))
     }
@@ -4887,6 +4896,8 @@ impl StaticTransitionPlan<'_> {
         else {
             return Ok(None);
         };
+        // Capture words: only the literal's emptiness is read here, and a
+        // capturing worker's literal has at least its static slot.
         // M4's checked continuations carry a real positional environment. A
         // capture-free source closure remains in the generic refusal population
         // guarded by `a_closure_stored_as_constructor_data_cannot_cross_a_unit_boundary`.
@@ -5503,20 +5514,10 @@ pub(super) struct CheckedIhWorkerKey {
     pub(super) capturing: Option<super::closure_arguments::ClosureArgumentSpecializationId>,
 }
 
-/// One word of a checked-IH capture run, in its worker's ABI order.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum CheckedIhRunWord {
-    /// A retained word: its source capture occurrence.
-    Occurrence(StaticOriginId),
-    /// A static argument's run word: its source as the interning expansion
-    /// issued it, never recomputed.
-    StaticArgumentRun(super::continuations::ContinuationSourceSlotAuthority),
-}
-
 fn checked_ih_coordinate_run(
     plan: &StaticTransitionPlan<'_>,
     unit: &super::continuations::ContinuationUnitView<'_>,
-) -> Result<Option<(CheckedIhWorkerKey, Vec<(u32, CheckedIhRunWord)>)>, CraneliftBackendError> {
+) -> Result<Option<(CheckedIhWorkerKey, Vec<(u32, super::continuations::ClosureCaptureWord)>)>, CraneliftBackendError> {
     let _ = plan;
     // ⛔ `Ok(None)` on this line is EXACTLY ONE condition -- the ruled envelope
     // has no nonrecursive prefix -- and the ENVELOPE AUTHORITY decides it, not a
@@ -5547,8 +5548,8 @@ fn checked_ih_coordinate_run(
             continue;
         };
         let word = match source {
-            ContinuationWorkerCaptureSource::Lexical(sourced) => CheckedIhRunWord::Occurrence(*sourced),
-            ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => CheckedIhRunWord::StaticArgumentRun(
+            ContinuationWorkerCaptureSource::Lexical(sourced) => super::continuations::ClosureCaptureWord::Occurrence(*sourced),
+            ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => super::continuations::ClosureCaptureWord::StaticArgumentRun(
                 unit.worker_captures().get(*ordinal as usize)
                     .filter(|capture| capture.ordinal() == *ordinal)
                     .and_then(|capture| capture.run_source())
@@ -5618,7 +5619,7 @@ fn checked_ih_force_emissions(
     BTreeMap<
         CheckedIhWorkerKey,
         (
-            Vec<(u32, CheckedIhRunWord)>,
+            Vec<(u32, super::continuations::ClosureCaptureWord)>,
             BTreeSet<ContinuationEmissionOwner>,
         ),
     >,
@@ -6436,49 +6437,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
             continue;
         };
         let seat = occurrence.static_origin;
-        let declared = positional_capture_declared_children(captures.len())?;
-        let mut children = Vec::with_capacity(captures.len());
-        for (ordinal, _) in captures.iter().enumerate() {
-            let ordinal = u32::try_from(ordinal).map_err(|_| {
-                planner_capacity_error(
-                    "a boundary closure capture ordinal exceeds the position space",
-                )
-            })?;
-            let sourced = plan.semantic.child_origin(seat, 1 + ordinal as usize)?;
-            let authority = occurrence_authority(plan, sourced)?;
-            let child_authority = PlannedOccurrenceChildAuthority {
-                origin: sourced,
-                position: ordinal,
-                owner: authority.owner,
-                lifetime: authority.lifetime,
-            };
-            let owners = aggregate_child_referent_owners(plan, &child_authority)?;
-            children.push(PlannedAggregateChild {
-                position: ordinal,
-                origin: Some(sourced),
-                field_identity: None,
-                lifetime: if owners.contains(&BoundaryReferentOwner::InvocationArena) {
-                    PlannedReferentLifetime::ActivationOwned
-                } else {
-                    PlannedReferentLifetime::Persistent
-                },
-                owners,
-            });
-        }
-        let escapes = children
-            .iter()
-            .any(|child| child.owners.contains(&BoundaryReferentOwner::InvocationArena));
-        let (meet, allocation) = if escapes {
-            (
-                PlannedReferentLifetime::ActivationOwned,
-                PlannedAggregateAllocation::InvocationAggregate,
-            )
-        } else {
-            (
-                PlannedReferentLifetime::Persistent,
-                PlannedAggregateAllocation::PersistentGround,
-            )
-        };
+        let _ = captures;
         let mut owners = inline_synthesized_seat_emission_owners(plan, seat)?;
         owners.extend(
             continuation_result_proofs
@@ -6488,7 +6447,65 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
         );
         owners.sort();
         owners.dedup();
+        // The record's children are the capture words of the closure value
+        // the seat constructs under each owner: a capturing worker's ABI under
+        // a closure-argument root, the literal's captures otherwise.
         for owner in owners {
+            let words = plan.closure_capture_words(owner, seat)?;
+            let declared = positional_capture_declared_children(words.len())?;
+            let mut children = Vec::with_capacity(words.len());
+            for (ordinal, word) in words.iter().enumerate() {
+                let ordinal = u32::try_from(ordinal).map_err(|_| {
+                    planner_capacity_error(
+                        "a boundary closure capture ordinal exceeds the position space",
+                    )
+                })?;
+                let (origin, owners) = match word {
+                    super::continuations::ClosureCaptureWord::Occurrence(sourced) => {
+                        let authority = occurrence_authority(plan, *sourced)?;
+                        let child_authority = PlannedOccurrenceChildAuthority {
+                            origin: *sourced,
+                            position: ordinal,
+                            owner: authority.owner,
+                            lifetime: authority.lifetime,
+                        };
+                        (Some(*sourced), aggregate_child_referent_owners(plan, &child_authority)?)
+                    }
+                    super::continuations::ClosureCaptureWord::StaticArgumentRun(source) => {
+                        if source.referent_affinity.is_empty() {
+                            return Err(planner_error(
+                                "a static argument run word has no derived referent owners",
+                            ));
+                        }
+                        (None, source.referent_affinity.clone())
+                    }
+                };
+                children.push(PlannedAggregateChild {
+                    position: ordinal,
+                    origin,
+                    field_identity: None,
+                    lifetime: if owners.contains(&BoundaryReferentOwner::InvocationArena) {
+                        PlannedReferentLifetime::ActivationOwned
+                    } else {
+                        PlannedReferentLifetime::Persistent
+                    },
+                    owners,
+                });
+            }
+            let escapes = children
+                .iter()
+                .any(|child| child.owners.contains(&BoundaryReferentOwner::InvocationArena));
+            let (meet, allocation) = if escapes {
+                (
+                    PlannedReferentLifetime::ActivationOwned,
+                    PlannedAggregateAllocation::InvocationAggregate,
+                )
+            } else {
+                (
+                    PlannedReferentLifetime::Persistent,
+                    PlannedAggregateAllocation::PersistentGround,
+                )
+            };
             records.push(PlannedAggregateOwnership {
                 id: AggregateOccurrenceId(0),
                 producer: AggregateOccurrenceProducer::SynthesizedUse {
@@ -6502,7 +6519,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                 owner: plan.semantic.function_owner(seat)?,
                 shape: PlannedAggregateShape::Constructor,
                 declared_children: Some(Cow::Borrowed(declared)),
-                children: children.clone(),
+                children,
                 meet,
                 allocation,
             });
@@ -6582,7 +6599,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
         let mut children = Vec::with_capacity(run.len());
         for (ordinal, word) in &run {
             let (origin, owners) = match word {
-                CheckedIhRunWord::Occurrence(sourced) => {
+                super::continuations::ClosureCaptureWord::Occurrence(sourced) => {
                     let authority = occurrence_authority(plan, *sourced)?;
                     let child_authority = PlannedOccurrenceChildAuthority {
                         origin: *sourced,
@@ -6594,7 +6611,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
                 }
                 // A run word has no source occurrence in the worker's
                 // closure; its owners are its issued source's affinity.
-                CheckedIhRunWord::StaticArgumentRun(source) => {
+                super::continuations::ClosureCaptureWord::StaticArgumentRun(source) => {
                     if source.referent_affinity.is_empty() {
                         return Err(planner_error(
                             "a static argument run word has no derived referent owners",
@@ -7511,8 +7528,13 @@ fn fresh_result_destination(
                             "a fresh-result destination closure is not the distinct one-parameter ordinary operation",
                         ));
                     }
+                    // A predeclared environment's words are its literal's
+                    // occurrences; a run word has no binder to inherit.
                     for (capture_ordinal, capture_occurrence) in
-                        environment.capture_origins().iter().copied().enumerate()
+                        environment.capture_words().iter().enumerate().filter_map(|(ordinal, word)| match word {
+                            super::continuations::ClosureCaptureWord::Occurrence(origin) => Some((ordinal, *origin)),
+                            super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                        })
                     {
                         let Some(
                             provenance @ CheckedBinderProvenance::ConstructorChild {
@@ -8149,9 +8171,12 @@ pub(in crate::cranelift_backend::planning::static_transition) fn validate_checke
             let destination_environment =
                 plan.boundary_closure_environment_by_record(capture.closure_environment_record)?;
             let destination_capture = destination_environment
-                .capture_origins()
+                .capture_words()
                 .get(capture.capture_ordinal as usize)
-                .copied();
+                .and_then(|word| match word {
+                    super::continuations::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
+                    super::continuations::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                });
             if destination_environment.seat() != capture.closure_origin
                 || destination_environment.body_origin() != capture.closure_body_origin
                 || u32::try_from(destination_environment.params().len()).ok()
@@ -10211,6 +10236,8 @@ impl StaticTransitionPlan<'_> {
                 }
                 RuntimeExpr::Closure { .. } => {}
                 RuntimeExpr::LexicalClosure { captures, .. } => {
+                    // Capture words: a purity walk over the literal's source
+                    // expressions, which reads no constructed value's ABI.
                     let children = self.semantic.child_origins(origin)?;
                     if children.len() != 1usize.saturating_add(captures.len()) {
                         return Ok(false);
@@ -10607,7 +10634,7 @@ struct BoundaryContinuationResultProof {
     seat: StaticOriginId,
     body_origin: StaticOriginId,
     params: Vec<String>,
-    capture_origins: Vec<StaticOriginId>,
+    capture_words: Vec<super::continuations::ClosureCaptureWord>,
     source_owner: PredeclaredFunctionId,
     target: ContinuationSpecializationId,
 }
@@ -10668,7 +10695,7 @@ fn validate_boundary_continuation_result_proof_population(
         }
         if expected.iter().any(|typed| {
             BoundaryContinuationResultProof {
-                capture_origins: proof.capture_origins.clone(),
+                capture_words: proof.capture_words.clone(),
                 ..typed.clone()
             } == *proof
         }) {
@@ -10711,7 +10738,7 @@ fn mutate_boundary_continuation_result_proof_population(
             proof.recursive_position,
             proof.seat,
             proof.body_origin,
-            proof.capture_origins,
+            proof.capture_words,
             proof.target,
         );
     }
@@ -10813,9 +10840,9 @@ fn mutate_boundary_continuation_result_proof_population(
         RetainedResultClosureProofMutation::PermuteCaptureOrder => {
             for proof in proofs
                 .iter_mut()
-                .filter(|proof| proof.capture_origins.len() > 1)
+                .filter(|proof| proof.capture_words.len() > 1)
             {
-                proof.capture_origins.rotate_left(1);
+                proof.capture_words.rotate_left(1);
                 applied += 1;
             }
         }
@@ -10840,12 +10867,17 @@ fn mutate_boundary_continuation_result_proof_population(
                     continue;
                 };
                 let body_origin = plan.semantic.child_origin(occurrence.static_origin, 0)?;
+                // Capture words: a test-only widening to the literal's own
+                // occurrences, which the proof validator must refuse.
                 let capture_origins = (0..captures.len())
                     .map(|ordinal| {
                         plan.semantic
                             .child_origin(occurrence.static_origin, 1 + ordinal)
                     })
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .collect::<Result<Vec<_>, _>>()?
+                    .into_iter()
+                    .map(super::continuations::ClosureCaptureWord::Occurrence)
+                    .collect::<Vec<_>>();
                 neighbors.push((
                     occurrence.static_origin,
                     body_origin,
@@ -10860,7 +10892,7 @@ fn mutate_boundary_continuation_result_proof_population(
                     widened.seat = *seat;
                     widened.body_origin = *body_origin;
                     widened.params = params.clone();
-                    widened.capture_origins = capture_origins.clone();
+                    widened.capture_words = capture_origins.clone();
                     widened.source_owner = *source_owner;
                     proofs.push(widened);
                     applied += 1;
@@ -10937,27 +10969,18 @@ fn boundary_continuation_result_proofs(
                 continue;
             }
             let body_origin = plan.semantic.child_origin(seat, 0)?;
-            let capture_origins = (0..captures.len())
-                .map(|ordinal| plan.semantic.child_origin(seat, 1 + ordinal))
-                .collect::<Result<Vec<_>, _>>()?;
+            // The capture words of the closure value the seat constructs
+            // under the edge's owner: a capturing worker's ABI under a
+            // closure-argument root, the literal's captures otherwise.
+            let capture_words = plan.closure_capture_words(owner, seat)?;
             let source_owner = plan.semantic.function_owner(seat)?.ok_or_else(|| {
                 planner_error(
                     "a continuation result closure has no predeclared source owner",
                 )
             })?;
-            // The proof certifies the worker's captures as the lexical
-            // closure occurrence's positional environment, read at the seat.
-            // A capturing worker's ABI is not that environment, and no fact on
-            // its key names the environment it crosses in.
-            if unit.worker_capturing_specialization().is_some() {
-                return Err(plan.capturing_worker_refusal(
-                    ContinuationEmissionOwner::Specialization(unit.id()),
-                    super::closure_arguments::ClosureArgumentOwnerFamily::ProofAuthorization,
-                ));
-            }
             if unit.worker_body_origin() != body_origin
                 || unit.worker_declared_arity() as usize != params.len()
-                || unit.worker_capture_count() != capture_origins.len()
+                || unit.worker_capture_count() != capture_words.len()
                 || unit.producer_owner() != source_owner
                 || plan.semantic.child_origin(
                     edge.producer_construct_origin,
@@ -10982,16 +11005,23 @@ fn boundary_continuation_result_proofs(
                     ContinuationOrdinaryEnvelopeRole::NonrecursiveConstructorField { .. } => None,
                 })
                 .collect::<Vec<_>>();
-            if worker_captures.len() != capture_origins.len()
+            let provenance = unit.worker_captures();
+            if worker_captures.len() != capture_words.len()
                 || worker_captures.iter().enumerate().any(
                     |(position, (ordinal, capture_owner, closure_origin, source))| {
                         *ordinal as usize != position
                             || *capture_owner != source_owner
                             || *closure_origin != seat
-                            || *source
-                                != ContinuationWorkerCaptureSource::Lexical(
-                                    capture_origins[position],
-                                )
+                            || match &capture_words[position] {
+                                super::continuations::ClosureCaptureWord::Occurrence(origin) => {
+                                    *source != ContinuationWorkerCaptureSource::Lexical(*origin)
+                                }
+                                super::continuations::ClosureCaptureWord::StaticArgumentRun(run) => {
+                                    !matches!(source, ContinuationWorkerCaptureSource::StaticArgumentRun { .. })
+                                        || provenance.get(position).and_then(|capture| capture.run_source())
+                                            != Some(run)
+                                }
+                            }
                     },
                 )
             {
@@ -11007,7 +11037,7 @@ fn boundary_continuation_result_proofs(
                 seat,
                 body_origin,
                 params: params.clone(),
-                capture_origins,
+                capture_words,
                 source_owner,
                 target: edge.identity.target(),
             });
@@ -11122,7 +11152,7 @@ fn boundary_continuation_result_authorization(
     };
     if proof.body_origin != environment.body_origin()
         || proof.params != environment.params()
-        || proof.capture_origins != environment.capture_origins()
+        || proof.capture_words != environment.capture_words()
     {
         return Err(planner_error(
             "a retained result-closure proof disagrees with its exact environment descriptor",
@@ -11513,6 +11543,8 @@ fn boundary_result_value_contains_closure(
                 if origin == closure {
                     return Ok(true);
                 }
+                // Capture words: a containment search over source occurrences,
+                // which reads no constructed value's ABI.
                 // The body is code, not a value field. Captures begin at child 1.
                 for ordinal in 0..captures.len() {
                     pending.push(child(1 + ordinal)?);
@@ -12152,7 +12184,7 @@ impl<'src> StaticTransitionPlan<'src> {
                     let child_arity = u32::try_from(child_record.declared_children()
                         .ok_or_else(|| planner_error("boxed recursive carrier Child has no declared arity"))?.len())
                         .map_err(|_| planner_capacity_error("boxed recursive carrier Child arity exhausted"))?;
-                    if environment.capture_origins().len() != child_arity as usize {
+                    if environment.capture_words().len() != child_arity as usize {
                         return Err(planner_error("boxed recursive carrier Child capture run changed since issuance"));
                     }
                     match issued {

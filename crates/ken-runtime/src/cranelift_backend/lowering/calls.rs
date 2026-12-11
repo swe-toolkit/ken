@@ -2159,7 +2159,7 @@ impl<'a> Lowering<'a> {
             let expected = environment
                 .params()
                 .len()
-                .checked_add(environment.capture_origins().len())
+                .checked_add(environment.capture_words().len())
                 .ok_or_else(|| {
                     unsupported(LoweringCause::Capacity,
                         "BoundaryClosureEnvironment",
@@ -3095,7 +3095,7 @@ impl<'a> Lowering<'a> {
             if let Some(environment) = boundary_closure {
                 let environment_word = CarriedBoundaryWord { word };
                 self.refuse_private_recursive_residual(builder, environment_word)?;
-                let captures = (0..environment.capture_origins().len())
+                let captures = (0..environment.capture_words().len())
                     .map(|position| {
                         self.emit_carrier_field(builder, environment_word, position)
                             .map(LoweringOperand::Carried)

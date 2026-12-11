@@ -90,11 +90,21 @@ pub(super) fn worker_source_slot(
     let ContinuationWorkerCaptureSource::Lexical(origin) = capture.source() else {
         return Ok(Err(UnfinalizableReason::NoClaim));
     };
+    lexical_capture_source_slot(plan, capture.owner(), origin)
+}
+
+/// The exact source slot of the lexical capture occurrence `origin`, read in
+/// its declared owner `owner`.
+pub(super) fn lexical_capture_source_slot(
+    plan: &StaticTransitionPlan<'_>,
+    owner: super::units::PredeclaredFunctionId,
+    origin: StaticOriginId,
+) -> Result<Result<ContinuationSourceSlotAuthority, UnfinalizableReason>, CraneliftBackendError> {
     let RuntimeExpr::Var(index) = plan.planned_occurrence_expr(origin)? else {
         return Ok(Err(UnfinalizableReason::NoClaim));
     };
-    let root = continuations::continuation_owner_source_root(plan, capture.owner())?;
-    let entry = continuations::continuation_owner_entry_sources(plan, capture.owner())?
+    let root = continuations::continuation_owner_source_root(plan, owner)?;
+    let entry = continuations::continuation_owner_entry_sources(plan, owner)?
         .into_iter()
         .map(ContinuationValueSourceAuthority::source)
         .collect::<Vec<_>>();

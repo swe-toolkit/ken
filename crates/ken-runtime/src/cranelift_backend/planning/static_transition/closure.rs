@@ -508,6 +508,8 @@ pub(super) fn derive_case_producer_fact(
         RuntimeExpr::LexicalClosure {
             captures, params, ..
         } => {
+            // Capture words: a producer-fact walk per source occurrence,
+            // which runs with no emission owner and reads no closure ABI.
             let mut capture_facts = Vec::with_capacity(captures.len());
             for position in 0..captures.len() {
                 capture_facts.push(derive_case_producer_fact(

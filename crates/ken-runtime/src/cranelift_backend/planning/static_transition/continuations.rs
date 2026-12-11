@@ -7043,56 +7043,90 @@ fn continuation_source_emission_owners(
 
 /// The closure-argument specialization at the root of an emitter chain still
 /// being interned, or `None` when the chain is rooted elsewhere.
-/// The worker a continuation unit emitted under `emission_owner` carries
-/// (Architect `evt_4bf34n3epdqqm`). Under a closure-argument root `R` whose
-/// family made the source closure a capturing worker
-/// `W = closure_arguments.workers[(scope_context(R), closure_origin)]`, the key
-/// describes `W`'s ABI rather than the source closure's literal captures: the
-/// retained dynamic captures in source order with static slots removed, then
-/// each static argument's capture run in `W.arguments` order. Each run word is
-/// the static slot's expansion in `R`'s family, taken as issued. Every other
-/// unit keeps the source-shaped worker.
-fn closure_argument_worker_provenance(
+/// One word of the closure value a seat constructs, in that value's capture
+/// ABI order (Architect `evt_4b15keg5pv73q`).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::cranelift_backend) enum ClosureCaptureWord {
+    /// A literal capture of the seat, at its source occurrence
+    /// `child_origin(seat, 1 + j)`.
+    Occurrence(StaticOriginId),
+    /// A static argument's run word, as the interning expansion issued it.
+    StaticArgumentRun(ContinuationSourceSlotAuthority),
+}
+
+/// One word of a seat's constructed closure with its derivation: a literal
+/// capture at source position `source_capture`, or word `word` of static
+/// argument `argument`'s run, which replaces the literal capture `slot`.
+pub(super) enum ClosureCaptureSlot {
+    Literal { source_capture: u32, origin: StaticOriginId },
+    Run { argument: u32, word: u32, slot: u32, source: ContinuationSourceSlotAuthority },
+}
+
+/// The capturing worker the literal at `seat` constructs under the
+/// closure-argument root `root`: `workers[(scope_context(root), seat)]`, the
+/// decision lowering makes with `constructs_capturing_worker`.
+pub(super) fn closure_capturing_worker(
     plan: &StaticTransitionPlan<'_>,
-    units: &[PlannedContinuationSpecialization],
-    emission_owner: ContinuationEmissionOwner,
-    worker: &ContinuationWorkerProvenance,
-) -> Result<ContinuationWorkerProvenance, CraneliftBackendError> {
-    let Some(root) = closure_argument_emission_root(units, emission_owner)? else {
-        return Ok(worker.clone());
+    root: Option<ClosureArgumentSpecializationId>,
+    seat: StaticOriginId,
+) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+    let Some(root) = root else {
+        return Ok(None);
     };
     let context = plan.closure_argument_specialization(root)?.scope_context();
-    let Some(&capturing) = plan.closure_arguments.workers.get(&(context, worker.closure_origin)) else {
-        return Ok(worker.clone());
+    Ok(plan.closure_arguments.workers.get(&(context, seat)).copied())
+}
+
+/// The capture words of the closure value the literal at `seat` constructs
+/// under `root`. With a capturing worker `W` they are `W`'s ABI: the retained
+/// literal captures in source order with static slots removed, then each
+/// `W.arguments[i]` run of `argument.captures` words, each the static slot's
+/// expansion in `root`'s family (`closure_argument_continuation_inputs`).
+/// Otherwise they are the literal's captures.
+pub(super) fn closure_capture_slots(
+    plan: &StaticTransitionPlan<'_>,
+    root: Option<ClosureArgumentSpecializationId>,
+    seat: StaticOriginId,
+) -> Result<(Option<ClosureArgumentSpecializationId>, Vec<ClosureCaptureSlot>), CraneliftBackendError> {
+    let RuntimeExpr::LexicalClosure { captures, .. } = plan.planned_occurrence_expr(seat)? else {
+        return Err(planner_error("closure capture words name a non-lexical-closure seat"));
+    };
+    let authority = occurrence_authority(plan, seat)?;
+    let child = |capture: u32| -> Result<&super::PlannedOccurrenceChildAuthority, CraneliftBackendError> {
+        let position = capture.checked_add(1)
+            .ok_or_else(|| planner_capacity_error("closure capture position exhausted"))?;
+        authority.children.iter().find(|child| child.position == position)
+            .ok_or_else(|| planner_error("a closure literal capture has no occurrence authority"))
+    };
+    let count = u32::try_from(captures.len())
+        .map_err(|_| planner_capacity_error("closure capture count exhausted"))?;
+    let capturing = closure_capturing_worker(plan, root, seat)?;
+    let (Some(root), Some(capturing)) = (root, capturing) else {
+        let slots = (0..count)
+            .map(|capture| Ok(ClosureCaptureSlot::Literal { source_capture: capture, origin: child(capture)?.origin }))
+            .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
+        return Ok((None, slots));
     };
     let record = plan.closure_argument_specialization(capturing)?;
     let super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } = record.scope else {
         return Err(planner_error("a closure-argument capturing worker is not a capturing closure"));
     };
     let statics = record.arguments.iter().map(|argument| argument.position).collect::<BTreeSet<_>>();
-    let ordinal = |captures: &Vec<ContinuationWorkerCaptureProvenance>| u32::try_from(captures.len())
-        .map_err(|_| planner_capacity_error("continuation worker capture exhausted"));
-    let mut captures = Vec::new();
-    for capture in &worker.captures {
-        if statics.contains(&capture.ordinal) {
-            continue;
-        }
-        captures.push(ContinuationWorkerCaptureProvenance {
-            ordinal: ordinal(&captures)?,
-            source_capture: Some(capture.ordinal),
-            run_source: None,
-            ..capture.clone()
-        });
+    if statics.iter().any(|position| *position >= count) {
+        return Err(planner_error("a capturing worker's static argument is not a source capture"));
     }
-    if captures.len() != retained {
+    let mut slots = Vec::new();
+    for capture in (0..count).filter(|capture| !statics.contains(capture)) {
+        slots.push(ClosureCaptureSlot::Literal { source_capture: capture, origin: child(capture)?.origin });
+    }
+    if slots.len() != retained {
         return Err(planner_error(
             "a closure-argument capturing worker retains a different capture run than its source closure",
         ));
     }
     for (index, argument) in record.arguments.iter().enumerate() {
-        let slot = worker.captures.iter().find(|capture| capture.ordinal == argument.position)
-            .ok_or_else(|| planner_error("a capturing worker's static argument is not a source capture"))?;
-        let source = match super::per_emitter_availability::worker_source_slot(plan, slot)? {
+        let slot = child(argument.position)?;
+        let source = match super::per_emitter_availability::lexical_capture_source_slot(plan, slot.owner, slot.origin)? {
             Ok(source) => source,
             Err(_) => return Err(planner_error(
                 "a capturing worker's static capture has no exact source slot to expand",
@@ -7106,26 +7140,78 @@ fn closure_argument_worker_provenance(
         }
         let argument_index = u32::try_from(index)
             .map_err(|_| planner_capacity_error("closure argument count exhausted"))?;
-        for (word, input) in expanded.iter().enumerate() {
-            captures.push(ContinuationWorkerCaptureProvenance {
-                ordinal: ordinal(&captures)?,
-                owner: slot.owner,
-                closure_origin: slot.closure_origin,
-                source: ContinuationWorkerCaptureSource::StaticArgumentRun {
-                    argument: argument_index,
-                    word: u32::try_from(word)
-                        .map_err(|_| planner_capacity_error("closure argument capture run exhausted"))?,
-                },
-                lifetime: slot.lifetime,
-                source_capture: None,
-                run_source: Some(input.clone()),
+        for (word, input) in expanded.into_iter().enumerate() {
+            slots.push(ClosureCaptureSlot::Run {
+                argument: argument_index,
+                word: u32::try_from(word)
+                    .map_err(|_| planner_capacity_error("closure argument capture run exhausted"))?,
+                slot: argument.position,
+                source: input,
             });
         }
     }
-    if Some(ordinal(&captures)?) != Some(super::closure_arguments::specialized_capture_count(&plan.closure_arguments, capturing)?) {
+    if u32::try_from(slots.len()).ok()
+        != Some(super::closure_arguments::specialized_capture_count(&plan.closure_arguments, capturing)?)
+    {
         return Err(planner_error(
             "a closure-argument capturing worker's ABI disagrees with its issued capture list",
         ));
+    }
+    Ok((Some(capturing), slots))
+}
+
+/// The worker a continuation unit emitted under `emission_owner` carries
+/// (Architect `evt_4bf34n3epdqqm`): the capture words its seat constructs
+/// there ([`closure_capture_slots`]), so a closure-argument capturing worker's
+/// key describes `W`'s ABI. Every other unit keeps the source-shaped worker.
+fn closure_argument_worker_provenance(
+    plan: &StaticTransitionPlan<'_>,
+    units: &[PlannedContinuationSpecialization],
+    emission_owner: ContinuationEmissionOwner,
+    worker: &ContinuationWorkerProvenance,
+) -> Result<ContinuationWorkerProvenance, CraneliftBackendError> {
+    let root = closure_argument_emission_root(units, emission_owner)?;
+    if closure_capturing_worker(plan, root, worker.closure_origin)?.is_none() {
+        return Ok(worker.clone());
+    }
+    let (Some(capturing), slots) = closure_capture_slots(plan, root, worker.closure_origin)? else {
+        return Err(planner_error("a capturing worker's seat constructs no capturing worker"));
+    };
+    let source = |capture: u32| worker.captures.iter()
+        .find(|provenance| provenance.ordinal == capture)
+        .ok_or_else(|| planner_error("a capturing worker's word names no source capture"));
+    let mut captures = Vec::with_capacity(slots.len());
+    for (index, slot) in slots.into_iter().enumerate() {
+        let ordinal = u32::try_from(index)
+            .map_err(|_| planner_capacity_error("continuation worker capture exhausted"))?;
+        captures.push(match slot {
+            ClosureCaptureSlot::Literal { source_capture, origin } => {
+                let capture = source(source_capture)?;
+                if capture.source != ContinuationWorkerCaptureSource::Lexical(origin) {
+                    return Err(planner_error(
+                        "a capturing worker's retained word disagrees with its source capture",
+                    ));
+                }
+                ContinuationWorkerCaptureProvenance {
+                    ordinal,
+                    source_capture: Some(source_capture),
+                    run_source: None,
+                    ..capture.clone()
+                }
+            }
+            ClosureCaptureSlot::Run { argument, word, slot, source: run } => {
+                let capture = source(slot)?;
+                ContinuationWorkerCaptureProvenance {
+                    ordinal,
+                    owner: capture.owner,
+                    closure_origin: capture.closure_origin,
+                    source: ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word },
+                    lifetime: capture.lifetime,
+                    source_capture: None,
+                    run_source: Some(run),
+                }
+            }
+        });
     }
     Ok(ContinuationWorkerProvenance { captures, capturing_worker: Some(capturing), ..worker.clone() })
 }

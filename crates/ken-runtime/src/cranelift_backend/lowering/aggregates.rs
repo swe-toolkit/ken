@@ -966,7 +966,7 @@ impl<'a> Lowering<'a> {
                     if environment.owner() != owner
                         || environment.body_origin() != *body
                         || environment.params() != params
-                        || environment.capture_origins().len() != captures.len()
+                        || environment.capture_words().len() != captures.len()
                     {
                         return Err(unsupported(LoweringCause::PlannerInvariant,
                             "BoundaryClosureEnvironment",
@@ -999,10 +999,14 @@ impl<'a> Lowering<'a> {
                                 body_origin: environment
                                     .body_origin()
                                     .observation_ordinal(),
+                                // A run word has no source occurrence.
                                 capture_origins: environment
-                                    .capture_origins()
+                                    .capture_words()
                                     .iter()
-                                    .map(|origin| origin.observation_ordinal())
+                                    .map(|word| match word {
+                                        crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => origin.observation_ordinal(),
+                                        crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => u32::MAX,
+                                    })
                                     .collect(),
                                 capture_phases: captures
                                     .iter()
@@ -2213,7 +2217,7 @@ impl<'a> Lowering<'a> {
                         .boundary_closure_environment_by_record(*record)?;
                     if environment.body_origin() != *body
                         || environment.params() != params
-                        || environment.capture_origins().len() != captures.len()
+                        || environment.capture_words().len() != captures.len()
                     {
                         return Err(unsupported(LoweringCause::PlannerInvariant,
                             "BoundaryClosureEnvironment",
@@ -4054,10 +4058,10 @@ impl<'a> Lowering<'a> {
                                     .static_transition_plan
                                     .boundary_closure_environment(owner, seat)?
                                     .and_then(|environment| {
-                                        environment
-                                            .capture_origins()
-                                            .get(*declared_ordinal as usize)
-                                            .copied()
+                                        match environment.capture_words().get(*declared_ordinal as usize)? {
+                                            crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
+                                            crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                                        }
                                     })
                                     .ok_or_else(|| {
                                         unsupported(LoweringCause::PlannerInvariant,
@@ -4355,7 +4359,7 @@ impl<'a> Lowering<'a> {
                 )
             })?;
             if declared.len() != captures.len()
-                || environment.capture_origins().len() != captures.len()
+                || environment.capture_words().len() != captures.len()
             {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "BoundaryClosureEnvironment",
@@ -4364,13 +4368,22 @@ impl<'a> Lowering<'a> {
             }
 
             let mut arguments = Vec::with_capacity(captures.len());
-            for (position, (origin, value)) in environment
-                .capture_origins()
+            for (position, (word, value)) in environment
+                .capture_words()
                 .iter()
-                .copied()
                 .zip(captures.iter().cloned())
                 .enumerate()
             {
+                // A closure-argument worker's run word: native lowering emits
+                // no unit a closure-argument specialization roots yet.
+                let origin = match word {
+                    crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => *origin,
+                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => {
+                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
+                            "a boundary closure environment holds a closure-argument worker's static argument run word, which native lowering does not assemble",
+                        ));
+                    }
+                };
                 let ordinal = u32::try_from(position).map_err(|_| {
                     unsupported(LoweringCause::Capacity,
                         "BoundaryClosureEnvironment",
