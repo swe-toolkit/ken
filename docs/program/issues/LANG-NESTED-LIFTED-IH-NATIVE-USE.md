@@ -121,6 +121,16 @@ change.
   Increment B: the lifted-host re-entry slot carrier, with r3in at 17,
   r3in-swap at 99, and C2, R2 and tl where they reach a rule-3 leaf,
   plus the leaf, wrong-frame and wrong-element mutation controls.
+- **r3in acceptance moves to increment B** (Architect
+  `evt_3bq1ngbb0hw8k`; Steward `evt_2y82mfhgyqf4v`; supersedes every
+  "r3in at 17, r3in-swap at 99" above). r3in's plan carries a
+  LiftedHost slot, so BORROWED-PARITY pins only the transition to
+  `LiftedHostReentry`. Increment B takes:
+  - r3in and r3in-swap native at `ken run`'s value for argv none,
+    `alpha` and `alpha beta`: 99, 33 and 17, both fixtures (interpreter,
+    `b123622bb`);
+  - the end-to-end wrong-element (fixed-case) mutation on r3in
+    `-- alpha beta`, predicted 33 against 17.
 - **Ownership of increment B** (Steward, on D2). Language builds both
   increments on this WP, native lowering half included. Runtime QA
   reviews the ken-runtime native lowering half (the guard and the
