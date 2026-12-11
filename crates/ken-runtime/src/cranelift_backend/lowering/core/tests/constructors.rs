@@ -2813,7 +2813,7 @@ fn ac_c7_try_compile_edge<'src>(
 /// **value**"* the discriminator has to be **one compiled body driven with two
 /// payloads**, which is what these parameters are for. ⛔ Nothing else in this
 /// file can establish `AC-2`.
-fn ac_c7_try_compile_edge_with_operands<'src>(
+pub(in crate::cranelift_backend::lowering) fn ac_c7_try_compile_edge_with_operands<'src>(
     seed_env: &'src NativeSeedEnvironment,
     plan: StaticTransitionPlan<'src>,
     operands: usize,
@@ -2887,6 +2887,8 @@ fn ac_c7_try_compile_edge_with_operands<'src>(
         Some(module.declare_func_in_func(native.resolve, &mut context.func));
     compiler.function_local.native_int_compare =
         Some(module.declare_func_in_func(native.compare, &mut context.func));
+    compiler.function_local.native_int_binop =
+        Some(module.declare_func_in_func(native.binop, &mut context.func));
 
     let mut function_context = FunctionBuilderContext::new();
     let refused = {
@@ -7020,7 +7022,7 @@ fn b2f_d9_the_same_emitter_builds_the_string_class() {
 /// ⚠ Both the `NativeIntArenaV1` and the store must outlive the call: the base
 /// pointer names their tables, and the binding is published before the pointer
 /// is taken because growing a table afterwards would move it.
-fn b2f_d9_bind_wide_arena(
+pub(in crate::cranelift_backend::lowering) fn b2f_d9_bind_wide_arena(
     store: &mut crate::boundary_value::BoundaryValueStore,
     native: &crate::native_int::NativeIntArenaV1,
 ) -> (crate::boundary_value::BoundaryArenaV1, *mut u64) {
