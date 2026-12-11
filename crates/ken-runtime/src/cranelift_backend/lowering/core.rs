@@ -3140,13 +3140,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     // the finished graph query, so AC-3 can vary one across whole compilations.
     let grafted_spine_validation_inputs = static_transition_plan
         .static_response_feasibility_ledger_all()?
-        .map_err(|infeasible| {
-            backend_module(LoweringCause::Fragment, format!(
-                "compile-time response specialization is infeasible at {:?}: {}",
-                infeasible.vis_origin(),
-                infeasible.reason(),
-            ))
-        })?
+        .map_err(|infeasible| infeasible.refusal())?
         .iter()
         .map(|row| (row.vis_origin(), row.producer_call_origin()))
         .chain(

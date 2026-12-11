@@ -2405,16 +2405,7 @@ pub(in crate::cranelift_backend) fn declare_unit_bundle<M: Module>(
     // Every owner keeps the unit signature and one selected causal caller.
     let response_owners = plan
         .static_response_owner_specializations()?
-        .map_err(|infeasible| {
-            backend_module(
-                LoweringCause::Fragment,
-                format!(
-                    "compile-time response specialization is infeasible at {:?}: {}",
-                    infeasible.vis_origin(),
-                    infeasible.reason(),
-                ),
-            )
-        })?;
+        .map_err(|infeasible| infeasible.refusal())?;
     let mut responses = BTreeMap::new();
     for owner in &response_owners {
         let name = format!("ken_static_response_{}", owner.id().ordinal());
