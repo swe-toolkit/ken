@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-PLAN-OWNERSHIP
 title: "Once RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT lands, line_service refuses because run_actions owns its boundary-continuation result proof per declaration and the closure-argument specializations that replace run_actions do not. Make each specialization own the proof of the declaration it replaces, so line_service reaches its next first error"
-status: ready
+status: active
 owner: runtime
 size: L
 tier: T1

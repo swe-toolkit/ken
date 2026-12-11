@@ -1,7 +1,7 @@
 ---
 id: CI-MAIN-BACKSTOP-FIT
 title: "The main backstop that CI-GROUP-SCOPED-PR-RUNS added takes the whole 20-job cap on every landing, a third-party apt source can fail any audited job before it builds, and the publisher's disjoint-merge check does not treat the selector inventories as global. Fit the backstop under the cap, make the audit setup independent of third-party apt sources, and extend the disjoint global set"
-status: ready
+status: active
 owner: verify
 size: M
 tier: T2
@@ -63,6 +63,36 @@ Anchors are perishable; if one is false on the landed base, stop and report.
    that changes `scripts/ci-read-sets.tsv` is refused the disjoint stale-base
    path. On base it is admitted.
 4. **Hosted.** One PR run and the next main backstop are green.
+
+## Adopted rulings (binding over the text above)
+
+- **Split, and AC-1 replaced** (Steward `evt_4sa8nh8kdemnx`). Deliverable 1,
+  Acceptance 1 and the first stop condition are withdrawn: one scoped
+  crate-lib PR already reaches 20 jobs (`evt_khjtnqjjj64h`), and the operator
+  accepted two PR runs sharing the cap (2026-12-08). The 20-job cap stands.
+  - **Slice A:** AC-2 and AC-3, one candidate, gated by Verify QA and the
+    Architect.
+  - **Slice B (replacement AC-1):** the backstop's demand is bounded by what
+    the landing's PR run did not cover.
+    1. **Skip.** A landing whose PR run tested the landed tree with the full
+       set (6 language, 7 catalog, parity, Z3) starts 0 backstop first-wave
+       jobs.
+    2. **Run.** A stale-base disjoint merge, or a PR run scoped below the
+       full set, runs what the PR run skipped or the full set; record which.
+    3. **Supersede.** A newer landing cancels an in-flight backstop.
+- **Slice B gate** (Architect `evt_14kq9jchw251e`).
+  - Key the skip on the tree the PR run actually tested, not the PR head.
+    Measure and state which ref PR jobs check out.
+  - Fail closed to the full set when no PR run is associable (direct or
+    operator push), when any full-set job is missing, cancelled, skipped or
+    red, or when the association cannot be read.
+  - Controls: an exact-tree full-set landing gives 0; a stale-base disjoint
+    landing runs; a scoped-below-full landing runs; a landing with no
+    associated PR runs the full set. One mutation (compare the head tree, or
+    treat cancelled as passed) turns a control red.
+  - Stop and return to the Steward if the push run cannot read the
+    tested-tree or job evidence.
+- Candidates do not edit this frame.
 
 ## Stop conditions
 
