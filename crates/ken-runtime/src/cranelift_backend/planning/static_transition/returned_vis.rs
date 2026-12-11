@@ -641,7 +641,11 @@ impl StaticTransitionPlan<'_> {
                         .collect::<BTreeSet<_>>();
                     // A call of an admitted static closure formal has no call
                     // edge of its own. Its endpoints are the argument workers
-                    // the formal is bound to in each specialization.
+                    // the formal is bound to in each specialization. Observed by
+                    // `line_service_native_build_refuses_closure_argument_owned_plan`
+                    // through the relay-promotion walk: without this fallback it
+                    // refuses at the call of `next` at close_live (origin 590);
+                    // without the curried arm, at `next live pending` (4090).
                     let targets = match targets.is_empty() {
                         true => match self.static_formal_call_targets(callee)? {
                             Some(targets) => targets,
