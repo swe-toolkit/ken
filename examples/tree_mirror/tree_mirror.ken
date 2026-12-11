@@ -39,7 +39,7 @@ import Capability.Filesystem.TreeMirror
 
 import Capability.Process.Exit (host_bind, host_console, host_fs, host_pure)
 
-import Capability.System.Buffer (BufferHandle, freeze, thaw)
+import Capability.System.Buffer (BufferHandle, freeze)
 
 import Capability.System.IO
   (ReadRangeComplete,
@@ -53,7 +53,8 @@ import Capability.System.IO
     readRange,
     setLength,
     sync,
-    writeAll)
+    writeAll,
+    writeBytesAt)
 
 import Capability.System.Mapping
   (MappingHandle, MkMappingWindow, Anonymous, FileBacked, mapBytes, mapWrite)
@@ -770,6 +771,11 @@ proc copy_small
         Ok (ReadRangeShort _ _) ↦ copy_error "positioned read did not reach the observed length"
       })
 
+-- `writeBytesAt` returns `Ok` only after `writeAll` wrote the whole span
+-- (IO's success-completeness laws: `write_all_fuel_sufficient`,
+-- `write_all_zero_budget`, `write_all_complete_after_wrote`), and the span
+-- holds exactly the mapped `bytes`. The checksum therefore folds `bytes`
+-- itself; reading the buffer back would observe the same octets.
 proc copy_mapping
       (target : File) (buffer : BufferHandle) (mapping : MappingHandle) (size : Int)
     : HostIO AFull CopyBody
@@ -785,24 +791,17 @@ proc copy_mapping
         Ok bytes ↦
           host_bind
             AFull
-            (Result ResourceError BufferSpan)
+            (Result ResourceError Unit)
             CopyBody
-            (thaw AFull buffer (0 : Int) bytes)
-            (λthawed.
-              match thawed {
-                Err _ ↦ copy_error "thaw of mapped bytes failed";
-                Ok span ↦
-                  host_bind
+            (writeBytesAt AFull target (0 : Int) buffer bytes)
+            (λwritten.
+              match written {
+                Err _ ↦ copy_error "positioned write of mapped bytes failed";
+                Ok _ ↦
+                  host_pure
                     AFull
-                    CopyResult
                     CopyBody
-                    (write_chunk target buffer (0 : Int) (0 : Int) span)
-                    (λwritten.
-                      match written {
-                        Err detail ↦
-                          host_pure AFull CopyBody (ResourceBodyErr Bytes Int detail);
-                        Ok sum ↦ host_pure AFull CopyBody (ResourceBodyOk Bytes Int sum)
-                      })
+                    (ResourceBodyOk Bytes Int (checksum_bytes (bytes_to_list bytes) (0 : Int)))
               })
       })
 
