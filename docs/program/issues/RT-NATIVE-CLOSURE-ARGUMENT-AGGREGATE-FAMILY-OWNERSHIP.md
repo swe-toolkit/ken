@@ -9,7 +9,7 @@ gate: architect
 depends_on: [RT-NATIVE-CLOSURE-ARGUMENT-RESPONSE-FAMILY-OWNERSHIP]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
-origin: "Architect rulings evt_3vhr0r39fw5m (PLAN-OWNERSHIP P0 STOP upheld, recut slice 3), evt_p2gtqes7h1bv (per-S lineage placement), AC-0 evt_7rzwcbpfgxfqe (chain ancestry), evt_3y83j2trwfxzq (re-issued record identity; slice widened to the reader closure), evt_1xjke9za39d5p (P1 census ruled: size L, no recut), evt_6xhzk3x09s541 (members re-key; map census). Steward, 2026-12-11."
+origin: "Architect rulings evt_3vhr0r39fw5m (PLAN-OWNERSHIP P0 STOP upheld, recut slice 3), evt_p2gtqes7h1bv (per-S lineage placement), AC-0 evt_7rzwcbpfgxfqe (chain ancestry), evt_3y83j2trwfxzq (re-issued record identity; slice widened to the reader closure), evt_1xjke9za39d5p (P1 census ruled: size L, no recut), evt_6xhzk3x09s541 (members re-key; map census), evt_3gbjshkfp43e1 (§1b shared predicate), evt_4bf34n3epdqqm (stop 3 ruled: reading (b), closed worker key at interning), evt_43ap16xv8serv (D0 return: step 0 coordinate lookup, S4). Steward, 2026-12-11."
 ---
 
 # Closure-argument specializations own the aggregate families
@@ -101,6 +101,52 @@ rulings carry the site lists and stop triggers):
   (B), the map census (C), every :852 caller with its root, and the
   aggregates.rs:10987 owner arm count on both sentinels.
 
+**Closed worker key** (ruled `evt_4bf34n3epdqqm`, reading (b); (a) and (c)
+rejected). The shared predicate (`evt_3gbjshkfp43e1`): a fact consumed
+under a ClosureArgument emission root is read from the source-keyed (O)
+plane instead of S's own specialization record. Fix it once at interning,
+not per consumer:
+
+- **Key.** A continuation unit interned under a CA root R with
+  `closure_arguments.workers[(scope_context(R), defining_origin)] = W`
+  carries W's shape in `key.worker`: `function =
+  closure_argument_function(W)`; `captures` = the retained dynamic captures
+  in source order with static slots removed, then each `W.arguments[i]`
+  run's words in order. With no W the key is unchanged.
+- **Provenance.** `ContinuationWorkerCaptureProvenance.ordinal` becomes W's
+  ABI ordinal; add `source_capture: Option<u32>` (`None` for a run word) and
+  `ContinuationWorkerCaptureSource::StaticArgumentRun { argument, word }`,
+  whose coordinate is S's entry coordinate taken from
+  `closure_argument_continuation_inputs` (not recomputed).
+- **Consumers.** Each new exhaustive-match arm reads the run word's
+  S-entry coordinate or refuses by name. An ordinal used as a source child
+  position (aggregates.rs:5972-5980) switches to `source_capture` and
+  refuses on `None`. The census emits one `PerEmitterCaptureResult` per W
+  word; delete the 11-word-run refusal.
+- **Retain** the members re-key, the meet guard, item 2's
+  unique-or-refuse families, item 6, the `argument.worker.is_some()`
+  refusal (continuations.rs:4965) and every passing row.
+- **D0 first** (non-advancing): (i) whether the CA-rooted and Shared-root
+  keys at the wall are distinct; (ii) the count of
+  `ContinuationWorkerCaptureSource` match sites and ordinal-as-child-position
+  uses; (iii) at the wall, `specialized_capture_count(W)` and the lowered
+  closure length at core.rs:14967. D0 returned (`evt_3zhdsz2ktkttw`): (i)
+  distinct; (ii) 13 match sites, one ordinal-as-child use; (iii) W = 23
+  (12 retained + 11 run, mid-list slot), lowering not reached. The
+  lowering-length comparison at core.rs:14967 is still owed when a sentinel
+  reaches it; a planner formula does not stand in for it.
+- **Step 0 before the key** (`evt_43ap16xv8serv`). Add
+  `closure_argument_static_index` beside `closure_argument_entry_position`
+  (closure_arguments.rs), keyed by parameter position (Declaration scope)
+  or capture ordinal (CapturingClosure scope), and use it in
+  `closure_argument_continuation_inputs` in place of the ABI-position
+  lookup, keeping the internal error text. Unit test: a CapturingClosure
+  record with non-zero parameters expands its static capture slot to
+  exactly `argument.captures` words; comparing against the ABI position
+  again reddens it. Then re-run the 121-unit probe: all expand, each length
+  equals `argument.captures`, `specialized_capture_count(W) == retained +
+  sum(runs)` per unit, and the line_service wall W is 23.
+
 Place each checked-IH environment of a CA-rooted source at its on-chain
 destination (relation above), replacing the Edit 5 refusal, and admit the
 other two family sites per `evt_7rzwcbpfgxfqe`. Post with the handoff the
@@ -126,6 +172,13 @@ enumerator and re-issue each excluded-O record once per S, owner
 - **AC-1b.** Selecting the first geometric hit instead of the on-chain one
   reddens a named row through the validator, family
   `CheckedIhEnvironmentTransports`. Restore byte-identically.
+- **AC-1c.** Closed key: under a CA root, no unit key or per-emitter
+  record names a static formal by its source coordinate. A validator after
+  the per-emitter build refuses by name ("a closure-argument emission names
+  a static formal by its source coordinate") on any `EntryAbi` coordinate
+  with `closure_argument_entry_position(replacement, position) == None`.
+  Interning the CA-rooted key with the source capture list reddens it.
+  Restore byte-identically.
 - **AC-2.** Touched targets pass by name; LSCA refusal rows keep their
   texts. Full CI green.
 
@@ -139,6 +192,14 @@ enumerator and re-issue each excluded-O record once per S, owner
 - A census site's reading row has no emission root on its own plane (for
   example a region whose context is `BracketResponseContextKey::Inline`).
   That is a representation change.
+- Closed key (`evt_4bf34n3epdqqm`): (S1) the D0 (i) keys are shared between
+  roots (do not fork the key); (S2) any D0 (iii) count disagrees, or the
+  expansion's length differs from `argument.captures`; (S3) the next first
+  family reads another per-S fact from the source plane: report it as an
+  instance of the same predicate, do not special-case it; (S4) any of the
+  83 generated-context units for which `closure_argument_static_index`
+  returns `None` after step 0 (a genuine absence): report the unit, the
+  source descriptor and the record's argument positions.
 
 ## Symptom inventory
 
@@ -150,6 +211,16 @@ enumerator and re-issue each excluded-O record once per S, owner
 2. `PendingVisRecordProtocol.members` (returned_vis.rs:88) collides on two
    per-S successor rows of one returned Vis — keyed on source origin.
    (STOP `evt_473nwnxcfdwtg`.)
+3. The per-emitter census (`per_emitter_availability.rs`) reads a worker's
+   captures off the source worker key (`unit.key.worker.captures`, in O's
+   entry coordinates) under a ClosureArgument emission root. O's static
+   formal `next` arrives as one capture, but S's entry expands it to an
+   11-word static run, so one `PerEmitterCaptureResult` cannot classify it.
+   Keyed on the source worker (O) coordinates. (STOP `evt_2jwvvqawfj6rz`.)
+
+§1b (`evt_3gbjshkfp43e1`): entries 1-3 share one predicate, closed by the
+worker key ruling `evt_4bf34n3epdqqm`. §1a count 3; the next re-trigger is
+the 6th.
 
 Checks: 2 fired: the N0003 at `aggregates.rs:11862` resolves to
 `recursive_residual_dispositions.owner` (Architect), one of this slice's

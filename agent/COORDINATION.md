@@ -609,11 +609,16 @@ set_interval(seconds=900,
 
 Incidents: `COORDINATION-INCIDENTS.md#s13`.
 
-## 14. Agents never touch GitHub; the publisher path is the gateway
+## 14. Agents read GitHub; only the publisher path writes
 
-**Only the publisher path has GitHub credentials.** Build/spec agents do
-**local git only** (commit, rebase onto the already-fetched `origin/main`): no
-`gh`, push, fetch, token, or PR. Under explicit operator direction,
+**The fleet has one GitHub identity, and only the publisher path writes with
+it.** Any seat may mint its token (`.devcontainer/mint-gh-token.sh`) to
+**read** CI runs, logs and PR or check status with read-only `gh`; the
+`gh-access` skill is the procedure. Every write (push, merge, rerun, opening,
+closing or editing a PR) is the lieutenant's, or the Steward's under operator
+direction or when no lieutenant is seated. Build and spec agents otherwise do
+**local git only** (commit, rebase onto the already-fetched `origin/main`),
+and never persist or post a token. Under explicit operator direction,
 `scripts/scripted-pr-automerge.sh` merges accepted work from only an exact
 approved branch/SHA, public PR title, public PR body, and the docs-only flag.
 One GitHub identity; it gives teams no GitHub access, does not make its caller
@@ -621,15 +626,18 @@ a code author, and does not replace the mootup review/Decision record. The
 Steward routes and the lieutenant executes (§14b); the Steward does not launch
 publishers.
 
-- **No GitHub notifications, no polling GitHub.** Every actionable signal
-  reaches the fleet as a mootup message mentioning the actor whose move it is;
-  act on the mention, not on a timer.
+- **No GitHub notifications, no polling GitHub for work.** Every actionable
+  signal reaches the fleet as a mootup message mentioning the actor whose move
+  it is; act on the mention, not on a timer.
 - **CI is the publisher path's to watch, never a worker's.** It reads checks
   (`gh pr checks` / the checks API) for branches it published and posts the
   outcome: red → mention the implementer with the failing job; green →
   advance. The optional `ken-ci` bridge mirrors `check_suite` results; until
   then the publisher caller posts them. After handoff you stop and learn a red
-  from a mention.
+  from a mention; you may then read that run's logs to diagnose it.
+- **The lieutenant reads main-branch CI** (operator, 2026-12-11): the push
+  backstop run after each landing. A red is reported to the Steward, who
+  routes the repair.
 - **The publisher caller mirrors every GitHub state change into mootup,
   mentioning whoever moves next** (CI red → implementer; merged → Steward).
   The full event→message map is `04-git-and-integration.md §5`.
@@ -737,8 +745,8 @@ Binding on both seats and on every ring that hands off a candidate.
 | **Steward** — sole merge **ROUTER** | Decides *what* merges. Verifies, on the **exact SHA**, every required domain gate + a **resolved Decision** + the **diff scope** (self-checked against the object DB, never trusting the prose). Posts the exact-SHA authorization (`ROUTED: <SHA>` with the gates, Decision, base, and verified scope). | Does **not** run the publisher script, watch CI, or close the node. Does not route on approvals for a *different* SHA, an unresolved Decision, or an unverified scope. |
 | **lieutenant** — sole merge **EXECUTOR** | Runs `scripts/scripted-pr-automerge.sh` on the routed SHA; watches CI; merges after green; verifies the landed tree; then **corpus-closes** the node (flip status, regen progress, publish the closeout) and confirms the landed SHA back to the ring. | Has **no gate-verification authority** — executes only what the Steward routed, on the SHA routed. Does **not** re-adjudicate, respin, or widen scope. On CI-red it **stops and relays** to the ring + Steward; it never fixes the candidate itself. |
 
-Neither seat can merge alone: the Steward has no credentials, the lieutenant
-no authority. **One owner per merge**: once a SHA is routed, the lieutenant
+Neither seat merges alone: the Steward does not execute merges (it writes to
+GitHub only under §14's exceptions), and the lieutenant has no authority. **One owner per merge**: once a SHA is routed, the lieutenant
 owns its execution end-to-end and the Steward does not also launch it. After
 routing, the Steward stops and learns the outcome from a mention.
 

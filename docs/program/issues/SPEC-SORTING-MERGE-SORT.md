@@ -1,7 +1,7 @@
 ---
 id: SPEC-SORTING-MERGE-SORT
 title: "The catalog sorts only by insertion (quadratic), so a sort, uniq or merge utility over real input has no usable sort. Contract Algorithm.Sorting.MergeSort with its Completion laws list, and deliver merge and merge_sort with the laws that make merge_sort equal to the proved stable Derived sort"
-status: draft
+status: ready
 owner: spec
 size: M
 tier: T1
@@ -14,10 +14,10 @@ origin: "Operator 2026-12-06: redirect the catalog lanes to systems and applicat
 
 # A stable O(n log n) sort that provably equals the reference sort
 
-Parked 2026-12-06 after AC-0: the operator's practical catalog briefing
-selects work from a client, and neither half of the client pair needs a
-sort yet. Its Architect D0 stays in the WP thread. Re-release when a
-client names the need, such as a `sort` or ordered-listing tool.
+Released 2026-12-11. The operator chose verified coreutils as the next
+driving application, starting with `wc`, `head`, `sort` and `uniq`.
+`sort` and `uniq` are this package's clients. The Architect D0 from the
+2026-12-06 AC-0 stays in the WP thread; re-check it on the landed base.
 
 ## Objective
 
@@ -95,4 +95,5 @@ surface change.
 Checks: 4 fired: the law 3 obligation is written above in the delivered
 vocabulary (`sort a le xs`, `stable_class for sort` premises at
 `Derived.ken.md:2153`). 3 fired: a new package has no consumers;
-`InsertionSort.ken.md` is untouched.
+`InsertionSort.ken.md` is untouched. The line order the `sort` client
+needs is `CAT-CLASSES-ORD-BYTES` (Foundation, in parallel).
