@@ -796,7 +796,13 @@ impl PerformedScrutinee<'_> {
                     }
                     for branch in &view.branches {
                         let arm = self.branch_body(view, branch)?;
-                        if !self.pure_ret(arm) && !self.direct(arm, performed)? {
+                        // A static non-bracket Vis arm is a host computation;
+                        // rule two lowers the whole split once and joins the
+                        // following frame after it, so no arm copies it.
+                        let static_vis = self
+                            .static_vis_operation(arm)
+                            .is_some_and(|op| !self.bracket_node(op.constructor));
+                        if !self.pure_ret(arm) && !static_vis && !self.direct(arm, performed)? {
                             return Ok(false);
                         }
                     }
