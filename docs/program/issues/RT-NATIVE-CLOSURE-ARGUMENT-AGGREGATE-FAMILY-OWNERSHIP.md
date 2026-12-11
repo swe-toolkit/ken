@@ -169,9 +169,11 @@ enumerator and re-issue each excluded-O record once per S, owner
   `ContinuationLowering` is the expected next wall (post it; the Steward
   scopes it). Stopping at one of this slice's families is a STOP to the
   Architect.
-- **AC-1b.** Selecting the first geometric hit instead of the on-chain one
-  reddens a named row through the validator, family
-  `CheckedIhEnvironmentTransports`. Restore byte-identically.
+- **AC-1b.** Retired from this slice into
+  `RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT` (Architect
+  `evt_4pndc84qvrje8` Q2, outcome (b)): the first-geometric-hit mutation
+  reddens 0 committed rows at `1b85ac2d2` (`evt_343w21t01tm8w`), because
+  phase A refuses before the sentinels reach those sites.
 - **AC-1c.** Closed key: under a CA root, no unit key or per-emitter
   record names a static formal by its source coordinate. A validator after
   the per-emitter build refuses by name ("a closure-argument emission names
