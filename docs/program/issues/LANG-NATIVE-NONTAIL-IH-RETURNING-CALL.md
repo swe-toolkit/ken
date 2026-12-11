@@ -178,13 +178,105 @@ for a carried IH in non-tail position: the LiveSuffix arm at
 `core.rs:16439`. The `BinderField` trap at `:16449` stays (AC-5).
 Deliverables 1 and 2 do not depend on it.
 
+## Recut A scope (Architect `evt_7ay3g38egjhyp`, binding)
+
+The successor builds on `e82457262`. This section supersedes earlier
+acceptance where they conflict. Slice A sequencing is unchanged. NONTAIL
+keeps a base-lowering fallback for every key it does not hoist, so it
+refuses identity-keyed facts rather than re-homing them (Research
+`evt_4q16yb673ek11`); re-homing belongs to slice A and BC.
+
+**AC-0, read-only, before any code.** Language reports:
+
+- (a) the complete inventory of `StaticTransitionPlan` fields whose type
+  carries `ContinuationEmissionOwner`, `KCallPlacement`, a `k_placement`
+  or an emitter `PredeclaredFunctionId`, each classified as
+  census-issued for the unit or refusing eligibility. The seed measured
+  at `static_transition.rs:672-766` is not the population.
+- (b) for every key in P2, P9, px8j, D2b, the capacity row and all 13
+  descriptor rows: declared, ineligible with the first failing (family,
+  origin, owner), or not a candidate. If D2b or px8j keys are declared,
+  report how their pending differs from their entry pending; item 1
+  needs that before code.
+
+**Deliverables.**
+
+1. **One derivation for the route.** At `core.rs:16514`, `16567`, and
+   the `entry_pending` choices at `16701` and `16783`, replace
+   `carried_recursor_keeps_inline(eliminator)` with
+   `self.has_carried_recursor(eliminator)`. An undeclared key lowers
+   exactly as on base `ef3574615`. The pending comparison chooses only
+   between call and header jump for a declared key. Keep the
+   `ineligible && carried_recursor_body.is_some()` invariant. The
+   missing-target refusal in `call_carried_recursor` becomes an
+   unreachable assertion. Fix the comment at the top of
+   `carried_recursor.rs` to say that lowering re-asserts the planner's
+   predicate.
+2. **Eligibility by identity, an allow-list.** Add the planner accessor
+   `owner_keyed_facts_at(origin)`, yielding (`OwnerKeyedFamily`,
+   `ContinuationEmissionOwner`) pairs. Every owner-naming table feeds
+   it. A key is eligible iff every owner-keyed fact at every origin of
+   its hoisted body belongs to a family the census issues for the new
+   unit. The new reason `OwnerKeyedFactNotIssuedForUnit { origin,
+   family, owner }` subsumes `EmissionOwnerNotPredeclared`.
+3. **Inventory pin.** A structural test enumerates the owner-typed
+   fields, asserts that each is classified and feeds the accessor, and
+   fails on any new unclassified field.
+4. **DrainK fixture.** `first_order_drain.ken` and `field_closure.ken`
+   take an explicit projected catalog root.
+
+**Acceptance.** Each item names an observation that the e824 failing
+configuration does not produce.
+
+- Rows: px8j and D2b 2/2, capacity 1/1, descriptor rows 13/13, and
+  DrainK EOF and fuel 2/2 with a truly rootless `KEN_TMPDIR`
+  (`/var/tmp/...`).
+- Base identity: a row whose keys are all ineligible or undeclared
+  emits object bytes equal to base `ef3574615`.
+- Planning records: the six settlement rows and the capacity row record
+  `OwnerKeyedFactNotIssuedForUnit` naming the bracket family;
+  `set_length_confirms_only_exact_trace_and_real_content` records its
+  detached-result family.
+- P2 and P9 stay declared and eligible, with results and the stop-2
+  seal pins unchanged.
+- Mutations: restoring `!keeps_inline` at `16567` turns px8j and D2b red
+  with the missing-target refusal (M-route). Restoring the kind-only
+  test returns the settlement-placement refusal on the descriptor rows
+  (M-elig). An unclassified owner-typed field turns the pin red (M-inv).
+- Full CI green.
+
+**Residual, recorded rather than fixed.** For an undeclared key whose
+pending differs from its entry pending, base's header jump is kept.
+Whether it is lawful is a pre-existing base question that this WP does
+not answer.
+
+**Stop lines.** If any P2 or P9 key is ineligible under the allow-list,
+A leaves no target population. Return to the Architect, who rules B
+(rebase onto slice A's `CarriedRecursor(u)` with census remap). That
+return is non-advancing. A family the census issues that still strands
+under the allow-list is a new advancing stop (inventory entry 4), and B
+is the answer.
+
 ## Hard stops
 
-§1a count 1 (next trigger at 3). Symptom inventory:
+§1a count 3, next trigger at 6 (Architect `evt_1pp6b69bsgjty`; Research
+advisory `evt_4q16yb673ek11`; recut A `evt_7ay3g38egjhyp`). Symptom
+inventory:
 
 1. the deferred IH value had to cross a constructor transfer into a
    host-effect aggregate; keyed on the IH being stored (BinderField),
    not applied.
+2. settlement placement keyed on owner identity: the hoisted body's
+   bracket settlement was placed for the enclosing owner (stop 2,
+   `evt_2kkk91e06fzfx`, `evt_6tps08m5htzze`).
+3. the re-homed body consumed a host-keyed settlement placement, a
+   missing detached-result constructor and a second routing decision
+   (`core.rs:16567`) that disagreed with the planner (stop 3,
+   `evt_1pp6b69bsgjty`).
+
+Shared predicate: the hoist moves a body into a new code identity while
+the facts it consumes stay keyed on the enclosing owner. Recut A above
+answers it.
 
 ## Stop conditions
 
