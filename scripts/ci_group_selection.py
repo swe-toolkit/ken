@@ -317,15 +317,20 @@ def classify(root, paths, metadata, *, verify_sources=True, base=None):
 def main():
     import os
     import sys
-    try:
-        _, paths, metadata = sys.argv
-        changed = z3.load(paths)
-        base = os.getenv("PR_BASE")
-        if changed and not base:
-            raise ValueError("PR base required for directory membership")
-        result = classify(Path.cwd(), changed, z3.load(metadata), base=base)
-    except Exception as exc:
-        result = full(Path.cwd(), f"{type(exc).__name__}: {exc}")
+    if os.getenv("GITHUB_EVENT_NAME") == "push" and os.getenv("CI_MAIN_BACKSTOP_SKIP") == "true":
+        result = {"mode": "backstop-covered", "reason": "full PR CI tested this tree", "targets": {},
+                  "pools": [], "parity": False, "write": [], "z3": False, "fallback": False,
+                  "matrix": matrix((), catalog_unit=False)}
+    else:
+        try:
+            _, paths, metadata = sys.argv
+            changed = z3.load(paths)
+            base = os.getenv("PR_BASE")
+            if changed and not base:
+                raise ValueError("PR base required for directory membership")
+            result = classify(Path.cwd(), changed, z3.load(metadata), base=base)
+        except Exception as exc:
+            result = full(Path.cwd(), f"{type(exc).__name__}: {exc}")
     seats = result["matrix"]["include"]
     lanes = collections.Counter(seat["lane"] for seat in seats)
     target_count = "all" if result["targets"] is None else len(result["targets"])
