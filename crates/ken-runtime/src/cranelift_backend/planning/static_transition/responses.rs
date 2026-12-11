@@ -4056,7 +4056,7 @@ impl StaticTransitionPlan<'_> {
                 let minting = candidate.static_response_continuations.iter()
                     .find(|row| row.id() == pair.minting_row)
                     .ok_or_else(|| planner_error("relay pair has no hypothetical minting owner"))?;
-                let protocol = candidate.returned_vis_protocol_with(minting.vis_origin(), &candidate_rows)
+                let protocol = candidate.returned_vis_protocol_with(minting, &candidate_rows)
                     .map_err(super::returned_vis::ReturnedVisRefusal::into_error)?;
                 let already_performed = !relay_members_at_source(
                     std::iter::once(minting).chain(
@@ -5228,13 +5228,19 @@ impl StaticTransitionPlan<'_> {
             .filter(|unit| unit.worker_body_origin() == body
                 && unit.producer_construct_origin() == row.vis_origin())
             .collect::<Vec<_>>();
+        // A Deferred row carries no emission owner, so per-S copies of its
+        // selecting unit are indistinguishable here.
+        self.refuse_closure_argument_copies(
+            selecting.iter().map(|unit| unit.emission_owner()),
+            super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
+        )?;
         let [unit] = selecting.as_slice() else {
             return Err(planner_error(
                 "a handler-owned drive's K body has no unique selecting specialization at its Vis",
             ));
         };
         let context = self
-            .carried_invocation_context(unit.continuation_origin(), unit.recursive_position(), body)?
+            .carried_invocation_context_for_unit(unit, body)?
             .ok_or_else(|| planner_error(
                 "a handler-owned drive's selecting specialization binds no carried context",
             ))?;
@@ -5512,7 +5518,19 @@ impl StaticTransitionPlan<'_> {
         )?;
         let mut rows = self.static_response_continuations.clone();
         for mut row in resolved.drain(..) {
-            if rows.iter().any(|existing| existing.vis_origin() == row.vis_origin()) {
+            // A resolved row repeats an installed one only when it is the same
+            // record: same Vis and the same emission root. Another per-S copy
+            // at this Vis is a different record and is kept.
+            let mut installed = false;
+            for existing in &rows {
+                if existing.vis_origin() == row.vis_origin()
+                    && self.shares_emission_root(row.base_owner(), existing.base_owner())?
+                {
+                    installed = true;
+                    break;
+                }
+            }
+            if installed {
                 continue;
             }
             row.id = StaticResponseContinuationId::from_position(rows.len())?;

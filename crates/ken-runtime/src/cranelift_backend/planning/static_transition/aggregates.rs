@@ -6042,6 +6042,56 @@ fn recursive_residual_children(
     Ok(children)
 }
 
+/// The wrapped residual dispositions both aggregate ownership folds meet at
+/// one source field `(parent, position)`.
+///
+/// A source aggregate occurrence has one ownership record, while its wrapped
+/// residuals are issued once per emission root. The fold over them is lawful
+/// only while every root agrees on the field's lifetime: grouped by emission
+/// root, each group answers whether any residual child is arena-owned. Roots
+/// that disagree with a closure-argument root among them are a per-S lifetime
+/// fact this record cannot hold, so the meet refuses by name instead of
+/// widening one copy's lane to another's. Plans without a closure-argument
+/// root fold exactly as before.
+fn wrapped_residual_dispositions_at<'p>(
+    plan: &'p StaticTransitionPlan<'_>,
+    parent: StaticOriginId,
+    position: u32,
+) -> Result<Vec<&'p RecursiveResidualDisposition>, CraneliftBackendError> {
+    let dispositions = plan.recursive_residual_dispositions.iter().filter(|entry| {
+        entry.wrapped() && entry.parent == parent && entry.position == position
+    }).collect::<Vec<_>>();
+    let mut roots = Vec::with_capacity(dispositions.len());
+    let mut closure_argument_owner = None;
+    for entry in &dispositions {
+        let root = plan.continuation_emission_root(entry.owner)?;
+        if let ContinuationEmissionOwner::ClosureArgument(_) = root {
+            closure_argument_owner.get_or_insert(entry.owner);
+        }
+        roots.push(root);
+    }
+    // Without a closure-argument root the guard reads nothing more, so it
+    // adds no error arm to the plans that fold exactly as before.
+    let Some(owner) = closure_argument_owner else { return Ok(dispositions) };
+    let mut verdicts: BTreeMap<ContinuationEmissionOwner, bool> = BTreeMap::new();
+    for (entry, root) in dispositions.iter().zip(roots) {
+        let arena = recursive_residual_children(plan, entry)?.iter().any(|field| {
+            field.owners.contains(&BoundaryReferentOwner::InvocationArena)
+        });
+        *verdicts.entry(root).or_insert(false) |= arena;
+    }
+    let mut answers = verdicts.values();
+    if let Some(first) = answers.next() {
+        if answers.any(|answer| answer != first) {
+            plan.refuse_closure_argument_rooted(
+                owner,
+                super::closure_arguments::ClosureArgumentOwnerFamily::AggregateOwnershipMeet,
+            )?;
+        }
+    }
+    Ok(dispositions)
+}
+
 /// Propagate a synthesized residual's shorter possible owner through source
 /// aggregate children. The walk follows value-bearing constructor/record
 /// fields, not a runtime store after the enclosing parent has been allocated.
@@ -6058,9 +6108,7 @@ fn source_child_residual_owner(
             let authority = occurrence_authority(plan, origin)?;
             let mut invocation = false;
             for child in &authority.children {
-                let dispositions = plan.recursive_residual_dispositions.iter().filter(|entry| {
-                    entry.wrapped() && entry.parent == origin && entry.position == child.position
-                }).collect::<Vec<_>>();
+                let dispositions = wrapped_residual_dispositions_at(plan, origin, child.position)?;
                 let boxes = plan.recursive_carrier_boxed_stores.iter().filter(|store| {
                     store.parent == origin && store.position == child.position
                 }).collect::<Vec<_>>();
@@ -6126,9 +6174,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_aggregate
             // The residual is the value in this field, not the original
             // projected child. Its meet must reach the parent *before* either
             // aggregate is allocated; a store_field error comes too late.
-            for disposition in plan.recursive_residual_dispositions.iter().filter(|entry| {
-                entry.wrapped() && entry.parent == origin && entry.position == child.position
-            }) {
+            for disposition in wrapped_residual_dispositions_at(plan, origin, child.position)? {
                 let residual_children = recursive_residual_children(plan, disposition)?;
                 if residual_children.iter().any(|field| field.owners.contains(&BoundaryReferentOwner::InvocationArena)) {
                     owners = vec![BoundaryReferentOwner::InvocationArena];

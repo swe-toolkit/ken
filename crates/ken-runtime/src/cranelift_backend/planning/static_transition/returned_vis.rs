@@ -321,7 +321,7 @@ impl StaticTransitionPlan<'_> {
         let mut relay_arms = BTreeMap::new();
         let mut frames: BTreeMap<PendingVisFrameOwner, PendingVisFrameWidth> = BTreeMap::new();
         for owner in &self.static_response_continuations {
-            let protocol = match self.returned_vis_protocol_with(owner.vis_origin(), candidate_rows) {
+            let protocol = match self.returned_vis_protocol_with(owner, candidate_rows) {
                 Ok(protocol) => protocol,
                 Err(ReturnedVisRefusal::Unavailable(error)) => return Err(error),
                 Err(ReturnedVisRefusal::Underived(error)) => {
@@ -843,13 +843,30 @@ impl StaticTransitionPlan<'_> {
     /// (BodyExit -> Settlement) iff exactly one bracket instance settles at
     /// it and the returning owner is that instance's acquire or lies in its
     /// Body. Anything else stays underived; no ordinary row is consulted.
+    ///
+    /// The instances are those of the reading response owner's record
+    /// identity: a region issued under a continuation call is the owner's only
+    /// when the two share an emission root. An inline region carries no
+    /// emission owner and is one record per settlement origin.
     fn returned_bracket_settlement(
         &self,
+        reading: &StaticResponseContinuation,
         from: StaticOriginId,
         origin: StaticOriginId,
     ) -> Result<Option<super::brackets::BracketSettlementId>, CraneliftBackendError> {
-        let mut instances = self.bracket_settlements.regions.iter()
-            .filter(|region| region.settlement == origin);
+        let mut matching = Vec::new();
+        for region in &self.bracket_settlements.regions {
+            if region.settlement != origin {
+                continue;
+            }
+            if let super::brackets::BracketResponseContextKey::Continuation(identity) = &region.context {
+                if !self.shares_emission_root(reading.base_owner(), identity.emission_owner())? {
+                    continue;
+                }
+            }
+            matching.push(region);
+        }
+        let mut instances = matching.into_iter();
         let Some(region) = instances.next() else { return Ok(None) };
         if instances.next().is_some() {
             return Err(planner_error(format!(
@@ -873,20 +890,24 @@ impl StaticTransitionPlan<'_> {
     /// derived successors keep their existing response-row identities.
     pub(in crate::cranelift_backend) fn returned_vis_protocol(
         &self,
-        owner_vis: StaticOriginId,
+        owner: &StaticResponseContinuation,
     ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
-        self.returned_vis_protocol_with(owner_vis, &CandidateRows::new())
+        self.returned_vis_protocol_with(owner, &CandidateRows::new())
     }
 
+    /// The protocol is resolved for one installed owner row, named by its
+    /// identity: every per-S copy shares the owner's Vis origin, so the
+    /// origin alone would resolve each copy's protocol from another copy.
     pub(super) fn returned_vis_protocol_with(
         &self,
-        owner_vis: StaticOriginId,
+        owner: &StaticResponseContinuation,
         candidate_rows: &CandidateRows,
     ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
+        let owner_vis = owner.vis_origin();
         let owner = self
             .static_response_continuations
             .iter()
-            .find(|row| row.vis_origin() == owner_vis)
+            .find(|row| row.id() == owner.id() && row.vis_origin() == owner_vis)
             .ok_or_else(|| planner_error("returned-Vis protocol names no installed owner row"))?;
         #[cfg(feature = "px8-ds-test-support")]
         if FORCED_UNDERIVED_OWNER_VIS.with(std::cell::Cell::get) == Some(owner_vis.0) {
@@ -951,7 +972,7 @@ impl StaticTransitionPlan<'_> {
                 }
                 let successor = matches.first().map(|row| (*row).clone());
                 let bracket = if relay || successor.is_some() { None } else {
-                    self.returned_bracket_settlement(returning, origin)?
+                    self.returned_bracket_settlement(owner, returning, origin)?
                 };
                 if !relay && bracket.is_none() {
                     if !matches!(

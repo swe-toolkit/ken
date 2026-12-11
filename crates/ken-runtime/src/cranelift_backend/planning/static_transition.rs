@@ -1619,7 +1619,7 @@ fn record_static_response_feasibility_diagnostic(
         .with(|slot| slot.borrow().is_some()) {
         plan.static_response_continuations.iter().map(|owner| {
             let owner_origin = owner.vis_origin().0;
-            match plan.returned_vis_protocol(owner.vis_origin()) {
+            match plan.returned_vis_protocol(owner) {
                 Ok(protocol) => ReturnedVisProtocolObservation {
                     owner_origin,
                     contexts: protocol.contexts.into_iter().map(|context| {

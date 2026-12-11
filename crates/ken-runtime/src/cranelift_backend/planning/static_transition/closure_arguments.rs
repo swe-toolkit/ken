@@ -32,6 +32,17 @@ pub(in crate::cranelift_backend) enum ClosureArgumentOwnerFamily {
     RecursiveCarrierBoxedStores,
     ProducerAlternativeSets,
     CheckedIhEnvironmentTransports,
+    /// The per-source-occurrence aggregate ownership meet, whose wrapped
+    /// residual copies disagree on arena ownership across emission roots.
+    AggregateOwnershipMeet,
+    /// A pending admission's recursive unit at one source arm position.
+    PendingAdmissionUnits,
+    /// A validated pending owner leaf's continuation unit.
+    PendingOwnerLeaves,
+    /// A selected pending Vis's specialized response row.
+    PendingVisRows,
+    /// A handler-owned Deferred drive's selecting unit at its Vis.
+    DeferredDriveUnits,
     PerEmitterMaterializations,
     UnclassifiedMaterializations,
     SelectedPendingCalls,
@@ -63,6 +74,11 @@ impl ClosureArgumentOwnerFamily {
             Self::RecursiveCarrierBoxedStores => "aggregates.recursive_carrier_boxed_stores",
             Self::ProducerAlternativeSets => "aggregates.producer_alternative_sets",
             Self::CheckedIhEnvironmentTransports => "aggregates.checked_ih_environment_transports",
+            Self::AggregateOwnershipMeet => "aggregates.aggregate_ownership_meet",
+            Self::PendingAdmissionUnits => "pending.admission_units",
+            Self::PendingOwnerLeaves => "pending.owner_leaves",
+            Self::PendingVisRows => "pending.vis_rows",
+            Self::DeferredDriveUnits => "responses.deferred_drive_units",
             Self::PerEmitterMaterializations => "aggregates.per_emitter_materializations",
             Self::UnclassifiedMaterializations => "aggregates.unclassified_materializations",
             Self::SelectedPendingCalls => "pending.selected_pending_calls",
@@ -992,6 +1008,27 @@ impl StaticTransitionPlan<'_> {
         Err(planner_error("a continuation emission owner chain does not terminate"))
     }
 
+    /// Record identity over a population re-issued per closure-argument
+    /// specialization: a reading row emitted under `reading` sees a record
+    /// emitted under `record` only when both share one continuation emission
+    /// root. Every per-S copy shares its source coordinates, so the root is the
+    /// rest of its identity. Where neither root is a closure-argument
+    /// specialization the population is one record per origin and this is the
+    /// identity, so those plans select exactly as before.
+    pub(in crate::cranelift_backend) fn shares_emission_root(
+        &self,
+        reading: ContinuationEmissionOwner,
+        record: ContinuationEmissionOwner,
+    ) -> Result<bool, CraneliftBackendError> {
+        let reading = self.continuation_emission_root(reading)?;
+        let record = self.continuation_emission_root(record)?;
+        Ok(match (reading, record) {
+            (ContinuationEmissionOwner::ClosureArgument(_), _)
+            | (_, ContinuationEmissionOwner::ClosureArgument(_)) => reading == record,
+            _ => true,
+        })
+    }
+
     /// Whether generated context `ancestor` is on `owner`'s emission chain:
     /// `owner` is `Specialization(ancestor)`, or is emitted, directly or through
     /// generated contexts, from inside it. Planner identity only; no origin.
@@ -1366,6 +1403,32 @@ impl StaticTransitionPlan<'_> {
             ContinuationEmissionOwner::Specialization(_) => {
                 Err(planner_error("a continuation emission root is a generated context"))
             }
+        }
+    }
+
+    /// Fail closed where a reader whose own plane carries no emission root
+    /// selects one record by origin: more than one match with a
+    /// closure-argument root among them is the per-S copy population that
+    /// reader cannot tell apart, so it refuses for `family` rather than pick.
+    /// Any other multiplicity is left to the reader's existing law.
+    pub(in crate::cranelift_backend) fn refuse_closure_argument_copies(
+        &self,
+        owners: impl IntoIterator<Item = ContinuationEmissionOwner>,
+        family: ClosureArgumentOwnerFamily,
+    ) -> Result<(), CraneliftBackendError> {
+        let mut count = 0usize;
+        let mut rooted = None;
+        for owner in owners {
+            count += 1;
+            if rooted.is_none() {
+                if let ContinuationEmissionOwner::ClosureArgument(id) = self.continuation_emission_root(owner)? {
+                    rooted = Some(id);
+                }
+            }
+        }
+        match rooted {
+            Some(id) if count > 1 => Err(self.closure_argument_unowned_family_refusal(id, family)),
+            _ => Ok(()),
         }
     }
 

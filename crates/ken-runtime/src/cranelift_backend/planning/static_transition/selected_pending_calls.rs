@@ -301,11 +301,18 @@ fn plan_selected_pending_calls(
                 candidate_refusal = Some(PendingRefusal::UnsupportedRouteEdge);
                 break;
             }
-            let mut matching = units.iter().filter(|unit| {
+            let matches = units.iter().filter(|unit| {
                 unit.producer_result_origin() == producer
                     && unit.producer_construct_origin() == construct_origin
                     && unit.recursive_position() as usize == position
-            });
+            }).collect::<Vec<_>>();
+            // The admission witness carries origins only, so per-S copies of
+            // this unit are indistinguishable here.
+            plan.refuse_closure_argument_copies(
+                matches.iter().map(|unit| unit.emission_owner()),
+                super::closure_arguments::ClosureArgumentOwnerFamily::PendingAdmissionUnits,
+            )?;
+            let mut matching = matches.into_iter();
             let Some(unit) = matching.next() else {
                 candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
                 break;
@@ -489,9 +496,17 @@ impl StaticTransitionPlan<'_> {
                 }
                 let units = self.continuation_units()?;
                 for candidate in &witness.candidates {
-                    let unit = units.iter()
-                        .find(|unit| unit.producer_construct_origin() == candidate.construct
+                    let matches = units.iter()
+                        .filter(|unit| unit.producer_construct_origin() == candidate.construct
                             && unit.worker_body_origin() == candidate.body)
+                        .collect::<Vec<_>>();
+                    // The witness leaf names origins only: never pick one per-S
+                    // copy for another.
+                    self.refuse_closure_argument_copies(
+                        matches.iter().map(|unit| unit.emission_owner()),
+                        super::closure_arguments::ClosureArgumentOwnerFamily::PendingOwnerLeaves,
+                    )?;
+                    let unit = matches.first().copied()
                         .ok_or_else(|| planner_error("a pending owner leaf lost its continuation unit"))?;
                     let identity = self.continuation_call_binding_for(
                         Some(unit.emission_owner()), unit.producer_construct_origin(), unit.continuation_origin(),
@@ -740,8 +755,14 @@ fn selected_leaf_response_witness(
             {
                 continue;
             }
-            let mut specialized = plan.static_response_continuations.iter()
-                .filter(|row| row.vis_origin() == vis);
+            let specialized = plan.static_response_continuations.iter()
+                .filter(|row| row.vis_origin() == vis)
+                .collect::<Vec<_>>();
+            plan.refuse_closure_argument_copies(
+                specialized.iter().map(|row| row.base_owner()),
+                super::closure_arguments::ClosureArgumentOwnerFamily::PendingVisRows,
+            )?;
+            let mut specialized = specialized.into_iter();
             let specialized_row = specialized.next();
             if specialized.next().is_some() {
                 return Err(planner_error("a selected pending Vis has two specialized responses"));

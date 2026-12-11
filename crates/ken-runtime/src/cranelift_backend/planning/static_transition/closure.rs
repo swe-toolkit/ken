@@ -1653,12 +1653,21 @@ impl<'src> StaticTransitionPlan<'src> {
                     "a generated context names a worker body that no specialization selects",
                 ));
             }
-            let every_specialization_retargeted = selecting.iter().all(|unit| {
-                contexts.iter().any(|context| {
-                    context.enclosing_specialization() == unit.id()
-                        && context.worker_body_origin() == body
-                })
-            });
+            // A body is superseded only if every copy that selects it is: read
+            // per record identity, each selecting unit against the units that
+            // share its emission root, so no per-S copy answers for another.
+            let mut every_specialization_retargeted = true;
+            for reading in &selecting {
+                for unit in &selecting {
+                    if !self.shares_emission_root(reading.emission_owner(), unit.emission_owner())? {
+                        continue;
+                    }
+                    every_specialization_retargeted &= contexts.iter().any(|context| {
+                        context.enclosing_specialization() == unit.id()
+                            && context.worker_body_origin() == body
+                    });
+                }
+            }
             if !every_specialization_retargeted {
                 // The mixed caller population the ruling names: at least one
                 // specialization still calls the raw worker.
@@ -1671,14 +1680,7 @@ impl<'src> StaticTransitionPlan<'src> {
             // was measured to keep this body executable.
             let mut carried_bound = true;
             for unit in &selecting {
-                if self
-                    .carried_invocation_context(
-                        unit.continuation_origin(),
-                        unit.recursive_position(),
-                        body,
-                    )?
-                    .is_none()
-                {
+                if self.carried_invocation_context_for_unit(unit, body)?.is_none() {
                     carried_bound = false;
                 }
             }
@@ -1769,15 +1771,51 @@ impl<'src> StaticTransitionPlan<'src> {
         recursive_position: u32,
         worker_body_origin: StaticOriginId,
     ) -> Result<Option<ContinuationContextId>, CraneliftBackendError> {
+        self.carried_invocation_context_under(None, continuation_origin, recursive_position, worker_body_origin)
+    }
+
+    /// [`Self::carried_invocation_context`] for a planning reader that holds
+    /// the selecting unit itself: the candidates are the copies that share
+    /// that unit's emission root, so a per-S copy binds only its own context.
+    pub(in crate::cranelift_backend) fn carried_invocation_context_for_unit(
+        &self,
+        unit: &ContinuationUnitView<'_>,
+        worker_body_origin: StaticOriginId,
+    ) -> Result<Option<ContinuationContextId>, CraneliftBackendError> {
+        self.carried_invocation_context_under(
+            Some(unit.emission_owner()),
+            unit.continuation_origin(),
+            unit.recursive_position(),
+            worker_body_origin,
+        )
+    }
+
+    /// The coordinate-only form serves lowering, which emits no
+    /// closure-argument-rooted unit yet: its candidates are every copy, and
+    /// more than one bound context stays the hard stop below.
+    fn carried_invocation_context_under(
+        &self,
+        reading: Option<ContinuationEmissionOwner>,
+        continuation_origin: StaticOriginId,
+        recursive_position: u32,
+        worker_body_origin: StaticOriginId,
+    ) -> Result<Option<ContinuationContextId>, CraneliftBackendError> {
         let units = self.continuation_units()?;
-        let candidates = units
-            .iter()
-            .filter(|unit| {
-                unit.continuation_origin() == continuation_origin
-                    && unit.recursive_position() == recursive_position
-                    && unit.worker_body_origin() == worker_body_origin
-            })
-            .collect::<Vec<_>>();
+        let mut candidates = Vec::new();
+        for unit in &units {
+            if unit.continuation_origin() != continuation_origin
+                || unit.recursive_position() != recursive_position
+                || unit.worker_body_origin() != worker_body_origin
+            {
+                continue;
+            }
+            if let Some(reading) = reading {
+                if !self.shares_emission_root(reading, unit.emission_owner())? {
+                    continue;
+                }
+            }
+            candidates.push(unit);
+        }
         if candidates.is_empty() {
             return Ok(None);
         }
