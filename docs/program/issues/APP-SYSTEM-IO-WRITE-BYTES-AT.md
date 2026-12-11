@@ -20,7 +20,7 @@ A client that holds a `Bytes` value and wants it written at a file
 offset calls one `Capability.System.IO` procedure. It does not thaw into
 a buffer and chain `writeAll` itself.
 
-## Settled inputs (READ-LOOP `d2adf6aad`; re-check on the base at AC-0)
+## Settled inputs (READ-RANGE landed `78305362d`; re-check at AC-0)
 
 - **kv_service.** `examples/kv_service/kv_service.ken`, `append_synced`
   (about line 630): `thaw AFull buffer 0 bytes`, then
@@ -30,7 +30,10 @@ a buffer and chain `writeAll` itself.
   `copy_mapping` (about line 775): `thaw AFull buffer 0 bytes` on the
   mapped bytes, then `write_chunk`, which runs `writeAll` and then
   `freeze`s the written span to fold the checksum. Here the octets are
-  already in hand as `bytes`.
+  already in hand as `bytes`. The buffer comes from `stage_bytes`,
+  which sizes it to the whole file (`capacity = size` once `size` reaches
+  `chunk_capacity`, 4096) only so that this `thaw` can take the whole
+  mapping. AC-0 item 2 decides whether that file-sized buffer stays.
 - **The re-measured finding.** The READ-LOOP frame called the shared
   part a write-then-sync tail. It is not: tree_mirror syncs only in
   `finalize_staged`, after `setLength`. The shared sequence is thaw then

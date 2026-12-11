@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-RESPONSE-FAMILY-OWNERSHIP
 title: "Re-issue the response plan families of a declaration replaced by closure-argument specializations once per specialization, so line_service and supervisor no longer refuse there"
-status: draft
+status: ready
 owner: runtime
 size: M
 tier: T1
@@ -20,7 +20,7 @@ The response plan families keyed on a replaced owner O are issued per
 replacing specialization S, so `line_service` and `supervisor` refuse
 next only in the aggregate families.
 
-## Settled inputs (re-check on slice 1 landed)
+## Settled inputs (slice 1 landed `e42503937`)
 
 - Slice 1 lands the enumerator `closure_argument_replacements(O)`, the
   owner `ContinuationEmissionOwner::ClosureArgument(S)` for both scopes,
