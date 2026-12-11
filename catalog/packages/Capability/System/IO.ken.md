@@ -64,7 +64,7 @@ export write_all_exact_prefix_prop,
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Numeric.Nat.Arithmetic (add)
+import Data.Numeric.Nat.Arithmetic (add, bounded_nat_of_int)
 
 pub fn write_all_count_fits (span : BufferSpan) (count : TransferCount) : Prop =
   Equal
@@ -339,16 +339,19 @@ the end. A host failure is `ReadRangeFailed`, and a failure the step returns
 is `ReadRangeStepFailed`; neither is retried. A negative length reaches
 `readAt` as a request with invalid bounds and fails closed there.
 
-The bound is the first response's `transfer_count_remaining`, a `Nat` the
-host already delivers: what the first request asked for minus what it
-transferred. When the range fits in the buffer, each later request asks for
-exactly the previous remainder, so the remainders strictly decrease and each
-later read consumes one `Suc`. `read_range_fuel_sufficient` is that
-arithmetic for one response. `ReadRangeShort` is therefore reachable only
-when `length` exceeds the buffer's capacity, so that the first request is
-clamped and its remainder no longer covers the range, or when a response
-breaks the count premise. A client whose range can exceed its buffer must
-size the buffer to the range or treat `ReadRangeShort` as a failure.
+The bound is the range length in octets, bridged to a `Nat` by
+`Data.Numeric.Nat.Arithmetic.bounded_nat_of_int`, and it does not depend on
+the buffer. Every request asks for what is left of the range and the host
+clamps it to the buffer, so a buffer of any positive capacity reads any range,
+one window at a time. Each
+successful read advances the offset by `transfer_count_nat count`, which is
+at least one octet (`read_range_read_advances`), and each read after the
+first consumes one `Suc`. That is the `Nat` half of the termination argument,
+and it is proved. The `Int` half, that `bounded_nat_of_int length` is at least
+`length` for `0 ≤ length < 10^16`, is claimed and measured, not proved: the
+kernel leaves `leq_int` unreduced on variables. `ReadRangeShort` is therefore
+reachable only when a response breaks the count premise, or when `length` is
+at least 10^16, where the bridge is unspecified.
 `read_range_zero_length` states that a zero length returns
 `ReadRangeComplete initial` at once, without visiting the host. The kernel
 leaves `eq_int` unreduced, so the law takes `eq_int length 0 = True` as its
@@ -406,7 +409,7 @@ pub proc readRange
             (add_int offset length)
             reached
             updated
-            (transfer_count_remaining count))
+            (bounded_nat_of_int length))
   }
 
 proc read_range_fuel
@@ -571,62 +574,14 @@ pub theorem read_range_zero_length
                 (add_int offset length)
                 reached
                 updated
-                (transfer_count_remaining count))
+                (bounded_nat_of_int length))
       })
     empty
 
-pub theorem read_range_fuel_sufficient
+pub theorem read_range_read_advances
       (count : TransferCount)
-      (rest : Nat)
-      (fuel : Equal
-        Nat
-        (add (transfer_count_nat count) (transfer_count_remaining count))
-        (Suc rest))
-    : Equal Nat (add (transfer_count_remaining count) (transfer_count_predecessor count)) rest =
-  let
-    remaining = transfer_count_remaining count;
-    predecessor = transfer_count_predecessor count;
-    reordered : Equal Nat
-      (Suc (add remaining predecessor))
-      (add (transfer_count_nat count) remaining) =
-      trans
-        Nat
-        (Suc (add remaining predecessor))
-        (add (Suc remaining) predecessor)
-        (add (transfer_count_nat count) remaining)
-        (sym
-          Nat
-          (add (Suc remaining) predecessor)
-          (Suc (add remaining predecessor))
-          (write_all_fuel_shape remaining Zero predecessor))
-        (trans
-          Nat
-          (add (Suc remaining) predecessor)
-          (add (Suc predecessor) remaining)
-          (add (transfer_count_nat count) remaining)
-          (write_all_successor_sum predecessor remaining)
-          (cong
-            Nat
-            Nat
-            (Suc predecessor)
-            (transfer_count_nat count)
-            (λn. add n remaining)
-            (sym
-              Nat
-              (transfer_count_nat count)
-              (Suc predecessor)
-              (transfer_count_nat_succ count))))
-  in
-    write_all_suc_cancel
-      (add remaining predecessor)
-      rest
-      (trans
-        Nat
-        (Suc (add remaining predecessor))
-        (add (transfer_count_nat count) remaining)
-        (Suc rest)
-        reordered
-        fuel)
+    : Equal Nat (transfer_count_nat count) (Suc (transfer_count_predecessor count)) =
+  transfer_count_nat_succ count
 ```
 
 Fuel sufficiency requires the response premise. For budget one, fuel one,

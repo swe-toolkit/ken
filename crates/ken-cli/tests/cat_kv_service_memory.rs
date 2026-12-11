@@ -698,8 +698,8 @@ fn torn_tail_is_truncated_before_the_next_append() {
     run.stop(libc::SIGTERM);
 }
 
-// kv_service's `log_capacity`: one record's bound, and the startup read
-// buffer's floor.
+// kv_service's `log_capacity`: one record's bound, and the fixed capacity of
+// the startup read buffer.
 const ONE_WINDOW: usize = 2048;
 
 fn long_put(path: &str, replace: u8, first: char) -> (Vec<u8>, String) {
@@ -712,19 +712,21 @@ fn long_put(path: &str, replace: u8, first: char) -> (Vec<u8>, String) {
     (put_to(path, body.as_bytes()), value)
 }
 
-/// SOURCE: APP-SYSTEM-IO-POSITIONED-READ-LOOP AC-0 R1.
-/// MEASURED: three acknowledged PUTs of 780-octet values (a, b, then a
-/// again) leave a log longer than one 2048-octet window; after a clean
-/// restart GET returns `a` at version 2 with its second value and `b` at
-/// version 1.
-/// CLAIMED: restart replays every acknowledged record of a log longer than
-/// one window (durable invariant). A startup read through a 2048-octet
-/// buffer ends short and refuses to start; treating a short read as complete
-/// drops the third record, so `a` reads back at version 1.
-/// GAP: one log size past the window; a log larger than the host will
-/// allocate as one buffer is not exercised.
+/// SOURCE: APP-SYSTEM-IO-READ-RANGE-BEYOND-BUFFER AC-2 (Architect AC-0
+/// evt_4h9eft1awhpcw: a fixed startup buffer reads a log of any length).
+/// MEASURED: three acknowledged PUTs of 780-octet values (a, b, then a again)
+/// write three records; the test repeats the service's own log three times,
+/// so the log holds nine records and spans more than three 2048-octet windows.
+/// After a clean restart GET returns `a` at version 6 with its last value and
+/// `b` at version 3.
+/// CLAIMED: restart reads a log longer than its fixed buffer one window at a
+/// time and replays every record in order (durable invariant). A startup read
+/// bounded by the first clamped remainder ends short and refuses to start;
+/// one that dropped any record would report a lower version.
+/// GAP: the repeated records are the service's own encoding, but six of the
+/// nine were not acknowledged by this process; one log size is exercised.
 #[test]
-fn log_beyond_one_window_replays_every_version() {
+fn log_of_several_windows_replays_every_version() {
     let mut run = Run::start();
     let mut peer = run.client();
     // A 1 KiB debug PUT took 65 s from send to reply (see the 1 KiB row).
@@ -746,20 +748,28 @@ fn log_beyond_one_window_replays_every_version() {
     }
     peer.finish();
     run.stop(libc::SIGTERM);
-    let logged = fs::read(run.data()).unwrap().len();
+    let acknowledged = fs::read(run.data()).unwrap();
+    let repeated = acknowledged.repeat(3);
     assert!(
-        logged > ONE_WINDOW,
-        "log of {logged} octets fits one window"
+        repeated.len() > 3 * ONE_WINDOW,
+        "log of {} octets spans at most three windows",
+        repeated.len()
     );
+    fs::write(run.data(), &repeated).unwrap();
 
     let mut run = run.restart();
+    assert_eq!(
+        fs::read(run.data()).unwrap(),
+        repeated,
+        "log changed at readiness"
+    );
     let mut peer = run.client();
     peer.0
         .get_ref()
         .set_read_timeout(Some(put_reply_budget))
         .unwrap();
-    let a = format!(r#"{{"version":2,"value":"{a_value}"}}"#);
-    let b = format!(r#"{{"version":1,"value":"{b_value}"}}"#);
+    let a = format!(r#"{{"version":6,"value":"{a_value}"}}"#);
+    let b = format!(r#"{{"version":3,"value":"{b_value}"}}"#);
     peer.ask(GET_A, 200, a.as_bytes());
     peer.ask(GET_B, 200, b.as_bytes());
     peer.finish();

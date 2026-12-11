@@ -579,13 +579,6 @@ const log_capacity : Int = 2048
 
 const ReadLog : Type = ResourceBodyResult Unit Wire
 
--- The startup buffer holds at least the whole sampled log.
-fn log_buffer_capacity (size : Int) : Int =
-  match leq_int size log_capacity {
-    True ↦ log_capacity;
-    False ↦ size
-  }
-
 proc log_chunk
       (buffer : BufferHandle) (offset : Int) (log : Wire) (span : BufferSpan)
     : HostIO AFull (Result Unit Wire)
@@ -877,7 +870,7 @@ proc open_buffer
       AFull
       Unit
       ExitCode
-      (log_buffer_capacity size)
+      log_capacity
       (λbuffer. open_reader cap log address file buffer size))
     (λallocated.
       match allocated {

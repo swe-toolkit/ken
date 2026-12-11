@@ -332,6 +332,50 @@ fn pred_nat (n : Nat) : Nat =
   }
 ```
 
+## A bounded bridge from Int
+
+`bounded_nat_of_int` turns an `Int` into a `Nat`, for loops whose bound is
+counted in `Int`, such as an octet count. It is exact for
+`0 ≤ value < 10^16`; that is claimed and measured by running it, not proved,
+because the kernel leaves `leq_int` unreduced on variables. It returns `Zero`
+for `value ≤ 0`, and outside the exact range its result is unspecified. It
+reads the value's decimal digits with fuel sixteen, using only the prelude
+`div_int`, `mod_int`, `leq_int` and `sub_int` beside this module's `add` and
+`mul`, and it adds no trusted declaration.
+
+```ken
+pub fn bounded_nat_of_int (value : Int) : Nat = nat_of_int_digits nat_sixteen value
+
+fn nat_of_int_digits (fuel : Nat) (value : Int) : Nat =
+  match fuel {
+    Zero ↦ digit_nat value nat_nine;
+    Suc remaining ↦
+      match leq_int value (9 : Int) {
+        True ↦ digit_nat value nat_nine;
+        False ↦
+          add
+            (mul (nat_of_int_digits remaining (div_int value (10 : Int))) nat_ten)
+            (digit_nat (mod_int value (10 : Int)) nat_nine)
+      }
+  }
+
+fn digit_nat (value : Int) (remaining : Nat) : Nat =
+  match remaining {
+    Zero ↦ Zero;
+    Suc more ↦
+      match leq_int value (0 : Int) {
+        True ↦ Zero;
+        False ↦ Suc (digit_nat (sub_int value (1 : Int)) more)
+      }
+  }
+
+const nat_nine : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero))))))))
+
+const nat_ten : Nat = Suc nat_nine
+
+const nat_sixteen : Nat = Suc (Suc (Suc (Suc (Suc (Suc nat_ten)))))
+```
+
 ## How the document is layered
 
 `add` and `mul` recurse on their second argument. The third value-producing
@@ -369,5 +413,5 @@ const mul_two_three : Nat = mul (Suc (Suc Zero)) (Suc (Suc (Suc Zero)))
 ## Trust derivation
 
 The operations and attached proofs are ordinary checked
-definitions. Structural recursion is on `Nat`; no trusted declaration or
-numeric instance is introduced.
+definitions. Structural recursion is on `Nat`, including the bridge's digit
+fuel; no trusted declaration or numeric instance is introduced.
