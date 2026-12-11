@@ -1,7 +1,7 @@
 ---
 id: APP-SYSTEM-IO-POSITIONED-READ-LOOP
 title: "kv_service and tree_mirror each hand-write the same positioned readAt loop over an open file (read, freeze, advance by transfer_count_int, stop at ReadEof or a fuel bound). kv_service derives its fuel by rendering the Int file size as decimal text and parsing it back to Nat. Give Capability.System.IO one package-owned read loop beside writeAll, and migrate both clients onto it"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
