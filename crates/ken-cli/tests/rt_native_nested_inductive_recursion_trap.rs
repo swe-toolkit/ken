@@ -86,13 +86,16 @@ fn closed_nested_motive_with_unused_ih_still_matches_native() {
 #[test]
 fn r3in_pair_reaches_disabled_lifted_host_seating() {
     const DIAGNOSTIC: &str = "error[N0001]: ken native-build: ObjectEmission/checked_process_object: \
-        unsupported runtime-IR lowering: LiftedHostReentry: native lifted-host seating is not enabled\n";
+        unsupported runtime-IR lowering: LiftedHostReentry: native lifted-host seating is not enabled";
     for file in ["r3in.ken", "r3in-swap.ken"] {
         let out = tempfile::tempdir().unwrap();
         let built = build(&fixture(file), out.path());
         assert_eq!(built.status.code(), Some(1), "{file}: {built:?}");
         assert!(built.stdout.is_empty(), "{file}: {built:?}");
-        assert_eq!(built.stderr, DIAGNOSTIC.as_bytes(), "{file}: {built:?}");
+        // Planner informational records may precede the sole build error.
+        let stderr = std::str::from_utf8(&built.stderr).unwrap();
+        let errors: Vec<_> = stderr.lines().filter(|line| line.starts_with("error[")).collect();
+        assert_eq!(errors, [DIAGNOSTIC], "{file}: stderr={stderr}");
         assert!(out.path().read_dir().unwrap().next().is_none(), "{file}");
     }
 }
