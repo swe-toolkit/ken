@@ -184,7 +184,9 @@ fn range_of_several_windows_completes_through_a_fixed_buffer() {
 /// octet, so the loop makes 65 reads: one before the bound and 64 under it.
 /// CLAIMED: a bound of `length` steps covers a range read one octet at a time,
 /// so the result is `ReadRangeComplete` with 65 one-octet chunks covering the
-/// slice (durable invariant). A bound one step smaller would end short.
+/// slice (durable invariant). The first read is outside the bound, so the
+/// bound has one spare: a bridge two short of `length` ends `short 65`, and
+/// one short still completes.
 /// GAP: the `Int` half of the bound (`bounded_nat_of_int length >= length`) is
 /// measured at this length only.
 #[test]
@@ -192,8 +194,8 @@ fn one_octet_reads_complete_a_range_at_the_bound() {
     let input = long_input();
     let out = run_capped(&input, "long", Some(1));
     let chunks = complete_chunks(&out);
+    // Capacity one: covering 65 octets takes 65 one-octet reads.
     assert_covers(&chunks, &input, 1, 65, 1);
-    assert_eq!(chunks.len(), 65);
 }
 
 /// SOURCE: APP-SYSTEM-IO-POSITIONED-READ-LOOP AC-0 R2, as repaired by

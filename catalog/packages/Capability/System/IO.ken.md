@@ -62,11 +62,9 @@ export write_all_exact_prefix_prop,
   ReadRangeFailed,
   ReadRangeStepFailed
 
-import Capability.Parsing.Numeric (bounded_nat_of_int)
-
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Numeric.Nat.Arithmetic (add)
+import Data.Numeric.Nat.Arithmetic (add, bounded_nat_of_int)
 
 pub fn write_all_count_fits (span : BufferSpan) (count : TransferCount) : Prop =
   Equal
@@ -342,16 +340,16 @@ is `ReadRangeStepFailed`; neither is retried. A negative length reaches
 `readAt` as a request with invalid bounds and fails closed there.
 
 The bound is the range length in octets, bridged to a `Nat` by
-`bounded_nat_of_int`, and it does not depend on the buffer. Every request asks
-for what is left of the range and the host clamps it to the buffer, so a
-buffer of any positive capacity reads any range, one window at a time. Each
+`Data.Numeric.Nat.Arithmetic.bounded_nat_of_int`, and it does not depend on
+the buffer. Every request asks for what is left of the range and the host
+clamps it to the buffer, so a buffer of any positive capacity reads any range,
+one window at a time. Each
 successful read advances the offset by `transfer_count_nat count`, which is
 at least one octet (`read_range_read_advances`), and each read after the
 first consumes one `Suc`. That is the `Nat` half of the termination argument,
 and it is proved. The `Int` half, that `bounded_nat_of_int length` is at least
 `length` for `0 ≤ length < 10^16`, is claimed and measured, not proved: the
-kernel leaves `leq_int` and `eq_int` unreduced on variables, and
-`render_decimal` has only its digit law. `ReadRangeShort` is therefore
+kernel leaves `leq_int` unreduced on variables. `ReadRangeShort` is therefore
 reachable only when a response breaks the count premise, or when `length` is
 at least 10^16, where the bridge is unspecified.
 `read_range_zero_length` states that a zero length returns
