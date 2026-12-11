@@ -1140,15 +1140,31 @@ impl StaticTransitionPlan<'_> {
         Ok(facts)
     }
 
+    /// The owner law for an aggregate-family record derived from one interned
+    /// continuation specialization: its emission owner is authority, and the
+    /// specialization's producer and consumer owners are provenance, exactly
+    /// as for the specialization itself.
+    fn specialization_derived_refusal(
+        &self,
+        emission_owner: ContinuationEmissionOwner,
+        specialization: super::continuations::ContinuationSpecializationId,
+    ) -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
+        let unit = self.continuation_specializations.get(specialization.0 as usize)
+            .ok_or_else(|| planner_error("an aggregate-family record names no interned specialization"))?;
+        self.reissued_record_refusal(emission_owner, &[unit.key.producer_owner, unit.key.consumer_owner])
+    }
+
     /// The installed per-owner records are the boundary, not a list of IR
     /// shapes. The raw occurrence table itself remains source provenance.
     ///
     /// Families are checked in a fixed order and the first refusing family
-    /// raises. The continuation and response families are re-issued per
-    /// closure-argument specialization and follow
-    /// [`Self::reissued_record_refusal`]; every other
-    /// family is not yet re-issued and refuses any replaced owner, including
-    /// one reached through a closure-argument emission root.
+    /// raises. The continuation, response and aggregate families
+    /// (recursive residual dispositions, per-emitter and unclassified
+    /// materializations) are re-issued per closure-argument specialization
+    /// and follow [`Self::reissued_record_refusal`]; checked-IH transports
+    /// follow the placement lineage; every other family is not yet re-issued
+    /// and refuses any replaced owner, including one reached through a
+    /// closure-argument emission root.
     pub(in crate::cranelift_backend) fn validate_closure_argument_owners(
         &self,
     ) -> Result<(), CraneliftBackendError> {
@@ -1303,7 +1319,8 @@ impl StaticTransitionPlan<'_> {
             (Family::HandlerResumptions, first(&mut self.handler_resumptions.iter().map(|record| unowned(record.emission_owner)))?),
             (Family::RelayDrivePairs, first(&mut self.relay_drive_pairs.keys().map(|(_, owner)| unowned(*owner)))?),
             (Family::RelayRoutes, first(&mut self.relay_routes.keys().map(|(_, owner, _)| unowned(*owner)))?),
-            (Family::RecursiveResidualDispositions, first(&mut self.recursive_residual_dispositions.iter().map(|record| unowned(record.owner)))?),
+            (Family::RecursiveResidualDispositions, first(&mut self.recursive_residual_dispositions.iter()
+                .map(|record| self.specialization_derived_refusal(record.owner, record.specialization)))?),
             (Family::RecursiveCarrierBoxedStores, first(&mut self.recursive_carrier_boxed_stores.iter().map(|record| unowned(record.owner)))?),
             (Family::ProducerAlternativeSets, first(&mut self.producer_alternative_sets.iter().map(|record| unowned(record.emission_owner)))?),
             (Family::CheckedIhEnvironmentTransports, first(&mut self.checked_ih_environment_transports.iter()
@@ -1312,8 +1329,13 @@ impl StaticTransitionPlan<'_> {
                     Ok(None) => vec![unowned(record.source_owner()), unowned(record.destination_owner())],
                     Err(error) => vec![Err(error)],
                 }))?),
-            (Family::PerEmitterMaterializations, first(&mut self.per_emitter_materializations.iter().map(|record| unowned(record.owner)))?),
-            (Family::UnclassifiedMaterializations, first(&mut self.unclassified_materializations.iter().map(|record| unowned(record.owner)))?),
+            (Family::PerEmitterMaterializations, first(&mut self.per_emitter_materializations.iter()
+                .map(|record| self.specialization_derived_refusal(record.owner, record.specialization)))?),
+            (Family::UnclassifiedMaterializations, first(&mut self.unclassified_materializations.iter()
+                .map(|record| -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
+                    let provenance = self.semantic.function_owner(record.construct_origin)?;
+                    self.reissued_record_refusal(record.owner, provenance.as_slice())
+                }))?),
             (Family::SelectedPendingCalls, first(&mut self.selected_pending_calls.values().flat_map(|record| match record {
                 super::selected_pending_calls::PendingCallAdmission::ValidatedResponseOwner(witness) =>
                     Some(witness.closure_argument_owner_records()),

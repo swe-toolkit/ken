@@ -957,14 +957,25 @@ impl StaticTransitionPlan<'_> {
                 if relay {
                     excluded_by_relay = true;
                 }
-                let installed = self
-                    .static_response_continuations
-                    .iter()
-                    .any(|row| row.vis_origin() == origin);
-                let matches = candidate_rows
-                    .iter()
-                    .filter(|row| row.vis_origin() == origin)
-                    .collect::<Vec<_>>();
+                // Response rows are issued once per emission root: the
+                // member's row is the copy of the owner's own record identity.
+                let mut installed = false;
+                for row in &self.static_response_continuations {
+                    if row.vis_origin() == origin
+                        && self.shares_emission_root(owner.base_owner(), row.base_owner())?
+                    {
+                        installed = true;
+                        break;
+                    }
+                }
+                let mut matches = Vec::new();
+                for row in candidate_rows.iter() {
+                    if row.vis_origin() == origin
+                        && self.shares_emission_root(owner.base_owner(), row.base_owner())?
+                    {
+                        matches.push(row);
+                    }
+                }
                 if matches.len() > 1 {
                     return Err(planner_error(
                         "returned Vis has ambiguous successor response rows",

@@ -124,29 +124,81 @@ pub(super) fn point_claim(
     emission_origin: StaticOriginId,
     frame: &ContinuationEmitterFrame<'_>,
 ) -> Result<Result<ContinuationEnvironmentClaim, UnfinalizableReason>, CraneliftBackendError> {
+    // Under a closure-argument root the capture is classified in the
+    // specialization's own entry coordinates, expanded exactly as the
+    // interning projection expands it. One source is one claim: a static
+    // formal whose capture run is wider than one word has no single claim
+    // here and refuses by name rather than classifying its first word.
+    let root = match frame {
+        ContinuationEmitterFrame::ClosureArgument(id) => Some(*id),
+        ContinuationEmitterFrame::GeneratedContext { closure_argument_root, .. } => *closure_argument_root,
+        ContinuationEmitterFrame::Predeclared(_) => None,
+    };
+    let expanded;
+    let classified = match root {
+        Some(id) => {
+            expanded = continuations::closure_argument_continuation_inputs(
+                plan, id, std::slice::from_ref(source),
+            )?;
+            let [one] = expanded.as_slice() else {
+                return Err(plan.closure_argument_unowned_family_refusal(
+                    id,
+                    super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
+                ));
+            };
+            one
+        }
+        None => source,
+    };
     match frame {
-        // The per-emitter materialization family is not re-issued per
-        // closure-argument specialization; it refuses by name.
         ContinuationEmitterFrame::ClosureArgument(id) => {
-            return Err(plan.closure_argument_unowned_family_refusal(
-                *id,
-                super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
-            ));
+            // The specialization's body is the replaced owner's body: the
+            // seat and entry checks are the declaration's, at the
+            // specialization's frame.
+            let original_owner = plan.closure_argument_specialization(*id)?.original_owner;
+            if original_owner != unit.key.producer_owner {
+                return Ok(Err(UnfinalizableReason::ForeignOwner));
+            }
+            if emission_origin != unit.key.producer_construct_origin {
+                return Ok(Err(UnfinalizableReason::NoClaim));
+            }
+            let entry_count = continuations::continuation_owner_entry_sources(plan, original_owner)?
+                .iter()
+                .filter(|member| member.coordinate == source.coordinate)
+                .count();
+            if entry_count > 1 {
+                return Ok(Err(UnfinalizableReason::Ambiguous(entry_count)));
+            }
+            let environment = ContinuationProducerEnvironment {
+                producer_owner: unit.key.producer_owner,
+                producer_result_origin: unit.key.producer_result_origin,
+                producer_construct_origin: unit.key.producer_construct_origin,
+                consumer_owner: unit.key.consumer_owner,
+                inputs: Vec::new(),
+            };
+            let (_, seat) =
+                continuations::continuation_emission_seat_environment(plan, &environment)?;
+            match continuations::probe_nearest_exact_alias(source, &seat)? {
+                continuations::ExactAliasProbe::Found(_) => {}
+                continuations::ExactAliasProbe::Ambiguous(count) => {
+                    return Ok(Err(UnfinalizableReason::Ambiguous(count)));
+                }
+                continuations::ExactAliasProbe::Missing
+                | continuations::ExactAliasProbe::ContractMismatch => {
+                    // A static argument's run word is held in the entry run,
+                    // never in a lexical binding of the body.
+                    if classified.coordinate == source.coordinate {
+                        return Ok(Err(UnfinalizableReason::NoClaim));
+                    }
+                }
+            }
         }
         ContinuationEmitterFrame::GeneratedContext {
-            closure_argument_root: Some(id), ..
-        } => {
-            return Err(plan.closure_argument_unowned_family_refusal(
-                *id,
-                super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
-            ));
-        }
-        ContinuationEmitterFrame::GeneratedContext {
-            enclosing_inputs, closure_argument_root: None, ..
+            enclosing_inputs, ..
         } => {
             let count = enclosing_inputs
                 .iter()
-                .filter(|input| input.coordinate == source.coordinate)
+                .filter(|input| input.coordinate == classified.coordinate)
                 .count();
             if count == 0 {
                 return Ok(Err(UnfinalizableReason::NoClaim));
