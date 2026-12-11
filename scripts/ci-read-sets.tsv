@@ -140,6 +140,9 @@ crates/ken-cli/tests/rt_native_bracket_body_once.rs	catalog/packages/	ken-cli::r
 crates/ken-cli/tests/rt_native_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_bytes_to_list
 crates/ken-cli/tests/rt_native_carried_bytes_primitive_operand.rs	catalog/packages/	ken-cli::rt_native_carried_bytes_primitive_operand
 crates/ken-cli/tests/rt_native_carried_response_match.rs	catalog/packages/	ken-cli::rt_native_carried_response_match
+crates/ken-cli/tests/rt_native_closure_argument_plan_ownership.rs	catalog/packages/	ken-cli::rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/rt_native_closure_argument_plan_ownership.rs	examples/line_service/line_service.ken	ken-cli::rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/rt_native_closure_argument_plan_ownership.rs	examples/supervisor/supervisor.ken	ken-cli::rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/rt_native_decision_normalization_transition.rs	catalog/packages/	ken-cli::rt_native_decision_normalization_transition
 crates/ken-cli/tests/rt_native_dynamic_match_nonscalar_arms.rs	catalog/packages/	ken-cli::rt_native_dynamic_match_nonscalar_arms
 crates/ken-cli/tests/rt_native_erased_omega_call_argument.rs	catalog/packages/	ken-cli::rt_native_erased_omega_call_argument
