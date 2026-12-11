@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-BRACKET-RESPONSE-CAPTURE-OWNER-D0
 title: "After CASE-SPLIT, b2 and b1t stop at N0001 StaticBracketResponsePlane (a K capture has no closed static source coordinate). Measure, read-only, whether that capture is owned by the closure-argument response family (L1 slice 2) or by a binder local to nest (a Verify repair)"
-status: ready
+status: closed
 owner: verify
 size: S
 tier: T2
@@ -13,6 +13,10 @@ origin: "Architect ruling evt_3qfwxyv75g96h (thr_532t46sb9hgf2) on the Steward's
 ---
 
 # Who owns the N0001 capture in b2 and b1t
+
+**Closed 2026-12-11: answer (b)** (`evt_2fbpw9dbfae96`). The open capture
+is the Let-bound bracket-body result local to `nest`. The replacement
+census is 0. Successor: RT-NATIVE-BRACKET-BODY-RESULT-LET-SOURCE.
 
 ## Objective
 
