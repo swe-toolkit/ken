@@ -219,6 +219,38 @@ class DurationShardControls(unittest.TestCase):
                             for identity in identities
                         ])
 
+    def test_classified_shard_streams_progress_but_requires_final_roster(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            _planner.write_filter_file(root, 1, [("pkg::target", "row")], 32768)
+            cargo = root / "cargo"
+            cargo.write_text(
+                "#!/bin/sh\n"
+                "case \"$*\" in *'--status-level pass --final-status-level pass'*) ;; *) exit 91 ;; esac\n"
+                "echo '  PASS [ 0.100s] (1/1) pkg::target row'\n"
+                "if [ \"$STOP_BEFORE_SUMMARY\" = 1 ]; then exit 17; fi\n"
+                "echo ' Summary [0.101s] 1 test run: 1 passed'\n"
+                "echo '  PASS [ 0.100s] (1/1) pkg::target row'\n"
+            )
+            cargo.chmod(0o755)
+            for stop, code in [(False, 0), (True, 17)]:
+                with self.subTest(stop=stop):
+                    log = root / "shard.log"
+                    env = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}",
+                           "CI_GROUP_SELECTION": '{"matrix":{"include":[{}]}}',
+                           "CI_TIMING_SHARD": "1", "STOP_BEFORE_SUMMARY": str(int(stop))}
+                    run = subprocess.run([SCRIPT.with_name("run-ci-shard.sh"), "1",
+                                          "bin-1.filters", log], cwd=root, env=env, capture_output=True)
+                    self.assertEqual(run.returncode, code, run.stderr)
+                    self.assertIn(b"CI_TEST_PROGRESS PASS", run.stdout)
+                    parser = _planner.ci_workspace_timings
+                    if stop:
+                        with self.assertRaisesRegex(parser.TimingArtifactError, "missing terminal results"):
+                            parser.parse_terminal_log(log.read_text(), {"pkg::target row"})
+                    else:
+                        self.assertEqual(parser.parse_terminal_log(log.read_text(), {"pkg::target row"}),
+                                         [{"test_id": "pkg::target row", "seconds": 0.1, "result": "PASS"}])
+
     def test_formatter_projection_excludes_only_the_exact_rows_when_gated(self):
         corpus = _planner.FORMATTER_CORPUS_TESTS
         sibling = ("ken-elaborator", next(iter(corpus))[1] + "_future")

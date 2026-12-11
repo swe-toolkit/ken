@@ -1,0 +1,5 @@
+# binary_id	reason	measured_evidence
+ken-cli::dasm_c2_observation_artifact_identity	nested Cargo feature comparison	48351202504 CLI 8 workspace layout probes
+ken-cli::mrc_4a1_feature_gate_artifact	nested Cargo feature comparison	48351202504 CLI 7 workspace layout probes
+ken-elaborator::r3_c2_source_mixed_branch	nested Cargo feature comparison	48351202504 core 2 workspace layout probes
+ken-elaborator::sec4_acceptance	nested Cargo acceptance build	48351202504 core 3 workspace layout probes

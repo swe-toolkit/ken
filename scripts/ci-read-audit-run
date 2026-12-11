@@ -1,0 +1,40 @@
+#!/bin/sh
+# Wrap one test binary invocation, including file operations by its children.
+set -eu
+: "${KEN_READ_AUDIT_DIR:?}"
+# Nextest lists the binary before running its selected tests. A listing
+# cannot stand in as evidence of an executed test.
+if [ "${2:-}" = --list ] && [ "${3:-}" = --format ] && [ "${4:-}" = terse ] &&
+   { [ "$#" -eq 4 ] || { [ "$#" -eq 5 ] && [ "$5" = --ignored ]; }; }; then
+  exec "$@"
+fi
+if [ -n "${KEN_READ_AUDIT_UNTRACED:-}" ]; then
+  while IFS= read -r path; do
+    if [ "$1" = "$path" ]; then
+      exec "$@"
+    fi
+  done < "$KEN_READ_AUDIT_UNTRACED"
+fi
+# Under an outer strace -f a nested runner (a test that runs cargo) is
+# already observed, and a second tracer cannot attach (PTRACE_TRACEME EPERM).
+case "$(sed -n 's/^TracerPid:[[:space:]]*//p' "/proc/$$/status")" in
+  0) ;;
+  ''|*[!0-9]*) echo "ci-read-audit-run: unreadable TracerPid" >&2; exit 96 ;;
+  *) exec "$@" ;;
+esac
+command -v strace >/dev/null || { echo "ci-read-audit-run: strace missing" >&2; exit 97; }
+name=$(basename "$1")
+if [ "$name" = rust_out ]; then
+  # rustdoc names every doctest binary rust_out; cargo exports the owning
+  # package to rustdoc, which passes it to the doctest process.
+  case "${CARGO_PKG_NAME:-}" in
+    ''|*[!A-Za-z0-9_-]*) echo "ci-read-audit-run: doctest without package" >&2; exit 98 ;;
+  esac
+  name="doctest.$CARGO_PKG_NAME"
+fi
+# Record the precise producer contract before the first trace record.
+trace_set=%file,%process,getdents,getdents64,fstat,close,close_range,dup2,dup3,io_uring_setup
+trace="$KEN_READ_AUDIT_DIR/$name.$$"
+printf '# ken-read-trace: %s\n' "$trace_set" > "$trace"
+exec strace -f --seccomp-bpf --quiet=attach -e signal=all -y -e trace="$trace_set" \
+  -A -o "$trace" -- "$@"

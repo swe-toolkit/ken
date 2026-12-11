@@ -209,6 +209,25 @@ class WorkspaceTimingControls(unittest.TestCase):
         ):
             timings.emit_artifact(duplicate, selected, 1, 1)
 
+    def test_hosted_nine_dash_slow_notices_do_not_count_as_terminal_results(self):
+        binary = "ken-cli::px11_socket_options"
+        case = "px11_option_reusable_listener_lane_rows_share_one_native_build"
+        identity = f"{binary} {case}"
+        selected = self.listing([(binary, case)])
+        notices = (
+            f"        SLOW [> 60.000s] (─────────) {identity}\n"
+            f"        SLOW [>120.000s] (─────────) {identity}\n"
+        )
+        final = f"        SLOW [ 307.640s] ( 134/1066) {identity}\n"
+        with self.assertRaisesRegex(timings.TimingArtifactError, "missing terminal results"):
+            timings.emit_artifact(notices, selected, 1, 1)
+        self.assertEqual(timings.emit_artifact(notices + final, selected, 1, 1)["records"], [
+            {"test_id": identity, "seconds": 307.64, "result": "PASS"},
+        ])
+        malformed = f"        SLOW [ 60.000s] (─────────) {identity}\n"
+        with self.assertRaisesRegex(timings.TimingArtifactError, "malformed slow result"):
+            timings.emit_artifact(notices + malformed + final, selected, 1, 1)
+
     def test_slow_only_and_missing_or_extra_terminal_identities_fail(self):
         selected = self.listing([("fixture::binary", "test")])
         slow_only = "SLOW [> 60.000s] (───) fixture::binary test"
