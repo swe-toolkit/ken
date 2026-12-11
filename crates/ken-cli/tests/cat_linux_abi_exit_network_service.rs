@@ -413,11 +413,12 @@ fn invalid_arguments_do_not_start_the_listener() {
 /// Transition sentinel for RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT; retire it
 /// when closure-argument specializations own the plans a declaration owns
 /// today. MEASURED: the native build gets past the captured static-formal
-/// guard and the returned-Vis endpoint, then refuses at a per-declaration plan
-/// in run_actions, with no artifacts. CLAIMED: the closures capturing
-/// run_actions' `next` are emitted per specialization, and calls of `next`
-/// have returned-Vis endpoints. GAP: this pins the first refusal only. It does
-/// not pin which plan refuses or native parity.
+/// guard, then refuses with no artifacts when boundary-continuation result
+/// authorization reads a proof owned by run_actions, which the
+/// specializations replaced. CLAIMED: the closures capturing run_actions'
+/// `next` are emitted per specialization. GAP: returned-Vis settlement runs
+/// after this refusal, so its endpoints for calls of `next` are not reached
+/// here. This pins the first refusal only, not native parity.
 #[test]
 fn line_service_native_build_refuses_closure_argument_owned_plan() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
