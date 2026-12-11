@@ -24,6 +24,67 @@ from ci_read_audit import (ERROR_TRACE_BYTES, AuditError, Policy, Read, RuntimeF
                            dep_inputs, emit_findings, main, root_fd_probe, tracked_inputs, trace_events, trace_paths)
 
 
+class SetupTests(unittest.TestCase):
+    def test_setup_installs_strace_despite_unavailable_third_party_apt_sources(self):
+        apt_get = shutil.which("apt-get")
+        if not apt_get:
+            self.skipTest("audit setup targets runners with apt-get")
+        setup = Path(__file__).with_name("ci-read-audit-setup.sh").resolve()
+        for uid in ("0", "1001"):
+            with self.subTest(uid=uid), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                parts, bin_dir, scripts = (root / name for name in ("parts", "bin", "scripts"))
+                for directory in (parts, bin_dir, scripts):
+                    directory.mkdir()
+                default = root / "default.list"
+                default.write_text("deb https://vendor.invalid/main stable main\n")
+                (parts / "vendor.list").write_text("deb https://vendor.invalid/part stable main\n")
+                config = root / "apt.conf"
+                config.write_text(f'Dir::Etc::sourcelist "{default}";\nDir::Etc::sourceparts "{parts}";\n')
+                for name in ("ken-read-tree", "ken-read-full-metadata.json"):
+                    (root / name).write_text("fixture\n")
+                (scripts / "ci_read_audit.py").write_text(
+                    'import sys\nassert sys.argv[1:] == ["strace-selftest"]\nprint("audit self-test invoked")\n'
+                )
+
+                def stub(name, body):
+                    path = bin_dir / name
+                    path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+                    path.chmod(0o755)
+
+                # Ask apt itself what the effective sources would contact, but
+                # never make a request or install anything on the test host.
+                stub("apt-get", '''opts=()
+while [[ ${1:-} == -o ]]; do opts+=("$1" "$2"); shift 2; done
+uris=$("$REAL_APT_GET" "${opts[@]}" --print-uris update)
+if [[ "$uris" == *https://vendor.invalid/* ]]; then
+    printf 'fixture: third-party InRelease returned 403 during %s\\n' "$1" >&2
+    exit 100
+fi
+[[ "$uris" == *InRelease* ]]
+case "$*" in
+    update) touch "$RUNNER_TEMP/updated" ;;
+    'install -y strace') test -f "$RUNNER_TEMP/updated"; touch "$RUNNER_TEMP/installed" ;;
+    *) exit 2 ;;
+esac''')
+                stub("id", f'test "$*" = -u; echo {uid}')
+                stub("sudo", 'touch "$RUNNER_TEMP/used-sudo"; exec "$@"')
+                stub("strace", 'test "$*" = -V; test -f "$RUNNER_TEMP/installed"; echo "strace fixture"')
+                stub("cargo", 'echo "{}"')
+                stub("rustup", 'printf "%s/bin/%s\\n" "$RUNNER_TEMP" "$2"')
+                stub("rustc", "exit 2")
+                github_env = root / "github-env"
+                env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", APT_CONFIG=str(config),
+                           REAL_APT_GET=apt_get, RUNNER_TEMP=tmp, GITHUB_ENV=str(github_env), GITHUB_WORKSPACE=tmp)
+                result = subprocess.run(["bash", setup], env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("audit self-test invoked", result.stdout)
+                self.assertTrue((root / "installed").is_file())
+                self.assertEqual((root / "used-sudo").is_file(), uid != "0")
+                self.assertIn(f"CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER={scripts}/ci-read-audit-run\n",
+                              github_env.read_text())
+
+
 class ParserTests(unittest.TestCase):
     def read(self, text):
         return list(trace_paths(text.splitlines(), "/checkout/crates/probe", require_closed=False))

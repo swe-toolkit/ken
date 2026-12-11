@@ -3,10 +3,10 @@
 
 A pull_request run checks out `refs/pull/N/merge`: a two-parent merge commit
 whose first parent is the `main` tip GitHub merged against and whose second
-parent is the PR head. CI no longer runs after a merge lands on main, so the
-publisher (scripts/scripted-pr-automerge.sh) must know which base a green run
-tested before it may merge: it merges only when that first parent is the
-current origin/main tip and the second parent is the routed SHA.
+parent is the PR head. The publisher (scripts/scripted-pr-automerge.sh) uses
+this evidence to authorize the merge: it requires a run for the routed SHA
+and current origin/main tip, subject to the stale-base disjoint exception.
+The main push backstop checks the landed tree separately after publication.
 
   record MODE OUT   write the tested merge commit, both of its parents, its
                     tree, the PR number and head, the run id and the classified
