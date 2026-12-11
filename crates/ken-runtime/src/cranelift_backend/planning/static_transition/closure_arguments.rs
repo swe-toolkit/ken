@@ -54,6 +54,10 @@ pub(in crate::cranelift_backend) enum ClosureArgumentOwnerFamily {
     /// Native lowering of a continuation a closure-argument specialization
     /// emits; every plan family admitted it.
     ContinuationLowering,
+    /// A static response argument whose free variable is a static closure
+    /// value of a closure-argument specialization (a static formal or static
+    /// capture slot): substitution of its run words is not built.
+    StaticClosureResponseArguments,
 }
 
 impl ClosureArgumentOwnerFamily {
@@ -85,6 +89,7 @@ impl ClosureArgumentOwnerFamily {
             Self::PendingVisSettlements => "pending.vis_settlements",
             Self::ContinuationCallSelector => "continuations.call_selector",
             Self::ContinuationLowering => "lowering.closure_argument_continuations",
+            Self::StaticClosureResponseArguments => "responses.static_closure_response_arguments",
         }
     }
 }
@@ -1456,6 +1461,44 @@ impl StaticTransitionPlan<'_> {
                 "a closure-argument capturing worker's capture list is outside a closure-argument root",
             ),
         }
+    }
+
+    /// The closure-argument specialization whose static slot `coordinate`
+    /// names, read under the emission `emission` (Architect
+    /// evt_3hd1fep6a14a5, R2). `Some(S)` iff the emission's root is
+    /// `ClosureArgument(R)`, the coordinate is an entry coordinate of source
+    /// owner `O` at position `p`, exactly one specialization S in R's
+    /// specialization context (`S.scope_context() == R.scope_context()`) has
+    /// original owner `O`, and `closure_argument_static_index(S, p)` names a
+    /// static argument. Static-ness is read from the specialization record,
+    /// never from whether a W ordinal exists.
+    pub(in crate::cranelift_backend) fn static_slot_specialization(
+        &self,
+        emission: ContinuationEmissionOwner,
+        coordinate: super::continuations::ContinuationSourceCoordinate,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        let ContinuationEmissionOwner::ClosureArgument(root) = self.continuation_emission_root(emission)? else {
+            return Ok(None);
+        };
+        let super::continuations::ContinuationSourceCoordinate::EntryAbi {
+            source_owner, source_abi_position, ..
+        } = coordinate else {
+            return Ok(None);
+        };
+        let context = self.closure_argument_specialization(root)?.scope_context();
+        let candidates = self.closure_arguments.specializations.iter()
+            .filter(|record| record.scope_context() == context && record.original_owner == source_owner)
+            .map(|record| record.id)
+            .collect::<Vec<_>>();
+        let specialization = match candidates.as_slice() {
+            [] => return Ok(None),
+            [specialization] => *specialization,
+            _ => return Err(planner_error(
+                "two closure-argument specializations in one context replace one source owner",
+            )),
+        };
+        Ok(self.closure_argument_static_index(specialization, source_abi_position)?
+            .map(|_| specialization))
     }
 
     pub(in crate::cranelift_backend) fn refuse_closure_argument_rooted(

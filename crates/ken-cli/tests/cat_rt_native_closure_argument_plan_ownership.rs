@@ -26,8 +26,11 @@ const LSCA_REFUSAL: &str = concat!(
 /// The families slices 1 and 2 leave unowned. The first refusal on a
 /// sentinel plan must come from one of them once the continuation and
 /// response families are issued per specialization. K-call placement
-/// refuses under the checked-IH transport family it feeds.
-const UNOWNED_FAMILIES: [&str; 4] = [
+/// refuses under the checked-IH transport family it feeds. A static response
+/// argument that is a static closure value refuses under its own family until
+/// its run words are substituted (Architect evt_3hd1fep6a14a5).
+const UNOWNED_FAMILIES: [&str; 5] = [
+    "responses.static_closure_response_arguments",
     "aggregates.checked_ih_environment_transports",
     "aggregates.recursive_residual_dispositions",
     "aggregates.per_emitter_materializations",

@@ -2607,6 +2607,7 @@ fn frame_binding_for_source(
 
 fn static_response_argument_environment(
     plan: &StaticTransitionPlan<'_>,
+    emission: ContinuationEmissionOwner,
     owner: super::units::PredeclaredFunctionId,
     origin: StaticOriginId,
     expr: &RuntimeExpr,
@@ -2643,6 +2644,16 @@ fn static_response_argument_environment(
             ));
         }
         let Some(binding) = frame_binding_for_source(sources[0].coordinate, available) else {
+            // A free variable that is a closure-argument specialization's
+            // static slot stands for a static closure value: its run words
+            // are not substituted into the response walk (Architect
+            // evt_3hd1fep6a14a5). It refuses by name, not as SsaInfeasible.
+            if plan.static_slot_specialization(emission, sources[0].coordinate)?.is_some() {
+                return Err(plan.capturing_worker_refusal(
+                    emission,
+                    super::closure_arguments::ClosureArgumentOwnerFamily::StaticClosureResponseArguments,
+                ));
+            }
             return Ok(Err(
                 "a static response argument has no explicit owner-frame input",
             ));
@@ -2654,6 +2665,7 @@ fn static_response_argument_environment(
 
 fn static_response_effect_environment(
     plan: &StaticTransitionPlan<'_>,
+    emission: ContinuationEmissionOwner,
     owner: super::units::PredeclaredFunctionId,
     effect_origin: StaticOriginId,
     actual_operation_origin: StaticOriginId,
@@ -2710,6 +2722,7 @@ fn static_response_effect_environment(
         let argument_origin = plan.semantic.child_origin(actual_operation_origin, ordinal)?;
         let environment = match static_response_argument_environment(
             plan,
+            emission,
             actual_source_owner,
             argument_origin,
             argument,
@@ -3243,7 +3256,7 @@ impl StaticTransitionPlan<'_> {
                 "a selected response operation has no predeclared source owner",
             ))?;
         let effect_environment = match static_response_effect_environment(
-            self, effect_source_owner, route.effect_origin, selected_operation_origin,
+            self, base_owner, effect_source_owner, route.effect_origin, selected_operation_origin,
             &captures, &continuation_inputs,
         )? {
             Ok(environment) => environment,
