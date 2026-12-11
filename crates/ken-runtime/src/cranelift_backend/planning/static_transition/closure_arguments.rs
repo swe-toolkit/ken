@@ -37,6 +37,9 @@ pub(in crate::cranelift_backend) enum ClosureArgumentOwnerFamily {
     SelectedPendingCalls,
     /// The pending returned-Vis settlement's frame owners.
     PendingVisSettlements,
+    /// A reader of the four-coordinate call selector that is not re-issued
+    /// per specialization and met the per-replacement copies of one call.
+    ContinuationCallSelector,
     /// Native lowering of a continuation a closure-argument specialization
     /// emits; every plan family admitted it.
     ContinuationLowering,
@@ -64,6 +67,7 @@ impl ClosureArgumentOwnerFamily {
             Self::UnclassifiedMaterializations => "aggregates.unclassified_materializations",
             Self::SelectedPendingCalls => "pending.selected_pending_calls",
             Self::PendingVisSettlements => "pending.vis_settlements",
+            Self::ContinuationCallSelector => "continuations.call_selector",
             Self::ContinuationLowering => "lowering.closure_argument_continuations",
         }
     }
@@ -108,6 +112,60 @@ pub fn with_suppressed_closure_argument_continuation_reissue<T>(operation: impl 
 #[cfg(feature = "px8-ds-test-support")]
 pub(super) fn closure_argument_continuation_reissue_suppressed() -> bool {
     SUPPRESS_CONTINUATION_REISSUE.with(std::cell::Cell::get)
+}
+
+/// One static formal carried across a suspension as its capture run, as the
+/// continuation projection issued it: the specialization's entry positions of
+/// the run, in issue order, beside the entry header they index.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StaticFormalRunObservation {
+    /// The emission root whose family carried the run.
+    pub root: u32,
+    pub specialization: u32,
+    pub source_owner: u32,
+    pub formal: u32,
+    pub argument_closure_origin: u32,
+    pub entry_parameters: u32,
+    pub entry_captures: u32,
+    pub argument_captures: u32,
+    /// The capture ordinal the runs start after: the source's own captures
+    /// (Declaration scope) or its retained captures (capturing scope).
+    pub first_run_ordinal: u32,
+    /// Every static argument of the specialization, in stored order, as
+    /// `(position, captures)`.
+    pub arguments: Vec<(u32, u32)>,
+    pub positions: Vec<u32>,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static STATIC_FORMAL_RUNS: std::cell::RefCell<Option<Vec<StaticFormalRunObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `operation` and return every static formal capture run the
+/// continuation projection issued inside it.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_static_formal_run_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<StaticFormalRunObservation>) {
+    STATIC_FORMAL_RUNS.with(|slot| {
+        assert!(slot.borrow().is_none(), "static formal run windows cannot nest");
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let result = operation();
+    let rows = STATIC_FORMAL_RUNS.with(|slot| slot.borrow_mut().take().expect("static formal run window"));
+    (result, rows)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn record_static_formal_run(observation: StaticFormalRunObservation) {
+    STATIC_FORMAL_RUNS.with(|slot| {
+        if let Some(rows) = slot.borrow_mut().as_mut() {
+            rows.push(observation);
+        }
+    });
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -1106,20 +1164,23 @@ impl StaticTransitionPlan<'_> {
         }
     }
 
-    /// The refusal for a continuation emitted by specialization `id` that
-    /// holds one of its static closure arguments live across the suspension.
-    /// The specialization keeps no word for a static argument, so it has
-    /// nothing to carry.
-    pub(super) fn closure_argument_suspension_refusal(
+    /// Refuse, as a reader of `family`, a record emitted under a
+    /// closure-argument root: that family is not re-issued per specialization
+    /// yet, so the reader would see one source record once per replacement.
+    pub(in crate::cranelift_backend) fn refuse_closure_argument_rooted(
         &self,
-        id: ClosureArgumentSpecializationId,
-    ) -> Result<CraneliftBackendError, CraneliftBackendError> {
-        let context = self.closure_argument_specialization(id)?.scope_context();
-        let origin = self.closure_argument_specialization(context)?.declaration_origin;
-        let symbol = self.closure_argument_diagnostic_symbol(origin)?;
-        Ok(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
-            "a continuation in {symbol} holds a static closure argument across a suspension, which its specialization does not keep"
-        )))
+        owner: ContinuationEmissionOwner,
+        family: ClosureArgumentOwnerFamily,
+    ) -> Result<(), CraneliftBackendError> {
+        match self.continuation_emission_root(owner)? {
+            ContinuationEmissionOwner::ClosureArgument(id) => {
+                Err(self.closure_argument_unowned_family_refusal(id, family))
+            }
+            ContinuationEmissionOwner::Predeclared(_) | ContinuationEmissionOwner::Fusion(_) => Ok(()),
+            ContinuationEmissionOwner::Specialization(_) => {
+                Err(planner_error("a continuation emission root is a generated context"))
+            }
+        }
     }
 
     /// The position in specialization `id`'s entry run of the replaced source

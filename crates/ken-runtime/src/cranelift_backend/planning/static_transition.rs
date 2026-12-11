@@ -26,6 +26,7 @@ pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFam
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,
     with_suppressed_closure_argument_continuation_reissue,
+    with_static_formal_run_observations, StaticFormalRunObservation,
 };
 mod construction;
 mod continuations;

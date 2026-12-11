@@ -19412,6 +19412,10 @@ fn d3b_claim_index(claim: ContinuationEnvironmentClaim) -> u32 {
         ContinuationEnvironmentClaim::CurrentLexical {
             nearest_alias_index,
             ..
+        }
+        | ContinuationEnvironmentClaim::ClosureArgumentLexical {
+            nearest_alias_index,
+            ..
         } => nearest_alias_index,
         ContinuationEnvironmentClaim::EntryFrame { declared_slot, .. } => declared_slot,
     }
@@ -19433,6 +19437,19 @@ fn d3b_replace_claim_index(
             nearest_alias_index: _,
         } => ContinuationEnvironmentClaim::CurrentLexical {
             emission_owner,
+            producer_result_origin,
+            emission_origin,
+            lexical_environment_origin,
+            nearest_alias_index: index,
+        },
+        ContinuationEnvironmentClaim::ClosureArgumentLexical {
+            specialization,
+            producer_result_origin,
+            emission_origin,
+            lexical_environment_origin,
+            nearest_alias_index: _,
+        } => ContinuationEnvironmentClaim::ClosureArgumentLexical {
+            specialization,
             producer_result_origin,
             emission_origin,
             lexical_environment_origin,

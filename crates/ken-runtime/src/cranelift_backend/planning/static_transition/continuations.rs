@@ -575,9 +575,10 @@ impl ContinuationAvailabilityViews {
     #[cfg(test)]
     pub(in crate::cranelift_backend) fn expect_direct_emission_slot(self) -> u32 {
         match self.direct_emission {
-            Some(ContinuationEnvironmentClaim::CurrentLexical {
-                nearest_alias_index, ..
-            }) => nearest_alias_index,
+            Some(
+                ContinuationEnvironmentClaim::CurrentLexical { nearest_alias_index, .. }
+                | ContinuationEnvironmentClaim::ClosureArgumentLexical { nearest_alias_index, .. },
+            ) => nearest_alias_index,
             Some(ContinuationEnvironmentClaim::EntryFrame { declared_slot, .. }) => declared_slot,
             None => panic!("expected a direct-emission availability claim, found none"),
         }
@@ -608,6 +609,10 @@ pub(super) enum ContinuationEmitterFrame<'plan> {
         worker_body_origin: StaticOriginId,
         context_parameters: u32,
         enclosing_inputs: &'plan [ContinuationInputProjection],
+        /// The closure-argument specialization at the root of the enclosing
+        /// chain, if any. Its family carries each static formal as a capture
+        /// run, so the context's own captures name those runs, not formals.
+        closure_argument_root: Option<ClosureArgumentSpecializationId>,
     },
     /// The emitting frame is a closure-argument specialization of the source
     /// owner whose body holds the emission seat. Its direct-emission consumer
@@ -638,6 +643,7 @@ pub(super) fn emitter_frame_for_owner(
                 worker_body_origin: unit.key.worker.body_origin,
                 context_parameters: generated_context_parameters(&unit.key.worker)?,
                 enclosing_inputs: &unit.key.continuation_inputs,
+                closure_argument_root: closure_argument_emission_root(units, owner)?,
             })
         }
         ContinuationEmissionOwner::Fusion(_) => Err(planner_error(
@@ -4878,6 +4884,151 @@ pub(super) fn current_lexical_availability(
 /// is the only thing consulted. Nothing here reads a root coordinate to decide
 /// which environment a value lives in — that coupling is precisely what `D3c`
 /// falsified.
+/// The continuation inputs of an edge emitted under the closure-argument
+/// root `R`: by `R` itself, or by a generated context of a chain rooted there.
+/// A static formal of a replaced source owner `O` has no word in the
+/// replacement `T` that emits `O`'s body in `R`'s family (the unique `T` in
+/// `closure_argument_replacements(O)` with `T.scope_context() ==
+/// R.scope_context()`, the owner validator's law). It crosses a suspension as
+/// its capture run, the representation `T`'s own entry uses: `a.captures`
+/// words of `T`'s entry, starting at the argument's run offset from
+/// [`abi::closure_argument_capture_runs`], each named by `T`'s own entry
+/// coordinate. The run takes the formal's place; the other inputs keep their
+/// order, and a coordinate already present keeps its first occurrence. A
+/// closed argument (`a.captures == 0`) contributes nothing. An input of an
+/// owner with no unique replacement in the family is left as derived; the
+/// owner validator refuses its record.
+pub(super) fn closure_argument_continuation_inputs(
+    plan: &StaticTransitionPlan<'_>,
+    root: ClosureArgumentSpecializationId,
+    inputs: &[ContinuationSourceSlotAuthority],
+) -> Result<Vec<ContinuationSourceSlotAuthority>, CraneliftBackendError> {
+    let family = plan.closure_argument_specialization(root)?.scope_context();
+    let mut expanded: Vec<ContinuationSourceSlotAuthority> = Vec::with_capacity(inputs.len());
+    let mut push = |input: ContinuationSourceSlotAuthority| {
+        if !expanded.iter().any(|present| present.coordinate == input.coordinate) {
+            expanded.push(input);
+        }
+    };
+    for input in inputs {
+        let ContinuationSourceCoordinate::EntryAbi { source_owner, source_abi_position, .. } =
+            input.coordinate
+        else {
+            push(input.clone());
+            continue;
+        };
+        let mut replacements = Vec::new();
+        for candidate in plan.closure_argument_replacements(source_owner) {
+            if plan.closure_argument_specialization(candidate)?.scope_context() == family {
+                replacements.push(candidate);
+            }
+        }
+        let [specialization] = replacements.as_slice() else {
+            push(input.clone());
+            continue;
+        };
+        let specialization = *specialization;
+        if plan.closure_argument_entry_position(specialization, source_abi_position)?.is_some() {
+            push(input.clone());
+            continue;
+        }
+        let record = plan.closure_argument_specialization(specialization)?;
+        let function = plan.closure_argument_function(specialization)?;
+        let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
+            .filter(|descriptor| descriptor.function == function)
+            .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
+        let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
+            .filter(|descriptor| descriptor.function == record.original_owner)
+            .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+        let first = match record.scope {
+            super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
+            super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
+                u32::try_from(retained)
+                    .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
+            }
+        };
+        let (starts, end) = abi::closure_argument_capture_runs(record, first)?;
+        if end != descriptor.header.captures {
+            return Err(planner_error(
+                "a closure argument capture run ends past its specialization's entry captures",
+            ));
+        }
+        let slots = plan.abi.slots.get(descriptor.slots.start as usize..)
+            .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
+        let matches = record.arguments.iter().enumerate()
+            .filter(|(_, argument)| argument.position == source_abi_position)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let [index] = matches.as_slice() else {
+            return Err(planner_error(
+                "a static formal continuation input names no unique static argument",
+            ));
+        };
+        let argument = &record.arguments[*index];
+        if argument.worker.is_some() {
+            return Err(planner_error(
+                "a static argument with a specialized worker has no lexical capture run to carry",
+            ));
+        }
+        let defining = occurrence_authority(plan, argument.closure_origin)?;
+        #[cfg(feature = "px8-ds-test-support")]
+        let mut projected = Vec::new();
+        for ordinal in 0..argument.captures {
+            let capture = starts[*index].checked_add(ordinal)
+                .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
+            if capture >= descriptor.header.captures {
+                return Err(planner_error(
+                    "a closure argument capture run ends past its specialization's entry captures",
+                ));
+            }
+            let position = descriptor.header.parameters.checked_add(capture)
+                .ok_or_else(|| planner_capacity_error("closure argument entry position exhausted"))?;
+            let slot = slots.get(position as usize).copied()
+                .filter(|slot| slot.kind == AbiSlotKind::Capture && slot.ordinal == capture)
+                .ok_or_else(|| planner_error(
+                    "a closure argument capture run position is not a capture slot of its specialization",
+                ))?;
+            let child = defining.children.iter()
+                .find(|child| child.position == ordinal + 1)
+                .ok_or_else(|| planner_error(
+                    "a static argument's capture run word has no lexical capture source",
+                ))?;
+            #[cfg(feature = "px8-ds-test-support")]
+            projected.push(position);
+            push(ContinuationSourceSlotAuthority {
+                coordinate: ContinuationSourceCoordinate::EntryAbi {
+                    source_owner: function,
+                    source_abi_position: position,
+                    source: ContinuationInputSource::LexicalCapture { source_origin: child.origin },
+                },
+                carrier: slot.carrier,
+                ownership: slot.ownership,
+                storage_owner: slot.storage_owner,
+                referent_affinity: lifetime_referent_affinity(child.lifetime),
+            });
+        }
+        #[cfg(feature = "px8-ds-test-support")]
+        super::closure_arguments::record_static_formal_run(
+            super::closure_arguments::StaticFormalRunObservation {
+                root: root.0,
+                specialization: specialization.0,
+                source_owner: record.original_owner.0,
+                formal: source_abi_position,
+                argument_closure_origin: argument.closure_origin.0,
+                entry_parameters: descriptor.header.parameters,
+                entry_captures: descriptor.header.captures,
+                argument_captures: argument.captures,
+                first_run_ordinal: first,
+                arguments: record.arguments.iter()
+                    .map(|argument| (argument.position, argument.captures))
+                    .collect(),
+                positions: projected,
+            },
+        );
+    }
+    Ok(expanded)
+}
+
 pub(super) fn exact_continuation_projection(
     plan: &StaticTransitionPlan<'_>,
     environment: &ContinuationProducerEnvironment,
@@ -4888,8 +5039,25 @@ pub(super) fn exact_continuation_projection(
     // and only where the direct-emission consumer will actually read it.
     let mut seat_environment: Option<(StaticOriginId, Vec<ContinuationValueSourceAuthority>)> =
         None;
-    environment
-        .inputs
+    // A closure-argument emitter carries each static formal as its capture
+    // run, in the specialization's own entry coordinates, in the formal's
+    // place. Every other emitter projects the environment as derived.
+    let expanded;
+    let root = match emitter {
+        ContinuationEmitterFrame::ClosureArgument(specialization) => Some(*specialization),
+        ContinuationEmitterFrame::GeneratedContext { closure_argument_root, .. } => {
+            *closure_argument_root
+        }
+        ContinuationEmitterFrame::Predeclared(_) => None,
+    };
+    let inputs = match root {
+        Some(root) => {
+            expanded = closure_argument_continuation_inputs(plan, root, &environment.inputs)?;
+            &expanded
+        }
+        None => &environment.inputs,
+    };
+    inputs
         .iter()
         .enumerate()
         .map(|(ordinal, input)| {
@@ -4963,6 +5131,7 @@ pub(super) fn exact_continuation_projection(
                     worker_body_origin,
                     context_parameters,
                     enclosing_inputs,
+                    closure_argument_root: _,
                 } => {
                     let position = enclosing_inputs
                         .iter()
@@ -5022,44 +5191,71 @@ pub(super) fn exact_continuation_projection(
                 // the specialization's own. A static formal has no word in
                 // either: holding one live across the suspension refuses.
                 ContinuationEmitterFrame::ClosureArgument(specialization) => {
-                    let original_owner =
-                        plan.closure_argument_specialization(*specialization)?.original_owner;
-                    let source_position = predeclared_entry_frame_slot(
-                        plan,
-                        original_owner,
-                        input.coordinate,
-                    )?;
-                    let declared_slot = match source_position {
-                        Some(position) => Some(
-                            plan.closure_argument_entry_position(*specialization, position)?
-                                .ok_or_else(|| {
-                                    plan.closure_argument_suspension_refusal(*specialization)
-                                        .unwrap_or_else(|error| error)
-                                })?,
-                        ),
-                        None => None,
-                    };
-                    let (lexical_environment_origin, seat) = match &seat_environment {
-                        Some(seat) => seat,
-                        None => seat_environment.insert(
-                            continuation_emission_seat_environment(plan, environment)?,
-                        ),
-                    };
-                    let claim = ContinuationEnvironmentDraft::ClosureArgumentLexical {
-                        specialization: *specialization,
-                        producer_result_origin: environment.producer_result_origin,
-                        emission_origin: environment.producer_construct_origin,
-                        lexical_environment_origin: *lexical_environment_origin,
-                        nearest_alias_index: nearest_exact_alias(input, seat)?,
-                    };
-                    ContinuationAvailabilityDraft {
-                        direct_emission: Some(claim),
-                        context_capture: declared_slot.map(|declared_slot| {
-                            ContinuationEnvironmentDraft::EntryFrame {
+                    let function = plan.closure_argument_function(*specialization)?;
+                    match input.coordinate {
+                        // A word of a static argument's capture run, already
+                        // expanded into the specialization's own entry
+                        // coordinates: it lives in the entry run, never in a
+                        // lexical binding of the body.
+                        ContinuationSourceCoordinate::EntryAbi {
+                            source_owner,
+                            source_abi_position,
+                            ..
+                        } if source_owner == function => {
+                            let claim = ContinuationEnvironmentDraft::EntryFrame {
                                 frame: ContinuationFrameRequirement::ClosureArgument(*specialization),
-                                declared_slot,
+                                declared_slot: source_abi_position,
+                            };
+                            ContinuationAvailabilityDraft {
+                                direct_emission: Some(claim),
+                                context_capture: Some(claim),
                             }
-                        }),
+                        }
+                        // Any other value: the specialization's body holds it
+                        // at the same source seat, and a member of the source
+                        // owner's entry run sits at the specialization's own
+                        // position for it.
+                        ContinuationSourceCoordinate::EntryAbi { .. }
+                        | ContinuationSourceCoordinate::ProducerLocal { .. } => {
+                            let original_owner =
+                                plan.closure_argument_specialization(*specialization)?.original_owner;
+                            let declared_slot = match predeclared_entry_frame_slot(
+                                plan,
+                                original_owner,
+                                input.coordinate,
+                            )? {
+                                Some(position) => Some(
+                                    plan.closure_argument_entry_position(*specialization, position)?
+                                        .ok_or_else(|| planner_error(
+                                            "a static formal reached a closure-argument continuation \
+                                             projection without its capture run expanded",
+                                        ))?,
+                                ),
+                                None => None,
+                            };
+                            let (lexical_environment_origin, seat) = match &seat_environment {
+                                Some(seat) => seat,
+                                None => seat_environment.insert(
+                                    continuation_emission_seat_environment(plan, environment)?,
+                                ),
+                            };
+                            let claim = ContinuationEnvironmentDraft::ClosureArgumentLexical {
+                                specialization: *specialization,
+                                producer_result_origin: environment.producer_result_origin,
+                                emission_origin: environment.producer_construct_origin,
+                                lexical_environment_origin: *lexical_environment_origin,
+                                nearest_alias_index: nearest_exact_alias(input, seat)?,
+                            };
+                            ContinuationAvailabilityDraft {
+                                direct_emission: Some(claim),
+                                context_capture: declared_slot.map(|declared_slot| {
+                                    ContinuationEnvironmentDraft::EntryFrame {
+                                        frame: ContinuationFrameRequirement::ClosureArgument(*specialization),
+                                        declared_slot,
+                                    }
+                                }),
+                            }
+                        }
                     }
                 }
             };
@@ -8257,7 +8453,22 @@ impl<'src> StaticTransitionPlan<'src> {
                 && call.token.producer_alternative == producer_alternative
                 && call.recursive_position == recursive_position
             {
-                if found.is_some() {
+                if let Some(found) = found.as_ref() {
+                    // One source construct emitted once per closure-argument
+                    // replacement: a reader that is not re-issued per
+                    // specialization cannot select among the copies.
+                    if let (
+                        ContinuationEmissionOwner::ClosureArgument(id),
+                        ContinuationEmissionOwner::ClosureArgument(_),
+                    ) = (
+                        self.continuation_emission_root(found.token.emission_owner)?,
+                        self.continuation_emission_root(call.token.emission_owner)?,
+                    ) {
+                        return Err(self.closure_argument_unowned_family_refusal(
+                            id,
+                            super::closure_arguments::ClosureArgumentOwnerFamily::ContinuationCallSelector,
+                        ));
+                    }
                     return Err(planner_error(
                         "more than one continuation call binding matches one exact selector; the \
                          planner mints one call token per ruled recursive position, so this is a \
@@ -11123,6 +11334,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                 worker_body_origin,
                 context_parameters: parameters,
                 enclosing_inputs: inputs,
+                closure_argument_root: None,
             }
         }
 

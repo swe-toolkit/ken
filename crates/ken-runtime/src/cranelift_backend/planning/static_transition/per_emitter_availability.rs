@@ -134,7 +134,15 @@ pub(super) fn point_claim(
             ));
         }
         ContinuationEmitterFrame::GeneratedContext {
-            enclosing_inputs, ..
+            closure_argument_root: Some(id), ..
+        } => {
+            return Err(plan.closure_argument_unowned_family_refusal(
+                *id,
+                super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
+            ));
+        }
+        ContinuationEmitterFrame::GeneratedContext {
+            enclosing_inputs, closure_argument_root: None, ..
         } => {
             let count = enclosing_inputs
                 .iter()
@@ -660,6 +668,7 @@ mod tests {
             worker_body_origin: unit.key.worker.body_origin,
             context_parameters: 0,
             enclosing_inputs: &[],
+            closure_argument_root: None,
         };
         assert_eq!(
             point_claim(
@@ -678,6 +687,7 @@ mod tests {
             worker_body_origin: unit.key.worker.body_origin,
             context_parameters: 0,
             enclosing_inputs: &twice,
+            closure_argument_root: None,
         };
         assert_eq!(
             point_claim(

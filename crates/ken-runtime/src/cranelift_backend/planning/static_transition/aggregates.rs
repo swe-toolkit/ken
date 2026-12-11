@@ -14977,6 +14977,7 @@ mod checked_ih_captured_env_schema {
                 match transport.destination_owner {
                     ContinuationEmissionOwner::Specialization(id) => id,
                     ContinuationEmissionOwner::Predeclared(_)
+                    | ContinuationEmissionOwner::ClosureArgument(_)
                     | ContinuationEmissionOwner::Fusion(_) => {
                         unreachable!("transport destinations are specializations")
                     }

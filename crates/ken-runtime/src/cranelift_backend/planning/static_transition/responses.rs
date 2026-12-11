@@ -1641,6 +1641,7 @@ impl StaticTransitionPlan<'_> {
             let identity = transport.source_call_identity();
             let call = calls.iter().find(|call| call.identity() == *identity)
                 .ok_or_else(|| planner_error("an admitted active transport has no issued call identity"))?;
+            self.refuse_closure_argument_rooted(identity.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes)?;
             let rebound = self.continuation_call_binding_for(
                 call.producer_construct_origin(),
                 call.continuation_origin(),
@@ -3127,6 +3128,9 @@ impl StaticTransitionPlan<'_> {
                 });
             } else {
                 for unit in matching {
+                    // A bracket row of a re-issued continuation is not itself
+                    // re-issued per closure-argument specialization yet.
+                    self.refuse_closure_argument_rooted(unit.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::BracketRows)?;
                     let identity = self.continuation_call_binding_for(
                         vis, unit.continuation_origin(), unit.producer_alternative(),
                         unit.recursive_position(),
@@ -3168,6 +3172,12 @@ impl StaticTransitionPlan<'_> {
                 .with_k(route.operation, unit.worker_closure_origin(), unit.worker_body_origin(),
                     unit.worker_capture_count(), continuation_inputs.len())
         };
+        // A static response row of a re-issued continuation is not itself
+        // re-issued per closure-argument specialization yet.
+        self.refuse_closure_argument_rooted(
+            unit.emission_owner(),
+            super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
+        )?;
         let k_identity = self.continuation_call_binding_for(
             vis_origin, unit.continuation_origin(), unit.producer_alternative(),
             unit.recursive_position(),
