@@ -1,0 +1,22 @@
+program capabilities FS AFull
+import Capability.Console.Text (write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+fn run (fuel : Nat) (n : Int) (next : Int → Int → Int) : Int =
+  match fuel {
+    Zero |-> next n (add_int n (2 : Int));
+    Suc smaller |-> run smaller (add_int n (1 : Int)) next
+  }
+fn go (fuel : Nat) (n : Int) (k : Int → Int) : Int =
+  match fuel {
+    Zero |-> k n;
+    Suc s |-> run (Suc Zero) n (\a. \b. go s (add_int a b) k)
+  }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS, Console] =
+  match input {
+    MkProcessInput arguments _environment _cwd |-> match arguments {
+      Nil |-> host_pure AFull ExitCode ExitCode.Success;
+      Cons argv0 _rest |-> host_pure AFull ExitCode (ExitCode.Failure (int_to_uint8_raw
+        (go (Suc (Suc Zero)) (bytes_length argv0) (\m. add_int m (1 : Int)))))
+    }
+  }

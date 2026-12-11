@@ -47,10 +47,12 @@ fn check_row(fixture: &str, expected: i32, refusal: Option<&str>) {
     let stderr = String::from_utf8(built.stderr).unwrap();
     if let Some(refusal) = refusal {
         assert_eq!(built.status.code(), Some(1), "{fixture}: {stderr}");
+        // The first native error line. A test-support build of the planner
+        // prints a diagnostic record before a refusal raised in lowering.
         assert_eq!(
             stderr
                 .lines()
-                .next()
+                .find(|line| line.starts_with("error["))
                 .and_then(|line| line.split_once("unsupported runtime-IR lowering: ")),
             Some((
                 "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
@@ -173,5 +175,20 @@ fn r16_replacement_inside_capturing_closure_refuses() {
         Some(
             "ClosureArgument: parameter 2 of decl:native-program::go is not passed unchanged at a recursive call",
         ),
+    );
+}
+
+// Durable refusal. A capturing closure over a static formal built in value
+// position, here the inner closure of a curried static argument, refuses by
+// name: only a binder takes the static capture splice, and a closure value
+// cannot carry the static formal's capture run. Retired when a closure value
+// can name its specialization worker and carry the run across a boundary; that
+// extension turns this row into a parity row with exit 25.
+#[test]
+fn r19_value_position_capture_of_a_static_formal_refuses() {
+    check_row(
+        "r19_value_position_capture.ken",
+        25,
+        Some("ClosureArgument: a closure capturing a static closure argument is not admitted"),
     );
 }
