@@ -1,6 +1,6 @@
 program capabilities FS APartial, Net Loopback
 
-import Application.Service.Connection (Wire, from_host, to_host, http1_reader)
+import Application.Service.Connection (Wire, from_host, to_host, http1_reader, visible_text)
 
 import Application.Service.Lifecycle (serve)
 
@@ -102,11 +102,7 @@ fn relative (bytes : List UInt8) : Option Bytes =
 const file_routes : List (Route Unit) =
   Cons
     (Route Unit)
-    (MkRoute
-      Unit
-      (from_host (bytes_to_list (bytes_encode "GET")))
-      (from_host (bytes_to_list (bytes_encode "/files/")))
-      MkUnit)
+    (MkRoute Unit (visible_text "GET" Proved) (visible_text "/files/" Proved) MkUnit)
     (Nil (Route Unit))
 
 -- The route table matches GET under /files/; the path check stays here.

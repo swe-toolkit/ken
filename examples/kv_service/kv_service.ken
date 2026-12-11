@@ -1,6 +1,6 @@
 program capabilities FS AFull, Net Loopback Unix
 
-import Application.Service.Connection (Wire, from_host, http1_reader, to_host)
+import Application.Service.Connection (Wire, from_host, http1_reader, to_host, visible_text)
 
 import Application.Service.Lifecycle (serve)
 
@@ -75,7 +75,7 @@ import Protocol.Encoding.Frame
 import Protocol.Encoding.RecordLog
   (Recovery, Recovered, encode_record, encode_log, recover, recover_torn_tail)
 
-import Protocol.Encoding.Varint (Octet, MkOctet, octet_eq, octet_value)
+import Protocol.Encoding.Varint (Octet, octet_eq, octet_value)
 
 import Protocol.Http1.Message
   (Field,
@@ -100,162 +100,21 @@ import Protocol.Http1.Route (Route, MkRoute, Matched, NotAllowed, NoRoute, looku
 const empty : Wire = Nil Octet
 
 -- Literal API tokens, not a parser.
-const o45 : Octet = MkOctet True False True True False True False False
+const put_method : Wire = visible_text "PUT" Proved
 
-const o47 : Octet = MkOctet True True True True False True False False
+const get_method : Wire = visible_text "GET" Proved
 
-const o67 : Octet = MkOctet True True False False False False True False
+const key_prefix : Wire = visible_text "/kv/" Proved
 
-const o69 : Octet = MkOctet True False True False False False True False
+const replace_key : Wire = visible_text "replace" Proved
 
-const o71 : Octet = MkOctet True True True False False False True False
+const value_key : Wire = visible_text "value" Proved
 
-const o80 : Octet = MkOctet False False False False True False True False
+const version_key : Wire = visible_text "version" Proved
 
-const o84 : Octet = MkOctet False False True False True False True False
+const content_type : Wire = visible_text "Content-Type" Proved
 
-const o85 : Octet = MkOctet True False True False True False True False
-
-const o97 : Octet = MkOctet True False False False False True True False
-
-const o99 : Octet = MkOctet True True False False False True True False
-
-const o101 : Octet = MkOctet True False True False False True True False
-
-const o105 : Octet = MkOctet True False False True False True True False
-
-const o106 : Octet = MkOctet False True False True False True True False
-
-const o107 : Octet = MkOctet True True False True False True True False
-
-const o108 : Octet = MkOctet False False True True False True True False
-
-const o110 : Octet = MkOctet False True True True False True True False
-
-const o111 : Octet = MkOctet True True True True False True True False
-
-const o112 : Octet = MkOctet False False False False True True True False
-
-const o114 : Octet = MkOctet False True False False True True True False
-
-const o115 : Octet = MkOctet True True False False True True True False
-
-const o116 : Octet = MkOctet False False True False True True True False
-
-const o117 : Octet = MkOctet True False True False True True True False
-
-const o118 : Octet = MkOctet False True True False True True True False
-
-const o121 : Octet = MkOctet True False False True True True True False
-
-const put_method : Wire = Cons Octet o80 (Cons Octet o85 (Cons Octet o84 empty))
-
-const get_method : Wire = Cons Octet o71 (Cons Octet o69 (Cons Octet o84 empty))
-
-const key_prefix : Wire =
-  Cons Octet o47 (Cons Octet o107 (Cons Octet o118 (Cons Octet o47 empty)))
-
-const replace_key : Wire =
-  Cons
-    Octet
-    o114
-    (Cons
-      Octet
-      o101
-      (Cons
-        Octet
-        o112
-        (Cons Octet o108 (Cons Octet o97 (Cons Octet o99 (Cons Octet o101 empty))))))
-
-const value_key : Wire =
-  Cons Octet o118 (Cons Octet o97 (Cons Octet o108 (Cons Octet o117 (Cons Octet o101 empty))))
-
-const version_key : Wire =
-  Cons
-    Octet
-    o118
-    (Cons
-      Octet
-      o101
-      (Cons
-        Octet
-        o114
-        (Cons Octet o115 (Cons Octet o105 (Cons Octet o111 (Cons Octet o110 empty))))))
-
-const content_type : Wire =
-  Cons
-    Octet
-    o67
-    (Cons
-      Octet
-      o111
-      (Cons
-        Octet
-        o110
-        (Cons
-          Octet
-          o116
-          (Cons
-            Octet
-            o101
-            (Cons
-              Octet
-              o110
-              (Cons
-                Octet
-                o116
-                (Cons
-                  Octet
-                  o45
-                  (Cons
-                    Octet
-                    o84
-                    (Cons Octet o121 (Cons Octet o112 (Cons Octet o101 empty)))))))))))
-
-const json_media_type : Wire =
-  Cons
-    Octet
-    o97
-    (Cons
-      Octet
-      o112
-      (Cons
-        Octet
-        o112
-        (Cons
-          Octet
-          o108
-          (Cons
-            Octet
-            o105
-            (Cons
-              Octet
-              o99
-              (Cons
-                Octet
-                o97
-                (Cons
-                  Octet
-                  o116
-                  (Cons
-                    Octet
-                    o105
-                    (Cons
-                      Octet
-                      o111
-                      (Cons
-                        Octet
-                        o110
-                        (Cons
-                          Octet
-                          o47
-                          (Cons
-                            Octet
-                            o106
-                            (Cons
-                              Octet
-                              o115
-                              (Cons Octet o111 (Cons Octet o110 empty)))))))))))))))
+const json_media_type : Wire = visible_text "application/json" Proved
 
 const json_fields : List Field = Cons Field (MkField content_type json_media_type) (Nil Field)
 
