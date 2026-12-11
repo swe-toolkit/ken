@@ -23,19 +23,16 @@ const LSCA_REFUSAL: &str = concat!(
     "declaration, which a closure-argument specialization does not own"
 );
 
-/// The families slices 1 and 2 leave unowned. The first refusal on a
-/// sentinel plan must come from one of them once the continuation and
-/// response families are issued per specialization. K-call placement
-/// refuses under the checked-IH transport family it feeds. A static response
-/// argument that is a static closure value refuses under its own family until
-/// its run words are substituted (Architect evt_3hd1fep6a14a5).
-const UNOWNED_FAMILIES: [&str; 5] = [
-    "responses.static_closure_response_arguments",
-    "aggregates.checked_ih_environment_transports",
-    "aggregates.recursive_residual_dispositions",
-    "aggregates.per_emitter_materializations",
-    "aggregates.unclassified_materializations",
-];
+/// The family a sentinel plan refuses in first once the continuation,
+/// response and aggregate families are issued per specialization: a static
+/// response argument that is a static closure value, whose run words are not
+/// substituted (Architect evt_3hd1fep6a14a5). The successor
+/// RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT removes it.
+const STATIC_CLOSURE_RESPONSE_FAMILY: &str = "responses.static_closure_response_arguments";
+
+/// The family the two-specialization fixture refuses in first: native
+/// lowering of a closure-argument specialization's continuations.
+const CONTINUATION_LOWERING_FAMILY: &str = "lowering.closure_argument_continuations";
 
 /// The families slice 1 re-issues, plus proof authorization, which reads
 /// them. Without the re-issue one of these refuses first.
@@ -179,8 +176,8 @@ fn assert_moved(example: &str) {
         .families
         .first()
         .unwrap_or_else(|| panic!("{example}: no family refused: {}", reissued.refusal));
-    assert!(
-        UNOWNED_FAMILIES.contains(&first),
+    assert_eq!(
+        first, STATIC_CLOSURE_RESPONSE_FAMILY,
         "{example}: first refusing family {first}; all {:?}",
         reissued.families
     );
@@ -228,15 +225,18 @@ fn assert_moved(example: &str) {
     );
 }
 
-// Transition sentinel, named for the slice-1 and slice-2 boundary. MEASURED:
+// Transition sentinel, named for the slice-1 to slice-3 boundary. MEASURED:
 // the plan family recorded at each closure-argument owner refusal while
 // line_service builds, with and without the continuation re-issue, and the
 // entry positions each static formal `next` projects to. CLAIMED: slices 1
-// and 2 issue the continuation and response families per specialization, so
-// the first refusal moves to a family slice 3 owns, and the static formal
-// crosses as its capture run. THE GAP: the LSCA text is identical for every
-// family; only the recorded family distinguishes them. Retired when slice 3
-// re-issues the last unowned family and the sentinel stops refusing.
+// to 3 issue the continuation, response and aggregate families per
+// specialization, so the first refusal is
+// responses.static_closure_response_arguments (Architect
+// evt_3hd1fep6a14a5): a static response argument that is a static closure
+// value, whose run words are not substituted. The static formal crosses as
+// its capture run. THE GAP: the LSCA text is identical for every family;
+// only the recorded family distinguishes them. Moves when
+// RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT substitutes the run words.
 #[test]
 fn line_service_refusal_moves_past_continuation_families() {
     assert_moved("line_service");
@@ -324,6 +324,21 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
+    // Transition pin (Architect evt_4pndc84qvrje8). MEASURED: the first
+    // refusing family on the two-specialization fixture. CLAIMED: the
+    // boundary environment issuer and the result-proof builder admit a
+    // closure-argument specialization's capture words per (owner, seat), so
+    // the build reaches native continuation lowering. THE GAP: a transition
+    // pin; it moves when continuation lowering for closure-argument
+    // specializations is built.
+    let first = *issued.families.first().unwrap_or_else(|| {
+        panic!("{label}: no family refused: {}", issued.refusal)
+    });
+    assert_eq!(
+        first, CONTINUATION_LOWERING_FAMILY,
+        "{label}: the aggregate ownership plan admits the per-seat capture words; first refusing family {first}; all {:?}",
+        issued.families
+    );
     assert!(
         issued.families.iter().all(|refused| *refused != RESPONSE_FAMILY && *refused != BRACKET_FAMILY),
         "{label}: a response family refused: {:?}",
@@ -366,8 +381,9 @@ fn assert_issued_per_specialization(family: &str) {
 // demand, and the owner law's verdict on each. CLAIMED: every such row is
 // rooted at its own specialization with its own identity, the replaced
 // declaration is provenance only, and the owner validator admits it. THE
-// GAP: the build still refuses later, in an aggregate family, so the rows
-// are observed at installation rather than in an emitted artifact.
+// GAP: the build still refuses later, in continuation lowering, so the rows
+// are observed at installation rather than in an emitted artifact. The
+// first-family assertion inside is a transition pin, labelled there.
 #[test]
 fn response_rows_are_issued_once_per_closure_argument_specialization() {
     assert_issued_per_specialization(RESPONSE_FAMILY);
