@@ -9,7 +9,7 @@ gate: architect
 depends_on: [RT-NATIVE-CLOSURE-ARGUMENT-RESPONSE-FAMILY-OWNERSHIP]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
-origin: "Architect rulings evt_3vhr0r39fw5m (PLAN-OWNERSHIP P0 STOP upheld, recut slice 3), evt_p2gtqes7h1bv (per-S lineage placement), AC-0 evt_7rzwcbpfgxfqe (chain ancestry), evt_3y83j2trwfxzq (re-issued record identity; slice widened to the reader closure). Steward, 2026-12-11."
+origin: "Architect rulings evt_3vhr0r39fw5m (PLAN-OWNERSHIP P0 STOP upheld, recut slice 3), evt_p2gtqes7h1bv (per-S lineage placement), AC-0 evt_7rzwcbpfgxfqe (chain ancestry), evt_3y83j2trwfxzq (re-issued record identity; slice widened to the reader closure), evt_1xjke9za39d5p (P1 census ruled: size L, no recut), evt_6xhzk3x09s541 (members re-key; map census). Steward, 2026-12-11."
 ---
 
 # Closure-argument specializations own the aggregate families
@@ -70,7 +70,8 @@ rows, and the three aggregate families. For each: file:line, the
 instrumented maximum match multiplicity in line_service and in supervisor,
 and whether the reading row carries its emission root on its own plane.
 Count it; do not infer it from grep (about 45 sites in 15 files at
-53545b6e4). The Architect sizes the closure from the census.
+53545b6e4). Ruled `evt_1xjke9za39d5p`: no representation stop; size L,
+no recut, no slice 3b.
 
 **Then** apply the record-identity filter at every census site with
 multiplicity above 1 or on a re-issued population, starting with
@@ -78,6 +79,27 @@ multiplicity above 1 or on a re-issued population, starting with
 :1675 caller) and `returned_bracket_settlement` (returned_vis.rs:846,
 reading row the response owner, region root from its `context` key). This
 slice owns the reader closure; there is no slice 3b.
+
+The closure as ruled (`evt_1xjke9za39d5p`, `evt_6xhzk3x09s541`; the
+rulings carry the site lists and stop triggers):
+
+- **Selectors.** One shared helper filters on the reading row's
+  emission root at the Group I sites. The named set folds, existence
+  booleans and issuance sites stay unfiltered.
+- **Unreached re-issued sites** (selected_pending_calls.rs and
+  responses.rs:5228): unique-or-refuse by name, with no root added. They
+  are listed in the handoff as guarded, unpinned residuals.
+- **Aggregate ownership folds** (aggregates.rs:6039 and :6107): a
+  permanent per-owner verdict guard. A sentinel reaching it is a STOP.
+- **Maps.** `PendingVisRecordProtocol.members` is re-keyed to
+  `PendingVisMemberKey { origin, root }` through one `member_root`
+  constructor shared by the planner insert and the lowering read; the value
+  type is unchanged. Census the 38 bare-`StaticOriginId` maps under
+  planning/: a single-record map with inserts from more than one root takes
+  the same re-key. A needed value-type change is a STOP.
+- **Handoff measurements:** mint root match counts (A), CA-root key count
+  (B), the map census (C), every :852 caller with its root, and the
+  aggregates.rs:10987 owner arm count on both sentinels.
 
 Place each checked-IH environment of a CA-rooted source at its on-chain
 destination (relation above), replacing the Edit 5 refusal, and admit the
@@ -125,6 +147,9 @@ enumerator and re-issue each excluded-O record once per S, owner
    select a per-S re-issued record by source-origin coordinates alone.
    Keyed on source origin. (STOP `evt_4v2zb5bd8v026`, ruled
    `evt_3y83j2trwfxzq`.)
+2. `PendingVisRecordProtocol.members` (returned_vis.rs:88) collides on two
+   per-S successor rows of one returned Vis — keyed on source origin.
+   (STOP `evt_473nwnxcfdwtg`.)
 
 Checks: 2 fired: the N0003 at `aggregates.rs:11862` resolves to
 `recursive_residual_dispositions.owner` (Architect), one of this slice's
