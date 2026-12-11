@@ -1434,3 +1434,140 @@ impl StaticTransitionPlan<'_> {
             .ok_or_else(|| planner_error("unknown closure argument specialization"))
     }
 }
+
+#[cfg(test)]
+mod call_selector_root_tests {
+    use super::super::abi::AbiRootIngress;
+    use super::super::{plan_static_transition_graph_with_symbols, AbiUnitDefinition};
+    use super::*;
+    use crate::cranelift_backend::CraneliftBackendError;
+
+    fn message(error: &CraneliftBackendError) -> String {
+        format!("{error:?}")
+    }
+
+    // Durable invariant: evt_1venher7fyv5j C1. MEASURED: on the D5a witness
+    // plan, one four-field call coordinate re-issued under two closure-argument
+    // specializations S1 and S2 of one source owner, with a third S3 that has
+    // no copy, queried from each root and from no root. CLAIMED: the selector
+    // binds a per-S copy only under its own root; an emitter with no
+    // closure-argument root gets the named call_selector refusal, and a root
+    // with no copy gets a planner error, never Ok(None). THE GAP: the copies
+    // are planted on a real plan by rewriting its emission owners, not issued
+    // by the fixed point; the sentinels exercise the issued path.
+    #[test]
+    fn call_selector_binds_a_per_specialization_copy_only_under_its_own_root() {
+        let (entry, declarations) =
+            crate::cranelift_backend::test_objects::px8tr_nested_post_effect_planning_inputs();
+        let declarations = declarations
+            .iter()
+            .map(|declaration| (declaration.symbol.as_str(), declaration))
+            .collect::<BTreeMap<_, _>>();
+        let mut plan = plan_static_transition_graph_with_symbols(
+            &entry,
+            &declarations,
+            &crate::cranelift_backend::test_objects::px8tr_nested_post_effect_symbols(),
+            AbiRootIngress::Value,
+            true,
+        )
+        .expect("the D5a witness plans");
+
+        let token = plan.continuation_specialization_calls.first()
+            .expect("the witness plans a continuation call")
+            .token
+            .clone();
+        let owner = token.producer_owner;
+        // The refusal names the declaration the records point at; any
+        // declaration occurrence of the witness serves.
+        let (symbol, declaration_origin) = plan.declaration_occurrences.iter()
+            .next()
+            .map(|(symbol, origin)| (symbol.clone(), *origin))
+            .expect("the witness has a declaration");
+        let base = plan.closure_arguments.specializations.len() as u32;
+        let [s1, s2, s3] = [0, 1, 2].map(|offset| ClosureArgumentSpecializationId(base + offset));
+        for id in [s1, s2, s3] {
+            plan.closure_arguments.specializations.push(PlannedClosureArgumentSpecialization {
+                id,
+                original_owner: owner,
+                declaration_origin,
+                arguments: Vec::new(),
+                scope: ClosureArgumentScope::Declaration,
+            });
+        }
+
+        // S1's copy is the planned call itself, re-rooted; S2's is a clone
+        // of its target unit, descriptor and token under a fresh identity.
+        let target = token.target;
+        let unit = plan.continuation_specializations.iter_mut()
+            .find(|unit| unit.id == target)
+            .expect("the call's target is planned");
+        unit.key.emission_owner = ContinuationEmissionOwner::ClosureArgument(s1);
+        let mut copy = unit.clone();
+        let copy_id = super::super::continuations::ContinuationSpecializationId(
+            plan.continuation_specializations.len() as u32,
+        );
+        copy.id = copy_id;
+        copy.key.emission_owner = ContinuationEmissionOwner::ClosureArgument(s2);
+        plan.continuation_specializations.push(copy);
+        let mut descriptor = *plan.abi.continuation_descriptors.iter()
+            .find(|descriptor| descriptor.definition
+                == AbiUnitDefinition::ContinuationSpecialization { specialization: target })
+            .expect("the call's target has a descriptor");
+        descriptor.definition = AbiUnitDefinition::ContinuationSpecialization { specialization: copy_id };
+        plan.abi.continuation_descriptors.push(descriptor);
+        let call = plan.continuation_specialization_calls.iter_mut()
+            .find(|call| call.token == token)
+            .expect("the planned call");
+        call.token.emission_owner = ContinuationEmissionOwner::ClosureArgument(s1);
+        let mut second = call.clone();
+        second.token.emission_owner = ContinuationEmissionOwner::ClosureArgument(s2);
+        second.token.target = copy_id;
+        plan.continuation_specialization_calls.push(second);
+
+        let view = plan.continuation_calls().expect("the re-rooted calls join their units");
+        let coordinate = view.iter().find(|call| call.target() == target).expect("S1's copy");
+        let selector = (
+            coordinate.producer_construct_origin(),
+            coordinate.continuation_origin(),
+            coordinate.producer_alternative(),
+            coordinate.recursive_position(),
+        );
+        let select = |emitter: Option<ContinuationEmissionOwner>| {
+            plan.continuation_call_binding_for(emitter, selector.0, selector.1, selector.2, selector.3)
+        };
+
+        let first = select(Some(ContinuationEmissionOwner::ClosureArgument(s1)))
+            .expect("S1 selects")
+            .expect("S1 binds its copy");
+        assert_eq!(first.target(), target);
+        assert_eq!(first.emission_owner(), ContinuationEmissionOwner::ClosureArgument(s1));
+        let second = select(Some(ContinuationEmissionOwner::ClosureArgument(s2)))
+            .expect("S2 selects")
+            .expect("S2 binds its copy");
+        assert_eq!(second.target(), copy_id);
+        assert_eq!(second.emission_owner(), ContinuationEmissionOwner::ClosureArgument(s2));
+
+        let unrooted = select(None).expect_err("an unrooted emitter cannot choose a copy");
+        assert_eq!(
+            message(&unrooted),
+            message(&plan.closure_argument_owner_refusal(owner).unwrap()),
+            "the unrooted query is the named LSCA refusal, not a planner error"
+        );
+        assert!(
+            message(&unrooted).contains(&format!(
+                "an occurrence in {symbol} has a plan owned per declaration"
+            )),
+            "{unrooted:?}"
+        );
+        let ordinary = select(Some(ContinuationEmissionOwner::Predeclared(owner)))
+            .expect_err("an ordinary emitter cannot choose a copy");
+        assert_eq!(message(&ordinary), message(&unrooted));
+
+        let elsewhere = select(Some(ContinuationEmissionOwner::ClosureArgument(s3)))
+            .expect_err("a root with no copy never falls through to Ok(None)");
+        assert!(
+            message(&elsewhere).contains("none is rooted at the caller's closure-argument specialization"),
+            "{elsewhere:?}"
+        );
+    }
+}

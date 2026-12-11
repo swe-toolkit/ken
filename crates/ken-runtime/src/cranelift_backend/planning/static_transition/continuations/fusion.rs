@@ -2272,6 +2272,7 @@ impl<'src> super::StaticTransitionPlan<'src> {
                 }
                 let identity = self
                     .continuation_call_binding_for(
+                        Some(call.emission_owner()),
                         call.producer_construct_origin(),
                         call.continuation_origin(),
                         call.producer_alternative(),

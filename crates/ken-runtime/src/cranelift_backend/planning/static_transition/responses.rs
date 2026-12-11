@@ -1643,6 +1643,7 @@ impl StaticTransitionPlan<'_> {
                 .ok_or_else(|| planner_error("an admitted active transport has no issued call identity"))?;
             self.refuse_closure_argument_rooted(identity.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::RelayRoutes)?;
             let rebound = self.continuation_call_binding_for(
+                Some(call.emission_owner()),
                 call.producer_construct_origin(),
                 call.continuation_origin(),
                 call.producer_alternative(),
@@ -3132,7 +3133,7 @@ impl StaticTransitionPlan<'_> {
                     // re-issued per closure-argument specialization yet.
                     self.refuse_closure_argument_rooted(unit.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::BracketRows)?;
                     let identity = self.continuation_call_binding_for(
-                        vis, unit.continuation_origin(), unit.producer_alternative(),
+                        Some(unit.emission_owner()), vis, unit.continuation_origin(), unit.producer_alternative(),
                         unit.recursive_position(),
                     )?.ok_or_else(|| planner_error(
                         "a marked bracket response has no exact continuation call identity"))?;
@@ -3179,7 +3180,7 @@ impl StaticTransitionPlan<'_> {
             super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
         )?;
         let k_identity = self.continuation_call_binding_for(
-            vis_origin, unit.continuation_origin(), unit.producer_alternative(),
+            Some(unit.emission_owner()), vis_origin, unit.continuation_origin(), unit.producer_alternative(),
             unit.recursive_position(),
         )?.ok_or_else(|| planner_error(
             "a static response producer's own edge has no continuation call identity",

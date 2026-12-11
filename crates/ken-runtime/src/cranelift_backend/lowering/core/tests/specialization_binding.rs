@@ -4778,7 +4778,7 @@ fn d8h_a_composed_call_target_carries_the_identity_its_own_coordinate_selects() 
         for target in &targets {
             let (owner, construct, frame, alternative, position) = target.selector();
             let authority = plan
-                .continuation_call_binding_for(construct, frame, alternative, position)
+                .continuation_call_binding_for(Some(owner), construct, frame, alternative, position)
                 .expect("the lookup resolves")
                 .expect(
                     "every minted target's coordinate must select a planner-issued call binding; \

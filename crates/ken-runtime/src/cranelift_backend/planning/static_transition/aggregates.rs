@@ -6799,7 +6799,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
         }
         let parent = source.producer_construct_origin();
         let identity = plan.continuation_call_binding_for(
-            parent, source.continuation_origin(), source.producer_alternative(),
+            Some(source.emission_owner()), parent, source.continuation_origin(), source.producer_alternative(),
             source.recursive_position(),
         )?.ok_or_else(|| planner_error(
             "a checked-IH transport source has no causal call identity for its own producer edge",
@@ -6882,6 +6882,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
         let parent = source.producer_construct_origin();
         let source_call_identity = plan
             .continuation_call_binding_for(
+                Some(source.emission_owner()),
                 parent,
                 source.continuation_origin(),
                 source.producer_alternative(),
@@ -7969,6 +7970,7 @@ fn generated_entry_retarget_caller(
         }
         let identity = plan
             .continuation_call_binding_for(
+                Some(call.emission_owner()),
                 call.producer_construct_origin(),
                 call.continuation_origin(),
                 call.producer_alternative(),

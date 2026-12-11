@@ -8057,6 +8057,7 @@ impl<'src> StaticTransitionPlan<'src> {
             .iter()
             .map(|call| {
                 self.continuation_call_binding_for(
+                    Some(call.emission_owner()),
                     call.producer_construct_origin(),
                     call.continuation_origin(),
                     call.producer_alternative(),
@@ -8435,53 +8436,82 @@ impl<'src> StaticTransitionPlan<'src> {
     /// the active computational-frame origin, the selected alternative, and one
     /// member of that case's ruled recursive positions.
     ///
+    /// `emitter` is the caller's own emission owner, `None` where it holds
+    /// none. A call re-issued per closure-argument specialization binds only
+    /// for a caller rooted at that same specialization; ordinary records are
+    /// never narrowed. Copies that match but none under the caller's root is a
+    /// planner error, never `None`; an unrooted caller meeting several copies
+    /// gets the named `continuations.call_selector` refusal (evt_1venher7fyv5j).
+    ///
     /// Zero matches is `None` — the caller takes its existing nonspecialized
     /// path. More than one match is a **planner invariant failure**, never a
     /// choice: selecting the first, lowest or any other sequence here would
     /// make lowering the authority for a fact the planner owns.
     pub(in crate::cranelift_backend) fn continuation_call_binding_for(
         &self,
+        emitter: Option<ContinuationEmissionOwner>,
         producer_construct_origin: StaticOriginId,
         continuation_origin: StaticOriginId,
         producer_alternative: u32,
         recursive_position: u32,
     ) -> Result<Option<ContinuationCallIdentity>, CraneliftBackendError> {
-        let mut found: Option<ContinuationCallIdentity> = None;
+        let caller_root = emitter
+            .map(|owner| self.continuation_emission_root(owner))
+            .transpose()?;
+        let mut matched = false;
+        let mut kept: Vec<(ContinuationEmissionOwner, ContinuationCallIdentity)> = Vec::new();
         for call in self.continuation_calls()? {
-            if call.token.producer_construct_origin == producer_construct_origin
-                && call.continuation_origin == continuation_origin
-                && call.token.producer_alternative == producer_alternative
-                && call.recursive_position == recursive_position
+            if call.token.producer_construct_origin != producer_construct_origin
+                || call.continuation_origin != continuation_origin
+                || call.token.producer_alternative != producer_alternative
+                || call.recursive_position != recursive_position
             {
-                if let Some(found) = found.as_ref() {
-                    // One source construct emitted once per closure-argument
-                    // replacement: a reader that is not re-issued per
-                    // specialization cannot select among the copies.
-                    if let (
-                        ContinuationEmissionOwner::ClosureArgument(id),
-                        ContinuationEmissionOwner::ClosureArgument(_),
-                    ) = (
-                        self.continuation_emission_root(found.token.emission_owner)?,
-                        self.continuation_emission_root(call.token.emission_owner)?,
-                    ) {
+                continue;
+            }
+            matched = true;
+            let root = self.continuation_emission_root(call.token.emission_owner)?;
+            // A per-S copy binds only under its own root. Ordinary records are
+            // never narrowed: dropping one would turn a binding into Ok(None),
+            // which lowering reads as "take the ordinary path".
+            if matches!(root, ContinuationEmissionOwner::ClosureArgument(_))
+                && matches!(caller_root, Some(ContinuationEmissionOwner::ClosureArgument(_)))
+                && caller_root != Some(root)
+            {
+                continue;
+            }
+            kept.push((
+                root,
+                ContinuationCallIdentity {
+                    token: call.token.clone(),
+                    recursive_position: call.recursive_position,
+                },
+            ));
+        }
+        match kept.len() {
+            0 if matched => Err(planner_error(
+                "continuation call copies match this selector, but none is rooted at the \
+                 caller's closure-argument specialization",
+            )),
+            0 => Ok(None),
+            1 => Ok(kept.pop().map(|(_, identity)| identity)),
+            _ => {
+                if let [(ContinuationEmissionOwner::ClosureArgument(id), _), ..] = kept.as_slice() {
+                    if kept.iter().all(|(root, _)| {
+                        matches!(root, ContinuationEmissionOwner::ClosureArgument(_))
+                    }) {
                         return Err(self.closure_argument_unowned_family_refusal(
-                            id,
+                            *id,
                             super::closure_arguments::ClosureArgumentOwnerFamily::ContinuationCallSelector,
                         ));
                     }
-                    return Err(planner_error(
-                        "more than one continuation call binding matches one exact selector; the \
-                         planner mints one call token per ruled recursive position, so this is a \
-                         planner invariant failure and never a choice between sequences",
-                    ));
                 }
-                found = Some(ContinuationCallIdentity {
-                    token: call.token.clone(),
-                    recursive_position: call.recursive_position,
-                });
+                Err(planner_error(
+                    "more than one continuation call binding matches one exact selector; the \
+                     planner mints one call token per ruled recursive position, so this is a \
+                     planner invariant failure and never a choice between sequences",
+                ))
             }
         }
-        Ok(found)
     }
 
     /// Whether lowering may replace this producer `Construct` with the result of a
@@ -8731,7 +8761,7 @@ impl<'src> StaticTransitionPlan<'src> {
             // identity is never seen here: `continuation_call_binding_for`
             // returns the whole opaque value or refuses.
             let call_identity = self
-                .continuation_call_binding_for(construct, frame, alternative, position)?
+                .continuation_call_binding_for(Some(owner), construct, frame, alternative, position)?
                 .ok_or_else(|| {
                     planner_error(
                         "a composed-call target's own causal coordinate selects no \
@@ -8873,7 +8903,7 @@ impl<'src> StaticTransitionPlan<'src> {
             // sequence too without this code ever seeing it -- which is the
             // property a sequence accessor would have destroyed.
             let paired = self
-                .continuation_call_binding_for(construct, frame, alternative, position)?
+                .continuation_call_binding_for(Some(owner), construct, frame, alternative, position)?
                 .ok_or_else(|| {
                     planner_error(
                         "a composed-call target's own causal coordinate selects no continuation \
@@ -9091,6 +9121,7 @@ impl<'src> StaticTransitionPlan<'src> {
             .map(|call| {
                 let identity = self
                     .continuation_call_binding_for(
+                        Some(call.emission_owner()),
                         call.producer_construct_origin(),
                         call.continuation_origin(),
                         call.producer_alternative(),

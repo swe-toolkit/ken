@@ -8259,6 +8259,7 @@ impl<'a> Lowering<'a> {
                 for position in recursive_positions.iter().copied() {
                     if let Some(identity) =
                         self.static_transition_plan.continuation_call_binding_for(
+                            self.defining_emission_owner,
                             static_origin,
                             *frame_origin,
                             u32::try_from(*case_index).map_err(|_| {
@@ -9441,6 +9442,7 @@ impl<'a> Lowering<'a> {
             )
         })?;
         let Some(identity) = self.static_transition_plan.continuation_call_binding_for(
+            self.defining_emission_owner,
             producer_construct_origin,
             continuation_origin,
             alternative,
@@ -9744,6 +9746,7 @@ impl<'a> Lowering<'a> {
             return Ok(None);
         }
         let Some(identity) = self.static_transition_plan.continuation_call_binding_for(
+            self.defining_emission_owner,
             producer_construct_origin,
             continuation_origin,
             alternative,

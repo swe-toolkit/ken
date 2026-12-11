@@ -336,7 +336,7 @@ fn plan_selected_pending_calls(
                 break;
             }
             let identity = plan.continuation_call_binding_for(
-                unit.producer_construct_origin(), unit.continuation_origin(),
+                Some(unit.emission_owner()), unit.producer_construct_origin(), unit.continuation_origin(),
                 unit.producer_alternative(), unit.recursive_position(),
             )?.ok_or_else(|| planner_error(
                 "a selected pending leaf has no typed direct continuation-call binding",
@@ -494,7 +494,7 @@ impl StaticTransitionPlan<'_> {
                             && unit.worker_body_origin() == candidate.body)
                         .ok_or_else(|| planner_error("a pending owner leaf lost its continuation unit"))?;
                     let identity = self.continuation_call_binding_for(
-                        unit.producer_construct_origin(), unit.continuation_origin(),
+                        Some(unit.emission_owner()), unit.producer_construct_origin(), unit.continuation_origin(),
                         unit.producer_alternative(), unit.recursive_position(),
                     )?.ok_or_else(|| planner_error("a pending owner leaf lost its direct call identity"))?;
                     let actual = self.resolved_continuation_callee(&identity)?;
