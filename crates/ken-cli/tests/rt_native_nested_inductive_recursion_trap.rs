@@ -79,25 +79,22 @@ fn closed_nested_motive_with_unused_ih_still_matches_native() {
     assert_native_parity("c5.ken", 33);
 }
 
-// Transition sentinel: retire when source-machine Match admits borrowed
-// scrutinees under their own continuations (Architect evt_1926189q92qg5).
-// MEASURED: exact input-dependent r3in reaches ObjectEmission and refuses
-// without an artifact. CLAIMED: the checked transport no longer refuses in
-// erasure. THE GAP: only the selector observation identifies the borrowed
-// List operand; this CLI test does not exercise lifted-host re-entry.
+// Transition sentinel: retire when native lifted-host seating lands.
+// MEASURED: both unchanged fixtures reach the exact seating refusal and
+// emit nothing. CLAIMED: ordinary Match is no longer the first refusal.
+// THE GAP: this is a boundary pin, not native/interpreter selector parity.
 #[test]
-fn r3in_reaches_object_emission_but_refuses_borrowed_list_selection() {
-    let source = fixture("r3in.ken");
-    let out = tempfile::tempdir().unwrap();
-    let built = build(&source, out.path());
-    assert_eq!(built.status.code(), Some(1), "{built:?}");
-    assert!(built.stdout.is_empty(), "{built:?}");
-    assert_eq!(
-        String::from_utf8(built.stderr).unwrap().lines().last().unwrap(),
-        "error[N0001]: ken native-build: ObjectEmission/checked_process_object: unsupported \
-         runtime-IR lowering: Match: scrutinee is not a constructor value",
-    );
-    assert!(out.path().read_dir().unwrap().next().is_none());
+fn r3in_pair_reaches_disabled_lifted_host_seating() {
+    const DIAGNOSTIC: &str = "error[N0001]: ken native-build: ObjectEmission/checked_process_object: \
+        unsupported runtime-IR lowering: LiftedHostReentry: native lifted-host seating is not enabled\n";
+    for file in ["r3in.ken", "r3in-swap.ken"] {
+        let out = tempfile::tempdir().unwrap();
+        let built = build(&fixture(file), out.path());
+        assert_eq!(built.status.code(), Some(1), "{file}: {built:?}");
+        assert!(built.stdout.is_empty(), "{file}: {built:?}");
+        assert_eq!(built.stderr, DIAGNOSTIC.as_bytes(), "{file}: {built:?}");
+        assert!(out.path().read_dir().unwrap().next().is_none(), "{file}");
+    }
 }
 
 // Transition sentinel: NONTAIL replaces this refusal with linked execution.

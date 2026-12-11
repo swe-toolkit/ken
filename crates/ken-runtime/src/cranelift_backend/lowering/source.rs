@@ -339,6 +339,17 @@ enum SourceMatchSelection {
     },
     DynamicConstructor(DynamicConstructorV1),
     Carried(CarriedBoundaryWord),
+    Borrowed(SourceBorrowedSelection),
+}
+
+enum SourceBorrowedSelection {
+    Native { pointer: cranelift_codegen::ir::Value },
+    Option {
+        present: cranelift_codegen::ir::Value,
+        value: cranelift_codegen::ir::Value,
+        none: String,
+        some: String,
+    },
 }
 
 struct SourceCarriedMatchCompletion<'a> {
@@ -3195,9 +3206,13 @@ eliminated_origin: static_origin,
                 }
                 SourceMatchSelection::Carried(word)
             }
+            MatchScrutinee::BorrowedNativeValue { pointer } => {
+                SourceMatchSelection::Borrowed(SourceBorrowedSelection::Native { pointer })
+            }
+            MatchScrutinee::BorrowedOption { present, value, none, some } => {
+                SourceMatchSelection::Borrowed(SourceBorrowedSelection::Option { present, value, none, some })
+            }
             _refused @ (MatchScrutinee::RecursiveBackedge
-            | MatchScrutinee::BorrowedOption { .. }
-            | MatchScrutinee::BorrowedNativeValue { .. }
             | MatchScrutinee::ProcessExitStatus { .. }
             | MatchScrutinee::Opaque(_)) => {
                 #[cfg(any(
@@ -3257,7 +3272,154 @@ eliminated_origin: static_origin,
             SourceMatchSelection::Carried(word) => self.lower_source_carried_match(
                 builder, word, &cases, borrowed_lane, &default, static_origin, &env, control,
             ),
+            SourceMatchSelection::Borrowed(borrowed) => self.lower_source_borrowed_match(
+                builder, borrowed, &cases, &default, static_origin, &env, control,
+            ),
         }
+    }
+
+    /// Switch on the same borrowed ABI facts as generic `Match`. The
+    /// selected body is emitted by the source machine, not `lower_expr`:
+    /// it must run the pending source prefix and spend a distinct join edge.
+    fn lower_source_borrowed_match<'b>(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        scrutinee: SourceBorrowedSelection,
+        cases: &[crate::RuntimeMatchCase],
+        default: &RuntimeTrap,
+        static_origin: StaticOriginId,
+        env: &[LoweringEnvironmentBinding],
+        control: SourceControl<'b>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let mut leaves = Vec::new();
+        let rejected = builder.create_block();
+        match scrutinee {
+            SourceBorrowedSelection::Native { pointer } => {
+                let identities = cases.iter().map(|case| {
+                    borrowed_constructor_identity(&self.process_symbols, &case.constructor)
+                }).collect::<Option<Vec<_>>>();
+                if let Some(identities) = identities {
+                    let kind = builder.ins().load(types::I64, MemFlags::trusted(), pointer, 0);
+                    Self::require_i64(builder, kind, 2);
+                    let tag = builder.ins().load(types::I64, MemFlags::trusted(), pointer, 8);
+                    let arity = builder.ins().load(types::I64, MemFlags::trusted(), pointer, 24);
+                    let pointer_type = builder.func.dfg.value_type(pointer);
+                    let fields = builder.ins().load(pointer_type, MemFlags::trusted(), pointer, 16);
+                    for (index, (expected_tag, expected_arity)) in identities.into_iter().enumerate() {
+                        if cases[index].binders != expected_arity {
+                            return Err(unsupported(LoweringCause::PlannerInvariant, "Match",
+                                format!("{} borrowed arity mismatch", cases[index].constructor)));
+                        }
+                        let arm = builder.create_block();
+                        let next = builder.create_block();
+                        let selected = builder.ins().icmp_imm(
+                            cranelift_codegen::ir::condcodes::IntCC::Equal,
+                            tag,
+                            expected_tag,
+                        );
+                        builder.ins().brif(selected, arm, &[], next, &[]);
+                        builder.switch_to_block(arm);
+                        Self::require_i64(builder, arity, expected_arity as i64);
+                        if expected_arity != 0 {
+                            Self::require_nonzero(builder, fields);
+                        }
+                        let bindings = (0..expected_arity).map(|index| {
+                            let pointer = builder.ins().iadd_imm(fields, (index * 32) as i64);
+                            LoweringOperand::Specialized(Lowered::BorrowedNativeValue { pointer })
+                        }).collect();
+                        let body = builder.create_block();
+                        builder.ins().jump(body, &[]);
+                        leaves.push((index, body, bindings));
+                        builder.switch_to_block(next);
+                    }
+                }
+                builder.ins().jump(rejected, &[]);
+            }
+            SourceBorrowedSelection::Option { present, value, none, some } => {
+                let mut outcome = |symbol: &str, payload: Option<Lowered>| {
+                    let Some(index) = cases.iter().position(|case| case.constructor == symbol) else {
+                        return Ok(rejected);
+                    };
+                    if cases[index].binders != usize::from(payload.is_some()) {
+                        return Err(unsupported(LoweringCause::PlannerInvariant, "Match",
+                            "borrowed Option arity mismatch"));
+                    }
+                    let block = builder.create_block();
+                    let bindings = payload.into_iter().map(LoweringOperand::Specialized).collect();
+                    leaves.push((index, block, bindings));
+                    Ok(block)
+                };
+                let some = outcome(&some, Some(Lowered::Int { value, known: None }))?;
+                let none = outcome(&none, None)?;
+                builder.ins().brif(present, some, &[], none, &[]);
+            }
+        }
+        builder.switch_to_block(rejected);
+        let failure = builder.ins().iconst(types::I64, -1);
+        builder.ins().return_(&[failure]);
+        self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+        if leaves.is_empty() {
+            let unreachable = builder.create_block();
+            builder.switch_to_block(unreachable);
+            return Ok(LoweringOperand::Specialized(Lowered::Trap(default.clone())));
+        }
+
+        let (prefix, terminal) = Self::split_source_prefix(control.continuation)?;
+        let mut completion = None;
+        let target = match terminal {
+            SourcePrefixTerminal::Join(edge) => edge.target,
+            SourcePrefixTerminal::ResumeOuter { root_authority } => {
+                let active = control.selected.as_active(&control.selected_lineage);
+                let (terminal_active_prefix, suffix_pending, required_kind, _) =
+                    self.planned_active_scalar_cut(active)?;
+                let join_id = self.next_source_join;
+                self.next_source_join = join_id.checked_add(1)
+                    .expect("compiler-private source join identity exhausted");
+                let join_plan = std::rc::Rc::new(self.consumed_join_plan_token(static_origin)?);
+                let merge = builder.create_block();
+                self.append_planned_join_params(builder, merge, &join_plan);
+                completion = Some((merge, suffix_pending.to_vec(), required_kind, root_authority));
+                SourceJoinTarget {
+                    join_id,
+                    block: merge,
+                    expected_outer: control.terminal_outer,
+                    required_kind,
+                    join_plan,
+                    result_origin: static_origin,
+                    terminal_active_prefix,
+                }
+            }
+        };
+        let mut frame_scope = CheckedFrameBranchScope::capture(&self.consumed_subcontinuation_frames);
+        for (index, block, bindings) in leaves {
+            builder.switch_to_block(block);
+            let edge = self.mint_source_predecessor(target.clone());
+            let branch_control = SourceControl {
+                continuation: Self::instantiate_source_prefix_template(&prefix, edge)?,
+                selected: control.selected.clone(),
+                selected_lineage: control.selected_lineage.clone(),
+                terminal_outer: control.terminal_outer,
+            };
+            self.lower_source_carried_leaf(builder, &mut frame_scope, static_origin,
+                index, cases[index].body.clone(), bindings, env, branch_control)?;
+        }
+        self.consumed_subcontinuation_frames = frame_scope.finish();
+        let Some((merge, suffix_pending, required_kind, root_authority)) = completion else {
+            return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
+        };
+        let merged = self.finish_planned_join(builder, merge, &target.join_plan, Some(required_kind), "Match");
+        let suffix_active = ActiveContinuationFrame {
+            activation: control.selected.activation,
+            cursor: control.selected.cursor,
+            parent: control.selected.parent,
+            pending: &suffix_pending,
+            selected_ancestry: &control.selected.selected_ancestry,
+            source_lineage: &control.selected_lineage,
+            source_selected_cursor: Some(control.selected.cursor),
+            selected_scope: control.selected.selected_scope.as_ref(),
+        };
+        self.restore_root_terminal_authority(root_authority, control.terminal_outer)?;
+        self.resume_active_continuation(builder, merged?, suffix_active)
     }
 
     /// Keep an Eval transition outside the retained continuation loop frame.
@@ -7112,6 +7274,178 @@ mod tests {
             assert_eq!(carried_self_resumption_class(&next, &fields),
                 CarriedSelfResumption::LiveSuffix { frame: "ConstructArgument" });
         }
+    }
+
+    #[derive(Clone, Copy)]
+    enum SelectorProbe { Native, Option, Opaque }
+
+    // One compiled function per operand kind, with the discriminator supplied
+    // at run time. The synthetic three-arm family uses the existing ABI's
+    // nullary and two binary constructor layouts, not a new borrowed layout.
+    fn compile_ordinary_selector(
+        probe: SelectorProbe,
+    ) -> Result<(cranelift_jit::JITModule, *const u8), CraneliftBackendError> {
+        use super::super::core::tests::{
+            constructors::ac_c7_try_compile_edge_with_operands, planned_root_occurrence,
+        };
+        let symbols = crate::NativeProcessSymbols::legacy_prelude();
+        let int = |value: i64| RuntimeExpr::Value(RuntimeValue::Int(value.into()));
+        let case = |constructor: &str, binders, body| crate::RuntimeMatchCase {
+            constructor: constructor.into(), binders, body,
+        };
+        let cases = match probe {
+            SelectorProbe::Native | SelectorProbe::Opaque => vec![
+                case(&symbols.list_nil, 0, int(11)),
+                case(&symbols.list_cons, 2, int(22)),
+                case(&symbols.prod, 2, int(33)),
+            ],
+            SelectorProbe::Option => vec![
+                case("fixture::None", 0, int(23)),
+                case("fixture::Some", 1, RuntimeExpr::Var(0)),
+            ],
+        };
+        let fixture = RuntimeExpr::Let {
+            value: Box::new(RuntimeExpr::Match {
+                scrutinee: Box::new(RuntimeExpr::Var(0)),
+                cases,
+                borrowed_lane: crate::BorrowedLaneAdmission::ByCaseFamily,
+                default: RuntimeTrap {
+                    code: RuntimeTrapCode::PatternMatchFailure,
+                    message: "ordinary borrowed selector fixture".into(),
+                },
+            }),
+            body: Box::new(RuntimeExpr::PrimitiveCall {
+                primitive: crate::RuntimePrimitive {
+                    symbol: "add_int".into(),
+                    partiality: crate::RuntimePartiality::Total,
+                },
+                args: vec![RuntimeExpr::Var(0), int(100)],
+            }),
+        };
+        let (plan, root) = planned_root_occurrence(&fixture);
+        let origin = plan.child_static_origin(root, 0)?;
+        let seed_env = NativeSeedEnvironment::empty(
+            crate::boundary_resource_profile::starter_smoke_profile(),
+        );
+        ac_c7_try_compile_edge_with_operands(&seed_env, plan, 2, |compiler, builder, args| {
+            compiler.process_symbols = symbols;
+            let arena = compiler.carrier_arena()?;
+            let pointer_type = builder.func.dfg.value_type(arena);
+            compiler.function_local.native_int_arena = Some(builder.ins().load(
+                pointer_type, MemFlags::trusted(), arena, crate::boundary_value::ARENA_NATIVE_INT,
+            ));
+            let int_tag = builder.ins().iconst(types::I64, crate::NATIVE_INT_SMALL_TAG_V1 as i64);
+            compiler.function_local.native_int_tags.insert(args[1], int_tag);
+            let operand = match probe {
+                SelectorProbe::Native => Lowered::BorrowedNativeValue { pointer: args[0] },
+                SelectorProbe::Option => Lowered::BorrowedOption {
+                    present: builder.ins().icmp_imm(
+                        cranelift_codegen::ir::condcodes::IntCC::NotEqual, args[0], 0,
+                    ),
+                    value: args[1], none: "fixture::None".into(), some: "fixture::Some".into(),
+                },
+                SelectorProbe::Opaque => Lowered::Int { value: args[1], known: None },
+            };
+            let cursor = ContinuationCursorId(0);
+            let join_plan = std::rc::Rc::new(compiler.static_transition_plan.join_plan_token(origin)?);
+            let merge = builder.create_block();
+            compiler.append_planned_join_params(builder, merge, &join_plan);
+            let edge = compiler.mint_source_predecessor(SourceJoinTarget {
+                join_id: 0,
+                block: merge,
+                expected_outer: cursor,
+                required_kind: ScalarMergeKind::Int,
+                join_plan: join_plan.clone(),
+                result_origin: origin,
+                terminal_active_prefix: Vec::new(),
+            });
+            let root = OwnedSourceOccurrence::cloned(SourceOccurrence {
+                expr: &fixture, static_origin: root,
+            });
+            let answer = compiler.lower_source_machine_with_continuation(
+                builder, root,
+                env_with_operands([LoweringOperand::Specialized(operand)], &[]),
+                SourceControl {
+                    continuation: SourceContinuation::Terminal(SourceContinuationTerminal::JumpToJoin(edge)),
+                    selected: SourceSelectedContinuation {
+                        activation: ContinuationActivationId(0), cursor, parent: None,
+                        pending: Vec::new(), selected_ancestry: Vec::new(), selected_scope: None,
+                    },
+                    selected_lineage: Vec::new(),
+                    terminal_outer: cursor,
+                },
+            )?;
+            assert!(matches!(answer, LoweringOperand::Specialized(Lowered::RecursiveBackedge)));
+            let answer = compiler.finish_planned_join(
+                builder, merge, &join_plan, Some(ScalarMergeKind::Int), "selector probe",
+            )?;
+            let LoweringOperand::Specialized(Lowered::Int { value, .. }) = answer else {
+                panic!("ordinary selector must join an Int after the Let continuation");
+            };
+            Ok(value)
+        })
+    }
+
+    fn run_ordinary_selector(code: *const u8, discriminator: u64, payload: i64) -> i64 {
+        use super::super::core::tests::constructors::b2f_d9_bind_wide_arena;
+        let mut store = crate::boundary_value::BoundaryValueStore::new();
+        let native = crate::native_int::NativeIntArenaV1::default();
+        let (_arena, base) = b2f_d9_bind_wide_arena(&mut store, &native);
+        // The test JIT signature is (arena pointer, I64, I64) -> I64.
+        let execute: extern "C" fn(*const u64, u64, i64) -> i64 = unsafe { std::mem::transmute(code) };
+        execute(base, discriminator, payload)
+    }
+
+    // MEASURED: one emitted function returns a distinct Int for each ABI tag.
+    // CLAIMED: ordinary borrowed Match dispatches on the runtime constructor.
+    // THE GAP: the probe uses existing ABI tags, not lifted-host Bag values.
+    #[test]
+    fn ordinary_borrowed_native_match_selects_each_runtime_tag() {
+        let (_module, code) = compile_ordinary_selector(SelectorProbe::Native)
+            .expect("ordinary borrowed native Match must compile");
+        let child = [2_u64, 2, 0, 0];
+        let fields = [child, child];
+        let actual = [(2_u64, 0), (3, 2), (4, 2)].map(|(tag, arity)| {
+            let data = if arity == 0 { 0 } else { fields.as_ptr() as u64 };
+            let node = [2_u64, tag, data, arity];
+            run_ordinary_selector(code, node.as_ptr() as u64, 0)
+        });
+        assert_eq!(actual, [111, 122, 133], "Nil(2), Cons(3), Prod(4) must each feed its own result to the suffix");
+    }
+
+    // MEASURED: the ordinary seat sees BorrowedOption and executes both arms.
+    // CLAIMED: presence selects the case and Some binds the supplied payload.
+    // THE GAP: the probe supplies an already-classified Option, not its producer.
+    #[test]
+    fn ordinary_borrowed_option_match_selects_none_and_some_payload() {
+        let scope = checked_ih_realization_observation_scope();
+        let compiled = compile_ordinary_selector(SelectorProbe::Option);
+        let events = scope.finish();
+        let (_module, code) = compiled.unwrap_or_else(|error| panic!("{error:?}; trace={events:?}"));
+        assert!(events.contains(&CheckedIhRealizationObservation::SourceMatchOccurrencePlanEntryAttempt {
+            operand_kind: "BorrowedOption",
+        }), "ordinary source seat must consume BorrowedOption: {events:?}");
+        let actual = [run_ordinary_selector(code, 0, 71), run_ordinary_selector(code, 1, 71)];
+        assert_eq!(actual, [123, 171], "both arms must run the suffix and Some must bind its payload");
+    }
+
+    // MEASURED: Int, classified as Opaque for Match, gets the ordinary refusal.
+    // CLAIMED: admitting borrowed cases does not admit unrelated operands.
+    // THE GAP: this row does not exercise other members of the refusal arm.
+    #[test]
+    fn ordinary_match_still_refuses_opaque_operand() {
+        let scope = checked_ih_realization_observation_scope();
+        let result = compile_ordinary_selector(SelectorProbe::Opaque);
+        let events = scope.finish();
+        assert!(matches!(result, Err(CraneliftBackendError::Unsupported(UnsupportedLowering {
+            construct: "Match", ref reason, ..
+        })) if reason == "scrutinee is not a constructor value"));
+        assert!(events.iter().any(|event| matches!(event,
+            CheckedIhRealizationObservation::MatchRefusal {
+                site: CheckedIhMatchRefusalSite::SourceMachineSelector,
+                operand_kind: "Int", ..
+            }
+        )), "ordinary refusal must identify the seat and kind: {events:?}");
     }
 
     #[test]
