@@ -2342,12 +2342,18 @@ instance DecEq (List a) where DecEq a {
 ```
 
 
-### 4.7 Opaque primitive equality and `String` order
+### 4.7 Opaque primitive equality and order
 
-The opaque primitive carriers obtain lawful equality by transport through their
-structural or injected views. `Bytes` reuses the structural `List UInt8`
-dictionary, while `String` reuses the structural `List Char` equality and order
-dictionaries.
+The opaque primitive carriers obtain lawful equality and order by transport
+through their structural or injected views. `UInt8` order applies the
+`Ord Int` fields to `uint8_to_int` images, so bytes compare unsigned. `Bytes`
+reuses the structural `List UInt8` equality and order dictionaries, so `Bytes`
+order is byte-wise lexicographic with a proper prefix first, the `LC_ALL=C`
+collation. `String` reuses the structural `List Char` equality and order
+dictionaries. Each antisymmetry law lifts the view's equality back through the
+existing injectivity lemma. The new order instances mint no postulate; the
+four named `Ord Int` axioms and the byte roundtrip postulates behind the
+injectivity lemmas remain inherited trust.
 
 ```ken
 pub theorem uint8_to_int_injective
@@ -2394,6 +2400,22 @@ instance DecEq UInt8 {
   eq = uint8_deceq_eq;
   sound = uint8_deceq_sound;
   complete = uint8_deceq_complete
+}
+
+fn lawful_uint8_leq (x : UInt8) (y : UInt8) : Bool =
+  (Ord_instance_Int).leq (uint8_to_int x) (uint8_to_int y)
+
+instance Ord UInt8 {
+  leq = lawful_uint8_leq;
+  refl = λx.(Ord_instance_Int).refl (uint8_to_int x);
+  antisym = λx.λy.λp.λq.uint8_to_int_injective x y
+    ((Ord_instance_Int).antisym (uint8_to_int x) (uint8_to_int y) p q);
+  trans = λx.λy.λz.λp.λq.(Ord_instance_Int).trans
+    (uint8_to_int x)
+    (uint8_to_int y)
+    (uint8_to_int z)
+    p q;
+  total = λx.λy.(Ord_instance_Int).total (uint8_to_int x) (uint8_to_int y)
 }
 
 pub theorem bytes_to_list_injective
@@ -2447,6 +2469,54 @@ instance DecEq Bytes {
   eq = bytes_deceq_eq;
   sound = proof sound for bytes_deceq_eq;
   complete = proof complete for bytes_deceq_eq
+}
+
+pub fn bytes_ord_leq (left : Bytes) (right : Bytes) : Bool =
+  (Ord_instance_List UInt8 Ord_instance_UInt8).leq (bytes_to_list left) (bytes_to_list right)
+
+pub proof refl for bytes_ord_leq (bytes : Bytes) : IsTrue (bytes_ord_leq bytes bytes) =
+  (Ord_instance_List UInt8 Ord_instance_UInt8).refl (bytes_to_list bytes)
+
+pub proof antisym for bytes_ord_leq
+      (left : Bytes)
+      (right : Bytes)
+      (forward : IsTrue (bytes_ord_leq left right))
+      (reverse : IsTrue (bytes_ord_leq right left))
+    : Equal Bytes left right =
+  bytes_to_list_injective
+    left
+    right
+    ((Ord_instance_List UInt8 Ord_instance_UInt8).antisym
+      (bytes_to_list left)
+      (bytes_to_list right)
+      forward
+      reverse)
+
+pub proof trans for bytes_ord_leq
+      (left : Bytes)
+      (middle : Bytes)
+      (right : Bytes)
+      (first : IsTrue (bytes_ord_leq left middle))
+      (second : IsTrue (bytes_ord_leq middle right))
+    : IsTrue (bytes_ord_leq left right) =
+  (Ord_instance_List UInt8 Ord_instance_UInt8).trans
+    (bytes_to_list left)
+    (bytes_to_list middle)
+    (bytes_to_list right)
+    first
+    second
+
+pub proof total for bytes_ord_leq
+      (left : Bytes) (right : Bytes)
+    : IsTrue (bool_or (bytes_ord_leq left right) (bytes_ord_leq right left)) =
+  (Ord_instance_List UInt8 Ord_instance_UInt8).total (bytes_to_list left) (bytes_to_list right)
+
+instance Ord Bytes {
+  leq = bytes_ord_leq;
+  refl = proof refl for bytes_ord_leq;
+  antisym = proof antisym for bytes_ord_leq;
+  trans = proof trans for bytes_ord_leq;
+  total = proof total for bytes_ord_leq
 }
 
 pub fn string_deceq_eq (left : String) (right : String) : Bool =
@@ -2845,7 +2915,10 @@ Ken-native; no external reference implementation informed its source.
    `intToChar`, `isScalar`, `inRangeBool`, `uint8_to_int_injective`,
    `uint8_deceq_eq`, `uint8_deceq_sound`, `uint8_deceq_complete`,
    `bytes_to_list_injective`, `bytes_deceq_eq`, `bytes_deceq_eq::sound`,
-   `bytes_deceq_eq::complete`, `string_deceq_eq`,
+   `bytes_deceq_eq::complete`, `bytes_ord_leq`, `bytes_ord_leq::refl`,
+   `bytes_ord_leq::antisym`, `bytes_ord_leq::trans`,
+   `bytes_ord_leq::total`, `instance Ord UInt8`, `instance Ord Bytes`,
+   `string_deceq_eq`,
    `string_deceq_eq::sound`, `string_deceq_eq::complete`, `string_ord_leq`,
    `string_ord_leq::refl`, `string_ord_leq::antisym`,
    `string_ord_leq::trans`, and `string_ord_leq::total`.
@@ -2905,6 +2978,9 @@ Ken-native; no external reference implementation informed its source.
    contain no postulate. `Ord Char`/`DecEq Char`: **zero-NEW-delta** — mint no
    new postulate; their checked carrier projection and equality lift
    reuse `Ord Int`'s named axioms and `DecEq Int`'s certificate.
+   `Ord UInt8`/`Ord Bytes`: **zero-NEW-delta** — every law field is a
+   checked term over the `Ord Int` and `Ord (List a)` fields and the existing
+   `uint8_to_int_injective`/`bytes_to_list_injective` lemmas.
 6. **Proof families.** `Bool` instances: full case-split on every
    quantified variable (`x`, `y`, and for `trans`, `z`), 4–8 branches per
    law field depending on arity, each closing with `Proved` (collapsed-`Top`
@@ -2917,8 +2993,9 @@ Ken-native; no external reference implementation informed its source.
    introduction proofs. `Ord Char`/`DecEq Char`: no case-split; carrier
    projection, existing `Int` laws, and subset equality introduction.
    `UInt8`, `Bytes`, and `String` use injectivity
-   of their existing structural views; the String order laws project from the
-   canonical structural `Ord (List Char)` dictionary.
+   of their existing structural views; the `UInt8` order laws project from
+   `Ord Int`, and the `Bytes` and `String` order laws from the canonical
+   structural `Ord (List UInt8)` and `Ord (List Char)` dictionaries.
 7. **Consumers.** `Data/Numeric/Nat/Order.ken.md` imports and re-exports the
    canonical `Ord`/`leq_nat` surface and carries this same dictionary.
    `Core.Logic.EmptyDec`, `Data.Binary.BytesKeys`, and `Data.Text.StringKeys`
@@ -2938,3 +3015,10 @@ Ken-native; no external reference implementation informed its source.
    the Order facade, census the one exact-floor `Ord Nat` dictionary, verify
    canonical relation/bridge identities, exercise carried resolution, and prove
    the Nat component's zero-delta posture.
+   `crates/ken-elaborator/tests/cat_classes_ord_bytes.rs` — confirms the
+   `Ord UInt8`/`Ord Bytes` dictionaries and the Bytes laws are checked
+   transparent terms that reach no trust beyond what they transport, and
+   evaluates their `leq` fields on raw bytes: prefix first, first differing
+   byte before length, and unsigned bytes (`0x7f` below `0x80`). The byte
+   views are opaque to kernel conversion, so these order rows are evaluated
+   rather than `Proved`.
