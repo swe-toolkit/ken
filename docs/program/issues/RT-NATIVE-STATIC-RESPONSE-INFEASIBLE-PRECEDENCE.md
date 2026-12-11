@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-STATIC-RESPONSE-INFEASIBLE-PRECEDENCE
 title: "A stored static-response infeasibility is masked by a later planner invariant, so the user sees an internal error instead of the N0001 refusal that names the capture. Make the stored refusal win"
-status: draft
+status: active
 owner: runtime
 size: S
 tier: T2
@@ -34,8 +34,12 @@ reports that N0001 refusal. A later planner invariant must not replace it.
 - **The witness.** The measured case is `px10_answer_live` on CASE-SPLIT
   with the Let repair reverted. D5 reproduced the masked invariant under
   each single-edit revert.
-- **Why this is a draft.** That configuration exists only on the
-  LET-SOURCE stacked candidate, so this node waits for it to land.
+- **Base.** The witness configuration exists only on the LET-SOURCE
+  stack. Its routed integration `e4eab9995` was withdrawn red; the active
+  successor is BRACKET-LET/CASE-SPLIT `add8551d8` (on f509ffe3c, Verify
+  ring). AC-0 is ruled now against a witness reachable on `add8551d8`.
+  Implementation stacks on the successor's QA-handed-off exact SHA, rebases
+  onto whatever lands, and lands only after it.
 
 ## Acceptance
 
@@ -45,7 +49,8 @@ reports that N0001 refusal. A later planner invariant must not replace it.
   - or the `PlannerInvariant` sites check `static_response_infeasible`
     first.
 
-  Also name a witness that is reachable on main.
+  Also name a witness reachable on the successor base (`add8551d8`, or
+  its handed-off exact SHA).
 - **AC-1.** The witness configuration reports the stored N0001 refusal
   verbatim, not the schema invariant.
 - **AC-2.** Mutation: remove the precedence. The witness must return to
