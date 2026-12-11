@@ -1617,6 +1617,7 @@ impl<'src> Planner<'src> {
             per_emitter_availability::build_per_emitter_availability(&self.plan)?;
         self.plan.per_emitter_materializations = materializations;
         self.plan.unclassified_materializations = unclassified;
+        self.plan.validate_closure_argument_closed_keys()?;
         self.plan.install_recursive_residual_record_identities()?;
         self.plan.recursive_carrier_slots = self.plan.build_recursive_carrier_slots()?;
         self.plan.checked_ih_continuation_inheritances =

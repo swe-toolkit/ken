@@ -3186,14 +3186,37 @@ impl StaticTransitionPlan<'_> {
             let super::continuations::ContinuationOrdinaryEnvelopeRole::WorkerCapture {
                 ordinal, owner, source, ..
             } = member else { continue };
-            let ContinuationWorkerCaptureSource::Lexical(origin) = source else {
-                return Ok(Err(infeasible(
+            let (origin, source) = match source {
+                ContinuationWorkerCaptureSource::Lexical(origin) => {
+                    match exact_capture_source(self, *owner, *origin)? {
+                        Ok(source) => (origin, source),
+                        Err(reason) => return Ok(Err(infeasible(reason))),
+                    }
+                }
+                // A closure-argument capturing worker's static argument run
+                // word: its source is the specialization entry word the
+                // interning expansion issued, and its occurrence is the
+                // static argument's own capture.
+                ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
+                    let run = unit.worker_captures().get(*ordinal as usize)
+                        .filter(|capture| capture.ordinal() == *ordinal)
+                        .and_then(|capture| capture.run_source())
+                        .ok_or_else(|| planner_error(
+                            "a static argument run word has no specialization entry source",
+                        ))?;
+                    let ContinuationSourceCoordinate::EntryAbi {
+                        source: super::continuations::ContinuationInputSource::LexicalCapture { ref source_origin },
+                        ..
+                    } = run.coordinate else {
+                        return Err(planner_error(
+                            "a static argument run word is not a lexical capture of its argument",
+                        ));
+                    };
+                    (source_origin, run.coordinate)
+                }
+                ContinuationWorkerCaptureSource::Seed => return Ok(Err(infeasible(
                     "a seeded K capture has no explicit producer-side source coordinate",
-                )));
-            };
-            let source = match exact_capture_source(self, *owner, *origin)? {
-                Ok(source) => source,
-                Err(reason) => return Ok(Err(infeasible(reason))),
+                ))),
             };
             captures.push(StaticResponseCapture {
                 ordinal: *ordinal, origin: *origin, source,

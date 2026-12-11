@@ -5494,6 +5494,7 @@ fn checked_ih_relay_input_ordinals(
 }
 
 fn checked_ih_coordinate_run(
+    plan: &StaticTransitionPlan<'_>,
     unit: &super::continuations::ContinuationUnitView<'_>,
 ) -> Result<Option<(StaticOriginId, Vec<(u32, StaticOriginId)>)>, CraneliftBackendError> {
     // ⛔ `Ok(None)` on this line is EXACTLY ONE condition -- the ruled envelope
@@ -5512,6 +5513,17 @@ fn checked_ih_coordinate_run(
     let Some(envelope) = unit.ruled_ordinary_envelope()? else {
         return Ok(None);
     };
+    // The run pairs each capture's ordinal with its source occurrence, which
+    // a closure-argument capturing worker's ABI does not keep aligned.
+    let owner = ContinuationEmissionOwner::Specialization(unit.id());
+    if unit.worker_capturing_specialization().is_some()
+        && envelope.iter().any(|role| matches!(role, ContinuationOrdinaryEnvelopeRole::WorkerCapture { .. }))
+    {
+        return Err(plan.capturing_worker_refusal(
+            owner,
+            super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+        ));
+    }
     let mut closure_origin: Option<StaticOriginId> = None;
     let mut run = Vec::new();
     for role in &envelope {
@@ -5587,7 +5599,7 @@ fn checked_ih_force_emissions(
 > {
     let mut emissions = BTreeMap::new();
     for unit in plan.continuation_units()? {
-        let Some((seat, run)) = checked_ih_coordinate_run(&unit)? else {
+        let Some((seat, run)) = checked_ih_coordinate_run(plan, &unit)? else {
             continue;
         };
         let (canonical, owners) = emissions
@@ -5998,14 +6010,26 @@ fn recursive_residual_children(
         let (source, owners) = match capture.source() {
             ContinuationWorkerCaptureSource::Lexical(source) => {
                 let authority = occurrence_authority(plan, source)?;
+                // The child position is the capture's place in the source
+                // closure's literal list, which a retained word of a
+                // closure-argument worker's ABI keeps apart from its ordinal.
+                let position = capture.source_capture()
+                    .ok_or_else(|| planner_error("a lexical worker capture has no source capture position"))?;
                 let child = PlannedOccurrenceChildAuthority {
-                    origin: source, position: capture.ordinal(),
+                    origin: source, position,
                     owner: authority.owner, lifetime: capture.lifetime(),
                 };
                 (Some(source), aggregate_child_referent_owners(plan, &child)?)
             }
             ContinuationWorkerCaptureSource::Seed => {
                 (None, lifetime_referent_affinity(capture.lifetime()))
+            }
+            // A static argument's run word is no child of the source closure.
+            ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
+                return Err(plan.capturing_worker_refusal(
+                    disposition.owner,
+                    super::closure_arguments::ClosureArgumentOwnerFamily::RecursiveResidualDispositions,
+                ));
             }
         };
         children.push(PlannedAggregateChild {
@@ -6827,7 +6851,7 @@ pub(super) fn checked_ih_self_emitter_source(
     let units = plan.continuation_units()?;
     let source = units.iter().find(|unit| unit.id() == identity.target())
         .ok_or_else(|| planner_error("a response demand has no checked-IH source unit"))?;
-    if checked_ih_coordinate_run(source)?.is_none() {
+    if checked_ih_coordinate_run(plan, source)?.is_none() {
         return Ok(false);
     }
     let parent = source.producer_construct_origin();
@@ -6862,7 +6886,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
         return Err(planner_error("two causal K calls share one placement identity"));
     }
     for source in &units {
-        if checked_ih_coordinate_run(source)?.is_none() {
+        if checked_ih_coordinate_run(plan, source)?.is_none() {
             continue;
         }
         let parent = source.producer_construct_origin();
@@ -6969,7 +6993,7 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
     let units = plan.continuation_units()?;
     let mut transports = Vec::new();
     for source in &units {
-        let Some((seat, _)) = checked_ih_coordinate_run(source)? else {
+        let Some((seat, _)) = checked_ih_coordinate_run(plan, source)? else {
             continue;
         };
         let source_owner = ContinuationEmissionOwner::Specialization(source.id());
@@ -10869,6 +10893,14 @@ fn boundary_continuation_result_proofs(
                     "a continuation result edge disagrees with its lexical closure occurrence",
                 ));
             }
+            // The proof reads the worker's captures as the lexical closure's
+            // positional environment, which a capturing worker's ABI is not.
+            if unit.worker_capturing_specialization().is_some() {
+                return Err(plan.capturing_worker_refusal(
+                    ContinuationEmissionOwner::Specialization(unit.id()),
+                    super::closure_arguments::ClosureArgumentOwnerFamily::ProofAuthorization,
+                ));
+            }
             let worker_captures = unit
                 .ordinary_envelope()?
                 .into_iter()
@@ -12125,6 +12157,14 @@ impl<'src> StaticTransitionPlan<'src> {
                     }
                     if disposition.owner != ContinuationEmissionOwner::Specialization(disposition.specialization) {
                         return Err(planner_error("checked-IH force Child has a foreign owner"));
+                    }
+                    // The roles below are read positionally against the
+                    // source capture list.
+                    if unit.worker_capturing_specialization().is_some() {
+                        return Err(self.capturing_worker_refusal(
+                            disposition.owner,
+                            super::closure_arguments::ClosureArgumentOwnerFamily::RecursiveCarrierBoxedStores,
+                        ));
                     }
                     let record = self.checked_ih_captured_environment_record(disposition.owner, seat)?;
                     let declared = record.declared_children.as_deref()
@@ -14575,7 +14615,8 @@ mod checked_ih_captured_env_schema {
                     } => Some(*closure_origin),
                     ContinuationOrdinaryEnvelopeRole::NonrecursiveConstructorField { .. }
                     | ContinuationOrdinaryEnvelopeRole::WorkerCapture {
-                        source: ContinuationWorkerCaptureSource::Seed,
+                        source: ContinuationWorkerCaptureSource::Seed
+                            | ContinuationWorkerCaptureSource::StaticArgumentRun { .. },
                         ..
                     } => None,
                 })
@@ -15724,7 +15765,10 @@ pub(in crate::cranelift_backend::planning::static_transition) fn checked_ih_post
             {
                 continue;
             }
-            let Some(capture) = worker.captures.get(member.capture_ordinal as usize) else {
+            // `capture_ordinal` is the source closure's capture position, which
+            // a capturing worker's ABI keeps as `source_capture`.
+            let Some(capture) = worker.captures.iter()
+                .find(|capture| capture.source_capture == Some(member.capture_ordinal)) else {
                 continue;
             };
             if capture.owner != identity.token.producer_owner

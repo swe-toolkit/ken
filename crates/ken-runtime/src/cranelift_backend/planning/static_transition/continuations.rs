@@ -1107,7 +1107,7 @@ pub(in crate::cranelift_backend) type ContinuationAvailabilityDraft =
 /// This is deliberately distinct from occurrence/result lifetime authority.
 /// A persistent function result does not narrow a `ValueWord` input that may
 /// still name invocation-owned storage.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::cranelift_backend) struct ContinuationSourceSlotAuthority {
     /// `D1` — the closed coordinate domain. The contract fields below are
     /// slot-derived for the `EntryAbi` arm and planner-derived for the
@@ -1211,6 +1211,13 @@ thread_local! {
 pub(in crate::cranelift_backend) enum ContinuationWorkerCaptureSource {
     Seed,
     Lexical(StaticOriginId),
+    /// Word `word` of static argument `argument`'s capture run in the ABI of
+    /// a closure-argument capturing worker `W`. The word's specialization
+    /// entry source is the capture's `run_source`.
+    StaticArgumentRun {
+        argument: u32,
+        word: u32,
+    },
 }
 
 /// One selected worker capture's exact provenance.
@@ -1228,6 +1235,15 @@ pub(in crate::cranelift_backend) struct ContinuationWorkerCaptureProvenance {
     pub(super) closure_origin: StaticOriginId,
     pub(super) source: ContinuationWorkerCaptureSource,
     pub(super) lifetime: PlannedReferentLifetime,
+    /// The capture's position in the source closure's literal capture list:
+    /// the ordinal itself for a source-shaped worker, the source position of
+    /// a retained word in a closure-argument worker's ABI, and `None` for a
+    /// static argument's run word, which no source capture holds.
+    pub(super) source_capture: Option<u32>,
+    /// A static argument's run word only: the word's source in the
+    /// specialization's own entry, exactly as the static slot's expansion
+    /// (`closure_argument_continuation_inputs`) issued it at interning.
+    pub(super) run_source: Option<ContinuationSourceSlotAuthority>,
 }
 
 // Read by this node's tests; `D7b`/`D7c` are the held production consumers.
@@ -1248,6 +1264,12 @@ impl ContinuationWorkerCaptureProvenance {
     pub(in crate::cranelift_backend) fn lifetime(&self) -> PlannedReferentLifetime {
         self.lifetime
     }
+    pub(in crate::cranelift_backend) fn source_capture(&self) -> Option<u32> {
+        self.source_capture
+    }
+    pub(in crate::cranelift_backend) fn run_source(&self) -> Option<&ContinuationSourceSlotAuthority> {
+        self.run_source.as_ref()
+    }
 }
 
 /// Exact source provenance of the static worker whose result enters a return
@@ -1261,6 +1283,10 @@ pub(super) struct ContinuationWorkerProvenance {
     pub(super) body_origin: StaticOriginId,
     pub(super) declared_arity: u32,
     pub(super) captures: Vec<ContinuationWorkerCaptureProvenance>,
+    /// The closure-argument capturing worker `W` whose ABI `captures`
+    /// describes (Architect `evt_4bf34n3epdqqm` item 1, the key's function),
+    /// or `None` when `captures` is the source closure's own list.
+    pub(super) capturing_worker: Option<ClosureArgumentSpecializationId>,
 }
 
 /// The exact outer occurrence that consumes one continuation result.
@@ -2053,6 +2079,11 @@ impl<'plan> ContinuationUnitView<'plan> {
     }
     pub(in crate::cranelift_backend) fn worker_captures(&self) -> &[ContinuationWorkerCaptureProvenance] {
         &self.key.worker.captures
+    }
+    /// The closure-argument capturing worker whose ABI the key's capture list
+    /// describes, if any.
+    pub(in crate::cranelift_backend) fn worker_capturing_specialization(&self) -> Option<ClosureArgumentSpecializationId> {
+        self.key.worker.capturing_worker
     }
 
     /// Byte offsets for this unit's slot run, and the frame size, from the
@@ -3009,6 +3040,10 @@ pub(super) fn build_continuation_worker_provenance(
                         closure_origin,
                         source: ContinuationWorkerCaptureSource::Seed,
                         lifetime: PlannedReferentLifetime::Persistent,
+                        source_capture: Some(u32::try_from(ordinal).map_err(|_| {
+                            planner_capacity_error("continuation worker capture exhausted")
+                        })?),
+                        run_source: None,
                     })
                 })
                 .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
@@ -3041,6 +3076,10 @@ pub(super) fn build_continuation_worker_provenance(
                         closure_origin,
                         source: ContinuationWorkerCaptureSource::Lexical(source.origin),
                         lifetime: source.lifetime,
+                        source_capture: Some(u32::try_from(ordinal).map_err(|_| {
+                            planner_capacity_error("continuation worker capture exhausted")
+                        })?),
+                        run_source: None,
                     })
                 })
                 .collect::<Result<Vec<_>, CraneliftBackendError>>()?;
@@ -3062,6 +3101,7 @@ pub(super) fn build_continuation_worker_provenance(
         declared_arity: u32::try_from(parameters)
             .map_err(|_| planner_capacity_error("continuation worker arity exhausted"))?,
         captures,
+        capturing_worker: None,
     })
 }
 
@@ -5052,6 +5092,11 @@ pub(super) fn closure_argument_continuation_inputs(
                 specialization: specialization.0,
                 source_owner: record.original_owner.0,
                 formal: source_abi_position,
+                source_parameters: base.header.parameters,
+                capturing_scope: matches!(
+                    record.scope,
+                    super::closure_arguments::ClosureArgumentScope::CapturingClosure { .. }
+                ),
                 argument_closure_origin: argument.closure_origin.0,
                 entry_parameters: descriptor.header.parameters,
                 entry_captures: descriptor.header.captures,
@@ -6998,6 +7043,93 @@ fn continuation_source_emission_owners(
 
 /// The closure-argument specialization at the root of an emitter chain still
 /// being interned, or `None` when the chain is rooted elsewhere.
+/// The worker a continuation unit emitted under `emission_owner` carries
+/// (Architect `evt_4bf34n3epdqqm`). Under a closure-argument root `R` whose
+/// family made the source closure a capturing worker
+/// `W = closure_arguments.workers[(scope_context(R), closure_origin)]`, the key
+/// describes `W`'s ABI rather than the source closure's literal captures: the
+/// retained dynamic captures in source order with static slots removed, then
+/// each static argument's capture run in `W.arguments` order. Each run word is
+/// the static slot's expansion in `R`'s family, taken as issued. Every other
+/// unit keeps the source-shaped worker.
+fn closure_argument_worker_provenance(
+    plan: &StaticTransitionPlan<'_>,
+    units: &[PlannedContinuationSpecialization],
+    emission_owner: ContinuationEmissionOwner,
+    worker: &ContinuationWorkerProvenance,
+) -> Result<ContinuationWorkerProvenance, CraneliftBackendError> {
+    let Some(root) = closure_argument_emission_root(units, emission_owner)? else {
+        return Ok(worker.clone());
+    };
+    let context = plan.closure_argument_specialization(root)?.scope_context();
+    let Some(&capturing) = plan.closure_arguments.workers.get(&(context, worker.closure_origin)) else {
+        return Ok(worker.clone());
+    };
+    let record = plan.closure_argument_specialization(capturing)?;
+    let super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } = record.scope else {
+        return Err(planner_error("a closure-argument capturing worker is not a capturing closure"));
+    };
+    let statics = record.arguments.iter().map(|argument| argument.position).collect::<BTreeSet<_>>();
+    let ordinal = |captures: &Vec<ContinuationWorkerCaptureProvenance>| u32::try_from(captures.len())
+        .map_err(|_| planner_capacity_error("continuation worker capture exhausted"));
+    let mut captures = Vec::new();
+    for capture in &worker.captures {
+        if statics.contains(&capture.ordinal) {
+            continue;
+        }
+        captures.push(ContinuationWorkerCaptureProvenance {
+            ordinal: ordinal(&captures)?,
+            source_capture: Some(capture.ordinal),
+            run_source: None,
+            ..capture.clone()
+        });
+    }
+    if captures.len() != retained {
+        return Err(planner_error(
+            "a closure-argument capturing worker retains a different capture run than its source closure",
+        ));
+    }
+    for (index, argument) in record.arguments.iter().enumerate() {
+        let slot = worker.captures.iter().find(|capture| capture.ordinal == argument.position)
+            .ok_or_else(|| planner_error("a capturing worker's static argument is not a source capture"))?;
+        let source = match super::per_emitter_availability::worker_source_slot(plan, slot)? {
+            Ok(source) => source,
+            Err(_) => return Err(planner_error(
+                "a capturing worker's static capture has no exact source slot to expand",
+            )),
+        };
+        let expanded = closure_argument_continuation_inputs(plan, root, std::slice::from_ref(&source))?;
+        if expanded.len() != argument.captures as usize {
+            return Err(planner_error(
+                "a capturing worker's static capture run disagrees with its static argument",
+            ));
+        }
+        let argument_index = u32::try_from(index)
+            .map_err(|_| planner_capacity_error("closure argument count exhausted"))?;
+        for (word, input) in expanded.iter().enumerate() {
+            captures.push(ContinuationWorkerCaptureProvenance {
+                ordinal: ordinal(&captures)?,
+                owner: slot.owner,
+                closure_origin: slot.closure_origin,
+                source: ContinuationWorkerCaptureSource::StaticArgumentRun {
+                    argument: argument_index,
+                    word: u32::try_from(word)
+                        .map_err(|_| planner_capacity_error("closure argument capture run exhausted"))?,
+                },
+                lifetime: slot.lifetime,
+                source_capture: None,
+                run_source: Some(input.clone()),
+            });
+        }
+    }
+    if Some(ordinal(&captures)?) != Some(super::closure_arguments::specialized_capture_count(&plan.closure_arguments, capturing)?) {
+        return Err(planner_error(
+            "a closure-argument capturing worker's ABI disagrees with its issued capture list",
+        ));
+    }
+    Ok(ContinuationWorkerProvenance { captures, capturing_worker: Some(capturing), ..worker.clone() })
+}
+
 fn closure_argument_emission_root(
     units: &[PlannedContinuationSpecialization],
     owner: ContinuationEmissionOwner,
@@ -7154,7 +7286,9 @@ pub(super) fn build_continuation_specialization_plan(
                         position,
                         closure_origin,
                     )?;
-                    let ordinary_parameters = exact_continuation_ordinary_parameters(
+                    // The source worker's envelope is checked once here; each
+                    // emission owner's own worker counts its parameters below.
+                    exact_continuation_ordinary_parameters(
                         plan,
                         producer_construct_origin,
                         args,
@@ -7224,6 +7358,21 @@ pub(super) fn build_continuation_specialization_plan(
                         ),
                     };
                     for emission_owner in emission_owners {
+                        // The worker this emission carries: the capturing
+                        // worker's ABI under a closure-argument root, else the
+                        // source closure's. The key and the call token name
+                        // the same one.
+                        let worker = &closure_argument_worker_provenance(
+                            plan, &units, emission_owner, &worker,
+                        )?;
+                        let ordinary_parameters = exact_continuation_ordinary_parameters(
+                            plan,
+                            producer_construct_origin,
+                            args,
+                            position,
+                            &checked_recursive_positions,
+                            worker,
+                        )?;
                         // Interning and later per-emitter projection use the same
                         // owner-to-frame derivation. Its borrow ends after the key
                         // is built, before intern_specialization mutates units.
@@ -7364,7 +7513,7 @@ pub(super) fn build_continuation_specialization_plan(
                                         "a descent target was not installed before its child",
                                     )
                                 })?;
-                                if target_unit.key.worker != worker {
+                                if target_unit.key.worker != *worker {
                                     return Err(planner_error(
                                         "a descent target names a different worker than the child push",
                                     ));
@@ -7631,14 +7780,27 @@ pub(super) fn generated_context_parameter_members(
             "a generated context's raw owner is not the closure its worker was built from",
         ));
     }
-    if descriptor.header.parameters != worker.declared_arity
-        || usize::try_from(descriptor.header.captures).ok() != Some(worker.captures.len())
-    {
+    if descriptor.header.parameters != worker.declared_arity {
         return Err(planner_error(
             "a generated context's parameter run and its raw owner's entry run disagree in shape",
         ));
     }
     let members = continuation_owner_entry_sources(plan, context.raw_owner)?;
+    let arity = usize::try_from(worker.declared_arity)
+        .map_err(|_| planner_capacity_error("generated context Parameter member exhausted"))?;
+    // The context's parameter run is its worker's ABI: the raw owner's
+    // parameters, then each worker capture. A retained capture is the raw
+    // owner's capture at its `source_capture`; a closure-argument capturing
+    // worker's static argument run word is the specialization entry source
+    // its expansion issued, which the raw owner's entry run does not hold.
+    let mut run = members.get(..arity)
+        .ok_or_else(|| planner_error(
+            "a generated context's parameter run has no member for its worker capture",
+        ))?
+        .iter()
+        .map(|member| member.coordinate)
+        .collect::<Vec<_>>();
+    let mut kept = BTreeSet::new();
     for (index, capture) in worker.captures.iter().enumerate() {
         if usize::try_from(capture.ordinal).ok() != Some(index)
             || capture.closure_origin != worker.closure_origin
@@ -7647,9 +7809,26 @@ pub(super) fn generated_context_parameter_members(
                 "a generated context's parameter run and its raw owner's entry run disagree in shape",
             ));
         }
-        let member_position = usize::try_from(worker.declared_arity)
+        if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = capture.source {
+            let source = capture.run_source.as_ref()
+                .filter(|_| capture.source_capture.is_none())
+                .ok_or_else(|| planner_error(
+                    "a static argument run word has no specialization entry source",
+                ))?;
+            run.push(source.coordinate);
+            continue;
+        }
+        let source_capture = capture.source_capture.ok_or_else(|| planner_error(
+            "a retained worker capture has no source capture position",
+        ))?;
+        if !kept.insert(source_capture) {
+            return Err(planner_error(
+                "a generated context's worker keeps one raw capture twice",
+            ));
+        }
+        let member_position = usize::try_from(source_capture)
             .ok()
-            .and_then(|arity| arity.checked_add(index))
+            .and_then(|capture| arity.checked_add(capture))
             .ok_or_else(|| planner_capacity_error("generated context Parameter member exhausted"))?;
         let member = members.get(member_position).ok_or_else(|| planner_error(
             "a generated context's parameter run has no member for its worker capture",
@@ -7669,20 +7848,38 @@ pub(super) fn generated_context_parameter_members(
                     ..
                 },
             ) => defining_origin == worker.closure_origin,
-            (ContinuationWorkerCaptureSource::Lexical(_), _) | (ContinuationWorkerCaptureSource::Seed, _) => false,
+            (ContinuationWorkerCaptureSource::Lexical(_), _)
+            | (ContinuationWorkerCaptureSource::Seed, _)
+            | (ContinuationWorkerCaptureSource::StaticArgumentRun { .. }, _) => false,
         };
         if !source_agrees {
             return Err(planner_error(
                 "a generated context's worker capture source disagrees with its raw owner's entry source",
             ));
         }
+        run.push(member.coordinate);
     }
-    if usize::try_from(context.parameters).ok() != Some(members.len()) {
+    // The raw captures the worker does not keep are exactly its capturing
+    // worker's static slots; a source-shaped worker keeps every one.
+    let dropped = (0..descriptor.header.captures)
+        .filter(|capture| !kept.contains(capture))
+        .collect::<BTreeSet<_>>();
+    let statics = match worker.capturing_worker {
+        Some(capturing) => plan.closure_argument_specialization(capturing)?
+            .arguments.iter().map(|argument| argument.position).collect::<BTreeSet<_>>(),
+        None => BTreeSet::new(),
+    };
+    if dropped != statics || members.len() != arity + kept.len() + statics.len() {
+        return Err(planner_error(
+            "a generated context's parameter run and its raw owner's entry run disagree in shape",
+        ));
+    }
+    if usize::try_from(context.parameters).ok() != Some(run.len()) {
         return Err(planner_error(
             "a generated context's parameter count is not its raw owner's entry run",
         ));
     }
-    Ok(members.into_iter().map(|member| member.coordinate).collect())
+    Ok(run)
 }
 
 /// **`D5a` — intern the generated producer execution contexts, AFTER the fixed

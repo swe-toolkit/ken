@@ -139,14 +139,24 @@ fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed
 /// specialization's raw argument list rather than from the planner's
 /// offset helper: the run of the argument at `formal` starts after the
 /// entry parameters, the first run ordinal, and every run stored before it.
+/// A capturing closure's worker keys its static arguments by capture
+/// ordinal, which is the formal's entry position less the source's
+/// parameters (evt_43ap16xv8serv); a declaration's keys them by position.
 fn expected_run(run: &StaticFormalRunObservation) -> Vec<u32> {
+    let key = if run.capturing_scope {
+        run.formal
+            .checked_sub(run.source_parameters)
+            .expect("a capturing closure's static formal is one of its captures")
+    } else {
+        run.formal
+    };
     let index = run
         .arguments
         .iter()
-        .position(|&(position, _)| position == run.formal)
+        .position(|&(position, _)| position == key)
         .expect("the formal is one of the specialization's static arguments");
     assert_eq!(
-        run.arguments.iter().filter(|&&(position, _)| position == run.formal).count(),
+        run.arguments.iter().filter(|&&(position, _)| position == key).count(),
         1,
         "exactly one static argument at the formal"
     );

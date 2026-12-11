@@ -140,7 +140,14 @@ pub struct StaticFormalRunObservation {
     pub root: u32,
     pub specialization: u32,
     pub source_owner: u32,
+    /// The source owner's entry position the formal held.
     pub formal: u32,
+    /// The source owner's entry parameter count.
+    pub source_parameters: u32,
+    /// Whether the specialization is a capturing closure's worker, whose
+    /// static arguments are keyed by capture ordinal rather than by entry
+    /// position.
+    pub capturing_scope: bool,
     pub argument_closure_origin: u32,
     pub entry_parameters: u32,
     pub entry_captures: u32,
@@ -863,7 +870,7 @@ fn intern_declaration(
 }
 
 /// The capture count a capturing-closure worker's ABI receives.
-fn specialized_capture_count(
+pub(super) fn specialized_capture_count(
     result: &ClosureArgumentPlan,
     worker: ClosureArgumentSpecializationId,
 ) -> Result<u32, CraneliftBackendError> {
@@ -1412,6 +1419,23 @@ impl StaticTransitionPlan<'_> {
     /// Refuse, as a reader of `family`, a record emitted under a
     /// closure-argument root: that family is not re-issued per specialization
     /// yet, so the reader would see one source record once per replacement.
+    /// The named refusal for a reader of a worker capture list that has no
+    /// law for a closure-argument capturing worker's ABI: a static argument's
+    /// run word, or a retained word whose ordinal is not its source capture
+    /// position. Such a list exists only under a closure-argument root.
+    pub(in crate::cranelift_backend) fn capturing_worker_refusal(
+        &self,
+        owner: ContinuationEmissionOwner,
+        family: ClosureArgumentOwnerFamily,
+    ) -> CraneliftBackendError {
+        match self.refuse_closure_argument_rooted(owner, family) {
+            Err(error) => error,
+            Ok(()) => planner_error(
+                "a closure-argument capturing worker's capture list is outside a closure-argument root",
+            ),
+        }
+    }
+
     pub(in crate::cranelift_backend) fn refuse_closure_argument_rooted(
         &self,
         owner: ContinuationEmissionOwner,
@@ -1534,6 +1558,79 @@ impl StaticTransitionPlan<'_> {
                 }
             }
         })
+    }
+
+    /// **The closed key (Architect `evt_4bf34n3epdqqm` item 4).** Under a
+    /// closure-argument root `R`, no continuation unit's key and no
+    /// per-emitter record names a static formal by its source coordinate: an
+    /// `EntryAbi` position of a source owner whose replacement in `R`'s family
+    /// keeps no word for it. Such a formal is held as its capture run, in the
+    /// replacement's own entry coordinates, wherever `R` emits.
+    pub(super) fn validate_closure_argument_closed_keys(&self) -> Result<(), CraneliftBackendError> {
+        use super::continuations::ContinuationSourceCoordinate;
+        let names_static_formal = |root: ClosureArgumentSpecializationId,
+                                   coordinate: ContinuationSourceCoordinate|
+         -> Result<bool, CraneliftBackendError> {
+            let ContinuationSourceCoordinate::EntryAbi { source_owner, source_abi_position, .. } =
+                coordinate
+            else {
+                return Ok(false);
+            };
+            let family = self.closure_argument_specialization(root)?.scope_context();
+            let mut replacements = Vec::new();
+            for candidate in self.closure_argument_replacements(source_owner) {
+                if self.closure_argument_specialization(candidate)?.scope_context() == family {
+                    replacements.push(candidate);
+                }
+            }
+            let [replacement] = replacements.as_slice() else {
+                return Ok(false);
+            };
+            Ok(self.closure_argument_entry_position(*replacement, source_abi_position)?.is_none())
+        };
+        let refusal = || planner_error(
+            "a closure-argument emission names a static formal by its source coordinate",
+        );
+        for unit in &self.continuation_specializations {
+            let ContinuationEmissionOwner::ClosureArgument(root) =
+                self.continuation_emission_root(unit.key.emission_owner)?
+            else {
+                continue;
+            };
+            for capture in &unit.key.worker.captures {
+                let coordinate = match capture.run_source() {
+                    Some(run) => Some(run.coordinate),
+                    None => super::per_emitter_availability::worker_source_slot(self, capture)?
+                        .ok()
+                        .map(|source| source.coordinate),
+                };
+                if let Some(coordinate) = coordinate {
+                    if names_static_formal(root, coordinate)? {
+                        return Err(refusal());
+                    }
+                }
+            }
+            for input in &unit.key.continuation_inputs {
+                if names_static_formal(root, input.coordinate)? {
+                    return Err(refusal());
+                }
+            }
+        }
+        for point in &self.per_emitter_materializations {
+            let ContinuationEmissionOwner::ClosureArgument(root) =
+                self.continuation_emission_root(point.owner)?
+            else {
+                continue;
+            };
+            for capture in &point.captures {
+                if let Some(coordinate) = capture.source {
+                    if names_static_formal(root, coordinate)? {
+                        return Err(refusal());
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn validate_closure_argument_resolution(&self) -> Result<(), CraneliftBackendError> {
