@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SOURCE-SELECTOR-BORROWED-PARITY
 title: "The native source machine's Match selector refuses BorrowedNativeValue and BorrowedOption scrutinees ('scrutinee is not a constructor value') that the generic Match emitter admits, so r3in cannot run natively. Bring the two source-machine selector seats to parity with the generic emitter for the borrowed variants"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T2
