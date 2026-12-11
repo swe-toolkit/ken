@@ -992,6 +992,36 @@ impl StaticTransitionPlan<'_> {
         Err(planner_error("a continuation emission owner chain does not terminate"))
     }
 
+    /// Whether generated context `ancestor` is on `owner`'s emission chain:
+    /// `owner` is `Specialization(ancestor)`, or is emitted, directly or through
+    /// generated contexts, from inside it. Planner identity only; no origin.
+    pub(in crate::cranelift_backend) fn continuation_emission_chain_contains(
+        &self,
+        owner: ContinuationEmissionOwner,
+        ancestor: super::continuations::ContinuationSpecializationId,
+    ) -> Result<bool, CraneliftBackendError> {
+        let mut current = owner;
+        for _ in 0..=self.continuation_specializations.len() {
+            match current {
+                ContinuationEmissionOwner::Specialization(id) => {
+                    if id == ancestor {
+                        return Ok(true);
+                    }
+                    current = self.continuation_specializations.get(id.0 as usize)
+                        .filter(|unit| unit.id == id)
+                        .ok_or_else(|| planner_error(
+                            "a continuation emission owner names a specialization that was never interned",
+                        ))?
+                        .key.emission_owner;
+                }
+                ContinuationEmissionOwner::Predeclared(_)
+                | ContinuationEmissionOwner::Fusion(_)
+                | ContinuationEmissionOwner::ClosureArgument(_) => return Ok(false),
+            }
+        }
+        Err(planner_error("a continuation emission owner chain does not terminate"))
+    }
+
     /// The owner validator's law for one record of a re-issued family: the
     /// record's emission owner and the source owners it carries as provenance.
     ///
@@ -1143,6 +1173,31 @@ impl StaticTransitionPlan<'_> {
         Ok(())
     }
 
+    /// The owner law for one checked-IH environment transport whose source is
+    /// rooted at `ClosureArgument(R)`: admitted iff its destination is rooted
+    /// at some `ClosureArgument(R')` with the same scope context, otherwise
+    /// refused for R's replaced owner. `None` for any other source root,
+    /// which keeps the unowned law.
+    fn transport_lineage_refusal(
+        &self,
+        record: &super::aggregates::CheckedIhEnvironmentTransport,
+    ) -> Result<Option<Option<PredeclaredFunctionId>>, CraneliftBackendError> {
+        let ContinuationEmissionOwner::ClosureArgument(source_root) =
+            self.continuation_emission_root(record.source_owner())?
+        else {
+            return Ok(None);
+        };
+        let source_root = self.closure_argument_specialization(source_root)?;
+        let admitted = match self.continuation_emission_root(record.destination_owner())? {
+            ContinuationEmissionOwner::ClosureArgument(destination_root) => {
+                self.closure_argument_specialization(destination_root)?.scope_context()
+                    == source_root.scope_context()
+            }
+            _ => false,
+        };
+        Ok(Some((!admitted).then_some(source_root.original_owner)))
+    }
+
     fn first_closure_argument_owner_refusal(
         &self,
     ) -> Result<Option<(ClosureArgumentOwnerFamily, PredeclaredFunctionId)>, CraneliftBackendError> {
@@ -1215,7 +1270,11 @@ impl StaticTransitionPlan<'_> {
             (Family::RecursiveCarrierBoxedStores, first(&mut self.recursive_carrier_boxed_stores.iter().map(|record| unowned(record.owner)))?),
             (Family::ProducerAlternativeSets, first(&mut self.producer_alternative_sets.iter().map(|record| unowned(record.emission_owner)))?),
             (Family::CheckedIhEnvironmentTransports, first(&mut self.checked_ih_environment_transports.iter()
-                .flat_map(|record| [unowned(record.source_owner()), unowned(record.destination_owner())]))?),
+                .flat_map(|record| match self.transport_lineage_refusal(record) {
+                    Ok(Some(verdict)) => vec![Ok(verdict)],
+                    Ok(None) => vec![unowned(record.source_owner()), unowned(record.destination_owner())],
+                    Err(error) => vec![Err(error)],
+                }))?),
             (Family::PerEmitterMaterializations, first(&mut self.per_emitter_materializations.iter().map(|record| unowned(record.owner)))?),
             (Family::UnclassifiedMaterializations, first(&mut self.unclassified_materializations.iter().map(|record| unowned(record.owner)))?),
             (Family::SelectedPendingCalls, first(&mut self.selected_pending_calls.values().flat_map(|record| match record {

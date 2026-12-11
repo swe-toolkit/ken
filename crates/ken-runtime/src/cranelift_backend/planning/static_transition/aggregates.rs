@@ -6832,6 +6832,16 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
             ));
         }
         let mut destination = None;
+        // Every per-S copy of a destination shares the origins the containment
+        // geometry reads, so for a closure-argument-rooted source geometry only
+        // says that a transport exists. The copy is the one that emitted this
+        // source: its emission-chain ancestor, by planner identity.
+        let closure_argument_rooted = matches!(
+            plan.continuation_emission_root(source.emission_owner())?,
+            ContinuationEmissionOwner::ClosureArgument(_)
+        );
+        let mut geometric_hits = 0usize;
+        let mut lineage_hits = 0usize;
         for candidate in &units {
             if candidate.id() == source.id() {
                 continue;
@@ -6842,6 +6852,18 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
                     plan, body, source.producer_result_origin(),
                 )?
             {
+                if closure_argument_rooted {
+                    geometric_hits += 1;
+                    if !plan.continuation_emission_chain_contains(source.emission_owner(), candidate.id())? {
+                        continue;
+                    }
+                    lineage_hits += 1;
+                    destination = Some(KCallPlacement::Transported {
+                        destination: ContinuationEmissionOwner::Specialization(candidate.id()),
+                        destination_unit: candidate.id(),
+                    });
+                    continue;
+                }
                 // K-call placement is not re-issued per closure-argument
                 // specialization: every per-S copy shares the source origins
                 // this geometry reads, so a transport whose source or
@@ -6864,6 +6886,15 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
                     ));
                 }
             }
+        }
+        // A closure-argument-rooted source whose geometric destinations hold
+        // no copy, or several copies, on its own emission chain has no
+        // placement within its lineage, and refuses by name.
+        if closure_argument_rooted && geometric_hits > 0 && lineage_hits != 1 {
+            plan.refuse_closure_argument_rooted(
+                source.emission_owner(),
+                super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+            )?;
         }
         if let Some(decision @ KCallPlacement::Transported { destination_unit, .. }) = destination {
             if destination_unit == source.id() {
@@ -7010,6 +7041,14 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
                     "a checked-IH transport destination also owns an environment record for the transported seat; transport must not become a second emission",
                 ));
             }
+            // The scope context of a closure-argument-rooted source's root;
+            // `None` for any other root.
+            let source_scope_context = match plan.continuation_emission_root(source.emission_owner())? {
+                ContinuationEmissionOwner::ClosureArgument(root) => {
+                    Some(plan.closure_argument_specialization(root)?.scope_context())
+                }
+                _ => None,
+            };
             let mut continuation_input_morphism = Vec::new();
             let mut seen_indices = BTreeSet::new();
             for (position, input) in source.continuation_inputs()?.into_iter().enumerate() {
@@ -7038,8 +7077,30 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_checked_i
                         }
                         CheckedIhTransportInputDestination::LexicalEnvironment(nearest_alias_index)
                     }
-                    // The checked-IH transport family is not re-issued per
-                    // closure-argument specialization; it refuses by name.
+                    // A closure-argument-rooted source's own lexical claim: its
+                    // specialization is the source root's scope context, and
+                    // the destination is the copy placed within the source's
+                    // lineage. It maps into the destination's lexical
+                    // environment as the current-lexical claim does.
+                    Some(ContinuationEnvironmentClaim::ClosureArgumentLexical {
+                        specialization,
+                        producer_result_origin,
+                        emission_origin,
+                        lexical_environment_origin,
+                        nearest_alias_index,
+                    }) if source_scope_context == Some(specialization) => {
+                        if producer_result_origin != source.producer_result_origin()
+                            || emission_origin != parent
+                            || lexical_environment_origin != body
+                        {
+                            return Err(planner_error(
+                                "a checked-IH transport input's closure-argument lexical claim names different source or destination endpoints than the transport edge",
+                            ));
+                        }
+                        CheckedIhTransportInputDestination::LexicalEnvironment(nearest_alias_index)
+                    }
+                    // Any other closure-argument claim is not owned by this
+                    // transport; it refuses by name.
                     Some(ContinuationEnvironmentClaim::ClosureArgumentLexical { specialization, .. })
                     | Some(ContinuationEnvironmentClaim::EntryFrame {
                         frame: ContinuationFrameIdentity::ClosureArgument(specialization),
