@@ -85,8 +85,11 @@ pub(in crate::cranelift_backend) struct ReturnedVisProtocol {
 pub(in crate::cranelift_backend) struct PendingVisRecordProtocol {
     pub(in crate::cranelift_backend) owners:
         BTreeMap<StaticResponseContinuationId, ReturnedVisProtocol>,
+    /// Successor rows by returned-Vis origin and emission root: a per-S copy
+    /// of one returned Vis is a distinct member, while every owner under one
+    /// root shares its row.
     pub(in crate::cranelift_backend) members:
-        BTreeMap<StaticOriginId, StaticResponseContinuation>,
+        BTreeMap<PendingVisMemberKey, StaticResponseContinuation>,
     /// Forwarded relay copies, keyed by construct origin and emitting owner.
     pub(in crate::cranelift_backend) relays: BTreeMap<PendingVisRelayKey, PendingVisRelay>,
     /// Closed operation clauses of each relay-bearing response owner.
@@ -103,6 +106,24 @@ pub(in crate::cranelift_backend) struct PendingVisRecordProtocol {
 pub(in crate::cranelift_backend) struct PendingVisRelayKey {
     pub(in crate::cranelift_backend) origin: StaticOriginId,
     pub(in crate::cranelift_backend) owner: super::ContinuationEmissionOwner,
+}
+
+/// The emission root part of a pending-Vis member's address.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::cranelift_backend) enum PendingVisMemberRoot {
+    /// Predeclared and Fusion roots: one row per origin.
+    Shared,
+    ClosureArgument(super::closure_arguments::ClosureArgumentSpecializationId),
+}
+
+/// A pending-Vis member's address: its returned-Vis origin and the emission
+/// root of the copy. Built only by
+/// [`StaticTransitionPlan::pending_vis_member_key`], for the planner insert
+/// and the lowering read alike.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::cranelift_backend) struct PendingVisMemberKey {
+    pub(in crate::cranelift_backend) origin: StaticOriginId,
+    pub(in crate::cranelift_backend) root: PendingVisMemberRoot,
 }
 
 /// A forwarded relay, numbered by its emitted copy rather than a response
@@ -316,7 +337,7 @@ impl StaticTransitionPlan<'_> {
         let mut settlements = BTreeMap::new();
         let mut bracket_exits = BTreeMap::new();
         let mut owners = BTreeMap::new();
-        let mut members: BTreeMap<StaticOriginId, StaticResponseContinuation> = BTreeMap::new();
+        let mut members: BTreeMap<PendingVisMemberKey, StaticResponseContinuation> = BTreeMap::new();
         let mut relays = BTreeMap::new();
         let mut relay_arms = BTreeMap::new();
         let mut frames: BTreeMap<PendingVisFrameOwner, PendingVisFrameWidth> = BTreeMap::new();
@@ -381,7 +402,8 @@ impl StaticTransitionPlan<'_> {
                     u32::try_from(row.continuation_inputs().len())
                         .map_err(|_| planner_capacity_error("pending-Vis continuation input run exhausted"))?
                 );
-                if let Some(previous) = members.insert(member.origin, row.clone()) {
+                let key = self.pending_vis_member_key(member.origin, Some(row.base_owner()))?;
+                if let Some(previous) = members.insert(key, row.clone()) {
                     if previous.id() != row.id() {
                         return Err(planner_error("a pending-Vis occurrence has conflicting response-row identities"));
                     }
@@ -888,6 +910,24 @@ impl StaticTransitionPlan<'_> {
     /// Resolve a response owner's complete returned-Vis K-context fixpoint.
     /// Relay and derived successors remain members of the same protocol;
     /// derived successors keep their existing response-row identities.
+    /// The address of a pending-Vis member copy emitted under `owner`: its
+    /// origin and emission root. With no defining owner the address is the
+    /// shared one, as for every Predeclared and Fusion root.
+    pub(in crate::cranelift_backend) fn pending_vis_member_key(
+        &self,
+        origin: StaticOriginId,
+        owner: Option<super::ContinuationEmissionOwner>,
+    ) -> Result<PendingVisMemberKey, CraneliftBackendError> {
+        let root = match owner {
+            Some(owner) => match self.continuation_emission_root(owner)? {
+                super::ContinuationEmissionOwner::ClosureArgument(id) => PendingVisMemberRoot::ClosureArgument(id),
+                _ => PendingVisMemberRoot::Shared,
+            },
+            None => PendingVisMemberRoot::Shared,
+        };
+        Ok(PendingVisMemberKey { origin, root })
+    }
+
     pub(in crate::cranelift_backend) fn returned_vis_protocol(
         &self,
         owner: &StaticResponseContinuation,
