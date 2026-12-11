@@ -235,10 +235,9 @@ placing `x` before the first element it is `le`, and `sort` folds `insert` over
 the input. Both recursions are **structural** on the list argument
 (SCT-terminating on the `Cons`-tail measure, no fuel), so the
 `declare_recursive_group` termination gate admits them (the same posture as
-landed `take`/`drop`/`nth`). Merge sort is a lawful alternative but its
-termination rests on a size measure over the split, not plain structural descent
-— deferred as a fast-follow if wanted; insertion sort is the minimal SCT-clean
-choice for the capstone.
+`take`/`drop`/`nth`). Insertion sort remains the `Data.Collections.Derived`
+reference. The separate merge sort in §3.8 recurses on fuel rather than
+requiring the termination checker to recognize that each half is shorter.
 
 ### 3.7 The verdict-flips (AC4)
 
@@ -261,6 +260,104 @@ Bool`:
 A masked postulate (closing a sort law with `Axiom`) is a non-empty
 `trusted_base_delta` (AC2), rejected by the delta gate — the CAT-1/CAT-2 two-arm
 net (honest → conversion / masked-`Axiom` → delta-gate → `Bottom`).
+
+### 3.8 Stable merge sort
+
+`Algorithm.Sorting.MergeSort` supplies a stable list sort for clients such as
+`sort` and `uniq`, and a two-run merge for clients with sorted inputs. It does
+not replace or change `Data.Collections.Derived.sort`. The catalog
+implementation and its Completion laws are owed by the Foundation child.
+
+```ken
+pub fn merge (a : Type) (le : a → a → Bool)
+    (xs : List a) (ys : List a) : List a
+
+pub fn merge_sort (a : Type) (le : a → a → Bool) (xs : List a) : List a
+```
+
+`le x y` means that `x` may precede `y`. If either input to `merge` is empty,
+return the other unchanged. Otherwise compare the two heads `x` and `y`. If
+`le x y` is `True`, emit `x` and advance only the left input; if it is `False`,
+emit `y` and advance only the right input. In particular, when both directions
+are `True`, the left head wins. `merge` is total on arbitrary lists; it does not
+check sortedness or repair an unordered input.
+
+`merge_sort` starts with fuel equal to the input length. At zero fuel, use
+`Derived.sort` on the current list. At positive fuel, return an empty or
+singleton list unchanged. For a list of length `n ≥ 2`, split at `⌊n/2⌋` into
+a contiguous prefix and suffix, sort each at one less fuel, and merge with the
+sorted prefix on the left. The fuel worker, halving and dropping helpers are
+private; no `Derived` export changes.
+
+The fallback is reached at the public entry for empty input, where the
+reference sort returns empty. For nonempty input, each call has positive fuel
+at least as large as its current length: a split produces two nonempty lists
+of length at most `n − 1`. Thus no nonempty public sort runs insertion sort.
+Each split level takes linear list work and at most a linear number of
+comparisons across its sublists; halving gives `O(n log n)` list work and
+comparisons for `n ≥ 2`. This is an algorithmic bound, not a wall-clock or
+stack guarantee for a particular evaluator or comparator.
+
+#### Completion laws
+
+These are the three public laws required for completion. `is_sorted`, `Perm`,
+`list_append` and the reference `sort` are from `Data.Collections.Derived`.
+
+```ken
+pub theorem merge_sorted
+      (a : Type)
+      (le : a → a → Bool)
+      (total : (x : a) → (y : a) → IsTrue (bool_or (le x y) (le y x)))
+      (xs : List a)
+      (ys : List a)
+      (sx : is_sorted a le xs)
+      (sy : is_sorted a le ys)
+    : is_sorted a le (merge a le xs ys)
+
+pub theorem merge_perm
+      (a : Type)
+      (le : a → a → Bool)
+      (xs : List a)
+      (ys : List a)
+      (eqf : a → a → Bool)
+    : Perm a eqf (list_append a xs ys) (merge a le xs ys)
+
+pub theorem merge_sort_agrees
+      (a : Type)
+      (le : a → a → Bool)
+      (total : (x : a) → (y : a) → IsTrue (bool_or (le x y) (le y x)))
+      (transitive : (x : a)
+        → (y : a)
+        → (z : a)
+        → Equal Bool (le x y) True
+        → Equal Bool (le y z) True
+        → Equal Bool (le x z) True)
+      (xs : List a)
+    : Equal (List a) (merge_sort a le xs) (sort a le xs)
+```
+
+- `merge_sorted` lets a client merge two ordered runs and use the result as an
+  ordered run again. It needs totality and both input proofs, not transitivity.
+- `merge_perm` lets a client carry occurrence counts through merge, including
+  duplicates. It holds for any counting comparator `eqf`; neither sortedness
+  nor laws on `le` or `eqf` are premises.
+- `merge_sort_agrees` lets a client transport the reference sort's laws to the
+  faster sort. Under exactly the totality and transitivity premises of
+  `stable_class for sort`, the results are equal as lists, not just by counts.
+  Thus the relative order of distinct payloads with equivalent keys is
+  preserved; no antisymmetry or payload equality test is required.
+
+The checked design for the agreement law inducts on fuel. At zero fuel both
+sides use the reference sort. At a split, merging the two reference-sorted
+halves gives the reference sort of their append, which is the original list.
+This proof does not depend on showing that the public fuel bound is sufficient.
+The catalog child must check all three proofs without adding a trusted identity
+or changing `Derived`, the surface language, or the kernel.
+
+The [companion seed][merge-sort-seed] separates ascending order, stable payload
+order, and duplicate retention. It also includes a direct left-tie merge.
+
+[merge-sort-seed]: ../../conformance/stdlib/collections/seed-merge-sort.md
 
 ## 4. D3 — The view abstraction
 
