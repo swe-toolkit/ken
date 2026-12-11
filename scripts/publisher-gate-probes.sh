@@ -124,7 +124,7 @@ release_merge_lock|probe 8b (a released lock is acquirable from another worktree
 list_ci_runs_for_head|probe 13 (run selection, through a stubbed gh)
 classify_tested_run|probe 13 (current, stale, pending, and each fail-closed refusal)
 git_fetch_retry|probe 20 (a fetch that fails then succeeds is retried; five failures give up)
-stale_base_disjoint|probe 19 (disjoint merges; overlap, build path, non-ancestor base, wrong tested tree and the off switch refuse)
+stale_base_disjoint|probe 19 (disjoint merges; overlap, build path, inventories, non-ancestor base, wrong tested tree and the off switch refuse)
 retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
 drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the latest run's and other workflows' are kept)
@@ -185,6 +185,7 @@ CHK
 }
 
 build_sandbox() {
+  local candidate_path="${1:-content.txt}"
   rm -rf "$SANDBOX/origin.git" "$SANDBOX/clone" "$SANDBOX/ctl" "$SANDBOX/advancer"
   mkdir -p "$SANDBOX/ctl"
   git init -q --bare "$SANDBOX/origin.git"
@@ -206,13 +207,11 @@ build_sandbox() {
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/advancer"
   ln -sfn "$SANDBOX/advancer" "$SANDBOX/ctl/advancer"
 
-  # The candidate branch: one commit changing content, pushed to the sandbox origin.
-  ( cd "$SANDBOX/clone"
-    git checkout -q -B candidate origin/main
-    echo candidate > content.txt
-    git add -A && git -c user.email=p@x -c user.name=p commit -q -m "candidate change"
-    git push -q origin candidate
-    git checkout -q main ) >/dev/null 2>&1
+  # The candidate branch: one changed path, pushed to the sandbox origin.
+  ( cd "$SANDBOX/clone" && git checkout -q -B candidate origin/main &&
+    mkdir -p "$(dirname "$candidate_path")" && echo candidate > "$candidate_path" &&
+    git add -A && git -c user.email=p@x -c user.name=p commit -q -m "candidate change" &&
+    git push -q origin candidate && git checkout -q main ) >/dev/null 2>&1 || return
   rm -rf "$SANDBOX/seed"
 }
 
@@ -872,6 +871,23 @@ build_sandbox; advance_main .github/workflows/ci.yml ci
 out="$(disjoint_case)"
 if grep -q 'DISJOINT=no a workspace-wide build path changed: .github/workflows/ci.yml' <<<"$out"; then ok "main changed CI config: retest"; else bad "CI config change accepted: $out"; fi
 
+head_ "Probe 19b -- selector inventories refuse stale-base disjoint publication"
+for inventory in scripts/ci-read-sets.tsv scripts/ci-workspace-consumers.tsv scripts/ci-read-audit-untraced.tsv; do
+  for side in candidate main; do
+    candidate_path=content.txt; main_path=other.txt
+    if [ "$side" = candidate ]; then candidate_path="$inventory"; else main_path="$inventory"; fi
+    if ! build_sandbox "$candidate_path" || ! advance_main "$main_path" landed; then
+      bad "could not create disjoint fixture ($side changes $inventory)"
+      continue
+    fi
+    out="$(disjoint_case)"
+    if grep -Fxq "DISJOINT=no a workspace-wide build path changed: $inventory " <<<"$out"; then
+      ok "$side changes $inventory: retest even though disjoint"
+    else
+      bad "$side changes $inventory: expected global-path refusal, got $out"
+    fi
+  done
+done
 
 echo
 echo "=== Probe 20 -- a transiently failing fetch is retried, a persistent one is not hidden"

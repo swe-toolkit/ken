@@ -29,8 +29,8 @@ Behavior:
     default 3). A contended merge lock is waited for up to
     PUBLISHER_LOCK_WAIT_S (default 900s), so two publishers can run at once.
 
-There is no post-merge CI run on main; this pre-merge check replaces it.
-The script returns after the merge command succeeds.
+The pre-merge check authorizes the merge. A separate main push backstop
+checks the landed tree; this script does not wait for that run.
 USAGE
 }
 
@@ -639,11 +639,11 @@ Investigate before retrying."
 }
 
 # ---------------------------------------------------------------------------
-# TESTED-BASE GATE (operator, 2026-10-26). CI no longer runs on main after a
-# merge, so the pre-merge run is the only CI the landed tree gets. A green run
-# is therefore authorization only if it tested THIS merge: a merge commit whose
-# first parent is the origin/main tip we are about to merge onto and whose
-# second parent is the routed head.
+# TESTED-BASE GATE (operator, 2026-10-26). The main push backstop checks the
+# landed tree after publication; it does not authorize the merge. Normally a
+# green PR run authorizes only THIS merge: a merge commit whose first parent is
+# the origin/main tip we are about to merge onto and whose second parent is the
+# routed head. The stale-base disjoint gate below handles the exception.
 #
 # Each run records that commit in its `ci-tested-tree` artifact
 # (scripts/ci-tested-merge.py, recorded from the checked-out HEAD). This reads
@@ -781,22 +781,22 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
 #      tested base, recomputed here (the stale run tested THIS candidate);
 #   4. the paths changed tested_base..origin/main and the candidate's own
 #      paths (merge-base..head) do not intersect;
-#   5. neither side touches a workspace-wide build path (root Cargo files,
-#      the toolchain pin, .cargo/, .github/): those change every crate's
-#      build without sharing a path with it.
+#   5. neither side touches a workspace-wide input: root Cargo files, the
+#      toolchain pin, .cargo/, .github/, or the selector/read-audit inventories.
+#      These can change how CI builds, selects or audits path-disjoint code.
 #
 # The caller has already built the merge result on the current origin/main
 # under the lock (fresh_result_gate), so the squash is known to apply cleanly.
 #
-# ⚠ ACCEPTED RESIDUAL, by the operator's decision: path-disjoint changes can
-#   still interact semantically (a caller on main of an API the candidate
-#   changes in another file). The landed tree had no CI of its own. Every
-#   merge taken this way says so in its squash body, so the first main-only
-#   defect can be traced to one; that defect is the trigger to set
-#   PUBLISHER_DISJOINT_MERGE=0 and return to serial retesting.
+# ACCEPTED RESIDUAL, by the operator's decision: path-disjoint changes can
+# still interact semantically (a caller on main of an API the candidate changes
+# in another file). The main push backstop checks that combination only after
+# landing. The squash body records the use of this path so a main-only defect
+# can be traced to it; such a defect is the trigger to set
+# PUBLISHER_DISJOINT_MERGE=0 and return to serial retesting.
 # ---------------------------------------------------------------------------
 disjoint_detail=""
-DISJOINT_GLOBAL_PATHS_RE='^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|\.github/)'
+DISJOINT_GLOBAL_PATHS_RE='^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|\.github/|scripts/(ci-read-sets|ci-workspace-consumers|ci-read-audit-untraced)\.tsv$)'
 
 stale_base_disjoint() {
   local tested="$1" current="$2" tree="$3"
@@ -1289,9 +1289,9 @@ while :; do
   #
   #   So re-derive the merge result on a freshly fetched origin/main and run
   #   origin/main's checker on it, under the lock, immediately before merging.
-  #   Then require that the green run tested exactly that base and head
-  #   (classify_tested_run): with no post-merge run on main, this is the only
-  #   CI the landed tree gets.
+  #   Then require a green run for that base and head (classify_tested_run),
+  #   unless the stale-base disjoint gate below permits the older base. The
+  #   main push backstop runs after landing, not as pre-merge evidence.
   acquire_merge_lock
   # ⛔ RE-CHECK THE FREEZE HERE, not only at startup -- @librarian QA.
   #    The startup `refuse_if_frozen` runs BEFORE the lock and, on the normal
