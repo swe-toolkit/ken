@@ -43,27 +43,44 @@ reports that N0001 refusal. A later planner invariant must not replace it.
 
 ## Acceptance
 
-- **AC-0 (Architect).** Rule where the precedence goes:
-  - either the disposition and aggregate builders short-circuit to the
-    stored refusal;
-  - or the `PlannerInvariant` sites check `static_response_infeasible`
-    first.
-
-  Also name a witness reachable on the successor base (`add8551d8`, or
-  its handed-off exact SHA).
-- **AC-1.** The witness configuration reports the stored N0001 refusal
-  verbatim, not the schema invariant.
-- **AC-2.** Mutation: remove the precedence. The witness must return to
-  the planner invariant, and a restore must turn it green.
+- **AC-0 (Architect), ruled `evt_jw18pdj90e36`.** Neither framed option.
+  One choke point where planning errors leave the planner, gated on
+  re-derivation:
+  - `SsaInfeasible::refusal()` carries the text of core.rs:3141; migrate
+    core.rs:3141 and units.rs:2408 onto it.
+  - `stored_response_refusal_precedence(error)` returns the stored refusal
+    only for a `PlannerInvariant` error, and only when the stored
+    infeasibility re-derives exactly; otherwise it returns `error`.
+  - It applies at exactly two exits: the `finish` tail after
+    `install_static_response_context_plan` (construction.rs), and
+    `validate_direct_rebuild` (static_transition.rs:1211).
+  - **Witness:** no organic witness exists on `add8551d8`. A thread-local
+    test-support hook in `px8-ds-test-support` forces the infeasibility in
+    both derivations; the program is `px10_answer_live`.
+- **AC-1 precondition, measured before any precedence edit.** With the hook
+  armed and no precedence, the witness fails with `PlannerInvariant`
+  (N0003). If it compiles, or fails with another cause, STOP to the
+  Architect.
+- **AC-1.** With precedence, the witness reports N0001 with exactly
+  `compile-time response specialization is infeasible at
+  StaticOriginId(<n>): forced response-plane infeasibility (test support)`,
+  asserted against a literal.
+- **AC-2.** Mutations, each green again on restore: (m1) the helper
+  returns `error`, and the witness returns to the precondition invariant;
+  (m2) the re-derivation gate is deleted, and a phase-A-only hook row flips
+  from the invariant to N0001.
 - **AC-3.** CI is green.
 
 ## Stop conditions
 
-- The precedence changes the outcome of a plan that has no stored
-  infeasibility.
+- Any change in outcome, artifact or diagnostic for a plan with
+  `static_response_infeasible == None`. Report the targeted native suites
+  byte-identical.
+- Residual, not in scope: a `PlannerInvariant` raised in lowering before
+  core.rs:3141. A measured case is a new node.
 
 Checks: 4 fired: the function, the field and the invariant text exist on
-main at responses.rs:3923/3944 and aggregates.rs:5805. The witness
-configuration is not on main, so the node stays a draft that depends on
-LET-SOURCE, and AC-0 asks for a witness reachable on main. 8 fired: AC-1
+main at responses.rs:3923/3944 and aggregates.rs:5805. AC-0 is ruled
+on the successor base; the forced witness replaces the D5 configuration,
+which needs a compiler mutation. 8 fired: AC-1
 names the refusal text, not the absence of the invariant.
