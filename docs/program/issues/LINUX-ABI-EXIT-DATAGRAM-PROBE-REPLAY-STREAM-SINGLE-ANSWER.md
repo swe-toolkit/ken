@@ -1,7 +1,7 @@
 ---
 id: LINUX-ABI-EXIT-DATAGRAM-PROBE-REPLAY-STREAM-SINGLE-ANSWER
 title: "Under the replay policy, the datagram_probe responder sends two frames on a stream request (the previous answer, then the current one); the client reads one 9-byte frame, drops the replayed id and exits 75 after a stream fallback. Replay affects datagram requests only, so every stream reply carries exactly one frame"
-status: ready
+status: merged
 owner: foundation
 size: S
 tier: T2
