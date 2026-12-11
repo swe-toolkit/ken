@@ -49,9 +49,10 @@ base, stop and report the mismatch; do not build around it.
 
 - **AC-0 (Architect).** Rules the home and confirms the lexicographic
   order is the one the `sort` client needs.
-- **AC-1.** Checked rows: `[0x61]` <= `[0x61, 0x00]`, `[0x61, 0xff]` is
-  not <= `[0x62]`, the empty string is <= every string, and `0x80` is
-  above `0x7f` (unsigned). A refused twin with `0x80` below `0x7f` fails.
+- **AC-1.** Checked rows: `[0x61]` <= `[0x61, 0x00]` (prefix),
+  `[0x61, 0xff]` <= `[0x62]` (the first differing byte decides), the
+  empty string is <= every string, and `0x80` is above `0x7f`
+  (unsigned). A refused twin with `0x80` below `0x7f` fails.
 - **AC-2.** `trusted_base()` is the same identity set before and after,
   and the four laws are kernel-checked fields, not `Axiom`.
 

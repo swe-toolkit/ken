@@ -67,10 +67,10 @@ base, stop and report the mismatch; do not build around it.
 ## Scope
 
 A new spec 50-stdlib chapter, or a section of the chapter that owns
-`Derived` sort (the Spec author chooses), with the operations of all
-five laws and the `Completion laws` list. The catalog package delivers
-`merge`, `merge_sort` and laws 1-3. Laws 4 and 5, with their
-operations, are this lane's next WPs. No `Derived` law, kernel or
+`Derived` sort (the Spec author chooses), stating `merge`,
+`merge_sort` and their operations with `Completion laws` 1-3 only. The
+catalog package delivers the same. Laws 4 and 5, with their operations,
+are this lane's next WPs; this cut declares nothing for them. No `Derived` law, kernel or
 surface change.
 
 ## Acceptance
