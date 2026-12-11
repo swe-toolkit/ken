@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT
 title: "Once RT-NATIVE-BRACKET-BIND-PERFORMED-SCRUTINEE lands, line_service passes erasure and its native-build stops at N0001 in closure-argument lowering. Lower that closure argument so line_service native-builds, or reaches its next first error, with no kernel, surface or runtime representation change"
-status: ready
+status: merged
 owner: runtime
 size: L
 tier: T1

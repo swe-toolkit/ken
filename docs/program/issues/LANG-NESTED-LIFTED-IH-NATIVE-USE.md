@@ -131,6 +131,9 @@ change.
     `b123622bb`);
   - the end-to-end wrong-element (fixed-case) mutation on r3in
     `-- alpha beta`, predicted 33 against 17.
+- **Increment B carry** (Architect `evt_255sps7ckmm8a`, on SOURCE-SELECTOR
+  `95215f6cf`): the borrowed ABI decode is duplicated in `joins.rs` and
+  `source.rs`. Increment B factors it into one site.
 - **Ownership of increment B** (Steward, on D2). Language builds both
   increments on this WP, native lowering half included. Runtime QA
   reviews the ken-runtime native lowering half (the guard and the

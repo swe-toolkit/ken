@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-NONTAIL-IH-RETURNING-CALL
 title: "A carried induction hypothesis used in non-tail position (the argument of a fold-rebuilt floor ITree::Vis, px10 argv_pipe origin 1714/1720) is refused closed by LIFTED-IH C at core.rs:16322, because native lowering can only jump back to the loop. Give the recursor a callable target so a non-tail IH use becomes a call that returns, with tail position judged against the recorded entry continuation"
-status: ready
+status: active
 owner: language
 size: M
 tier: T1
