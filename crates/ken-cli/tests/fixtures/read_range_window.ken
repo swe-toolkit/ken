@@ -1,11 +1,10 @@
 program capabilities FS AFull
 
 -- Reads octets 1..10 of input.bin with readRange and prints the result and
--- every chunk the step saw, as `offset:octets`. An argument starting with
--- `s` uses a 4-octet buffer, smaller than the range; any other argument uses
--- a 16-octet buffer. An argument starting with `z` reads zero octets at
--- offset 1 instead.
-
+-- every chunk the step saw, as `offset:octets`. The argument's first letter
+-- picks the buffer's capacity against the 9-octet range: `s` 4, `m` 8 (one
+-- under), `e` 9 (equal), `p` 10 (one over), anything else 16. An argument
+-- starting with `z` reads zero octets at offset 1 instead.
 import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
@@ -62,7 +61,9 @@ proc note_chunk
               Bytes
               (bytes_concat
                 seen
-                (bytes_concat (t " ") (bytes_concat (decimal offset) (bytes_concat (t ":") octets)))))
+                (bytes_concat
+                  (t " ")
+                  (bytes_concat (decimal offset) (bytes_concat (t ":") octets)))))
       })
 
 fn report (ended : Result (ReadRangeError Unit) (ReadRangeEnd Bytes)) : Bytes =
@@ -103,13 +104,27 @@ fn opened (outcome : Result ResourceError (ResourceBracketResult Unit Bytes)) : 
     Ok bracket ↦ ResourceBodyOk Unit Bytes (bracket_line bracket (t "buffer failed"))
   }
 
+fn capacity_for (first : Int) : Int =
+  match eq_int first (115 : Int) {
+    True ↦ (4 : Int);
+    False ↦
+      match eq_int first (109 : Int) {
+        True ↦ (8 : Int);
+        False ↦
+          match eq_int first (101 : Int) {
+            True ↦ (9 : Int);
+            False ↦
+              match eq_int first (112 : Int) {
+                True ↦ (10 : Int);
+                False ↦ (16 : Int)
+              }
+          }
+      }
+  }
+
 fn capacity (mode : Bytes) : Int =
   match bytes_at mode (0 : Int) {
-    Some first ↦
-      match eq_int (uint8_to_int first) (115 : Int) {
-        True ↦ (4 : Int);
-        False ↦ (16 : Int)
-      };
+    Some first ↦ capacity_for (uint8_to_int first);
     None ↦ (16 : Int)
   }
 
@@ -140,7 +155,10 @@ fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes 
     Ok bracket ↦ bracket_line bracket (t "open failed")
   }
 
-proc main (input : ProcessInput) (caps : ProgramCaps AFull) : HostIO AFull ExitCode visits [FS, Console] =
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
   match caps {
     ProgramCaps.MkProgramCaps cap ↦
       match input {

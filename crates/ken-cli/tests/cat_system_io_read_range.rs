@@ -125,6 +125,34 @@ fn range_within_buffer_completes_with_its_only_chunk() {
     assert_eq!(read_range(TEN, false, false), "complete 1:bcdefghij\n");
 }
 
+/// SOURCE: AC-0 R2 bound, at the capacity's neighbours.
+/// MEASURED: the 9-octet range through an 8-octet buffer (`m`), one under the
+/// range, and through a 10-octet buffer (`p`), one over, with the 9-octet
+/// buffer (`e`) between them.
+/// CLAIMED: one octet short of the range ends `ReadRangeShort` at
+/// offset + capacity with the capacity's octets; a buffer equal to or one
+/// over the range completes with the whole range in one chunk (durable
+/// invariant). A bound one larger than the first remainder reads the ninth
+/// octet and completes the one-under row.
+/// GAP: one read per request here; the forced short rows cover the
+/// remaining-count path.
+#[test]
+fn buffer_one_under_the_range_ends_short_after_its_capacity() {
+    assert_eq!(run_fixture(TEN, "minus", false), "short 9 1:bcdefghi\n");
+}
+
+/// The equal neighbour of the row above: same claim and promise class.
+#[test]
+fn buffer_equal_to_the_range_completes_in_one_chunk() {
+    assert_eq!(run_fixture(TEN, "equal", false), "complete 1:bcdefghij\n");
+}
+
+/// The one-over neighbour of the rows above: same claim and promise class.
+#[test]
+fn buffer_one_over_the_range_completes_in_one_chunk() {
+    assert_eq!(run_fixture(TEN, "plus", false), "complete 1:bcdefghij\n");
+}
+
 /// SOURCE: AC-0 EOF policy.
 /// MEASURED: the 9-octet range over a 5-octet file through a 16-octet buffer.
 /// CLAIMED: end of file before the range's end is the `ReadRangeEof` result
