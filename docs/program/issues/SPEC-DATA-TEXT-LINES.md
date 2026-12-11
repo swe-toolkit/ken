@@ -34,7 +34,7 @@ and `uniq` read lines through the same split.
 Treat anchors as perishable. If a settled input is false on the landed
 base, stop and report the mismatch; do not build around it.
 
-## Completion laws (proposed; the Spec author rules the final list)
+## Completion laws (ruled at AC-0, `evt_13a8hx5cfk8qv`)
 
 1. `lines_concat`: joining the records reproduces the input.
 2. `line_count_newlines`: the line count equals the number of `0x0a`
@@ -45,6 +45,10 @@ base, stop and report the mismatch; do not build around it.
 4. `head_prefix`: `head n` is a prefix of the input that contains
    `min n (line count)` newlines and ends at one, unless it is the whole
    input.
+5. `head_chunked`: `head_step` over `a`, then over `b` at the newlines
+   still owed, emits `head n (a ++ b)`. The `head` client reads chunks
+   and stops at n lines, so streaming head is in this cut (Steward
+   `evt_7jv51wneecnnx`).
 
 ## Acceptance
 
