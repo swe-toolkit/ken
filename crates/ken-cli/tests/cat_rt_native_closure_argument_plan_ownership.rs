@@ -1,10 +1,12 @@
-//! RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-PLAN-OWNERSHIP slice 1.
+//! RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-PLAN-OWNERSHIP slice 1 and
+//! RT-NATIVE-CLOSURE-ARGUMENT-RESPONSE-FAMILY-OWNERSHIP (slice 2).
 //!
-//! The continuation families of a declaration replaced by closure-argument
-//! specializations are re-issued once per specialization. Both sentinels,
-//! line_service and supervisor, still refuse with the LSCA text; these rows
-//! observe WHICH plan family refuses, which the text cannot show, and the
-//! capture-run projection of the static formal their continuations carry.
+//! The continuation and response families of a declaration replaced by
+//! closure-argument specializations are issued once per specialization.
+//! Both sentinels, line_service and supervisor, still refuse with the LSCA
+//! text; these rows observe WHICH plan family refuses, which the text cannot
+//! show, the capture-run projection of the static formal their continuations
+//! carry, and the response and bracket rows each specialization is issued.
 
 #![cfg(target_os = "linux")]
 
@@ -14,19 +16,19 @@ use ken_runtime::boundary_resource_profile::{
     BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
     RuntimeResourceLimitsV2,
 };
-use ken_runtime::StaticFormalRunObservation;
+use ken_runtime::{ClosureArgumentResponseRowObservation, StaticFormalRunObservation};
 
 const LSCA_REFUSAL: &str = concat!(
     "an occurrence in decl:native-program::run_actions has a plan owned per ",
     "declaration, which a closure-argument specialization does not own"
 );
 
-/// The families slice 1 leaves unowned. The first refusal on a sentinel
-/// plan must come from one of them once the continuation families are
-/// re-issued.
-const UNOWNED_FAMILIES: [&str; 5] = [
-    "responses.static_response_continuations",
-    "responses.bracket_rows",
+/// The families slices 1 and 2 leave unowned. The first refusal on a
+/// sentinel plan must come from one of them once the continuation and
+/// response families are issued per specialization. K-call placement
+/// refuses under the checked-IH transport family it feeds.
+const UNOWNED_FAMILIES: [&str; 4] = [
+    "aggregates.checked_ih_environment_transports",
     "aggregates.recursive_residual_dispositions",
     "aggregates.per_emitter_materializations",
     "aggregates.unclassified_materializations",
@@ -34,6 +36,11 @@ const UNOWNED_FAMILIES: [&str; 5] = [
 
 /// The families slice 1 re-issues, plus proof authorization, which reads
 /// them. Without the re-issue one of these refuses first.
+/// The response families slice 2 issues per specialization. Neither may
+/// refuse a plan once they are.
+const RESPONSE_FAMILY: &str = "responses.static_response_continuations";
+const BRACKET_FAMILY: &str = "responses.bracket_rows";
+
 const CONTINUATION_FAMILIES: [&str; 6] = [
     "continuations.specializations",
     "continuations.calls",
@@ -70,14 +77,18 @@ struct Observed {
     refusal: String,
     families: Vec<&'static str>,
     runs: Vec<StaticFormalRunObservation>,
+    rows: Vec<ClosureArgumentResponseRowObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
-/// source, and return the build's refusal with the families and static
-/// formal runs observed while planning it.
+/// source, and return the build's refusal with the families, static formal
+/// runs and response rows observed while planning it.
 fn build(example: &str, suppress_reissue: bool) -> Observed {
     let path = repository().join(format!("examples/{example}/{example}.ken"));
-    let source = std::fs::read_to_string(&path).unwrap();
+    build_source(example, &std::fs::read_to_string(&path).unwrap(), suppress_reissue)
+}
+
+fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -88,19 +99,21 @@ fn build(example: &str, suppress_reissue: bool) -> Observed {
             .spawn_scoped(scope, || {
                 let run = || {
                     ken_runtime::with_static_formal_run_observations(|| {
-                        ken_runtime::with_closure_argument_owner_refusal_families(|| {
-                            ken_cli::build_native_program_with_roots(
-                                &source,
-                                ken_cli::SourceFormat::Ken,
-                                &roots,
-                                "native-program",
-                                artifacts.path(),
-                                profile(),
-                            )
+                        ken_runtime::with_closure_argument_response_row_observations(|| {
+                            ken_runtime::with_closure_argument_owner_refusal_families(|| {
+                                ken_cli::build_native_program_with_roots(
+                                    source,
+                                    ken_cli::SourceFormat::Ken,
+                                    &roots,
+                                    "native-program",
+                                    artifacts.path(),
+                                    profile(),
+                                )
+                            })
                         })
                     })
                 };
-                let ((built, families), runs) = if suppress_reissue {
+                let (((built, families), rows), runs) = if suppress_reissue {
                     ken_runtime::with_suppressed_closure_argument_continuation_reissue(run)
                 } else {
                     run()
@@ -114,7 +127,7 @@ fn build(example: &str, suppress_reissue: bool) -> Observed {
                     0,
                     "{example}: a refused build leaves no artifact"
                 );
-                Observed { refusal, families, runs }
+                Observed { refusal, families, runs, rows }
             })
             .unwrap()
             .join()
@@ -163,6 +176,17 @@ fn assert_moved(example: &str) {
         "{example}: a continuation family refused: {:?}",
         reissued.families
     );
+    assert!(
+        reissued.families.iter().all(|family| *family != RESPONSE_FAMILY && *family != BRACKET_FAMILY),
+        "{example}: a response family refused: {:?}",
+        reissued.families
+    );
+    // No response or bracket row is left owned by the replaced declaration,
+    // and the owner law admits every row it was issued.
+    for row in &reissued.rows {
+        assert!(!row.root_is_replaced_declaration, "{example}: {row:?}");
+        assert_eq!(row.owner_refusal, None, "{example}: {row:?}");
+    }
 
     // The static formal the continuations hold across a suspension crosses
     // as its capture run, in the specialization's own entry coordinates.
@@ -191,12 +215,12 @@ fn assert_moved(example: &str) {
     );
 }
 
-// Transition sentinel, named for the slice-1 boundary. MEASURED: the plan
-// family recorded at each closure-argument owner refusal while line_service
-// builds, with and without the continuation re-issue, and the entry positions
-// each static formal `next` projects to. CLAIMED: slice 1
-// re-issues the continuation families per specialization, so the first
-// refusal moves to a family slices 2 and 3 own, and the static formal
+// Transition sentinel, named for the slice-1 and slice-2 boundary. MEASURED:
+// the plan family recorded at each closure-argument owner refusal while
+// line_service builds, with and without the continuation re-issue, and the
+// entry positions each static formal `next` projects to. CLAIMED: slices 1
+// and 2 issue the continuation and response families per specialization, so
+// the first refusal moves to a family slice 3 owns, and the static formal
 // crosses as its capture run. THE GAP: the LSCA text is identical for every
 // family; only the recorded family distinguishes them. Retired when slice 3
 // re-issues the last unowned family and the sentinel stops refusing.
@@ -209,4 +233,136 @@ fn line_service_refusal_moves_past_continuation_families() {
 #[test]
 fn supervisor_refusal_moves_past_continuation_families() {
     assert_moved("supervisor");
+}
+
+/// One declaration, `run_actions`, takes a static closure argument `next` and
+/// is called with two different closures, so two closure-argument
+/// specializations replace it. Its body performs a bracketed effect whose
+/// response continuation it owns, which gives each specialization both a
+/// response row and a marked bracket row.
+const TWO_SPECIALIZATION_BRACKET: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+proc run_actions
+      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match actions {
+    Nil ↦ next MkUnit;
+    Cons _ rest ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer
+          AFull
+          Unit
+          Unit
+          (16 : Int)
+          (λbuffer.
+            host_bind
+              AFull
+              (Result ResourceError BufferSpan)
+              (ResourceBodyResult Unit Unit)
+              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (λanswer.
+                match answer {
+                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Err _ ↦
+                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                })))
+        (λ_. run_actions rest next)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦
+          run_actions
+            (Cons Unit MkUnit (Nil Unit))
+            (λ_. host_pure AFull ExitCode ExitCode.Success);
+        Cons _ _ ↦
+          run_actions
+            (Cons Unit MkUnit (Nil Unit))
+            (λ_. host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8)))
+      }
+  }
+"#;
+
+fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentResponseRowObservation> {
+    observed.rows.iter().filter(|row| row.family == family).collect()
+}
+
+fn assert_issued_per_specialization(family: &str) {
+    let label = "two-specialization bracket";
+    let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
+    assert!(
+        issued.families.iter().all(|refused| *refused != RESPONSE_FAMILY && *refused != BRACKET_FAMILY),
+        "{label}: a response family refused: {:?}",
+        issued.families
+    );
+    let rows = rows_of(&issued, family);
+    let roots = rows
+        .iter()
+        .map(|row| row.root_specialization.unwrap_or_else(|| panic!("{label}: a row not rooted at a specialization: {row:?}")))
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(roots.len() >= 2, "{label}: {family} needs two specializations of one owner: {rows:?}");
+    assert_eq!(roots.len(), rows.len(), "{label}: one {family} row per specialization: {rows:?}");
+    let ids = rows.iter().map(|row| row.id).collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), rows.len(), "{label}: {family} identities are per specialization: {rows:?}");
+    let replaced = rows[0].root_replaced_owner.expect("a specialization replaces an owner");
+    for row in &rows {
+        // The root is the specialization; the replaced owner is provenance.
+        assert_eq!(row.root_replaced_owner, Some(replaced), "{label}: {row:?}");
+        assert!(!row.root_is_replaced_declaration, "{label}: {row:?}");
+        assert_eq!((row.effect_source_owner, row.operation_source_owner), (replaced, replaced), "{label}: {row:?}");
+        assert_eq!(row.owner_refusal, None, "{label}: the owner law admits {row:?}");
+    }
+
+    // Revert control: without the per-specialization issue, the same family
+    // holds one row owned by the replaced declaration, which the owner law
+    // refuses for that declaration.
+    let reverted = build_source(label, TWO_SPECIALIZATION_BRACKET, true);
+    let rows = rows_of(&reverted, family);
+    assert!(!rows.is_empty(), "{label}: no {family} row without the re-issue");
+    for row in &rows {
+        assert!(row.root_is_replaced_declaration, "{label}: {row:?}");
+        assert_eq!(row.root_specialization, None, "{label}: {row:?}");
+        assert_eq!(row.owner_refusal, Some(replaced), "{label}: {row:?}");
+    }
+}
+
+// Durable invariant (slice 2, AC-1a). MEASURED: the static response rows
+// response phase B installs for a declaration two closure-argument
+// specializations replace, each derived from its own specialization's
+// demand, and the owner law's verdict on each. CLAIMED: every such row is
+// rooted at its own specialization with its own identity, the replaced
+// declaration is provenance only, and the owner validator admits it. THE
+// GAP: the build still refuses later, in an aggregate family, so the rows
+// are observed at installation rather than in an emitted artifact.
+#[test]
+fn response_rows_are_issued_once_per_closure_argument_specialization() {
+    assert_issued_per_specialization(RESPONSE_FAMILY);
+}
+
+// Durable invariant (slice 2, AC-1a), as above for the marked bracket rows:
+// each specialization binds its own bracket region.
+#[test]
+fn bracket_rows_are_issued_once_per_closure_argument_specialization() {
+    assert_issued_per_specialization(BRACKET_FAMILY);
 }

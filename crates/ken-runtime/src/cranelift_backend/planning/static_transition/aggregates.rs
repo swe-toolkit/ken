@@ -6820,6 +6820,18 @@ pub(in crate::cranelift_backend::planning::static_transition) fn build_k_call_pl
                     plan, body, source.producer_result_origin(),
                 )?
             {
+                // K-call placement is not re-issued per closure-argument
+                // specialization: every per-S copy shares the source origins
+                // this geometry reads, so a transport whose source or
+                // destination is ClosureArgument-rooted refuses by name.
+                plan.refuse_closure_argument_rooted(
+                    source.emission_owner(),
+                    super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+                )?;
+                plan.refuse_closure_argument_rooted(
+                    candidate.emission_owner(),
+                    super::closure_arguments::ClosureArgumentOwnerFamily::CheckedIhEnvironmentTransports,
+                )?;
                 let decision = KCallPlacement::Transported {
                     destination: ContinuationEmissionOwner::Specialization(candidate.id()),
                     destination_unit: candidate.id(),

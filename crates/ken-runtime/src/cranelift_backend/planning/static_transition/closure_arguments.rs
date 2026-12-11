@@ -168,6 +168,48 @@ pub(super) fn record_static_formal_run(observation: StaticFormalRunObservation) 
     });
 }
 
+/// One installed response or bracket row, as response phase B installed it.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClosureArgumentResponseRowObservation {
+    /// `responses.static_response_continuations` or `responses.bracket_rows`.
+    pub family: &'static str,
+    /// The row's identity: its continuation id, or its bracket region ordinal.
+    pub id: u32,
+    /// The closure-argument specialization at the row's emission root.
+    pub root_specialization: Option<u32>,
+    /// The source owner that specialization replaces.
+    pub root_replaced_owner: Option<u32>,
+    /// The emission root is `Predeclared(O)` for a replaced O.
+    pub root_is_replaced_declaration: bool,
+    pub effect_source_owner: u32,
+    pub operation_source_owner: u32,
+    /// The replaced owner the owner validator refuses this row for, under
+    /// the same law it applies at validation; `None` when it admits the row.
+    pub owner_refusal: Option<u32>,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static RESPONSE_ROWS: std::cell::RefCell<Option<Vec<ClosureArgumentResponseRowObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `operation` and return every response and bracket row installed
+/// inside it, in installation order.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_closure_argument_response_row_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<ClosureArgumentResponseRowObservation>) {
+    RESPONSE_ROWS.with(|slot| {
+        assert!(slot.borrow().is_none(), "response row windows cannot nest");
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let result = operation();
+    let rows = RESPONSE_ROWS.with(|slot| slot.borrow_mut().take().expect("response row window"));
+    (result, rows)
+}
+
 #[cfg(feature = "px8-ds-test-support")]
 pub(in crate::cranelift_backend) fn record_closure_argument_owner_refusal(family: ClosureArgumentOwnerFamily) {
     OWNER_REFUSALS.with(|slot| {
@@ -1004,8 +1046,9 @@ impl StaticTransitionPlan<'_> {
     /// shapes. The raw occurrence table itself remains source provenance.
     ///
     /// Families are checked in a fixed order and the first refusing family
-    /// raises. The continuation families are re-issued per closure-argument
-    /// specialization and follow [`Self::reissued_record_refusal`]; every other
+    /// raises. The continuation and response families are re-issued per
+    /// closure-argument specialization and follow
+    /// [`Self::reissued_record_refusal`]; every other
     /// family is not yet re-issued and refuses any replaced owner, including
     /// one reached through a closure-argument emission root.
     pub(in crate::cranelift_backend) fn validate_closure_argument_owners(
@@ -1018,6 +1061,54 @@ impl StaticTransitionPlan<'_> {
             let _ = family;
             return Err(self.closure_argument_owner_refusal(owner)?);
         }
+        Ok(())
+    }
+
+    /// The owner law for one response or bracket row: its emission owner is
+    /// authority, and its effect and operation owners are provenance.
+    fn response_row_refusal(
+        &self,
+        record: &super::responses::StaticResponseContinuation,
+    ) -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
+        let provenance = [record.effect_source_owner(), record.operation_source_owner()];
+        self.reissued_record_refusal(record.base_owner(), &provenance)
+    }
+
+    #[cfg(feature = "px8-ds-test-support")]
+    pub(super) fn record_response_rows(&self) -> Result<(), CraneliftBackendError> {
+        if RESPONSE_ROWS.with(|slot| slot.borrow().is_none()) {
+            return Ok(());
+        }
+        let excluded = &self.closure_arguments.static_declarations;
+        let mut rows = Vec::new();
+        let records = self.static_response_continuations.iter()
+            .map(|record| (ClosureArgumentOwnerFamily::StaticResponseContinuations, record.id().ordinal(), record))
+            .chain(self.bracket_rows.iter()
+                .map(|(id, record)| (ClosureArgumentOwnerFamily::BracketRows, id.ordinal(), record)));
+        for (family, id, record) in records {
+            let root = self.continuation_emission_root(record.base_owner())?;
+            let (root_specialization, root_replaced_owner) = match root {
+                ContinuationEmissionOwner::ClosureArgument(s) =>
+                    (Some(s.0), Some(self.closure_argument_specialization(s)?.original_owner.0)),
+                _ => (None, None),
+            };
+            rows.push(ClosureArgumentResponseRowObservation {
+                family: family.name(),
+                id,
+                root_specialization,
+                root_replaced_owner,
+                root_is_replaced_declaration: matches!(root,
+                    ContinuationEmissionOwner::Predeclared(owner) if excluded.contains(&owner)),
+                effect_source_owner: record.effect_source_owner().0,
+                operation_source_owner: record.operation_source_owner().0,
+                owner_refusal: self.response_row_refusal(record)?.map(|owner| owner.0),
+            });
+        }
+        RESPONSE_ROWS.with(|slot| {
+            if let Some(observed) = slot.borrow_mut().as_mut() {
+                observed.extend(rows);
+            }
+        });
         Ok(())
     }
 
@@ -1049,6 +1140,18 @@ impl StaticTransitionPlan<'_> {
                 return Ok(Some((Family::ContinuationContexts, owner)));
             }
         }
+        // Response rows are derived per specialization from its own unit's
+        // demand; the effect and operation owners are provenance.
+        for record in &self.static_response_continuations {
+            if let Some(owner) = self.response_row_refusal(record)? {
+                return Ok(Some((Family::StaticResponseContinuations, owner)));
+            }
+        }
+        for record in self.bracket_rows.values() {
+            if let Some(owner) = self.response_row_refusal(record)? {
+                return Ok(Some((Family::BracketRows, owner)));
+            }
+        }
         // Families not yet re-issued: any replaced owner refuses by name,
         // whether it is carried raw or reached through a closure-argument root.
         let unowned = |owner: ContinuationEmissionOwner| -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
@@ -1071,16 +1174,9 @@ impl StaticTransitionPlan<'_> {
             }
             Ok(None)
         };
-        let families: [(Family, Option<PredeclaredFunctionId>); 13] = [
+        let families: [(Family, Option<PredeclaredFunctionId>); 11] = [
             (Family::Fusion, first(&mut self.static_continuation_fusions.installed_keys().iter()
                 .flat_map(|record| [Ok(source(record.producer_owner)), Ok(source(record.consumer_owner))]))?),
-            // Host effect seats and aggregate ownership close over the
-            // artifact, not each emitter. Their source owners remain
-            // provenance for D@K.
-            (Family::StaticResponseContinuations, first(&mut self.static_response_continuations.iter()
-                .flat_map(|record| [unowned(record.base_owner()), Ok(source(record.effect_source_owner())), Ok(source(record.operation_source_owner()))]))?),
-            (Family::BracketRows, first(&mut self.bracket_rows.values()
-                .flat_map(|record| [unowned(record.base_owner()), Ok(source(record.effect_source_owner())), Ok(source(record.operation_source_owner()))]))?),
             (Family::HandlerResumptions, first(&mut self.handler_resumptions.iter().map(|record| unowned(record.emission_owner)))?),
             (Family::RelayDrivePairs, first(&mut self.relay_drive_pairs.keys().map(|(_, owner)| unowned(*owner)))?),
             (Family::RelayRoutes, first(&mut self.relay_routes.keys().map(|(_, owner, _)| unowned(*owner)))?),
