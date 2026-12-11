@@ -1,15 +1,17 @@
 program capabilities FS AFull
 
--- Writes a Bytes value into target.bin with writeBytesAt through an 8-octet
--- buffer and prints the result. The argument's first letter picks the case:
--- `e` empty bytes at offset 3, `o` nine octets (one over the buffer) at
--- offset 3, `n` eight octets at offset -1, and anything else (the tests
--- pass `full`) eight octets, exactly the buffer, at offset 3.
+-- Stages `PQRS` at the start of an 8-octet buffer, writes a Bytes value into
+-- target.bin with writeBytesAt through that buffer, then freezes the staged
+-- span and prints the write's result and the span's octets on two lines. The
+-- argument's first letter picks the case: `c` skips writeBytesAt (the
+-- control), `e` empty bytes at offset -1, `o` nine octets (one over the
+-- buffer) at offset 3, `n` eight octets at offset -1, and anything else (the
+-- tests pass `full`) eight octets, exactly the buffer, at offset 3.
 import Capability.Console.Text (write)
 
 import Capability.Process.Exit (host_bind, host_console, host_pure)
 
-import Capability.System.Buffer (BufferHandle)
+import Capability.System.Buffer (BufferHandle, freeze, thaw)
 
 import Capability.System.IO (writeBytesAt)
 
@@ -67,10 +69,56 @@ fn payload (mode : Bytes) : Bytes =
 fn offset (mode : Bytes) : Int =
   match eq_int (first_letter mode) (110 : Int) {
     True ↦ sub_int (0 : Int) (1 : Int);
-    False ↦ (3 : Int)
+    False ↦
+      match eq_int (first_letter mode) (101 : Int) {
+        True ↦ sub_int (0 : Int) (1 : Int);
+        False ↦ (3 : Int)
+      }
   }
 
 const Body : Type = ResourceBodyResult Unit Bytes
+
+proc write_unless_control
+      (mode : Bytes) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO AFull (Result ResourceError Unit)
+    visits [FS] =
+  match eq_int (first_letter mode) (99 : Int) {
+    True ↦ host_pure AFull (Result ResourceError Unit) (Ok ResourceError Unit MkUnit);
+    False ↦ writeBytesAt AFull file (offset mode) buffer (payload mode)
+  }
+
+fn staged_line (frozen : Result ResourceError Bytes) : Bytes =
+  match frozen {
+    Err error ↦ bytes_concat (t "staged ") (describe error);
+    Ok octets ↦ bytes_concat (t "staged ") octets
+  }
+
+proc write_then_read_staged
+      (mode : Bytes)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
+      (staged : BufferSpan)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Unit)
+    Body
+    (write_unless_control mode file buffer)
+    (λwritten.
+      host_bind
+        AFull
+        (Result ResourceError Bytes)
+        Body
+        (freeze AFull buffer staged)
+        (λfrozen.
+          host_pure
+            AFull
+            Body
+            (ResourceBodyOk
+              Unit
+              Bytes
+              (bytes_concat (report written) (bytes_concat (t "\n") (staged_line frozen))))))
 
 proc write_payload
       (mode : Bytes) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
@@ -78,10 +126,14 @@ proc write_payload
     visits [FS] =
   host_bind
     AFull
-    (Result ResourceError Unit)
+    (Result ResourceError BufferSpan)
     Body
-    (writeBytesAt AFull file (offset mode) buffer (payload mode))
-    (λwritten. host_pure AFull Body (ResourceBodyOk Unit Bytes (report written)))
+    (thaw AFull buffer (0 : Int) (t "PQRS"))
+    (λstaged.
+      match staged {
+        Err _ ↦ host_pure AFull Body (ResourceBodyOk Unit Bytes (t "staging failed"));
+        Ok span ↦ write_then_read_staged mode file buffer span
+      })
 
 fn bracket_line (bracket : ResourceBracketResult Unit Bytes) (failed : Bytes) : Bytes =
   match bracket {
