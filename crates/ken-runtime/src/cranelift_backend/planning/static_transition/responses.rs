@@ -3129,9 +3129,6 @@ impl StaticTransitionPlan<'_> {
                 });
             } else {
                 for unit in matching {
-                    // A bracket row of a re-issued continuation is not itself
-                    // re-issued per closure-argument specialization yet.
-                    self.refuse_closure_argument_rooted(unit.emission_owner(), super::closure_arguments::ClosureArgumentOwnerFamily::BracketRows)?;
                     let identity = self.continuation_call_binding_for(
                         Some(unit.emission_owner()), vis, unit.continuation_origin(), unit.producer_alternative(),
                         unit.recursive_position(),
@@ -3173,12 +3170,6 @@ impl StaticTransitionPlan<'_> {
                 .with_k(route.operation, unit.worker_closure_origin(), unit.worker_body_origin(),
                     unit.worker_capture_count(), continuation_inputs.len())
         };
-        // A static response row of a re-issued continuation is not itself
-        // re-issued per closure-argument specialization yet.
-        self.refuse_closure_argument_rooted(
-            unit.emission_owner(),
-            super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
-        )?;
         let k_identity = self.continuation_call_binding_for(
             Some(unit.emission_owner()), vis_origin, unit.continuation_origin(), unit.producer_alternative(),
             unit.recursive_position(),
@@ -4021,6 +4012,8 @@ impl StaticTransitionPlan<'_> {
         self.bracket_rows = bracket_rows;
         self.static_response_deferred = deferred;
         self.static_response_plan_installed = true;
+        #[cfg(feature = "px8-ds-test-support")]
+        self.record_response_rows()?;
         Ok(())
     }
 
@@ -4213,13 +4206,9 @@ impl StaticTransitionPlan<'_> {
                                         && member.k_body_origin == context.worker_body_origin)),
                     ContinuationEmissionOwner::Predeclared(_)
                     | ContinuationEmissionOwner::Fusion(_) => false,
-                    // Response families are not re-issued per closure-argument
-                    // specialization; a re-issued caller refuses by name.
-                    ContinuationEmissionOwner::ClosureArgument(id) => {
-                        return Err(self.closure_argument_unowned_family_refusal(
-                            id, super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
-                        ));
-                    }
+                    // A closure-argument specialization stands in for its
+                    // replaced declaration, not for a continuation worker.
+                    ContinuationEmissionOwner::ClosureArgument(_) => false,
                 };
                 if results.contains(&body)
                     || results.contains(&identity.producer_result_origin())
@@ -4263,13 +4252,12 @@ impl StaticTransitionPlan<'_> {
                 .or_insert((false, false));
             match demand.k_identity.emission_owner() {
                 ContinuationEmissionOwner::Predeclared(_) => owners.0 = true,
+                // The replaced declaration's own producer instance: every S of
+                // one O keys the same (call, provenance owner) group, which
+                // keeps the stage count the source plane had before re-issue.
+                ContinuationEmissionOwner::ClosureArgument(_) => owners.0 = true,
                 ContinuationEmissionOwner::Specialization(_)
                 | ContinuationEmissionOwner::Fusion(_) => owners.1 = true,
-                ContinuationEmissionOwner::ClosureArgument(id) => {
-                    return Err(self.closure_argument_unowned_family_refusal(
-                        id, super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
-                    ));
-                }
             }
         }
         let ordinary_stage_count = transport_producer_owners
@@ -4331,11 +4319,9 @@ impl StaticTransitionPlan<'_> {
                 }
                 ContinuationEmissionOwner::Predeclared(_)
                 | ContinuationEmissionOwner::Fusion(_) => false,
-                ContinuationEmissionOwner::ClosureArgument(id) => {
-                    return Err(self.closure_argument_unowned_family_refusal(
-                        id, super::closure_arguments::ClosureArgumentOwnerFamily::StaticResponseContinuations,
-                    ));
-                }
+                // A closure-argument specialization is a function, not a
+                // continuation worker, so its body root is no worker tail.
+                ContinuationEmissionOwner::ClosureArgument(_) => false,
             };
             if continuation_body_tail {
                 deferred.push(DeferredResponseRow {
