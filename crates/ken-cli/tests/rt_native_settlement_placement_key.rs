@@ -18,6 +18,9 @@
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
+#[path = "support/px10_ready_pid.rs"]
+mod px10_ready_pid;
+
 const ARGV: &str = include_str!("fixtures/px10_argv_env_pipe.ken");
 const LIVE: &str = include_str!("fixtures/px10_live_child.ken");
 const NULL_STDOUT: &str = include_str!("fixtures/rnspk_v_argv_stdout_null.ken");
@@ -42,8 +45,7 @@ fn spawn_live_terminator(
     (name == "live").then(|| {
         std::thread::spawn(move || {
             for _ in 0..600 {
-                if let Ok(text) = std::fs::read_to_string(&ready) {
-                    let pid = text.trim().parse::<u32>().expect("live child PID");
+                if let Some(pid) = px10_ready_pid::read_ready_pid(&ready) {
                     std::thread::sleep(std::time::Duration::from_millis(750));
                     let status = std::process::Command::new("kill")
                         .args(["-TERM", &pid.to_string()])

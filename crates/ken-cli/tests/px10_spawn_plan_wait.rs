@@ -6,6 +6,9 @@
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
+#[path = "support/px10_ready_pid.rs"]
+mod px10_ready_pid;
+
 const SMOKE: &str = include_str!("fixtures/px10_child_wait_smoke.ken");
 const ARGV_ENV_PIPE: &str = include_str!("fixtures/px10_argv_env_pipe.ken");
 const LIVE_CHILD: &str = include_str!("fixtures/px10_live_child.ken");
@@ -862,11 +865,11 @@ fn ac2_checked_interpreter_live_child_fd_and_signal_boundary() {
         .recv_timeout(Duration::from_secs(10))
         .expect("spawn worker samples signals before Ken executes");
     let deadline = Instant::now() + Duration::from_secs(30);
-    // The shell writes to stdout before publishing its PID file: seeing the
-    // file proves the pipe has data before this test terminates the child.
+    // The shell writes to stdout before publishing its PID: a ready PID
+    // shows the pipe has data before this test terminates the child.
     let pid = loop {
-        if let Ok(text) = std::fs::read_to_string(&ready) {
-            break text.parse::<libc::pid_t>().expect("child pid record");
+        if let Some(pid) = px10_ready_pid::read_ready_pid(&ready) {
+            break pid;
         }
         assert!(
             Instant::now() < deadline,

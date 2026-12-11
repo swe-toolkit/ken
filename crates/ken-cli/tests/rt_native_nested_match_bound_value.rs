@@ -4,6 +4,9 @@
 
 #![cfg(all(target_os = "linux", target_env = "gnu"))]
 
+#[path = "support/px10_ready_pid.rs"]
+mod px10_ready_pid;
+
 const NESTED_READ: &str = include_str!("fixtures/rt_native_nested_bound_pipe_read.ken");
 
 fn roots() -> [std::path::PathBuf; 1] {
@@ -62,8 +65,8 @@ fn nested_bound_pipe_read_matches_interpreter_and_settles_before_wait() {
         .expect("Q reference worker");
     let deadline = Instant::now() + Duration::from_secs(45);
     let pid = loop {
-        if let Ok(text) = std::fs::read_to_string(&ready) {
-            break text.parse::<libc::pid_t>().expect("child pid");
+        if let Some(pid) = px10_ready_pid::read_ready_pid(&ready) {
+            break pid;
         }
         assert!(
             Instant::now() < deadline,
@@ -122,8 +125,8 @@ fn nested_bound_pipe_read_matches_interpreter_and_settles_before_wait() {
         .expect("Q native build completes");
     let deadline = Instant::now() + Duration::from_secs(45);
     let native_pid = loop {
-        if let Ok(text) = std::fs::read_to_string(&ready_for_native) {
-            break text.parse::<libc::pid_t>().expect("native child pid");
+        if let Some(pid) = px10_ready_pid::read_ready_pid(&ready_for_native) {
+            break pid;
         }
         if native.is_finished() {
             let ended = native.join().expect("Q native worker early exit");
