@@ -43,7 +43,8 @@ origin for each capturing closure. A second wall follows: N0002 at
 `returned_vis.rs` (`next MkUnit` in `close_live`). Still refused: p used
 as a value inside a capturing closure, p changed at a self-call, and the
 `validate_closure_argument_owners` text.
-`r14_nested_static_capture_refuses` re-pins; c8-c13 stay green.
+`r14_nested_static_capture_matches_interpreter` is a parity row;
+`r15` keeps the capture refusal; c8-c13 stay green.
 
 ## Acceptance
 
@@ -59,6 +60,11 @@ as a value inside a capturing closure, p changed at a self-call, and the
   authorization. The returned-Vis N0002 is not reached on line_service and
   is not claimed. An internal invariant text does not satisfy AC-1.
   Reverting the arm returns the sentinel to the AC-0 capture N0001.
+  The supervisor sentinel
+  `supervisor_native_build_refuses_closure_argument_owned_plan`
+  (`cat_linux_abi_exit_supervisor.rs`) shares `run_actions` and advances
+  to the same refusal (r3 `08b02c61e`); reverting the arm returns it to
+  the capture N0001.
   Reverting only the early owner refusal yields the internal N0003, so the
   early refusal is the product text. Restore byte-identically.
 - **AC-2.** Touched targets pass by name; Full CI green.

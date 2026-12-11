@@ -22,6 +22,10 @@ plan-ownership refusal in native-build. The LSCA sentinel
 (`cat_linux_abi_exit_network_service.rs:422` at `cf1d2ad39`) moves to the
 program's next first error, or is replaced by a build once nothing else
 refuses.
+The supervisor sentinel
+`supervisor_native_build_refuses_closure_argument_owned_plan`
+(`cat_linux_abi_exit_supervisor.rs`, LSCA r3 `08b02c61e`) shares
+`run_actions` and stands at the same refusal; it moves with line_service.
 
 ## Settled inputs (LSCA candidate `cf1d2ad39`; re-check on LSCA landed)
 
@@ -40,8 +44,8 @@ base, stop and report the mismatch; do not build around it.
   call edge" (`aggregates.rs:10921`), which LSCA's early owner refusal
   currently shadows; then the returned-Vis N0002 (`returned_vis.rs`,
   `next MkUnit` in `close_live`), unless LSCA's arm already covers it.
-- **Base.** Implementation branches from LSCA as landed (which itself
-  rebases onto NONTAIL).
+- **Base.** Implementation branches from LSCA as landed (LSCA lands
+  before NONTAIL).
 
 ## Deliverable
 
@@ -59,9 +63,10 @@ fan-in) is the Architect's at AC-0.
   size. Whether N0003 is the same mechanism or a further wall.
 - **AC-1.** line_service builds with exec = run on the existing behaviour
   rows, or refuses with a named product refusal at its next first error
-  past the plan-ownership refusal. An internal invariant text does not
-  satisfy AC-1. Reverting the ownership change returns the sentinel to the
-  LSCA plan-ownership text; restore byte-identically.
+  past the plan-ownership refusal; the supervisor sentinel likewise. An
+  internal invariant text does not satisfy AC-1. Reverting the ownership
+  change returns both sentinels to the LSCA plan-ownership text; restore
+  byte-identically.
 - **AC-2.** Touched targets pass by name; the closure-argument rows that
   LSCA keeps refusing still refuse with their LSCA texts. Full CI green.
 
