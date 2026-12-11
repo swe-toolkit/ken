@@ -73,11 +73,14 @@ fn stored_continuation_call_reports_the_lowering_error() {
 }
 
 fn assert_drain_parity(fuel: &'static str, status: i32, expected_log: &'static [u8]) {
-    // These lanes previously ran on the CLI's 256 MiB elaboration worker.
-    // Preserve that baseline when driving the explicit-root APIs in-process.
+    // Linux debug, CI-stripped catalog: the explicit-root interpreter and
+    // native build together touched 2236 KiB at EOF and 2108 KiB at fuel 1
+    // (4 KiB page high-water marks). Both overflowed the 2048 KiB harness
+    // stack. Round the larger measurement up to 4096 KiB (1860 KiB headroom).
+    const DRAIN_STACK_BYTES: usize = 4 * 1024 * 1024;
     std::thread::Builder::new()
         .name("nontail-drain-explicit-roots".into())
-        .stack_size(256 * 1024 * 1024)
+        .stack_size(DRAIN_STACK_BYTES)
         .spawn(move || assert_drain_parity_on_worker(fuel, status, expected_log))
         .unwrap()
         .join()
