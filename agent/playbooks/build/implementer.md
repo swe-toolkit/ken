@@ -189,9 +189,27 @@ Before handoff, run the ones your diff can trip:
   half the limit is a red waiting to happen: raise the limit with a stated
   reason or make the test cheaper. The 2026-12-08 KV red was a test missing
   its own 240s start deadline.
+- **The read-set inventory**, if a test you added or changed reads a repo
+  file (under `catalog/`, `examples/`, `spec/`, `conformance/`, `library/` or
+  `crates/ken-cli/tests/fixtures/`). CI's read audit goes red on any read
+  missing from `scripts/ci-read-sets.tsv`. Run the group selector on your
+  diff:
+
+  ```sh
+  git diff --name-only origin/main...HEAD | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read().split()))' > /tmp/paths.json
+  cargo metadata --format-version 1 --no-deps --offline > /tmp/meta.json
+  PR_BASE=$(git merge-base origin/main HEAD) \
+    python3 scripts/ci_group_selection.py /tmp/paths.json /tmp/meta.json > /dev/null
+  ```
+
+  `PR_BASE` is required; without it the selector stops before the read
+  check. If its `CI_SELECTION` line reports `unregistered crate reads`, add a row
+  to the inventory for each named path. The selector checks literal paths
+  only, so it can miss a read built from a computed path. In that case,
+  register what the test actually opens.
 
 Put the results on one line of the handoff:
-`fast checks: pins 0, tracker n/a, deadline 41s of 240s`.
+`fast checks: pins 0, tracker n/a, deadline 41s of 240s, reads 0`.
 
 ## Handoff template (prevents the silent handoff)
 
