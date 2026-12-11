@@ -125,8 +125,24 @@ pub(super) fn point_claim(
     frame: &ContinuationEmitterFrame<'_>,
 ) -> Result<Result<ContinuationEnvironmentClaim, UnfinalizableReason>, CraneliftBackendError> {
     match frame {
+        // The per-emitter materialization family is not re-issued per
+        // closure-argument specialization; it refuses by name.
+        ContinuationEmitterFrame::ClosureArgument(id) => {
+            return Err(plan.closure_argument_unowned_family_refusal(
+                *id,
+                super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
+            ));
+        }
         ContinuationEmitterFrame::GeneratedContext {
-            enclosing_inputs, ..
+            closure_argument_root: Some(id), ..
+        } => {
+            return Err(plan.closure_argument_unowned_family_refusal(
+                *id,
+                super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
+            ));
+        }
+        ContinuationEmitterFrame::GeneratedContext {
+            enclosing_inputs, closure_argument_root: None, ..
         } => {
             let count = enclosing_inputs
                 .iter()
@@ -465,6 +481,7 @@ pub enum PerEmitterOwnerDiagnostic {
     Predeclared(u32),
     Specialization(u32),
     Fusion(u32),
+    ClosureArgument(u32),
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -475,6 +492,9 @@ fn diagnostic_owner(owner: ContinuationEmissionOwner) -> PerEmitterOwnerDiagnost
             PerEmitterOwnerDiagnostic::Specialization(id.0)
         }
         ContinuationEmissionOwner::Fusion(id) => PerEmitterOwnerDiagnostic::Fusion(id.0),
+        ContinuationEmissionOwner::ClosureArgument(id) => {
+            PerEmitterOwnerDiagnostic::ClosureArgument(id.0)
+        }
     }
 }
 
@@ -648,6 +668,7 @@ mod tests {
             worker_body_origin: unit.key.worker.body_origin,
             context_parameters: 0,
             enclosing_inputs: &[],
+            closure_argument_root: None,
         };
         assert_eq!(
             point_claim(
@@ -666,6 +687,7 @@ mod tests {
             worker_body_origin: unit.key.worker.body_origin,
             context_parameters: 0,
             enclosing_inputs: &twice,
+            closure_argument_root: None,
         };
         assert_eq!(
             point_claim(

@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::cell::Cell;
 
 use super::abi;
+use super::closure_arguments::ClosureArgumentSpecializationId;
 #[cfg(feature = "px8-ds-test-support")]
 use super::aggregates::checked_ih_generated_entry_context_permutation_is_active;
 use super::abi::{
@@ -110,6 +111,18 @@ pub(in crate::cranelift_backend) enum ContinuationEmissionOwner {
     /// interners are independent and each may lawfully issue local id `0`, so a
     /// bare numeric comparison across them is not an identity test.
     Fusion(StaticContinuationFusionId),
+    /// **`RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-PLAN-OWNERSHIP`.** A
+    /// closure-argument specialization emits this call from the body of the
+    /// declaration or capturing closure it replaces. LSCA emits a replaced
+    /// source owner only through its specializations, so a per-owner plan
+    /// record of that owner is re-issued once per replacement under this
+    /// owner. The replaced owner stays provenance only.
+    ///
+    /// The domain rule above binds this variant too: a
+    /// [`ClosureArgumentSpecializationId`] is never cast into a
+    /// `PredeclaredFunctionId`, and in particular never into
+    /// `Predeclared(closure_argument_function(S))`.
+    ClosureArgument(ClosureArgumentSpecializationId),
 }
 
 /// Dense identity of one planner-interned generated producer execution context.
@@ -562,9 +575,10 @@ impl ContinuationAvailabilityViews {
     #[cfg(test)]
     pub(in crate::cranelift_backend) fn expect_direct_emission_slot(self) -> u32 {
         match self.direct_emission {
-            Some(ContinuationEnvironmentClaim::CurrentLexical {
-                nearest_alias_index, ..
-            }) => nearest_alias_index,
+            Some(
+                ContinuationEnvironmentClaim::CurrentLexical { nearest_alias_index, .. }
+                | ContinuationEnvironmentClaim::ClosureArgumentLexical { nearest_alias_index, .. },
+            ) => nearest_alias_index,
             Some(ContinuationEnvironmentClaim::EntryFrame { declared_slot, .. }) => declared_slot,
             None => panic!("expected a direct-emission availability claim, found none"),
         }
@@ -595,7 +609,18 @@ pub(super) enum ContinuationEmitterFrame<'plan> {
         worker_body_origin: StaticOriginId,
         context_parameters: u32,
         enclosing_inputs: &'plan [ContinuationInputProjection],
+        /// The closure-argument specialization at the root of the enclosing
+        /// chain, if any. Its family carries each static formal as a capture
+        /// run, so the context's own captures name those runs, not formals.
+        closure_argument_root: Option<ClosureArgumentSpecializationId>,
     },
+    /// The emitting frame is a closure-argument specialization of the source
+    /// owner whose body holds the emission seat. Its direct-emission consumer
+    /// stands in the specialization's own lexical environment, and its entry
+    /// run is the specialization's ABI: static formals or static capture slots
+    /// removed, the static arguments' capture runs appended. The replaced
+    /// source owner's frame is never consulted for a position.
+    ClosureArgument(ClosureArgumentSpecializationId),
 }
 
 /// Construct the emitting frame from that owner's own interned key. The
@@ -618,11 +643,15 @@ pub(super) fn emitter_frame_for_owner(
                 worker_body_origin: unit.key.worker.body_origin,
                 context_parameters: generated_context_parameters(&unit.key.worker)?,
                 enclosing_inputs: &unit.key.continuation_inputs,
+                closure_argument_root: closure_argument_emission_root(units, owner)?,
             })
         }
         ContinuationEmissionOwner::Fusion(_) => Err(planner_error(
             "an installed fusion has no ordinary continuation emitter frame",
         )),
+        ContinuationEmissionOwner::ClosureArgument(specialization) => {
+            Ok(ContinuationEmitterFrame::ClosureArgument(specialization))
+        }
     }
 }
 
@@ -680,6 +709,17 @@ pub(in crate::cranelift_backend) enum ContinuationEnvironmentClaimOver<Frame> {
         lexical_environment_origin: StaticOriginId,
         nearest_alias_index: u32,
     },
+    /// The value sits in the retained lexical environment at one exact
+    /// emission seat of a closure-argument specialization's body. The index is
+    /// the nearest exact alias, by the same rule as `CurrentLexical`; the
+    /// environment is the specialization's, not the replaced source owner's.
+    ClosureArgumentLexical {
+        specialization: ClosureArgumentSpecializationId,
+        producer_result_origin: StaticOriginId,
+        emission_origin: StaticOriginId,
+        lexical_environment_origin: StaticOriginId,
+        nearest_alias_index: u32,
+    },
     /// The value arrives as a declared slot of one exactly identified frame's
     /// operand run.
     ///
@@ -731,6 +771,9 @@ pub(in crate::cranelift_backend) enum ContinuationFrameRequirement {
         enclosing: ContinuationSpecializationId,
         worker_body_origin: StaticOriginId,
     },
+    /// A closure-argument specialization's own entry ABI run. Already exact at
+    /// stage 1: the specialization id is not minted by context interning.
+    ClosureArgument(ClosureArgumentSpecializationId),
 }
 
 /// **STAGE 2 — which frame's operand run an
@@ -759,6 +802,8 @@ pub(in crate::cranelift_backend) enum ContinuationFrameIdentity {
         specialization: ContinuationSpecializationId,
         worker_body_origin: StaticOriginId,
     },
+    /// A closure-argument specialization's own entry ABI run.
+    ClosureArgument(ClosureArgumentSpecializationId),
 }
 
 /// **STAGE 2 — resolve one structural frame requirement to an exact identity.**
@@ -777,6 +822,9 @@ pub(super) fn finalize_continuation_frame(
         // interning, so there is nothing to resolve and nothing that could fail.
         ContinuationFrameRequirement::Predeclared(owner) => {
             Ok(ContinuationFrameIdentity::Predeclared(owner))
+        }
+        ContinuationFrameRequirement::ClosureArgument(specialization) => {
+            Ok(ContinuationFrameIdentity::ClosureArgument(specialization))
         }
         ContinuationFrameRequirement::GeneratedContext {
             enclosing,
@@ -832,6 +880,19 @@ pub(super) fn finalize_continuation_claim(
             nearest_alias_index,
         } => ContinuationEnvironmentClaim::CurrentLexical {
             emission_owner,
+            producer_result_origin,
+            emission_origin,
+            lexical_environment_origin,
+            nearest_alias_index,
+        },
+        ContinuationEnvironmentDraft::ClosureArgumentLexical {
+            specialization,
+            producer_result_origin,
+            emission_origin,
+            lexical_environment_origin,
+            nearest_alias_index,
+        } => ContinuationEnvironmentClaim::ClosureArgumentLexical {
+            specialization,
             producer_result_origin,
             emission_origin,
             lexical_environment_origin,
@@ -4823,6 +4884,151 @@ pub(super) fn current_lexical_availability(
 /// is the only thing consulted. Nothing here reads a root coordinate to decide
 /// which environment a value lives in — that coupling is precisely what `D3c`
 /// falsified.
+/// The continuation inputs of an edge emitted under the closure-argument
+/// root `R`: by `R` itself, or by a generated context of a chain rooted there.
+/// A static formal of a replaced source owner `O` has no word in the
+/// replacement `T` that emits `O`'s body in `R`'s family (the unique `T` in
+/// `closure_argument_replacements(O)` with `T.scope_context() ==
+/// R.scope_context()`, the owner validator's law). It crosses a suspension as
+/// its capture run, the representation `T`'s own entry uses: `a.captures`
+/// words of `T`'s entry, starting at the argument's run offset from
+/// [`abi::closure_argument_capture_runs`], each named by `T`'s own entry
+/// coordinate. The run takes the formal's place; the other inputs keep their
+/// order, and a coordinate already present keeps its first occurrence. A
+/// closed argument (`a.captures == 0`) contributes nothing. An input of an
+/// owner with no unique replacement in the family is left as derived; the
+/// owner validator refuses its record.
+pub(super) fn closure_argument_continuation_inputs(
+    plan: &StaticTransitionPlan<'_>,
+    root: ClosureArgumentSpecializationId,
+    inputs: &[ContinuationSourceSlotAuthority],
+) -> Result<Vec<ContinuationSourceSlotAuthority>, CraneliftBackendError> {
+    let family = plan.closure_argument_specialization(root)?.scope_context();
+    let mut expanded: Vec<ContinuationSourceSlotAuthority> = Vec::with_capacity(inputs.len());
+    let mut push = |input: ContinuationSourceSlotAuthority| {
+        if !expanded.iter().any(|present| present.coordinate == input.coordinate) {
+            expanded.push(input);
+        }
+    };
+    for input in inputs {
+        let ContinuationSourceCoordinate::EntryAbi { source_owner, source_abi_position, .. } =
+            input.coordinate
+        else {
+            push(input.clone());
+            continue;
+        };
+        let mut replacements = Vec::new();
+        for candidate in plan.closure_argument_replacements(source_owner) {
+            if plan.closure_argument_specialization(candidate)?.scope_context() == family {
+                replacements.push(candidate);
+            }
+        }
+        let [specialization] = replacements.as_slice() else {
+            push(input.clone());
+            continue;
+        };
+        let specialization = *specialization;
+        if plan.closure_argument_entry_position(specialization, source_abi_position)?.is_some() {
+            push(input.clone());
+            continue;
+        }
+        let record = plan.closure_argument_specialization(specialization)?;
+        let function = plan.closure_argument_function(specialization)?;
+        let descriptor = plan.abi.closure_argument_descriptors.get(specialization.0 as usize)
+            .filter(|descriptor| descriptor.function == function)
+            .ok_or_else(|| planner_error("closure argument specialization has no descriptor"))?;
+        let base = plan.abi.descriptors.get(record.original_owner.0 as usize)
+            .filter(|descriptor| descriptor.function == record.original_owner)
+            .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+        let first = match record.scope {
+            super::closure_arguments::ClosureArgumentScope::Declaration => base.header.captures,
+            super::closure_arguments::ClosureArgumentScope::CapturingClosure { retained, .. } => {
+                u32::try_from(retained)
+                    .map_err(|_| planner_capacity_error("closure argument capture count exhausted"))?
+            }
+        };
+        let (starts, end) = abi::closure_argument_capture_runs(record, first)?;
+        if end != descriptor.header.captures {
+            return Err(planner_error(
+                "a closure argument capture run ends past its specialization's entry captures",
+            ));
+        }
+        let slots = plan.abi.slots.get(descriptor.slots.start as usize..)
+            .ok_or_else(|| planner_error("closure argument entry run is outside the ABI plane"))?;
+        let matches = record.arguments.iter().enumerate()
+            .filter(|(_, argument)| argument.position == source_abi_position)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let [index] = matches.as_slice() else {
+            return Err(planner_error(
+                "a static formal continuation input names no unique static argument",
+            ));
+        };
+        let argument = &record.arguments[*index];
+        if argument.worker.is_some() {
+            return Err(planner_error(
+                "a static argument with a specialized worker has no lexical capture run to carry",
+            ));
+        }
+        let defining = occurrence_authority(plan, argument.closure_origin)?;
+        #[cfg(feature = "px8-ds-test-support")]
+        let mut projected = Vec::new();
+        for ordinal in 0..argument.captures {
+            let capture = starts[*index].checked_add(ordinal)
+                .ok_or_else(|| planner_capacity_error("closure argument capture run exhausted"))?;
+            if capture >= descriptor.header.captures {
+                return Err(planner_error(
+                    "a closure argument capture run ends past its specialization's entry captures",
+                ));
+            }
+            let position = descriptor.header.parameters.checked_add(capture)
+                .ok_or_else(|| planner_capacity_error("closure argument entry position exhausted"))?;
+            let slot = slots.get(position as usize).copied()
+                .filter(|slot| slot.kind == AbiSlotKind::Capture && slot.ordinal == capture)
+                .ok_or_else(|| planner_error(
+                    "a closure argument capture run position is not a capture slot of its specialization",
+                ))?;
+            let child = defining.children.iter()
+                .find(|child| child.position == ordinal + 1)
+                .ok_or_else(|| planner_error(
+                    "a static argument's capture run word has no lexical capture source",
+                ))?;
+            #[cfg(feature = "px8-ds-test-support")]
+            projected.push(position);
+            push(ContinuationSourceSlotAuthority {
+                coordinate: ContinuationSourceCoordinate::EntryAbi {
+                    source_owner: function,
+                    source_abi_position: position,
+                    source: ContinuationInputSource::LexicalCapture { source_origin: child.origin },
+                },
+                carrier: slot.carrier,
+                ownership: slot.ownership,
+                storage_owner: slot.storage_owner,
+                referent_affinity: lifetime_referent_affinity(child.lifetime),
+            });
+        }
+        #[cfg(feature = "px8-ds-test-support")]
+        super::closure_arguments::record_static_formal_run(
+            super::closure_arguments::StaticFormalRunObservation {
+                root: root.0,
+                specialization: specialization.0,
+                source_owner: record.original_owner.0,
+                formal: source_abi_position,
+                argument_closure_origin: argument.closure_origin.0,
+                entry_parameters: descriptor.header.parameters,
+                entry_captures: descriptor.header.captures,
+                argument_captures: argument.captures,
+                first_run_ordinal: first,
+                arguments: record.arguments.iter()
+                    .map(|argument| (argument.position, argument.captures))
+                    .collect(),
+                positions: projected,
+            },
+        );
+    }
+    Ok(expanded)
+}
+
 pub(super) fn exact_continuation_projection(
     plan: &StaticTransitionPlan<'_>,
     environment: &ContinuationProducerEnvironment,
@@ -4833,8 +5039,25 @@ pub(super) fn exact_continuation_projection(
     // and only where the direct-emission consumer will actually read it.
     let mut seat_environment: Option<(StaticOriginId, Vec<ContinuationValueSourceAuthority>)> =
         None;
-    environment
-        .inputs
+    // A closure-argument emitter carries each static formal as its capture
+    // run, in the specialization's own entry coordinates, in the formal's
+    // place. Every other emitter projects the environment as derived.
+    let expanded;
+    let root = match emitter {
+        ContinuationEmitterFrame::ClosureArgument(specialization) => Some(*specialization),
+        ContinuationEmitterFrame::GeneratedContext { closure_argument_root, .. } => {
+            *closure_argument_root
+        }
+        ContinuationEmitterFrame::Predeclared(_) => None,
+    };
+    let inputs = match root {
+        Some(root) => {
+            expanded = closure_argument_continuation_inputs(plan, root, &environment.inputs)?;
+            &expanded
+        }
+        None => &environment.inputs,
+    };
+    inputs
         .iter()
         .enumerate()
         .map(|(ordinal, input)| {
@@ -4908,6 +5131,7 @@ pub(super) fn exact_continuation_projection(
                     worker_body_origin,
                     context_parameters,
                     enclosing_inputs,
+                    closure_argument_root: _,
                 } => {
                     let position = enclosing_inputs
                         .iter()
@@ -4958,6 +5182,80 @@ pub(super) fn exact_continuation_projection(
                     ContinuationAvailabilityDraft {
                         direct_emission: Some(claim),
                         context_capture: Some(claim),
+                    }
+                }
+                // The emitting frame is a closure-argument specialization. Its
+                // body is the replaced owner's body with the static formals
+                // held as static arguments, so the seat's lexical environment
+                // is derived from the same source seat, and the entry run is
+                // the specialization's own. A static formal has no word in
+                // either: holding one live across the suspension refuses.
+                ContinuationEmitterFrame::ClosureArgument(specialization) => {
+                    let function = plan.closure_argument_function(*specialization)?;
+                    match input.coordinate {
+                        // A word of a static argument's capture run, already
+                        // expanded into the specialization's own entry
+                        // coordinates: it lives in the entry run, never in a
+                        // lexical binding of the body.
+                        ContinuationSourceCoordinate::EntryAbi {
+                            source_owner,
+                            source_abi_position,
+                            ..
+                        } if source_owner == function => {
+                            let claim = ContinuationEnvironmentDraft::EntryFrame {
+                                frame: ContinuationFrameRequirement::ClosureArgument(*specialization),
+                                declared_slot: source_abi_position,
+                            };
+                            ContinuationAvailabilityDraft {
+                                direct_emission: Some(claim),
+                                context_capture: Some(claim),
+                            }
+                        }
+                        // Any other value: the specialization's body holds it
+                        // at the same source seat, and a member of the source
+                        // owner's entry run sits at the specialization's own
+                        // position for it.
+                        ContinuationSourceCoordinate::EntryAbi { .. }
+                        | ContinuationSourceCoordinate::ProducerLocal { .. } => {
+                            let original_owner =
+                                plan.closure_argument_specialization(*specialization)?.original_owner;
+                            let declared_slot = match predeclared_entry_frame_slot(
+                                plan,
+                                original_owner,
+                                input.coordinate,
+                            )? {
+                                Some(position) => Some(
+                                    plan.closure_argument_entry_position(*specialization, position)?
+                                        .ok_or_else(|| planner_error(
+                                            "a static formal reached a closure-argument continuation \
+                                             projection without its capture run expanded",
+                                        ))?,
+                                ),
+                                None => None,
+                            };
+                            let (lexical_environment_origin, seat) = match &seat_environment {
+                                Some(seat) => seat,
+                                None => seat_environment.insert(
+                                    continuation_emission_seat_environment(plan, environment)?,
+                                ),
+                            };
+                            let claim = ContinuationEnvironmentDraft::ClosureArgumentLexical {
+                                specialization: *specialization,
+                                producer_result_origin: environment.producer_result_origin,
+                                emission_origin: environment.producer_construct_origin,
+                                lexical_environment_origin: *lexical_environment_origin,
+                                nearest_alias_index: nearest_exact_alias(input, seat)?,
+                            };
+                            ContinuationAvailabilityDraft {
+                                direct_emission: Some(claim),
+                                context_capture: declared_slot.map(|declared_slot| {
+                                    ContinuationEnvironmentDraft::EntryFrame {
+                                        frame: ContinuationFrameRequirement::ClosureArgument(*specialization),
+                                        declared_slot,
+                                    }
+                                }),
+                            }
+                        }
                     }
                 }
             };
@@ -6639,6 +6937,49 @@ pub(super) fn validate_continuation_consuming_occurrences(
     Ok(())
 }
 
+/// The emitters of a top-level continuation edge produced in `owner`'s body:
+/// the owner itself, or, when closure-argument specializations replace it,
+/// each replacement in `closure_argument_replacements` order.
+fn continuation_source_emission_owners(
+    plan: &StaticTransitionPlan<'_>,
+    owner: PredeclaredFunctionId,
+) -> Vec<ContinuationEmissionOwner> {
+    #[cfg(feature = "px8-ds-test-support")]
+    if super::closure_arguments::closure_argument_continuation_reissue_suppressed() {
+        return vec![ContinuationEmissionOwner::Predeclared(owner)];
+    }
+    let replacements = match plan.closure_arguments.static_declarations.contains(&owner) {
+        true => plan.closure_argument_replacements(owner),
+        false => Vec::new(),
+    };
+    match replacements.is_empty() {
+        true => vec![ContinuationEmissionOwner::Predeclared(owner)],
+        false => replacements.into_iter().map(ContinuationEmissionOwner::ClosureArgument).collect(),
+    }
+}
+
+/// The closure-argument specialization at the root of an emitter chain still
+/// being interned, or `None` when the chain is rooted elsewhere.
+fn closure_argument_emission_root(
+    units: &[PlannedContinuationSpecialization],
+    owner: ContinuationEmissionOwner,
+) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+    let mut current = owner;
+    for _ in 0..=units.len() {
+        match current {
+            ContinuationEmissionOwner::Specialization(id) => {
+                current = units.get(id.0 as usize)
+                    .filter(|unit| unit.id == id)
+                    .ok_or_else(|| planner_error("an emitter names a specialization that was never interned"))?
+                    .key.emission_owner;
+            }
+            ContinuationEmissionOwner::ClosureArgument(id) => return Ok(Some(id)),
+            ContinuationEmissionOwner::Predeclared(_) | ContinuationEmissionOwner::Fusion(_) => return Ok(None),
+        }
+    }
+    Err(planner_error("a continuation emitter chain does not terminate"))
+}
+
 pub(super) fn build_continuation_specialization_plan(
     plan: &StaticTransitionPlan<'_>,
 ) -> Result<
@@ -6669,7 +7010,12 @@ pub(super) fn build_continuation_specialization_plan(
     let mut pending_required_consumer_projections = Vec::new();
     let mut pending_detached_return_contexts = BTreeMap::new();
     let mut sequences = BTreeMap::<
-        (PredeclaredFunctionId, StaticOriginId, StaticOriginId),
+        (
+            PredeclaredFunctionId,
+            StaticOriginId,
+            StaticOriginId,
+            Option<ClosureArgumentSpecializationId>,
+        ),
         u32,
     >::new();
     while let Some(discovery) = pending.pop() {
@@ -6824,227 +7170,239 @@ pub(super) fn build_continuation_specialization_plan(
                         // and it is the converse direction of the same law.
                         continue;
                     };
-                    let emission_owner = match discovery.enclosing_specialization {
-                        Some(enclosing) => ContinuationEmissionOwner::Specialization(enclosing),
-                        None => ContinuationEmissionOwner::Predeclared(
+                    // A replaced source owner is emitted only through its
+                    // closure-argument specializations, so a top-level edge it
+                    // produces is issued once per replacement, never shared:
+                    // the emitting frame differs per specialization. A nested
+                    // edge is emitted by its enclosing generated context, which
+                    // is itself per replacement.
+                    let emission_owners = match discovery.enclosing_specialization {
+                        Some(enclosing) => {
+                            vec![ContinuationEmissionOwner::Specialization(enclosing)]
+                        }
+                        None => continuation_source_emission_owners(
+                            plan,
                             producer_environment.producer_owner,
                         ),
                     };
-                    // Interning and later per-emitter projection use the same
-                    // owner-to-frame derivation. Its borrow ends after the key
-                    // is built, before intern_specialization mutates units.
-                    let emitter = emitter_frame_for_owner(&units, emission_owner)?;
-                    let required_consuming_occurrence =
-                        required_consuming_occurrence_for_alternative(
-                            plan,
-                            &discovery,
-                            alternative,
-                        )?;
-                    let key = ContinuationSpecializationKey {
-                        producer_owner: producer_environment.producer_owner,
-                        emission_owner,
-                        producer_result_origin: producer_environment.producer_result_origin,
-                        producer_construct_origin: producer_environment.producer_construct_origin,
-                        producer_alternative: u32::try_from(alternative).map_err(|_| {
-                            planner_capacity_error("continuation alternative exhausted")
-                        })?,
-                        consumer_owner: producer_environment.consumer_owner,
-                        consuming_occurrence: consuming_occurrence_from_seed(
-                            plan,
-                            &discovery,
-                            alternative,
-                        )?,
-                        continuation_origin: discovery.continuation_origin,
-                        recursive_position: u32::try_from(position).map_err(|_| {
-                            planner_capacity_error("continuation recursive position exhausted")
-                        })?,
-                        recursive_positions: checked_recursive_positions.clone(),
-                        worker: worker.clone(),
-                        ordinary_parameters,
-                        continuation_inputs: exact_continuation_projection(
-                            plan,
-                            &producer_environment,
+                    for emission_owner in emission_owners {
+                        // Interning and later per-emitter projection use the same
+                        // owner-to-frame derivation. Its borrow ends after the key
+                        // is built, before intern_specialization mutates units.
+                        let emitter = emitter_frame_for_owner(&units, emission_owner)?;
+                        let required_consuming_occurrence =
+                            required_consuming_occurrence_for_alternative(
+                                plan,
+                                &discovery,
+                                alternative,
+                            )?;
+                        let key = ContinuationSpecializationKey {
+                            producer_owner: producer_environment.producer_owner,
+                            emission_owner,
+                            producer_result_origin: producer_environment.producer_result_origin,
+                            producer_construct_origin: producer_environment.producer_construct_origin,
+                            producer_alternative: u32::try_from(alternative).map_err(|_| {
+                                planner_capacity_error("continuation alternative exhausted")
+                            })?,
+                            consumer_owner: producer_environment.consumer_owner,
+                            consuming_occurrence: consuming_occurrence_from_seed(
+                                plan,
+                                &discovery,
+                                alternative,
+                            )?,
+                            continuation_origin: discovery.continuation_origin,
+                            recursive_position: u32::try_from(position).map_err(|_| {
+                                planner_capacity_error("continuation recursive position exhausted")
+                            })?,
+                            recursive_positions: checked_recursive_positions.clone(),
+                            worker: worker.clone(),
                             ordinary_parameters,
-                            &emitter,
-                        )?,
-                    };
-                    let (target, inserted) =
-                        intern_specialization(&mut interned, &mut units, key)?;
-                    let sequence_key = (
-                        producer_owner,
-                        discovery.result_root,
-                        producer_construct_origin,
-                    );
-                    let sequence = sequences.entry(sequence_key).or_insert(0);
-                    let token = ContinuationSpecializationCallToken {
-                        producer_owner,
-                        emission_owner,
-                        producer_result_origin: discovery.result_root,
-                        producer_construct_origin,
-                        producer_alternative: u32::try_from(alternative).map_err(|_| {
-                            planner_capacity_error("continuation alternative exhausted")
-                        })?,
-                        call_site_sequence: *sequence,
-                        target,
-                        worker: worker.clone(),
-                    };
-                    let identity = ContinuationCallIdentity {
-                        token: token.clone(),
-                        recursive_position: u32::try_from(position).map_err(|_| {
-                            planner_capacity_error("continuation recursive position exhausted")
-                        })?,
-                    };
-                    #[cfg(test)]
-                    if required_consuming_occurrence.is_none() {
-                        CONTINUATION_REQUIRED_CONSUMER_OBSERVATIONS.with(|observations| {
-                            observations.borrow_mut().push(
-                                ContinuationRequiredConsumerObservation {
-                                    continuation_origin: discovery.continuation_origin,
-                                    result_root: discovery.result_root,
-                                    required: None,
-                                    derived_at_consumer: None,
-                                    child_push: false,
-                                    projection_disposition: Some(
-                                        RequiredConsumerProjectionDisposition::
-                                            AbsentNoRequiredConsumer,
-                                    ),
-                                },
-                            );
-                        });
-                    }
-                    if let Some(required) = required_consuming_occurrence {
-                        pending_required_consumer_projections.push((
-                            identity.clone(),
-                            required,
-                            discovery.continuation_origin,
+                            continuation_inputs: exact_continuation_projection(
+                                plan,
+                                &producer_environment,
+                                ordinary_parameters,
+                                &emitter,
+                            )?,
+                        };
+                        let (target, inserted) =
+                            intern_specialization(&mut interned, &mut units, key)?;
+                        let sequence_key = (
+                            producer_owner,
                             discovery.result_root,
-                        ));
-                    } else if result_position.return_context.worker_return.is_some() {
-                        let detached = result_position.return_context.clone();
-                        if pending_detached_return_contexts
-                            .insert(identity.clone(), detached.clone())
-                            .is_some_and(|prior| prior != detached)
-                        {
-                            return Err(planner_error(
-                                "one continuation call identity has two incompatible detached source return contexts",
-                            ));
-                        }
-                    }
-                    let call = PlannedContinuationSpecializationCall { token };
-                    if calls.insert(call) {
-                        *sequence = sequence.checked_add(1).ok_or_else(|| {
-                            planner_capacity_error("continuation call sequence exhausted")
-                        })?;
-                    }
-                    if inserted {
-                        // The key is already interned when its body can add work.
-                        //
-                        // ⭐ `D5a`: the descent now carries `target` as the
-                        // enclosing generated emission context. Everything the
-                        // nested producer will need — the continuation inputs
-                        // this specialization already holds — lives in that
-                        // context, and the raw worker body's own owner cannot
-                        // reach them. Dropping it here is exactly the defect
-                        // `evt_609am4v7cdt5b` ruled on.
-                        // `D2i` `AC-2` causal control: suppressing ONLY this
-                        // descent must take the fusion candidate count 1 -> 0
-                        // while the initial terminal root stays admitted. See
-                        // `set_continuation_post_specialization_descent_suppressed`.
+                            producer_construct_origin,
+                            closure_argument_emission_root(&units, emission_owner)?,
+                        );
+                        let sequence = sequences.entry(sequence_key).or_insert(0);
+                        let token = ContinuationSpecializationCallToken {
+                            producer_owner,
+                            emission_owner,
+                            producer_result_origin: discovery.result_root,
+                            producer_construct_origin,
+                            producer_alternative: u32::try_from(alternative).map_err(|_| {
+                                planner_capacity_error("continuation alternative exhausted")
+                            })?,
+                            call_site_sequence: *sequence,
+                            target,
+                            worker: worker.clone(),
+                        };
+                        let identity = ContinuationCallIdentity {
+                            token: token.clone(),
+                            recursive_position: u32::try_from(position).map_err(|_| {
+                                planner_capacity_error("continuation recursive position exhausted")
+                            })?,
+                        };
                         #[cfg(test)]
-                        let descend = !SUPPRESS_POST_SPECIALIZATION_DESCENT.with(Cell::get);
-                        #[cfg(not(test))]
-                        let descend = true;
-                        if descend {
-                            // `RT-CONSUMER-CARRY-CONTROL-DEBT` `C1`: these are
-                            // constructional pins, not checks against a second
-                            // authority. Production interning either returns a
-                            // full-key-equal installed unit or inserts this key
-                            // at the returned index. Test-only aliasing returns
-                            // `inserted = false`, so it cannot enter this block.
-                            // Neither refusal is reachable through the current
-                            // interner; they protect only a future writer change
-                            // that breaks that construction contract.
-                            let target_unit = units.get(target.0 as usize).ok_or_else(|| {
-                                planner_error(
-                                    "a descent target was not installed before its child",
-                                )
-                            })?;
-                            if target_unit.key.worker != worker {
-                                return Err(planner_error(
-                                    "a descent target names a different worker than the child push",
-                                ));
-                            }
-                            let required_consuming_occurrence = target_unit
-                                .key
-                                .consuming_occurrence
-                                .map(ContinuationRequiredConsumingOccurrence::Exact);
-                            #[cfg(test)]
-                            if let Some(ContinuationRequiredConsumingOccurrence::Exact(required)) =
-                                required_consuming_occurrence.as_ref()
-                            {
-                                CONTINUATION_REQUIRED_CONSUMER_OBSERVATIONS.with(
-                                    |observations| {
-                                        observations.borrow_mut().push(
-                                            ContinuationRequiredConsumerObservation {
-                                                continuation_origin: discovery.continuation_origin,
-                                                result_root: worker.body_origin,
-                                                required: Some(*required),
-                                                derived_at_consumer: None,
-                                                child_push: true,
-                                                projection_disposition: None,
-                                            },
-                                        );
+                        if required_consuming_occurrence.is_none() {
+                            CONTINUATION_REQUIRED_CONSUMER_OBSERVATIONS.with(|observations| {
+                                observations.borrow_mut().push(
+                                    ContinuationRequiredConsumerObservation {
+                                        continuation_origin: discovery.continuation_origin,
+                                        result_root: discovery.result_root,
+                                        required: None,
+                                        derived_at_consumer: None,
+                                        child_push: false,
+                                        projection_disposition: Some(
+                                            RequiredConsumerProjectionDisposition::
+                                                AbsentNoRequiredConsumer,
+                                        ),
                                     },
                                 );
-                            }
-                            pending.push(ContinuationDiscovery {
-                                continuation_origin: discovery.continuation_origin,
-                                result_root: worker.body_origin,
-                                return_context: SourceReturnContextTemplate {
-                                    root_origin: worker.body_origin,
-                                    result_origin: worker.body_origin,
-                                    steps: Vec::new(),
-                                    caller_suffix: Vec::new(),
-                                    worker_return: Some(Box::new(SourceWorkerReturnBoundary {
-                                        selecting_call: identity.clone(),
-                                        caller_context: Box::new(
-                                            result_position.return_context.clone(),
-                                        ),
-                                    })),
-                                },
-                                enclosing_specialization: Some(target),
-                                consuming_occurrences: discovery.consuming_occurrences.clone(),
-                                required_consuming_occurrence,
                             });
                         }
-                        // `D8a` — the same descent, as though it were top level.
-                        // See `set_continuation_descent_owner_duplication`.
-                        //
-                        // `RT-CONSUMER-CARRY-CONTROL-DEBT` `C5` disposition:
-                        // leave the inherited required consumer unchanged. This
-                        // test-only twin mutates the emission-owner axis; unlike
-                        // the real descent above, it does not advance the carry.
-                        // It is not evidence for descent-carry behaviour, and
-                        // coupling that second mutation axis into this twin
-                        // would weaken its original discriminator.
-                        #[cfg(test)]
-                        if DUPLICATE_DESCENT_AS_TOP_LEVEL.with(Cell::get) {
-                            pending.push(ContinuationDiscovery {
-                                continuation_origin: discovery.continuation_origin,
-                                result_root: worker.body_origin,
-                                return_context: SourceReturnContextTemplate {
-                                    root_origin: worker.body_origin,
-                                    result_origin: worker.body_origin,
-                                    steps: Vec::new(),
-                                    caller_suffix: Vec::new(),
-                                    worker_return: None,
-                                },
-                                enclosing_specialization: None,
-                                consuming_occurrences: discovery.consuming_occurrences.clone(),
-                                required_consuming_occurrence: discovery
-                                    .required_consuming_occurrence
-                                    .clone(),
-                            });
+                        if let Some(required) = required_consuming_occurrence {
+                            pending_required_consumer_projections.push((
+                                identity.clone(),
+                                required,
+                                discovery.continuation_origin,
+                                discovery.result_root,
+                            ));
+                        } else if result_position.return_context.worker_return.is_some() {
+                            let detached = result_position.return_context.clone();
+                            if pending_detached_return_contexts
+                                .insert(identity.clone(), detached.clone())
+                                .is_some_and(|prior| prior != detached)
+                            {
+                                return Err(planner_error(
+                                    "one continuation call identity has two incompatible detached source return contexts",
+                                ));
+                            }
+                        }
+                        let call = PlannedContinuationSpecializationCall { token };
+                        if calls.insert(call) {
+                            *sequence = sequence.checked_add(1).ok_or_else(|| {
+                                planner_capacity_error("continuation call sequence exhausted")
+                            })?;
+                        }
+                        if inserted {
+                            // The key is already interned when its body can add work.
+                            //
+                            // ⭐ `D5a`: the descent now carries `target` as the
+                            // enclosing generated emission context. Everything the
+                            // nested producer will need — the continuation inputs
+                            // this specialization already holds — lives in that
+                            // context, and the raw worker body's own owner cannot
+                            // reach them. Dropping it here is exactly the defect
+                            // `evt_609am4v7cdt5b` ruled on.
+                            // `D2i` `AC-2` causal control: suppressing ONLY this
+                            // descent must take the fusion candidate count 1 -> 0
+                            // while the initial terminal root stays admitted. See
+                            // `set_continuation_post_specialization_descent_suppressed`.
+                            #[cfg(test)]
+                            let descend = !SUPPRESS_POST_SPECIALIZATION_DESCENT.with(Cell::get);
+                            #[cfg(not(test))]
+                            let descend = true;
+                            if descend {
+                                // `RT-CONSUMER-CARRY-CONTROL-DEBT` `C1`: these are
+                                // constructional pins, not checks against a second
+                                // authority. Production interning either returns a
+                                // full-key-equal installed unit or inserts this key
+                                // at the returned index. Test-only aliasing returns
+                                // `inserted = false`, so it cannot enter this block.
+                                // Neither refusal is reachable through the current
+                                // interner; they protect only a future writer change
+                                // that breaks that construction contract.
+                                let target_unit = units.get(target.0 as usize).ok_or_else(|| {
+                                    planner_error(
+                                        "a descent target was not installed before its child",
+                                    )
+                                })?;
+                                if target_unit.key.worker != worker {
+                                    return Err(planner_error(
+                                        "a descent target names a different worker than the child push",
+                                    ));
+                                }
+                                let required_consuming_occurrence = target_unit
+                                    .key
+                                    .consuming_occurrence
+                                    .map(ContinuationRequiredConsumingOccurrence::Exact);
+                                #[cfg(test)]
+                                if let Some(ContinuationRequiredConsumingOccurrence::Exact(required)) =
+                                    required_consuming_occurrence.as_ref()
+                                {
+                                    CONTINUATION_REQUIRED_CONSUMER_OBSERVATIONS.with(
+                                        |observations| {
+                                            observations.borrow_mut().push(
+                                                ContinuationRequiredConsumerObservation {
+                                                    continuation_origin: discovery.continuation_origin,
+                                                    result_root: worker.body_origin,
+                                                    required: Some(*required),
+                                                    derived_at_consumer: None,
+                                                    child_push: true,
+                                                    projection_disposition: None,
+                                                },
+                                            );
+                                        },
+                                    );
+                                }
+                                pending.push(ContinuationDiscovery {
+                                    continuation_origin: discovery.continuation_origin,
+                                    result_root: worker.body_origin,
+                                    return_context: SourceReturnContextTemplate {
+                                        root_origin: worker.body_origin,
+                                        result_origin: worker.body_origin,
+                                        steps: Vec::new(),
+                                        caller_suffix: Vec::new(),
+                                        worker_return: Some(Box::new(SourceWorkerReturnBoundary {
+                                            selecting_call: identity.clone(),
+                                            caller_context: Box::new(
+                                                result_position.return_context.clone(),
+                                            ),
+                                        })),
+                                    },
+                                    enclosing_specialization: Some(target),
+                                    consuming_occurrences: discovery.consuming_occurrences.clone(),
+                                    required_consuming_occurrence,
+                                });
+                            }
+                            // `D8a` — the same descent, as though it were top level.
+                            // See `set_continuation_descent_owner_duplication`.
+                            //
+                            // `RT-CONSUMER-CARRY-CONTROL-DEBT` `C5` disposition:
+                            // leave the inherited required consumer unchanged. This
+                            // test-only twin mutates the emission-owner axis; unlike
+                            // the real descent above, it does not advance the carry.
+                            // It is not evidence for descent-carry behaviour, and
+                            // coupling that second mutation axis into this twin
+                            // would weaken its original discriminator.
+                            #[cfg(test)]
+                            if DUPLICATE_DESCENT_AS_TOP_LEVEL.with(Cell::get) {
+                                pending.push(ContinuationDiscovery {
+                                    continuation_origin: discovery.continuation_origin,
+                                    result_root: worker.body_origin,
+                                    return_context: SourceReturnContextTemplate {
+                                        root_origin: worker.body_origin,
+                                        result_origin: worker.body_origin,
+                                        steps: Vec::new(),
+                                        caller_suffix: Vec::new(),
+                                        worker_return: None,
+                                    },
+                                    enclosing_specialization: None,
+                                    consuming_occurrences: discovery.consuming_occurrences.clone(),
+                                    required_consuming_occurrence: discovery
+                                        .required_consuming_occurrence
+                                        .clone(),
+                                });
+                            }
                         }
                     }
                 }
@@ -7699,6 +8057,7 @@ impl<'src> StaticTransitionPlan<'src> {
             .iter()
             .map(|call| {
                 self.continuation_call_binding_for(
+                    Some(call.emission_owner()),
                     call.producer_construct_origin(),
                     call.continuation_origin(),
                     call.producer_alternative(),
@@ -8077,38 +8436,82 @@ impl<'src> StaticTransitionPlan<'src> {
     /// the active computational-frame origin, the selected alternative, and one
     /// member of that case's ruled recursive positions.
     ///
+    /// `emitter` is the caller's own emission owner, `None` where it holds
+    /// none. A call re-issued per closure-argument specialization binds only
+    /// for a caller rooted at that same specialization; ordinary records are
+    /// never narrowed. Copies that match but none under the caller's root is a
+    /// planner error, never `None`; an unrooted caller meeting several copies
+    /// gets the named `continuations.call_selector` refusal (evt_1venher7fyv5j).
+    ///
     /// Zero matches is `None` — the caller takes its existing nonspecialized
     /// path. More than one match is a **planner invariant failure**, never a
     /// choice: selecting the first, lowest or any other sequence here would
     /// make lowering the authority for a fact the planner owns.
     pub(in crate::cranelift_backend) fn continuation_call_binding_for(
         &self,
+        emitter: Option<ContinuationEmissionOwner>,
         producer_construct_origin: StaticOriginId,
         continuation_origin: StaticOriginId,
         producer_alternative: u32,
         recursive_position: u32,
     ) -> Result<Option<ContinuationCallIdentity>, CraneliftBackendError> {
-        let mut found: Option<ContinuationCallIdentity> = None;
+        let caller_root = emitter
+            .map(|owner| self.continuation_emission_root(owner))
+            .transpose()?;
+        let mut matched = false;
+        let mut kept: Vec<(ContinuationEmissionOwner, ContinuationCallIdentity)> = Vec::new();
         for call in self.continuation_calls()? {
-            if call.token.producer_construct_origin == producer_construct_origin
-                && call.continuation_origin == continuation_origin
-                && call.token.producer_alternative == producer_alternative
-                && call.recursive_position == recursive_position
+            if call.token.producer_construct_origin != producer_construct_origin
+                || call.continuation_origin != continuation_origin
+                || call.token.producer_alternative != producer_alternative
+                || call.recursive_position != recursive_position
             {
-                if found.is_some() {
-                    return Err(planner_error(
-                        "more than one continuation call binding matches one exact selector; the \
-                         planner mints one call token per ruled recursive position, so this is a \
-                         planner invariant failure and never a choice between sequences",
-                    ));
-                }
-                found = Some(ContinuationCallIdentity {
+                continue;
+            }
+            matched = true;
+            let root = self.continuation_emission_root(call.token.emission_owner)?;
+            // A per-S copy binds only under its own root. Ordinary records are
+            // never narrowed: dropping one would turn a binding into Ok(None),
+            // which lowering reads as "take the ordinary path".
+            if matches!(root, ContinuationEmissionOwner::ClosureArgument(_))
+                && matches!(caller_root, Some(ContinuationEmissionOwner::ClosureArgument(_)))
+                && caller_root != Some(root)
+            {
+                continue;
+            }
+            kept.push((
+                root,
+                ContinuationCallIdentity {
                     token: call.token.clone(),
                     recursive_position: call.recursive_position,
-                });
+                },
+            ));
+        }
+        match kept.len() {
+            0 if matched => Err(planner_error(
+                "continuation call copies match this selector, but none is rooted at the \
+                 caller's closure-argument specialization",
+            )),
+            0 => Ok(None),
+            1 => Ok(kept.pop().map(|(_, identity)| identity)),
+            _ => {
+                if let [(ContinuationEmissionOwner::ClosureArgument(id), _), ..] = kept.as_slice() {
+                    if kept.iter().all(|(root, _)| {
+                        matches!(root, ContinuationEmissionOwner::ClosureArgument(_))
+                    }) {
+                        return Err(self.closure_argument_unowned_family_refusal(
+                            *id,
+                            super::closure_arguments::ClosureArgumentOwnerFamily::ContinuationCallSelector,
+                        ));
+                    }
+                }
+                Err(planner_error(
+                    "more than one continuation call binding matches one exact selector; the \
+                     planner mints one call token per ruled recursive position, so this is a \
+                     planner invariant failure and never a choice between sequences",
+                ))
             }
         }
-        Ok(found)
     }
 
     /// Whether lowering may replace this producer `Construct` with the result of a
@@ -8358,7 +8761,7 @@ impl<'src> StaticTransitionPlan<'src> {
             // identity is never seen here: `continuation_call_binding_for`
             // returns the whole opaque value or refuses.
             let call_identity = self
-                .continuation_call_binding_for(construct, frame, alternative, position)?
+                .continuation_call_binding_for(Some(owner), construct, frame, alternative, position)?
                 .ok_or_else(|| {
                     planner_error(
                         "a composed-call target's own causal coordinate selects no \
@@ -8500,7 +8903,7 @@ impl<'src> StaticTransitionPlan<'src> {
             // sequence too without this code ever seeing it -- which is the
             // property a sequence accessor would have destroyed.
             let paired = self
-                .continuation_call_binding_for(construct, frame, alternative, position)?
+                .continuation_call_binding_for(Some(owner), construct, frame, alternative, position)?
                 .ok_or_else(|| {
                     planner_error(
                         "a composed-call target's own causal coordinate selects no continuation \
@@ -8718,6 +9121,7 @@ impl<'src> StaticTransitionPlan<'src> {
             .map(|call| {
                 let identity = self
                     .continuation_call_binding_for(
+                        Some(call.emission_owner()),
                         call.producer_construct_origin(),
                         call.continuation_origin(),
                         call.producer_alternative(),
@@ -10961,6 +11365,7 @@ pub(in crate::cranelift_backend::planning::static_transition)     fn contspec_mu
                 worker_body_origin,
                 context_parameters: parameters,
                 enclosing_inputs: inputs,
+                closure_argument_root: None,
             }
         }
 

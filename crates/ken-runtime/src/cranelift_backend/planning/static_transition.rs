@@ -21,7 +21,13 @@ pub(in crate::cranelift_backend) use brackets::{
 };
 mod closure;
 mod closure_arguments;
-pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentScope, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFamily, ClosureArgumentScope, PlannedClosureArgumentSpecialization};
+#[cfg(feature = "px8-ds-test-support")]
+pub use closure_arguments::{
+    with_closure_argument_owner_refusal_families,
+    with_suppressed_closure_argument_continuation_reissue,
+    with_static_formal_run_observations, StaticFormalRunObservation,
+};
 mod construction;
 mod continuations;
 mod per_emitter_availability;

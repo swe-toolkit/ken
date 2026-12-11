@@ -429,6 +429,11 @@ impl StaticTransitionPlan<'_> {
                             PendingVisFrameOwner::Continuation(unit),
                         super::ContinuationEmissionOwner::Fusion(unit) =>
                             PendingVisFrameOwner::Fusion(unit),
+                        super::ContinuationEmissionOwner::ClosureArgument(id) => {
+                            return Err(self.closure_argument_unowned_family_refusal(
+                                id, super::closure_arguments::ClosureArgumentOwnerFamily::PendingVisSettlements,
+                            ));
+                        }
                     });
                 }
             }

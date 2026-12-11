@@ -986,6 +986,27 @@ fn realized_recursor_workers(
     Ok(workers)
 }
 
+/// The capture-run layout of a closure-argument specialization's entry: for
+/// each static argument, in `record.arguments` stored order, the capture
+/// ordinal its run starts at, and the ordinal one past the last run. Runs are
+/// appended after `first`, the source's own captures (Declaration scope) or
+/// its retained captures (capturing-closure scope), each starting where the
+/// previous one ends. This is the only copy of that arithmetic: the ABI
+/// installer and the continuation projection of a static formal both read it.
+pub(super) fn closure_argument_capture_runs(
+    record: &super::closure_arguments::PlannedClosureArgumentSpecialization,
+    first: u32,
+) -> Result<(Vec<u32>, u32), CraneliftBackendError> {
+    let mut starts = Vec::with_capacity(record.arguments.len());
+    let mut next = first;
+    for argument in &record.arguments {
+        starts.push(next);
+        next = next.checked_add(argument.captures)
+            .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))?;
+    }
+    Ok((starts, next))
+}
+
 /// Clone the source body's entry contract, removing static formal positions
 /// from its parameter prefix and appending each lexical capture run. Retain
 /// source capture carriers verbatim (a declaration can have seed captures).
@@ -996,10 +1017,6 @@ pub(super) fn install_closure_argument_abi(
     for record in specializations {
         let base = abi.descriptors.get(record.original_owner.0 as usize).ok_or_else(|| {
             planner_error("closure argument source has no callable declaration ABI")
-        })?;
-        let run = record.arguments.iter().try_fold(0u32, |total, argument| {
-            total.checked_add(argument.captures)
-                .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))
         })?;
         let start = abi.slots.len();
         let mut slots = Vec::new();
@@ -1014,8 +1031,7 @@ pub(super) fn install_closure_argument_abi(
                     .map_err(|_| planner_capacity_error("closure argument count exhausted"))?)
                     .ok_or_else(|| planner_error("closure argument count exceeds declaration arity"))?;
                 let own_captures = base.header.captures;
-                let captures = own_captures.checked_add(run)
-                    .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))?;
+                let (_, captures) = closure_argument_capture_runs(record, own_captures)?;
                 slots.extend((0..parameters).map(|ordinal| slot(AbiSlotKind::Parameter, AbiCarrier::ValueWord, ordinal)));
                 slots.extend(slot_slice(&abi.slots, base.slots)?.iter().copied().filter(|slot| slot.kind == AbiSlotKind::Capture));
                 slots.extend((own_captures..captures).map(|ordinal| slot(AbiSlotKind::Capture, AbiCarrier::ValueWord, ordinal)));
@@ -1049,8 +1065,7 @@ pub(super) fn install_closure_argument_abi(
                 {
                     return Err(planner_error("capturing closure worker retained captures disagree with its source ABI"));
                 }
-                let captures = ordinal.checked_add(run)
-                    .ok_or_else(|| planner_capacity_error("closure argument capture count exhausted"))?;
+                let (_, captures) = closure_argument_capture_runs(record, ordinal)?;
                 slots.extend((ordinal..captures).map(|ordinal| slot(AbiSlotKind::Capture, AbiCarrier::ValueWord, ordinal)));
                 (parameters, captures)
             }
@@ -3320,4 +3335,55 @@ fn validate_slot_run(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod closure_argument_capture_run_tests {
+    use super::super::closure_arguments::{
+        ClosureArgumentScope, ClosureArgumentSpecializationId,
+        PlannedClosureArgumentSpecialization, StaticClosureArgument,
+    };
+    use super::super::occurrences::StaticOriginId;
+    use super::super::units::PredeclaredFunctionId;
+    use super::closure_argument_capture_runs;
+
+    fn argument(position: u32, captures: u32) -> StaticClosureArgument {
+        StaticClosureArgument {
+            position,
+            closure_origin: StaticOriginId(100 + position),
+            body_origin: StaticOriginId(200 + position),
+            arity: 1,
+            captures,
+            worker: None,
+        }
+    }
+
+    // Durable invariant: the capture-run layout law of evt_4am0xtzw1as1j,
+    // shared by the ABI installer and the continuation projection of a static
+    // formal. MEASURED: the start of each argument's run and the end of the
+    // last, for a record whose stored order is not position order, with a
+    // closed (zero-capture) argument and runs that start after two source
+    // captures. CLAIMED: each run starts at `first` plus the captures of every
+    // argument stored before it, in stored order. THE GAP: the sentinels have
+    // one static argument per specialization and no source captures, so this
+    // constructed record is the only control that sees the preceding-run sum,
+    // the stored order and `first`; reverting any of them reddens it.
+    #[test]
+    fn capture_runs_start_after_every_run_stored_before_them() {
+        let record = PlannedClosureArgumentSpecialization {
+            id: ClosureArgumentSpecializationId(0),
+            original_owner: PredeclaredFunctionId(3),
+            declaration_origin: StaticOriginId(1),
+            arguments: vec![argument(5, 3), argument(2, 4), argument(7, 0), argument(9, 2)],
+            scope: ClosureArgumentScope::Declaration,
+        };
+        let (starts, end) = closure_argument_capture_runs(&record, 2).unwrap();
+        // 2; 2 + 3; 2 + 3 + 4; 2 + 3 + 4 + 0. The closed argument's run is
+        // empty: it starts where the next one does.
+        assert_eq!(starts, vec![2, 5, 9, 9]);
+        assert_eq!(end, 11);
+        let (starts, end) = closure_argument_capture_runs(&record, 0).unwrap();
+        assert_eq!(starts, vec![0, 3, 7, 7]);
+        assert_eq!(end, 9);
+    }
 }

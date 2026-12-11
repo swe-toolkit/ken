@@ -882,6 +882,13 @@ fn d5a_a_specialization_owned_edge_separates_root_provenance_from_its_immediate_
                 // exactly the way `closure_shaped_captures` warns about, and
                 // counting one as either class would assert a law nobody has
                 // established for it.
+                ContinuationEmissionOwner::ClosureArgument(specialization) => {
+                    panic!(
+                        "the D5a witness planned a closure-argument-owned continuation \
+                         ({specialization:?}); this control's laws are derived for predeclared \
+                         and specialization owners only"
+                    );
+                }
                 ContinuationEmissionOwner::Fusion(fusion) => {
                     panic!(
                         "the D5a witness planned a fusion-owned continuation ({fusion:?}); this \
@@ -4771,7 +4778,7 @@ fn d8h_a_composed_call_target_carries_the_identity_its_own_coordinate_selects() 
         for target in &targets {
             let (owner, construct, frame, alternative, position) = target.selector();
             let authority = plan
-                .continuation_call_binding_for(construct, frame, alternative, position)
+                .continuation_call_binding_for(Some(owner), construct, frame, alternative, position)
                 .expect("the lookup resolves")
                 .expect(
                     "every minted target's coordinate must select a planner-issued call binding; \
