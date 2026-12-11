@@ -1,0 +1,193 @@
+program capabilities FS AFull
+
+-- Reads octets 1..10 of input.bin with readRange and prints the result and
+-- every chunk the step saw, as `offset:octets`. The argument's first letter
+-- picks the buffer's capacity against the 9-octet range: `s` 4, `m` 8 (one
+-- under), `e` 9 (equal), `p` 10 (one over), anything else 16. An argument
+-- starting with `z` reads zero octets at offset 1 instead.
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (render_decimal)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketReleaseError,
+    ResourceBodyResult,
+    ResourceBracketOk,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+fn t (text : String) : Bytes = bytes_encode text
+
+fn decimal (value : Int) : Bytes = bytes_encode (list_char_to_string (render_decimal value))
+
+const Seen : Type = Result Unit Bytes
+
+proc note_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Bytes) (span : BufferSpan)
+    : HostIO AFull Seen
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError Bytes)
+    Seen
+    (freeze AFull buffer span)
+    (λfrozen.
+      match frozen {
+        Err _ ↦ host_pure AFull Seen (Err Unit Bytes MkUnit);
+        Ok octets ↦
+          host_pure
+            AFull
+            Seen
+            (Ok
+              Unit
+              Bytes
+              (bytes_concat
+                seen
+                (bytes_concat
+                  (t " ")
+                  (bytes_concat (decimal offset) (bytes_concat (t ":") octets)))))
+      })
+
+fn report (ended : Result (ReadRangeError Unit) (ReadRangeEnd Bytes)) : Bytes =
+  match ended {
+    Err (ReadRangeFailed _) ↦ t "failed";
+    Err (ReadRangeStepFailed _) ↦ t "step failed";
+    Ok (ReadRangeComplete seen) ↦ bytes_concat (t "complete") seen;
+    Ok (ReadRangeEof reached seen) ↦
+      bytes_concat (t "eof ") (bytes_concat (decimal reached) seen);
+    Ok (ReadRangeShort reached seen) ↦
+      bytes_concat (t "short ") (bytes_concat (decimal reached) seen)
+  }
+
+const Body : Type = ResourceBodyResult Unit Bytes
+
+proc read_window
+      (length : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result (ReadRangeError Unit) (ReadRangeEnd Bytes))
+    Body
+    (readRange AFull Unit Bytes file buffer (1 : Int) length (t "") (note_chunk buffer))
+    (λended. host_pure AFull Body (ResourceBodyOk Unit Bytes (report ended)))
+
+fn bracket_line (bracket : ResourceBracketResult Unit Bytes) (failed : Bytes) : Bytes =
+  match bracket {
+    ResourceBracketOk text ↦ text;
+    ResourceBracketBodyError _ ↦ failed;
+    ResourceBracketReleaseError _ ↦ failed;
+    ResourceBracketBodyAndReleaseError _ _ ↦ failed
+  }
+
+fn opened (outcome : Result ResourceError (ResourceBracketResult Unit Bytes)) : Body =
+  match outcome {
+    Err _ ↦ ResourceBodyOk Unit Bytes (t "buffer failed");
+    Ok bracket ↦ ResourceBodyOk Unit Bytes (bracket_line bracket (t "buffer failed"))
+  }
+
+fn capacity_for (first : Int) : Int =
+  match eq_int first (115 : Int) {
+    True ↦ (4 : Int);
+    False ↦
+      match eq_int first (109 : Int) {
+        True ↦ (8 : Int);
+        False ↦
+          match eq_int first (101 : Int) {
+            True ↦ (9 : Int);
+            False ↦
+              match eq_int first (112 : Int) {
+                True ↦ (10 : Int);
+                False ↦ (16 : Int)
+              }
+          }
+      }
+  }
+
+fn capacity (mode : Bytes) : Int =
+  match bytes_at mode (0 : Int) {
+    Some first ↦ capacity_for (uint8_to_int first);
+    None ↦ (16 : Int)
+  }
+
+fn range_length (mode : Bytes) : Int =
+  match bytes_at mode (0 : Int) {
+    Some first ↦
+      match eq_int (uint8_to_int first) (122 : Int) {
+        True ↦ (0 : Int);
+        False ↦ (9 : Int)
+      };
+    None ↦ (9 : Int)
+  }
+
+proc with_window
+      (mode : Bytes) (file : Resource ResourceKind.FsHandle)
+    : HostIO AFull Body
+    visits [FS] =
+  host_bind
+    AFull
+    (Result ResourceError (ResourceBracketResult Unit Bytes))
+    Body
+    (withBuffer AFull Unit Bytes (capacity mode) (read_window (range_length mode) file))
+    (λoutcome. host_pure AFull Body (opened outcome))
+
+fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes =
+  match outcome {
+    Err _ ↦ t "open failed";
+    Ok bracket ↦ bracket_line bracket (t "open failed")
+  }
+
+proc main
+      (input : ProcessInput) (caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput arguments _ _ ↦
+          match arguments {
+            Cons mode _ ↦
+              host_bind
+                AFull
+                (Result FileError (ResourceBracketResult Unit Bytes))
+                ExitCode
+                (withResource
+                  AFull
+                  Unit
+                  Bytes
+                  cap
+                  (t "input.bin")
+                  ResourceOpenMode.ResourceRead
+                  (with_window mode))
+                (λoutcome.
+                  host_bind
+                    AFull
+                    (Result IOError Unit)
+                    ExitCode
+                    (host_console
+                      AFull
+                      (Result IOError Unit)
+                      (write ConsoleStream.Stdout (bytes_concat (line outcome) (t "\n"))))
+                    (λ_. host_pure AFull ExitCode ExitCode.Success));
+            Nil ↦ host_pure AFull ExitCode (ExitCode.Failure 2)
+          }
+      }
+  }

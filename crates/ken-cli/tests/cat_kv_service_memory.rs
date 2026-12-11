@@ -698,6 +698,74 @@ fn torn_tail_is_truncated_before_the_next_append() {
     run.stop(libc::SIGTERM);
 }
 
+// kv_service's `log_capacity`: one record's bound, and the startup read
+// buffer's floor.
+const ONE_WINDOW: usize = 2048;
+
+fn long_put(path: &str, replace: u8, first: char) -> (Vec<u8>, String) {
+    let value: String = ('a'..='z')
+        .cycle()
+        .skip_while(|c| *c != first)
+        .take(780)
+        .collect();
+    let body = format!(r#"{{"replace":{replace},"value":"{value}"}}"#);
+    (put_to(path, body.as_bytes()), value)
+}
+
+/// SOURCE: APP-SYSTEM-IO-POSITIONED-READ-LOOP AC-0 R1.
+/// MEASURED: three acknowledged PUTs of 780-octet values (a, b, then a
+/// again) leave a log longer than one 2048-octet window; after a clean
+/// restart GET returns `a` at version 2 with its second value and `b` at
+/// version 1.
+/// CLAIMED: restart replays every acknowledged record of a log longer than
+/// one window (durable invariant). A startup read through a 2048-octet
+/// buffer ends short and refuses to start; treating a short read as complete
+/// drops the third record, so `a` reads back at version 1.
+/// GAP: one log size past the window; a log larger than the host will
+/// allocate as one buffer is not exercised.
+#[test]
+fn log_beyond_one_window_replays_every_version() {
+    let mut run = Run::start();
+    let mut peer = run.client();
+    // A 1 KiB debug PUT took 65 s from send to reply (see the 1 KiB row).
+    let put_reply_budget = Duration::from_secs(180);
+    peer.0
+        .get_ref()
+        .set_read_timeout(Some(put_reply_budget))
+        .unwrap();
+    let (first_a, _) = long_put("/kv/a", 0, 'a');
+    let (first_b, b_value) = long_put("/kv/b", 0, 'b');
+    let (second_a, a_value) = long_put("/kv/a", 1, 'c');
+    for (request, version) in [(first_a, V1), (first_b, V1), (second_a, V2)] {
+        let sent = Instant::now();
+        peer.ask(&request, 200, version);
+        eprintln!(
+            "780-octet PUT reply: {:?} (watchdog {put_reply_budget:?})",
+            sent.elapsed()
+        );
+    }
+    peer.finish();
+    run.stop(libc::SIGTERM);
+    let logged = fs::read(run.data()).unwrap().len();
+    assert!(
+        logged > ONE_WINDOW,
+        "log of {logged} octets fits one window"
+    );
+
+    let mut run = run.restart();
+    let mut peer = run.client();
+    peer.0
+        .get_ref()
+        .set_read_timeout(Some(put_reply_budget))
+        .unwrap();
+    let a = format!(r#"{{"version":2,"value":"{a_value}"}}"#);
+    let b = format!(r#"{{"version":1,"value":"{b_value}"}}"#);
+    peer.ask(GET_A, 200, a.as_bytes());
+    peer.ask(GET_B, 200, b.as_bytes());
+    peer.finish();
+    run.stop(libc::SIGTERM);
+}
+
 /// MEASURED: a real short-write-then-error refuses 500, GET still returns
 /// the committed value, and a smaller PUT that would fit in the file limit
 /// also refuses without modifying any log bytes. While latched, PUTs to
