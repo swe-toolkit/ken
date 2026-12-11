@@ -60,6 +60,11 @@ ssize_t pread64(int fd, void *buf, size_t count, off64_t offset) {
 /// Runs the fixture over `input` with a 4-octet buffer (`narrow`) or a
 /// 16-octet one, optionally under the short-pread preload; returns stdout.
 fn read_range(input: &[u8], narrow: bool, short_reads: bool) -> String {
+    run_fixture(input, if narrow { "short" } else { "wide" }, short_reads)
+}
+
+/// Runs the fixture in `mode` (its argument) over `input`; returns stdout.
+fn run_fixture(input: &[u8], mode: &str, short_reads: bool) -> String {
     let dir = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::write(dir.path().join("input.bin"), input).unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ken"));
@@ -67,7 +72,7 @@ fn read_range(input: &[u8], narrow: bool, short_reads: bool) -> String {
         .arg("run")
         .arg(fixture())
         .arg("--")
-        .arg(if narrow { "short" } else { "wide" })
+        .arg(mode)
         .current_dir(dir.path())
         .env_remove("RUST_MIN_STACK")
         .stdin(Stdio::null())
@@ -154,4 +159,18 @@ fn forced_short_reads_complete_the_range_in_order() {
 #[test]
 fn forced_short_reads_stop_at_the_first_remainder() {
     assert_eq!(read_range(TEN, true, true), "short 7 1:bc 3:de 5:fg\n");
+}
+
+/// SOURCE: AC-0 L1 (zero length returns `ReadRangeComplete initial` without
+/// visiting the host).
+/// MEASURED: a zero-length range at offset 1 of a ten-octet file.
+/// CLAIMED: the result is `ReadRangeComplete` with the initial, empty state
+/// and no chunk (durable invariant). `ReadRangeComplete` carries no offset,
+/// so the line is `complete` alone. A zero length that reached the host would
+/// request an empty window and end `eof 1`.
+/// GAP: the host trace is not read; the result and the empty state stand in
+/// for "no visit".
+#[test]
+fn zero_length_range_completes_without_a_chunk() {
+    assert_eq!(run_fixture(TEN, "zero", false), "complete\n");
 }

@@ -3,7 +3,8 @@ program capabilities FS AFull
 -- Reads octets 1..10 of input.bin with readRange and prints the result and
 -- every chunk the step saw, as `offset:octets`. An argument starting with
 -- `s` uses a 4-octet buffer, smaller than the range; any other argument uses
--- a 16-octet buffer.
+-- a 16-octet buffer. An argument starting with `z` reads zero octets at
+-- offset 1 instead.
 
 import Capability.Console.Text (write)
 
@@ -78,14 +79,14 @@ fn report (ended : Result (ReadRangeError Unit) (ReadRangeEnd Bytes)) : Bytes =
 const Body : Type = ResourceBodyResult Unit Bytes
 
 proc read_window
-      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+      (length : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
     : HostIO AFull Body
     visits [FS] =
   host_bind
     AFull
     (Result (ReadRangeError Unit) (ReadRangeEnd Bytes))
     Body
-    (readRange AFull Unit Bytes file buffer (1 : Int) (9 : Int) (t "") (note_chunk buffer))
+    (readRange AFull Unit Bytes file buffer (1 : Int) length (t "") (note_chunk buffer))
     (λended. host_pure AFull Body (ResourceBodyOk Unit Bytes (report ended)))
 
 fn bracket_line (bracket : ResourceBracketResult Unit Bytes) (failed : Bytes) : Bytes =
@@ -112,6 +113,16 @@ fn capacity (mode : Bytes) : Int =
     None ↦ (16 : Int)
   }
 
+fn range_length (mode : Bytes) : Int =
+  match bytes_at mode (0 : Int) {
+    Some first ↦
+      match eq_int (uint8_to_int first) (122 : Int) {
+        True ↦ (0 : Int);
+        False ↦ (9 : Int)
+      };
+    None ↦ (9 : Int)
+  }
+
 proc with_window
       (mode : Bytes) (file : Resource ResourceKind.FsHandle)
     : HostIO AFull Body
@@ -120,7 +131,7 @@ proc with_window
     AFull
     (Result ResourceError (ResourceBracketResult Unit Bytes))
     Body
-    (withBuffer AFull Unit Bytes (capacity mode) (read_window file))
+    (withBuffer AFull Unit Bytes (capacity mode) (read_window (range_length mode) file))
     (λoutcome. host_pure AFull Body (opened outcome))
 
 fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes =
