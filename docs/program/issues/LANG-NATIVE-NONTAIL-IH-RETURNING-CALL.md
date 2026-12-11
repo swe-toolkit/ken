@@ -257,6 +257,43 @@ return is non-advancing. A family the census issues that still strands
 under the allow-list is a new advancing stop (inventory entry 4), and B
 is the answer.
 
+## AC-0 disposition (Architect `evt_4qxh1jxes0jtj`, binding)
+
+AC-0 is closed on receipt `evt_nkmp6ykzejke`. The stop line was not
+reached. The amendments below bind the successor and replace the
+population counts above.
+
+- **Base.** Code waits for `RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT` to
+  land. The successor builds on that landed SHA.
+- **The census-issued class is empty.** `emittable_units`
+  (`units.rs:500`) omits `carried_recursor_descriptors`, so every
+  `OwnerKeyedFamily` refuses eligibility. A key is eligible iff its
+  hoisted body consumes no owner-keyed fact. Do not add carried
+  descriptors to `emittable_units`: that is re-homing (slice A or B).
+- **One order.** `owner_keyed_facts_at` yields facts in the eligibility
+  walk's origin order and, within an origin, in `OwnerKeyedFamily`
+  declaration order. The recorded reason is the first tuple.
+- **Derived families.** The accessor also feeds the detached-result
+  causal edge (`continuation_result_edges_owned_by`) and
+  `static_response_deferred` (`deferred_response_handler_owner`). Each
+  gets an accessor pin. Key `(4745,1)` on
+  `set_length_confirms_only_exact_trace_and_real_content` must yield
+  `(DetachedResultEdge, 4918, P16)`. If no row produces a non-empty
+  `static_response_deferred` fact, record a residual; do not invent a
+  fixture.
+- **Population.** Of 61 keys at e824, 12 are declared and 49 refuse.
+  Under recut A exactly P2 and P9 stay declared, and 10 newly record
+  `OwnerKeyedFactNotIssuedForUnit` at planning: five `(793,1)` at
+  966/P3, `(1552,4)` at 1727/P5, `(1821,1)` at 1994/P5, capacity
+  `(1536,2)` at 1713/P5, `(3781,9)` (bracket/K at 3958/P16) and
+  `(4745,1)` (first tuple under the order above). px8j and D2b are not
+  candidates; item 1's route alone fixes them.
+- **After the rebase.** The inventory pin names `closure_arguments.workers`
+  as refusing eligibility, with its owner taken from the ABI emitter's
+  scope context. P2 and P9 are still declared on the landed base.
+- **Mutations.** M-route, M-elig and M-inv, plus M-acc: removing the
+  detached-result family from the accessor turns its pin red.
+
 ## Hard stops
 
 §1a count 3, next trigger at 6 (Architect `evt_1pp6b69bsgjty`; Research
