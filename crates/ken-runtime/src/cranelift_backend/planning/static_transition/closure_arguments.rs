@@ -1591,6 +1591,21 @@ impl StaticTransitionPlan<'_> {
         let refusal = || planner_error(
             "a closure-argument emission names a static formal by its source coordinate",
         );
+        // A capture carries an issued run source exactly when it is a static
+        // argument's run word.
+        for unit in &self.continuation_specializations {
+            for capture in &unit.key.worker.captures {
+                let run_word = matches!(
+                    capture.source(),
+                    super::continuations::ContinuationWorkerCaptureSource::StaticArgumentRun { .. }
+                );
+                if run_word != capture.run_source().is_some() {
+                    return Err(planner_error(
+                        "a worker capture carries an issued run source exactly when it is a static argument run word",
+                    ));
+                }
+            }
+        }
         for unit in &self.continuation_specializations {
             let ContinuationEmissionOwner::ClosureArgument(root) =
                 self.continuation_emission_root(unit.key.emission_owner)?

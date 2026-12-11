@@ -336,16 +336,17 @@ fn plan_selected_pending_calls(
                 candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
                 break;
             }
-            // A capturing worker's ABI has no pending admission law here.
-            if unit.worker_capturing_specialization().is_some() {
-                return Err(plan.capturing_worker_refusal(
-                    ContinuationEmissionOwner::Specialization(unit.id()),
-                    super::closure_arguments::ClosureArgumentOwnerFamily::PendingAdmissionUnits,
-                ));
-            }
-            if unit.worker_captures().iter().any(|capture| !matches!(
-                capture.source(), super::ContinuationWorkerCaptureSource::Lexical(_)
-            )) || context.captures()?.is_empty() && unit.worker_capture_count() == 0 {
+            // Every worker capture must be a declared member: a retained word
+            // through its source occurrence, a closure-argument capturing
+            // worker's static argument run word through its issued source.
+            // A seed capture declares none.
+            if unit.worker_captures().iter().any(|capture| match capture.source() {
+                super::ContinuationWorkerCaptureSource::Lexical(_) => false,
+                super::ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
+                    capture.run_source().is_none()
+                }
+                super::ContinuationWorkerCaptureSource::Seed => true,
+            }) || context.captures()?.is_empty() && unit.worker_capture_count() == 0 {
                 candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
                 break;
             }
