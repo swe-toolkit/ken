@@ -9,7 +9,7 @@ gate: architect
 depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL, LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN]
 blocks: [LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC]
 github: null
-origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change); services-record handle and capacity fault evt_76jwhjvssehmj. Steward-filed per COORDINATION section 2."
+origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change); services-record handle and capacity fault evt_76jwhjvssehmj; G2b corrected and A/D witness rule evt_6e0j1b43mvtpd. Steward-filed per COORDINATION section 2."
 ---
 
 # Carried-loop IH transport, recut R2: in-host lowering
@@ -146,8 +146,9 @@ an activation-scoped control stack (Deliverable 3).
 - **G2b (negative scope).** On the exact candidate, `git grep -n -e
   OwnerKeyedFactNotIssuedForUnit -e carried_recursor_ineligibility -e
   closure_argument_owner_facts_at -e ineligible_carried_recursors <sha>
-  -- crates` is empty, and 791 and 1704 take the push/jump path (G3
-  site column). If a production consumer of `owner_keyed_facts_at`
+  -- crates` is empty, and at 791 and 1704 the site column shows the
+  in-host R2 entry (C or F) reached, with zero recursor-unit calls, and
+  the existing BinderField seal assertions pass unchanged. If a production consumer of `owner_keyed_facts_at`
   not listed above exists, instead add a control where a real
   `ClosureArgumentWorker` or `ClosureArgumentTarget` fact under a
   carried key reaches it and the `Ok(Vec::new())` mutant reddens it;
@@ -155,13 +156,20 @@ an activation-scoped control stack (Deliverable 3).
 - **G3.** NONTAIL rows P2, P9, px and DrainK, and SCRUTINEE-PENDING's
   unchanged controls: native output equals `ken run`. Its 16 F1 and F2
   probes and its moved controls `v1_nowrap`, `v3_fresh_leaf` and
-  `n14_pair` refuse with the SCRUTINEE-PENDING text. **Site column:** for each row,
-  record which of A, C, D and F it reaches under the candidate (a
-  scratch counter suffices). If no row reaches A, or none reaches D,
-  list that site as an unexercised residual in the handoff; not a stop.
+  `n14_pair` refuse with the SCRUTINEE-PENDING text. **Site column:**
+  for each row, record which of A, C, D and F it reaches under the
+  candidate (a scratch counter suffices). **A/D witness:** an executed
+  observation, never an emitter count: a scratch runtime counter with
+  push > 0 and pop == push on a row whose native output equals
+  `ken run`, or a row that passes natively past base's overflow depth.
+  Look first at G4; an additive fixture reaching A or D is allowed, not
+  a gate. G5 does not substitute. If no G3 row and not G4 reaches A, or
+  none reaches D, list that site as an unexercised residual in the
+  handoff; not a stop.
 - **G4 (measured, not gated).** One deep non-tail probe at a depth that
-  overflows the machine stack at base: record pass or fail and
-  allocation behaviour. Provision no thread stack (stated-stacks).
+  overflows the machine stack at base: record pass or fail, allocation
+  behaviour and its site column. Provision no thread stack
+  (stated-stacks).
 - **G5 (measured).** A depth-one push/pop loop of 10^5 iterations
   finishes with peak stack depth 1 and no capacity failure; a forced
   `try_reserve` failure yields `CAPACITY_EXHAUSTED_STATUS_V1` with
