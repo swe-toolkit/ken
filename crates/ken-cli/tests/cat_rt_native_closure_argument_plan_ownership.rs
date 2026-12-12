@@ -16,7 +16,10 @@ use ken_runtime::boundary_resource_profile::{
     BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
     RuntimeResourceLimitsV2,
 };
-use ken_runtime::{ClosureArgumentResponseRowObservation, StaticFormalRunObservation};
+use ken_runtime::{
+    AggregateOwnershipMeetRefusalObservation, ClosureArgumentResponseRowObservation,
+    StaticFormalRunObservation,
+};
 
 const LSCA_REFUSAL: &str = concat!(
     "an occurrence in decl:native-program::run_actions has a plan owned per ",
@@ -78,6 +81,8 @@ struct Observed {
     families: Vec<&'static str>,
     runs: Vec<StaticFormalRunObservation>,
     rows: Vec<ClosureArgumentResponseRowObservation>,
+    /// The meet guard's refusals; observed only under `meet_companion`.
+    meet_refusals: Vec<AggregateOwnershipMeetRefusalObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -121,12 +126,14 @@ fn build_source_with(example: &str, source: &str, suppress_reissue: bool, meet_c
                 };
                 let windowed = || {
                     if meet_companion {
-                        ken_runtime::with_aggregate_ownership_meet_root_companion(run)
+                        ken_runtime::with_aggregate_ownership_meet_refusal_observations(|| {
+                            ken_runtime::with_aggregate_ownership_meet_root_companion(run)
+                        })
                     } else {
-                        run()
+                        (run(), Vec::new())
                     }
                 };
-                let (((built, families), rows), runs) = if suppress_reissue {
+                let ((((built, families), rows), runs), meet_refusals) = if suppress_reissue {
                     ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
                 } else {
                     windowed()
@@ -140,7 +147,7 @@ fn build_source_with(example: &str, source: &str, suppress_reissue: bool, meet_c
                     0,
                     "{example}: a refused build leaves no artifact"
                 );
-                Observed { refusal, families, runs, rows }
+                Observed { refusal, families, runs, rows, meet_refusals }
             })
             .unwrap()
             .join()
@@ -422,8 +429,10 @@ const AGGREGATE_OWNERSHIP_MEET_FAMILY: &str = "aggregates.aggregate_ownership_me
 // one root that disagree refuse by name under
 // aggregates.aggregate_ownership_meet; a guard keyed by emission root folds
 // the pair into one verdict and the build refuses later, in continuation
-// lowering. THE GAP: the disagreeing pair is supplied by test support; no
-// program yet puts two owners with differing verdicts under one root.
+// lowering. The refusing group is observed, and must hold the pair itself:
+// two exact owners under one root whose verdicts differ. THE GAP: the
+// disagreeing pair is supplied by test support; no program yet puts two
+// owners with differing verdicts under one root.
 #[test]
 fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
     let label = "two-specialization bracket";
@@ -436,5 +445,19 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
         first, AGGREGATE_OWNERSHIP_MEET_FAMILY,
         "{label}: first refusing family {first}; all {:?}",
         paired.families
+    );
+    // The meet refusal is fail-fast, so exactly one group refused, and the
+    // refusal was raised by the same-root pair, not by some other group.
+    let [refused] = paired.meet_refusals.as_slice() else {
+        panic!("{label}: expected one meet guard refusal: {:?}", paired.meet_refusals)
+    };
+    let same_root_disagreement = refused.inputs.iter().any(|(owner, root, arena)| {
+        refused.inputs.iter().any(|(other, other_root, other_arena)| {
+            owner != other && root == other_root && arena != other_arena
+        })
+    });
+    assert!(
+        same_root_disagreement,
+        "{label}: the refusing group holds no two owners under one root with differing verdicts: {refused:?}"
     );
 }

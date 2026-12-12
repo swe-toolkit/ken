@@ -6156,12 +6156,18 @@ fn wrapped_residual_dispositions_at<'p>(
         }
     }
     let mut verdicts: BTreeMap<ContinuationEmissionOwner, bool> = BTreeMap::new();
-    for (exact, arena) in owner_verdicts {
-        *verdicts.entry(exact).or_insert(false) |= arena;
+    for (exact, arena) in &owner_verdicts {
+        *verdicts.entry(*exact).or_insert(false) |= *arena;
     }
     let mut answers = verdicts.values();
     if let Some(first) = answers.next() {
         if answers.any(|answer| answer != first) {
+            #[cfg(feature = "px8-ds-test-support")]
+            super::closure_arguments::record_aggregate_ownership_meet_refusal(
+                owner_verdicts.iter().map(|(exact, arena)| {
+                    Ok((format!("{exact:?}"), format!("{:?}", plan.continuation_emission_root(*exact)?), *arena))
+                }).collect::<Result<Vec<_>, CraneliftBackendError>>()?,
+            );
             plan.refuse_closure_argument_rooted(
                 owner,
                 super::closure_arguments::ClosureArgumentOwnerFamily::AggregateOwnershipMeet,

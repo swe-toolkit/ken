@@ -102,6 +102,45 @@ thread_local! {
         const { std::cell::Cell::new(false) };
     static AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    static AGGREGATE_OWNERSHIP_MEET_REFUSALS:
+        std::cell::RefCell<Option<Vec<AggregateOwnershipMeetRefusalObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One aggregate ownership meet guard refusal: the verdict inputs of the
+/// group that refused, before they are folded per exact owner.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AggregateOwnershipMeetRefusalObservation {
+    /// One entry per verdict input: the exact emitting owner, its emission
+    /// root, and whether a residual child is arena-owned. Owner and root are
+    /// identity renderings, meaningful only compared for equality.
+    pub inputs: Vec<(String, String, bool)>,
+}
+
+/// Run `operation` and return every aggregate ownership meet guard refusal
+/// raised inside it, in order.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_aggregate_ownership_meet_refusal_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<AggregateOwnershipMeetRefusalObservation>) {
+    AGGREGATE_OWNERSHIP_MEET_REFUSALS.with(|slot| {
+        assert!(slot.borrow().is_none(), "meet refusal windows cannot nest");
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let result = operation();
+    let refusals = AGGREGATE_OWNERSHIP_MEET_REFUSALS
+        .with(|slot| slot.borrow_mut().take().expect("meet refusal window"));
+    (result, refusals)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn record_aggregate_ownership_meet_refusal(inputs: Vec<(String, String, bool)>) {
+    AGGREGATE_OWNERSHIP_MEET_REFUSALS.with(|slot| {
+        if let Some(refusals) = slot.borrow_mut().as_mut() {
+            refusals.push(AggregateOwnershipMeetRefusalObservation { inputs });
+        }
+    });
 }
 
 /// Guard control: inside `operation`, at each site the aggregate ownership
