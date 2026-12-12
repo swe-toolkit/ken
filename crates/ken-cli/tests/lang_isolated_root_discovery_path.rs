@@ -98,6 +98,48 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// Promise class: durable invariant. MEASURED: identical source resolves a
+/// real package inside the worktree catalog, but `ken check` refuses that
+/// module in ordinary test scratch. CLAIMED: default scratch does not lend
+/// its checkout's catalog to a generated source. THE GAP: this checks the
+/// import boundary, not what filesystem backs scratch or explicit overrides.
+#[test]
+fn default_test_scratch_does_not_resolve_worktree_catalog_imports() {
+    const SOURCE: &str = "import Core.Function.Combinators (idf)\nconst x : Nat = idf Nat Zero\n";
+    // The worktree root is the nearest ancestor holding catalog/packages;
+    // never create entries inside catalog/ itself, which other tests scan.
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp");
+    std::fs::create_dir_all(&parent).unwrap();
+    let rooted = tempfile::Builder::new()
+        .prefix("tmpdir-probe-")
+        .tempdir_in(&parent)
+        .unwrap();
+    let scratch = tempfile::Builder::new()
+        .prefix("ken-tmpdir-probe-")
+        .tempdir_in(std::env::temp_dir())
+        .unwrap();
+    // Lowercase x.ken keeps both arms on the same isolated-file route;
+    // only the rooted arm should find a catalog by walking its ancestors.
+    let check = |dir: &Path| invoke("check", &write(dir, "x.ken", SOURCE), dir, None);
+    let control = check(rooted.path());
+    assert!(
+        control.status.success(),
+        "catalog control: {}",
+        stderr(&control)
+    );
+    let isolated = check(scratch.path());
+    assert_eq!(
+        isolated.status.code(),
+        Some(1),
+        "test scratch unexpectedly resolved the catalog import: {isolated:?}"
+    );
+    assert!(
+        stderr(&isolated).contains("UnboundName { name: \"Core.Function.Combinators\","),
+        "wrong scratch diagnostic: {}",
+        stderr(&isolated)
+    );
+}
+
 /// Promise class: durable invariant. MEASURED: a cycle-free catalog entry's
 /// own checked result is the selected main, and check/run/native-build each
 /// reach that entry without reloading it as an isolated dependency. CLAIMED:
