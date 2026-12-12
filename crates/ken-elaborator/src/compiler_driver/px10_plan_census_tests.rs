@@ -265,6 +265,78 @@ fn assert_retained_binder_field_seals(
     });
 }
 
+fn forced_px10_live_refusal(mode: ken_runtime::ForcedResponseInfeasibility) -> NativeProgramBuildError {
+    let result = ken_runtime::with_forced_response_infeasibility(mode, || {
+        emit_below_gate("px10_answer_live", LIVE_CHILD)
+    });
+    let Err(error) = result else {
+        panic!("forced response infeasibility unexpectedly emitted a starter");
+    };
+    eprintln!("error[{}]: {error}", error.code());
+    error
+}
+
+/// Durable invariant. A repeatable stored refusal takes precedence over the
+/// slot-store invariant caused by a skipped response-context union. This
+/// forces a refusal on a real demand; it is not an organic failing program.
+#[test]
+fn px10_live_reports_rederived_response_refusal_before_planner_invariant() {
+    in_census_thread("px10-response-infeasibility", || {
+        let error = forced_px10_live_refusal(ken_runtime::ForcedResponseInfeasibility::Reproducible);
+        assert_eq!(error.code().to_string(), "N0001", "{error}");
+        let diagnostic = error.to_string();
+        let (origin, reason) = diagnostic
+            .strip_prefix(concat!(
+                "ObjectEmission/checked_process_object: Cranelift backend failure: ",
+                "module operation failed: ",
+                "compile-time response specialization is infeasible at StaticOriginId(",
+            ))
+            .and_then(|tail| tail.split_once("): "))
+            .unwrap_or_else(|| panic!("unexpected refusal: {diagnostic}"));
+        // Require the canonical ordinal spelling, not a particular allocation.
+        assert_eq!(origin, origin.parse::<u32>().unwrap().to_string());
+        assert_eq!(reason, "forced response-plane infeasibility (test support)");
+    });
+}
+
+/// Durable invariant. A phase-A-only forced refusal is stale at re-derivation
+/// and must not mask the original planning error.
+#[test]
+fn px10_live_declines_stale_response_refusal_precedence() {
+    in_census_thread("px10-response-infeasibility-phase-a-only", || {
+        let error = forced_px10_live_refusal(ken_runtime::ForcedResponseInfeasibility::PhaseAOnly);
+        assert_eq!(error.code().to_string(), "N0003", "{error}");
+        assert_eq!(
+            error.to_string(),
+            concat!(
+                "ObjectEmission/checked_process_object: Cranelift backend failure: ",
+                "native static transition planner invariant failed; please report this compiler bug: ",
+                "a checked-IH slot store has no original specialization schema",
+            ),
+        );
+    });
+}
+
+/// Durable invariant: even when an infeasibility re-derives, it cannot
+/// replace an unrelated error. The resource error is injected only at the
+/// existing finish-error exit; this is not an organic resource failure.
+#[test]
+fn px10_live_preserves_non_invariant_post_store_error() {
+    in_census_thread("px10-response-infeasibility-resource-error", || {
+        let error = forced_px10_live_refusal(
+            ken_runtime::ForcedResponseInfeasibility::WithPostStoreResourceError,
+        );
+        assert_eq!(error.code().to_string(), "N0007", "{error}");
+        assert_eq!(
+            error.to_string(),
+            concat!(
+                "ObjectEmission/checked_process_object: Cranelift backend failure: ",
+                "module operation failed: forced post-store resource error (test support)",
+            ),
+        );
+    });
+}
+
 /// Promise class: durable invariant over these committed source fixtures.
 /// MEASURED: the admitted smoke's issued-set seats return the same carried
 /// SSA words without adding IR instructions. The argv subbuild refuses before

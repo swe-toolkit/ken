@@ -79,6 +79,15 @@ reports that N0001 refusal. A later planner invariant must not replace it.
 - Residual, not in scope: a `PlannerInvariant` raised in lowering before
   core.rs:3141. A measured case is a new node.
 
+## §1a stop inventory
+
+Count: 1.
+
+1. RESPONSE-FAMILY admits a ledger-`None`, `Fragment`-cause arrival at the
+   precedence seam from the finish tail. The change is keyed on its demand
+   derivation reaching that tail. The `None` guard preserves the diagnostic
+   and leaves no artifact (`evt_7820xsv2tvsgs`, `evt_6207knapw70r`).
+
 Checks: 4 fired: the function, the field and the invariant text exist on
 main at responses.rs:3923/3944 and aggregates.rs:5805. AC-0 is ruled
 on the successor base; the forced witness replaces the D5 configuration,

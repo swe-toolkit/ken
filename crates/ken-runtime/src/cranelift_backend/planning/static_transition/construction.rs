@@ -1442,8 +1442,27 @@ impl<'src> Planner<'src> {
         // unchanged, not merely leave the context count plausible.
         let causal_contexts = self.plan.continuation_contexts.clone();
         self.plan.install_static_response_context_plan(symbols)?;
+        self.finish_after_static_response_context_plan(
+            &causal_contexts,
+            functionized_units,
+            forced_carrier_joins,
+        )
+        .map_err(|error| {
+            #[cfg(feature = "px8-ds-test-support")]
+            let error = self.plan.force_test_post_store_error(error);
+            self.plan.stored_response_refusal_precedence(error)
+        })?;
+        Ok(self.plan)
+    }
+
+    fn finish_after_static_response_context_plan(
+        &mut self,
+        causal_contexts: &[PlannedContinuationContext],
+        functionized_units: bool,
+        forced_carrier_joins: &BTreeSet<StaticOriginId>,
+    ) -> Result<(), CraneliftBackendError> {
         let mut causal_abi = self.plan.abi.clone();
-        install_continuation_context_abi(&mut causal_abi, &causal_contexts)?;
+        install_continuation_context_abi(&mut causal_abi, causal_contexts)?;
         // `D5a`: the generated contexts' own ABI, in its own arenas. ⛔ Installed
         // AFTER the specialization ABI and into separate vectors, never appended
         // to `continuation_descriptors` -- that population is exactly the
@@ -1688,7 +1707,7 @@ impl<'src> Planner<'src> {
         self.plan.validate()?;
         #[cfg(feature = "px8-ds-test-support")]
         run_checked_ih_intervening_binder_population_control(&self.plan)?;
-        Ok(self.plan)
+        Ok(())
     }
 }
 

@@ -187,6 +187,7 @@ pub use responses::{
     static_response_context_demand_mutation_is_exact,
     suppressed_execute_then_resume_response_is_exact,
     with_bracket_ordinary_owner_mutation,
+    with_forced_response_infeasibility, ForcedResponseInfeasibility,
     with_static_response_context_demand_mutation, with_suppressed_execute_then_resume_response,
     with_suppressed_relay_promotion,
     with_mixed_relay_refusal_observations,
@@ -1219,7 +1220,8 @@ pub(in crate::cranelift_backend) fn plan_static_transition_graph_with_symbols_an
     }
     planner.connect_declaration_calls(&declaration_entries)?;
     let mut plan = planner.finish(symbols, root_ingress, functionized_units, forced_carrier_joins)?;
-    brackets::validate_direct_rebuild(&mut plan, entry, declarations, symbols)?;
+    brackets::validate_direct_rebuild(&mut plan, entry, declarations, symbols)
+        .map_err(|error| plan.stored_response_refusal_precedence(error))?;
     #[cfg(feature = "px8-ds-test-support")]
     record_static_response_feasibility_diagnostic(&plan)?;
     #[cfg(feature = "px8-ds-test-support")]
