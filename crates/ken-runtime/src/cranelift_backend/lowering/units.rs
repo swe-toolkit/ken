@@ -3784,8 +3784,41 @@ pub(super) fn lower_static_response_effect(
                     })?;
                     let argument_environment = environment
                         .iter()
-                        .map(|binding| {
-                            frame_operand(binding).map(LoweringEnvironmentBinding::Value)
+                        .map(|binding| match binding {
+                            StaticResponseArgumentBinding::Frame(binding) => {
+                                frame_operand(binding).map(LoweringEnvironmentBinding::Value)
+                            }
+                            StaticResponseArgumentBinding::StaticClosure {
+                                specialization,
+                                argument,
+                                words,
+                                ..
+                            } => {
+                                let spec = compiler
+                                    .static_transition_plan
+                                    .closure_argument_specialization(*specialization)?
+                                    .clone();
+                                let argument = spec.arguments.get(*argument).ok_or_else(|| {
+                                    backend_module(LoweringCause::PlannerInvariant,
+                                        "a static closure response binding names no static argument"
+                                            .to_string())
+                                })?;
+                                let operands = words
+                                    .iter()
+                                    .map(&frame_operand)
+                                    .collect::<Result<Vec<_>, _>>()?;
+                                compiler
+                                    .construct_static_worker_binding(
+                                        argument.closure_origin,
+                                        argument.body_origin,
+                                        argument.arity,
+                                        argument.captures as usize,
+                                        operands,
+                                        StaticWorkerCallRoute::RawWorker,
+                                        ContinuationDischarge::DirectSpecializationCall,
+                                    )
+                                    .map(LoweringEnvironmentBinding::StaticWorker)
+                            }
                         })
                         .collect::<Result<Vec<_>, _>>()?;
                     let lowered = compiler.lower_expr(

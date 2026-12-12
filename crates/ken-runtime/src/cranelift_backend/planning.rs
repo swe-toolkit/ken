@@ -212,7 +212,7 @@ pub(super) use static_transition::{
     ContinuationSpecializationId, DeferredResponseRow, DeferredResponseSubCase,
     ResponseDisposition, RelayHostResponseArm,
     StaticResponseContinuation, StaticResponseContinuationId,
-    StaticResponseEffectInput, StaticResponseEnvironmentBinding, StaticResponseFrameSource, StaticResponseOwnerId,
+    StaticResponseArgumentBinding, StaticResponseEffectInput, StaticResponseEnvironmentBinding, StaticResponseFrameSource, StaticResponseOwnerId,
     StaticResponseOwnerSpecialization, StaticResponseSite,
     // `RT-LEXICAL-RECURSOR-CONSUMERS` `D2e` — the checked binder layout reaches
     // lowering's test targets so its control can compare the authority against
