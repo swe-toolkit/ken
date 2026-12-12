@@ -1,6 +1,6 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT
-title: "Carried-loop IH transport, recut R2: lower carried non-tail resumption inside the host function with defunctionalized heap continuations, retiring the separate carried-recursor unit, so consumers at keys 1704 and 791 resolve to host-issued rows"
+title: "Carried-loop IH transport, recut R2-prime: with one planner route authority per carried key, lower carried non-tail resumption inside the host function with defunctionalized heap continuations, retiring the separate carried-recursor unit, so consumers at keys 1704 and 791 resolve to host-issued rows"
 status: ready
 owner: language
 size: L
@@ -9,10 +9,10 @@ gate: architect
 depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL, LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN]
 blocks: [LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC]
 github: null
-origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change); services-record handle and capacity fault evt_76jwhjvssehmj; G2b corrected and A/D witness rule evt_6e0j1b43mvtpd; G3 stop evt_6tqtc7fqwfasy (px_live, key 1216 over reader 1022) held for research, inventory entries 1-3 and predicate evt_1m9kfe86qsyy9. Steward-filed per COORDINATION section 2."
+origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change); services-record handle and capacity fault evt_76jwhjvssehmj; G2b corrected and A/D witness rule evt_6e0j1b43mvtpd; G3 stop evt_6tqtc7fqwfasy (px_live, key 1216 over reader 1022) held for research, inventory entries 1-3 and predicate evt_1m9kfe86qsyy9; research advisory evt_7ztdth4m35623; recut R2-prime evt_5bq4s5fgwgafk, widened by evt_78w2c3vypmgqd, restated evt_2awxhzz81qq94. Steward-filed per COORDINATION section 2."
 ---
 
-# Carried-loop IH transport, recut R2: in-host lowering
+# Carried-loop IH transport, recut R2-prime: in-host lowering under one route authority
 
 ## Objective
 
@@ -21,7 +21,15 @@ resumption lowers inside the host function (S12 for key 1704, S13 for
 key 791 on px10 argv_pipe), so every owner-keyed lookup in the carried
 body resolves to rows the host already issues. No owner kind, issuance
 path or discovery seed is added. One native-runtime primitive is added:
-an activation-scoped control stack (Deliverable 3).
+an activation-scoped control stack (Deliverable 3). R2-prime
+(`evt_2awxhzz81qq94`): the planner fixes each carried key's route once,
+and a key whose nested facts cannot be issued for the carried route
+stays inline with a named reason (Deliverable 6).
+
+**Start from WIP `ae2a67766`** (tree a15592a0, base bb1ba71cf), which
+completes Deliverables 1-4 and the retirement as R2 framed them. Keep
+it and `/workspaces/ken/tmp/fi-r2.1027/` unchanged; R2-prime commits
+on top.
 
 ## Settled inputs (anchors at `bb1ba71cf`, perishable)
 
@@ -56,6 +64,16 @@ an activation-scoped control stack (Deliverable 3).
   `with_carried_owner_observations` is a residual, not a stop;
   `with_carried_bracket_owner_observations` stays. These are readers,
   not row sources or issuers, so deleting them is within G2.
+- **Why the gate's job comes back in another form.** The retirement
+  premise checked the gate's stated reason and not everything that
+  depends on the route it pinned. At `ae2a67766` three base-running
+  consumers fail because a fact nested in a carried body was issued for
+  the inline route: 1022's residual slot under 1216 (px_live, exit 1 at
+  `residual.rs:199`), a bracket return clause (region_capacity,
+  `BracketReturnClause`, claim 1730), and four fs_descriptor rows
+  (`UnclassifiedRuntimeTrap -1`, unlocated). Deliverable 6 keys the
+  inline decision on whether the nested fact can be issued, not on
+  `OwnerKeyedFactNotIssuedForUnit`.
 
 ## Deliverable
 
@@ -132,8 +150,38 @@ an activation-scoped control stack (Deliverable 3).
 4. **Reclamation:** pop truncates, so live capacity is bounded by peak
    live depth; destroy frees the rest.
 5. **The other five census keys** (1935, 1022, 1216, 1883, 970): record
-   what each does under R2 (native, or the named refusal). Not gated;
-   it sizes `LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC`.
+   what each does under R2 (native, inline with its named reason, or the
+   named refusal). Not gated; it sizes
+   `LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC`.
+6. **Route authority (R2-prime, `evt_2awxhzz81qq94`).**
+   - **D0 before any build, on `ae2a67766`; post it in the WP thread.**
+     (i) file:line of every issuance site that reads the enclosing
+     active set or activation nesting: the bracket return-clause and
+     k-placement facts behind `BracketReturnClause`, the residual-slot
+     rows and the transport-reader rows. (ii) file:line where the
+     host-carried set is computed today, planner or lowering. (iii) For
+     px_live, region_capacity and each of the four fs_descriptor rows,
+     the key or keys whose single removal from the host-carried set
+     restores base behaviour (counted, as was done for 1216). The
+     prediction for px_live is exactly 1216, with 791, 970 and 1022
+     still at C.
+   - **One route authority.** The planner fixes each carried key's
+     route (host-carried or inline) once, before it issues any fact
+     nested in that key's body. Lowering reads the route and never
+     decides it. If (ii) finds the set computed in lowering, this moves
+     it.
+   - **Degrade, don't refuse.** A key is host-carried only if every fact
+     nested in its body that reads the enclosing activation's nesting
+     can be issued for the carried route. Otherwise it stays inline with
+     a recorded named reason. This is not a refusal. None of the retired
+     names returns.
+   - **Closed check.** After issuance, a validator confirms every nested
+     fact was issued for its enclosing key's planner route, and refuses
+     by name before lowering on a mismatch.
+   - **Kept from R2:** the control stack and `ControlStackWords`; A's
+     push/pop path and its executed witness; the C/F in-host entry; the
+     recursor-unit retirement; the fail-closed refusal for a header with
+     no carried result; 791 and 1704 at C.
 
 ## Acceptance
 
@@ -166,6 +214,18 @@ an activation-scoped control stack (Deliverable 3).
   a gate. G5 does not substitute. If no G3 row and not G4 reaches A, or
   none reaches D, list that site as an unexercised residual in the
   handoff; not a stop.
+- **G3b (R2-prime).** px_live matches base (rc 124 on both), with
+  1216 inline and its named reason; px_argv and px_null are still C at
+  1704. `region_capacity_persistent_nodes_are_owner_attributed` is green
+  with its capacity assertion and no removed observer, and the four
+  fs_descriptor rows (`set_length_confirms_only_exact_trace_and_real_content`,
+  `sync_after_write_confirms_full_mode_and_requires_observation`,
+  `write_at_end_past_host_width_refuses_at_dispatch`,
+  `write_at_one_past_host_width_refuses_before_dispatch`) pass.
+- **Mutation (R2-prime).** Force 1216 host-carried: the Deliverable 6
+  validator turns red by name before lowering. With the validator also
+  disabled, px_live's exit 1 at `residual.rs:199` comes back. Restore
+  byte-identically.
 - **G4 (measured, not gated).** One deep non-tail probe at a depth that
   overflows the machine stack at base: record pass or fail, allocation
   behaviour and its site column. Provision no thread stack
@@ -192,13 +252,27 @@ before QA.
   discharged by `evt_2wth8tnym22yr`).
 - Any G3 row would have to refuse where it runs today.
 - G1 requires touching a D0-table row source or issuer (G2 fails).
+- **Returns to the Architect, from D0 (iii) or the build:** a restoring
+  key that Deliverable 6 would not degrade; a failure that no
+  single-key removal restores; 791 or 1704 degrading; an issuance site
+  from D0 (i) that runs after lowering has started.
+
+## Residuals
+
+- **Successor (strategy (a) in `evt_7ztdth4m35623`).** Make nested data
+  facts (slot rows, residual dispositions for a recursive field)
+  route-independent, with one standard representation at the carried
+  return. Not this WP: it changes D0 row sources.
+- D stays an unexercised residual, as measured on `ae2a67766`.
 
 ## Symptom inventory (CARRIED-IH-A, §1a count 3)
 
-Ruling held at entry 3 pending a research prior-art advisory
-(`evt_1m9kfe86qsyy9`); clean checkpoint WIP `c2ccfd5c7`. None of the
-implementer's repairs (a), (b) or (c) is authorised. Expect an
-Architect recut.
+Ruled at entry 3 after the research advisory: recut R2-prime
+(`evt_2awxhzz81qq94`). Repairs (a) re-issuing rows and (c) refusing the
+key stay refused; (b) keeping a key inline returns as Deliverable 6's
+degrade rule. The region_capacity and fs_descriptor failures are
+members of entry 3's predicate, not new entries (`evt_78w2c3vypmgqd`).
+The next re-trigger is the 6th stop.
 
 1. The generated-entry facts at 1704 and 791 (Governed
    CheckedIhGeneratedEntry) were issued to the inline owners, not to
