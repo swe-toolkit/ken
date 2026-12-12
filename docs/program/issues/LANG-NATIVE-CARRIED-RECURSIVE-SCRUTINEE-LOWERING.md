@@ -6,7 +6,7 @@ owner: language
 size: M
 tier: T1
 gate: architect
-depends_on: [LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN, LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT]
+depends_on: [LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN, LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT, LANG-NATIVE-CARRIED-IH-SCRUTINEE-REFUSAL]
 blocks: []
 github: null
 origin: "Architect re-ruling evt_hqmzzxm5jzwc on SCRUTINEE-PENDING stop 1: correct lowering is follow-up work. Steward-filed draft, 2026-12-12."
@@ -25,7 +25,9 @@ so these programs native-build and match `ken run`.
 
 - **Recovery set:** `v1_nowrap`, `v3_fresh_leaf`, `n14_pair`. They
   matched `ken run` at base but share the miscompiling shape, so
-  SCRUTINEE-PENDING refuses them. Plus its 16 F1/F2 probes.
+  SCRUTINEE-PENDING refuses them. Plus its 16 F1/F2 probes, and from
+  IH-SCRUTINEE-REFUSAL (`evt_3s9qpaswhvqng`): s10b, s10e,
+  `match Suc (f a)` and every AC-3 flip.
 - **Root-cause leads** (`evt_hqmzzxm5jzwc`): every failure is a native
   rc 1 fault, not a wrong value; `s1_w1` fails and `v3_fresh_leaf`
   passes, differing only in whether the Leaf arm returns the field
