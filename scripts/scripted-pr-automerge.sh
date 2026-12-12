@@ -782,8 +782,9 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
 #   4. the paths changed tested_base..origin/main and the candidate's own
 #      paths (merge-base..head) do not intersect;
 #   5. neither side touches a workspace-wide input: root Cargo files, the
-#      toolchain pin, .cargo/, .github/, or the selector/read-audit inventories.
-#      These can change how CI builds, selects or audits path-disjoint code.
+#      toolchain pin, .cargo/, .github/, or the CI selector implementation.
+#      Selector/read-audit inventories are checked by recomputing and comparing
+#      the selected groups on the tested and current merge trees below.
 #
 # The caller has already built the merge result on the current origin/main
 # under the lock (fresh_result_gate), so the squash is known to apply cleanly.
@@ -796,11 +797,102 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
 # PUBLISHER_DISJOINT_MERGE=0 and return to serial retesting.
 # ---------------------------------------------------------------------------
 disjoint_detail=""
-DISJOINT_GLOBAL_PATHS_RE='^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|\.github/|scripts/(ci-read-sets|ci-workspace-consumers|ci-read-audit-untraced)\.tsv$)'
+DISJOINT_GLOBAL_PATHS_RE='(^|/)(Cargo\.toml|Cargo\.lock)$|^(rust-toolchain(\.toml)?|\.cargo/|\.github/|scripts/(ci_group_selection\.py|ci-changed-paths\.py|ci_audit_exclusions\.py|ci_read_sets\.py|ci_shard_lanes\.py|ci_workspace_duration_basis\.py|ci_workspace_timings\.py|ci-z3-relevant\.py|ci-strip-catalog\.py|ci-doc-only\.py))'
+DISJOINT_SELECTOR_INVENTORIES_RE='^scripts/(ci-read-sets|ci-workspace-consumers|ci-read-audit-untraced)\.tsv$'
+
+selector_groups_cover() {
+  python3 - "$1" "$2" <<'PY'
+import json
+import sys
+
+
+def load(path):
+    with open(path, encoding="utf-8") as stream:
+        selection = json.load(stream)
+    required = {"targets", "pools", "parity", "write", "z3", "matrix"}
+    if not isinstance(selection, dict) or not required <= selection.keys():
+        raise ValueError("selector output lacks required fields")
+    targets = selection["targets"]
+    if targets is not None and not isinstance(targets, dict):
+        raise ValueError("selector targets are malformed")
+    if isinstance(targets, dict) and any(v not in {"all", "catalog"} for v in targets.values()):
+        raise ValueError("selector target scope is malformed")
+    if not isinstance(selection["matrix"], dict) or not isinstance(
+            selection["matrix"].get("include"), list):
+        raise ValueError("selector matrix is malformed")
+    for seat in selection["matrix"]["include"]:
+        if not isinstance(seat, dict) or not isinstance(seat.get("lane"), str):
+            raise ValueError("selector matrix seat is malformed")
+        if not isinstance(seat.get("pool"), str):
+            raise ValueError("selector matrix pool is malformed")
+        if not isinstance(seat.get("catalog_part", 0), int):
+            raise ValueError("selector catalog part is malformed")
+        if seat.get("catalog_part", 0) and not isinstance(seat.get("catalog_parts"), int):
+            raise ValueError("selector catalog partition count is malformed")
+    return selection
+
+
+try:
+    tested, merged = map(load, sys.argv[1:])
+    old, new = tested["targets"], merged["targets"]
+    missing = []
+    if old is not None:
+        if new is None:
+            missing.append("all targets")
+        else:
+            for target, scope in new.items():
+                old_scope = old.get(target)
+                if old_scope is None or (scope == "all" and old_scope != "all"):
+                    missing.append(target)
+    for key in ("parity", "z3"):
+        if merged[key] and not tested[key]:
+            missing.append(key)
+    if not isinstance(tested["write"], list) or not isinstance(merged["write"], list):
+        raise ValueError("selector write groups are malformed")
+    missing.extend(sorted(set(merged["write"]) - set(tested["write"])))
+    if not isinstance(tested["pools"], list) or not isinstance(merged["pools"], list):
+        raise ValueError("selector pools are malformed")
+    missing.extend(sorted(set(merged["pools"]) - set(tested["pools"])))
+    old_seats, new_seats = tested["matrix"]["include"], merged["matrix"]["include"]
+    if new_seats and not old_seats:
+        missing.append("test shards")
+    old_lanes = {seat.get("lane") for seat in old_seats if isinstance(seat, dict)}
+    new_lanes = {seat.get("lane") for seat in new_seats if isinstance(seat, dict)}
+    missing.extend(sorted(str(lane) for lane in new_lanes - old_lanes))
+    old_catalog_parts = max((seat.get("catalog_parts", 0) for seat in old_seats
+                             if isinstance(seat, dict)), default=0)
+    new_catalog_parts = max((seat.get("catalog_parts", 0) for seat in new_seats
+                             if isinstance(seat, dict)), default=0)
+    if new_catalog_parts > old_catalog_parts:
+        missing.append("additional catalog-unit shards")
+except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+    print(f"selector coverage unavailable: {exc}")
+    sys.exit(2)
+
+if missing:
+    print("uncovered merged CI groups: " + ", ".join(sorted(set(missing))))
+    sys.exit(1)
+print("tested CI groups cover merged tree")
+PY
+}
+
+selector_groups_for_tree() {
+  local root="$1" base="$2" merge="$3" output="$4" paths="$5" metadata="$6"
+  ( cd "$root" && set -o pipefail &&
+    git -c core.quotePath=true diff --name-only --no-renames "$base" "$merge" |
+      python3 scripts/ci-changed-paths.py > "$paths" ) || return 1
+  if ! ( cd "$root" && cargo metadata --format-version 1 --no-deps --offline > "$metadata" ); then
+    printf 'null\n' > "$metadata"
+  fi
+  ( cd "$root" && PR_BASE="$base" python3 scripts/ci_group_selection.py \
+      "$paths" "$metadata" > "$output" )
+}
 
 stale_base_disjoint() {
   local tested="$1" current="$2" tree="$3"
-  local recomputed main_paths cand_base cand_paths overlap global
+  local recomputed main_paths cand_base cand_paths overlap global inventories
+  local selector_tmp tested_commit current_tree current_commit tested_wt current_wt
+  local tested_selection current_selection coverage
   disjoint_detail=""
 
   if [ "${PUBLISHER_DISJOINT_MERGE:-1}" = 0 ]; then
@@ -817,9 +909,9 @@ stale_base_disjoint() {
     disjoint_detail="the tested tree $tree is not the merge of $head_sha onto $tested"
     return 1
   fi
-  main_paths="$(git diff --name-only "$tested" "$current" | sort -u)" &&
+  main_paths="$(git diff --name-only --no-renames "$tested" "$current" | sort -u)" &&
     cand_base="$(git merge-base "$head_sha" "$current")" &&
-    cand_paths="$(git diff --name-only "$cand_base" "$head_sha" | sort -u)" || {
+    cand_paths="$(git diff --name-only --no-renames "$cand_base" "$head_sha" | sort -u)" || {
       disjoint_detail="could not list the changed paths"
       return 1
     }
@@ -835,6 +927,65 @@ stale_base_disjoint() {
     disjoint_detail="paths changed on both main and the candidate: $overlap"
     return 1
   fi
+
+  inventories="$(printf '%s\n%s\n' "$main_paths" "$cand_paths" |
+    grep -E "$DISJOINT_SELECTOR_INVENTORIES_RE" | sort -u)"
+  if [ -n "$inventories" ]; then
+    selector_tmp="$(mktemp -d -t ken-pubselect-XXXXXX)" || {
+      disjoint_detail="could not allocate selector-comparison scratch space"
+      return 1
+    }
+    tested_commit="$(git commit-tree "$tree" -p "$tested" -p "$head_sha" 2>/dev/null)" || {
+      rm -rf "$selector_tmp"
+      disjoint_detail="could not materialize the tested merge tree for CI selection"
+      return 1
+    }
+    current_tree="$(git merge-tree --write-tree "$current" "$head_sha" 2>/dev/null)" || {
+      rm -rf "$selector_tmp"
+      disjoint_detail="could not reconstruct the current merge tree for CI selection"
+      return 1
+    }
+    current_commit="$(git commit-tree "$current_tree" -p "$current" -p "$head_sha" 2>/dev/null)" || {
+      rm -rf "$selector_tmp"
+      disjoint_detail="could not materialize the current merge tree for CI selection"
+      return 1
+    }
+    tested_wt="$selector_tmp/tested"
+    current_wt="$selector_tmp/current"
+    if ! git worktree add --detach "$tested_wt" "$tested_commit" >/dev/null 2>&1 ||
+       ! git worktree add --detach "$current_wt" "$current_commit" >/dev/null 2>&1; then
+      git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
+      git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
+      rm -rf "$selector_tmp"
+      disjoint_detail="could not create selector-comparison worktrees"
+      return 1
+    fi
+    tested_selection="$selector_tmp/tested-selection.json"
+    current_selection="$selector_tmp/current-selection.json"
+    if ! selector_groups_for_tree "$tested_wt" "$tested" "$tested_commit" \
+         "$tested_selection" "$selector_tmp/tested-paths.json" "$selector_tmp/tested-metadata.json" ||
+       ! selector_groups_for_tree "$current_wt" "$current" "$current_commit" \
+         "$current_selection" "$selector_tmp/current-paths.json" "$selector_tmp/current-metadata.json"; then
+      git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
+      git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
+      rm -rf "$selector_tmp"
+      disjoint_detail="could not recompute CI selection on both merge trees"
+      return 1
+    fi
+    if coverage="$(selector_groups_cover "$tested_selection" "$current_selection")"; then
+      git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
+      git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
+      rm -rf "$selector_tmp"
+      disjoint_detail="$(printf '%s\n' "$main_paths" | sed '/^$/d' | wc -l | tr -d ' ') path(s) changed on main; $coverage"
+      return 0
+    fi
+    git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
+    git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
+    rm -rf "$selector_tmp"
+    disjoint_detail="selector inventories changed CI selection: $coverage"
+    return 1
+  fi
+
   disjoint_detail="$(printf '%s\n' "$main_paths" | sed '/^$/d' | wc -l | tr -d ' ') path(s) changed on main since the tested base; none is the candidate's"
   return 0
 }
