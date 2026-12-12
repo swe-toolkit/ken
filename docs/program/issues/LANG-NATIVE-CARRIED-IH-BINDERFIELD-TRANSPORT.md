@@ -9,7 +9,7 @@ gate: architect
 depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL, LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN]
 blocks: [LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC]
 github: null
-origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change); services-record handle and capacity fault evt_76jwhjvssehmj; G2b corrected and A/D witness rule evt_6e0j1b43mvtpd. Steward-filed per COORDINATION section 2."
+origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change); services-record handle and capacity fault evt_76jwhjvssehmj; G2b corrected and A/D witness rule evt_6e0j1b43mvtpd; G3 stop evt_6tqtc7fqwfasy (px_live, key 1216 over reader 1022) held for research, inventory entries 1-3 and predicate evt_1m9kfe86qsyy9. Steward-filed per COORDINATION section 2."
 ---
 
 # Carried-loop IH transport, recut R2: in-host lowering
@@ -193,11 +193,31 @@ before QA.
 - Any G3 row would have to refuse where it runs today.
 - G1 requires touching a D0-table row source or issuer (G2 fails).
 
-## Symptom inventory (CARRIED-IH-A, §1a count 2)
+## Symptom inventory (CARRIED-IH-A, §1a count 3)
 
-1. The Architect's first CARRIED-IH-A entry (thread
-   `thr_10ew9qzaym9sp`).
-2. Control-stack records forced onto the boundary value store, keyed on
-   value-store authority (producer-issued, monotonic, boundary-word
-   children) (`evt_2wth8tnym22yr`). The predicate question comes due at
-   entry 3.
+Ruling held at entry 3 pending a research prior-art advisory
+(`evt_1m9kfe86qsyy9`); clean checkpoint WIP `c2ccfd5c7`. None of the
+implementer's repairs (a), (b) or (c) is authorised. Expect an
+Architect recut.
+
+1. The generated-entry facts at 1704 and 791 (Governed
+   CheckedIhGeneratedEntry) were issued to the inline owners, not to
+   CarriedRecursor(k). Keyed on emission owner.
+2. Control records were placed on the value store. Keyed on value-store
+   authority (`evt_2wth8tnym22yr`).
+3. Nested reader 1022's slot rows and residual-disposition rows were
+   issued for the inline route. R2's C route for 1216 moves 1022's match
+   outside 1216's activation (active set [1022] instead of [1216,
+   1022]), so `require_i64(class == Record)` fails at residual.rs:199
+   (stop `evt_6tqtc7fqwfasy`). Keyed on the enclosing key's lowering
+   route, that is, its activation nesting.
+
+**Predicate.** Entries 1 and 3 share one: carried lowering puts a body
+into a different emission context from the one the planner issued that
+body's facts for. Entry 2 is independent; the control stack that
+resolved it is retained. The closure: each carried key's lowering route
+is decided once, by the planner, before issuance, and every fact for a
+body nested inside that key is issued against that route. The recut
+keeps the control stack, the A push/pop, the C/F in-host entry, the
+recursor-unit retirement and the fail-closed refusal, and replaces
+lowering-time route choice with a per-key route issued by the planner.
