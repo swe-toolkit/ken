@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT
 title: "A static response argument whose free variable is a static closure value is refused by name under a closure-argument root. Make it build: substitute the static slot with its argument's run words in the response walk"
-status: ready
+status: merged
 owner: runtime
 size: L
 tier: T1
