@@ -277,6 +277,7 @@ impl<'src> Planner<'src> {
             plan: StaticTransitionPlan {
                 process_symbols: symbols.clone(),
                 selected_pending_calls: BTreeMap::new(),
+                host_carried_recursors: BTreeSet::new(),
                 ineligible_carried_recursors: BTreeMap::new(),
                 checked_ih_post_call_consumers: Vec::new(),
                 entries: Vec::new(),

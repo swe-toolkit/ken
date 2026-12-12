@@ -29,6 +29,19 @@ pub(super) enum CarriedRecursorIneligibility {
 }
 
 impl StaticTransitionPlan<'_> {
+    pub(in crate::cranelift_backend) fn install_host_carried_recursors(
+        &mut self, oriented: Option<&OrientedSubcontinuationPlanV1>,
+    ) -> Result<(), CraneliftBackendError> {
+        if let Some(oriented) = oriented {
+            self.host_carried_recursors = self.carried_recursor_candidates(oriented)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::cranelift_backend) fn is_host_carried_recursor(&self, key: CarriedRecursorKey) -> bool {
+        self.host_carried_recursors.contains(&key)
+    }
+
     pub(in crate::cranelift_backend) fn install_carried_recursors(
         &mut self,
         oriented: Option<&OrientedSubcontinuationPlanV1>,

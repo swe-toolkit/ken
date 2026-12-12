@@ -6598,6 +6598,7 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
             compiler.validate_response_join_plan_consumption(&required)?;
             builder.seal_all_blocks();
             builder.finalize();
+            compiler.finish_carried_resumptions(&mut func)?;
         }
         ambient.release(compiler);
         frame_scope.close(compiler, &func)?;
@@ -7389,6 +7390,7 @@ pub(super) fn stage_continuation_bodies<M: Module>(
             compiler.record_checked_frame_terminal(&builder, FrameTerminalKind::Normal)?;
             builder.seal_all_blocks();
             builder.finalize();
+            compiler.finish_carried_resumptions(&mut func)?;
         }
         ambient.release(compiler);
         frame_scope.close(compiler, &func)?;
@@ -8138,6 +8140,7 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
             compiler.record_checked_frame_terminal(&builder, FrameTerminalKind::Normal)?;
             builder.seal_all_blocks();
             builder.finalize();
+            compiler.finish_carried_resumptions(&mut func)?;
             ambient.release(compiler);
         }
         frame_scope.close(compiler, &func)?;
@@ -8832,6 +8835,7 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
             compiler.record_checked_frame_terminal(&builder, FrameTerminalKind::Normal)?;
             builder.seal_all_blocks();
             builder.finalize();
+            compiler.finish_carried_resumptions(&mut func)?;
         }
         frame_scope.close(compiler, &func)?;
         compiler.verify_emitted_continuation_calls(&func, bundle)?;
@@ -9264,6 +9268,7 @@ pub(super) fn define_root_adapter<M: Module>(
         builder.ins().return_(&[public_result]);
         builder.seal_all_blocks();
         builder.finalize();
+        compiler.finish_carried_resumptions(&mut func)?;
     }
     let transfer_helpers = compiler.take_transfer_helpers();
     let transfer_helper_ids =
@@ -12433,6 +12438,7 @@ fn define_unit_body<M: Module>(
         compiler.record_checked_frame_terminal(&builder, FrameTerminalKind::Normal)?;
         builder.seal_all_blocks();
         builder.finalize();
+        compiler.finish_carried_resumptions(&mut func)?;
     }
     ambient.release(compiler);
     frame_scope.close(compiler, &func)?;

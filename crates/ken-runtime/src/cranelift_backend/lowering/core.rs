@@ -2953,7 +2953,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     }
     let mut fusion_claims = FusionRegionClaimLedger::preflight(&static_transition_plan)?;
     static_transition_plan.install_fusion_owned_bodies(&mut fusion_claims)?;
-    static_transition_plan.install_carried_recursors(oriented_subcontinuation_plan.as_ref())?;
+    static_transition_plan.install_host_carried_recursors(oriented_subcontinuation_plan.as_ref())?;
     // Fusion and selected-pending-call records use checked metadata only
     // available at this last planning boundary, still before IR emission.
     static_transition_plan.validate_closure_argument_owners()?;
@@ -16637,7 +16637,6 @@ impl<'a> Lowering<'a> {
         // its IH over the carried child, still puts it in `case_env`, and still
         // eliminates — everything below runs. Only re-entering *this same*
         // eliminator refuses.
-        self.assert_carried_recursor_body_eligible(eliminator)?;
         if let Some(active) = self
             .active_carried_computational_eliminations
             .iter()
@@ -16731,7 +16730,7 @@ impl<'a> Lowering<'a> {
             let route_control = builder.ins().iconst(types::I64, route_control_word);
             if returns {
                 *returned_from_unit = true;
-                return self.call_carried_recursor(builder, scrutinee, route_control, eliminator);
+                return self.lower_carried_resume_site(builder, header, scrutinee, route_control);
             }
             builder.ins().jump(header, &[scrutinee.word, route_control]);
             let unreachable = builder.create_block();
@@ -16749,7 +16748,7 @@ impl<'a> Lowering<'a> {
         let route_control = builder.ins().iconst(types::I64, route_control_word);
         if self.has_carried_recursor(eliminator) {
             *returned_from_unit = true;
-            return self.call_carried_recursor(builder, scrutinee, route_control, eliminator);
+            return self.lower_host_carried_recursor(builder, scrutinee, route_control, eliminator);
         }
         self.lower_carried_computational_header(
             builder, scrutinee, route_control, eliminator, remaining_eliminators,
@@ -16775,8 +16774,8 @@ impl<'a> Lowering<'a> {
 
     fn has_carried_recursor(&self, eliminator: ComputationalEliminatorFrame<'_>) -> bool {
         eliminator.checked_frame_id.is_some_and(|frame| {
-            self.function_local.carried_recursor_calls.contains_key(
-                &super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
+            self.static_transition_plan.is_host_carried_recursor(
+                super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
             )
         })
     }
@@ -16836,8 +16835,13 @@ impl<'a> Lowering<'a> {
         source_pending: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        self.assert_carried_recursor_body_eligible(eliminator)?;
-        let entry_pending = if !self.has_carried_recursor(eliminator) {
+        let stack_controlled = self.has_carried_recursor(eliminator);
+        let base = if stack_controlled {
+            Some(self.carried_control_stack_top(builder)?[0])
+        } else {
+            None
+        };
+        let entry_pending = if !stack_controlled {
             Vec::new()
         } else {
             carried_entry_pending(remaining_eliminators, source_pending)?
@@ -16855,13 +16859,21 @@ impl<'a> Lowering<'a> {
             entry_pending,
             header,
             ret_sink: None,
+            resume_sites: stack_controlled.then(Vec::new),
         });
         let lowered = self.lower_carried_computational_match_inner(
             builder, scrutinee, route_control, eliminator, remaining_eliminators, sink_authority,
         );
-        let popped = self.active_carried_computational_eliminations.pop();
-        debug_assert_eq!(popped.map(|active| active.header), Some(header));
-        lowered
+        let active = self.active_carried_computational_eliminations.pop()
+            .expect("the carried header installed its active frame");
+        debug_assert_eq!(active.header, header);
+        let lowered = lowered?;
+        if let (Some(base), Some(sites), LoweringOperand::Carried(result)) =
+            (base, active.resume_sites, &lowered)
+        {
+            self.lower_carried_return_dispatch(builder, header, base, *result, sites)?;
+        }
+        Ok(lowered)
     }
 
     pub(super) fn lower_carried_recursor_unit_body(
@@ -16914,7 +16926,6 @@ impl<'a> Lowering<'a> {
         remaining_eliminators: &[EliminatorFrame<'_>],
         sink_authority: CarriedRetSinkAuthority,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
-        self.assert_carried_recursor_body_eligible(eliminator)?;
         let active = self.active_carried_computational_eliminations.iter().rev().find(|active|
             active.active_frame_origin == eliminator.static_origin
                 && active.checked_frame_id == eliminator.checked_frame_id);
@@ -16923,7 +16934,7 @@ impl<'a> Lowering<'a> {
             if self.has_carried_recursor(eliminator)
                 && carried_entry_pending(remaining_eliminators, &[])? != active.entry_pending
             {
-                let returned = self.call_carried_recursor(builder, scrutinee, route_control, eliminator)?;
+                let returned = self.lower_carried_resume_site(builder, header, scrutinee, route_control)?;
                 return self.resume_carried_recursor_result(builder, returned, remaining_eliminators);
             }
             let header_width = builder.block_params(header).len();
@@ -16935,12 +16946,118 @@ impl<'a> Lowering<'a> {
             return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
         }
         if self.has_carried_recursor(eliminator) {
-            let returned = self.call_carried_recursor(builder, scrutinee, route_control, eliminator)?;
+            let returned = self.lower_host_carried_recursor(builder, scrutinee, route_control, eliminator)?;
             return self.resume_carried_recursor_result(builder, returned, remaining_eliminators);
         }
         self.lower_carried_computational_header(
             builder, scrutinee, route_control, eliminator, remaining_eliminators, &[], sink_authority,
         )
+    }
+
+    fn lower_host_carried_recursor(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        scrutinee: CarriedBoundaryWord,
+        route_control: cranelift_codegen::ir::Value,
+        eliminator: ComputationalEliminatorFrame<'_>,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let boundary = self.mint_invocation_return_boundary();
+        self.lower_carried_computational_header(
+            builder, scrutinee, route_control, eliminator,
+            &[EliminatorFrame::InvocationReturn(boundary)], &[], CarriedRetSinkAuthority::Assessed,
+        )
+    }
+
+    fn lower_carried_resume_site(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        header: Block,
+        scrutinee: CarriedBoundaryWord,
+        route: cranelift_codegen::ir::Value,
+    ) -> Result<LoweringOperand, CraneliftBackendError> {
+        let resume = builder.create_block();
+        let word = builder.append_block_param(resume, types::I64);
+        let (push_call, push_buffer) = self.emit_carried_stack_transfer(builder, resume, true)?;
+        let issue_next = builder.current_block().expect("control-stack success block");
+        let header_width = builder.block_params(header).len();
+        let mut arguments = vec![scrutinee.word, route];
+        arguments.extend((2..header_width).map(|_| builder.ins().iconst(types::I64, 0)));
+        builder.ins().jump(header, &arguments);
+        let sites = self.active_carried_computational_eliminations.iter_mut().rev()
+            .find(|active| active.header == header)
+            .and_then(|active| active.resume_sites.as_mut())
+            .ok_or_else(|| backend_module(LoweringCause::PlannerInvariant,
+                "returning carried edge has no active control-stack header".to_string()))?;
+        sites.push(CarriedResumeSite { resume, issue_next, push_call, push_buffer });
+        builder.switch_to_block(resume);
+        Ok(LoweringOperand::Carried(CarriedBoundaryWord { word }))
+    }
+
+    fn emit_carried_stack_transfer(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        resume: Block,
+        push: bool,
+    ) -> Result<(cranelift_codegen::ir::Inst, cranelift_codegen::ir::StackSlot), CraneliftBackendError> {
+        use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
+        let buffer = builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
+        let services = self.function_local.services_pointer.ok_or_else(|| {
+            backend_module(LoweringCause::PlannerInvariant,
+                "carried transfer has no published activation services".to_string())
+        })?;
+        let pointer = builder.func.dfg.value_type(services);
+        let address = builder.ins().stack_addr(pointer, buffer, 0);
+        let tag = builder.ins().iconst(types::I64, i64::from(resume.as_u32()) + 1);
+        let count = builder.ins().iconst(types::I64, 0);
+        let call = self.call_control_stack(builder, |refs| if push { refs.push } else { refs.pop },
+            &[tag, address, count])?;
+        Ok((call, buffer))
+    }
+
+    fn lower_carried_return_dispatch(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        header: Block,
+        base: cranelift_codegen::ir::Value,
+        result: CarriedBoundaryWord,
+        sites: Vec<CarriedResumeSite>,
+    ) -> Result<(), CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let [depth, tag] = self.carried_control_stack_top(builder)?;
+        let dispatch_exit = builder.current_block().expect("control-stack top success block");
+        let equal = builder.ins().icmp(IntCC::Equal, depth, base);
+        let suffix = builder.create_block();
+        let dispatch = builder.create_block();
+        builder.ins().brif(equal, suffix, &[], dispatch, &[]);
+        builder.switch_to_block(dispatch);
+        let above = builder.ins().icmp(IntCC::UnsignedGreaterThan, depth, base);
+        let scan = builder.create_block();
+        let invalid = builder.create_block();
+        builder.ins().brif(above, scan, &[], invalid, &[]);
+        builder.switch_to_block(scan);
+        for site in sites {
+            let matched = builder.ins().icmp_imm(IntCC::Equal, tag, i64::from(site.resume.as_u32()) + 1);
+            let pop = builder.create_block();
+            let next = builder.create_block();
+            builder.ins().brif(matched, pop, &[], next, &[]);
+            builder.switch_to_block(pop);
+            let (pop_call, pop_buffer) = self.emit_carried_stack_transfer(builder, site.resume, false)?;
+            let pop_next = builder.current_block().expect("control-stack pop success block");
+            builder.ins().jump(site.resume, &[result.word]);
+            self.function_local.carried_resume_wiring.transfers.push(CarriedResumeTransfer {
+                header, resume: site.resume, issue_next: site.issue_next,
+                push_call: site.push_call, push_buffer: site.push_buffer, pop_call, pop_buffer, pop_next,
+            });
+            builder.switch_to_block(next);
+        }
+        builder.ins().jump(invalid, &[]);
+        builder.switch_to_block(invalid);
+        let trap = builder.ins().iconst(types::I64, -1);
+        builder.ins().return_(&[trap]);
+        self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+        self.function_local.carried_resume_wiring.dispatched_exits.insert(dispatch_exit, suffix);
+        builder.switch_to_block(suffix);
+        Ok(())
     }
 
     fn resume_carried_recursor_result(

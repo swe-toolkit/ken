@@ -84,6 +84,7 @@ impl StaticTransitionPlan<'_> {
             // Base source/ABI authority, drafts, or consumed only through
             // the checked projections above (not a second placement source).
             process_symbols: _,
+            host_carried_recursors: _,
             ineligible_carried_recursors: _,
             entries: _,
             planned_entry_bodies: _,

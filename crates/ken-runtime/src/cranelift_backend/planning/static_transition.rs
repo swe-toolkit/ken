@@ -587,6 +587,7 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     process_symbols: crate::NativeProcessSymbols,
     /// Read-only selected pending-call admission; no emitter reads it yet.
     selected_pending_calls: BTreeMap<StaticOriginId, selected_pending_calls::PendingCallAdmission>,
+    host_carried_recursors: BTreeSet<CarriedRecursorKey>,
     ineligible_carried_recursors: BTreeMap<CarriedRecursorKey, carried_recursor::CarriedRecursorIneligibility>,
     entries: Vec<StaticNodeId>,
     /// The exact `entry -> body_occurrence` pairing, one row per `entries` row
