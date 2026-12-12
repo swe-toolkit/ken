@@ -1033,6 +1033,8 @@ selector is specified in §1.4, not §2.
   closure and shutdown. Both compose existing framing and HostIO operations;
   neither needs a built-in. The completion laws do not establish chunking
   independence for arbitrary HTTP inputs.
+- [Byte lines and words](77-text-lines.md) — LF-delimited records, ASCII
+  word counts, and chunked counting and head over the structural byte view.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
