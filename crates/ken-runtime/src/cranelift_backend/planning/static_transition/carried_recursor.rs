@@ -19,8 +19,6 @@ impl StaticTransitionPlan<'_> {
     ) -> Result<(), CraneliftBackendError> {
         if let Some(oriented) = oriented {
             let candidates = self.carried_recursor_candidates(oriented)?;
-            #[cfg(feature = "checked-ih-realization-observation")]
-            super::carried_bracket_observation::record(self, &candidates)?;
             self.host_carried_recursors = candidates;
         }
         Ok(())
@@ -28,18 +26,6 @@ impl StaticTransitionPlan<'_> {
 
     pub(in crate::cranelift_backend) fn is_host_carried_recursor(&self, key: CarriedRecursorKey) -> bool {
         self.host_carried_recursors.contains(&key)
-    }
-
-    #[cfg(feature = "checked-ih-realization-observation")]
-    pub(super) fn carried_recursor_origins(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
-        let mut origins = BTreeSet::from([key.origin]);
-        for root in self.source_match_case_body_origins(key.origin)? {
-            origins.extend(self.source_origins_in_owner_subtree(root)?);
-        }
-        Ok(origins)
     }
 
     fn carried_recursor_candidates(

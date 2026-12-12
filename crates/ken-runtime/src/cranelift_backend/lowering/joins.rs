@@ -2831,7 +2831,7 @@ impl<'a> Lowering<'a> {
                     .iter()
                     .copied(),
             );
-            if final_covered != self.carried_recursor_local_joins(required)?
+            if final_covered != *required
                 || !self
                     .function_local
                     .final_reachable_join_origins

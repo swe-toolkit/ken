@@ -16796,10 +16796,17 @@ impl<'a> Lowering<'a> {
             .expect("the carried header installed its active frame");
         debug_assert_eq!(active.header, header);
         let lowered = lowered?;
-        if let (Some(base), Some(sites), LoweringOperand::Carried(result)) =
-            (base, active.resume_sites, &lowered)
-        {
-            self.lower_carried_return_dispatch(builder, header, base, *result, sites)?;
+        match (base, active.resume_sites, &lowered) {
+            (Some(base), Some(sites), LoweringOperand::Carried(result)) => {
+                self.lower_carried_return_dispatch(builder, header, base, *result, sites)?;
+            }
+            // A pushed record that no carried return pops would desynchronize
+            // the activation's control stack, so refuse rather than emit it.
+            (_, Some(sites), _) if !sites.is_empty() => {
+                return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
+                    "a carried header pushed a resume record but has no carried return to dispatch it"));
+            }
+            _ => {}
         }
         Ok(lowered)
     }
