@@ -1061,6 +1061,41 @@ pub fn with_static_response_context_demand_mutation<T>(
 }
 
 #[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ForcedResponseInfeasibility {
+    Reproducible,
+    PhaseAOnly,
+    WithPostStoreResourceError,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static FORCE_RESPONSE_INFEASIBILITY: std::cell::Cell<Option<ForcedResponseInfeasibility>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Force a refusal at the first real demand. The phase-A-only mode leaves
+/// subsequent re-derivations unforced so they can detect a stale refusal.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_forced_response_infeasibility<T>(
+    mode: ForcedResponseInfeasibility,
+    operation: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            FORCE_RESPONSE_INFEASIBILITY.with(|slot| slot.set(None));
+        }
+    }
+    FORCE_RESPONSE_INFEASIBILITY.with(|slot| {
+        assert!(slot.get().is_none(), "forced response infeasibility cannot nest");
+        slot.set(Some(mode));
+    });
+    let _reset = Reset;
+    operation()
+}
+
+#[cfg(feature = "px8-ds-test-support")]
 pub fn static_response_context_demand_mutation_is_exact() -> bool {
     STATIC_RESPONSE_CONTEXT_DEMAND_MUTATION.with(|slot| slot.get().is_none())
 }
@@ -1279,6 +1314,16 @@ pub(in crate::cranelift_backend) fn record_d5b_hs17_post_call_consumer_applicati
 }
 
 impl SsaInfeasible {
+    pub(in crate::cranelift_backend) fn refusal(&self) -> CraneliftBackendError {
+        backend_module(
+            LoweringCause::Fragment,
+            format!(
+                "compile-time response specialization is infeasible at {:?}: {}",
+                self.vis_origin, self.reason,
+            ),
+        )
+    }
+
     fn at_vis(
         base_owner: ContinuationEmissionOwner,
         vis_origin: StaticOriginId,
@@ -3256,7 +3301,76 @@ impl StaticTransitionPlan<'_> {
     }
 
     #[allow(clippy::type_complexity)]
+    #[cfg(feature = "px8-ds-test-support")]
+    pub(super) fn force_test_post_store_error(
+        &self,
+        error: CraneliftBackendError,
+    ) -> CraneliftBackendError {
+        if FORCE_RESPONSE_INFEASIBILITY.with(|slot| {
+            slot.get() == Some(ForcedResponseInfeasibility::WithPostStoreResourceError)
+        }) {
+            assert!(self.static_response_infeasible.is_some(), "expected a stored refusal");
+            assert_eq!(error.cause(), LoweringCause::PlannerInvariant);
+            backend_module(
+                LoweringCause::ResourceEnforcement,
+                "forced post-store resource error (test support)".to_owned(),
+            )
+        } else {
+            error
+        }
+    }
+
+    /// Phase A skips the response-context union when it stores a refusal.
+    /// Prefer that refusal over downstream invariants on the incomplete plan,
+    /// but only if it re-derives exactly; stale refusals must not hide errors.
+    pub(super) fn stored_response_refusal_precedence(
+        &self,
+        error: CraneliftBackendError,
+    ) -> CraneliftBackendError {
+        let Some(stored) = self.static_response_infeasible.as_ref() else {
+            return error;
+        };
+        if error.cause() != LoweringCause::PlannerInvariant {
+            return error;
+        }
+        match self.static_response_context_demands_filtered(None, false) {
+            Ok(Err(rederived)) if &rederived == stored => stored.refusal(),
+            _ => error,
+        }
+    }
+
     fn static_response_context_demands_filtered(
+        &self,
+        operation: Option<HostOpV1>,
+        apply_mutation: bool,
+    ) -> Result<
+        Result<(Vec<StaticResponseContextDemand>, Vec<StaticResponseContextDemand>, Vec<DeferredResponseRow>), SsaInfeasible>,
+        CraneliftBackendError,
+    > {
+        #[cfg(feature = "px8-ds-test-support")]
+        if FORCE_RESPONSE_INFEASIBILITY.with(|slot| {
+            slot.get().is_some_and(|mode| {
+                mode != ForcedResponseInfeasibility::PhaseAOnly || apply_mutation
+            })
+        }) {
+            return match self.derive_static_response_context_demands(operation, false)? {
+                Err(infeasible) => Ok(Err(infeasible)),
+                Ok((demands, marked, _)) => {
+                    let demand = demands.first().or_else(|| marked.first())
+                        .expect("forced response infeasibility needs a real demand");
+                    Ok(Err(SsaInfeasible::at_vis(
+                        demand.base_owner,
+                        demand.vis_origin,
+                        Some(demand.producer_call_origin),
+                        "forced response-plane infeasibility (test support)",
+                    )))
+                }
+            };
+        }
+        self.derive_static_response_context_demands(operation, apply_mutation)
+    }
+
+    fn derive_static_response_context_demands(
         &self,
         operation: Option<HostOpV1>,
         apply_mutation: bool,
