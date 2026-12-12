@@ -212,3 +212,49 @@ theorem use_dedup_sorted_distinct
     : Equal Bool (eq_from_ord a le x y) False =
   dedup_sorted_distinct a le transitive xs sorted before x between y after split
 ```
+
+## stdlib/collections/dedup-compares-with-last-kept
+
+- spec: §3.9, comparison against the last kept element for arbitrary
+  Bool comparators.
+- given: `[A,B,C]` with a symmetric comparator that relates `A` to both
+  `B` and `C`, but does not relate `B` to `C`. It is not transitive:
+  `B` relates to `A` and `A` to `C`, but `B` does not relate to `C`.
+- expect: accepts, with output `[A]`.
+- why: discarding `B` leaves `A` as the comparison point, so `C` is also
+  discarded. A previous-input scan would compare `B` to `C` and keep `C`.
+
+Check this block independently of the shared prefix:
+
+```ken
+import Algorithm.Sorting.Dedup (dedup)
+
+data Token : Type where {
+  A : Token;
+  B : Token;
+  C : Token
+}
+
+fn near (x : Token) (y : Token) : Bool =
+  match x {
+    A ↦ True;
+    B ↦
+      match y {
+        A ↦ True;
+        B ↦ True;
+        C ↦ False
+      };
+    C ↦
+      match y {
+        A ↦ True;
+        B ↦ False;
+        C ↦ True
+      }
+  }
+
+const input : List Token = Cons Token A (Cons Token B (Cons Token C (Nil Token)))
+
+const expected : List Token = Cons Token A (Nil Token)
+
+theorem compares_with_last_kept : Equal (List Token) (dedup Token near input) expected = Refl
+```
