@@ -50,6 +50,12 @@ lands, and run natively.
 - **AC-2.** Closed check: no `EntryAbi` coordinate of a static slot
   reaches a binding under a CA root. Mutation: skip the substitution; the
   check and both sentinel rows go red, and restoring turns them green.
+- **AC-2b (carried from AGGREGATE-FAMILY AC-1b and Stop A item 7,
+  Architect `evt_4pndc84qvrje8` Q2).** Once the sentinels pass phase A:
+  selecting the first geometric hit instead of the on-chain one reddens a
+  named row, family `CheckedIhEnvironmentTransports`; and both sentinels
+  go red under the literal-list `closure_capture_words` and seat-alone
+  checked-IH key mutations. Restore byte-identically.
 - **AC-3.** CI is green.
 
 ## Stop conditions
