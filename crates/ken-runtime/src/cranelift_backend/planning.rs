@@ -60,6 +60,8 @@ pub use static_transition::{
     with_pending_checked_ret_sink_applications,
     with_closure_argument_owner_refusal_families,
     with_suppressed_closure_argument_continuation_reissue,
+    with_aggregate_ownership_meet_root_companion,
+    with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,
     with_static_formal_run_observations, StaticFormalRunObservation,
     with_closure_argument_response_row_observations, ClosureArgumentResponseRowObservation,
     with_per_emitter_availability_diagnostics, PerEmitterAvailabilityDiagnostic,
@@ -200,7 +202,7 @@ pub(super) use static_transition::{
     ContinuationInputView, RequiredConsumerProjection, DirectOuterProjection,
     CheckedIhPostCallConsumer, CheckedIhPostCallConsumerStep,
     ContinuationOrdinaryEnvelopeRole, ContinuationResultEdge,
-    ContinuationWorkerCaptureSource,
+    ContinuationWorkerCaptureSource, ClosureCaptureWord,
     // `RT-CONTSRC-PRODUCER-LOCAL` `D1` — the closed coordinate sum reaches
     // lowering because the emission resolver must MATCH on it; there is no
     // accessor that answers "which ABI position" without the domain.

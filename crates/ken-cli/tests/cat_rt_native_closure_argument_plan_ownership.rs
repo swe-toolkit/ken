@@ -16,23 +16,26 @@ use ken_runtime::boundary_resource_profile::{
     BoundaryRegionLimitsV1, BoundaryResourceProfileV3, InvocationCallLimitsV3,
     RuntimeResourceLimitsV2,
 };
-use ken_runtime::{ClosureArgumentResponseRowObservation, StaticFormalRunObservation};
+use ken_runtime::{
+    AggregateOwnershipMeetRefusalObservation, ClosureArgumentResponseRowObservation,
+    StaticFormalRunObservation,
+};
 
 const LSCA_REFUSAL: &str = concat!(
     "an occurrence in decl:native-program::run_actions has a plan owned per ",
     "declaration, which a closure-argument specialization does not own"
 );
 
-/// The families slices 1 and 2 leave unowned. The first refusal on a
-/// sentinel plan must come from one of them once the continuation and
-/// response families are issued per specialization. K-call placement
-/// refuses under the checked-IH transport family it feeds.
-const UNOWNED_FAMILIES: [&str; 4] = [
-    "aggregates.checked_ih_environment_transports",
-    "aggregates.recursive_residual_dispositions",
-    "aggregates.per_emitter_materializations",
-    "aggregates.unclassified_materializations",
-];
+/// The family a sentinel plan refuses in first once the continuation,
+/// response and aggregate families are issued per specialization: a static
+/// response argument that is a static closure value, whose run words are not
+/// substituted (Architect evt_3hd1fep6a14a5). The successor
+/// RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT removes it.
+const STATIC_CLOSURE_RESPONSE_FAMILY: &str = "responses.static_closure_response_arguments";
+
+/// The family the two-specialization fixture refuses in first: native
+/// lowering of a closure-argument specialization's continuations.
+const CONTINUATION_LOWERING_FAMILY: &str = "lowering.closure_argument_continuations";
 
 /// The families slice 1 re-issues, plus proof authorization, which reads
 /// them. Without the re-issue one of these refuses first.
@@ -78,6 +81,8 @@ struct Observed {
     families: Vec<&'static str>,
     runs: Vec<StaticFormalRunObservation>,
     rows: Vec<ClosureArgumentResponseRowObservation>,
+    /// The meet guard's refusals; observed only under `meet_companion`.
+    meet_refusals: Vec<AggregateOwnershipMeetRefusalObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -89,6 +94,18 @@ fn build(example: &str, suppress_reissue: bool) -> Observed {
 }
 
 fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed {
+    build_source_with(example, source, suppress_reissue, None)
+}
+
+/// As `build_source`; `Some(opposite)` runs the build inside the aggregate
+/// ownership meet guard's root companion window, on the build's own thread,
+/// and observes the guard's refusals.
+fn build_source_with(
+    example: &str,
+    source: &str,
+    suppress_reissue: bool,
+    meet_companion: Option<bool>,
+) -> Observed {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -113,10 +130,19 @@ fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed
                         })
                     })
                 };
-                let (((built, families), rows), runs) = if suppress_reissue {
-                    ken_runtime::with_suppressed_closure_argument_continuation_reissue(run)
+                let windowed = || {
+                    if let Some(opposite) = meet_companion {
+                        ken_runtime::with_aggregate_ownership_meet_refusal_observations(|| {
+                            ken_runtime::with_aggregate_ownership_meet_root_companion(opposite, run)
+                        })
+                    } else {
+                        (run(), Vec::new())
+                    }
+                };
+                let ((((built, families), rows), runs), meet_refusals) = if suppress_reissue {
+                    ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
                 } else {
-                    run()
+                    windowed()
                 };
                 let refusal = match built {
                     Ok(_) => panic!("{example}: the native build was expected to refuse"),
@@ -127,7 +153,7 @@ fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed
                     0,
                     "{example}: a refused build leaves no artifact"
                 );
-                Observed { refusal, families, runs, rows }
+                Observed { refusal, families, runs, rows, meet_refusals }
             })
             .unwrap()
             .join()
@@ -139,14 +165,24 @@ fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed
 /// specialization's raw argument list rather than from the planner's
 /// offset helper: the run of the argument at `formal` starts after the
 /// entry parameters, the first run ordinal, and every run stored before it.
+/// A capturing closure's worker keys its static arguments by capture
+/// ordinal, which is the formal's entry position less the source's
+/// parameters (evt_43ap16xv8serv); a declaration's keys them by position.
 fn expected_run(run: &StaticFormalRunObservation) -> Vec<u32> {
+    let key = if run.capturing_scope {
+        run.formal
+            .checked_sub(run.source_parameters)
+            .expect("a capturing closure's static formal is one of its captures")
+    } else {
+        run.formal
+    };
     let index = run
         .arguments
         .iter()
-        .position(|&(position, _)| position == run.formal)
+        .position(|&(position, _)| position == key)
         .expect("the formal is one of the specialization's static arguments");
     assert_eq!(
-        run.arguments.iter().filter(|&&(position, _)| position == run.formal).count(),
+        run.arguments.iter().filter(|&&(position, _)| position == key).count(),
         1,
         "exactly one static argument at the formal"
     );
@@ -166,8 +202,8 @@ fn assert_moved(example: &str) {
         .families
         .first()
         .unwrap_or_else(|| panic!("{example}: no family refused: {}", reissued.refusal));
-    assert!(
-        UNOWNED_FAMILIES.contains(&first),
+    assert_eq!(
+        first, STATIC_CLOSURE_RESPONSE_FAMILY,
         "{example}: first refusing family {first}; all {:?}",
         reissued.families
     );
@@ -215,15 +251,18 @@ fn assert_moved(example: &str) {
     );
 }
 
-// Transition sentinel, named for the slice-1 and slice-2 boundary. MEASURED:
+// Transition sentinel, named for the slice-1 to slice-3 boundary. MEASURED:
 // the plan family recorded at each closure-argument owner refusal while
 // line_service builds, with and without the continuation re-issue, and the
 // entry positions each static formal `next` projects to. CLAIMED: slices 1
-// and 2 issue the continuation and response families per specialization, so
-// the first refusal moves to a family slice 3 owns, and the static formal
-// crosses as its capture run. THE GAP: the LSCA text is identical for every
-// family; only the recorded family distinguishes them. Retired when slice 3
-// re-issues the last unowned family and the sentinel stops refusing.
+// to 3 issue the continuation, response and aggregate families per
+// specialization, so the first refusal is
+// responses.static_closure_response_arguments (Architect
+// evt_3hd1fep6a14a5): a static response argument that is a static closure
+// value, whose run words are not substituted. The static formal crosses as
+// its capture run. THE GAP: the LSCA text is identical for every family;
+// only the recorded family distinguishes them. Moves when
+// RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT substitutes the run words.
 #[test]
 fn line_service_refusal_moves_past_continuation_families() {
     assert_moved("line_service");
@@ -311,6 +350,21 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
+    // Transition pin (Architect evt_4pndc84qvrje8). MEASURED: the first
+    // refusing family on the two-specialization fixture. CLAIMED: the
+    // boundary environment issuer and the result-proof builder admit a
+    // closure-argument specialization's capture words per (owner, seat), so
+    // the build reaches native continuation lowering. THE GAP: a transition
+    // pin; it moves when continuation lowering for closure-argument
+    // specializations is built.
+    let first = *issued.families.first().unwrap_or_else(|| {
+        panic!("{label}: no family refused: {}", issued.refusal)
+    });
+    assert_eq!(
+        first, CONTINUATION_LOWERING_FAMILY,
+        "{label}: the aggregate ownership plan admits the per-seat capture words; first refusing family {first}; all {:?}",
+        issued.families
+    );
     assert!(
         issued.families.iter().all(|refused| *refused != RESPONSE_FAMILY && *refused != BRACKET_FAMILY),
         "{label}: a response family refused: {:?}",
@@ -353,8 +407,9 @@ fn assert_issued_per_specialization(family: &str) {
 // demand, and the owner law's verdict on each. CLAIMED: every such row is
 // rooted at its own specialization with its own identity, the replaced
 // declaration is provenance only, and the owner validator admits it. THE
-// GAP: the build still refuses later, in an aggregate family, so the rows
-// are observed at installation rather than in an emitted artifact.
+// GAP: the build still refuses later, in continuation lowering, so the rows
+// are observed at installation rather than in an emitted artifact. The
+// first-family assertion inside is a transition pin, labelled there.
 #[test]
 fn response_rows_are_issued_once_per_closure_argument_specialization() {
     assert_issued_per_specialization(RESPONSE_FAMILY);
@@ -365,4 +420,80 @@ fn response_rows_are_issued_once_per_closure_argument_specialization() {
 #[test]
 fn bracket_rows_are_issued_once_per_closure_argument_specialization() {
     assert_issued_per_specialization(BRACKET_FAMILY);
+}
+
+/// The aggregate ownership meet guard's family (Architect evt_1xjke9za39d5p).
+const AGGREGATE_OWNERSHIP_MEET_FAMILY: &str = "aggregates.aggregate_ownership_meet";
+
+// Durable invariant (guard control, Architect evt_1xjke9za39d5p). MEASURED:
+// the first refusing family on the two-specialization fixture when, at each
+// site the aggregate ownership meet guard groups, every emitting owner that
+// is not its own emission root gains a companion verdict owned by that root
+// with the opposite arena answer. On this fixture that is the continuation
+// specialization under each closure-argument root at parent 1011. CLAIMED:
+// the guard gives one verdict per exact emitting owner, so two owners under
+// one root that disagree refuse by name under
+// aggregates.aggregate_ownership_meet; a guard keyed by emission root folds
+// the pair into one verdict and the build refuses later, in continuation
+// lowering. The refusing group is observed, and must hold the pair itself:
+// two exact owners under one root whose verdicts differ. THE GAP: the
+// disagreeing pair is supplied by test support; no program yet puts two
+// owners with differing verdicts under one root.
+#[test]
+fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
+    let label = "two-specialization bracket";
+    let paired = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, Some(true));
+    assert!(paired.refusal.contains(LSCA_REFUSAL), "{label}: {}", paired.refusal);
+    let first = *paired.families.first().unwrap_or_else(|| {
+        panic!("{label}: no family refused under the root companion: {}", paired.refusal)
+    });
+    assert_eq!(
+        first, AGGREGATE_OWNERSHIP_MEET_FAMILY,
+        "{label}: first refusing family {first}; all {:?}",
+        paired.families
+    );
+    // The meet refusal is fail-fast, so exactly one group refused, and the
+    // refusal was raised by the same-root pair, not by some other group.
+    let [refused] = paired.meet_refusals.as_slice() else {
+        panic!("{label}: expected one meet guard refusal: {:?}", paired.meet_refusals)
+    };
+    let same_root_disagreement = refused.inputs.iter().any(|(owner, root, arena)| {
+        refused.inputs.iter().any(|(other, other_root, other_arena)| {
+            owner != other && root == other_root && arena != other_arena
+        })
+    });
+    assert!(
+        same_root_disagreement,
+        "{label}: the refusing group holds no two owners under one root with differing verdicts: {refused:?}"
+    );
+}
+
+// Durable invariant (guard control, Architect evt_1xjke9za39d5p), the
+// agreeing cell of the row above. MEASURED: the first refusing family and the
+// meet guard's refusals on the two-specialization fixture when each emitting
+// owner that is not its own emission root gains a companion verdict owned by
+// that root with the same arena answer. CLAIMED: the guard refuses only when
+// per-owner verdicts disagree; two owners under one root that agree fold as
+// before, so no meet refusal is raised and the build refuses later, in
+// continuation lowering. A guard that refused on any same-root pair would
+// refuse here. THE GAP: the agreeing pair is supplied by test support, at the
+// same guarded sites where the opposite-answer row shows the companion
+// reaches the guard.
+#[test]
+fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
+    let label = "two-specialization bracket";
+    let agreeing = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, Some(false));
+    assert!(
+        agreeing.meet_refusals.is_empty(),
+        "{label}: agreeing owners under one root raised a meet refusal: {:?}",
+        agreeing.meet_refusals
+    );
+    let first = *agreeing.families.first().unwrap_or_else(|| {
+        panic!("{label}: no family refused under the agreeing companion: {}", agreeing.refusal)
+    });
+    assert_eq!(
+        first, CONTINUATION_LOWERING_FAMILY,
+        "{label}: first refusing family {first}; all {:?}",
+        agreeing.families
+    );
 }

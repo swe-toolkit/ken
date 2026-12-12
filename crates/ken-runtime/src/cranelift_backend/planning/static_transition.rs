@@ -29,6 +29,8 @@ pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFam
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,
     with_suppressed_closure_argument_continuation_reissue,
+    with_aggregate_ownership_meet_root_companion,
+    with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,
     with_static_formal_run_observations, StaticFormalRunObservation,
     with_closure_argument_response_row_observations, ClosureArgumentResponseRowObservation,
 };
@@ -206,7 +208,7 @@ pub(in crate::cranelift_backend) use units::{
 
 #[allow(unused_imports)]
 pub(in crate::cranelift_backend) use continuations::{
-    ContinuationSpecializationId, ContinuationEmissionOwner, ContinuationContextId, PlannedContinuationContext, ContinuationContextView, ContinuationInputSource, ProducerLocalBinding, ProducerLocalLocator, ContinuationSourceCoordinate, ContinuationEnvironmentClaimOver, ContinuationEnvironmentClaim, ContinuationEnvironmentDraft, ContinuationFrameRequirement, ContinuationFrameIdentity, ContinuationAvailabilityOver, ContinuationAvailabilityViews, ContinuationAvailabilityDraft, ContinuationSourceSlotAuthority, ContinuationWorkerCaptureSource, ContinuationWorkerCaptureProvenance, ContinuationConsumingOccurrence, RequiredConsumerProjection, DirectOuterProjection, CheckedIhPostCallConsumerStep, ContinuationCallIdentity, ResolvedContinuationCallee, ContinuationUnitView, ContinuationOrdinaryEnvelopeRole, ComposedWorkerRouteEligibility, ComposedWorkerView, ComposedCallTarget, ContinuationInputView, ContinuationCallView, ContinuationResultEdge, verify_current_lexical_availability, verify_predeclared_entry_frame_membership, FusionComposedEdge, FusionOwnedOuterRealization, FusionCompositionLayer, AdmittedContinuationDiscovery, CheckedCaseBinderRole, CheckedCaseBinderLayout, CheckedIhBinding, CheckedTransportCoordinate, StaticContinuationFusionId, StaticContinuationFusionKey, StaticContinuationFusionDescriptor, StaticContinuationFusionPlan, StaticContinuationFusionView, fusion_redirect_target, BodyEmissionDisposition, FusionOwnedBody, FusionRegionClaim, FusionClaimRefusal, FusionRegionClaimLedger, build_static_continuation_fusion_plan, StaticContinuationFusionCandidate,
+    ContinuationSpecializationId, ContinuationEmissionOwner, ContinuationContextId, PlannedContinuationContext, ContinuationContextView, ContinuationInputSource, ProducerLocalBinding, ProducerLocalLocator, ContinuationSourceCoordinate, ContinuationEnvironmentClaimOver, ContinuationEnvironmentClaim, ContinuationEnvironmentDraft, ContinuationFrameRequirement, ContinuationFrameIdentity, ContinuationAvailabilityOver, ContinuationAvailabilityViews, ContinuationAvailabilityDraft, ContinuationSourceSlotAuthority, ContinuationWorkerCaptureSource, ContinuationWorkerCaptureProvenance, ClosureCaptureWord, ContinuationConsumingOccurrence, RequiredConsumerProjection, DirectOuterProjection, CheckedIhPostCallConsumerStep, ContinuationCallIdentity, ResolvedContinuationCallee, ContinuationUnitView, ContinuationOrdinaryEnvelopeRole, ComposedWorkerRouteEligibility, ComposedWorkerView, ComposedCallTarget, ContinuationInputView, ContinuationCallView, ContinuationResultEdge, verify_current_lexical_availability, verify_predeclared_entry_frame_membership, FusionComposedEdge, FusionOwnedOuterRealization, FusionCompositionLayer, AdmittedContinuationDiscovery, CheckedCaseBinderRole, CheckedCaseBinderLayout, CheckedIhBinding, CheckedTransportCoordinate, StaticContinuationFusionId, StaticContinuationFusionKey, StaticContinuationFusionDescriptor, StaticContinuationFusionPlan, StaticContinuationFusionView, fusion_redirect_target, BodyEmissionDisposition, FusionOwnedBody, FusionRegionClaim, FusionClaimRefusal, FusionRegionClaimLedger, build_static_continuation_fusion_plan, StaticContinuationFusionCandidate,
 };
 #[cfg(test)]
 #[allow(unused_imports)]
@@ -1621,7 +1623,7 @@ fn record_static_response_feasibility_diagnostic(
         .with(|slot| slot.borrow().is_some()) {
         plan.static_response_continuations.iter().map(|owner| {
             let owner_origin = owner.vis_origin().0;
-            match plan.returned_vis_protocol(owner.vis_origin()) {
+            match plan.returned_vis_protocol(owner) {
                 Ok(protocol) => ReturnedVisProtocolObservation {
                     owner_origin,
                     contexts: protocol.contexts.into_iter().map(|context| {

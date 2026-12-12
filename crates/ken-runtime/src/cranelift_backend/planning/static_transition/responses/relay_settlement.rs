@@ -262,7 +262,7 @@ pub(super) fn build_drive_pairs(
 ) -> Result<BTreeMap<(StaticOriginId, ContinuationEmissionOwner), RelayDrivePair>, CraneliftBackendError> {
     let mut pairs = BTreeMap::new();
     let protocols = plan.static_response_continuations.iter()
-        .filter_map(|owner| plan.returned_vis_protocol_with(owner.vis_origin(), candidate_rows).ok()
+        .filter_map(|owner| plan.returned_vis_protocol_with(owner, candidate_rows).ok()
             .filter(|protocol| protocol.excluded_by_relay)
             .map(|protocol| (owner, protocol)))
         .collect::<Vec<_>>();

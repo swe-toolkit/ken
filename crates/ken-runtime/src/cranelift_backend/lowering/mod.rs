@@ -8431,10 +8431,17 @@ impl<'a> Lowering<'a> {
         constructor: &str,
         lowered: &[LoweringOperand],
     ) -> Result<(), CraneliftBackendError> {
+        // The member copy this function mints is the one of its own emission
+        // root, addressed through the planner's one key constructor.
+        let member_key = match self.pending_vis_record_protocol {
+            Some(_) => Some(self.static_transition_plan
+                .pending_vis_member_key(origin, self.defining_emission_owner)?),
+            None => None,
+        };
         let (row, has_relay, in_owner) = self.pending_vis_record_protocol.as_ref().map_or(
             (None, false, false), |protocol| {
                 (
-                    protocol.members.get(&origin).cloned(),
+                    member_key.and_then(|key| protocol.members.get(&key).cloned()),
                     protocol.relays.keys().any(|key| key.origin == origin),
                     protocol.owners.values().any(|owner| owner.contexts.iter().any(|context| {
                         context.members.iter().any(|member| member.origin == origin)

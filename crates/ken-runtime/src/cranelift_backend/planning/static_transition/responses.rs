@@ -2652,6 +2652,7 @@ fn frame_binding_for_source(
 
 fn static_response_argument_environment(
     plan: &StaticTransitionPlan<'_>,
+    emission: ContinuationEmissionOwner,
     owner: super::units::PredeclaredFunctionId,
     origin: StaticOriginId,
     expr: &RuntimeExpr,
@@ -2688,6 +2689,16 @@ fn static_response_argument_environment(
             ));
         }
         let Some(binding) = frame_binding_for_source(sources[0].coordinate, available) else {
+            // A free variable that is a closure-argument specialization's
+            // static slot stands for a static closure value: its run words
+            // are not substituted into the response walk (Architect
+            // evt_3hd1fep6a14a5). It refuses by name, not as SsaInfeasible.
+            if plan.static_slot_specialization(emission, sources[0].coordinate)?.is_some() {
+                return Err(plan.capturing_worker_refusal(
+                    emission,
+                    super::closure_arguments::ClosureArgumentOwnerFamily::StaticClosureResponseArguments,
+                ));
+            }
             return Ok(Err(
                 "a static response argument has no explicit owner-frame input",
             ));
@@ -2699,6 +2710,7 @@ fn static_response_argument_environment(
 
 fn static_response_effect_environment(
     plan: &StaticTransitionPlan<'_>,
+    emission: ContinuationEmissionOwner,
     owner: super::units::PredeclaredFunctionId,
     effect_origin: StaticOriginId,
     actual_operation_origin: StaticOriginId,
@@ -2755,6 +2767,7 @@ fn static_response_effect_environment(
         let argument_origin = plan.semantic.child_origin(actual_operation_origin, ordinal)?;
         let environment = match static_response_argument_environment(
             plan,
+            emission,
             actual_source_owner,
             argument_origin,
             argument,
@@ -3231,14 +3244,37 @@ impl StaticTransitionPlan<'_> {
             let super::continuations::ContinuationOrdinaryEnvelopeRole::WorkerCapture {
                 ordinal, owner, source, ..
             } = member else { continue };
-            let ContinuationWorkerCaptureSource::Lexical(origin) = source else {
-                return Ok(Err(infeasible(
+            let (origin, source) = match source {
+                ContinuationWorkerCaptureSource::Lexical(origin) => {
+                    match exact_capture_source(self, *owner, *origin)? {
+                        Ok(source) => (origin, source),
+                        Err(reason) => return Ok(Err(infeasible(reason))),
+                    }
+                }
+                // A closure-argument capturing worker's static argument run
+                // word: its source is the specialization entry word the
+                // interning expansion issued, and its occurrence is the
+                // static argument's own capture.
+                ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
+                    let run = unit.worker_captures().get(*ordinal as usize)
+                        .filter(|capture| capture.ordinal() == *ordinal)
+                        .and_then(|capture| capture.run_source())
+                        .ok_or_else(|| planner_error(
+                            "a static argument run word has no specialization entry source",
+                        ))?;
+                    let ContinuationSourceCoordinate::EntryAbi {
+                        source: super::continuations::ContinuationInputSource::LexicalCapture { ref source_origin },
+                        ..
+                    } = run.coordinate else {
+                        return Err(planner_error(
+                            "a static argument run word is not a lexical capture of its argument",
+                        ));
+                    };
+                    (source_origin, run.coordinate)
+                }
+                ContinuationWorkerCaptureSource::Seed => return Ok(Err(infeasible(
                     "a seeded K capture has no explicit producer-side source coordinate",
-                )));
-            };
-            let source = match exact_capture_source(self, *owner, *origin)? {
-                Ok(source) => source,
-                Err(reason) => return Ok(Err(infeasible(reason))),
+                ))),
             };
             captures.push(StaticResponseCapture {
                 ordinal: *ordinal, origin: *origin, source,
@@ -3265,7 +3301,7 @@ impl StaticTransitionPlan<'_> {
                 "a selected response operation has no predeclared source owner",
             ))?;
         let effect_environment = match static_response_effect_environment(
-            self, effect_source_owner, route.effect_origin, selected_operation_origin,
+            self, base_owner, effect_source_owner, route.effect_origin, selected_operation_origin,
             &captures, &continuation_inputs,
         )? {
             Ok(environment) => environment,
@@ -4170,7 +4206,7 @@ impl StaticTransitionPlan<'_> {
                 let minting = candidate.static_response_continuations.iter()
                     .find(|row| row.id() == pair.minting_row)
                     .ok_or_else(|| planner_error("relay pair has no hypothetical minting owner"))?;
-                let protocol = candidate.returned_vis_protocol_with(minting.vis_origin(), &candidate_rows)
+                let protocol = candidate.returned_vis_protocol_with(minting, &candidate_rows)
                     .map_err(super::returned_vis::ReturnedVisRefusal::into_error)?;
                 let already_performed = !relay_members_at_source(
                     std::iter::once(minting).chain(
@@ -5342,13 +5378,19 @@ impl StaticTransitionPlan<'_> {
             .filter(|unit| unit.worker_body_origin() == body
                 && unit.producer_construct_origin() == row.vis_origin())
             .collect::<Vec<_>>();
+        // A Deferred row carries no emission owner, so per-S copies of its
+        // selecting unit are indistinguishable here.
+        self.refuse_closure_argument_copies(
+            selecting.iter().map(|unit| unit.emission_owner()),
+            super::closure_arguments::ClosureArgumentOwnerFamily::DeferredDriveUnits,
+        )?;
         let [unit] = selecting.as_slice() else {
             return Err(planner_error(
                 "a handler-owned drive's K body has no unique selecting specialization at its Vis",
             ));
         };
         let context = self
-            .carried_invocation_context(unit.continuation_origin(), unit.recursive_position(), body)?
+            .carried_invocation_context_for_unit(unit, body)?
             .ok_or_else(|| planner_error(
                 "a handler-owned drive's selecting specialization binds no carried context",
             ))?;
@@ -5626,7 +5668,19 @@ impl StaticTransitionPlan<'_> {
         )?;
         let mut rows = self.static_response_continuations.clone();
         for mut row in resolved.drain(..) {
-            if rows.iter().any(|existing| existing.vis_origin() == row.vis_origin()) {
+            // A resolved row repeats an installed one only when it is the same
+            // record: same Vis and the same emission root. Another per-S copy
+            // at this Vis is a different record and is kept.
+            let mut installed = false;
+            for existing in &rows {
+                if existing.vis_origin() == row.vis_origin()
+                    && self.shares_emission_root(row.base_owner(), existing.base_owner())?
+                {
+                    installed = true;
+                    break;
+                }
+            }
+            if installed {
                 continue;
             }
             row.id = StaticResponseContinuationId::from_position(rows.len())?;

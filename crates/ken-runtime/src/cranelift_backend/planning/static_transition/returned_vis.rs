@@ -85,8 +85,11 @@ pub(in crate::cranelift_backend) struct ReturnedVisProtocol {
 pub(in crate::cranelift_backend) struct PendingVisRecordProtocol {
     pub(in crate::cranelift_backend) owners:
         BTreeMap<StaticResponseContinuationId, ReturnedVisProtocol>,
+    /// Successor rows by returned-Vis origin and emission root: a per-S copy
+    /// of one returned Vis is a distinct member, while every owner under one
+    /// root shares its row.
     pub(in crate::cranelift_backend) members:
-        BTreeMap<StaticOriginId, StaticResponseContinuation>,
+        BTreeMap<PendingVisMemberKey, StaticResponseContinuation>,
     /// Forwarded relay copies, keyed by construct origin and emitting owner.
     pub(in crate::cranelift_backend) relays: BTreeMap<PendingVisRelayKey, PendingVisRelay>,
     /// Closed operation clauses of each relay-bearing response owner.
@@ -103,6 +106,24 @@ pub(in crate::cranelift_backend) struct PendingVisRecordProtocol {
 pub(in crate::cranelift_backend) struct PendingVisRelayKey {
     pub(in crate::cranelift_backend) origin: StaticOriginId,
     pub(in crate::cranelift_backend) owner: super::ContinuationEmissionOwner,
+}
+
+/// The emission root part of a pending-Vis member's address.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::cranelift_backend) enum PendingVisMemberRoot {
+    /// Predeclared and Fusion roots: one row per origin.
+    Shared,
+    ClosureArgument(super::closure_arguments::ClosureArgumentSpecializationId),
+}
+
+/// A pending-Vis member's address: its returned-Vis origin and the emission
+/// root of the copy. Built only by
+/// [`StaticTransitionPlan::pending_vis_member_key`], for the planner insert
+/// and the lowering read alike.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::cranelift_backend) struct PendingVisMemberKey {
+    pub(in crate::cranelift_backend) origin: StaticOriginId,
+    pub(in crate::cranelift_backend) root: PendingVisMemberRoot,
 }
 
 /// A forwarded relay, numbered by its emitted copy rather than a response
@@ -316,12 +337,12 @@ impl StaticTransitionPlan<'_> {
         let mut settlements = BTreeMap::new();
         let mut bracket_exits = BTreeMap::new();
         let mut owners = BTreeMap::new();
-        let mut members: BTreeMap<StaticOriginId, StaticResponseContinuation> = BTreeMap::new();
+        let mut members: BTreeMap<PendingVisMemberKey, StaticResponseContinuation> = BTreeMap::new();
         let mut relays = BTreeMap::new();
         let mut relay_arms = BTreeMap::new();
         let mut frames: BTreeMap<PendingVisFrameOwner, PendingVisFrameWidth> = BTreeMap::new();
         for owner in &self.static_response_continuations {
-            let protocol = match self.returned_vis_protocol_with(owner.vis_origin(), candidate_rows) {
+            let protocol = match self.returned_vis_protocol_with(owner, candidate_rows) {
                 Ok(protocol) => protocol,
                 Err(ReturnedVisRefusal::Unavailable(error)) => return Err(error),
                 Err(ReturnedVisRefusal::Underived(error)) => {
@@ -381,7 +402,8 @@ impl StaticTransitionPlan<'_> {
                     u32::try_from(row.continuation_inputs().len())
                         .map_err(|_| planner_capacity_error("pending-Vis continuation input run exhausted"))?
                 );
-                if let Some(previous) = members.insert(member.origin, row.clone()) {
+                let key = self.pending_vis_member_key(member.origin, Some(row.base_owner()))?;
+                if let Some(previous) = members.insert(key, row.clone()) {
                     if previous.id() != row.id() {
                         return Err(planner_error("a pending-Vis occurrence has conflicting response-row identities"));
                     }
@@ -843,13 +865,30 @@ impl StaticTransitionPlan<'_> {
     /// (BodyExit -> Settlement) iff exactly one bracket instance settles at
     /// it and the returning owner is that instance's acquire or lies in its
     /// Body. Anything else stays underived; no ordinary row is consulted.
+    ///
+    /// The instances are those of the reading response owner's record
+    /// identity: a region issued under a continuation call is the owner's only
+    /// when the two share an emission root. An inline region carries no
+    /// emission owner and is one record per settlement origin.
     fn returned_bracket_settlement(
         &self,
+        reading: &StaticResponseContinuation,
         from: StaticOriginId,
         origin: StaticOriginId,
     ) -> Result<Option<super::brackets::BracketSettlementId>, CraneliftBackendError> {
-        let mut instances = self.bracket_settlements.regions.iter()
-            .filter(|region| region.settlement == origin);
+        let mut matching = Vec::new();
+        for region in &self.bracket_settlements.regions {
+            if region.settlement != origin {
+                continue;
+            }
+            if let super::brackets::BracketResponseContextKey::Continuation(identity) = &region.context {
+                if !self.shares_emission_root(reading.base_owner(), identity.emission_owner())? {
+                    continue;
+                }
+            }
+            matching.push(region);
+        }
+        let mut instances = matching.into_iter();
         let Some(region) = instances.next() else { return Ok(None) };
         if instances.next().is_some() {
             return Err(planner_error(format!(
@@ -871,22 +910,44 @@ impl StaticTransitionPlan<'_> {
     /// Resolve a response owner's complete returned-Vis K-context fixpoint.
     /// Relay and derived successors remain members of the same protocol;
     /// derived successors keep their existing response-row identities.
-    pub(in crate::cranelift_backend) fn returned_vis_protocol(
+    /// The address of a pending-Vis member copy emitted under `owner`: its
+    /// origin and emission root. With no defining owner the address is the
+    /// shared one, as for every Predeclared and Fusion root.
+    pub(in crate::cranelift_backend) fn pending_vis_member_key(
         &self,
-        owner_vis: StaticOriginId,
-    ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
-        self.returned_vis_protocol_with(owner_vis, &CandidateRows::new())
+        origin: StaticOriginId,
+        owner: Option<super::ContinuationEmissionOwner>,
+    ) -> Result<PendingVisMemberKey, CraneliftBackendError> {
+        let root = match owner {
+            Some(owner) => match self.continuation_emission_root(owner)? {
+                super::ContinuationEmissionOwner::ClosureArgument(id) => PendingVisMemberRoot::ClosureArgument(id),
+                _ => PendingVisMemberRoot::Shared,
+            },
+            None => PendingVisMemberRoot::Shared,
+        };
+        Ok(PendingVisMemberKey { origin, root })
     }
 
+    pub(in crate::cranelift_backend) fn returned_vis_protocol(
+        &self,
+        owner: &StaticResponseContinuation,
+    ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
+        self.returned_vis_protocol_with(owner, &CandidateRows::new())
+    }
+
+    /// The protocol is resolved for one installed owner row, named by its
+    /// identity: every per-S copy shares the owner's Vis origin, so the
+    /// origin alone would resolve each copy's protocol from another copy.
     pub(super) fn returned_vis_protocol_with(
         &self,
-        owner_vis: StaticOriginId,
+        owner: &StaticResponseContinuation,
         candidate_rows: &CandidateRows,
     ) -> Result<ReturnedVisProtocol, ReturnedVisRefusal> {
+        let owner_vis = owner.vis_origin();
         let owner = self
             .static_response_continuations
             .iter()
-            .find(|row| row.vis_origin() == owner_vis)
+            .find(|row| row.id() == owner.id() && row.vis_origin() == owner_vis)
             .ok_or_else(|| planner_error("returned-Vis protocol names no installed owner row"))?;
         #[cfg(feature = "px8-ds-test-support")]
         if FORCED_UNDERIVED_OWNER_VIS.with(std::cell::Cell::get) == Some(owner_vis.0) {
@@ -936,14 +997,25 @@ impl StaticTransitionPlan<'_> {
                 if relay {
                     excluded_by_relay = true;
                 }
-                let installed = self
-                    .static_response_continuations
-                    .iter()
-                    .any(|row| row.vis_origin() == origin);
-                let matches = candidate_rows
-                    .iter()
-                    .filter(|row| row.vis_origin() == origin)
-                    .collect::<Vec<_>>();
+                // Response rows are issued once per emission root: the
+                // member's row is the copy of the owner's own record identity.
+                let mut installed = false;
+                for row in &self.static_response_continuations {
+                    if row.vis_origin() == origin
+                        && self.shares_emission_root(owner.base_owner(), row.base_owner())?
+                    {
+                        installed = true;
+                        break;
+                    }
+                }
+                let mut matches = Vec::new();
+                for row in candidate_rows.iter() {
+                    if row.vis_origin() == origin
+                        && self.shares_emission_root(owner.base_owner(), row.base_owner())?
+                    {
+                        matches.push(row);
+                    }
+                }
                 if matches.len() > 1 {
                     return Err(planner_error(
                         "returned Vis has ambiguous successor response rows",
@@ -951,7 +1023,7 @@ impl StaticTransitionPlan<'_> {
                 }
                 let successor = matches.first().map(|row| (*row).clone());
                 let bracket = if relay || successor.is_some() { None } else {
-                    self.returned_bracket_settlement(returning, origin)?
+                    self.returned_bracket_settlement(owner, returning, origin)?
                 };
                 if !relay && bracket.is_none() {
                     if !matches!(

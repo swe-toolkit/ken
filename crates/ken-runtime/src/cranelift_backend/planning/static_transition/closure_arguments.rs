@@ -32,6 +32,17 @@ pub(in crate::cranelift_backend) enum ClosureArgumentOwnerFamily {
     RecursiveCarrierBoxedStores,
     ProducerAlternativeSets,
     CheckedIhEnvironmentTransports,
+    /// The per-source-occurrence aggregate ownership meet, whose wrapped
+    /// residual copies disagree on arena ownership across emission roots.
+    AggregateOwnershipMeet,
+    /// A pending admission's recursive unit at one source arm position.
+    PendingAdmissionUnits,
+    /// A validated pending owner leaf's continuation unit.
+    PendingOwnerLeaves,
+    /// A selected pending Vis's specialized response row.
+    PendingVisRows,
+    /// A handler-owned Deferred drive's selecting unit at its Vis.
+    DeferredDriveUnits,
     PerEmitterMaterializations,
     UnclassifiedMaterializations,
     SelectedPendingCalls,
@@ -43,6 +54,10 @@ pub(in crate::cranelift_backend) enum ClosureArgumentOwnerFamily {
     /// Native lowering of a continuation a closure-argument specialization
     /// emits; every plan family admitted it.
     ContinuationLowering,
+    /// A static response argument whose free variable is a static closure
+    /// value of a closure-argument specialization (a static formal or static
+    /// capture slot): substitution of its run words is not built.
+    StaticClosureResponseArguments,
 }
 
 impl ClosureArgumentOwnerFamily {
@@ -63,12 +78,18 @@ impl ClosureArgumentOwnerFamily {
             Self::RecursiveCarrierBoxedStores => "aggregates.recursive_carrier_boxed_stores",
             Self::ProducerAlternativeSets => "aggregates.producer_alternative_sets",
             Self::CheckedIhEnvironmentTransports => "aggregates.checked_ih_environment_transports",
+            Self::AggregateOwnershipMeet => "aggregates.aggregate_ownership_meet",
+            Self::PendingAdmissionUnits => "pending.admission_units",
+            Self::PendingOwnerLeaves => "pending.owner_leaves",
+            Self::PendingVisRows => "pending.vis_rows",
+            Self::DeferredDriveUnits => "responses.deferred_drive_units",
             Self::PerEmitterMaterializations => "aggregates.per_emitter_materializations",
             Self::UnclassifiedMaterializations => "aggregates.unclassified_materializations",
             Self::SelectedPendingCalls => "pending.selected_pending_calls",
             Self::PendingVisSettlements => "pending.vis_settlements",
             Self::ContinuationCallSelector => "continuations.call_selector",
             Self::ContinuationLowering => "lowering.closure_argument_continuations",
+            Self::StaticClosureResponseArguments => "responses.static_closure_response_arguments",
         }
     }
 }
@@ -79,6 +100,74 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static SUPPRESS_CONTINUATION_REISSUE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    static AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+    static AGGREGATE_OWNERSHIP_MEET_REFUSALS:
+        std::cell::RefCell<Option<Vec<AggregateOwnershipMeetRefusalObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// One aggregate ownership meet guard refusal: the verdict inputs of the
+/// group that refused, before they are folded per exact owner.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AggregateOwnershipMeetRefusalObservation {
+    /// One entry per verdict input: the exact emitting owner, its emission
+    /// root, and whether a residual child is arena-owned. Owner and root are
+    /// identity renderings, meaningful only compared for equality.
+    pub inputs: Vec<(String, String, bool)>,
+}
+
+/// Run `operation` and return every aggregate ownership meet guard refusal
+/// raised inside it, in order.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_aggregate_ownership_meet_refusal_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<AggregateOwnershipMeetRefusalObservation>) {
+    AGGREGATE_OWNERSHIP_MEET_REFUSALS.with(|slot| {
+        assert!(slot.borrow().is_none(), "meet refusal windows cannot nest");
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let result = operation();
+    let refusals = AGGREGATE_OWNERSHIP_MEET_REFUSALS
+        .with(|slot| slot.borrow_mut().take().expect("meet refusal window"));
+    (result, refusals)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn record_aggregate_ownership_meet_refusal(inputs: Vec<(String, String, bool)>) {
+    AGGREGATE_OWNERSHIP_MEET_REFUSALS.with(|slot| {
+        if let Some(refusals) = slot.borrow_mut().as_mut() {
+            refusals.push(AggregateOwnershipMeetRefusalObservation { inputs });
+        }
+    });
+}
+
+/// Guard control: inside `operation`, at each site the aggregate ownership
+/// meet guard groups, every emitting owner that is not its own emission root
+/// gains a companion verdict owned by that root. With `opposite` the
+/// companion's arena answer is the opposite one: two exact owners under one
+/// root that disagree, which the guard must compare and refuse, and a guard
+/// keyed by root folds. Without it the answer is the same: two owners under
+/// one root that agree, which the guard must fold without refusing.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_aggregate_ownership_meet_root_companion<T>(
+    opposite: bool,
+    operation: impl FnOnce() -> T,
+) -> T {
+    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(|flag| {
+        assert!(flag.get().is_none(), "meet root companion windows cannot nest");
+        flag.set(Some(opposite));
+    });
+    let result = operation();
+    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(|flag| flag.set(None));
+    result
+}
+
+/// `Some(opposite)` inside a root companion window.
+#[cfg(feature = "px8-ds-test-support")]
+pub(super) fn aggregate_ownership_meet_root_companion() -> Option<bool> {
+    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(std::cell::Cell::get)
 }
 
 /// Run `operation` and return, in order, the plan family of every
@@ -124,7 +213,14 @@ pub struct StaticFormalRunObservation {
     pub root: u32,
     pub specialization: u32,
     pub source_owner: u32,
+    /// The source owner's entry position the formal held.
     pub formal: u32,
+    /// The source owner's entry parameter count.
+    pub source_parameters: u32,
+    /// Whether the specialization is a capturing closure's worker, whose
+    /// static arguments are keyed by capture ordinal rather than by entry
+    /// position.
+    pub capturing_scope: bool,
     pub argument_closure_origin: u32,
     pub entry_parameters: u32,
     pub entry_captures: u32,
@@ -847,7 +943,7 @@ fn intern_declaration(
 }
 
 /// The capture count a capturing-closure worker's ABI receives.
-fn specialized_capture_count(
+pub(super) fn specialized_capture_count(
     result: &ClosureArgumentPlan,
     worker: ClosureArgumentSpecializationId,
 ) -> Result<u32, CraneliftBackendError> {
@@ -992,6 +1088,57 @@ impl StaticTransitionPlan<'_> {
         Err(planner_error("a continuation emission owner chain does not terminate"))
     }
 
+    /// Record identity over a population re-issued per closure-argument
+    /// specialization: a reading row emitted under `reading` sees a record
+    /// emitted under `record` only when both share one continuation emission
+    /// root. Every per-S copy shares its source coordinates, so the root is the
+    /// rest of its identity. Where neither root is a closure-argument
+    /// specialization the population is one record per origin and this is the
+    /// identity, so those plans select exactly as before.
+    pub(in crate::cranelift_backend) fn shares_emission_root(
+        &self,
+        reading: ContinuationEmissionOwner,
+        record: ContinuationEmissionOwner,
+    ) -> Result<bool, CraneliftBackendError> {
+        let reading = self.continuation_emission_root(reading)?;
+        let record = self.continuation_emission_root(record)?;
+        Ok(match (reading, record) {
+            (ContinuationEmissionOwner::ClosureArgument(_), _)
+            | (_, ContinuationEmissionOwner::ClosureArgument(_)) => reading == record,
+            _ => true,
+        })
+    }
+
+    /// Whether generated context `ancestor` is on `owner`'s emission chain:
+    /// `owner` is `Specialization(ancestor)`, or is emitted, directly or through
+    /// generated contexts, from inside it. Planner identity only; no origin.
+    pub(in crate::cranelift_backend) fn continuation_emission_chain_contains(
+        &self,
+        owner: ContinuationEmissionOwner,
+        ancestor: super::continuations::ContinuationSpecializationId,
+    ) -> Result<bool, CraneliftBackendError> {
+        let mut current = owner;
+        for _ in 0..=self.continuation_specializations.len() {
+            match current {
+                ContinuationEmissionOwner::Specialization(id) => {
+                    if id == ancestor {
+                        return Ok(true);
+                    }
+                    current = self.continuation_specializations.get(id.0 as usize)
+                        .filter(|unit| unit.id == id)
+                        .ok_or_else(|| planner_error(
+                            "a continuation emission owner names a specialization that was never interned",
+                        ))?
+                        .key.emission_owner;
+                }
+                ContinuationEmissionOwner::Predeclared(_)
+                | ContinuationEmissionOwner::Fusion(_)
+                | ContinuationEmissionOwner::ClosureArgument(_) => return Ok(false),
+            }
+        }
+        Err(planner_error("a continuation emission owner chain does not terminate"))
+    }
+
     /// The owner validator's law for one record of a re-issued family: the
     /// record's emission owner and the source owners it carries as provenance.
     ///
@@ -1073,15 +1220,31 @@ impl StaticTransitionPlan<'_> {
         Ok(facts)
     }
 
+    /// The owner law for an aggregate-family record derived from one interned
+    /// continuation specialization: its emission owner is authority, and the
+    /// specialization's producer and consumer owners are provenance, exactly
+    /// as for the specialization itself.
+    fn specialization_derived_refusal(
+        &self,
+        emission_owner: ContinuationEmissionOwner,
+        specialization: super::continuations::ContinuationSpecializationId,
+    ) -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
+        let unit = self.continuation_specializations.get(specialization.0 as usize)
+            .ok_or_else(|| planner_error("an aggregate-family record names no interned specialization"))?;
+        self.reissued_record_refusal(emission_owner, &[unit.key.producer_owner, unit.key.consumer_owner])
+    }
+
     /// The installed per-owner records are the boundary, not a list of IR
     /// shapes. The raw occurrence table itself remains source provenance.
     ///
     /// Families are checked in a fixed order and the first refusing family
-    /// raises. The continuation and response families are re-issued per
-    /// closure-argument specialization and follow
-    /// [`Self::reissued_record_refusal`]; every other
-    /// family is not yet re-issued and refuses any replaced owner, including
-    /// one reached through a closure-argument emission root.
+    /// raises. The continuation, response and aggregate families
+    /// (recursive residual dispositions, per-emitter and unclassified
+    /// materializations) are re-issued per closure-argument specialization
+    /// and follow [`Self::reissued_record_refusal`]; checked-IH transports
+    /// follow the placement lineage; every other family is not yet re-issued
+    /// and refuses any replaced owner, including one reached through a
+    /// closure-argument emission root.
     pub(in crate::cranelift_backend) fn validate_closure_argument_owners(
         &self,
     ) -> Result<(), CraneliftBackendError> {
@@ -1141,6 +1304,31 @@ impl StaticTransitionPlan<'_> {
             }
         });
         Ok(())
+    }
+
+    /// The owner law for one checked-IH environment transport whose source is
+    /// rooted at `ClosureArgument(R)`: admitted iff its destination is rooted
+    /// at some `ClosureArgument(R')` with the same scope context, otherwise
+    /// refused for R's replaced owner. `None` for any other source root,
+    /// which keeps the unowned law.
+    fn transport_lineage_refusal(
+        &self,
+        record: &super::aggregates::CheckedIhEnvironmentTransport,
+    ) -> Result<Option<Option<PredeclaredFunctionId>>, CraneliftBackendError> {
+        let ContinuationEmissionOwner::ClosureArgument(source_root) =
+            self.continuation_emission_root(record.source_owner())?
+        else {
+            return Ok(None);
+        };
+        let source_root = self.closure_argument_specialization(source_root)?;
+        let admitted = match self.continuation_emission_root(record.destination_owner())? {
+            ContinuationEmissionOwner::ClosureArgument(destination_root) => {
+                self.closure_argument_specialization(destination_root)?.scope_context()
+                    == source_root.scope_context()
+            }
+            _ => false,
+        };
+        Ok(Some((!admitted).then_some(source_root.original_owner)))
     }
 
     fn first_closure_argument_owner_refusal(
@@ -1211,13 +1399,23 @@ impl StaticTransitionPlan<'_> {
             (Family::HandlerResumptions, first(&mut self.handler_resumptions.iter().map(|record| unowned(record.emission_owner)))?),
             (Family::RelayDrivePairs, first(&mut self.relay_drive_pairs.keys().map(|(_, owner)| unowned(*owner)))?),
             (Family::RelayRoutes, first(&mut self.relay_routes.keys().map(|(_, owner, _)| unowned(*owner)))?),
-            (Family::RecursiveResidualDispositions, first(&mut self.recursive_residual_dispositions.iter().map(|record| unowned(record.owner)))?),
+            (Family::RecursiveResidualDispositions, first(&mut self.recursive_residual_dispositions.iter()
+                .map(|record| self.specialization_derived_refusal(record.owner, record.specialization)))?),
             (Family::RecursiveCarrierBoxedStores, first(&mut self.recursive_carrier_boxed_stores.iter().map(|record| unowned(record.owner)))?),
             (Family::ProducerAlternativeSets, first(&mut self.producer_alternative_sets.iter().map(|record| unowned(record.emission_owner)))?),
             (Family::CheckedIhEnvironmentTransports, first(&mut self.checked_ih_environment_transports.iter()
-                .flat_map(|record| [unowned(record.source_owner()), unowned(record.destination_owner())]))?),
-            (Family::PerEmitterMaterializations, first(&mut self.per_emitter_materializations.iter().map(|record| unowned(record.owner)))?),
-            (Family::UnclassifiedMaterializations, first(&mut self.unclassified_materializations.iter().map(|record| unowned(record.owner)))?),
+                .flat_map(|record| match self.transport_lineage_refusal(record) {
+                    Ok(Some(verdict)) => vec![Ok(verdict)],
+                    Ok(None) => vec![unowned(record.source_owner()), unowned(record.destination_owner())],
+                    Err(error) => vec![Err(error)],
+                }))?),
+            (Family::PerEmitterMaterializations, first(&mut self.per_emitter_materializations.iter()
+                .map(|record| self.specialization_derived_refusal(record.owner, record.specialization)))?),
+            (Family::UnclassifiedMaterializations, first(&mut self.unclassified_materializations.iter()
+                .map(|record| -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
+                    let provenance = self.semantic.function_owner(record.construct_origin)?;
+                    self.reissued_record_refusal(record.owner, provenance.as_slice())
+                }))?),
             (Family::SelectedPendingCalls, first(&mut self.selected_pending_calls.values().flat_map(|record| match record {
                 super::selected_pending_calls::PendingCallAdmission::ValidatedResponseOwner(witness) =>
                     Some(witness.closure_argument_owner_records()),
@@ -1294,6 +1492,83 @@ impl StaticTransitionPlan<'_> {
     /// Refuse, as a reader of `family`, a record emitted under a
     /// closure-argument root: that family is not re-issued per specialization
     /// yet, so the reader would see one source record once per replacement.
+    /// The capture words of the closure value the literal at `seat`
+    /// constructs when emitted under `owner` (Architect `evt_4b15keg5pv73q`):
+    /// a capturing worker's ABI iff `owner`'s emission root is
+    /// `ClosureArgument(R)` and `workers` has `(scope_context(R), seat)`,
+    /// otherwise every literal capture as an occurrence.
+    pub(in crate::cranelift_backend) fn closure_capture_words(
+        &self,
+        owner: ContinuationEmissionOwner,
+        seat: StaticOriginId,
+    ) -> Result<Vec<super::continuations::ClosureCaptureWord>, CraneliftBackendError> {
+        use super::continuations::{ClosureCaptureSlot, ClosureCaptureWord};
+        let root = match self.continuation_emission_root(owner)? {
+            ContinuationEmissionOwner::ClosureArgument(root) => Some(root),
+            _ => None,
+        };
+        let (_, slots) = super::continuations::closure_capture_slots(self, root, seat)?;
+        Ok(slots.into_iter().map(|slot| match slot {
+            ClosureCaptureSlot::Literal { origin, .. } => ClosureCaptureWord::Occurrence(origin),
+            ClosureCaptureSlot::Run { source, .. } => ClosureCaptureWord::StaticArgumentRun(source),
+        }).collect())
+    }
+
+    /// The named refusal for a reader of a worker capture list that has no
+    /// law for a closure-argument capturing worker's ABI: a static argument's
+    /// run word, or a retained word whose ordinal is not its source capture
+    /// position. Such a list exists only under a closure-argument root.
+    pub(in crate::cranelift_backend) fn capturing_worker_refusal(
+        &self,
+        owner: ContinuationEmissionOwner,
+        family: ClosureArgumentOwnerFamily,
+    ) -> CraneliftBackendError {
+        match self.refuse_closure_argument_rooted(owner, family) {
+            Err(error) => error,
+            Ok(()) => planner_error(
+                "a closure-argument capturing worker's capture list is outside a closure-argument root",
+            ),
+        }
+    }
+
+    /// The closure-argument specialization whose static slot `coordinate`
+    /// names, read under the emission `emission` (Architect
+    /// evt_3hd1fep6a14a5, R2). `Some(S)` iff the emission's root is
+    /// `ClosureArgument(R)`, the coordinate is an entry coordinate of source
+    /// owner `O` at position `p`, exactly one specialization S in R's
+    /// specialization context (`S.scope_context() == R.scope_context()`) has
+    /// original owner `O`, and `closure_argument_static_index(S, p)` names a
+    /// static argument. Static-ness is read from the specialization record,
+    /// never from whether a W ordinal exists.
+    pub(in crate::cranelift_backend) fn static_slot_specialization(
+        &self,
+        emission: ContinuationEmissionOwner,
+        coordinate: super::continuations::ContinuationSourceCoordinate,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        let ContinuationEmissionOwner::ClosureArgument(root) = self.continuation_emission_root(emission)? else {
+            return Ok(None);
+        };
+        let super::continuations::ContinuationSourceCoordinate::EntryAbi {
+            source_owner, source_abi_position, ..
+        } = coordinate else {
+            return Ok(None);
+        };
+        let context = self.closure_argument_specialization(root)?.scope_context();
+        let candidates = self.closure_arguments.specializations.iter()
+            .filter(|record| record.scope_context() == context && record.original_owner == source_owner)
+            .map(|record| record.id)
+            .collect::<Vec<_>>();
+        let specialization = match candidates.as_slice() {
+            [] => return Ok(None),
+            [specialization] => *specialization,
+            _ => return Err(planner_error(
+                "two closure-argument specializations in one context replace one source owner",
+            )),
+        };
+        Ok(self.closure_argument_static_index(specialization, source_abi_position)?
+            .map(|_| specialization))
+    }
+
     pub(in crate::cranelift_backend) fn refuse_closure_argument_rooted(
         &self,
         owner: ContinuationEmissionOwner,
@@ -1310,11 +1585,72 @@ impl StaticTransitionPlan<'_> {
         }
     }
 
+    /// Fail closed where a reader whose own plane carries no emission root
+    /// selects one record by origin: more than one match with a
+    /// closure-argument root among them is the per-S copy population that
+    /// reader cannot tell apart, so it refuses for `family` rather than pick.
+    /// Any other multiplicity is left to the reader's existing law.
+    pub(in crate::cranelift_backend) fn refuse_closure_argument_copies(
+        &self,
+        owners: impl IntoIterator<Item = ContinuationEmissionOwner>,
+        family: ClosureArgumentOwnerFamily,
+    ) -> Result<(), CraneliftBackendError> {
+        let mut count = 0usize;
+        let mut rooted = None;
+        for owner in owners {
+            count += 1;
+            if rooted.is_none() {
+                if let ContinuationEmissionOwner::ClosureArgument(id) = self.continuation_emission_root(owner)? {
+                    rooted = Some(id);
+                }
+            }
+        }
+        match rooted {
+            Some(id) if count > 1 => Err(self.closure_argument_unowned_family_refusal(id, family)),
+            _ => Ok(()),
+        }
+    }
+
     /// The position in specialization `id`'s entry run of the replaced source
     /// owner's entry position `source_position`, read off the same layout
     /// `install_closure_argument_abi` gives the specialization. `None` for a
     /// static formal (Declaration scope) or a static capture slot (capturing
     /// closure scope): the specialization has no word for it.
+    /// The static argument of specialization `id` that replaces the source
+    /// owner's entry position `source_position`, in the coordinate the record
+    /// keys its arguments by: a parameter position (Declaration scope) or a
+    /// capture ordinal (CapturingClosure scope). `None` when the position
+    /// keeps a word in the specialization.
+    pub(super) fn closure_argument_static_index(
+        &self,
+        id: ClosureArgumentSpecializationId,
+        source_position: u32,
+    ) -> Result<Option<usize>, CraneliftBackendError> {
+        let record = self.closure_argument_specialization(id)?;
+        let base = self.abi.descriptors.get(record.original_owner.0 as usize)
+            .filter(|descriptor| descriptor.function == record.original_owner)
+            .ok_or_else(|| planner_error("closure argument source has no ABI descriptor"))?;
+        let key = match record.scope {
+            ClosureArgumentScope::Declaration => source_position,
+            ClosureArgumentScope::CapturingClosure { .. } => {
+                match source_position.checked_sub(base.header.parameters) {
+                    Some(capture) => capture,
+                    // A capturing closure's own parameters are never static.
+                    None => return Ok(None),
+                }
+            }
+        };
+        let matches = record.arguments.iter().enumerate()
+            .filter(|(_, argument)| argument.position == key)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        match matches.as_slice() {
+            [] => Ok(None),
+            [index] => Ok(Some(*index)),
+            _ => Err(planner_error("a closure argument entry position names two static arguments")),
+        }
+    }
+
     pub(super) fn closure_argument_entry_position(
         &self,
         id: ClosureArgumentSpecializationId,
@@ -1355,6 +1691,94 @@ impl StaticTransitionPlan<'_> {
                 }
             }
         })
+    }
+
+    /// **The closed key (Architect `evt_4bf34n3epdqqm` item 4).** Under a
+    /// closure-argument root `R`, no continuation unit's key and no
+    /// per-emitter record names a static formal by its source coordinate: an
+    /// `EntryAbi` position of a source owner whose replacement in `R`'s family
+    /// keeps no word for it. Such a formal is held as its capture run, in the
+    /// replacement's own entry coordinates, wherever `R` emits.
+    pub(super) fn validate_closure_argument_closed_keys(&self) -> Result<(), CraneliftBackendError> {
+        use super::continuations::ContinuationSourceCoordinate;
+        let names_static_formal = |root: ClosureArgumentSpecializationId,
+                                   coordinate: ContinuationSourceCoordinate|
+         -> Result<bool, CraneliftBackendError> {
+            let ContinuationSourceCoordinate::EntryAbi { source_owner, source_abi_position, .. } =
+                coordinate
+            else {
+                return Ok(false);
+            };
+            let family = self.closure_argument_specialization(root)?.scope_context();
+            let mut replacements = Vec::new();
+            for candidate in self.closure_argument_replacements(source_owner) {
+                if self.closure_argument_specialization(candidate)?.scope_context() == family {
+                    replacements.push(candidate);
+                }
+            }
+            let [replacement] = replacements.as_slice() else {
+                return Ok(false);
+            };
+            Ok(self.closure_argument_entry_position(*replacement, source_abi_position)?.is_none())
+        };
+        let refusal = || planner_error(
+            "a closure-argument emission names a static formal by its source coordinate",
+        );
+        // A capture carries an issued run source exactly when it is a static
+        // argument's run word.
+        for unit in &self.continuation_specializations {
+            for capture in &unit.key.worker.captures {
+                let run_word = matches!(
+                    capture.source(),
+                    super::continuations::ContinuationWorkerCaptureSource::StaticArgumentRun { .. }
+                );
+                if run_word != capture.run_source().is_some() {
+                    return Err(planner_error(
+                        "a worker capture carries an issued run source exactly when it is a static argument run word",
+                    ));
+                }
+            }
+        }
+        for unit in &self.continuation_specializations {
+            let ContinuationEmissionOwner::ClosureArgument(root) =
+                self.continuation_emission_root(unit.key.emission_owner)?
+            else {
+                continue;
+            };
+            for capture in &unit.key.worker.captures {
+                let coordinate = match capture.run_source() {
+                    Some(run) => Some(run.coordinate),
+                    None => super::per_emitter_availability::worker_source_slot(self, capture)?
+                        .ok()
+                        .map(|source| source.coordinate),
+                };
+                if let Some(coordinate) = coordinate {
+                    if names_static_formal(root, coordinate)? {
+                        return Err(refusal());
+                    }
+                }
+            }
+            for input in &unit.key.continuation_inputs {
+                if names_static_formal(root, input.coordinate)? {
+                    return Err(refusal());
+                }
+            }
+        }
+        for point in &self.per_emitter_materializations {
+            let ContinuationEmissionOwner::ClosureArgument(root) =
+                self.continuation_emission_root(point.owner)?
+            else {
+                continue;
+            };
+            for capture in &point.captures {
+                if let Some(coordinate) = capture.source {
+                    if names_static_formal(root, coordinate)? {
+                        return Err(refusal());
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn validate_closure_argument_resolution(&self) -> Result<(), CraneliftBackendError> {
@@ -1696,5 +2120,99 @@ mod call_selector_root_tests {
             message(&elsewhere).contains("none is rooted at the caller's closure-argument specialization"),
             "{elsewhere:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod static_index_tests {
+    use super::super::abi::AbiRootIngress;
+    use super::super::plan_static_transition_graph_with_symbols;
+    use super::*;
+
+    // Durable invariant: evt_43ap16xv8serv step 0. MEASURED: on the D5a
+    // witness plan, one source owner whose entry header is planted at two
+    // parameters and two captures, with a planted CapturingClosure record and
+    // a planted Declaration record that each hold a static argument at key 0
+    // in their own coordinate. CLAIMED: the lookup
+    // keys a CapturingClosure argument by capture ordinal (the source entry
+    // position minus the owner's parameters) and a Declaration argument by
+    // parameter position, and agrees with `closure_argument_entry_position`
+    // that a static position keeps no word. THE GAP: the records are planted,
+    // not issued by the enumerator; the sentinels' static-formal run rows
+    // exercise issued capturing records and their expansion length.
+    #[test]
+    fn static_index_keys_each_scope_in_its_own_coordinate() {
+        let (entry, declarations) =
+            crate::cranelift_backend::test_objects::px8tr_nested_post_effect_planning_inputs();
+        let declarations = declarations
+            .iter()
+            .map(|declaration| (declaration.symbol.as_str(), declaration))
+            .collect::<BTreeMap<_, _>>();
+        let mut plan = plan_static_transition_graph_with_symbols(
+            &entry,
+            &declarations,
+            &crate::cranelift_backend::test_objects::px8tr_nested_post_effect_symbols(),
+            AbiRootIngress::Value,
+            true,
+        )
+        .expect("the D5a witness plans");
+        // The source owner's entry run is planted at two parameters and two
+        // captures, so capture ordinal 0 and ABI position 0 name different
+        // words and both coordinates fit inside the run.
+        let index = plan.abi.descriptors.iter().enumerate()
+            .position(|(index, descriptor)| descriptor.function.0 as usize == index)
+            .expect("the witness has an indexed source descriptor");
+        let owner = plan.abi.descriptors[index].function;
+        plan.abi.descriptors[index].header.parameters = 2;
+        plan.abi.descriptors[index].header.captures = 2;
+        let parameters = 2;
+        let (_, declaration_origin) = plan.declaration_occurrences.iter().next()
+            .map(|(symbol, origin)| (symbol.clone(), *origin))
+            .expect("the witness has a declaration");
+        let argument = |position| StaticClosureArgument {
+            position,
+            closure_origin: declaration_origin,
+            body_origin: declaration_origin,
+            arity: 0,
+            captures: 1,
+            worker: None,
+        };
+        let base = plan.closure_arguments.specializations.len() as u32;
+        let context = ClosureArgumentSpecializationId(base);
+        let capturing = ClosureArgumentSpecializationId(base + 1);
+        let declaration = ClosureArgumentSpecializationId(base + 2);
+        let ambiguous = ClosureArgumentSpecializationId(base + 3);
+        for (id, scope, arguments) in [
+            (context, ClosureArgumentScope::Declaration, Vec::new()),
+            (capturing, ClosureArgumentScope::CapturingClosure { context, retained: 1 }, vec![argument(0)]),
+            (declaration, ClosureArgumentScope::Declaration, vec![argument(0)]),
+            (ambiguous, ClosureArgumentScope::CapturingClosure { context, retained: 0 }, vec![argument(0), argument(0)]),
+        ] {
+            plan.closure_arguments.specializations.push(PlannedClosureArgumentSpecialization {
+                id,
+                original_owner: owner,
+                declaration_origin,
+                arguments,
+                scope,
+            });
+        }
+
+        // CapturingClosure: capture ordinal 0 is entry position `parameters`.
+        assert_eq!(plan.closure_argument_static_index(capturing, parameters).unwrap(), Some(0));
+        assert_eq!(plan.closure_argument_entry_position(capturing, parameters).unwrap(), None,
+            "a static capture slot keeps no word, which the index agrees with");
+        // The same number read as an ABI position is a parameter of the
+        // closure, which is never static.
+        assert_eq!(plan.closure_argument_static_index(capturing, 0).unwrap(), None);
+
+        // Declaration: the parameter position is the key.
+        assert_eq!(plan.closure_argument_static_index(declaration, 0).unwrap(), Some(0));
+        assert_eq!(plan.closure_argument_entry_position(declaration, 0).unwrap(), None);
+        assert_eq!(plan.closure_argument_static_index(declaration, parameters).unwrap(), None);
+
+        // Two arguments at one key are a planner error, not a choice.
+        let error = plan.closure_argument_static_index(ambiguous, parameters)
+            .expect_err("two static arguments at one capture ordinal");
+        assert!(format!("{error:?}").contains("names two static arguments"), "{error:?}");
     }
 }

@@ -10216,6 +10216,11 @@ impl<'a> Lowering<'a> {
                 ordinal, source, ..
             } = role
             {
+                if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = source {
+                    return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
+                        "a checked-IH application names a closure-argument worker's static argument run word, which native lowering does not assemble",
+                    ));
+                }
                 let ContinuationWorkerCaptureSource::Lexical(origin) = source else {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "CheckedIhApplicationResult",
@@ -10668,6 +10673,11 @@ impl<'a> Lowering<'a> {
                 ContinuationOrdinaryEnvelopeRole::WorkerCapture {
                     ordinal, source, ..
                 } => {
+                    if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = source {
+                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
+                            "a checked-IH transport names a closure-argument worker's static argument run word, which native lowering does not assemble",
+                        ));
+                    }
                     let ContinuationWorkerCaptureSource::Lexical(origin) = source else {
                         return Err(unsupported(LoweringCause::PlannerInvariant,
                             "CheckedIhEnvironmentTransport",
@@ -10924,6 +10934,11 @@ impl<'a> Lowering<'a> {
                     ordinary.push(LoweringOperand::Carried(field));
                 }
                 ContinuationOrdinaryEnvelopeRole::WorkerCapture { ordinal, source, .. } => {
+                    if let ContinuationWorkerCaptureSource::StaticArgumentRun { .. } = source {
+                        return Err(unsupported(LoweringCause::Fragment, "ClosureArgument",
+                            "a composed return names a closure-argument worker's static argument run word, which native lowering does not assemble",
+                        ));
+                    }
                     let ContinuationWorkerCaptureSource::Lexical(_) = source else {
                         return Err(unsupported(LoweringCause::PlannerInvariant,
                             "ComposedReturnRetKMatch",
@@ -11925,14 +11940,19 @@ impl<'a> Lowering<'a> {
                     .boundary_closure_environment_by_record(record)?;
                 if environment.seat() != unit.worker_closure_origin()
                     || environment.body_origin() != selected_body
-                    || environment.capture_origins().len() != selected_captures.len()
+                    || environment.capture_words().len() != selected_captures.len()
                 {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "ContinuationSpecialization",
                         "the selected closure's boundary environment is not this continuation's worker closure run",
                     ));
                 }
-                Some(environment.capture_origins().to_vec())
+                // A run word has no source occurrence; the envelope's run-word
+                // arm refuses before reading this position.
+                Some(environment.capture_words().iter().map(|word| match word {
+                    crate::cranelift_backend::planning::ClosureCaptureWord::Occurrence(origin) => Some(*origin),
+                    crate::cranelift_backend::planning::ClosureCaptureWord::StaticArgumentRun(_) => None,
+                }).collect::<Vec<_>>())
             }
             None => None,
         };
@@ -12023,7 +12043,7 @@ impl<'a> Lowering<'a> {
                     match source {
                         ContinuationWorkerCaptureSource::Lexical(origin) => {
                             if let Some(origins) = environment_origins.as_ref() {
-                                if origins.get(*ordinal as usize) != Some(origin) {
+                                if origins.get(*ordinal as usize) != Some(&Some(*origin)) {
                                     return Err(unsupported(LoweringCause::PlannerInvariant,
                                         "ContinuationSpecialization",
                                         format!(
@@ -12047,6 +12067,15 @@ impl<'a> Lowering<'a> {
                                 ));
                             }
                             checked_capture_suffix = None;
+                        }
+                        // A closure-argument capturing worker's static
+                        // argument run word: native lowering emits no unit
+                        // a closure-argument specialization roots yet.
+                        ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
+                            return Err(unsupported(LoweringCause::Fragment,
+                                "ClosureArgument",
+                                "a continuation envelope names a closure-argument worker's static argument run word, which native lowering does not assemble",
+                            ));
                         }
                     }
                     let capture = selected_captures.get(*ordinal as usize).ok_or_else(|| {

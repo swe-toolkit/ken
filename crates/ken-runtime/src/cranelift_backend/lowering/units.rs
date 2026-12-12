@@ -73,6 +73,13 @@ fn admitted_capture_source(
              and must not be invented",
             ),
         )),
+        ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => Err(backend_module(
+            LoweringCause::Fragment,
+            format!(
+                "checked-IH captured environment: capture {ordinal} is a closure-argument \
+             worker's static argument run word, which has no source occurrence",
+            ),
+        )),
     }
 }
 

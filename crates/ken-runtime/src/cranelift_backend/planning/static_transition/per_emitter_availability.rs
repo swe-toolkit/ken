@@ -83,18 +83,28 @@ pub(in crate::cranelift_backend) struct UnclassifiedMaterialization {
 /// worker capture. Only a Var whose semantic source walk proves one complete
 /// source slot can be projected into another emitter's frame. A seed, computed
 /// value, Open source, or join of distinct sources has no such coordinate.
-fn worker_source_slot(
+pub(super) fn worker_source_slot(
     plan: &StaticTransitionPlan<'_>,
     capture: &continuations::ContinuationWorkerCaptureProvenance,
 ) -> Result<Result<ContinuationSourceSlotAuthority, UnfinalizableReason>, CraneliftBackendError> {
     let ContinuationWorkerCaptureSource::Lexical(origin) = capture.source() else {
         return Ok(Err(UnfinalizableReason::NoClaim));
     };
+    lexical_capture_source_slot(plan, capture.owner(), origin)
+}
+
+/// The exact source slot of the lexical capture occurrence `origin`, read in
+/// its declared owner `owner`.
+pub(super) fn lexical_capture_source_slot(
+    plan: &StaticTransitionPlan<'_>,
+    owner: super::units::PredeclaredFunctionId,
+    origin: StaticOriginId,
+) -> Result<Result<ContinuationSourceSlotAuthority, UnfinalizableReason>, CraneliftBackendError> {
     let RuntimeExpr::Var(index) = plan.planned_occurrence_expr(origin)? else {
         return Ok(Err(UnfinalizableReason::NoClaim));
     };
-    let root = continuations::continuation_owner_source_root(plan, capture.owner())?;
-    let entry = continuations::continuation_owner_entry_sources(plan, capture.owner())?
+    let root = continuations::continuation_owner_source_root(plan, owner)?;
+    let entry = continuations::continuation_owner_entry_sources(plan, owner)?
         .into_iter()
         .map(ContinuationValueSourceAuthority::source)
         .collect::<Vec<_>>();
@@ -124,29 +134,89 @@ pub(super) fn point_claim(
     emission_origin: StaticOriginId,
     frame: &ContinuationEmitterFrame<'_>,
 ) -> Result<Result<ContinuationEnvironmentClaim, UnfinalizableReason>, CraneliftBackendError> {
+    // Under a closure-argument root the capture is classified in the
+    // specialization's own entry coordinates, expanded exactly as the
+    // interning projection expands it. A closure-argument worker's key holds
+    // a static argument's run words, not its static slot, so a census source
+    // is one word; one that expands wider has no single claim and is left
+    // unclaimed at its source coordinate, which the closed-key validator
+    // refuses by name.
+    let root = match frame {
+        ContinuationEmitterFrame::ClosureArgument(id) => Some(*id),
+        ContinuationEmitterFrame::GeneratedContext { closure_argument_root, .. } => *closure_argument_root,
+        ContinuationEmitterFrame::Predeclared(_) => None,
+    };
+    let expanded;
+    let classified = match root {
+        Some(id) => {
+            expanded = continuations::closure_argument_continuation_inputs(
+                plan, id, std::slice::from_ref(source),
+            )?;
+            let [one] = expanded.as_slice() else {
+                return Ok(Err(UnfinalizableReason::NoClaim));
+            };
+            one
+        }
+        None => source,
+    };
     match frame {
-        // The per-emitter materialization family is not re-issued per
-        // closure-argument specialization; it refuses by name.
         ContinuationEmitterFrame::ClosureArgument(id) => {
-            return Err(plan.closure_argument_unowned_family_refusal(
-                *id,
-                super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
-            ));
+            // The specialization's body is the replaced owner's body: the
+            // seat and entry checks are the declaration's, at the
+            // specialization's frame.
+            let original_owner = plan.closure_argument_specialization(*id)?.original_owner;
+            if original_owner != unit.key.producer_owner {
+                return Ok(Err(UnfinalizableReason::ForeignOwner));
+            }
+            if emission_origin != unit.key.producer_construct_origin {
+                return Ok(Err(UnfinalizableReason::NoClaim));
+            }
+            // A static argument's run word already names the
+            // specialization's own entry: its claim is the entry frame's
+            // declared slot, which the projection below issues, and no
+            // lexical binding of the body holds it.
+            let function = plan.closure_argument_function(*id)?;
+            let run_word = matches!(source.coordinate,
+                ContinuationSourceCoordinate::EntryAbi { source_owner, .. } if source_owner == function);
+            if !run_word {
+                let entry_count = continuations::continuation_owner_entry_sources(plan, original_owner)?
+                    .iter()
+                    .filter(|member| member.coordinate == source.coordinate)
+                    .count();
+                if entry_count > 1 {
+                    return Ok(Err(UnfinalizableReason::Ambiguous(entry_count)));
+                }
+                let environment = ContinuationProducerEnvironment {
+                    producer_owner: unit.key.producer_owner,
+                    producer_result_origin: unit.key.producer_result_origin,
+                    producer_construct_origin: unit.key.producer_construct_origin,
+                    consumer_owner: unit.key.consumer_owner,
+                    inputs: Vec::new(),
+                };
+                let (_, seat) =
+                    continuations::continuation_emission_seat_environment(plan, &environment)?;
+                match continuations::probe_nearest_exact_alias(source, &seat)? {
+                    continuations::ExactAliasProbe::Found(_) => {}
+                    continuations::ExactAliasProbe::Ambiguous(count) => {
+                        return Ok(Err(UnfinalizableReason::Ambiguous(count)));
+                    }
+                    continuations::ExactAliasProbe::Missing
+                    | continuations::ExactAliasProbe::ContractMismatch => {
+                        // A static argument's run word is held in the entry run,
+                        // never in a lexical binding of the body.
+                        if classified.coordinate == source.coordinate {
+                            return Ok(Err(UnfinalizableReason::NoClaim));
+                        }
+                    }
+                }
+            }
         }
         ContinuationEmitterFrame::GeneratedContext {
-            closure_argument_root: Some(id), ..
-        } => {
-            return Err(plan.closure_argument_unowned_family_refusal(
-                *id,
-                super::closure_arguments::ClosureArgumentOwnerFamily::PerEmitterMaterializations,
-            ));
-        }
-        ContinuationEmitterFrame::GeneratedContext {
-            enclosing_inputs, closure_argument_root: None, ..
+            enclosing_inputs, ..
         } => {
             let count = enclosing_inputs
                 .iter()
-                .filter(|input| input.coordinate == source.coordinate)
+                .filter(|input| input.coordinate == classified.coordinate)
                 .count();
             if count == 0 {
                 return Ok(Err(UnfinalizableReason::NoClaim));
@@ -439,7 +509,13 @@ pub(super) fn build_per_emitter_availability(
             }
             None => {
                 for capture in &unit.key.worker.captures {
-                    let source = worker_source_slot(plan, capture)?;
+                    // A run word's source is the specialization entry word
+                    // its interning expansion issued; every other capture's is
+                    // its lexical source slot.
+                    let source = match capture.run_source() {
+                        Some(run) => Ok(run.clone()),
+                        None => worker_source_slot(plan, capture)?,
+                    };
                     let (source, missing_reason) = match source {
                         Ok(source) => (Some(source), UnfinalizableReason::NoClaim),
                         Err(reason) => (None, reason),
