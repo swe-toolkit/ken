@@ -359,6 +359,137 @@ order, and duplicate retention. It also includes a direct left-tie merge.
 
 [merge-sort-seed]: ../../conformance/stdlib/collections/seed-merge-sort.md
 
+### 3.9 Adjacent-duplicate removal
+
+`Algorithm.Sorting.Dedup` supplies `dedup` for `uniq` and for clients that
+remove duplicate keys after sorting. A `uniq` client can pass its whole-line
+byte equality; `dedup` itself neither inspects bytes nor sorts the input.
+There is no dependency on `Algorithm.Sorting.MergeSort` in either direction.
+
+```ken
+pub fn dedup (a : Type) (eq : a → a → Bool) (xs : List a) : List a =
+  match xs {
+    Nil ↦ Nil a;
+    Cons x rest ↦ Cons a x (dedup_after a eq x rest)
+  }
+
+fn dedup_after (a : Type) (eq : a → a → Bool) (last : a) (xs : List a) : List a =
+  match xs {
+    Nil ↦ Nil a;
+    Cons y rest ↦
+      match eq last y {
+        True ↦ dedup_after a eq last rest;
+        False ↦ Cons a y (dedup_after a eq y rest)
+      }
+  }
+```
+
+`dedup_after` is private. Keep the first element if there is one. Compare
+each next element with the **last kept** element, in that argument order,
+not with the previous input. A discarded element never becomes the next
+comparator argument in place of the last kept one. With an equivalence this
+keeps the first payload of each contiguous run; equivalent elements in
+separate runs need not be removed. The operation also accepts arbitrary Bool
+comparators and follows the same scan without first testing their laws.
+
+#### Completion laws
+
+The four public laws below are required for completion. In their types,
+`map`, `filter`, `list_elem`, `list_append`, `is_sorted` and `eq_from_ord`
+are from `Data.Collections.Derived`, and `And` is the proposition from
+`Core.Logic.Conjunction`.
+
+```ken
+pub theorem dedup_sublist
+      (a : Type)
+      (eq : a → a → Bool)
+      (xs : List a)
+    : ‖ (marked : List (Pair Bool a)) ×
+        (source : Equal (List a)
+          (map (Pair Bool a) a (pair_snd Bool a) marked) xs) ×
+        Equal (List a)
+          (map (Pair Bool a) a (pair_snd Bool a)
+            (filter (Pair Bool a) (pair_fst Bool a) marked))
+          (dedup a eq xs) ‖
+
+pub theorem dedup_no_adjacent
+      (a : Type)
+      (eq : a → a → Bool)
+      (xs : List a)
+      (before : List a)
+      (x : a)
+      (y : a)
+      (after : List a)
+      (split : Equal (List a) (dedup a eq xs)
+        (list_append a before (Cons a x (Cons a y after))))
+    : Equal Bool (eq x y) False
+
+pub theorem dedup_covers
+      (a : Type)
+      (eq : a → a → Bool)
+      (reflexive : (x : a) → Equal Bool (eq x x) True)
+      (symmetric : (x : a) → (y : a)
+        → Equal Bool (eq x y) True → Equal Bool (eq y x) True)
+      (transitive : (x : a)
+        → (y : a)
+        → (z : a)
+        → Equal Bool (eq x y) True
+        → Equal Bool (eq y z) True
+        → Equal Bool (eq x z) True)
+      (xs : List a)
+      (x : a)
+      (member : list_elem a x xs)
+    : ‖ (y : a) × And (list_elem a y (dedup a eq xs))
+        (Equal Bool (eq x y) True) ‖
+
+pub theorem dedup_sorted_distinct
+      (a : Type)
+      (le : a → a → Bool)
+      (transitive : (x : a)
+        → (y : a)
+        → (z : a)
+        → Equal Bool (le x y) True
+        → Equal Bool (le y z) True
+        → Equal Bool (le x z) True)
+      (xs : List a)
+      (sorted : is_sorted a le xs)
+      (before : List a)
+      (x : a)
+      (between : List a)
+      (y : a)
+      (after : List a)
+      (split : Equal
+        (List a)
+        (dedup a (eq_from_ord a le) xs)
+        (list_append a before (Cons a x (list_append a between (Cons a y after)))))
+    : Equal Bool (eq_from_ord a le x y) False
+```
+
+- `dedup_sublist` lets a client rely on output payloads appearing in input
+  order, with no replacement or extra occurrences. The witness marks each
+  original position with a Bool; selecting the true marks gives the output
+  exactly, not just up to `eq`. The truncation promises a subsequence without
+  requiring the package to expose the marks as data.
+- `dedup_no_adjacent` lets a client use every neighboring output pair as a
+  run boundary. It checks `eq x y` in output order and has no equivalence
+  premise: `y` became the next kept element because that comparison with
+  `x` was false.
+- `dedup_covers` lets a client know that every input element still has an
+  equivalent representative, even if its own payload was discarded. It
+  states existence, not a lookup operation. The three premises state the
+  caller's equivalence explicitly.
+- `dedup_sorted_distinct` lets `sort | uniq` rule out equivalent output
+  elements anywhere, not just next to each other. The split chooses an
+  earlier `x` and any later `y`; `between` may be empty. The input must be
+  sorted by `le` and the scan must use `eq_from_ord a le`, the conjunction
+  of the two directions of `le`. The law needs transitivity, not totality.
+
+The catalog child must prove all four laws with no new trusted identity.
+The checked design for `dedup_sorted_distinct` uses transitivity to carry
+sortedness past skipped elements and shows that no later retained element
+can precede an earlier retained one under `le`. The proof needs no change to
+`Derived`, the kernel, or the surface language.
+
 ## 4. D3 — The view abstraction
 
 ### 4.1 Fork C — the name: family `view`, flagship `lens`
