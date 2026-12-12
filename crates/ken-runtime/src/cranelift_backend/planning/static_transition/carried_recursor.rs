@@ -153,15 +153,13 @@ impl StaticTransitionPlan<'_> {
                     slot_template_ids.split_at(case.recursive_positions.len());
                 let mut used = IhUses::default();
                 collect_non_tail_ih_slots(body, same_frame_slots, lifted_slots.len(), false, false, &mut used)?;
-                if let Some(slot) = used.scrutinee.first() {
+                if used.recursive_scrutinee {
                     return Err(super::unsupported(
                         super::LoweringCause::Fragment,
                         "CarriedSelfResumption",
-                        format!(
-                            "a carried induction hypothesis (checked IH slot {slot}) is used \
-                             inside a match or if scrutinee; no carried-recursor lowering \
-                             reaches that occurrence"
-                        ),
+                        "a recursive invocation (CheckedRecursiveInvocation) is evaluated inside a \
+                         match or if scrutinee of a carried-recursor method; carried lowering does \
+                         not support that re-entry".to_string(),
                     ));
                 }
                 if !used.non_tail.is_empty() {
@@ -209,11 +207,11 @@ impl StaticTransitionPlan<'_> {
 #[derive(Default)]
 struct IhUses {
     non_tail: BTreeSet<u64>,
-    /// Same-frame IH slots called anywhere inside an If, Match or
-    /// ComputationalMatch scrutinee. Lowering reaches no carried-recursor
-    /// site for these occurrences (SCRUTINEE-PENDING D0), so the planner
-    /// refuses them instead of emitting a misrouted call.
-    scrutinee: BTreeSet<u64>,
+    /// A CheckedRecursiveInvocation evaluated anywhere inside an If, Match or
+    /// ComputationalMatch scrutinee of this method body. Its native re-entry
+    /// under carried lowering faults or misroutes (SCRUTINEE-PENDING build
+    /// evidence, 16/16 F1/F2), so the planner refuses the method.
+    recursive_scrutinee: bool,
 }
 
 fn collect_non_tail_ih_slots(
@@ -239,9 +237,14 @@ fn collect_non_tail_ih_slots(
         RuntimeExpr::CheckedBracketFinalizer { body, .. }
         | RuntimeExpr::CheckedJoinSite { body, .. }
         | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
-        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
         | RuntimeExpr::CheckedComputationalIHSlots { body, .. }
         | RuntimeExpr::CheckedComputationalIHInvocation { body, .. } => {
+            child(body, 0, pending, used)?;
+        }
+        RuntimeExpr::CheckedRecursiveInvocation { body, .. } => {
+            if in_scrutinee {
+                used.recursive_scrutinee = true;
+            }
             child(body, 0, pending, used)?;
         }
         RuntimeExpr::Call { callee, args } => {
@@ -252,9 +255,6 @@ fn collect_non_tail_ih_slots(
                         .and_then(|index| slots.iter().rev().nth(index))
                     {
                         used.non_tail.insert(*slot);
-                        if in_scrutinee {
-                            used.scrutinee.insert(*slot);
-                        }
                     }
                 }
             }

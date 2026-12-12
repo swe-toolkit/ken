@@ -1,0 +1,7 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+data M : Type where { Leaf : Nat -> M; Wrap : M -> M; Node : M -> List M -> M }
+fn f (m : M) : Nat = match m { Leaf n |-> n; Wrap u |-> match f u { Zero |-> Zero; Suc j |-> Suc (Suc j) }; Node a _ks |-> Suc (f a) }
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (match f (Wrap (Leaf (Suc Zero))) { Zero |-> (20 : UInt8); Suc z |-> match z { Zero |-> (21 : UInt8); Suc _ |-> (22 : UInt8) } }))

@@ -142,6 +142,7 @@ crates/ken-cli/tests/rt_native_borrowed_lane_checked_type.rs	catalog/packages/	k
 crates/ken-cli/tests/rt_native_bracket_body_once.rs	catalog/packages/	ken-cli::rt_native_bracket_body_once
 crates/ken-cli/tests/rt_native_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_bytes_to_list
 crates/ken-cli/tests/rt_native_carried_bytes_primitive_operand.rs	catalog/packages/	ken-cli::rt_native_carried_bytes_primitive_operand
+crates/ken-cli/tests/rt_native_carried_recursive_scrutinee.rs	catalog/packages/	ken-cli::rt_native_carried_recursive_scrutinee
 crates/ken-cli/tests/rt_native_carried_response_match.rs	catalog/packages/	ken-cli::rt_native_carried_response_match
 crates/ken-cli/tests/rt_native_decision_normalization_transition.rs	catalog/packages/	ken-cli::rt_native_decision_normalization_transition
 crates/ken-cli/tests/rt_native_dynamic_match_nonscalar_arms.rs	catalog/packages/	ken-cli::rt_native_dynamic_match_nonscalar_arms
