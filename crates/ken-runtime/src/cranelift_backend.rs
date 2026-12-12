@@ -109,6 +109,7 @@ pub use lowering::units::{
 };
 #[cfg(feature = "px8-ds-test-support")]
 pub use lowering::{
+    with_closure_argument_lexical_index_shift,
     with_residual_lowering_counters, ResidualLoweringCounters,
     with_settlement_footprint_sequence, SettlementFootprintEvent,
     with_recursive_residual_match_guard_observations,

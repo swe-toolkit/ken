@@ -410,17 +410,25 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel for RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT; retire it
-/// when closure-argument specializations own the plans a declaration owns
-/// today. MEASURED: the native build gets past the captured static-formal
-/// guard, then refuses with no artifacts when boundary-continuation result
-/// authorization reads a proof owned by run_actions, which the
-/// specializations replaced. CLAIMED: the closures capturing run_actions'
-/// `next` are emitted per specialization. GAP: returned-Vis settlement runs
-/// after this refusal, so its endpoints for calls of `next` are not reached
-/// here. This pins the first refusal only, not native parity.
+/// Transition sentinel for pending-call admission ownership (Architect
+/// evt_6x14nbkagdkqp slice (a)); retire it when `pending.admission_units` is
+/// issued per closure-argument specialization. MEASURED: the native build
+/// passes the closure-argument owner validation and the static-worker member
+/// population (RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING), then refuses
+/// with no artifacts before emission, when pending-call admission
+/// (`selected_pending_calls.rs`, `refuse_closure_argument_copies`) finds one
+/// recursive unit issued once per specialization of run_actions. The text is
+/// the closure-argument owner refusal for run_actions; which family raised it
+/// is observed in cat_rt_native_closure_argument_plan_ownership. CLAIMED: the
+/// admission witness carries origins only, so the per-specialization copies
+/// are indistinguishable to it. GAP: no unit body is defined, so native lowering
+/// of the closure-argument specializations is not exercised here; this pins the
+/// first refusal only, not native parity.
+// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
+// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
+// on this row before landing.
 #[test]
-fn line_service_native_build_refuses_closure_argument_owned_plan() {
+fn line_service_native_build_refuses_at_pending_call_admission() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();

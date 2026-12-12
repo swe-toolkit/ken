@@ -8,7 +8,11 @@
 //! show, the capture-run projection of the static formal their continuations
 //! carry, and the response and bracket rows each specialization is issued.
 //! RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT moves both past the static
-//! closure response family.
+//! closure response family. RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING
+//! moves line_service past native continuation lowering and supervisor past
+//! the producer alternative sets; each now stops before any closure-argument
+//! unit body is lowered, at a wall a later slice owns (Architect
+//! evt_6x14nbkagdkqp, evt_13rrr4vzeqc5b).
 
 #![cfg(target_os = "linux")]
 
@@ -39,9 +43,37 @@ const STATIC_CLOSURE_RESPONSE_FAMILY: &str = "responses.static_closure_response_
 /// continuations.
 const CONTINUATION_LOWERING_FAMILY: &str = "lowering.closure_argument_continuations";
 
-/// The family supervisor refuses in first once its static response
-/// arguments are substituted.
+/// The family supervisor refused in first once its static response
+/// arguments were substituted, before the alternative sets were re-keyed.
 const PRODUCER_ALTERNATIVE_FAMILY: &str = "aggregates.producer_alternative_sets";
+
+/// The family line_service and the two-specialization fixture refuse in first
+/// once closure-argument units are lowered under their own owner: pending-call
+/// admission, whose witness cannot tell per-specialization copies apart.
+const PENDING_ADMISSION_FAMILY: &str = "pending.admission_units";
+
+/// The label the aggregate-ownership boundary-environment reader records when
+/// carried-recursor eligibility reads a row owned by the replaced declaration
+/// (Architect evt_13rrr4vzeqc5b). The one-specialization fixture refuses here.
+const CARRIED_RECURSOR_READER_FAMILY: &str = "aggregates.recursive_residual_dispositions";
+
+/// supervisor's first refusal once its producer alternative sets are re-keyed:
+/// the checked recursive template ledger, which no closure-argument family
+/// raises.
+const TEMPLATE_LEDGER_REFUSAL: &str =
+    "the checked recursive templates represented by unit bodies do not equal the planned ones";
+
+/// The two families RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING closes.
+/// Neither may refuse on any build in this file once they are closed.
+const CLOSED_FAMILIES: [&str; 2] = [CONTINUATION_LOWERING_FAMILY, PRODUCER_ALTERNATIVE_FAMILY];
+
+/// How a sentinel's build refuses once it moves past the closed families.
+enum Next {
+    /// The closure-argument owner refusal, raised first by this family.
+    Family(&'static str),
+    /// A refusal no closure-argument family raises, containing this text.
+    Refusal(&'static str),
+}
 
 /// The families slice 1 re-issues, plus proof authorization, which reads
 /// them. Without the re-issue one of these refuses first.
@@ -208,27 +240,52 @@ fn expected_run(run: &StaticFormalRunObservation) -> Vec<u32> {
     (start..start + run.arguments[index].1).collect()
 }
 
-fn assert_moved(example: &str, next: &str) {
+fn assert_moved(example: &str, next: Next) {
     let reissued = build(example, false);
-    assert!(
-        reissued.refusal.contains(LSCA_REFUSAL),
-        "{example}: {}",
-        reissued.refusal
-    );
     assert!(
         reissued.families.iter().all(|family| *family != STATIC_CLOSURE_RESPONSE_FAMILY),
         "{example}: a static response argument refused as a static closure value: {:?}",
         reissued.families
     );
-    let first = *reissued
-        .families
-        .first()
-        .unwrap_or_else(|| panic!("{example}: no family refused: {}", reissued.refusal));
-    assert_eq!(
-        first, next,
-        "{example}: first refusing family {first}; all {:?}",
-        reissued.families
+    assert!(
+        reissued
+            .families
+            .iter()
+            .all(|family| !CLOSED_FAMILIES.contains(family)),
+        "{example}: a family this slice closes refused: {:?}; {}",
+        reissued.families,
+        reissued.refusal
     );
+    match next {
+        Next::Family(next) => {
+            assert!(
+                reissued.refusal.contains(LSCA_REFUSAL),
+                "{example}: {}",
+                reissued.refusal
+            );
+            let first = *reissued
+                .families
+                .first()
+                .unwrap_or_else(|| panic!("{example}: no family refused: {}", reissued.refusal));
+            assert_eq!(
+                first, next,
+                "{example}: first refusing family {first}; all {:?}",
+                reissued.families
+            );
+        }
+        Next::Refusal(text) => {
+            assert!(
+                reissued.refusal.contains(text),
+                "{example}: {}",
+                reissued.refusal
+            );
+            assert!(
+                reissued.families.is_empty(),
+                "{example}: a closure-argument family refused before {text:?}: {:?}",
+                reissued.families
+            );
+        }
+    }
     assert!(
         reissued.families.iter().all(|family| !REISSUED_FAMILIES.contains(family)),
         "{example}: a re-issued continuation family refused: {:?}",
@@ -273,33 +330,43 @@ fn assert_moved(example: &str, next: &str) {
     );
 }
 
-// Transition sentinel, named for the static-closure-response boundary.
-// MEASURED: the plan family recorded at each closure-argument owner refusal
-// while line_service builds, with and without the continuation re-issue, and
-// the entry positions each static formal `next` projects to. CLAIMED: the
-// continuation, response and aggregate families are issued per
-// specialization, and each static response argument whose free variable is
-// a static closure value is substituted by its run words
-// (RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT, Architect evt_2bv1w87ktcr3q),
-// so no refusal is recorded in responses.static_closure_response_arguments
-// and the first is native lowering of the issued continuations. The static
-// formal crosses as its capture run. THE GAP: the LSCA text is identical for
-// every family; only the recorded family distinguishes them, and the
-// substituted binding is not lowered while the plan refuses first. Moves
-// when native lowering emits a closure-argument specialization's
-// continuations.
+// Transition sentinel, named for the pending-call admission boundary
+// (Architect evt_6x14nbkagdkqp slice (a)); it moves when pending-call
+// admission is issued per closure-argument specialization. MEASURED: the plan
+// family recorded at each closure-argument owner refusal while line_service
+// builds, with and without the continuation re-issue, and the entry positions
+// each static formal `next` projects to. CLAIMED: the continuation, response
+// and aggregate families are issued per specialization, static closure
+// response arguments are substituted, and closure-argument units are lowered
+// under their own `ClosureArgument(S)` owner
+// (RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING), so neither native
+// continuation lowering nor the producer alternative sets refuse; the first
+// refusal is pending-call admission, before emission. The static formal
+// crosses as its capture run. THE GAP: the owner refusal text is identical for
+// every family; only the recorded family distinguishes them. No unit body is
+// defined, so native lowering of the specializations is not exercised here.
+// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
+// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
+// on this row before landing.
 #[test]
-fn line_service_refusal_moves_past_static_closure_response_arguments() {
-    assert_moved("line_service", CONTINUATION_LOWERING_FAMILY);
+fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
+    assert_moved("line_service", Next::Family(PENDING_ADMISSION_FAMILY));
 }
 
-// Transition sentinel, as above, for supervisor, whose static slot belongs
-// to a sibling specialization of the K's worker. Its first refusal is the
-// aggregate producer alternative sets. Moves when that family is issued per
-// specialization.
+// Transition sentinel, as above, for supervisor, named for the checked
+// recursive template ledger (Architect evt_6x14nbkagdkqp slice (b)); it moves
+// when a checked template carried only by a superseded body is represented.
+// CLAIMED: the producer alternative sets are admitted per specialization by
+// lineage, so no closure-argument family refuses, and the build stops at
+// `CheckedCallLedger::open` (lowering/units.rs) before any unit body. THE GAP:
+// no unit body is defined, so native lowering of the specializations is not
+// exercised here.
+// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
+// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
+// on this row before landing.
 #[test]
-fn supervisor_refusal_moves_past_static_closure_response_arguments() {
-    assert_moved("supervisor", PRODUCER_ALTERNATIVE_FAMILY);
+fn supervisor_refusal_moves_past_producer_alternative_sets() {
+    assert_moved("supervisor", Next::Refusal(TEMPLATE_LEDGER_REFUSAL));
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
@@ -371,6 +438,65 @@ proc main
   }
 "#;
 
+/// `TWO_SPECIALIZATION_BRACKET` called with one closure, so exactly one
+/// declaration specialization replaces `run_actions`, with the same recursive,
+/// bracketed body and re-issued response and bracket continuations. With one
+/// copy per unit, pending-call admission does not refuse
+/// (`refuse_closure_argument_copies` refuses only on more than one copy).
+const ONE_SPECIALIZATION_BRACKET: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+proc run_actions
+      (actions : List Unit) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match actions {
+    Nil ↦ next MkUnit;
+    Cons _ rest ↦
+      host_bind
+        AFull
+        (Result ResourceError (ResourceBracketResult Unit Unit))
+        ExitCode
+        (withBuffer
+          AFull
+          Unit
+          Unit
+          (16 : Int)
+          (λbuffer.
+            host_bind
+              AFull
+              (Result ResourceError BufferSpan)
+              (ResourceBodyResult Unit Unit)
+              (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+              (λanswer.
+                match answer {
+                  Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                  Err _ ↦
+                    host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                })))
+        (λ_. run_actions rest next)
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  run_actions
+    (Cons Unit MkUnit (Nil Unit))
+    (λ_. host_pure AFull ExitCode ExitCode.Success)
+"#;
+
 fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentResponseRowObservation> {
     observed.rows.iter().filter(|row| row.family == family).collect()
 }
@@ -378,18 +504,18 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
-    // Transition pin (Architect evt_4pndc84qvrje8). MEASURED: the first
-    // refusing family on the two-specialization fixture. CLAIMED: the
-    // boundary environment issuer and the result-proof builder admit a
-    // closure-argument specialization's capture words per (owner, seat), so
-    // the build reaches native continuation lowering. THE GAP: a transition
-    // pin; it moves when continuation lowering for closure-argument
-    // specializations is built.
+    // Transition pin (Architect evt_4pndc84qvrje8, evt_6x14nbkagdkqp).
+    // MEASURED: the first refusing family on the two-specialization fixture.
+    // CLAIMED: the boundary environment issuer and the result-proof builder
+    // admit a closure-argument specialization's capture words per (owner,
+    // seat), and closure-argument units are lowered under their own owner, so
+    // the build reaches pending-call admission. THE GAP: a transition pin; it
+    // moves when pending-call admission is issued per specialization.
     let first = *issued.families.first().unwrap_or_else(|| {
         panic!("{label}: no family refused: {}", issued.refusal)
     });
     assert_eq!(
-        first, CONTINUATION_LOWERING_FAMILY,
+        first, PENDING_ADMISSION_FAMILY,
         "{label}: the aggregate ownership plan admits the per-seat capture words; first refusing family {first}; all {:?}",
         issued.families
     );
@@ -435,7 +561,7 @@ fn assert_issued_per_specialization(family: &str) {
 // demand, and the owner law's verdict on each. CLAIMED: every such row is
 // rooted at its own specialization with its own identity, the replaced
 // declaration is provenance only, and the owner validator admits it. THE
-// GAP: the build still refuses later, in continuation lowering, so the rows
+// GAP: the build still refuses later, at pending-call admission, so the rows
 // are observed at installation rather than in an emitted artifact. The
 // first-family assertion inside is a transition pin, labelled there.
 #[test]
@@ -462,8 +588,8 @@ const AGGREGATE_OWNERSHIP_MEET_FAMILY: &str = "aggregates.aggregate_ownership_me
 // the guard gives one verdict per exact emitting owner, so two owners under
 // one root that disagree refuse by name under
 // aggregates.aggregate_ownership_meet; a guard keyed by emission root folds
-// the pair into one verdict and the build refuses later, in continuation
-// lowering. The refusing group is observed, and must hold the pair itself:
+// the pair into one verdict and the build refuses later, at pending-call
+// admission. The refusing group is observed, and must hold the pair itself:
 // two exact owners under one root whose verdicts differ. THE GAP: the
 // disagreeing pair is supplied by test support; no program yet puts two
 // owners with differing verdicts under one root.
@@ -502,8 +628,8 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
 // owner that is not its own emission root gains a companion verdict owned by
 // that root with the same arena answer. CLAIMED: the guard refuses only when
 // per-owner verdicts disagree; two owners under one root that agree fold as
-// before, so no meet refusal is raised and the build refuses later, in
-// continuation lowering. A guard that refused on any same-root pair would
+// before, so no meet refusal is raised and the build refuses later, at
+// pending-call admission. A guard that refused on any same-root pair would
 // refuse here. THE GAP: the agreeing pair is supplied by test support, at the
 // same guarded sites where the opposite-answer row shows the companion
 // reaches the guard.
@@ -520,8 +646,41 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
         panic!("{label}: no family refused under the agreeing companion: {}", agreeing.refusal)
     });
     assert_eq!(
-        first, CONTINUATION_LOWERING_FAMILY,
+        first, PENDING_ADMISSION_FAMILY,
         "{label}: first refusing family {first}; all {:?}",
         agreeing.families
+    );
+}
+
+// Transition sentinel, named for carried-recursor eligibility (Architect
+// evt_13rrr4vzeqc5b slice (c)); it moves when carried recursors relate to
+// per-specialization copies of the body they outline. MEASURED: the refusal
+// and the families recorded while the one-specialization fixture builds.
+// CLAIMED: no family this slice closes refuses, and pending-call admission
+// admits the single copy, so the first refusal is carried-recursor eligibility
+// (`install_carried_recursors` -> `owner_keyed_facts_at` ->
+// `boundary_closure_crossing_environment`), which reads an aggregate-ownership
+// BoundaryClosureEnvironment row under the replaced declaration's own owner and
+// records it under the recursive-residual label. THE GAP: the label is shared
+// with the owner validator's recursive-residual family, and the row's owner and
+// seat are not observed here; no unit body is defined, so native lowering of
+// the specialization is not exercised.
+// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
+// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
+// on this row before landing.
+#[test]
+fn one_specialization_bracket_refuses_at_carried_recursor_eligibility() {
+    let label = "one-specialization bracket";
+    let observed = build_source(label, ONE_SPECIALIZATION_BRACKET, false);
+    assert!(
+        observed.refusal.contains(LSCA_REFUSAL),
+        "{label}: {}",
+        observed.refusal
+    );
+    assert_eq!(
+        observed.families,
+        [CARRIED_RECURSOR_READER_FAMILY],
+        "{label}: refusing families {:?}",
+        observed.families
     );
 }

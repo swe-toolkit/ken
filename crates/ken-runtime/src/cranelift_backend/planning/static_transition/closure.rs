@@ -902,31 +902,61 @@ pub(super) fn validate_static_worker_member_population(
 ) -> Result<(), CraneliftBackendError> {
     for specialization in &plan.continuation_specializations {
         let worker = &specialization.key.worker;
-        // Uniqueness is checked HERE rather than over the whole descriptor
-        // population, because the law's subject is this member. A global
-        // duplicate sweep would be a different, broader claim about the ABI
-        // plane, and asserting it from this function would make a failure
-        // report the wrong cause.
-        let mut members = plan.abi.descriptors.iter().filter(|descriptor| {
-            matches!(
-                descriptor.definition,
-                AbiUnitDefinition::ClosureBody { defining_origin, .. }
-                    if defining_origin == worker.closure_origin
-            )
-        });
-        let Some(member) = members.next() else {
-            return Err(planner_error(
-                "a planned continuation specialization names a static-worker closure that no \
-                 emittable unit defines, so the exact member is omitted from the planned \
-                 population and that closure could only reach the generic closure arm",
-            ));
+        // The member is the unit the key's own function names. A key whose
+        // captures describe a closure-argument capturing worker W's ABI
+        // (`capturing_worker: Some(W)`) names W's planned descriptor; any
+        // other key names the source closure body (Architect evt_3df386gsqx0d6).
+        let member = match worker.capturing_worker {
+            Some(capturing) => {
+                let record = plan.closure_argument_specialization(capturing)?;
+                let super::closure_arguments::ClosureArgumentScope::CapturingClosure { context, .. } = record.scope else {
+                    return Err(planner_error(
+                        "a planned continuation specialization names a closure-argument worker that is not a capturing closure",
+                    ));
+                };
+                if record.declaration_origin != worker.closure_origin
+                    || plan.closure_arguments.workers.get(&(context, worker.closure_origin)).copied() != Some(capturing)
+                {
+                    return Err(planner_error(
+                        "a planned continuation specialization's capturing worker is not the worker its closure constructs in that scope, so the member it names belongs to another closure",
+                    ));
+                }
+                let function = plan.closure_argument_function(capturing)?;
+                plan.abi.closure_argument_descriptors.get(capturing.0 as usize)
+                    .filter(|descriptor| descriptor.function == function)
+                    .ok_or_else(|| planner_error(
+                        "a planned continuation specialization's capturing worker has no emittable member",
+                    ))?
+            }
+            None => {
+                // Uniqueness is checked HERE rather than over the whole descriptor
+                // population, because the law's subject is this member. A global
+                // duplicate sweep would be a different, broader claim about the ABI
+                // plane, and asserting it from this function would make a failure
+                // report the wrong cause.
+                let mut members = plan.abi.descriptors.iter().filter(|descriptor| {
+                    matches!(
+                        descriptor.definition,
+                        AbiUnitDefinition::ClosureBody { defining_origin, .. }
+                            if defining_origin == worker.closure_origin
+                    )
+                });
+                let Some(member) = members.next() else {
+                    return Err(planner_error(
+                        "a planned continuation specialization names a static-worker closure that no \
+                         emittable unit defines, so the exact member is omitted from the planned \
+                         population and that closure could only reach the generic closure arm",
+                    ));
+                };
+                if members.next().is_some() {
+                    return Err(planner_error(
+                        "two emittable units define one static-worker closure occurrence, so the planned \
+                         specialization could not name either member unambiguously",
+                    ));
+                }
+                member
+            }
         };
-        if members.next().is_some() {
-            return Err(planner_error(
-                "two emittable units define one static-worker closure occurrence, so the planned \
-                 specialization could not name either member unambiguously",
-            ));
-        }
         if member.header.parameters != worker.declared_arity {
             return Err(planner_error(
                 "a planned static-worker member declares a different parameter count than the \

@@ -360,17 +360,23 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel for RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT; retire it
-/// when closure-argument specializations own the plans a declaration owns
-/// today. MEASURED: the native build gets past the captured static-formal
-/// guard, then refuses with no artifacts when boundary-continuation result
-/// authorization reads a proof owned by run_actions, which the
-/// specializations replaced. CLAIMED: the closures capturing run_actions'
-/// static closure argument are emitted per specialization. GAP: returned-Vis
-/// settlement runs after this refusal and is not reached here. This pins the
-/// first refusal only, not native parity.
+/// Transition sentinel for the checked recursive template ledger
+/// (Architect evt_6x14nbkagdkqp slice (b)); retire it when a checked template
+/// carried only by a superseded body is represented. MEASURED: the native build
+/// passes the closure-argument owner validation and the static-worker member
+/// population (RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING), then refuses
+/// with no artifacts when `CheckedCallLedger::open` (lowering/units.rs), opened
+/// by `define_unit_bodies` before any body, finds a planned checked recursive
+/// template that no executable unit body carries. CLAIMED: the template's
+/// carriers all sit in one superseded body, so the body-disposition filter drops
+/// every copy of it. GAP: no unit body is defined, so native lowering of the
+/// closure-argument specializations is not exercised here; this pins the first
+/// refusal only, not native parity.
+// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
+// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
+// on this row before landing.
 #[test]
-fn supervisor_native_build_refuses_closure_argument_owned_plan() {
+fn supervisor_native_build_refuses_at_the_checked_template_ledger() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -391,10 +397,10 @@ fn supervisor_native_build_refuses_closure_argument_owned_plan() {
     assert_eq!(
         first_error,
         concat!(
-            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: ClosureArgument: ",
-            "an occurrence in decl:native-program::run_actions has a plan owned per ",
-            "declaration, which a closure-argument specialization does not own"
+            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
+            "Cranelift backend failure: module operation failed: ",
+            "the checked recursive templates represented by unit bodies do not equal ",
+            "the planned ones"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);

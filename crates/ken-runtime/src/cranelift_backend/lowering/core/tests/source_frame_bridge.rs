@@ -1134,6 +1134,7 @@ fn d8n_slot_locations() -> Vec<crate::CheckedRuntimeMarkerLocationV1> {
 /// | body kind | expected owner | expected unit |
 /// |---|---|---|
 /// | ordinary unit | `Predeclared(unit.function)` | `unit.function` |
+/// | closure-argument unit | `ClosureArgument(specialization)` | `closure_argument_function(specialization)` |
 /// | specialization | `Specialization(unit.id)` | `unit.consumer_owner` |
 /// | generated context | `Specialization(context.enclosing)` | `context.raw_owner` |
 ///
@@ -1348,13 +1349,22 @@ fn d8o_expected_authorities() -> std::collections::BTreeMap<
     // what `define_unit_bodies` walks. A template-only unit is declared and
     // never defined, so it emits no body and binds no authority.
     for unit in plan.executable_units().expect("executable units") {
-        expected.insert(
-            D8oBodyKey::OrdinaryUnit(unit.function()),
-            (
-                ContinuationEmissionOwner::Predeclared(unit.function()),
-                unit.function(),
-            ),
-        );
+        // ⛔ Derived from the unit's own definition and the specialization's
+        // function, never from `abi_unit_emission_owner`, the helper under test.
+        let owner = match unit.definition() {
+            crate::cranelift_backend::planning::AbiUnitDefinition::ClosureArgumentSpecialization {
+                specialization,
+            } => {
+                assert_eq!(
+                    plan.closure_argument_function(specialization).expect("specialization function"),
+                    unit.function(),
+                    "a closure-argument unit's function is its specialization's function"
+                );
+                ContinuationEmissionOwner::ClosureArgument(specialization)
+            }
+            _ => ContinuationEmissionOwner::Predeclared(unit.function()),
+        };
+        expected.insert(D8oBodyKey::OrdinaryUnit(unit.function()), (owner, unit.function()));
     }
     for unit in plan.continuation_units().expect("continuation units") {
         expected.insert(

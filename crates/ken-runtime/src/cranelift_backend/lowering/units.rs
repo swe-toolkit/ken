@@ -11765,6 +11765,12 @@ fn define_unit_body<M: Module>(
     } else {
         unit.function
     };
+    // The emission owner this body is defined under, from the planner's one
+    // authority: `ClosureArgument(S)` for a closure-argument unit, whose
+    // re-issued records are keyed to S, otherwise `Predeclared(unit.function)`.
+    let emission_owner = compiler
+        .static_transition_plan
+        .abi_unit_emission_owner(&unit.definition, unit.function)?;
     function_local.grafted_spine_scope =
         Some(GraftedSpineFunctionScope::Predeclared(unit.function));
     let declared_calls = call_edges.declare_in_func(source_owner, module, &mut func)?;
@@ -11773,7 +11779,7 @@ fn define_unit_body<M: Module>(
     // `Function`; never passed across functions.
     function_local.continuation_calls = match compiler.continuation_claims.as_ref() {
         Some(ledger) => ledger.declare_owned_in_func(
-            ContinuationEmissionOwner::Predeclared(unit.function),
+            emission_owner,
             module,
             &mut func,
             &compiler.static_transition_plan,
@@ -11794,9 +11800,7 @@ fn define_unit_body<M: Module>(
     // consumer, or reads an owner back off anything it emitted.
     let result_edges = compiler
         .static_transition_plan
-        .continuation_result_edges_owned_by(ContinuationEmissionOwner::Predeclared(
-            unit.function,
-        ))?;
+        .continuation_result_edges_owned_by(emission_owner)?;
     // `D3`: the owner operand for the claim, supplied independently of any
     // token -- this is the ordinary producer unit currently being defined.
     #[cfg(test)]
@@ -11810,7 +11814,7 @@ fn define_unit_body<M: Module>(
     // ordinary predeclared unit body emits as itself.
     let ambient = AmbientBodyAuthority::bind_body(
         compiler,
-        ContinuationEmissionOwner::Predeclared(unit.function),
+        emission_owner,
         unit.function,
     );
     #[cfg(test)]
@@ -12232,7 +12236,7 @@ fn define_unit_body<M: Module>(
         };
         compiler.bracket_clause_body = previous_clause_body;
         let lowered = lowered?;
-        compiler.validate_join_plan_consumption(unit.function, unit.body_occurrence)?;
+        compiler.validate_join_plan_consumption(unit.function, emission_owner, unit.body_occurrence)?;
         if let Some(ledger) = compiler.checked_call_ledger.as_mut() {
             ledger.record_carried_delegations(&compiler.static_transition_plan, unit.function,
                 &compiler.function_local.delegated_carried_recursors)?;
@@ -12452,7 +12456,7 @@ fn define_unit_body<M: Module>(
     // `D8j` — same placement in the ordinary unit-body pass. ⛔ Both passes
     // gate, because a composed discharge can be claimed in either.
     compiler.verify_recorded_composed_discharges(&func, bundle)?;
-    compiler.verify_recorded_k_transfer_discharges(&func, bundle, ContinuationEmissionOwner::Predeclared(unit.function))?;
+    compiler.verify_recorded_k_transfer_discharges(&func, bundle, emission_owner)?;
     #[cfg(test)]
     crate::cranelift_backend::lowering::record_d8j_discharged(
         compiler.function_local.composed_discharges.keys().cloned(),
@@ -12463,7 +12467,7 @@ fn define_unit_body<M: Module>(
     if let Some(ledger) = compiler.continuation_claims.as_mut() {
         ledger.record_composed(
             compiler.function_local.composed_discharges.keys().cloned(),
-            ContinuationEmissionOwner::Predeclared(unit.function),
+            emission_owner,
         )?;
         let k_identities = compiler
             .function_local
@@ -12471,7 +12475,7 @@ fn define_unit_body<M: Module>(
             .values()
             .cloned()
             .collect::<BTreeSet<ContinuationCallIdentity>>();
-        ledger.record_k_transfers(&k_identities, ContinuationEmissionOwner::Predeclared(unit.function))?;
+        ledger.record_k_transfers(&k_identities, emission_owner)?;
     }
     token_scope.close(compiler, &func)?;
     // `4b` closeout control: verify this function's emissions but never

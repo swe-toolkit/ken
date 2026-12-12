@@ -11103,8 +11103,53 @@ impl<'a> Lowering<'a> {
         match claim {
             // Native lowering does not emit a closure-argument specialization's
             // continuations; the owner validator refuses them before emission.
-            ContinuationEnvironmentClaim::ClosureArgumentLexical { specialization, .. } => {
-                return Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering));
+            ContinuationEnvironmentClaim::ClosureArgumentLexical {
+                specialization,
+                producer_result_origin,
+                emission_origin,
+                lexical_environment_origin,
+                nearest_alias_index,
+            } => {
+                // A closure-argument unit lowers its original owner's body under S, so the
+                // lexical environment at this seat is the original owner's. The planner's
+                // index is checked against the planner's own walk of that seat, never
+                // re-derived here.
+                if defining_owner != ContinuationEmissionOwner::ClosureArgument(specialization) {
+                    return Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering));
+                }
+                if seat.emission_origin != emission_origin
+                    || seat.producer_result_origin != producer_result_origin
+                {
+                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                        "ContinuationSpecialization",
+                        "a closure-argument lexical claim is keyed to a different emission occurrence \
+                         than the one now emitting, so the binder depth it counted is not the depth in \
+                         force here",
+                    ));
+                }
+                // m4 (CASL AC-2): shift the index this consumer indexes with,
+                // between the claim and its revalidation, so the revalidation
+                // must refuse it. The counter proves the mutation fired.
+                #[cfg(feature = "px8-ds-test-support")]
+                let nearest_alias_index = if crate::cranelift_backend::lowering::casl_shift_closure_argument_lexical_index() {
+                    crate::cranelift_backend::lowering::record_casl_closure_argument_lexical_shift();
+                    nearest_alias_index.wrapping_add(1)
+                } else {
+                    nearest_alias_index
+                };
+                let original_owner = self.static_transition_plan
+                    .closure_argument_specialization(specialization)?
+                    .original_owner;
+                verify_current_lexical_availability(
+                    &self.static_transition_plan,
+                    original_owner,
+                    producer_result_origin,
+                    emission_origin,
+                    lexical_environment_origin,
+                    requested,
+                    nearest_alias_index,
+                )?;
+                Ok(nearest_alias_index)
             }
             ContinuationEnvironmentClaim::CurrentLexical {
                 emission_owner,
@@ -11279,6 +11324,29 @@ impl<'a> Lowering<'a> {
         defining_owner: ContinuationEmissionOwner,
     ) -> Result<(), CraneliftBackendError> {
         match (frame, defining_owner) {
+            // A closure-argument unit is defined under its own
+            // `ClosureArgument(S)` owner, so a claim naming S's entry frame is
+            // checked against S's entry run, as the predeclared arm below.
+            (
+                ContinuationFrameIdentity::ClosureArgument(named),
+                ContinuationEmissionOwner::ClosureArgument(held),
+            ) => {
+                if named != held {
+                    return Err(unsupported(LoweringCause::PlannerInvariant,
+                        "ContinuationSpecialization",
+                        format!(
+                            "an entry-frame claim names closure-argument frame {named:?}, which \
+                             is not the frame being defined ({held:?}); its declared slot indexes \
+                             an operand run this consumer does not hold"
+                        ),
+                    ));
+                }
+                self.static_transition_plan.verify_closure_argument_entry_frame_membership(
+                    named,
+                    coordinate,
+                    declared_slot,
+                )
+            }
             (_, ContinuationEmissionOwner::ClosureArgument(specialization))
             | (ContinuationFrameIdentity::ClosureArgument(specialization), _) => Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering)),
             (
@@ -15181,10 +15249,8 @@ impl<'a> Lowering<'a> {
                 },
             )?;
             let value = match claim {
-                ContinuationEnvironmentClaim::ClosureArgumentLexical { specialization, .. } => {
-                    return Err(self.static_transition_plan.closure_argument_unowned_family_refusal(specialization, crate::cranelift_backend::planning::ClosureArgumentOwnerFamily::ContinuationLowering));
-                }
-                ContinuationEnvironmentClaim::CurrentLexical { .. } => env.get(slot as usize)
+                ContinuationEnvironmentClaim::CurrentLexical { .. }
+                | ContinuationEnvironmentClaim::ClosureArgumentLexical { .. } => env.get(slot as usize)
                     .ok_or_else(|| unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a creation-site lexical claim is outside the emitter environment"))?
                     .value_at("a creation-site residual Capture")?,
                 ContinuationEnvironmentClaim::EntryFrame { .. } => {
