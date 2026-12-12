@@ -100,8 +100,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static SUPPRESS_CONTINUATION_REISSUE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
-    static AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
+    static AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
     static AGGREGATE_OWNERSHIP_MEET_REFUSALS:
         std::cell::RefCell<Option<Vec<AggregateOwnershipMeetRefusalObservation>>> =
         const { std::cell::RefCell::new(None) };
@@ -145,22 +145,28 @@ pub(super) fn record_aggregate_ownership_meet_refusal(inputs: Vec<(String, Strin
 
 /// Guard control: inside `operation`, at each site the aggregate ownership
 /// meet guard groups, every emitting owner that is not its own emission root
-/// gains a companion verdict owned by that root with the opposite arena
-/// answer. The pair is two exact owners under one root that disagree, which
-/// the guard must compare and refuse; a guard keyed by root folds them.
+/// gains a companion verdict owned by that root. With `opposite` the
+/// companion's arena answer is the opposite one: two exact owners under one
+/// root that disagree, which the guard must compare and refuse, and a guard
+/// keyed by root folds. Without it the answer is the same: two owners under
+/// one root that agree, which the guard must fold without refusing.
 #[cfg(feature = "px8-ds-test-support")]
-pub fn with_aggregate_ownership_meet_root_companion<T>(operation: impl FnOnce() -> T) -> T {
+pub fn with_aggregate_ownership_meet_root_companion<T>(
+    opposite: bool,
+    operation: impl FnOnce() -> T,
+) -> T {
     AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(|flag| {
-        assert!(!flag.get(), "meet root companion windows cannot nest");
-        flag.set(true);
+        assert!(flag.get().is_none(), "meet root companion windows cannot nest");
+        flag.set(Some(opposite));
     });
     let result = operation();
-    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(|flag| flag.set(false));
+    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(|flag| flag.set(None));
     result
 }
 
+/// `Some(opposite)` inside a root companion window.
 #[cfg(feature = "px8-ds-test-support")]
-pub(super) fn aggregate_ownership_meet_root_companion_active() -> bool {
+pub(super) fn aggregate_ownership_meet_root_companion() -> Option<bool> {
     AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(std::cell::Cell::get)
 }
 

@@ -6143,15 +6143,15 @@ fn wrapped_residual_dispositions_at<'p>(
         owner_verdicts.push((entry.owner, arena));
     }
     #[cfg(feature = "px8-ds-test-support")]
-    if super::closure_arguments::aggregate_ownership_meet_root_companion_active() {
+    if let Some(opposite) = super::closure_arguments::aggregate_ownership_meet_root_companion() {
         // The guard control: every owner that is not its own emission root
-        // gains a companion verdict, the opposite one, owned by that root.
-        // The pair is two exact owners under one root that disagree.
+        // gains a companion verdict owned by that root, the opposite answer
+        // or the same one. The pair is two exact owners under one root.
         for index in 0..owner_verdicts.len() {
             let (exact, arena) = owner_verdicts[index];
             let root = plan.continuation_emission_root(exact)?;
             if root != exact {
-                owner_verdicts.push((root, !arena));
+                owner_verdicts.push((root, if opposite { !arena } else { arena }));
             }
         }
     }

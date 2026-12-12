@@ -94,12 +94,18 @@ fn build(example: &str, suppress_reissue: bool) -> Observed {
 }
 
 fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed {
-    build_source_with(example, source, suppress_reissue, false)
+    build_source_with(example, source, suppress_reissue, None)
 }
 
-/// As `build_source`; `meet_companion` runs the build inside the aggregate
-/// ownership meet guard's control window, on the build's own thread.
-fn build_source_with(example: &str, source: &str, suppress_reissue: bool, meet_companion: bool) -> Observed {
+/// As `build_source`; `Some(opposite)` runs the build inside the aggregate
+/// ownership meet guard's root companion window, on the build's own thread,
+/// and observes the guard's refusals.
+fn build_source_with(
+    example: &str,
+    source: &str,
+    suppress_reissue: bool,
+    meet_companion: Option<bool>,
+) -> Observed {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -125,9 +131,9 @@ fn build_source_with(example: &str, source: &str, suppress_reissue: bool, meet_c
                     })
                 };
                 let windowed = || {
-                    if meet_companion {
+                    if let Some(opposite) = meet_companion {
                         ken_runtime::with_aggregate_ownership_meet_refusal_observations(|| {
-                            ken_runtime::with_aggregate_ownership_meet_root_companion(run)
+                            ken_runtime::with_aggregate_ownership_meet_root_companion(opposite, run)
                         })
                     } else {
                         (run(), Vec::new())
@@ -436,7 +442,7 @@ const AGGREGATE_OWNERSHIP_MEET_FAMILY: &str = "aggregates.aggregate_ownership_me
 #[test]
 fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
     let label = "two-specialization bracket";
-    let paired = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, true);
+    let paired = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, Some(true));
     assert!(paired.refusal.contains(LSCA_REFUSAL), "{label}: {}", paired.refusal);
     let first = *paired.families.first().unwrap_or_else(|| {
         panic!("{label}: no family refused under the root companion: {}", paired.refusal)
@@ -459,5 +465,35 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
     assert!(
         same_root_disagreement,
         "{label}: the refusing group holds no two owners under one root with differing verdicts: {refused:?}"
+    );
+}
+
+// Durable invariant (guard control, Architect evt_1xjke9za39d5p), the
+// agreeing cell of the row above. MEASURED: the first refusing family and the
+// meet guard's refusals on the two-specialization fixture when each emitting
+// owner that is not its own emission root gains a companion verdict owned by
+// that root with the same arena answer. CLAIMED: the guard refuses only when
+// per-owner verdicts disagree; two owners under one root that agree fold as
+// before, so no meet refusal is raised and the build refuses later, in
+// continuation lowering. A guard that refused on any same-root pair would
+// refuse here. THE GAP: the agreeing pair is supplied by test support, at the
+// same guarded sites where the opposite-answer row shows the companion
+// reaches the guard.
+#[test]
+fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
+    let label = "two-specialization bracket";
+    let agreeing = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, Some(false));
+    assert!(
+        agreeing.meet_refusals.is_empty(),
+        "{label}: agreeing owners under one root raised a meet refusal: {:?}",
+        agreeing.meet_refusals
+    );
+    let first = *agreeing.families.first().unwrap_or_else(|| {
+        panic!("{label}: no family refused under the agreeing companion: {}", agreeing.refusal)
+    });
+    assert_eq!(
+        first, CONTINUATION_LOWERING_FAMILY,
+        "{label}: first refusing family {first}; all {:?}",
+        agreeing.families
     );
 }
