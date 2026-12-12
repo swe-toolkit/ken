@@ -278,6 +278,7 @@ impl<'src> Planner<'src> {
                 process_symbols: symbols.clone(),
                 selected_pending_calls: BTreeMap::new(),
                 host_carried_recursors: BTreeSet::new(),
+                host_route_inline_reasons: BTreeMap::new(),
                 checked_ih_post_call_consumers: Vec::new(),
                 entries: Vec::new(),
                 planned_entry_bodies: Vec::new(),

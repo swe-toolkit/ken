@@ -582,6 +582,8 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// Read-only selected pending-call admission; no emitter reads it yet.
     selected_pending_calls: BTreeMap<StaticOriginId, selected_pending_calls::PendingCallAdmission>,
     host_carried_recursors: BTreeSet<CarriedRecursorKey>,
+    /// Candidates the route authority kept inline, with the fact that did it.
+    host_route_inline_reasons: BTreeMap<CarriedRecursorKey, carried_recursor::HostRouteInlineReason>,
     entries: Vec<StaticNodeId>,
     /// The exact `entry -> body_occurrence` pairing, one row per `entries` row
     /// and in the same order.

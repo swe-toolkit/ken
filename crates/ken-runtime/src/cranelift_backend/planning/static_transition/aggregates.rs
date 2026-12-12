@@ -1525,6 +1525,16 @@ impl CheckedIhEnvironmentTransport {
     pub(in crate::cranelift_backend) fn destination_body_origin(&self) -> StaticOriginId {
         self.destination_body_origin
     }
+
+    /// The eliminator whose continuation the source specialization runs.
+    pub(in crate::cranelift_backend) fn source_continuation_origin(&self) -> StaticOriginId {
+        self.source_continuation_origin
+    }
+
+    /// The origin that receives the source call's answer.
+    pub(in crate::cranelift_backend) fn source_result_origin(&self) -> StaticOriginId {
+        self.source_result_origin
+    }
 }
 impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn continuation_input_index(

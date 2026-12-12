@@ -2957,6 +2957,9 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     // Fusion and selected-pending-call records use checked metadata only
     // available at this last planning boundary, still before IR emission.
     static_transition_plan.validate_closure_argument_owners()?;
+    // The route authority decided above; refuse a host-carried key whose
+    // case bodies need the inline composition before any IR exists.
+    static_transition_plan.validate_host_carried_routes()?;
     #[cfg(test)]
     scale_b_begin_emission_attempt(&static_transition_plan, true);
     let mut sig = module.make_signature();
