@@ -10,7 +10,7 @@ import Capability.Net.Stream (SocketAddress, socket_unix_path)
 
 import Capability.Process.Exit (host_bind, host_fs, host_pure)
 
-import Capability.System.Buffer (BufferHandle, freeze, thaw)
+import Capability.System.Buffer (BufferHandle, freeze)
 
 import Capability.System.IO
   (ReadRangeComplete,
@@ -21,7 +21,7 @@ import Capability.System.IO
     readRange,
     setLength,
     sync,
-    writeAll)
+    writeBytesAt)
 
 import Capability.System.Resource
   (ResourceBodyResult,
@@ -626,32 +626,22 @@ proc append_synced
     visits [FS] =
   host_bind
     AFull
-    (Result ResourceError BufferSpan)
+    (Result ResourceError Unit)
     Bool
-    (thaw AFull buffer (0 : Int) bytes)
-    (λstaged.
-      match staged {
+    (writeBytesAt AFull file offset buffer bytes)
+    (λwritten.
+      match written {
         Err _ ↦ host_pure AFull Bool False;
-        Ok span ↦
+        Ok _ ↦
           host_bind
             AFull
             (Result ResourceError Unit)
             Bool
-            (writeAll AFull file offset buffer span)
-            (λwritten.
-              match written {
+            (sync AFull file)
+            (λsynced.
+              match synced {
                 Err _ ↦ host_pure AFull Bool False;
-                Ok _ ↦
-                  host_bind
-                    AFull
-                    (Result ResourceError Unit)
-                    Bool
-                    (sync AFull file)
-                    (λsynced.
-                      match synced {
-                        Err _ ↦ host_pure AFull Bool False;
-                        Ok _ ↦ host_pure AFull Bool True
-                      })
+                Ok _ ↦ host_pure AFull Bool True
               })
       })
 

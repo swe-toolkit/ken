@@ -41,6 +41,7 @@ crates/ken-cli/tests/cat_protocol_encoding_bounded_decode.rs	catalog/packages/	k
 crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	catalog/packages/	ken-cli::cat_rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	examples/line_service/line_service.ken	ken-cli::cat_rt_native_closure_argument_plan_ownership
 crates/ken-cli/tests/cat_rt_native_closure_argument_plan_ownership.rs	examples/supervisor/supervisor.ken	ken-cli::cat_rt_native_closure_argument_plan_ownership
+crates/ken-cli/tests/cat_system_io_write_bytes_at.rs	catalog/packages/	ken-cli::cat_system_io_write_bytes_at
 crates/ken-cli/tests/checked_export_alias_closure.rs	catalog/packages/	ken-cli::checked_export_alias_closure
 crates/ken-cli/tests/cli_i1_entrypoint_abi.rs	catalog/packages/	ken-cli::cli_i1_entrypoint_abi
 crates/ken-cli/tests/console_exec.rs	catalog/packages/	ken-cli::console_exec

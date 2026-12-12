@@ -40,6 +40,7 @@ import Capability.System.Buffer
   (BufferHandle,
     MkBufferWindow,
     buffer_span_budget,
+    thaw,
     transfer_count_int,
     transfer_count_nat,
     transfer_count_nat_succ,
@@ -55,6 +56,7 @@ export write_all_exact_prefix_prop,
   setLength,
   sync,
   writeAll,
+  writeBytesAt,
   spanBytes,
   ReadRangeComplete,
   ReadRangeEof,
@@ -319,6 +321,54 @@ proof all_success for write_all_all_success
   match fuel {
     Zero ↦ Proved;
     Suc rest ↦ (proof all_success for write_all_all_success) rest
+  }
+```
+
+## Writing bytes at an offset
+
+`writeBytesAt` writes a `Bytes` value at a file offset through one buffer. It
+`thaw`s the bytes into the buffer at window start 0, then hands the minted span
+to `writeAll`. Empty `Bytes` return `Ok` at once, without visiting the host,
+checking the offset, or changing the buffer, as `readRange` does for a zero
+length. Bytes longer than the buffer's capacity return `InvalidBounds` from
+`thaw` before any host visit; nothing is written, the buffer is unchanged, and
+nothing is clamped or split into chunks.
+
+A thaw failure and a write failure are both `ResourceError`, and the result
+does not keep them apart. A settled buffer or file returns `Closed`; any other
+write failure is `writeAll`'s first error, unchanged. After a write failure the
+buffer window still holds the bytes and any prefix already written stays
+written; nothing is rolled back.
+
+`Ok` means the buffer's live window is `[0, length)` and holds the bytes, and
+the file holds them at `[offset, offset + length)`. The full write is the
+table's success-completeness row: `write_all_fuel_sufficient`,
+`write_all_zero_budget` and `write_all_complete_after_wrote`, over the private
+loop equations. The loop's fuel is the span's budget, so a client may use the
+bytes it passed in place of reading the written span back.
+
+```ken
+pub proc writeBytesAt
+      (a : Auth)
+      (file : Resource ResourceKind.FsHandle)
+      (offset : Int)
+      (buffer : BufferHandle)
+      (bytes : Bytes)
+    : HostIO a (Result ResourceError Unit)
+    visits [FS] =
+  match eq_int (bytes_length bytes) (0 : Int) {
+    True ↦ host_pure a (Result ResourceError Unit) (Ok ResourceError Unit MkUnit);
+    False ↦
+      host_bind
+        a
+        (Result ResourceError BufferSpan)
+        (Result ResourceError Unit)
+        (thaw a buffer (0 : Int) bytes)
+        (λstaged.
+          match staged {
+            Err error ↦ host_pure a (Result ResourceError Unit) (Err ResourceError Unit error);
+            Ok span ↦ writeAll a file offset buffer span
+          })
   }
 ```
 
