@@ -6135,18 +6135,29 @@ fn wrapped_residual_dispositions_at<'p>(
     let Some(owner) = closure_argument_owner else { return Ok(dispositions) };
     // One verdict per exact emitting owner (Architect evt_1xjke9za39d5p): two
     // owners under one root are compared, never OR-folded into one verdict.
-    let mut verdicts: BTreeMap<ContinuationEmissionOwner, bool> = BTreeMap::new();
+    let mut owner_verdicts = Vec::with_capacity(dispositions.len());
     for entry in &dispositions {
         let arena = recursive_residual_children(plan, entry)?.iter().any(|field| {
             field.owners.contains(&BoundaryReferentOwner::InvocationArena)
         });
-        *verdicts.entry(entry.owner).or_insert(false) |= arena;
+        owner_verdicts.push((entry.owner, arena));
     }
     #[cfg(feature = "px8-ds-test-support")]
-    if super::closure_arguments::aggregate_ownership_meet_verdict_flipped() {
-        if let Some((_, verdict)) = verdicts.iter_mut().next_back() {
-            *verdict = !*verdict;
+    if super::closure_arguments::aggregate_ownership_meet_root_companion_active() {
+        // The guard control: every owner that is not its own emission root
+        // gains a companion verdict, the opposite one, owned by that root.
+        // The pair is two exact owners under one root that disagree.
+        for index in 0..owner_verdicts.len() {
+            let (exact, arena) = owner_verdicts[index];
+            let root = plan.continuation_emission_root(exact)?;
+            if root != exact {
+                owner_verdicts.push((root, !arena));
+            }
         }
+    }
+    let mut verdicts: BTreeMap<ContinuationEmissionOwner, bool> = BTreeMap::new();
+    for (exact, arena) in owner_verdicts {
+        *verdicts.entry(exact).or_insert(false) |= arena;
     }
     let mut answers = verdicts.values();
     if let Some(first) = answers.next() {

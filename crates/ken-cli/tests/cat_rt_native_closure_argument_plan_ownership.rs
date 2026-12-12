@@ -92,9 +92,9 @@ fn build_source(example: &str, source: &str, suppress_reissue: bool) -> Observed
     build_source_with(example, source, suppress_reissue, false)
 }
 
-/// As `build_source`; `flip_meet` runs the build inside the aggregate
+/// As `build_source`; `meet_companion` runs the build inside the aggregate
 /// ownership meet guard's control window, on the build's own thread.
-fn build_source_with(example: &str, source: &str, suppress_reissue: bool, flip_meet: bool) -> Observed {
+fn build_source_with(example: &str, source: &str, suppress_reissue: bool, meet_companion: bool) -> Observed {
     let roots = [repository().join("catalog/packages")];
     let artifacts = tempfile::tempdir().unwrap();
     std::thread::scope(|scope| {
@@ -120,8 +120,8 @@ fn build_source_with(example: &str, source: &str, suppress_reissue: bool, flip_m
                     })
                 };
                 let windowed = || {
-                    if flip_meet {
-                        ken_runtime::with_flipped_aggregate_ownership_meet_verdict(run)
+                    if meet_companion {
+                        ken_runtime::with_aggregate_ownership_meet_root_companion(run)
                     } else {
                         run()
                     }
@@ -413,26 +413,28 @@ fn bracket_rows_are_issued_once_per_closure_argument_specialization() {
 const AGGREGATE_OWNERSHIP_MEET_FAMILY: &str = "aggregates.aggregate_ownership_meet";
 
 // Durable invariant (guard control, Architect evt_1xjke9za39d5p). MEASURED:
-// the first refusing family on the two-specialization fixture when the
-// aggregate ownership meet guard inverts one exact emitting owner's arena
-// verdict at each site it groups. CLAIMED: the guard gives one verdict per
-// exact emitting owner and refuses by name, under
-// aggregates.aggregate_ownership_meet, when two verdicts differ; unflipped,
-// the same fixture refuses later, in continuation lowering. THE GAP: on this
-// fixture each guarded site has one owner per emission root, so the control
-// shows the arm and its family, not grouping by exact owner over grouping by
-// root; no program yet puts two owners under one root at a guarded site.
+// the first refusing family on the two-specialization fixture when, at each
+// site the aggregate ownership meet guard groups, every emitting owner that
+// is not its own emission root gains a companion verdict owned by that root
+// with the opposite arena answer. On this fixture that is the continuation
+// specialization under each closure-argument root at parent 1011. CLAIMED:
+// the guard gives one verdict per exact emitting owner, so two owners under
+// one root that disagree refuse by name under
+// aggregates.aggregate_ownership_meet; a guard keyed by emission root folds
+// the pair into one verdict and the build refuses later, in continuation
+// lowering. THE GAP: the disagreeing pair is supplied by test support; no
+// program yet puts two owners with differing verdicts under one root.
 #[test]
-fn aggregate_ownership_meet_guard_refuses_disagreeing_owners_by_name() {
+fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
     let label = "two-specialization bracket";
-    let flipped = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, true);
-    assert!(flipped.refusal.contains(LSCA_REFUSAL), "{label}: {}", flipped.refusal);
-    let first = *flipped.families.first().unwrap_or_else(|| {
-        panic!("{label}: no family refused under the flipped meet verdict: {}", flipped.refusal)
+    let paired = build_source_with(label, TWO_SPECIALIZATION_BRACKET, false, true);
+    assert!(paired.refusal.contains(LSCA_REFUSAL), "{label}: {}", paired.refusal);
+    let first = *paired.families.first().unwrap_or_else(|| {
+        panic!("{label}: no family refused under the root companion: {}", paired.refusal)
     });
     assert_eq!(
         first, AGGREGATE_OWNERSHIP_MEET_FAMILY,
         "{label}: first refusing family {first}; all {:?}",
-        flipped.families
+        paired.families
     );
 }

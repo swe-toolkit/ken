@@ -100,28 +100,29 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static SUPPRESS_CONTINUATION_REISSUE: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
-    static FLIP_AGGREGATE_OWNERSHIP_MEET_VERDICT: std::cell::Cell<bool> =
+    static AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }
 
-/// Guard control: inside `operation`, the aggregate ownership meet guard
-/// inverts the arena verdict of the greatest exact emitting owner it groups
-/// at each site, so owners that agree are seen to disagree and the guard's
-/// named refusal arm is observable.
+/// Guard control: inside `operation`, at each site the aggregate ownership
+/// meet guard groups, every emitting owner that is not its own emission root
+/// gains a companion verdict owned by that root with the opposite arena
+/// answer. The pair is two exact owners under one root that disagree, which
+/// the guard must compare and refuse; a guard keyed by root folds them.
 #[cfg(feature = "px8-ds-test-support")]
-pub fn with_flipped_aggregate_ownership_meet_verdict<T>(operation: impl FnOnce() -> T) -> T {
-    FLIP_AGGREGATE_OWNERSHIP_MEET_VERDICT.with(|flag| {
-        assert!(!flag.get(), "meet verdict flip windows cannot nest");
+pub fn with_aggregate_ownership_meet_root_companion<T>(operation: impl FnOnce() -> T) -> T {
+    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(|flag| {
+        assert!(!flag.get(), "meet root companion windows cannot nest");
         flag.set(true);
     });
     let result = operation();
-    FLIP_AGGREGATE_OWNERSHIP_MEET_VERDICT.with(|flag| flag.set(false));
+    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(|flag| flag.set(false));
     result
 }
 
 #[cfg(feature = "px8-ds-test-support")]
-pub(super) fn aggregate_ownership_meet_verdict_flipped() -> bool {
-    FLIP_AGGREGATE_OWNERSHIP_MEET_VERDICT.with(std::cell::Cell::get)
+pub(super) fn aggregate_ownership_meet_root_companion_active() -> bool {
+    AGGREGATE_OWNERSHIP_MEET_ROOT_COMPANION.with(std::cell::Cell::get)
 }
 
 /// Run `operation` and return, in order, the plan family of every
