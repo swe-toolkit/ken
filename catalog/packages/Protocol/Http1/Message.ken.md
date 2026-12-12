@@ -129,17 +129,18 @@ pub fn value_ok (xs : List Octet) : Prop = IsTrue (value_allowed xs)
 pub fn request_ok (r : Request) : Prop =
   match r {
     MkRequest m t fs body ↦
-      (pm : token m) × ((pt : target_ok t) × ((pf : IsTrue (fields_ok fs)) × body_agrees
-          (declared_length fs)
-          body))
+      (pm : token m)
+        × ((pt : target_ok t)
+            × ((pf : IsTrue (fields_ok fs)) × body_agrees (declared_length fs) body))
   }
 
 pub fn response_ok (r : Response) : Prop =
   match r {
     MkResponse status reason fs body ↦
-      (ps : IsTrue (check_status status)) × ((pr : IsTrue (reason_ok reason)) × (pf : IsTrue
-          (fields_ok fs)) × IsTrue
-          (no_transfer fs))
+      (ps : IsTrue (check_status status))
+        × ((pr : IsTrue (reason_ok reason))
+            × (pf : IsTrue (fields_ok fs))
+            × IsTrue (no_transfer fs))
   }
 
 pub fn render_response (r : Response) (ok : response_ok r) : List Octet =
