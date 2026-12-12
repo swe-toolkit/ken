@@ -9,7 +9,7 @@ gate: architect
 depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL, LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN]
 blocks: [LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC]
 github: null
-origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change). Steward-filed per COORDINATION section 2."
+origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change); services-record handle and capacity fault evt_76jwhjvssehmj. Steward-filed per COORDINATION section 2."
 ---
 
 # Carried-loop IH transport, recut R2: in-host lowering
@@ -96,24 +96,39 @@ an activation-scoped control stack (Deliverable 3).
    `ken-runtime-support` (`evt_2wth8tnym22yr`; the boundary arena is a
    value store with monotonic counters and producer-gated authority, so
    constructor-path storage is withdrawn). `KenActivationV1` owns the
-   stack: created empty, buffer freed in `ken_activation_v1_destroy`.
-   It is not a root set and nothing scans it; the arena never moves or
-   frees within an activation, so parked boundary words stay valid. No
-   collector change. Exports:
-   - `ken_activation_v1_cstack_push(activation, tag: u64, words: *const
+   stack as a typed services-record field (`evt_76jwhjvssehmj`): a
+   fourth field `control_stack` on `GeneratedActivationServicesV1`
+   (`ActivationServiceField::ControlStack`, offset pinned in
+   `the_record_fields_sit_at_the_offsets_emitted_code_loads`;
+   `is_published` requires it non-null), owned as
+   `Box<ControlStackV1>` beside `call_events` in `BoundaryActivationV1`,
+   allocated in `begin`, dropped with the activation in both linked and
+   JIT modes. It is not a root set and nothing scans it; the arena never
+   moves or frees within an activation, so parked boundary words stay
+   valid. No collector change, no launcher change. Exports, shaped like
+   `ken_selected_call_v1_issue`:
+   - `ken_activation_v1_cstack_push(services, tag: u64, words: *const
      u64, n: u64) -> i64` appends `[words.., n, tag]`;
-   - `ken_activation_v1_cstack_top(activation, out_depth: *mut u64,
+   - `ken_activation_v1_cstack_top(services, out_depth: *mut u64,
      out_tag: *mut u64) -> i64` reports depth in records and top tag;
-   - `ken_activation_v1_cstack_pop(activation, tag: u64, out: *mut u64,
+   - `ken_activation_v1_cstack_pop(services, tag: u64, out: *mut u64,
      n: u64) -> i64` fails closed unless the top tag and n match, then
      copies out and truncates.
-   Growth is amortised doubling; growth failure returns the activation
-   capacity error reported by `ken_activation_v1_finish_capacity_failure`.
-   Pop with no record, or mismatched, returns a distinct error code.
-   Tags are keyed on the static resume point (origin, checked frame id,
-   site), never dynamic contents. **Open premise, confirm first:** the
-   activation handle is in scope at A, C, D, F and the carried return;
-   if threading it in is needed, return to the Architect (not a stop).
+   Null services, field or out-pointer returns `KEN_ACTIVATION_ERR_NULL`;
+   an empty or mismatched pop returns a distinct negative error (the -1
+   trap in generated code). Growth uses `Vec::try_reserve`, never a
+   bare push. On failure, record the issuer terminal fault
+   `Capacity(CapacityExhaustedV1 { scope: Invocation, resource:
+   ControlStackWords, .. })` and return `CAPACITY_EXHAUSTED_STATUS_V1`,
+   checking an existing `terminal_fault()` first, as
+   `ken_selected_call_v1_issue` does. Generated code branches on the
+   status as `branch_on_selected_call_status` does. Imports are declared
+   beside `ken_selected_call_v1_issue` and the three symbols registered
+   in `new_jit_module`. Add the additive `CapacityResourceV1::
+   ControlStackWords`, wire code 7, in the encoder and decoder
+   (`effect_wire.rs`); a test pinning 7 as invalid moves to 8. No spec
+   text changes. Tags are keyed on the static resume point (origin,
+   checked frame id, site), never dynamic contents.
 4. **Reclamation:** pop truncates, so live capacity is bounded by peak
    live depth; destroy frees the rest.
 5. **The other five census keys** (1935, 1022, 1216, 1883, 970): record
@@ -147,7 +162,9 @@ an activation-scoped control stack (Deliverable 3).
   overflows the machine stack at base: record pass or fail and
   allocation behaviour. Provision no thread stack (stated-stacks).
 - **G5 (measured).** A depth-one push/pop loop of 10^5 iterations
-  finishes with peak stack depth 1 and no capacity failure.
+  finishes with peak stack depth 1 and no capacity failure; a forced
+  `try_reserve` failure yields `CAPACITY_EXHAUSTED_STATUS_V1` with
+  resource `ControlStackWords` through the issuer, not a process abort.
 - Revert restores the base behaviour at one G1 consumer; restore
   byte-identically. Named targets pass; Full CI green on the exact
   candidate.
