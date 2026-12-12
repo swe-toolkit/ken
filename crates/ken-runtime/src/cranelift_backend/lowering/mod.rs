@@ -1155,10 +1155,18 @@ struct ArtifactHelpers<'h> {
     seed_material: &'h seed_material::SeedMaterial,
     host_dispatch: Option<FuncId>,
     selected_call_issue: FuncId,
+    control_stack: ControlStackHelpers<FuncId>,
     record_region_capacity: FuncId,
     selected_call_consume: FuncId,
     native_int: &'h crate::native_int_clif::NativeIntLocalFuncs,
     boundary_value_abi: &'h crate::boundary_value_clif::BoundaryLocalFuncs,
+}
+
+#[derive(Clone, Copy)]
+struct ControlStackHelpers<Ref> {
+    push: Ref,
+    top: Ref,
+    pop: Ref,
 }
 
 impl ArtifactHelpers<'_> {
@@ -1183,6 +1191,11 @@ impl ArtifactHelpers<'_> {
                 .host_dispatch
                 .map(|id| module.declare_func_in_func(id, func)),
             selected_call_issue: Some(module.declare_func_in_func(self.selected_call_issue, func)),
+            control_stack: Some(ControlStackHelpers {
+                push: module.declare_func_in_func(self.control_stack.push, func),
+                top: module.declare_func_in_func(self.control_stack.top, func),
+                pop: module.declare_func_in_func(self.control_stack.pop, func),
+            }),
             record_region_capacity: Some(
                 module.declare_func_in_func(self.record_region_capacity, func),
             ),
@@ -1409,6 +1422,7 @@ struct FunctionLocalRefs {
     host_dispatch: Option<FuncRef>,
     /// Checked imported FFI helpers, resolved per generated function.
     selected_call_issue: Option<FuncRef>,
+    control_stack: Option<ControlStackHelpers<FuncRef>>,
     record_region_capacity: Option<FuncRef>,
     selected_call_consume: Option<FuncRef>,
     host_dispatch_context: Option<cranelift_codegen::ir::Value>,

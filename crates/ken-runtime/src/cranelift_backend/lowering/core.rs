@@ -3052,6 +3052,19 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     let selected_call_issue = module
         .declare_function("ken_selected_call_v1_issue", Linkage::Import, &ticket_sig)
         .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))?;
+    let pointer = module.target_config().pointer_type();
+    let mut declare_control_stack = |name, params: &[types::Type]| {
+        let mut signature = module.make_signature();
+        signature.params.extend(params.iter().copied().map(AbiParam::new));
+        signature.returns.push(AbiParam::new(types::I64));
+        module.declare_function(name, Linkage::Import, &signature)
+            .map_err(|err| backend_module(LoweringCause::Backend, err.to_string()))
+    };
+    let control_stack = super::ControlStackHelpers {
+        push: declare_control_stack("ken_activation_v1_cstack_push", &[pointer, types::I64, pointer, types::I64])?,
+        top: declare_control_stack("ken_activation_v1_cstack_top", &[pointer, pointer, pointer])?,
+        pop: declare_control_stack("ken_activation_v1_cstack_pop", &[pointer, types::I64, pointer, types::I64])?,
+    };
     let mut region_capacity_sig = module.make_signature();
     region_capacity_sig
         .params
@@ -3130,6 +3143,7 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
         seed_material: &seed_material,
         host_dispatch,
         selected_call_issue,
+        control_stack,
         record_region_capacity,
         selected_call_consume,
         native_int: &native_int,

@@ -759,7 +759,7 @@ fn capacity_scope_resource_is_valid(
     use crate::{CapacityResourceV1 as Resource, CapacityScopeV1 as Scope};
     match (scope, resource) {
         (Scope::Runtime, Resource::InvocationEpochs)
-        | (Scope::Invocation, Resource::EventGenerations | Resource::LivePendingSlots)
+        | (Scope::Invocation, Resource::EventGenerations | Resource::LivePendingSlots | Resource::ControlStackWords)
         | (
             Scope::Invocation | Scope::Persistent,
             Resource::Nodes | Resource::Words | Resource::DataBytes | Resource::NativeIntLimbs,
@@ -827,6 +827,7 @@ pub fn encode_linked_effect_trace(
                     crate::CapacityResourceV1::Words => 4,
                     crate::CapacityResourceV1::DataBytes => 5,
                     crate::CapacityResourceV1::NativeIntLimbs => 6,
+                    crate::CapacityResourceV1::ControlStackWords => 7,
                 },
             );
             out.extend_from_slice(&failure.limit.to_le_bytes());
@@ -1598,6 +1599,7 @@ pub fn decode_linked_effect_trace(bytes: &[u8]) -> Result<LinkedEffectTrace, Eff
                 4 => crate::CapacityResourceV1::Words,
                 5 => crate::CapacityResourceV1::DataBytes,
                 6 => crate::CapacityResourceV1::NativeIntLimbs,
+                7 => crate::CapacityResourceV1::ControlStackWords,
                 _ => return Err(EffectTraceWireError),
             };
             if !capacity_scope_resource_is_valid(scope, resource) {
@@ -1853,7 +1855,7 @@ mod tests {
         let encoded = encode_linked_effect_trace(&trace).expect("typed capacity encodes");
         assert_eq!(decode_linked_effect_trace(&encoded).unwrap(), trace);
         let tag_at = MAGIC.len() + 8 + 32 + 32 + 8;
-        for (offset, replacement) in [(tag_at, 0xff), (tag_at + 1, 1), (tag_at + 2, 1)] {
+        for (offset, replacement) in [(tag_at, 0xff), (tag_at + 1, 1), (tag_at + 2, 1), (tag_at + 2, 8)] {
             let mut malformed = encoded.clone();
             malformed[offset] = replacement;
             assert_eq!(
@@ -1874,6 +1876,21 @@ mod tests {
             decode_linked_effect_trace(&wrong_status),
             Err(EffectTraceWireError)
         );
+        let mut control_stack = trace.clone();
+        control_stack.terminal_error = Some(crate::TerminalErrorV1::CapacityExhausted(
+            crate::CapacityExhaustedV1 {
+                scope: crate::CapacityScopeV1::Invocation,
+                resource: crate::CapacityResourceV1::ControlStackWords,
+                ..failure
+            },
+        ));
+        let mut stack_wire = encode_linked_effect_trace(&control_stack).unwrap();
+        assert_eq!(stack_wire[tag_at + 2], 7);
+        assert_eq!(decode_linked_effect_trace(&stack_wire).unwrap(), control_stack);
+        for wrong_scope in [0, 2] {
+            stack_wire[tag_at + 1] = wrong_scope;
+            assert_eq!(decode_linked_effect_trace(&stack_wire), Err(EffectTraceWireError));
+        }
         let mut inconsistent = trace;
         inconsistent.terminal_value = -8;
         assert_eq!(

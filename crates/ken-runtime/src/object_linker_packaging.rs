@@ -348,7 +348,8 @@ fn capacity_failure_matches_profile(
                 Resource::Words => (region.words as u128, word_max),
                 Resource::DataBytes => (region.data_bytes as u128, isize::MAX as u128),
                 Resource::NativeIntLimbs => (region.native_int_limbs as u128, word_max),
-                Resource::InvocationEpochs | Resource::EventGenerations | Resource::LivePendingSlots => return false,
+                Resource::InvocationEpochs | Resource::EventGenerations | Resource::LivePendingSlots
+                | Resource::ControlStackWords => return false,
             }
         }
         _ => return false,
