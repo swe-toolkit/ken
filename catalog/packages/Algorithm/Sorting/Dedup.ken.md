@@ -46,7 +46,7 @@ so with an equivalence the whole first element of each run survives, and
 equivalent elements in separate runs both survive.
 
 ```ken
-import Core.Classes.LawfulClasses (bool_and)
+import Core.Classes.LawfulClasses (bool_and, bool_false_of_not_true)
 
 import Core.Logic.Conjunction (And, and_intro, and_fst, and_snd)
 
@@ -121,57 +121,8 @@ theorem dedup_example_first_pair
 The four laws of §3.9 appear below in the spec's order, each followed by the
 private development it rests on. Every induction is on the input, with the
 last kept element generalized, because `dedup_after` changes that element as
-it recurses.
-
-### Splitting on the last kept element
-
-A proof about `dedup_after a eq last (Cons a y rest)` must consider both
-results of `eq last y`. A dependent `match` on `eq last y` does not help when
-the goal reaches that test only by unfolding `dedup_after`, because the match
-refines only occurrences written as `eq last y`. `after_cases` therefore
-restates one step of `dedup_after` as `pick` applied to the test's result,
-and `pick_cases` splits on that result as a Bool variable. Each branch gets
-the outcome of the test as an equation.
-
-`bool_refl` supplies those equations. It is a named lemma because an inline
-`Refl` in a match branch's argument position is rejected.
-
-```ken
-fn pick (a : Type) (t : List a) (f : List a) (b : Bool) : List a =
-  match b {
-    True ↦ t;
-    False ↦ f
-  }
-
-theorem pick_cases
-      (a : Type) (t : List a) (f : List a) (motive : List a → Omega) (b : Bool)
-    : (Equal Bool b True → motive t) → (Equal Bool b False → motive f) → motive (pick a t f b) =
-  match b {
-    True ↦ λon_t. λon_f. on_t (bool_refl True);
-    False ↦ λon_t. λon_f. on_f (bool_refl False)
-  }
-
-theorem after_cases
-      (a : Type)
-      (eq : a → a → Bool)
-      (last : a)
-      (y : a)
-      (rest : List a)
-      (motive : List a → Omega)
-      (on_same : Equal Bool (eq last y) True → motive (dedup_after a eq last rest))
-      (on_fresh : Equal Bool (eq last y) False → motive (Cons a y (dedup_after a eq y rest)))
-    : motive (dedup_after a eq last (Cons a y rest)) =
-  pick_cases
-    a
-    (dedup_after a eq last rest)
-    (Cons a y (dedup_after a eq y rest))
-    motive
-    (eq last y)
-    on_same
-    on_fresh
-
-theorem bool_refl (b : Bool) : Equal Bool b b = Refl
-```
+it recurses. The step split `after_cases`, which the proofs of laws 2 to 4
+use, and the general Bool lemmas follow the four laws.
 
 ### The output is a subsequence
 
@@ -1075,7 +1026,7 @@ theorem after_none_back_below
                   (sorted_skip_second a le transitive last y rest sorted))
               (λfresh.
                 let y_back =
-                  false_of_not_true
+                  bool_false_of_not_true
                     (le y p)
                     (λy_before.
                       bool_true_false_absurd
@@ -1159,7 +1110,66 @@ theorem sorted_skip_second
             (Cons a r more)
             (sorted_tail a le p (Cons a q (Cons a r more)) sorted))
   }
+```
 
+### Splitting on the last kept element
+
+A proof about `dedup_after a eq last (Cons a y rest)` must consider both
+results of `eq last y`. A dependent `match` on `eq last y` does not help when
+the goal reaches that test only by unfolding `dedup_after`, because the match
+refines only occurrences written as `eq last y`. `after_cases` therefore
+restates one step of `dedup_after` as `pick` applied to the test's result,
+and `pick_cases` splits on that result as a Bool variable. Each branch gets
+the outcome of the test as an equation.
+
+`bool_refl` supplies those equations. It is a named lemma because an inline
+`Refl` in a match branch's argument position is rejected.
+
+```ken
+fn pick (a : Type) (t : List a) (f : List a) (b : Bool) : List a =
+  match b {
+    True ↦ t;
+    False ↦ f
+  }
+
+theorem pick_cases
+      (a : Type) (t : List a) (f : List a) (motive : List a → Omega) (b : Bool)
+    : (Equal Bool b True → motive t) → (Equal Bool b False → motive f) → motive (pick a t f b) =
+  match b {
+    True ↦ λon_t. λon_f. on_t (bool_refl True);
+    False ↦ λon_t. λon_f. on_f (bool_refl False)
+  }
+
+theorem after_cases
+      (a : Type)
+      (eq : a → a → Bool)
+      (last : a)
+      (y : a)
+      (rest : List a)
+      (motive : List a → Omega)
+      (on_same : Equal Bool (eq last y) True → motive (dedup_after a eq last rest))
+      (on_fresh : Equal Bool (eq last y) False → motive (Cons a y (dedup_after a eq y rest)))
+    : motive (dedup_after a eq last (Cons a y rest)) =
+  pick_cases
+    a
+    (dedup_after a eq last rest)
+    (Cons a y (dedup_after a eq y rest))
+    motive
+    (eq last y)
+    on_same
+    on_fresh
+
+theorem bool_refl (b : Bool) : Equal Bool b b = Refl
+```
+
+### Bool lemmas
+
+The last fence holds the general Bool facts the proofs use.
+`eq_from_ord_false_back` reads the `false_back` hypothesis off the
+conjunction in `eq_from_ord`; the others relate `bool_and` to its operands and
+derive `Bottom` from a Bool that is both True and False.
+
+```ken
 theorem eq_from_ord_false_back
       (a : Type)
       (le : a → a → Bool)
@@ -1184,12 +1194,6 @@ theorem bool_and_false_right
   match p {
     True ↦ λhq. hq;
     False ↦ λhq. bool_refl False
-  }
-
-theorem false_of_not_true (b : Bool) : (Equal Bool b True → Bottom) → Equal Bool b False =
-  match b {
-    True ↦ λnot_true. absurd (not_true (bool_refl True));
-    False ↦ λnot_true. bool_refl False
   }
 
 theorem bool_true_false_absurd
@@ -1220,8 +1224,10 @@ input position, so a client gets an exact selection, not a selection up to
 
 **Local Bool and sortedness lemmas.** `bool_refl`, the Bool lemmas and
 `sorted_head`, `sorted_tail` and `sorted_skip_second` are small private
-helpers. `Derived` exports no equivalent at these types, and the frame rules
-out a `Derived` change.
+helpers. Neither `Core` nor `Derived` exports an equivalent at these types,
+and the frame rules out a `Derived` change. Where a public lemma exists, the
+package imports it: `bool_false_of_not_true` comes from
+`Core.Classes.LawfulClasses`.
 
 ## References
 
@@ -1257,7 +1263,8 @@ out a `Derived` change.
    proofs also use `list_elem_head` and `list_elem_later` from `Derived`,
    `and_intro`, `and_fst` and `and_snd`, `Or` with `Inl` and `Inr` from
    `Core.Logic.Or`, `cong` and `sym` from `Core.Logic.Transport`, and
-   `bool_and` from `Core.Classes.LawfulClasses`. There is no dependency on
+   `bool_and` and `bool_false_of_not_true` from
+   `Core.Classes.LawfulClasses`. There is no dependency on
    `Algorithm.Sorting.MergeSort`.
 5. **`trusted_base()` delta.** **Zero.** The entry declares no postulate,
    `Axiom`, foreign declaration or primitive, and loading it leaves the
