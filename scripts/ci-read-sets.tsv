@@ -229,6 +229,8 @@ crates/ken-elaborator/src/r_layer_tests/kenfmt_b3_layout.rs	conformance/surface/
 crates/ken-elaborator/src/r_layer_tests/let4_multi_binding.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/seal2_tests/catalog.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/tests/cat1_lawful_functors_package.rs	catalog/packages/Core/Classes/LawfulFunctors.ken.md	ken-elaborator::cat1_lawful_functors_package
+crates/ken-elaborator/tests/cat_algorithm_sorting_dedup.rs	catalog/packages/	ken-elaborator::cat_algorithm_sorting_dedup
+crates/ken-elaborator/tests/cat_algorithm_sorting_dedup.rs	conformance/stdlib/collections/seed-dedup-adjacent.md	ken-elaborator::cat_algorithm_sorting_dedup
 crates/ken-elaborator/tests/cat_and_sorted_prelude_move.rs	catalog/packages/	ken-elaborator::cat_and_sorted_prelude_move
 crates/ken-elaborator/tests/cat_application_atom_if_census.rs	catalog/packages/	ken-elaborator::cat_application_atom_if_census
 crates/ken-elaborator/tests/cat_application_service_visible_text.rs	catalog/packages/	ken-elaborator::cat_application_service_visible_text
