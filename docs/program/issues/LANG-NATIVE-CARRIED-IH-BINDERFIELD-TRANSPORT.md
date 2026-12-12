@@ -32,7 +32,7 @@ an activation-scoped control stack (Deliverable 3).
   paths or 12 new discovery seeds. Both are ruled out.
 - **What survives from NONTAIL and AGG.** The route decision (the
   `returns` computation at `core.rs:16667-16668` and the comparison at
-  `:16885-16886`, as SCRUTINEE-PENDING amends them), the
+  `:16885-16886`), the
   pending-eliminator sets, AGG's generated-entry access shape, and the
   791 and 1704 targets.
 - **What is retired.** The recursor unit's function definition, the
@@ -152,9 +152,10 @@ an activation-scoped control stack (Deliverable 3).
   `ClosureArgumentWorker` or `ClosureArgumentTarget` fact under a
   carried key reaches it and the `Ok(Vec::new())` mutant reddens it;
   report that as a return, not a stop.
-- **G3.** NONTAIL rows P2, P9, px and DrainK, SCRUTINEE-PENDING's F1 and
-  F2, and its 19 controls: native output equals `ken run`, or the
-  refusal SCRUTINEE-PENDING landed. **Site column:** for each row,
+- **G3.** NONTAIL rows P2, P9, px and DrainK, and SCRUTINEE-PENDING's
+  unchanged controls: native output equals `ken run`. Its 16 F1 and F2
+  probes and its moved controls `v1_nowrap`, `v3_fresh_leaf` and
+  `n14_pair` refuse with the SCRUTINEE-PENDING text. **Site column:** for each row,
   record which of A, C, D and F it reaches under the candidate (a
   scratch counter suffices). If no row reaches A, or none reaches D,
   list that site as an unexercised residual in the handoff; not a stop.
@@ -171,10 +172,10 @@ an activation-scoped control stack (Deliverable 3).
 
 ## Sequencing
 
-SCRUTINEE-PENDING lands first: it edits the route comparison R2 keeps.
-Build may start on `bb1ba71cf`; the candidate rebases onto
-SCRUTINEE-PENDING's landing before QA, so one pass converts every call
-site, including those F1 newly reaches.
+SCRUTINEE-PENDING lands first: it adds the planner refusal in
+`carried_recursor.rs` that R2's carried path must keep. Build may start
+on `bb1ba71cf`; the candidate rebases onto SCRUTINEE-PENDING's landing
+before QA.
 
 ## Stop conditions
 

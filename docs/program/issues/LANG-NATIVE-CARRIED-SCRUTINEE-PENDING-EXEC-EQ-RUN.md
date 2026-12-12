@@ -7,9 +7,9 @@ size: M
 tier: T1
 gate: architect
 depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL]
-blocks: []
+blocks: [LANG-NATIVE-CARRIED-RECURSIVE-SCRUTINEE-LOWERING]
 github: null
-origin: "Adversary F1/F2 evt_2mbmesqdknx3r (population corrected evt_70ehatfwfyj2v) on NONTAIL 353a98dc3. F1 introduced by that merge; F2 pre-existing. Steward-framed, 2026-12-12."
+origin: "Adversary F1/F2 evt_2mbmesqdknx3r (population corrected evt_70ehatfwfyj2v) on NONTAIL 353a98dc3. F1 introduced by that merge; F2 pre-existing. Steward-framed, 2026-12-12. D0 Outcome 2 ruled evt_4h1dse0hx4ja3; stop 1 evt_3sywg3h9ya9xn re-ruled evt_hqmzzxm5jzwc (refusal keyed on CheckedRecursiveInvocation in a scrutinee; G2 recut)."
 ---
 
 # Scrutinee pendings on a carried recursor: exec = run
@@ -63,27 +63,59 @@ fn f (m : M) : Nat = match m { Leaf n |-> n; Wrap u |-> match f u { Zero |-> Zer
 
 ## Deliverable
 
-AC-0 with the Architect first: name the route each F1 and F2 probe takes,
-then rule refusal or lowering per class. Fail-closed refusal is
-acceptable; lowering is preferred where the Architect rules it in scope
-for an M. Then the change.
+Refuse at the planner, in `carried_recursor.rs` only, starting from
+WIP `628a319bb` (Architect `evt_hqmzzxm5jzwc`, replacing
+`evt_4h1dse0hx4ja3` steps 1-5). D0 came back Outcome 2 (a call route),
+and no planner-time key separates the failing programs from three
+passing ones: the split is dynamic.
+
+1. Delete the IH-slot scrutinee refusal. `CheckedComputationalIHInvocation`
+   scrutinees return to base behaviour.
+2. `IhUses` carries `non_tail: BTreeSet<u64>` and
+   `recursive_scrutinee: bool`: a `CheckedRecursiveInvocation` evaluated
+   anywhere inside an `If`, `Match` or `ComputationalMatch` scrutinee of
+   the method body.
+3. In `collect_non_tail_ih_slots`, `CheckedRecursiveInvocation` gets its
+   own arm (set `recursive_scrutinee` when `in_scrutinee`, then walk its
+   body); the `Call { callee: Var }` arm inserts into `non_tail` only;
+   the scrutinee threading of `628a319bb` stays, so a nested
+   `match g (f u)` is caught.
+4. The candidate loop refuses with `unsupported(LoweringCause::Fragment,
+   "CarriedSelfResumption", ...)` and the ruled text ("a recursive
+   invocation (CheckedRecursiveInvocation) is evaluated inside a match or
+   if scrutinee of a carried-recursor method; carried lowering does not
+   support that re-entry"), before the `non_tail` test so F2 (empty
+   `non_tail`) also refuses. Key on the node kind, never on the callee's
+   `DeclarationRef` spelling.
+
+Correct lowering is the successor
+`LANG-NATIVE-CARRIED-RECURSIVE-SCRUTINEE-LOWERING`.
 
 ## Acceptance
 
-- **AC-1.** Each of the ten F1 and six F2 probes either native-builds
-  with exec = run on both runs (no argument, and argument `x`), or
-  refuses at native-build with a named diagnostic and no artifact. On
-  `353a98dc3` each builds and differs, so the receipt names both
-  results per probe.
-- **AC-2.** The 19 control probes (base-parity members) and
-  NONTAIL's own rows (P2, P9, px, DrainK) still native-build with exec = run.
-- **AC-3.** Reverting the change restores at least one F1 miscompile;
-  restore byte-identically. Named targets pass; Full CI green on the
-  exact candidate.
+- **G1.** All 16 F1 and F2 probes, `u1_bool_suc` included, refuse with
+  the step 4 text and write no artifact.
+- **G2, moved.** `v1_nowrap`, `v3_fresh_leaf` and `n14_pair` are
+  expected to refuse with the same text: their shape is identical to a
+  miscompiling program, and they pass at base only on dynamic grounds.
+  They are the successor's recovery set.
+- **G2, unchanged.** Every other control has object bytes identical to
+  `bb1ba71cf`: `m3_flat n1 n3 n4 n7 n8 n11 n12 n13 n15 n16 n18 w4`, and
+  NONTAIL's rows P2, P9, DrainK_eof, DrainK_fuel1, px_argv, px_live,
+  px_null and px_smoke (not yet run; required).
+- **Mutation.** Delete `used.recursive_scrutinee = true;`: all 16 F1/F2
+  probes build again with rc 0 and G1 turns red; restore
+  byte-identically. Named targets pass; Full CI green on the exact
+  candidate.
 
 ## Stop conditions
 
-- The route analysis shows F2 needs a base-lowering redesign beyond an
-  M: refuse F2 by name in this node and return the lowering to the
-  Architect as a successor.
-- Any control probe or NONTAIL row would have to refuse.
+- Any control outside the moved three refuses or changes bytes.
+- An existing targeted suite test of the touched crate newly refuses.
+
+## Symptom inventory
+
+1. The refusal was keyed on an IH-slot `Var` call in a scrutinee, but
+   the miscompile is a `CheckedRecursiveInvocation` self-call in a
+   scrutinee (16/16 F1/F2 dumps); it is now keyed on that node kind
+   (stop 1, `evt_3sywg3h9ya9xn`; re-ruling `evt_hqmzzxm5jzwc`).
