@@ -787,6 +787,7 @@ crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborat
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc6b_path_posix_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc7_argparse_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_cc8_env_config_decoder_acceptance
+crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_classes_ord_bytes
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_console_text_laws
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_deque_acceptance
 crates/ken-elaborator/tests/support/catalog_or.rs	catalog/packages/	ken-elaborator::cat_derived_filter_membership_law
