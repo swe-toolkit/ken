@@ -151,9 +151,18 @@ impl StaticTransitionPlan<'_> {
                 // retain their depth without treating their uses as candidates.
                 let (same_frame_slots, lifted_slots) =
                     slot_template_ids.split_at(case.recursive_positions.len());
-                let mut used = BTreeSet::new();
-                collect_non_tail_ih_slots(body, same_frame_slots, lifted_slots.len(), false, &mut used)?;
-                if !used.is_empty() {
+                let mut used = IhUses::default();
+                collect_non_tail_ih_slots(body, same_frame_slots, lifted_slots.len(), false, false, &mut used)?;
+                if used.recursive_scrutinee {
+                    return Err(super::unsupported(
+                        super::LoweringCause::Fragment,
+                        "CarriedSelfResumption",
+                        "a recursive invocation (CheckedRecursiveInvocation) is evaluated inside a \
+                         match or if scrutinee of a carried-recursor method; carried lowering does \
+                         not support that re-entry".to_string(),
+                    ));
+                }
+                if !used.non_tail.is_empty() {
                     let mut distinct = BTreeSet::new();
                     for (&slot, &position) in same_frame_slots.iter().zip(&case.recursive_positions) {
                         let template = oriented.computational_ih_slot(slot).ok_or_else(|| {
@@ -195,28 +204,47 @@ impl StaticTransitionPlan<'_> {
     }
 }
 
+#[derive(Default)]
+struct IhUses {
+    non_tail: BTreeSet<u64>,
+    /// A CheckedRecursiveInvocation evaluated anywhere inside an If, Match or
+    /// ComputationalMatch scrutinee of this method body. Its native re-entry
+    /// under carried lowering faults or misroutes (SCRUTINEE-PENDING build
+    /// evidence, 16/16 F1/F2), so the planner refuses the method.
+    recursive_scrutinee: bool,
+}
+
 fn collect_non_tail_ih_slots(
     expr: &RuntimeExpr,
     slots: &[u64],
     nested_binders: usize,
     pending: bool,
-    used: &mut BTreeSet<u64>,
+    in_scrutinee: bool,
+    used: &mut IhUses,
 ) -> Result<(), CraneliftBackendError> {
     // The recursive IHs are the innermost binders and their source slot run
     // is in recursive-position order; the environment uses de Bruijn order.
-    let child = |expr, added, pending, used: &mut BTreeSet<u64>| {
+    let walk = |expr: &RuntimeExpr, added: usize, pending: bool, in_scrutinee: bool, used: &mut IhUses| {
         let depth = nested_binders.checked_add(added).ok_or_else(|| {
             planner_error("carried recursor binder depth overflow")
         })?;
-        collect_non_tail_ih_slots(expr, slots, depth, pending, used)
+        collect_non_tail_ih_slots(expr, slots, depth, pending, in_scrutinee, used)
+    };
+    let child = |expr: &RuntimeExpr, added: usize, pending: bool, used: &mut IhUses| {
+        walk(expr, added, pending, in_scrutinee, used)
     };
     match expr {
         RuntimeExpr::CheckedBracketFinalizer { body, .. }
         | RuntimeExpr::CheckedJoinSite { body, .. }
         | RuntimeExpr::CheckedSubcontinuationFrame { body, .. }
-        | RuntimeExpr::CheckedRecursiveInvocation { body, .. }
         | RuntimeExpr::CheckedComputationalIHSlots { body, .. }
         | RuntimeExpr::CheckedComputationalIHInvocation { body, .. } => {
+            child(body, 0, pending, used)?;
+        }
+        RuntimeExpr::CheckedRecursiveInvocation { body, .. } => {
+            if in_scrutinee {
+                used.recursive_scrutinee = true;
+            }
             child(body, 0, pending, used)?;
         }
         RuntimeExpr::Call { callee, args } => {
@@ -226,7 +254,7 @@ fn collect_non_tail_ih_slots(
                         .checked_sub(nested_binders)
                         .and_then(|index| slots.iter().rev().nth(index))
                     {
-                        used.insert(*slot);
+                        used.non_tail.insert(*slot);
                     }
                 }
             }
@@ -245,18 +273,18 @@ fn collect_non_tail_ih_slots(
             child(body, 1, pending, used)?;
         }
         RuntimeExpr::If { scrutinee, then_expr, else_expr } => {
-            child(scrutinee, 0, true, used)?;
+            walk(scrutinee, 0, true, true, used)?;
             child(then_expr, 0, pending, used)?;
             child(else_expr, 0, pending, used)?;
         }
         RuntimeExpr::Match { scrutinee, cases, .. } => {
-            child(scrutinee, 0, true, used)?;
+            walk(scrutinee, 0, true, true, used)?;
             for case in cases {
                 child(&case.body, case.binders, pending, used)?;
             }
         }
         RuntimeExpr::ComputationalMatch { scrutinee, cases, .. } => {
-            child(scrutinee, 0, true, used)?;
+            walk(scrutinee, 0, true, true, used)?;
             for case in cases {
                 let binders = case.argument_binders.checked_add(case.ih_binder_count())
                     .ok_or_else(|| planner_error("carried recursor method binder count overflow"))?;
