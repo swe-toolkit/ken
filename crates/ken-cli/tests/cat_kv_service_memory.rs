@@ -19,6 +19,17 @@ use tempfile::TempDir;
 // readiness with three local service starts. Round twice that sample up
 // to a whole minute. This watchdog applies per start, not per test.
 const START: Duration = Duration::from_secs(480);
+// A restart also replays the log before `serving`. On one quiet local box,
+// sequential runs of the nine-record row (7110 octets, the largest log any
+// row restarts on) took 267-276 s against 171-178 s first readiness, about
+// 1.55x. The two red CI runners reached first readiness in 296 s and 310 s,
+// about 1.75x local, which puts this restart near 470-500 s, at START's
+// bound. Replay grows about linearly, roughly 9-10 s per 790-octet record
+// locally, so a row with a larger log needs its own measurement. Give a
+// restart START's margin over its slowest observed first readiness
+// (480/310, about 1.55x) on that 500 s estimate, rounded up to a whole
+// minute. A hung restart still fails at this bound.
+const RESTART: Duration = Duration::from_secs(780);
 // Watchdogs fail the row; a timeout is never an EOF, reset, or reply.
 const IO: Duration = Duration::from_secs(30);
 
@@ -158,9 +169,17 @@ impl Run {
     }
 
     fn start_in(root: Arc<TempDir>, size_limit: Option<libc::rlim_t>) -> Self {
+        Self::start_within(root, size_limit, START)
+    }
+
+    fn start_within(
+        root: Arc<TempDir>,
+        size_limit: Option<libc::rlim_t>,
+        watchdog: Duration,
+    ) -> Self {
         let start = Instant::now();
         let mut run = Self::spawn(root, size_limit);
-        let deadline = start + START;
+        let deadline = start + watchdog;
         while !run.log("stdout").lines().any(|line| line == "serving") {
             assert!(
                 run.try_wait().is_none() && Instant::now() < deadline,
@@ -171,7 +190,7 @@ impl Run {
             thread::sleep(Duration::from_millis(20));
         }
         eprintln!(
-            "kv_service readiness: {:?} (watchdog {START:?})",
+            "kv_service readiness: {:?} (watchdog {watchdog:?})",
             start.elapsed()
         );
         run
@@ -189,7 +208,7 @@ impl Run {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => panic!("remove the stopped service's socket: {e}"),
         }
-        Self::start_in(root, None)
+        Self::start_within(root, None, RESTART)
     }
 
     fn client(&self) -> Peer {
