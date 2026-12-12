@@ -17,5 +17,6 @@ ken-runtime = { path = "../ken-runtime" }
 num-bigint = "=0.4.6"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+ken-runtime = { path = "../ken-runtime", features = ["checked-ih-realization-observation"] }
 # Inspect STATX_* premise bits independently of the host mapper.
 rustix = { version = "=1.1.4", default-features = false, features = ["fs", "std"] }

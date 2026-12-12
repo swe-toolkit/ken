@@ -1216,6 +1216,9 @@ impl ArtifactHelpers<'_> {
             // two structs are separate types rather than one with a `reset()`.
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
+            carried_recursor_calls: BTreeMap::new(),
+            carried_recursor_body: None,
+            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             worker_templates: BTreeMap::new(),
@@ -1448,6 +1451,9 @@ struct FunctionLocalRefs {
     /// reaching an emitted call.
     boundary_carrier: Option<BoundaryCarrierRefs>,
     unit_calls: BTreeMap<StaticOriginId, units::DeclaredUnitCall>,
+    carried_recursor_calls: BTreeMap<super::planning::CarriedRecursorKey, units::DeclaredUnitCall>,
+    carried_recursor_body: Option<super::planning::CarriedRecursorKey>,
+    delegated_carried_recursors: BTreeSet<StaticOriginId>,
     /// **`D4`** -- this function's own static-worker call targets, keyed by
     /// exact body origin. Minted per generated function; a `FuncRef` here
     /// belongs to that function and is never copied to another.
@@ -3200,9 +3206,11 @@ pub(super) struct DeferredCarriedSelfResumption {
 
 /// One active carried computational elimination and its optional strict `Ret`
 /// sink. The sink is installed exactly once after the shared block is created.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct ActiveCarriedComputationalElimination {
     active_frame_origin: StaticOriginId,
+    checked_frame_id: Option<u64>,
+    entry_pending: Vec<PendingFrameKey>,
     header: Block,
     ret_sink: Option<ActiveCarriedComputationalRetSink>,
 }
@@ -3488,6 +3496,7 @@ struct Lowering<'a> {
     next_recursor_producer_origin: u64,
     next_continuation_activation: u64,
     next_continuation_cursor: u64,
+    next_invocation_return_boundary: u64,
     next_source_join: u64,
     next_source_predecessor: u64,
     live_source_continuations: usize,
@@ -11869,7 +11878,7 @@ fn active_recursor_frame<'a>(
         EliminatorFrame::Computational(_)
         | EliminatorFrame::Ordinary(_)
         | EliminatorFrame::PendingLet(_)
-        | EliminatorFrame::InvocationReturn => None,
+        | EliminatorFrame::InvocationReturn(_) => None,
     })
 }
 fn find_continuation_cursor<'a>(
@@ -11895,14 +11904,64 @@ fn active_context_contains_cursor(
             find_continuation_cursor(&candidate, cursor).is_some()
         })
 }
+/// Identity of one invocation-return boundary in this compilation. Copies of
+/// the same frame retain it; a newly installed return boundary never aliases it.
+/// It is not a source origin, a callable identity, or a serialized field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InvocationReturnBoundaryId(u64);
+
 #[derive(Clone, Copy)]
 enum EliminatorFrame<'a> {
     Computational(ComputationalEliminatorFrame<'a>),
     Ordinary(OrdinaryEliminatorFrame<'a>),
     PendingLet(PendingLetContinuationFrame<'a>),
-    InvocationReturn,
+    InvocationReturn(InvocationReturnBoundaryId),
     Active(ActiveContinuationFrame<'a>),
 }
+
+/// The identity-bearing slice used by carried recursion to test its return
+/// context. `Active` is a cursor over pending frames, not a pending frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingFrameKey {
+    Computational(StaticOriginId),
+    Ordinary(StaticOriginId),
+    PendingLet(StaticOriginId),
+    InvocationReturn(InvocationReturnBoundaryId),
+}
+
+/// Follow the cursor to its logical suffix, without treating the cursor as
+/// an identity in the pending sequence.
+fn carried_entry_pending(
+    frames: &[EliminatorFrame<'_>],
+    source_pending: &[EliminatorFrame<'_>],
+) -> Result<Vec<PendingFrameKey>, CraneliftBackendError> {
+    let mut pending = pending_frame_keys(&frames.iter().copied()
+        .filter(|frame| !matches!(frame, EliminatorFrame::Active(_)))
+        .collect::<Vec<_>>())?;
+    let suffix = active_recursor_frame(frames).map_or(source_pending, |active| active.pending);
+    pending.extend(pending_frame_keys(suffix)?);
+    Ok(pending)
+}
+
+fn pending_frame_keys(
+    frames: &[EliminatorFrame<'_>],
+) -> Result<Vec<PendingFrameKey>, CraneliftBackendError> {
+    frames.iter().copied().map(pending_frame_key).collect()
+}
+
+fn pending_frame_key(frame: EliminatorFrame<'_>) -> Result<PendingFrameKey, CraneliftBackendError> {
+    match frame {
+        EliminatorFrame::Computational(f) => Ok(PendingFrameKey::Computational(f.static_origin)),
+        EliminatorFrame::Ordinary(f) => Ok(PendingFrameKey::Ordinary(f.static_origin)),
+        EliminatorFrame::PendingLet(f) => Ok(PendingFrameKey::PendingLet(f.call_origin)),
+        EliminatorFrame::InvocationReturn(id) => Ok(PendingFrameKey::InvocationReturn(id)),
+        EliminatorFrame::Active(_) => Err(backend_module(
+            LoweringCause::PlannerInvariant,
+            "carried recursor pending identity met an Active frame".to_string(),
+        )),
+    }
+}
+
 /// The source-evaluation continuation above a recursive-IH invocation.  This
 /// is deliberately distinct from `EliminatorFrame`: source evaluation drains
 /// this owned chain before its terminal may resume the outer eliminator cursor.
@@ -12234,11 +12293,56 @@ fn record_checked_ih_fresh_result_route_active_edge(
     });
 }
 
+/// The checked match, constructor occurrence and field reported by the
+/// existing BinderField seal. No physical block number is an identity here.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CarriedBinderFieldSeal {
+    pub match_origin: u32,
+    pub construct_origin: u32,
+    pub field: usize,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static CARRIED_BINDER_FIELD_SEALS: std::cell::RefCell<Option<Vec<CarriedBinderFieldSeal>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_carried_binder_field_seals<T>(
+    f: impl FnOnce() -> T,
+) -> (T, Vec<CarriedBinderFieldSeal>) {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CARRIED_BINDER_FIELD_SEALS.with(|seals| seals.borrow_mut().take());
+        }
+    }
+    CARRIED_BINDER_FIELD_SEALS.with(|seals| {
+        assert!(seals.borrow().is_none(), "nested seal observation");
+        *seals.borrow_mut() = Some(Vec::new());
+    });
+    let _reset = Reset;
+    let output = f();
+    let seals = CARRIED_BINDER_FIELD_SEALS.with(|seals| seals.borrow_mut().take().unwrap());
+    (output, seals)
+}
+
 #[cfg(feature = "px8-ds-test-support")]
 pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_sealed_binder_field(
     frame_origin: StaticOriginId,
     token: SealedBinderFieldTrap,
 ) {
+    CARRIED_BINDER_FIELD_SEALS.with(|seals| {
+        if let Some(seals) = seals.borrow_mut().as_mut() {
+            seals.push(CarriedBinderFieldSeal {
+                match_origin: frame_origin.observation_ordinal(),
+                construct_origin: token.origin.observation_ordinal(),
+                field: token.field,
+            });
+        }
+    });
     if !FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(std::cell::Cell::get) {
         return;
     }
@@ -13233,6 +13337,14 @@ impl<'a> Lowering<'a> {
             .checked_add(1)
             .expect("compiler-private continuation activation exhausted");
         activation
+    }
+
+    fn mint_invocation_return_boundary(&mut self) -> InvocationReturnBoundaryId {
+        let id = self.next_invocation_return_boundary;
+        self.next_invocation_return_boundary = id
+            .checked_add(1)
+            .expect("compiler-private invocation-return identity exhausted");
+        InvocationReturnBoundaryId(id)
     }
 
     fn mint_continuation_cursor(&mut self) -> ContinuationCursorId {
@@ -14660,20 +14772,20 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::Ordinary(frame) => {
                 crate::compiler_private_ordinary_match_frame_fingerprint(frame.cases, frame.default)
             }
-            EliminatorFrame::InvocationReturn => crate::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1,
+            EliminatorFrame::InvocationReturn(_) => crate::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1,
             EliminatorFrame::PendingLet(_) | EliminatorFrame::Active(_) => return Ok(None),
         };
         let Some(plan) = &self.native_join_plan else {
             return Ok(None);
         };
-        if matches!(frame, EliminatorFrame::InvocationReturn) && self.active_join_site.is_some() {
+        if matches!(frame, EliminatorFrame::InvocationReturn(_)) && self.active_join_site.is_some() {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "NativeJoinPlanV1",
                 "distinguished root cannot consume an active match occurrence marker",
             ));
         }
         let matches = match frame {
-            EliminatorFrame::InvocationReturn => plan
+            EliminatorFrame::InvocationReturn(_) => plan
                 .sites
                 .iter()
                 .filter(|site| {
@@ -14717,14 +14829,14 @@ impl<'a> Lowering<'a> {
                     ));
                 }
                 if !self.consumed_join_sites.insert(site.site_id)
-                    && !matches!(frame, EliminatorFrame::InvocationReturn)
+                    && !matches!(frame, EliminatorFrame::InvocationReturn(_))
                 {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "NativeJoinPlanV1",
                         "checked join occurrence was consumed twice",
                     ));
                 }
-                if !matches!(frame, EliminatorFrame::InvocationReturn) {
+                if !matches!(frame, EliminatorFrame::InvocationReturn(_)) {
                     self.active_join_site = None;
                 }
                 Ok(Some(site.clone()))

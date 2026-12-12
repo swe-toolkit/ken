@@ -1042,6 +1042,37 @@ impl StaticTransitionPlan<'_> {
         Ok(provenance.iter().copied().find(|owner| excluded.contains(owner)))
     }
 
+    /// Emission-scoped closure worker and call-target facts at an occurrence.
+    /// An interned target without a scope is ordinary source-call authority.
+    pub(super) fn closure_argument_owner_facts_at(
+        &self,
+        origin: StaticOriginId,
+        emission_owners: &[ContinuationEmissionOwner],
+    ) -> Result<Vec<(super::owner_keyed::OwnerKeyedFamily, ContinuationEmissionOwner)>, CraneliftBackendError> {
+        use super::owner_keyed::OwnerKeyedFamily;
+        let ClosureArgumentPlan {
+            specializations: _,
+            static_declarations: _,
+            static_callees: _,
+            unresolved: _,
+            targets,
+            workers,
+        } = &self.closure_arguments;
+        let mut facts = Vec::new();
+        for &emitter in emission_owners {
+            let ContinuationEmissionOwner::Predeclared(function) = emitter else { continue };
+            let Some(scope) = self.closure_argument_scope_of(function)? else { continue };
+            // The value in workers is the target, never the actual emitter.
+            if workers.contains_key(&(scope, origin)) {
+                facts.push((OwnerKeyedFamily::ClosureArgumentWorker, emitter));
+            }
+            if targets.contains_key(&(Some(scope), origin)) {
+                facts.push((OwnerKeyedFamily::ClosureArgumentTarget, emitter));
+            }
+        }
+        Ok(facts)
+    }
+
     /// The installed per-owner records are the boundary, not a list of IR
     /// shapes. The raw occurrence table itself remains source provenance.
     ///

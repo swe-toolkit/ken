@@ -314,6 +314,7 @@ fn run_dynamic_constructor_dispatch_fixture(
         next_recursor_producer_origin: 0,
         next_continuation_activation: 0,
         next_continuation_cursor: 0,
+        next_invocation_return_boundary: 0,
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
@@ -409,6 +410,9 @@ fn run_dynamic_constructor_dispatch_fixture(
             native_int_resolve: None,
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
+            carried_recursor_calls: BTreeMap::new(),
+            carried_recursor_body: None,
+            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             continuation_calls: BTreeMap::new(),
@@ -2382,6 +2386,7 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
         next_recursor_producer_origin: 0,
         next_continuation_activation: 0,
         next_continuation_cursor: 0,
+        next_invocation_return_boundary: 0,
         next_source_join: 0,
         next_source_predecessor: 0,
         live_source_continuations: 0,
@@ -2474,6 +2479,9 @@ pub(in crate::cranelift_backend::lowering) fn bare_carrier_test_lowering<'src>(
             native_int_resolve: None,
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
+            carried_recursor_calls: BTreeMap::new(),
+            carried_recursor_body: None,
+            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             continuation_calls: BTreeMap::new(),
@@ -7503,6 +7511,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
     let destination_entry = destination_builder.create_block();
     destination_builder.switch_to_block(destination_entry);
     bind_bare_test_trap_lane(&mut destination_compiler, &mut destination_builder);
+    let boundary = destination_compiler.mint_invocation_return_boundary();
     let destination_error =
         expect_lowering_rejection(destination_compiler.lower_computational_producer_expr(
             &mut destination_builder,
@@ -7511,7 +7520,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
                 static_origin: transport.destination_construct_origin(),
             },
             &[],
-            &[EliminatorFrame::InvocationReturn],
+            &[EliminatorFrame::InvocationReturn(boundary)],
         ));
     assert!(
         matches!(
@@ -7535,6 +7544,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
                     known: None,
                 }),
             )];
+            let boundary = compiler.mint_invocation_return_boundary();
             match compiler.lower_computational_producer_expr(
                 builder,
                 SourceOccurrence {
@@ -7542,7 +7552,7 @@ fn invocation_return_transport_selection_is_per_producer_in_production() {
                     static_origin: ordinary_origin,
                 },
                 &ordinary_env,
-                &[EliminatorFrame::InvocationReturn],
+                &[EliminatorFrame::InvocationReturn(boundary)],
             )? {
                 LoweringOperand::Carried(word) => Ok(word.word),
                 LoweringOperand::Residual(_) => Err(unsupported(LoweringCause::PlannerInvariant,

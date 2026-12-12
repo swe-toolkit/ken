@@ -6,6 +6,12 @@
 //! module; no logic, signature, or rename changes. No CLIF emission lives
 //! here. Depends only on `surface`.
 
+#[cfg(feature = "checked-ih-realization-observation")]
+pub use static_transition::{
+    CarriedBracketOwnerObservation, CarriedOwnerFactObservation, CarriedOwnerObservation,
+    with_carried_bracket_owner_observations, with_carried_owner_observations,
+};
+
 use crate::cranelift_backend::surface::LoweringCause;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -91,7 +97,7 @@ pub(in crate::cranelift_backend) use static_transition::{
     take_composed_return_forward_ret_population_mutation,
 };
 
-pub(super) use static_transition::build_static_continuation_fusion_plan;
+pub(super) use static_transition::{build_static_continuation_fusion_plan, CarriedRecursorKey};
 /// Fixture re-export so the lowering-side reconcile controls can plan a real
 /// checked-IH captured environment instead of duplicating its fixture.
 #[cfg(test)]

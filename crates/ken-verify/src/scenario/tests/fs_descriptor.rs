@@ -57,6 +57,93 @@ fn descriptor_scenario(mode: &str, body: &str, position: &str) -> Scenario {
     }
 }
 
+fn recut_owner_observations(scenario: &Scenario, key: (u32, u64), origins: &[u32]) -> Vec<ken_runtime::CarriedOwnerObservation> {
+    // Same compiler-stack baseline as execute_scenario_with_roots; the probe
+    // runs on the compiler thread and does not observe executed effects.
+    std::thread::scope(|scope| {
+        std::thread::Builder::new().stack_size(SCENARIO_COMPILER_STACK_BYTES)
+            .spawn_scoped(scope, || {
+                let roots = TwinRealRoots::create(&scenario.initial_filesystem).unwrap();
+                let (built, observations) = ken_runtime::with_carried_owner_observations(key, origins, || {
+                    ken_cli::build_native_program_with_roots(
+                        &scenario.entry.source,
+                        ken_cli::SourceFormat::Ken,
+                        &scenario.entry.catalog_roots,
+                        &scenario.entry.package_name,
+                        roots.artifacts(),
+                        scenario.boundary_resource_profile,
+                    )
+                });
+                built.expect("recut preserves the normal emitter");
+                assert!(!observations.is_empty(), "checked key disappeared: {key:?}");
+                observations
+            }).unwrap().join().unwrap()
+    })
+}
+
+fn assert_owner_fact(fact: &ken_runtime::CarriedOwnerFactObservation, family: &str, origin: u32, owner: u32) {
+    assert_eq!((fact.family.as_str(), fact.origin), (family, origin));
+    assert_eq!(fact.owner, format!("Predeclared(PredeclaredFunctionId({owner}))"));
+}
+
+/// Transition sentinel until bracket and closure facts can be reissued.
+/// MEASURED: first refusal 960/P3 and the independent bracket at 966/P3.
+/// CLAIMED: origin order, with neither fact lost from the eligibility walk.
+/// GAP: exact origins and owner IDs describe this fixture, not every body.
+#[test]
+fn carried_negative_length_owner_facts_keep_origin_order() {
+    assert_recut_bracket(&descriptor_scenario(WRITE, "invalid_length", "(sub_int 0 1)"), (793, 1), 960, 966, 3);
+}
+
+fn assert_recut_bracket(scenario: &Scenario, key: (u32, u64), first: u32, bracket: u32, owner: u32) {
+    for observed in recut_owner_observations(scenario, key, &[bracket]) {
+        assert_owner_fact(observed.first_refusal.as_ref().unwrap(), "BoundaryClosureEnvironment", first, owner);
+        let fact = observed.facts.iter().find(|fact| fact.family == "BracketSettlement" && fact.origin == bracket)
+            .expect("the coexisting bracket must feed eligibility independently");
+        assert_owner_fact(fact, "BracketSettlement", bracket, owner);
+    }
+}
+
+/// Same sentinel, exercised on each distinct checked settlement input.
+#[test]
+fn carried_width_and_readonly_brackets_keep_origin_order() {
+    for (mode, body, position) in [
+        (WRITE, "invalid_length", "18446744073709551616"),
+        (READ, "denied_length", "(sub_int 0 1)"),
+        (WRITE, "invalid_length", "9223372036854775808"),
+        (WRITE, "invalid_length", "18446744073709551615"),
+    ] {
+        assert_recut_bracket(&descriptor_scenario(mode, body, position), (793, 1), 960, 966, 3);
+    }
+}
+
+#[test]
+fn carried_host_max_shrink_brackets_keep_origin_order() {
+    let scenario = descriptor_scenario(WRITE, "max_length_then_shrink", "9223372036854775807");
+    assert_recut_bracket(&scenario, (1552, 4), 1721, 1727, 5);
+    assert_recut_bracket(&scenario, (1821, 1), 1988, 1994, 5);
+}
+
+/// Transition sentinel until the detached owner can be reissued.
+/// MEASURED: the accessor reports the detached result at 4918/P16, even
+/// though the first refusal is the lexical environment at 4912/P16.
+/// CLAIMED: the coexisting detached family participates in eligibility.
+/// GAP: the refusal alone would also hold if the detached family were omitted.
+#[test]
+fn carried_resize_owner_facts_include_detached_result() {
+    let scenario = descriptor_scenario(WRITE, "resize_sequence", "(sub_int 0 1)");
+    for observed in recut_owner_observations(&scenario, (4745, 1), &[4918]) {
+        let detached = observed.facts.iter().find(|fact| fact.family == "DetachedResultEdge")
+            .expect("the detached causal edge must feed eligibility independently");
+        assert_owner_fact(detached, "DetachedResultEdge", 4918, 16);
+        assert_owner_fact(observed.first_refusal.as_ref().unwrap(), "BoundaryClosureEnvironment", 4912, 16);
+        let bracket = observed.facts.iter().find(|fact| fact.family == "BracketSettlement")
+            .expect("the bracket and detached result must coexist");
+        assert_owner_fact(bracket, "BracketSettlement", 4918, 16);
+    }
+    assert_recut_bracket(&scenario, (3781, 9), 3952, 3958, 16);
+}
+
 fn subject(run: &CanonicalDifferentialRun) -> [Vec<u8>; 2] {
     [run.roots.interpreter(), run.roots.native()]
         .map(|root| std::fs::read(root.join("subject")).unwrap())

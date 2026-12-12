@@ -19,6 +19,9 @@ pub(in crate::cranelift_backend) use brackets::{
     BracketSettlement, BracketSettlementControlView, BracketSettlementId,
     BracketSettlementMode,
 };
+mod carried_recursor;
+mod owner_keyed;
+pub(in crate::cranelift_backend) use carried_recursor::CarriedRecursorKey;
 mod closure;
 mod closure_arguments;
 pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFamily, ClosureArgumentScope, PlannedClosureArgumentSpecialization};
@@ -63,6 +66,12 @@ pub(in crate::cranelift_backend) use returned_vis::{
     PendingVisFrameOwner, PendingVisFrameRegion, PendingVisRecordProtocol,
     PendingVisRelay, PendingVisRelayKey, PendingVisRelayResume, ResponseOwnerSettlement,
 };
+#[cfg(feature = "checked-ih-realization-observation")]
+pub use owner_keyed::{
+    CarriedBracketOwnerObservation, CarriedOwnerFactObservation, CarriedOwnerObservation,
+    with_carried_bracket_owner_observations, with_carried_owner_observations,
+};
+
 use crate::cranelift_backend::surface::LoweringCause;
 use returned_vis::PendingVisSettlements;
 mod selected_pending_calls;
@@ -575,6 +584,7 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     process_symbols: crate::NativeProcessSymbols,
     /// Read-only selected pending-call admission; no emitter reads it yet.
     selected_pending_calls: BTreeMap<StaticOriginId, selected_pending_calls::PendingCallAdmission>,
+    ineligible_carried_recursors: BTreeMap<CarriedRecursorKey, carried_recursor::CarriedRecursorIneligibility>,
     entries: Vec<StaticNodeId>,
     /// The exact `entry -> body_occurrence` pairing, one row per `entries` row
     /// and in the same order.

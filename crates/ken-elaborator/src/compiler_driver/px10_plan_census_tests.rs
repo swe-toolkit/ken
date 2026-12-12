@@ -243,7 +243,26 @@ fn px10_argv_alternative_writer_fixture_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_live_alternative_writer_fixture_emits_binder_field_artifacts() {
-    assert_artifacts_in_census_thread("px10_answer_live", LIVE_CHILD);
+    assert_retained_binder_field_seals("px10_answer_live", LIVE_CHILD, 791, 797);
+}
+
+/// Transition sentinel for NONTAIL: specialization-owned cases retain their
+/// inline seals until the continuation-unit planner can issue for this owner.
+/// MEASURED: emission succeeds and the existing seal arm reports all four
+/// checked field seats. CLAIMED: the returning-recursion change does not
+/// widen those field transfers. THE GAP: this observes the seal token, not
+/// runtime trap reachability; exact c868 object comparison is separate.
+fn assert_retained_binder_field_seals(
+    name: &'static str, source: &'static str, match_origin: u32, construct_origin: u32,
+) {
+    in_census_thread(name, move || {
+        let ((), seals) = ken_runtime::with_carried_binder_field_seals(|| {
+            assert_binder_field_artifacts(name, source);
+        });
+        assert_eq!(seals, [ken_runtime::CarriedBinderFieldSeal {
+            match_origin, construct_origin, field: 1,
+        }; 4]);
+    });
 }
 
 /// Promise class: durable invariant over these committed source fixtures.
@@ -420,7 +439,7 @@ fn px10_argv_below_process_gate_emits_binder_field_artifacts() {
 
 #[test]
 fn px10_g_erasure_argv_emits_binder_field_artifacts() {
-    assert_artifacts_in_census_thread("px10_g_erasure_argv", ARGV_ENV_PIPE);
+    assert_retained_binder_field_seals("px10_g_erasure_argv", ARGV_ENV_PIPE, 1704, 1710);
 }
 
 #[test]
