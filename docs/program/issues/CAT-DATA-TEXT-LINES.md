@@ -6,7 +6,7 @@ owner: foundation
 size: M
 tier: T2
 gate: architect
-depends_on: [SPEC-DATA-TEXT-LINES]
+depends_on: [SPEC-DATA-TEXT-LINES, LANG-KENFMT-SIGMA-CHAIN-BREAK]
 blocks: []
 github: null
 origin: "Operator 2026-12-11: verified coreutils is the next driving application (wc, head, sort, uniq). Catalog child of SPEC-DATA-TEXT-LINES. Foundation ring (L3) builds the component; the Ergo ring builds the `wc` and `head` clients on it. Steward-framed."
@@ -73,3 +73,12 @@ Checks: 4 fired: every reuse enabler is named above at its line on
 export. 3 fired: `catalog/packages/Data/Text/` on `1f8aa0a95` holds
 `Codec`, `StringBijection` and `StringKeys`, with no `Lines`; the only
 consumer is the spec seed.
+
+## Symptom inventory (Architect, §1a count 1)
+
+1. fence-11 Sigma component arguments at the chain nest under an opener
+   packed onto a deeper continuation line; formatter output fails the
+   capstone splay rule. Keyed on: the Sigma-chain fill layout.
+   (`evt_5st81t10gkzqs`.) Held at `c5e519bf6`; after
+   LANG-KENFMT-SIGMA-CHAIN-BREAK lands, run `ken fmt` on `Lines.ken.md`,
+   then delta QA.

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT
 title: "A static response argument whose free variable is a static closure value is refused by name under a closure-argument root. Make it build: substitute the static slot with its argument's run words in the response walk"
-status: draft
+status: ready
 owner: runtime
 size: L
 tier: T1
@@ -36,8 +36,9 @@ lands, and run natively.
   argument binds the n run words to W's frame inputs through `run_source`.
   Lowering builds the closure value from those words in the
   `lower_spliced_closure_captures` splice order (core.rs ~14219).
-- **Why this is a draft.** The refusal and its family exist only on AGG
-  slice 3, which is still in the ring.
+- **Base.** The refusal and its family land with AGG slice 3, routed at
+  exact `2d2e50140` (`dec_2cy29ybrcz1ca`). Build on that tip; rebase onto
+  main once it lands, before QA.
 
 ## Acceptance
 
