@@ -264,6 +264,67 @@ before QA.
   route-independent, with one standard representation at the carried
   return. Not this WP: it changes D0 row sources.
 - D stays an unexercised residual, as measured on `ae2a67766`.
+- **The transport arm (T) is a shape predicate.** The route authority
+  (`install_host_carried_recursors`, `carried_recursor.rs`) keeps a
+  key inline with `HostRouteNeedsOuterTransportOwner` when a wrapped
+  checked-IH transport reader sits in its case bodies, its source is
+  an enclosing eliminator E with the key in E's scrutinee, and
+  `source_result_origin != destination_body_origin`. The last
+  conjunct was fitted to 17 measured readers: 6 that fail on the host
+  route and 11 that run carried. Its successor is the strategy (a)
+  item above. Measured mechanism: on the host route the key's case
+  bodies lower under `[InvocationReturn]` (`core.rs:16830-16840`), the
+  reader (`checked_ih_transport_child`, `lowering/mod.rs:9778`)
+  executes, and `decode_residual_child`'s class check at
+  `residual.rs:199` receives a word whose class is not Record (m1
+  status -2019901). Inline, the same reader is lowered with the same
+  owner but not executed. That a result origin other than the
+  destination body is what routes the reader through the carried
+  return is inferred, not traced.
+- **A reader the arm misses fails closed.** In
+  `decode_residual_child` (`residual.rs:197-201`), the class check
+  (Record) and the tag check (1) run before any field read, and each
+  `require_i64` returns -1 from the emitting function. Source
+  constructors carry class Constructor, and source records keep tag id
+  0 from allocation (`boundary_value_clif.rs:1801`). Only a residual
+  record passes both checks. In every measured row the -1 reached the
+  process status. Propagation of that -1 from a callee function to
+  the process status is not traced in general.
+- **The residual arm (R) is absent.** No measured row fails at a
+  residual comparand. Residual store and slot selection key on
+  `defining_emission_owner`, which the host route does not change:
+  `lower_host_carried_recursor` replaces only the eliminators slice.
+  `missing_context_ordinals` is non-empty on keys that must stay
+  carried (region_capacity 1536 and 1730), so an arm keyed on it would
+  degrade them.
+- **The bracket arm (B) over-approximates.** It is the plan image of
+  `require_bracket_clause_on_stack` without that check's
+  `bracket_clause_body` and `clauses_inside` gating, so it can keep a
+  key inline that the lowering would accept. Across the 49 measured
+  rows it fires only on region_capacity key 1718.
+- **The keys degraded beyond the measured restoring sets have dead
+  readers.** sync_after_write and the two write_at rows degrade key
+  1248 (reader 1425), and set_length degrades keys 3309 (reader 3490)
+  and 4289 (reader 4466). Each reader is lowered on the host route but
+  not executed in those fixtures. Inline is the sound side.
+- **The validator shares its derivation with the route authority.**
+  `validate_host_carried_routes` (`core.rs:2962`) recomputes the (B)
+  and (T) comparands over the final host set and refuses with
+  `HostCarriedRouteMismatch`. It catches a route that changes after
+  the decision. It does not catch a comparand the authority misses;
+  the G3b consumer rows do.
+- **`origin_subtree` fails open on a missing occurrence.** The route
+  authority's subtree walk (`carried_recursor.rs`) follows semantic
+  children as `occurrence_subtree_contains` does and, like it, skips an
+  origin whose child lookup errs. A missing occurrence record shrinks
+  the body or scrutinee set, which can hide a (B) or (T) fact and
+  leave a key host-carried. The G3b consumer rows are the backstop.
+- **Evidence directory side effect.** During the build one run of the
+  px_live binary inside
+  `/workspaces/ken/tmp/fi-r2.1027/runroot/nontail/px_live` rewrote
+  that fixture's `PX10_READY_FILE`, and a scratch `art-d` directory
+  was created and removed there during D0. The directory is kept in
+  that disclosed state; later runs used copies.
 
 ## Symptom inventory (CARRIED-IH-A, §1a count 3)
 
