@@ -7,6 +7,8 @@
 //! text; these rows observe WHICH plan family refuses, which the text cannot
 //! show, the capture-run projection of the static formal their continuations
 //! carry, and the response and bracket rows each specialization is issued.
+//! RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT moves both past the static
+//! closure response family.
 
 #![cfg(target_os = "linux")]
 
@@ -26,16 +28,20 @@ const LSCA_REFUSAL: &str = concat!(
     "declaration, which a closure-argument specialization does not own"
 );
 
-/// The family a sentinel plan refuses in first once the continuation,
-/// response and aggregate families are issued per specialization: a static
-/// response argument that is a static closure value, whose run words are not
-/// substituted (Architect evt_3hd1fep6a14a5). The successor
-/// RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT removes it.
+/// The family a static response argument refuses in when its free variable is
+/// a static closure value whose run words do not bind to owner-frame inputs
+/// (Architect evt_3hd1fep6a14a5). RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT
+/// substitutes the run words, so neither sentinel refuses in it.
 const STATIC_CLOSURE_RESPONSE_FAMILY: &str = "responses.static_closure_response_arguments";
 
-/// The family the two-specialization fixture refuses in first: native
-/// lowering of a closure-argument specialization's continuations.
+/// The family the two-specialization fixture and line_service refuse in
+/// first: native lowering of a closure-argument specialization's
+/// continuations.
 const CONTINUATION_LOWERING_FAMILY: &str = "lowering.closure_argument_continuations";
+
+/// The family supervisor refuses in first once its static response
+/// arguments are substituted.
+const PRODUCER_ALTERNATIVE_FAMILY: &str = "aggregates.producer_alternative_sets";
 
 /// The families slice 1 re-issues, plus proof authorization, which reads
 /// them. Without the re-issue one of these refuses first.
@@ -50,7 +56,18 @@ const CONTINUATION_FAMILIES: [&str; 6] = [
     "continuations.contexts",
     "continuations.result_proof_authorization",
     "continuations.call_selector",
-    "lowering.closure_argument_continuations",
+    CONTINUATION_LOWERING_FAMILY,
+];
+
+/// The planner families among them: those the re-issue issues per
+/// specialization. Native lowering of the issued continuations is the wall
+/// after them, not one of them.
+const REISSUED_FAMILIES: [&str; 5] = [
+    CONTINUATION_FAMILIES[0],
+    CONTINUATION_FAMILIES[1],
+    CONTINUATION_FAMILIES[2],
+    CONTINUATION_FAMILIES[3],
+    CONTINUATION_FAMILIES[4],
 ];
 
 fn repository() -> PathBuf {
@@ -191,25 +208,30 @@ fn expected_run(run: &StaticFormalRunObservation) -> Vec<u32> {
     (start..start + run.arguments[index].1).collect()
 }
 
-fn assert_moved(example: &str) {
+fn assert_moved(example: &str, next: &str) {
     let reissued = build(example, false);
     assert!(
         reissued.refusal.contains(LSCA_REFUSAL),
         "{example}: {}",
         reissued.refusal
     );
+    assert!(
+        reissued.families.iter().all(|family| *family != STATIC_CLOSURE_RESPONSE_FAMILY),
+        "{example}: a static response argument refused as a static closure value: {:?}",
+        reissued.families
+    );
     let first = *reissued
         .families
         .first()
         .unwrap_or_else(|| panic!("{example}: no family refused: {}", reissued.refusal));
     assert_eq!(
-        first, STATIC_CLOSURE_RESPONSE_FAMILY,
+        first, next,
         "{example}: first refusing family {first}; all {:?}",
         reissued.families
     );
     assert!(
-        reissued.families.iter().all(|family| !CONTINUATION_FAMILIES.contains(family)),
-        "{example}: a continuation family refused: {:?}",
+        reissued.families.iter().all(|family| !REISSUED_FAMILIES.contains(family)),
+        "{example}: a re-issued continuation family refused: {:?}",
         reissued.families
     );
     assert!(
@@ -245,33 +267,39 @@ fn assert_moved(example: &str) {
         panic!("{example}: no family refused without the re-issue: {}", reverted.refusal)
     });
     assert!(
-        CONTINUATION_FAMILIES.contains(&first),
+        REISSUED_FAMILIES.contains(&first),
         "{example}: without the re-issue the first refusing family is {first}; all {:?}",
         reverted.families
     );
 }
 
-// Transition sentinel, named for the slice-1 to slice-3 boundary. MEASURED:
-// the plan family recorded at each closure-argument owner refusal while
-// line_service builds, with and without the continuation re-issue, and the
-// entry positions each static formal `next` projects to. CLAIMED: slices 1
-// to 3 issue the continuation, response and aggregate families per
-// specialization, so the first refusal is
-// responses.static_closure_response_arguments (Architect
-// evt_3hd1fep6a14a5): a static response argument that is a static closure
-// value, whose run words are not substituted. The static formal crosses as
-// its capture run. THE GAP: the LSCA text is identical for every family;
-// only the recorded family distinguishes them. Moves when
-// RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT substitutes the run words.
+// Transition sentinel, named for the static-closure-response boundary.
+// MEASURED: the plan family recorded at each closure-argument owner refusal
+// while line_service builds, with and without the continuation re-issue, and
+// the entry positions each static formal `next` projects to. CLAIMED: the
+// continuation, response and aggregate families are issued per
+// specialization, and each static response argument whose free variable is
+// a static closure value is substituted by its run words
+// (RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT, Architect evt_2bv1w87ktcr3q),
+// so no refusal is recorded in responses.static_closure_response_arguments
+// and the first is native lowering of the issued continuations. The static
+// formal crosses as its capture run. THE GAP: the LSCA text is identical for
+// every family; only the recorded family distinguishes them, and the
+// substituted binding is not lowered while the plan refuses first. Moves
+// when native lowering emits a closure-argument specialization's
+// continuations.
 #[test]
-fn line_service_refusal_moves_past_continuation_families() {
-    assert_moved("line_service");
+fn line_service_refusal_moves_past_static_closure_response_arguments() {
+    assert_moved("line_service", CONTINUATION_LOWERING_FAMILY);
 }
 
-// Transition sentinel, as above, for supervisor.
+// Transition sentinel, as above, for supervisor, whose static slot belongs
+// to a sibling specialization of the K's worker. Its first refusal is the
+// aggregate producer alternative sets. Moves when that family is issued per
+// specialization.
 #[test]
-fn supervisor_refusal_moves_past_continuation_families() {
-    assert_moved("supervisor");
+fn supervisor_refusal_moves_past_static_closure_response_arguments() {
+    assert_moved("supervisor", PRODUCER_ALTERNATIVE_FAMILY);
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and

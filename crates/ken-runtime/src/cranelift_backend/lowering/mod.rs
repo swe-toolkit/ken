@@ -504,7 +504,7 @@ pub(in crate::cranelift_backend) use super::planning::{
     dead_arm_effect_trap, sleep_deadline_domain_trap, malformed_dynamic_constructor_trap,
     JoinResultRepresentation, PredeclaredFunctionId, StaticOriginId,
     StaticResponseContinuation, StaticResponseContinuationId, RelayHostResponseArm,
-    StaticResponseEffectInput, StaticResponseEnvironmentBinding,
+    StaticResponseArgumentBinding, StaticResponseEffectInput, StaticResponseEnvironmentBinding,
     StaticResponseFrameSource, StaticResponseOwnerId,
     StaticResponseOwnerSpecialization, StaticResponseSite, StaticTransitionPlan,
     PendingVisFrameOwner, PendingVisFrameRegion, PendingVisRecordProtocol,

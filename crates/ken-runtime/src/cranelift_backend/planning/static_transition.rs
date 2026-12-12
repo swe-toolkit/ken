@@ -179,7 +179,7 @@ pub(in crate::cranelift_backend) use responses::{
     DeferredResponseRow, DeferredResponseSubCase, ResponseDisposition, SsaInfeasible,
     StaticResponseCapture, StaticResponseContextDemand, StaticResponseContinuation,
     StaticResponseContinuationId, RelayHostResponseArm,
-    StaticResponseEffectInput, StaticResponseEnvironmentBinding,
+    StaticResponseArgumentBinding, StaticResponseEffectInput, StaticResponseEnvironmentBinding,
     StaticResponseFrameSource, StaticResponseOwnerId, StaticResponseOwnerSpecialization,
     StaticResponsePhaseA, StaticResponseSite,
 };

@@ -27,6 +27,8 @@ use super::continuations::{
     ProducerLocalBinding, ContinuationWorkerCaptureSource, ContinuationWorkerProvenance, PlannedContinuationContext,
     RequiredConsumerProjection, SourceReturnContextRole, SourceReturnContextTemplate,
 };
+use super::closure_arguments::ClosureArgumentSpecializationId;
+use super::continuations::ContinuationSourceSlotAuthority;
 use super::occurrences::{occurrence_authority, StaticOriginId};
 use super::semantic_ir::ConstructorIdentity;
 use super::{
@@ -127,6 +129,22 @@ impl StaticResponseEnvironmentBinding {
     }
 }
 
+/// One entry of a static response operation argument's environment.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::cranelift_backend) enum StaticResponseArgumentBinding {
+    /// An ordinary owner-frame input.
+    Frame(StaticResponseEnvironmentBinding),
+    /// A closure-argument specialization's static slot: the static closure it
+    /// stands for, rebuilt at lowering from its capture-run words, each an
+    /// owner-frame input (RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT).
+    StaticClosure {
+        source: ContinuationSourceCoordinate,
+        specialization: ClosureArgumentSpecializationId,
+        argument: usize,
+        words: Vec<StaticResponseEnvironmentBinding>,
+    },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::cranelift_backend) enum StaticResponseEffectInput {
     Frame(StaticResponseEnvironmentBinding),
@@ -134,7 +152,7 @@ pub(in crate::cranelift_backend) enum StaticResponseEffectInput {
     /// only the explicitly mapped owner-frame environment.
     OperationArgument {
         origin: StaticOriginId,
-        environment: Vec<StaticResponseEnvironmentBinding>,
+        environment: Vec<StaticResponseArgumentBinding>,
     },
 }
 
@@ -2650,6 +2668,63 @@ fn frame_binding_for_source(
         })
 }
 
+/// The static closure a closure-argument specialization's static slot stands
+/// for, as its capture-run words bound to owner-frame inputs. `None` keeps the
+/// named refusal: the slot's argument has a specialized worker, the expansion
+/// does not replace the slot, or a run word is not an owner-frame input.
+fn static_closure_response_binding(
+    plan: &StaticTransitionPlan<'_>,
+    emission: ContinuationEmissionOwner,
+    specialization: ClosureArgumentSpecializationId,
+    slot: &ContinuationSourceSlotAuthority,
+    available: &[(ContinuationSourceCoordinate, StaticResponseFrameSource)],
+) -> Result<Option<StaticResponseArgumentBinding>, CraneliftBackendError> {
+    let ContinuationEmissionOwner::ClosureArgument(root) =
+        plan.continuation_emission_root(emission)?
+    else {
+        return Err(planner_error(
+            "a static slot specialization was found outside a closure-argument root",
+        ));
+    };
+    let ContinuationSourceCoordinate::EntryAbi { source_abi_position, .. } = slot.coordinate else {
+        return Err(planner_error("a static slot is not an entry ABI coordinate"));
+    };
+    let argument = plan
+        .closure_argument_static_index(specialization, source_abi_position)?
+        .ok_or_else(|| planner_error("a static slot specialization names no static argument"))?;
+    let record = plan.closure_argument_specialization(specialization)?;
+    if record.arguments[argument].worker.is_some() {
+        return Ok(None);
+    }
+    let captures = record.arguments[argument].captures as usize;
+    let words = super::continuations::closure_argument_continuation_inputs(
+        plan,
+        root,
+        std::slice::from_ref(slot),
+    )?;
+    if words.iter().any(|word| word.coordinate == slot.coordinate) {
+        return Ok(None);
+    }
+    if words.len() != captures {
+        return Err(planner_error(
+            "a static slot's capture run disagrees with its specialization's static argument",
+        ));
+    }
+    let mut bound = Vec::with_capacity(words.len());
+    for word in &words {
+        let Some(binding) = frame_binding_for_source(word.coordinate, available) else {
+            return Ok(None);
+        };
+        bound.push(binding);
+    }
+    Ok(Some(StaticResponseArgumentBinding::StaticClosure {
+        source: slot.coordinate,
+        specialization,
+        argument,
+        words: bound,
+    }))
+}
+
 fn static_response_argument_environment(
     plan: &StaticTransitionPlan<'_>,
     emission: ContinuationEmissionOwner,
@@ -2657,7 +2732,7 @@ fn static_response_argument_environment(
     origin: StaticOriginId,
     expr: &RuntimeExpr,
     available: &[(ContinuationSourceCoordinate, StaticResponseFrameSource)],
-) -> Result<Result<Vec<StaticResponseEnvironmentBinding>, &'static str>, CraneliftBackendError> {
+) -> Result<Result<Vec<StaticResponseArgumentBinding>, &'static str>, CraneliftBackendError> {
     let mut free = BTreeSet::new();
     free_environment_indices(expr, 0, &mut free)?;
     let Some(maximum) = free.iter().next_back().copied() else {
@@ -2690,10 +2765,18 @@ fn static_response_argument_environment(
         }
         let Some(binding) = frame_binding_for_source(sources[0].coordinate, available) else {
             // A free variable that is a closure-argument specialization's
-            // static slot stands for a static closure value: its run words
-            // are not substituted into the response walk (Architect
-            // evt_3hd1fep6a14a5). It refuses by name, not as SsaInfeasible.
-            if plan.static_slot_specialization(emission, sources[0].coordinate)?.is_some() {
+            // static slot stands for a static closure value. Its capture-run
+            // words are owner-frame inputs; the one expansion that owns the run
+            // answers which (RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT).
+            if let Some(specialization) =
+                plan.static_slot_specialization(emission, sources[0].coordinate)?
+            {
+                if let Some(binding) = static_closure_response_binding(
+                    plan, emission, specialization, &sources[0], available,
+                )? {
+                    environment.push(binding);
+                    continue;
+                }
                 return Err(plan.capturing_worker_refusal(
                     emission,
                     super::closure_arguments::ClosureArgumentOwnerFamily::StaticClosureResponseArguments,
@@ -2703,7 +2786,21 @@ fn static_response_argument_environment(
                 "a static response argument has no explicit owner-frame input",
             ));
         };
-        environment.push(binding);
+        environment.push(StaticResponseArgumentBinding::Frame(binding));
+    }
+    // Closed check (RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT AC-2): under a
+    // closure-argument root no static slot reaches a response argument as an
+    // owner-frame input; the slot is substituted by its run words or refused.
+    #[cfg(feature = "px8-ds-test-support")]
+    for binding in &environment {
+        if let StaticResponseArgumentBinding::Frame(binding) = binding {
+            if plan.static_slot_specialization(emission, binding.source())?.is_some() {
+                return Err(planner_error(
+                    "a closure-argument specialization's static slot reached a static response \
+                     argument as an owner-frame input",
+                ));
+            }
+        }
     }
     Ok(Ok(environment))
 }
