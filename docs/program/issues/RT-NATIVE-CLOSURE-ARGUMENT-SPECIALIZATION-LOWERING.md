@@ -70,4 +70,8 @@ SYMPTOM INVENTORY
 1. static-worker member validator selects the source ClosureBody for a
    capturing-worker-keyed specialization — keyed on worker.closure_origin
    (source identity) instead of the key's capturing_worker (evt_3df386gsqx0d6)
+2. carried-recursor eligibility reads an aggregate-ownership
+   BoundaryClosureEnvironment row under the replaced declaration's raw owner
+   (Predeclared(6) at CA1's seat 966) — keyed on the source declaration owner
+   instead of the specialization root (evt_g8psk81hxwcr)
 ```
