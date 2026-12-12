@@ -1927,8 +1927,9 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
 /// It is live production code on the lane it guards, not a test hook.
 #[derive(Debug, Default)]
 pub(in crate::cranelift_backend) struct CheckedCallLedger {
-    planned: BTreeSet<(PredeclaredFunctionId, u64)>,
+    planned: BTreeSet<RecursiveCallKey>,
     carried_delegations: BTreeSet<(RecursiveCallKey, RecursiveCallKey)>,
+    carriers: BTreeMap<RecursiveCallKey, BTreeSet<StaticOriginId>>,
     emitted: BTreeMap<RecursiveCallKey, (CheckedCallRecord, BTreeSet<cranelift_codegen::ir::Inst>)>,
 }
 
@@ -1971,7 +1972,9 @@ impl CheckedCallLedger {
                     }
                     // Repeating the same marker on exclusive paths in the
                     // finished function does not mint a second obligation.
-                    ledger.planned.insert((unit.function(), *call_template_id));
+                    let key = (unit.function(), *call_template_id);
+                    ledger.planned.insert(key);
+                    ledger.carriers.entry(key).or_default().insert(origin);
                     represented.insert(*call_template_id);
                 }
             }
@@ -2034,6 +2037,34 @@ impl CheckedCallLedger {
             }
             _ => Err(unadmitted_checked_call_repeat()),
         }
+    }
+
+    /// Remove only absent calls for which every carrier is witnessed dead
+    /// by lowering's existing branch closeout. Missing carrier evidence, or
+    /// an unwitnessed seat such as `LetAfterTrap`, leaves the obligation open.
+    fn disposition_statically_unselected(
+        &mut self,
+        consumed: &BTreeSet<RecursiveCallKey>,
+        closeout: &super::joins::ArtifactBranchCloseout,
+        plan: &StaticTransitionPlan<'_>,
+    ) -> Result<BTreeMap<RecursiveCallKey, BTreeSet<StaticOriginId>>, CraneliftBackendError> {
+        let mut dispositioned = BTreeMap::new();
+        let absent = self
+            .planned
+            .iter()
+            .copied()
+            .filter(|key| !consumed.contains(key) && !self.emitted.contains_key(key))
+            .collect::<Vec<_>>();
+        for key in absent {
+            let Some(carriers) = self.carriers.get(&key) else {
+                continue;
+            };
+            if !carriers.is_empty() && closeout.dead_producers(plan, carriers)? == *carriers {
+                self.planned.remove(&key);
+                dispositioned.insert(key, carriers.clone());
+            }
+        }
+        Ok(dispositioned)
     }
 
     /// **Planned = consumed = emitted, before the artifact is published.**
@@ -11007,6 +11038,18 @@ pub(super) fn close_continuation_claim_ledger(
         &compiler.static_transition_plan,
         &compiler.lowered_construct_origins,
     )?;
+    // Generated functions after define_unit_bodies can still enter an arm.
+    // Recheck the exact witnesses before closing the whole artifact.
+    for (key, carriers) in std::mem::take(&mut compiler.checked_call_unselected) {
+        if candidates.branch_closeout.dead_producers(&compiler.static_transition_plan, &carriers)?
+            != carriers
+        {
+            return Err(backend_module(LoweringCause::PlannerInvariant, format!(
+                "checked recursive template {key:?} was dispositioned statically unselected \
+                 but a later pass reached its arm"
+            )));
+        }
+    }
     #[cfg(test)]
     D1_LAST_DISPOSITIONS.with(|cell| {
         *cell.borrow_mut() = candidates.dispositions().values().copied().fold(
@@ -11379,16 +11422,21 @@ pub(super) fn define_unit_bodies<M: Module>(
     // emitted, and every emitted actual callee equals its exact resolved
     // target. ⛔ `consumed` is the affine machinery's OWN set, passed in rather
     // than mirrored, so the two cannot drift apart.
-    compiler
-        .checked_call_ledger
-        .take()
-        .ok_or_else(|| {
-            backend_module(
-                LoweringCause::PlannerInvariant,
-                "the checked call ledger went missing".to_string(),
-            )
-        })?
-        .close(&compiler.recursive_call_markers.first.keys().copied().collect())?;
+    let consumed = compiler.recursive_call_markers.first.keys().copied().collect();
+    let mut ledger = compiler.checked_call_ledger.take().ok_or_else(|| {
+        backend_module(
+            LoweringCause::PlannerInvariant,
+            "the checked call ledger went missing".to_string(),
+        )
+    })?;
+    if let Some(candidates) = compiler.continuation_candidates.as_ref() {
+        compiler.checked_call_unselected = ledger.disposition_statically_unselected(
+            &consumed,
+            &candidates.branch_closeout,
+            &compiler.static_transition_plan,
+        )?;
+    }
+    ledger.close(&consumed)?;
     root_result.ok_or_else(|| {
         backend_module(
             LoweringCause::PlannerInvariant,

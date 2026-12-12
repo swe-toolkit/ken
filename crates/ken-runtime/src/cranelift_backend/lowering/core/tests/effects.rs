@@ -101,6 +101,7 @@ fn run_checked_bounded_nat_fixture(
         fused_consumer_authority: None,
         continuation_candidates: None,
         checked_call_ledger: None,
+        checked_call_unselected: BTreeMap::new(),
         defining_unit: None,
         defining_emission_owner: None,
         emitting_function_owner: None,

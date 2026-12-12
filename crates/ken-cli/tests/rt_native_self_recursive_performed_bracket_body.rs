@@ -93,3 +93,15 @@ fn b2_release_captures_the_recursive_case_split_result() {
         b"leaf\nclosed\nclosed\nclosed\nend\n",
     );
 }
+
+/// Durable native parity.
+/// MEASURED: the out-of-range thaw builds and both executions exit 1 with
+/// `err` on stdout and empty stderr.
+/// CLAIMED: a statically unselected arm's checked recursive call does not
+/// prevent this bracket from building or change the selected arm's behavior.
+/// GAP: this row witnesses the known-constructor match, not effect-arm traps
+/// or a later emission pass entering a previously unselected arm.
+#[test]
+fn out_of_range_thaw_skips_dead_recursive_match_arm() {
+    check_row("dead_thaw_arm.ken", 1, b"err\n");
+}

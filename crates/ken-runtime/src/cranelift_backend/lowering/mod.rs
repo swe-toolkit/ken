@@ -3677,6 +3677,9 @@ struct Lowering<'a> {
     /// `None` outside the functionized unit-bundle pass, which is the only
     /// place a checked call can reach a declaration-owned unit.
     checked_call_ledger: Option<units::CheckedCallLedger>,
+    /// Carrier witnesses for calls removed at unit closeout, to be rechecked
+    /// after the remaining generated bodies have been lowered.
+    checked_call_unselected: BTreeMap<RecursiveCallKey, BTreeSet<StaticOriginId>>,
     /// The exact unit currently being defined, so `D3`'s owner check compares
     /// against a fact supplied independently of the token.
     defining_unit: Option<PredeclaredFunctionId>,
