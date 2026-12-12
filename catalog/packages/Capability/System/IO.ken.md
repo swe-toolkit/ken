@@ -66,7 +66,7 @@ export write_all_exact_prefix_prop,
 
 import Core.Logic.Transport (cong, sym, trans)
 
-import Data.Numeric.Nat.Arithmetic (add, bounded_nat_of_int)
+import Data.Numeric.Nat.Arithmetic (add, mul)
 
 pub fn write_all_count_fits (span : BufferSpan) (count : TransferCount) : Prop =
   Equal
@@ -340,8 +340,9 @@ write failure is `writeAll`'s first error, unchanged. After a write failure the
 buffer window still holds the bytes and any prefix already written stays
 written; nothing is rolled back.
 
-`Ok` means the buffer's live window is `[0, length)` and holds the bytes, and
-the file holds them at `[offset, offset + length)`. The full write is the
+For nonempty bytes, `Ok` means the buffer's live window is `[0, length)` and
+holds the bytes, and the file holds them at `[offset, offset + length)`; empty
+bytes leave the buffer and its live window unchanged. The full write is the
 table's success-completeness row: `write_all_fuel_sufficient`,
 `write_all_zero_budget` and `write_all_complete_after_wrote`, over the private
 loop equations. The loop's fuel is the span's budget, so a client may use the
@@ -389,19 +390,21 @@ the end. A host failure is `ReadRangeFailed`, and a failure the step returns
 is `ReadRangeStepFailed`; neither is retried. A negative length reaches
 `readAt` as a request with invalid bounds and fails closed there.
 
-The bound is the range length in octets, bridged to a `Nat` by
-`Data.Numeric.Nat.Arithmetic.bounded_nat_of_int`, and it does not depend on
-the buffer. Every request asks for what is left of the range and the host
-clamps it to the buffer, so a buffer of any positive capacity reads any range,
-one window at a time. Each
-successful read advances the offset by `transfer_count_nat count`, which is
-at least one octet (`read_range_read_advances`), and each read after the
-first consumes one `Suc`. That is the `Nat` half of the termination argument,
-and it is proved. The `Int` half, that `bounded_nat_of_int length` is at least
-`length` for `0 ≤ length < 10^16`, is claimed and measured, not proved: the
-kernel leaves `leq_int` unreduced on variables. `ReadRangeShort` is therefore
-reachable only when a response breaks the count premise, or when `length` is
-at least 10^16, where the bridge is unspecified.
+The bound depends on neither the range nor the buffer. The loop is structural
+recursion on a closed depth, `read_range_doublings`, which is 54: each level
+runs the level below it twice, so the loop makes at most 2^54 reads (about
+1.8 x 10^16) and holds at most 54 pending continuations, whatever `length` is.
+That termination is proved by structure and needs no premise about the host.
+Every request asks for what is left of the range and the host clamps it to the
+buffer, so a buffer of any positive capacity reads any range, one window at a
+time. Each successful read advances the offset by `transfer_count_nat count`,
+which is at least one octet (`read_range_read_advances`, proved). That a range
+of `length` octets therefore needs at most `length` reads is claimed, not
+proved: the kernel leaves `leq_int` and `eq_int` unreduced on variables, so it
+cannot relate the number of reads to `length`. It is measured on a 65-octet
+range read one octet at a time and on a 10^12-octet request over a 65-octet
+file. `ReadRangeShort` is therefore reachable only when a response breaks the
+count premise, or when `length` is more than 2^54.
 `read_range_zero_length` states that a zero length returns
 `ReadRangeComplete initial` at once, without visiting the host. The kernel
 leaves `eq_int` unreduced, so the law takes `eq_int length 0 = True` as its
@@ -438,31 +441,22 @@ pub proc readRange
         (Result (ReadRangeError failure) (ReadRangeEnd state))
         (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeComplete state initial));
     False ↦
-      read_range_chunk
+      read_range_doubling
         a
         failure
         state
         file
         buffer
         step
-        offset
         (add_int offset length)
+        read_range_doublings
+        offset
         initial
-        (λreached updated count.
-          read_range_fuel
-            a
-            failure
-            state
-            file
-            buffer
-            step
-            (add_int offset length)
-            reached
-            updated
-            (bounded_nat_of_int length))
+        (λreached updated.
+          read_range_spent a failure state (add_int offset length) reached updated)
   }
 
-proc read_range_fuel
+proc read_range_doubling
       (a : Auth)
       (failure : Type)
       (state : Type)
@@ -470,28 +464,21 @@ proc read_range_fuel
       (buffer : BufferHandle)
       (step : Int → state → BufferSpan → HostIO a (Result failure state))
       (end : Int)
+      (depth : Nat)
       (offset : Int)
       (acc : state)
-      (fuel : Nat)
+      (spent : Int → state → HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state)))
     : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
     visits [FS] =
-  match eq_int offset end {
-    True ↦
-      host_pure
-        a
-        (Result (ReadRangeError failure) (ReadRangeEnd state))
-        (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeComplete state acc));
-    False ↦
-      match fuel {
-        Zero ↦
+  match depth {
+    Zero ↦
+      match eq_int offset end {
+        True ↦
           host_pure
             a
             (Result (ReadRangeError failure) (ReadRangeEnd state))
-            (Ok
-              (ReadRangeError failure)
-              (ReadRangeEnd state)
-              (ReadRangeShort state offset acc));
-        Suc rest ↦
+            (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeComplete state acc));
+        False ↦
           read_range_chunk
             a
             failure
@@ -502,9 +489,22 @@ proc read_range_fuel
             offset
             end
             acc
-            (λreached updated count.
-              read_range_fuel a failure state file buffer step end reached updated rest)
-      }
+            (λreached updated count. spent reached updated)
+      };
+    Suc half ↦
+      read_range_doubling
+        a
+        failure
+        state
+        file
+        buffer
+        step
+        end
+        half
+        offset
+        acc
+        (λreached updated.
+          read_range_doubling a failure state file buffer step end half reached updated spent)
   }
 
 proc read_range_chunk
@@ -562,6 +562,32 @@ proc read_range_chunk
               })
       })
 
+-- The last leaf's read may land exactly on `end`, so running out is
+-- Complete there and Short only with octets left.
+proc read_range_spent
+      (a : Auth) (failure : Type) (state : Type) (end : Int) (offset : Int) (acc : state)
+    : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
+    visits [FS] =
+  match eq_int offset end {
+    True ↦
+      host_pure
+        a
+        (Result (ReadRangeError failure) (ReadRangeEnd state))
+        (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeComplete state acc));
+    False ↦
+      host_pure
+        a
+        (Result (ReadRangeError failure) (ReadRangeEnd state))
+        (Ok (ReadRangeError failure) (ReadRangeEnd state) (ReadRangeShort state offset acc))
+  }
+
+-- 2^54 leaves: the first power of two at least 10^16.
+const read_range_doublings : Nat = mul nat_six nat_nine
+
+const nat_six : Nat = Suc (Suc (Suc (Suc (Suc (Suc Zero)))))
+
+const nat_nine : Nat = Suc (Suc (Suc nat_six))
+
 -- A type cannot spell an `Int` literal, and the kernel leaves `eq_int`
 -- neutral, so the law takes the zero comparison as its premise.
 const no_octets : Int = (0 : Int)
@@ -603,28 +629,19 @@ pub theorem read_range_zero_length
               (ReadRangeEnd state)
               (ReadRangeComplete state initial));
         False ↦
-          read_range_chunk
+          read_range_doubling
             a
             failure
             state
             file
             buffer
             step
-            offset
             (add_int offset length)
+            read_range_doublings
+            offset
             initial
-            (λreached updated count.
-              read_range_fuel
-                a
-                failure
-                state
-                file
-                buffer
-                step
-                (add_int offset length)
-                reached
-                updated
-                (bounded_nat_of_int length))
+            (λreached updated.
+              read_range_spent a failure state (add_int offset length) reached updated)
       })
     empty
 
