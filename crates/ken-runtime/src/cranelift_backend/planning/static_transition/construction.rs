@@ -278,7 +278,6 @@ impl<'src> Planner<'src> {
                 process_symbols: symbols.clone(),
                 selected_pending_calls: BTreeMap::new(),
                 host_carried_recursors: BTreeSet::new(),
-                ineligible_carried_recursors: BTreeMap::new(),
                 checked_ih_post_call_consumers: Vec::new(),
                 entries: Vec::new(),
                 planned_entry_bodies: Vec::new(),
@@ -2925,8 +2924,7 @@ mod tests {
                 // TOTAL classification of the planned population. Absorbing the
                 // class into another label is how a new unit class becomes
                 // invisible to the very control that measures the population.
-                AbiUnitDefinition::CarriedRecursor { .. }
-                | AbiUnitDefinition::StaticContinuationFusion { .. } => {
+                AbiUnitDefinition::StaticContinuationFusion { .. } => {
                     "StaticContinuationFusion"
                 }
             })

@@ -1231,9 +1231,6 @@ impl ArtifactHelpers<'_> {
             // two structs are separate types rather than one with a `reset()`.
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
-            carried_recursor_calls: BTreeMap::new(),
-            carried_recursor_body: None,
-            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             worker_templates: BTreeMap::new(),
@@ -1468,9 +1465,6 @@ struct FunctionLocalRefs {
     /// reaching an emitted call.
     boundary_carrier: Option<BoundaryCarrierRefs>,
     unit_calls: BTreeMap<StaticOriginId, units::DeclaredUnitCall>,
-    carried_recursor_calls: BTreeMap<super::planning::CarriedRecursorKey, units::DeclaredUnitCall>,
-    carried_recursor_body: Option<super::planning::CarriedRecursorKey>,
-    delegated_carried_recursors: BTreeSet<StaticOriginId>,
     /// **`D4`** -- this function's own static-worker call targets, keyed by
     /// exact body origin. Minted per generated function; a `FuncRef` here
     /// belongs to that function and is never copied to another.

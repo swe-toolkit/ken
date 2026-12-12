@@ -1,15 +1,9 @@
-//! Static membership for value-returning carried recursor units.
+//! Checked source membership for in-host carried returns.
 //!
-//! The installed planner declaration controls the route. Lowering checks
-//! pending frame identities only to choose between a call and a header jump
-//! for that declared target; it does not classify outline eligibility.
+//! Membership enables the return protocol, not a separate emitter. The
+//! lowering still compares the pending frame identities at each edge.
 
-use super::{planner_capacity_error, planner_error, CraneliftBackendError, PredeclaredFunctionId, RuntimeExpr, StaticOriginId, StaticTransitionPlan};
-use super::continuations::{
-    continuation_owner_entry_sources, continuation_owner_source_root,
-    walk_continuation_value_environment, ContinuationValueSourceAuthority,
-};
-use super::{owner_keyed::OwnerKeyedFamily, occurrence_authority, ContinuationEmissionOwner};
+use super::{planner_error, CraneliftBackendError, RuntimeExpr, StaticOriginId, StaticTransitionPlan};
 use crate::OrientedSubcontinuationPlanV1;
 use std::collections::BTreeSet;
 
@@ -19,21 +13,15 @@ pub(in crate::cranelift_backend) struct CarriedRecursorKey {
     pub frame: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum CarriedRecursorIneligibility {
-    OwnerKeyedFactNotIssuedForUnit {
-        origin: StaticOriginId,
-        family: OwnerKeyedFamily,
-        owner: ContinuationEmissionOwner,
-    },
-}
-
 impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn install_host_carried_recursors(
         &mut self, oriented: Option<&OrientedSubcontinuationPlanV1>,
     ) -> Result<(), CraneliftBackendError> {
         if let Some(oriented) = oriented {
-            self.host_carried_recursors = self.carried_recursor_candidates(oriented)?;
+            let candidates = self.carried_recursor_candidates(oriented)?;
+            #[cfg(feature = "checked-ih-realization-observation")]
+            super::carried_bracket_observation::record(self, &candidates)?;
+            self.host_carried_recursors = candidates;
         }
         Ok(())
     }
@@ -42,51 +30,7 @@ impl StaticTransitionPlan<'_> {
         self.host_carried_recursors.contains(&key)
     }
 
-    pub(in crate::cranelift_backend) fn install_carried_recursors(
-        &mut self,
-        oriented: Option<&OrientedSubcontinuationPlanV1>,
-    ) -> Result<(), CraneliftBackendError> {
-        let Some(oriented) = oriented else { return Ok(()); };
-        // Derive eligibility for the entire source population before issuing
-        // ids; a new unit must not enter the census that authorizes it.
-        let mut eligible = Vec::new();
-        for key in self.carried_recursor_candidates(oriented)? {
-            let reason = self.carried_recursor_ineligibility(key)?;
-            #[cfg(feature = "checked-ih-realization-observation")]
-            super::owner_keyed::observe::record(self, key, reason)?;
-            if let Some(reason) = reason {
-                self.ineligible_carried_recursors.insert(key, reason);
-            } else {
-                eligible.push(key);
-            }
-        }
-        let mut next = self.emittable_units()?.iter().map(|unit| unit.function().0)
-            .max().map_or(0, |id| u64::from(id) + 1);
-        for key in eligible {
-            let captures = u32::try_from(self.carried_recursor_lexical_environment(key)?.len())
-                .map_err(|_| planner_capacity_error("carried recursor captures exhausted"))?;
-            let function = PredeclaredFunctionId(u32::try_from(next)
-                .map_err(|_| planner_capacity_error("carried recursor unit identity exhausted"))?);
-            self.abi.add_carried_recursor(key, function, captures)?;
-            next += 1;
-        }
-        Ok(())
-    }
-
-    fn carried_recursor_ineligibility(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> Result<Option<CarriedRecursorIneligibility>, CraneliftBackendError> {
-        for origin in self.carried_recursor_origins(key)? {
-            if let Some((family, owner)) = self.owner_keyed_facts_at(origin)?.next() {
-                return Ok(Some(CarriedRecursorIneligibility::OwnerKeyedFactNotIssuedForUnit {
-                    origin, family, owner,
-                }));
-            }
-        }
-        Ok(None)
-    }
-
+    #[cfg(feature = "checked-ih-realization-observation")]
     pub(super) fn carried_recursor_origins(
         &self,
         key: CarriedRecursorKey,
@@ -96,36 +40,6 @@ impl StaticTransitionPlan<'_> {
             origins.extend(self.source_origins_in_owner_subtree(root)?);
         }
         Ok(origins)
-    }
-
-    pub(in crate::cranelift_backend) fn carried_recursor_is_ineligible(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> bool {
-        self.ineligible_carried_recursors.contains_key(&key)
-    }
-
-    pub(in crate::cranelift_backend) fn carried_recursor_owns_scope(
-        &self,
-        key: CarriedRecursorKey,
-        origin: StaticOriginId,
-    ) -> Result<bool, CraneliftBackendError> {
-        if key.origin == origin {
-            return Ok(true);
-        }
-        for case in self.source_match_case_body_origins(key.origin)? {
-            if self.source_origins_in_owner_subtree(case)?.contains(&origin) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    pub(in crate::cranelift_backend) fn carried_recursor_source_owner(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> Result<PredeclaredFunctionId, CraneliftBackendError> {
-        Ok(occurrence_authority(self, key.origin)?.owner)
     }
 
     fn carried_recursor_candidates(
@@ -199,22 +113,6 @@ impl StaticTransitionPlan<'_> {
         Ok(candidates)
     }
 
-    /// The raw lexical prefix, before a generated context's input suffix.
-    /// Keep the per-binding authority: lexical length alone is not a runtime
-    /// capture contract and cannot decide which bindings are compile-time.
-    pub(super) fn carried_recursor_lexical_environment(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> Result<Vec<ContinuationValueSourceAuthority>, CraneliftBackendError> {
-        let owner = occurrence_authority(self, key.origin)?.owner;
-        let root = continuation_owner_source_root(self, owner)?;
-        let entry = continuation_owner_entry_sources(self, owner)?
-            .into_iter()
-            .map(ContinuationValueSourceAuthority::source)
-            .collect::<Vec<_>>();
-        let (_, reached) = walk_continuation_value_environment(self, root, key.origin, &entry)?;
-        reached.ok_or_else(|| planner_error("carried recursor source environment is unreachable"))
-    }
 }
 
 #[derive(Default)]

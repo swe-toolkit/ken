@@ -3569,17 +3569,6 @@ impl<'a> Lowering<'a> {
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         #[cfg(test)]
         super::source::q1_record_terminal_resume(self.live_source_continuations);
-        if let Some(key) = self.function_local.carried_recursor_body {
-            let local = if let Some(scope) = active.selected_scope {
-                self.static_transition_plan.carried_recursor_owns_scope(key, scope.frame.static_origin)?
-            } else {
-                false
-            };
-            if !local {
-                return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-                    "a carried recursor cannot resume an active continuation outside its body"));
-            }
-        }
         let Some((head, tail)) = active.pending.split_first() else {
             return Ok(value);
         };
@@ -16756,73 +16745,12 @@ impl<'a> Lowering<'a> {
         )
     }
 
-    fn assert_carried_recursor_body_eligible(
-        &self,
-        eliminator: ComputationalEliminatorFrame<'_>,
-    ) -> Result<(), CraneliftBackendError> {
-        let ineligible = eliminator.checked_frame_id.is_some_and(|frame| {
-            self.static_transition_plan.carried_recursor_is_ineligible(
-                super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
-            )
-        });
-        if ineligible && self.function_local.carried_recursor_body.is_some() {
-            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-                "an ineligible carried recursor reached a separately defined body"));
-        }
-        Ok(())
-    }
-
     fn has_carried_recursor(&self, eliminator: ComputationalEliminatorFrame<'_>) -> bool {
         eliminator.checked_frame_id.is_some_and(|frame| {
             self.static_transition_plan.is_host_carried_recursor(
                 super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
             )
         })
-    }
-
-    fn call_carried_recursor(
-        &mut self,
-        builder: &mut FunctionBuilder<'_>,
-        scrutinee: CarriedBoundaryWord,
-        route_control: cranelift_codegen::ir::Value,
-        eliminator: ComputationalEliminatorFrame<'_>,
-    ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let target = eliminator.checked_frame_id.and_then(|frame| {
-            self.function_local.carried_recursor_calls.get(
-                &super::super::planning::CarriedRecursorKey { origin: eliminator.static_origin, frame },
-            )
-        }).cloned().ok_or_else(|| unsupported(
-            LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-            "non-tail carried resumption has no planner-declared recursor target",
-        ))?;
-        if eliminator.retained_scrutinee_index.is_some() || eliminator.deferred_constructor_case.is_some() {
-            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-                "a callable carried recursor cannot reconstruct a retained scrutinee or deferred case"));
-        }
-        let mut inputs = vec![LoweringOperand::Carried(scrutinee),
-            LoweringOperand::Carried(CarriedBoundaryWord { word: route_control })];
-        for binding in eliminator.env {
-            inputs.push(binding.value_at("carried recursor capture")?.clone());
-        }
-        if eliminator.env.len() != target.header.captures as usize {
-            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-                format!("recursor capture run at {:?} has {} values; the planner declared {}",
-                    eliminator.static_origin, eliminator.env.len(), target.header.captures)));
-        }
-        let expected = target.function;
-        let (result, call) = self.call_declared_unit_target(
-            builder, target, &inputs, None, #[cfg(test)] None,
-        )?;
-        let cranelift_codegen::ir::InstructionData::Call { func_ref, .. } = builder.func.dfg.insts[call] else {
-            return Err(backend_module(LoweringCause::PlannerInvariant,
-                "returning recursor edge did not emit a direct call".into()));
-        };
-        if func_ref != expected {
-            return Err(backend_module(LoweringCause::PlannerInvariant,
-                "returning recursor call disagrees with its checked target".into()));
-        }
-        self.function_local.delegated_carried_recursors.insert(eliminator.static_origin);
-        Ok(result)
     }
 
     fn lower_carried_computational_header(
@@ -16874,47 +16802,6 @@ impl<'a> Lowering<'a> {
             self.lower_carried_return_dispatch(builder, header, base, *result, sites)?;
         }
         Ok(lowered)
-    }
-
-    pub(super) fn lower_carried_recursor_unit_body(
-        &mut self,
-        builder: &mut FunctionBuilder<'_>,
-        key: super::super::planning::CarriedRecursorKey,
-        body: &RuntimeExpr,
-        inputs: &[LoweringEnvironmentBinding],
-    ) -> Result<LoweringOperand, CraneliftBackendError> {
-        let RuntimeExpr::ComputationalMatch { cases, default, .. } = body else {
-            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-                "planned carried recursor body is not a computational match"));
-        };
-        let [scrutinee, route, env @ ..] = inputs else {
-            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-                "planned carried recursor body is missing its parameters"));
-        };
-        let LoweringOperand::Carried(scrutinee) = scrutinee.value_at("carried recursor scrutinee")? else {
-            unreachable!("unit parameters are loaded as carried words");
-        };
-        let LoweringOperand::Carried(route) = route.value_at("carried recursor route")? else {
-            unreachable!("unit parameters are loaded as words");
-        };
-        if !self.active_carried_computational_eliminations.is_empty() {
-            return Err(unsupported(LoweringCause::PlannerInvariant, "CarriedSelfResumption",
-                "recursor unit body cannot inherit an active elimination"));
-        }
-        let boundary = self.mint_invocation_return_boundary();
-        let eliminator = ComputationalEliminatorFrame {
-            cases, default, env, static_origin: key.origin,
-            retained_scrutinee_index: None, deferred_constructor_case: None,
-            provenance: self.mint_recursor_frame_provenance(),
-            checked_frame_id: Some(key.frame), checked_invocation_id: Some(0),
-            checked_invocation_source: None, checked_invocation_depth: 0,
-            answer_route: SourceComputationalAnswerRoute::DirectScrutinee,
-        };
-        self.enter_source_occurrence_plan(key.origin)?;
-        self.lower_carried_computational_header(
-            builder, *scrutinee, route.word, eliminator, &[EliminatorFrame::InvocationReturn(boundary)],
-            &[], CarriedRetSinkAuthority::Assessed,
-        )
     }
 
     fn lower_carried_computational_match_with_control(
