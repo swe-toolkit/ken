@@ -60,3 +60,14 @@ result, or stops at a named first error past this WP's families.
 - Lowering a specialization needs a new value representation.
 - A sentinel's next first error is in a family that this WP's mechanism
   should have closed.
+
+## Symptom inventory
+
+Append one line per hard stop; never rewrite history.
+
+```text
+SYMPTOM INVENTORY
+1. static-worker member validator selects the source ClosureBody for a
+   capturing-worker-keyed specialization — keyed on worker.closure_origin
+   (source identity) instead of the key's capturing_worker (evt_3df386gsqx0d6)
+```
