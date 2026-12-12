@@ -268,6 +268,8 @@ crates/ken-elaborator/tests/cat_cc8_env_config_decoder_acceptance.rs	catalog/pac
 crates/ken-elaborator/tests/cat_codec_import.rs	catalog/packages/	ken-elaborator::cat_codec_import
 crates/ken-elaborator/tests/cat_concat_map_append_law.rs	catalog/packages/	ken-elaborator::cat_concat_map_append_law
 crates/ken-elaborator/tests/cat_console_text_exports.rs	catalog/packages/Capability/Console/Text.ken.md	ken-elaborator::cat_console_text_exports
+crates/ken-elaborator/tests/cat_data_text_lines.rs	catalog/packages/	ken-elaborator::cat_data_text_lines
+crates/ken-elaborator/tests/cat_data_text_lines.rs	conformance/stdlib/text/seed-text-lines.md	ken-elaborator::cat_data_text_lines
 crates/ken-elaborator/tests/cat_decoder_recursive_fuel_seed.rs	catalog/packages/	ken-elaborator::cat_decoder_recursive_fuel_seed
 crates/ken-elaborator/tests/cat_decoder_recursive_succeeds_client.rs	catalog/packages/	ken-elaborator::cat_decoder_recursive_succeeds_client
 crates/ken-elaborator/tests/cat_deque_acceptance.rs	catalog/packages/	ken-elaborator::cat_deque_acceptance
