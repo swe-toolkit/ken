@@ -467,9 +467,7 @@ proc read_range_doubling
       (depth : Nat)
       (offset : Int)
       (acc : state)
-      (spent : Int
-        → state
-        → HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state)))
+      (spent : Int → state → HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state)))
     : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
     visits [FS] =
   match depth {
@@ -567,12 +565,7 @@ proc read_range_chunk
 -- The last leaf's read may land exactly on `end`, so running out is
 -- Complete there and Short only with octets left.
 proc read_range_spent
-      (a : Auth)
-      (failure : Type)
-      (state : Type)
-      (end : Int)
-      (offset : Int)
-      (acc : state)
+      (a : Auth) (failure : Type) (state : Type) (end : Int) (offset : Int) (acc : state)
     : HostIO a (Result (ReadRangeError failure) (ReadRangeEnd state))
     visits [FS] =
   match eq_int offset end {

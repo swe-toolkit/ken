@@ -224,8 +224,9 @@ fn one_octet_reads_complete_a_range_at_the_bound() {
 /// CLAIMED: the loop reads the file one window at a time and ends
 /// `ReadRangeEof` at 65 with every octet once, in order, in chunks no larger
 /// than the buffer (durable invariant).
-/// GAP: the host transfers each clamped request in full; memory is bounded by
-/// the row's wall time, not measured.
+/// GAP: the host transfers each clamped request in full. The row observes
+/// that the result arrives within the `RUN` watchdog; it does not measure the
+/// process's peak memory.
 #[test]
 fn huge_range_over_a_short_file_ends_at_eof() {
     let input = &long_input()[..65];
