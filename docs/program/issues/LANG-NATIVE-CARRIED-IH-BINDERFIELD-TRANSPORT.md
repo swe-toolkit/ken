@@ -1,90 +1,177 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT
-title: "Slice A of the carried-loop IH transport: declare a carried-recursor emission owner kind, issue case-scope records to it additively through the census, and give the class-A keys 1704 and 791 (px10 argv_pipe) carried units with their own in-case incoming checked-IH edge"
+title: "Carried-loop IH transport, recut R2: lower carried non-tail resumption inside the host function with defunctionalized heap continuations, retiring the separate carried-recursor unit, so consumers at keys 1704 and 791 resolve to host-issued rows"
 status: ready
 owner: language
-size: M
+size: L
 tier: T1
 gate: architect
-depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL]
+depends_on: [LANG-NATIVE-NONTAIL-IH-RETURNING-CALL, LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN]
 blocks: [LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC]
 github: null
-origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop (branch b, split), accepted by the Steward evt_2n9cq2bw4j56n. Split into A (this node) and BC by Architect AC-0b ruling evt_18r0xfexzb9b6. Steward-filed per COORDINATION section 2."
+origin: "Architect ruling evt_4e8h4fqhhetgv on the NONTAIL AC-5 transport stop, split by evt_18r0xfexzb9b6. Slice A and A-prime withdrawn (evt_11t613h4c7gq9); owner-kind representation retired by the lookup D0 ruling evt_6jqfef5fd0zt2; R2 chosen by the enabler D0 ruling evt_7twtmf7pprdwz (D0 table evt_71fmvsdhmcm20, summary evt_57mdwz7cs8zze). AC-0 approved with binding amendment evt_54mdhggxff3e5 (items 1-2, G3 site column); eligibility retirement and G2b evt_3fttgg17c95sf; constructor storage withdrawn for an activation control stack evt_2wth8tnym22yr (Steward-authorized scope change). Steward-filed per COORDINATION section 2."
 ---
 
-# Carried-loop IH transport, slice A
+# Carried-loop IH transport, recut R2: in-host lowering
 
 ## Objective
 
-The class-A carried keys `CarriedRecursorKey{origin: 1704}` (host S12)
-and `{origin: 791}` (host S13) on px10 argv_pipe become carried units
-under a new `CarriedRecursor` emission owner. The other five census keys
-refuse with a new, named reason. No px10 row flips native in this
-slice: each row also holds class B or C keys, which are slice BC
-(`LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC`). That is expected, not a
-failure.
+A carried recursor stops being a separate unit. Carried non-tail
+resumption lowers inside the host function (S12 for key 1704, S13 for
+key 791 on px10 argv_pipe), so every owner-keyed lookup in the carried
+body resolves to rows the host already issues. No owner kind, issuance
+path or discovery seed is added. One native-runtime primitive is added:
+an activation-scoped control stack (Deliverable 3).
 
-## Settled inputs (NONTAIL `e82457262`; anchors perishable)
+## Settled inputs (anchors at `bb1ba71cf`, perishable)
 
-- **Why the seal is there.** The carried IH's first arrival at the
-  BinderField seats (1714,1)/(1720,1) and (791,1)/(797,1) is a store
-  into a host-effect `Vis` that crosses the process boundary. The
-  existing representation (RT-CHECKED-IH-FUNCTIONAL-REPRESENTATION:
-  `CheckedIhCapturedEnvironment`, `CheckedIhEnvironmentTransport`,
-  static K-call target) only issues for continuation units.
-- **Census (AC-0b, `evt_4v4dfn92gs1av`; ruling `evt_18r0xfexzb9b6`).**
-  Seven keys. Class A (1704, 791): case scope emitted by the host plus
-  one outside owner whose case-scope facts are one edge family (bracket
-  row by base owner, one checked-IH transport source, the synthesized
-  aggregate at that seat). Class B (1935, 1022, 1216) and class C (1883,
-  970, 12 emitters) are slice BC.
-- **Owner kind (binds both slices).** Add
-  `ContinuationEmissionOwner::CarriedRecursor(CarriedRecursorUnitId)`,
-  keyed on `CarriedRecursorKey` (origin, frame) only. No host in the
-  identity. No `PredeclaredFunctionId` is minted. Every match on the
-  owner gets an explicit arm, no `_ =>`; Fusion owners stay ineligible.
-- **Transport fan-in.** The builder (aggregates.rs ~6900) requires a
-  `Specialization` destination and rejects `destination == source`;
-  lowering resolves by `checked_ih_environment_transport_at` (core.rs
-  ~8451). Records are issued by seat containment in
-  `emission_owners_containing` (static_transition.rs ~884).
-- **Rejected:** an invocation-local record stored into the aggregate,
-  a closure carrier (`boundary.rs:1258`), and a `{key, host}` identity
-  (dynamic context naming static code; RT-NATIVE-FNSPLIT).
+- **Why not a new unit.** Of the 12 non-emission families, 8 resolve by
+  the current owner and none by seat only (`evt_6jqfef5fd0zt2`). Every
+  family's row source is edge-seeded, wholly (8) or in part (4)
+  (`evt_7twtmf7pprdwz`). A separate unit would need 12 new issuance
+  paths or 12 new discovery seeds. Both are ruled out.
+- **What survives from NONTAIL and AGG.** The route decision (the
+  `returns` computation at `core.rs:16667-16668` and the comparison at
+  `:16885-16886`, as SCRUTINEE-PENDING amends them), the
+  pending-eliminator sets, AGG's generated-entry access shape, and the
+  791 and 1704 targets.
+- **What is retired.** The recursor unit's function definition, the
+  `carried_recursor_calls` target, the direct call in
+  `call_carried_recursor` (`core.rs:16746`) and
+  `delegated_carried_recursors` (consumer `joins.rs:2726`). The A-prime
+  owner kind `CarriedRecursor(k)` and the C6a re-destined access copies
+  are not built.
+- **Also retired: the eligibility gate** (`evt_3fttgg17c95sf`). Its one
+  reason, `OwnerKeyedFactNotIssuedForUnit`, assumes a separate unit, so
+  it is vacuous under R2. Delete: the eligibility pass and unit-id
+  issuance in `install_carried_recursors` (`carried_recursor.rs:37-49`);
+  `carried_recursor_ineligibility` (`:63`), `CarriedRecursorIneligibility`
+  (`:23`), `carried_recursor_is_ineligible` (`:88`); the field
+  `ineligible_carried_recursors` (`static_transition.rs:587`), its
+  initialiser (`construction.rs:280`) and destructure arm
+  (`owner_keyed.rs:87`); `assert_carried_recursor_body_eligible`
+  (`core.rs:16722`); `owner_keyed_facts_at` (`owner_keyed.rs:47`) and
+  `closure_argument_owner_facts_at` (`closure_arguments.rs:1047`); the
+  `owner_keyed/observe.rs` submodule. A surviving test consumer of
+  `with_carried_owner_observations` is a residual, not a stop;
+  `with_carried_bracket_owner_observations` stays. These are readers,
+  not row sources or issuers, so deleting them is within G2.
 
 ## Deliverable
 
-Items 1-5 of `evt_18r0xfexzb9b6`: the owner kind; a third
-`emission_owners_containing` arm issuing additively through
-`carried_recursor_owns_scope` (every current owner keeps every record);
-the receiving-unit fields widened to a unit sum
-(`KCallPlacement::Transported.destination_unit`,
-`CheckedIhEnvironmentTransport.source_specialization`, the input of
-`checked_ih_coordinate_run`), with the self-transport refusal relaxed
-only for the same `CarriedRecursor(u)` on both sides; the recursive
-activation's own in-case incoming edge with destination
-`CarriedRecursor(u)`; and eligibility refusing every other shape with
-`CaseScopeEmittedByOtherSpecialization { origin, owner }`.
+1. **Replace the recursor call at each site** (amended
+   `evt_54mdhggxff3e5`).
+   - **A `:16696` and D `:16888`: push, then jump.** Both sit inside
+     `if let Some(active)`, so `header = active.header` exists. Push a
+     record (resume-point tag, live words) with `cstack_push`, then
+     jump to `active.header` with E's padded form (`core.rs:16883-16897`:
+     `[scrutinee.word, route_control]` padded with `iconst 0` to
+     `header_width`), not B's two-word form.
+   - **C `:16714` and F `:16900`: no push.** They run only after the
+     active lookup misses, so no header exists and no activation of
+     this header is live. Read `base` with `cstack_top` and keep it as
+     an SSA value (other carried eliminators share the activation's
+     stack, so base need not be zero). Then lower the header in-host as
+     today's recursor body does at `:16865`
+     (`lower_carried_computational_header(builder, *scrutinee,
+     route.word, eliminator, &[EliminatorFrame::InvocationReturn(boundary)],
+     &[], CarriedRetSinkAuthority::Assessed)`).
+   - **Live words** are exactly the SSA values live across today's
+     call: at D, what `resume_carried_recursor_result` reads; at A, also
+     what `continue_composed_value` reads at `:4952` when
+     `returned_from_unit && !remaining.is_empty()`. C and F push
+     nothing and need no live words.
+2. **The carried return** is where today's `InvocationReturn` frame is
+   reached (the recursor unit's return).
+   - **Depth > `base`:** pop and dispatch on the tag to the A or D
+     resume block, which runs today's resume lowering over the popped
+     words. A's resume block ends in the `:4952` continuation.
+   - **Depth = `base`:** continue with what followed the retired call at
+     the C or F site that started the activation: at F,
+     `resume_carried_recursor_result(builder, returned,
+     remaining_eliminators)`; at C, the `:4952` path
+     (`continue_composed_value(RoutedAnswer::direct(result), remaining)`
+     when `returned_from_unit && !remaining.is_empty()`).
+3. **Storage: an activation-scoped control stack** in
+   `ken-runtime-support` (`evt_2wth8tnym22yr`; the boundary arena is a
+   value store with monotonic counters and producer-gated authority, so
+   constructor-path storage is withdrawn). `KenActivationV1` owns the
+   stack: created empty, buffer freed in `ken_activation_v1_destroy`.
+   It is not a root set and nothing scans it; the arena never moves or
+   frees within an activation, so parked boundary words stay valid. No
+   collector change. Exports:
+   - `ken_activation_v1_cstack_push(activation, tag: u64, words: *const
+     u64, n: u64) -> i64` appends `[words.., n, tag]`;
+   - `ken_activation_v1_cstack_top(activation, out_depth: *mut u64,
+     out_tag: *mut u64) -> i64` reports depth in records and top tag;
+   - `ken_activation_v1_cstack_pop(activation, tag: u64, out: *mut u64,
+     n: u64) -> i64` fails closed unless the top tag and n match, then
+     copies out and truncates.
+   Growth is amortised doubling; growth failure returns the activation
+   capacity error reported by `ken_activation_v1_finish_capacity_failure`.
+   Pop with no record, or mismatched, returns a distinct error code.
+   Tags are keyed on the static resume point (origin, checked frame id,
+   site), never dynamic contents. **Open premise, confirm first:** the
+   activation handle is in scope at A, C, D, F and the carried return;
+   if threading it in is needed, return to the Architect (not a stop).
+4. **Reclamation:** pop truncates, so live capacity is bounded by peak
+   live depth; destroy frees the rest.
+5. **The other five census keys** (1935, 1022, 1216, 1883, 970): record
+   what each does under R2 (native, or the named refusal). Not gated;
+   it sizes `LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC`.
 
 ## Acceptance
 
-- **AC-1.** 1704 and 791 are carried units under `CarriedRecursor`.
-  1935, 1022, 1216, 1883 and 970 refuse with
-  `CaseScopeEmittedByOtherSpecialization`. On unchanged code all seven
-  refuse with `EmissionOwnerNotPredeclared`, so the receipt names both
-  results per key.
-- **AC-2.** The first in-place activation is unchanged: every
-  pre-existing owner's records, and the host's lexical-only transports
-  (landing outside case scope, e.g. 2405/2427/2462), are identical in
-  the plan before and after.
-- **AC-3.** Reverting the owner arm restores the seven-key
-  `EmissionOwnerNotPredeclared` result; restore byte-identically. Named
-  targets pass; Full CI green on the exact candidate.
+- **G1.** Consumers in the carried body at 791 and 1704 resolve with
+  zero `OwnerKeyedFactNotIssuedForUnit` refusals.
+- **G2 (negative scope).** The diff touches no row source or issuer in
+  the D0 table (`evt_71fmvsdhmcm20` file:line set). G1 alone does not
+  discriminate; additive issuance would also pass it. Readers retired
+  above are in scope even where the D0 table cites their lines.
+- **G2b (negative scope).** On the exact candidate, `git grep -n -e
+  OwnerKeyedFactNotIssuedForUnit -e carried_recursor_ineligibility -e
+  closure_argument_owner_facts_at -e ineligible_carried_recursors <sha>
+  -- crates` is empty, and 791 and 1704 take the push/jump path (G3
+  site column). If a production consumer of `owner_keyed_facts_at`
+  not listed above exists, instead add a control where a real
+  `ClosureArgumentWorker` or `ClosureArgumentTarget` fact under a
+  carried key reaches it and the `Ok(Vec::new())` mutant reddens it;
+  report that as a return, not a stop.
+- **G3.** NONTAIL rows P2, P9, px and DrainK, SCRUTINEE-PENDING's F1 and
+  F2, and its 19 controls: native output equals `ken run`, or the
+  refusal SCRUTINEE-PENDING landed. **Site column:** for each row,
+  record which of A, C, D and F it reaches under the candidate (a
+  scratch counter suffices). If no row reaches A, or none reaches D,
+  list that site as an unexercised residual in the handoff; not a stop.
+- **G4 (measured, not gated).** One deep non-tail probe at a depth that
+  overflows the machine stack at base: record pass or fail and
+  allocation behaviour. Provision no thread stack (stated-stacks).
+- **G5 (measured).** A depth-one push/pop loop of 10^5 iterations
+  finishes with peak stack depth 1 and no capacity failure.
+- Revert restores the base behaviour at one G1 consumer; restore
+  byte-identically. Named targets pass; Full CI green on the exact
+  candidate.
+
+## Sequencing
+
+SCRUTINEE-PENDING lands first: it edits the route comparison R2 keeps.
+Build may start on `bb1ba71cf`; the candidate rebases onto
+SCRUTINEE-PENDING's landing before QA, so one pass converts every call
+site, including those F1 newly reaches.
 
 ## Stop conditions
 
-- 1704 or 791 needs any family beyond the in-case edge family
-  re-destined (advancing stop 1).
-- A change to either durable plan or template byte format.
-- A `PredeclaredFunctionId` for a specialization-owned body
-  (`continuations.rs:93`), or a host in the unit identity.
+- Reclamation needs a collector change, or a runtime primitive beyond
+  the three control-stack exports (the first stop fired and was
+  discharged by `evt_2wth8tnym22yr`).
+- Any G3 row would have to refuse where it runs today.
+- G1 requires touching a D0-table row source or issuer (G2 fails).
+
+## Symptom inventory (CARRIED-IH-A, §1a count 2)
+
+1. The Architect's first CARRIED-IH-A entry (thread
+   `thr_10ew9qzaym9sp`).
+2. Control-stack records forced onto the boundary value store, keyed on
+   value-store authority (producer-issued, monotonic, boundary-word
+   children) (`evt_2wth8tnym22yr`). The predicate question comes due at
+   entry 3.
