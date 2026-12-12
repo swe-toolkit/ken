@@ -108,6 +108,104 @@ successfully on a state value of zero: its step's `Ok` returns a new state,
 not a stop signal. The reader must control subsequent read requests outside
 that step; this package does not change the I/O API.
 
+### 2.2. Last records
+
+```ken
+pub fn tail_list (n : Nat) (xs : List UInt8) : List UInt8 =
+  tail_finish n (tail_step n tail_start xs)
+
+pub fn tail_bytes (n : Nat) (b : Bytes) : Bytes =
+  list_to_bytes (tail_list n (bytes_to_list b))
+```
+
+`tail_list` returns the concatenation of the last `n` records of `xs` in
+input order, using the same record boundaries as `split_lines`. It returns
+empty at zero allowance or on empty input, and returns the whole input
+when `n` is at least the record count. A nonempty unterminated final record
+counts toward `n`; a final LF does not create an extra empty record. The
+result neither strips nor inserts any byte.
+
+### 2.3. Chunked tail
+
+```ken
+pub data TailState = MkTailState (List (List UInt8)) (List UInt8)
+
+export MkTailState
+
+pub const tail_start : TailState = MkTailState (Nil (List UInt8)) (Nil UInt8)
+
+pub fn tail_step (n : Nat) (s : TailState) (xs : List UInt8) : TailState
+pub fn tail_finish (n : Nat) (s : TailState) : List UInt8
+
+fn keep_last (n : Nat) (rs : List (List UInt8)) : List (List UInt8) =
+  reverse (List UInt8) (take (List UInt8) n (reverse (List UInt8) rs))
+```
+
+In a state reached from `tail_start`, the first field holds the retained
+complete records, oldest first, each ending in LF. The second holds the
+pending bytes after the most recent LF, in input order. A reader uses the
+same allowance `n` throughout, feeds each chunk to `tail_step`, and calls
+`tail_finish` on the final state at EOF. The pure operations neither read
+from the stream nor handle I/O errors.
+
+Like `count_list`, `tail_step` is a left fold: return `s` for an empty
+chunk; otherwise step on the first byte and fold the remaining bytes with
+the updated state. For `MkTailState done pend` and byte `b`, let `record`
+be `list_append UInt8 pend (Cons UInt8 b (Nil UInt8))`. Branch on
+`is_newline b` through a helper that takes its Bool result as a parameter:
+
+- If true, append `record` to `done`, retain only `keep_last n` of the
+  resulting list, and clear the pending field to `Nil UInt8`.
+- If false, leave `done` unchanged and set the pending field to `record`.
+
+A chunk boundary does not close a record or drop or insert bytes.
+`tail_finish n (MkTailState done pend)` has these cases:
+
+- If `pend` is empty, return `list_concat UInt8 (keep_last n done)`.
+- If `pend` is nonempty and `n = Zero`, return `Nil UInt8`.
+- If `pend` is nonempty and `n = Suc m`, return
+  `list_append UInt8 (list_concat UInt8 (keep_last m done)) pend`.
+
+The nonempty pending field occupies one slot in the suffix because it is
+itself the last record. The state bound is on the number of records, not
+on their byte lengths. Appending a byte to the pending list takes time
+proportional to its length; the list core makes no performance guarantee.
+
+### 2.4. Fields of a record
+
+```ken
+pub fn split_fields (d : UInt8) (r : List UInt8) : List (List UInt8)
+pub fn join_fields (d : UInt8) (fs : List (List UInt8)) : List UInt8
+pub fn fields (d : UInt8) (sel : Nat → Bool) (r : List UInt8) : List (List UInt8)
+```
+
+`split_fields` cuts at every byte `x` for which the private delimiter test
+`is_delim` computes `eq_int (uint8_to_int x) (uint8_to_int d)` as true. It
+removes the matching byte and retains all other bytes in order. Do not
+substitute `uint8_deceq_eq` for this comparison. There are `k + 1` fields
+for `k` delimiters, including empty fields. With comma as delimiter,
+`b"a,,b"` gives `b"a"`, `b""`, `b"b"`; `b"a,"` gives `b"a"`, `b""`; and
+an empty record gives one empty field. The examples denote byte lists.
+
+`join_fields` returns `Nil UInt8` for no fields and the field itself for a
+singleton. For a first field followed by at least one more, it emits the
+first field, one `d`, and the join of the remaining fields.
+
+`fields d sel r` visits the fields of `split_fields d r` in order, from
+index `Zero`, and retains a field exactly when `sel` at its index is true.
+Each position is visited once, so a selected index does not repeat an
+output field and out-of-range indices produce nothing. There is no sorting
+or deduplication of field contents. The `cut` client parses its selector
+into the predicate: field number `N` maps to index `N - 1`, and it rejects
+field number zero when parsing.
+
+These operations take `r` exactly as supplied. LF is ordinary field
+content unless it is itself the chosen delimiter; there is no implicit
+stripping or record splitting. A `cut` client strips the terminating LF
+before selecting, joins with `join_fields`, and restores the LF. Printing
+an undelimited line unchanged unless `-s` is given is client policy, not
+a rule of `fields`.
+
 ## 3. Byte classifiers
 
 ```ken
@@ -125,7 +223,7 @@ with `is_newline`.
 
 ## 4. Completion laws
 
-These five types require checked implementations before the package is
+These ten types require checked implementations before the package is
 complete. The names describe client guarantees, not new primitives.
 
 ```ken
@@ -203,11 +301,74 @@ The `Bytes` form is a client consequence, not another required export.
 The step's remaining allowance is specified in §2.1; the theorem's
 conclusion compares emissions.
 
+```ken
+fn tail_boundary (front : List UInt8) (kept : List UInt8) : Bool =
+  match kept {
+    Nil ↦ True;
+    Cons _ _ ↦ match reverse UInt8 front {
+      Nil ↦ True;
+      Cons last _ ↦ is_newline last
+    }
+  }
+
+pub fn tail_suffix (n : Nat) (xs : List UInt8)
+    : (front : List UInt8) ×
+      (joins : Equal (List UInt8) (list_append UInt8 front (tail_list n xs)) xs) ×
+      (records : Equal Nat
+        (length (List UInt8) (split_lines (tail_list n xs)))
+        (min n (length (List UInt8) (split_lines xs)))) ×
+      IsTrue (tail_boundary front (tail_list n xs))
+
+pub theorem tail_chunked (n : Nat) (s : TailState) (a : List UInt8) (b : List UInt8)
+    : Equal TailState (tail_step n (tail_step n s a) b) (tail_step n s (list_append UInt8 a b))
+
+fn tail_held (s : TailState) : Nat = match s { MkTailState done _ ↦ length (List UInt8) done }
+
+fn tail_pending (s : TailState) : List UInt8 = match s { MkTailState _ pend ↦ pend }
+
+pub theorem tail_bounded (n : Nat) (xs : List UInt8)
+    : (held : IsTrue (leq_nat (tail_held (tail_step n tail_start xs)) n)) ×
+      Equal (List UInt8) (filter UInt8 is_newline (tail_pending (tail_step n tail_start xs))) (Nil UInt8)
+
+pub theorem fields_join (d : UInt8) (r : List UInt8)
+    : Equal (List UInt8) (join_fields d (split_fields d r)) r
+
+fn keep_field (keep : Bool) (f : List UInt8) (later : List (List UInt8)) : List (List UInt8) =
+  match keep { True ↦ Cons (List UInt8) f later; False ↦ later }
+
+fn select_from (sel : Nat → Bool) (i : Nat) (fs : List (List UInt8)) : List (List UInt8) =
+  match fs {
+    Nil ↦ Nil (List UInt8);
+    Cons f rest ↦ keep_field (sel i) f (select_from sel (Suc i) rest)
+  }
+
+pub theorem fields_select (d : UInt8) (sel : Nat → Bool) (r : List UInt8)
+    : Equal (List (List UInt8)) (fields d sel r) (select_from sel Zero (split_fields d r))
+```
+
+`tail_suffix` returns the discarded front and establishes how it joins
+with the result, the result's record count, and its boundary. The kept
+suffix starts at a record boundary: either the front or the suffix is
+empty, or the front ends in LF. These conditions characterize exactly the
+last `min n (record count)` records of the input.
+
+`tail_chunked` compares full states from any starting `s` at fixed `n`.
+Applying `tail_finish n` to the equality from `tail_start` gives the
+whole-input result defined by `tail_list`. Induction on the chunks extends
+this to any finite chunking. State equality alone does not impose a bound:
+`tail_bounded` separately guarantees at most `n` retained complete records
+and no LF in the pending field, for states reached from `tail_start`.
+
+`fields_join` reconstructs the original record by joining all fields with
+the same delimiter. `fields_select` equates selection to the ordered
+zero-based traversal, including empty fields when their positions are
+selected. The helpers in these statements are private as above.
+
 ## 5. Reuse and trust
 
 Reuse `list_append`, `list_concat`, `take`, `filter`, `map` and `reverse`
 from `Data.Collections.Derived`, `length` from `Data.Collections.List`,
-`min` from `Data.Numeric.Nat.Order`, and `IsTrue` from
+`min` from `Data.Numeric.Nat.Order`, and `IsTrue` and `leq_nat` from
 `Core.Classes.LawfulClasses`. Package declarations are arranged top-down,
 with public counting and head operations before the byte classifiers.
 
