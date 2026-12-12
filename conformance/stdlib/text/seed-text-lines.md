@@ -269,3 +269,47 @@ theorem use_head_chunked
     : Equal (List UInt8) (head_emissions n a b) (head_list n (list_append UInt8 a b)) =
   head_chunked n a b
 ```
+
+## stdlib/text/lines-tail-chunked
+
+- spec: [§77.2.3](../../../spec/50-stdlib/77-text-lines.md#23-chunked-tail)
+  and `tail_chunked` in §77.4.
+- given: `n = 2` on `b"a\nb\nc"` whole, and on `b"a\nb"` then `b"\nc"`.
+  The refused twin keeps the complete records but clears the pending
+  partial before the second chunk.
+- expect: both positive rows evaluate to `b"b\nc"`. The twin evaluates
+  successfully to `b"\nc"` and must fail comparison with `b"b\nc"`.
+- why: `b` must carry across the boundary to form `b"b\n"`; the final
+  unterminated `c` is a record and takes one of the two slots. The twin
+  must fail on the resulting bytes, not on an import or evaluation error.
+
+Evaluate this block independently of the earlier cases:
+
+```ken
+import Data.Text.Lines (MkTailState, TailState, tail_finish, tail_list, tail_start, tail_step)
+
+const two : Nat = Suc (Suc Zero)
+
+const first_tail_chunk : List UInt8 = bytes_to_list b"a\nb"
+
+const second_tail_chunk : List UInt8 = bytes_to_list b"\nc"
+
+const after_first : TailState = tail_step two tail_start first_tail_chunk
+
+const whole_tail : List UInt8 = tail_list two (bytes_to_list b"a\nb\nc")
+
+const split_tail : List UInt8 = tail_finish two (tail_step two after_first second_tail_chunk)
+
+const dropped_pending : TailState =
+  match after_first {
+    MkTailState done _ ↦ MkTailState done (Nil UInt8)
+  }
+
+const split_tail_without_pending : List UInt8 =
+  tail_finish two (tail_step two dropped_pending second_tail_chunk)
+```
+
+| Evaluated value | Expected result |
+| --- | --- |
+| `whole_tail`, `split_tail` | `b"b\nc"` |
+| `split_tail_without_pending` | `b"\nc"`, unequal to `b"b\nc"` |
