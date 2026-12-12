@@ -59,6 +59,7 @@ pub use static_transition::{
     with_pending_checked_ret_sink_applications,
     with_closure_argument_owner_refusal_families,
     with_suppressed_closure_argument_continuation_reissue,
+    with_flipped_aggregate_ownership_meet_verdict,
     with_static_formal_run_observations, StaticFormalRunObservation,
     with_closure_argument_response_row_observations, ClosureArgumentResponseRowObservation,
     with_per_emitter_availability_diagnostics, PerEmitterAvailabilityDiagnostic,

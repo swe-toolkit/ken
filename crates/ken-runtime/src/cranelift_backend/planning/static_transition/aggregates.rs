@@ -6124,24 +6124,29 @@ fn wrapped_residual_dispositions_at<'p>(
     let dispositions = plan.recursive_residual_dispositions.iter().filter(|entry| {
         entry.wrapped() && entry.parent == parent && entry.position == position
     }).collect::<Vec<_>>();
-    let mut roots = Vec::with_capacity(dispositions.len());
     let mut closure_argument_owner = None;
     for entry in &dispositions {
-        let root = plan.continuation_emission_root(entry.owner)?;
-        if let ContinuationEmissionOwner::ClosureArgument(_) = root {
+        if let ContinuationEmissionOwner::ClosureArgument(_) = plan.continuation_emission_root(entry.owner)? {
             closure_argument_owner.get_or_insert(entry.owner);
         }
-        roots.push(root);
     }
     // Without a closure-argument root the guard reads nothing more, so it
     // adds no error arm to the plans that fold exactly as before.
     let Some(owner) = closure_argument_owner else { return Ok(dispositions) };
+    // One verdict per exact emitting owner (Architect evt_1xjke9za39d5p): two
+    // owners under one root are compared, never OR-folded into one verdict.
     let mut verdicts: BTreeMap<ContinuationEmissionOwner, bool> = BTreeMap::new();
-    for (entry, root) in dispositions.iter().zip(roots) {
+    for entry in &dispositions {
         let arena = recursive_residual_children(plan, entry)?.iter().any(|field| {
             field.owners.contains(&BoundaryReferentOwner::InvocationArena)
         });
-        *verdicts.entry(root).or_insert(false) |= arena;
+        *verdicts.entry(entry.owner).or_insert(false) |= arena;
+    }
+    #[cfg(feature = "px8-ds-test-support")]
+    if super::closure_arguments::aggregate_ownership_meet_verdict_flipped() {
+        if let Some((_, verdict)) = verdicts.iter_mut().next_back() {
+            *verdict = !*verdict;
+        }
     }
     let mut answers = verdicts.values();
     if let Some(first) = answers.next() {
