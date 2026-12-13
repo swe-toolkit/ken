@@ -330,14 +330,32 @@ class ParserTests(unittest.TestCase):
         self.assertEqual([read.path for read in reads], ['/tmp/probe'])
         return discharged
 
-    def test_unpaired_opaque_entry_can_use_its_own_sigkill_reap(self):
-        self.assertEqual(self.opaque_trace([self.opaque_entry, self.sibling_killed, self.opaque_tid_killed]),
-                         [('16717', 'unpaired-killed')])
+    def test_opaque_entry_cannot_use_its_own_sigkill_reap(self):
+        for is_child in (False, True):
+            for paired in (False, True):
+                with self.subTest(is_child=is_child, paired=paired):
+                    tid = '2' if is_child else '1'
+                    entry = f'{tid} ???( <unfinished ...>'
+                    lines = ['1 execve("/tmp/probe", ["probe"], 0x1) = 0']
+                    if is_child:
+                        lines.append('1 clone(child_stack=NULL, flags=CLONE_VM|CLONE_SIGHAND|CLONE_THREAD) = 2')
+                    lines.append(entry)
+                    if paired:
+                        lines.append(f'{tid} <... ??? resumed>) = ?')
+                    lines.append(f'{tid} +++ killed by SIGKILL +++')
+                    if is_child:
+                        lines.append('1 +++ exited with 0 +++')
+                    discharged = []
+                    with self.assertRaisesRegex(AuditError, r'audit inconclusive \(opaque record\)') as err:
+                        list(trace_events(lines, '/checkout', group_exit_unfinished=lambda *x: discharged.append(x)))
+                    self.assertIn(entry, str(err.exception))
+                    self.assertEqual(discharged, [])
 
-    def test_paired_opaque_entry_can_use_its_own_sigkill_reap(self):
-        self.assertEqual(self.opaque_trace([self.opaque_entry, self.sibling_killed,
-                                           self.opaque_resume, self.opaque_tid_killed]),
-                         [('16717', 'paired-killed')])
+    def test_opaque_entry_cannot_use_group_witness_printed_after_entry(self):
+        for tail in ([], [self.opaque_resume]):
+            with self.subTest(paired=bool(tail)), self.assertRaisesRegex(
+                    AuditError, r'audit inconclusive \(opaque record\)'):
+                self.opaque_trace([self.opaque_entry, self.sibling_killed, *tail, self.opaque_tid_killed])
 
     def test_opaque_entry_cannot_use_wrong_or_missing_own_reap(self):
         message = f'audit inconclusive (opaque record) without known group exit: {self.opaque_entry!r}'

@@ -492,7 +492,7 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
     fd_tables = {}
     pending_fds = {}
     groups, group_exits, killed_groups, discharged = {}, collections.defaultdict(set), set(), {}
-    undischarged = {}  # pid -> (form, original opaque entry)
+    undischarged = None  # first opaque entry without a prior group witness
     null_statx_tids = []
     first_record = True
     lines, traced = trace_body(lines)
@@ -510,23 +510,19 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                     killed_groups.add(group)
                 elif not require_closed:
                     raise AuditError(f"unrecognized strace record without known thread group: {line!r}")
-                if pid in undischarged and re.fullmatch(rf"{pid}\s+\+\+\+ killed by SIGKILL \+\+\+", line):
-                    discharged[pid] = undischarged.pop(pid)[0]
                 continue
             if syscall == "???":
                 if group is None:
                     raise AuditError(f"audit inconclusive (opaque record) without known group exit: {line!r}")
                 if group in killed_groups or group_exits[group] - {pid}:
                     discharged[pid] = "unpaired"
-                else:
-                    # A printed resume does not prove a return. The fallback
-                    # needs this TID's own SIGKILL reap, not sibling print order.
-                    undischarged[pid] = ("unpaired-killed", line)
+                elif undischarged is None:
+                    # Neither a later reap nor a placeholder resume shows
+                    # that this entry did not execute.
+                    undischarged = line
                 continue
             if syscall == "??? resumed":
-                if pid in undischarged:
-                    undischarged[pid] = ("paired-killed", undischarged[pid][1])
-                else:
+                if pid in discharged:
                     discharged[pid] = "paired"
                 continue
             table = fd_tables.get(pid)
@@ -594,8 +590,8 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
                 fd_tables.pop(pid, None)
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
-    for _, entry in undischarged.values():
-        raise AuditError(f"audit inconclusive (opaque record) without known group exit: {entry!r}")
+    if undischarged is not None:
+        raise AuditError(f"audit inconclusive (opaque record) without known group exit: {undischarged!r}")
     if tolerated_null_statx is not None:
         for pid in null_statx_tids:
             tolerated_null_statx(pid)
