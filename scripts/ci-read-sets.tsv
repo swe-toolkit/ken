@@ -18,6 +18,10 @@ crates/ken-cli/tests/abi_s6_mapping_surface_native.rs	catalog/packages/	ken-cli:
 crates/ken-cli/tests/binary64_text_conversions_cli.rs	catalog/packages/	ken-cli::binary64_text_conversions_cli
 crates/ken-cli/tests/cat_borrowed_lane_checked_type.rs	catalog/packages/	ken-cli::cat_borrowed_lane_checked_type
 crates/ken-cli/tests/cat_cli_resolution_report.rs	catalog/packages/	ken-cli::cat_cli_resolution_report
+crates/ken-cli/tests/cat_coreutils_head.rs	catalog/packages/	ken-cli::cat_coreutils_head
+crates/ken-cli/tests/cat_coreutils_head.rs	examples/head/head.ken	ken-cli::cat_coreutils_head
+crates/ken-cli/tests/cat_coreutils_wc.rs	catalog/packages/	ken-cli::cat_coreutils_wc
+crates/ken-cli/tests/cat_coreutils_wc.rs	examples/wc/wc.ken	ken-cli::cat_coreutils_wc
 crates/ken-cli/tests/cat_file_service.rs	catalog/packages/	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_file_service.rs	examples/file_service/file_service.ken	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_ken_fmt.rs	catalog/	ken-cli::cat_ken_fmt
@@ -935,6 +939,10 @@ crates/ken-runtime/src/executable_entrypoint_packaging.rs	library/	-
 crates/ken-verify/src/scenario.rs	catalog/packages/	ken-verify
 crates/ken-verify/src/scenario/clock_promotion/tests.rs	catalog/packages/	ken-verify
 crates/ken-verify/tests/px8f_write_partition.rs	catalog/packages/	ken-verify::px8f_write_partition
+crates/ken-cli/tests/cat_coreutils_head.rs	membership:examples	ken-cli::cat_coreutils_head
+crates/ken-cli/tests/cat_coreutils_head.rs	membership:examples/head	ken-cli::cat_coreutils_head
+crates/ken-cli/tests/cat_coreutils_wc.rs	membership:examples	ken-cli::cat_coreutils_wc
+crates/ken-cli/tests/cat_coreutils_wc.rs	membership:examples/wc	ken-cli::cat_coreutils_wc
 crates/ken-cli/tests/cat_file_service.rs	membership:examples	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_file_service.rs	membership:examples/file_service	ken-cli::cat_file_service
 crates/ken-cli/tests/cat_kv_service_memory.rs	membership:examples	ken-cli::cat_kv_service_memory
