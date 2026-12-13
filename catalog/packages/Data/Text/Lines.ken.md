@@ -496,14 +496,13 @@ fn head_boundary (n : Nat) (prefix : List UInt8) (rest : List UInt8) : Bool =
 
 pub fn head_prefix
       (n : Nat) (xs : List UInt8)
-    : (rest : List UInt8) × (joins : Equal
-          (List UInt8)
-          (list_append UInt8 (head_list n xs) rest)
-          xs) × (lf_count : Equal
+    : (rest : List UInt8)
+      × (joins : Equal (List UInt8) (list_append UInt8 (head_list n xs) rest) xs)
+      × (lf_count : Equal
           Nat
           (length UInt8 (filter UInt8 is_newline (head_list n xs)))
-          (min n (length UInt8 (filter UInt8 is_newline xs)))) × IsTrue
-        (head_boundary n (head_list n xs) rest) =
+          (min n (length UInt8 (filter UInt8 is_newline xs))))
+      × IsTrue (head_boundary n (head_list n xs) rest) =
   let
     emitted_is_head : Equal (List UInt8) (head_emit n xs) (head_list n xs) =
       sym (List UInt8) (head_list n xs) (head_emit n xs) (head_list_emit n xs);
