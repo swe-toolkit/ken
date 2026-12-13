@@ -1299,11 +1299,10 @@ impl StaticTransitionPlan<'_> {
         Ok(())
     }
 
-    /// CASL C4: the override population must be executable. A capturing-closure
-    /// worker whose body has a disposition (D5a continuation template, D2f fusion
-    /// ownership) leaves `executable_units`, so an emission naming it as an
-    /// override has no Function to call. Not yet composed: refuse at planning,
-    /// naming the disposition, instead of reaching lowering's N0003.
+    /// CASL C4: executable worker overrides lower as calls. A D5a template-only
+    /// worker lowers through its specialized template when a continuation under
+    /// this emission root selects it. Refuse uncovered templates and D2f
+    /// fusion-owned bodies here: they have no specialized Function to call.
     ///
     /// Called only from the last planning boundary (lowering/core.rs), after
     /// fusion-owned bodies are installed: they feed `body_dispositions` and
@@ -1328,7 +1327,11 @@ impl StaticTransitionPlan<'_> {
             let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() else {
                 continue;
             };
-            for (_, worker) in self.closure_argument_worker_overrides(specialization)? {
+            let template_overrides = self.closure_argument_template_overrides(specialization)?;
+            for (body_origin, worker) in self.closure_argument_worker_overrides(specialization)? {
+                if template_overrides.contains(&body_origin) {
+                    continue;
+                }
                 let function = self.closure_argument_function(worker)?;
                 let body = body_axis.get(&function).ok_or_else(|| {
                     planner_error("a capturing closure worker an emission overrides with has no descriptor")
@@ -1339,7 +1342,7 @@ impl StaticTransitionPlan<'_> {
                         "a capturing closure worker an emission overrides with is not executable",
                     )),
                     Some(BodyEmissionDisposition::ContinuationTemplate) =>
-                        "is template-only: every continuation specialization selecting it retargeted to a generated context",
+                        "is template-only, and no continuation specialization this emission owns selects it",
                     Some(BodyEmissionDisposition::FusionOwned(_)) =>
                         "is lowered inside a static continuation fusion",
                 };
@@ -2116,6 +2119,34 @@ impl StaticTransitionPlan<'_> {
             }
         }
         Ok(overrides)
+    }
+
+    /// Template-only overrides selected by a continuation specialization under
+    /// this emission root. D5a closes the executable worker routes into these
+    /// bodies; the specialization supplies a template, not a callable worker.
+    pub(in crate::cranelift_backend) fn closure_argument_template_overrides(
+        &self,
+        id: ClosureArgumentSpecializationId,
+    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
+        let dispositions = self.body_dispositions()?;
+        let owner = ContinuationEmissionOwner::ClosureArgument(id);
+        let units = self.continuation_units()?;
+        let mut admitted = BTreeSet::new();
+        for body in self.closure_argument_worker_overrides(id)?.into_keys() {
+            if !matches!(
+                dispositions.get(&body),
+                Some(BodyEmissionDisposition::ContinuationTemplate)
+            ) {
+                continue;
+            }
+            for unit in units.iter().filter(|unit| unit.worker_body_origin() == body) {
+                if self.shares_emission_root(owner, unit.emission_owner())? {
+                    admitted.insert(body);
+                    break;
+                }
+            }
+        }
+        Ok(admitted)
     }
 
     /// Whether the emission `function` constructs `closure_origin` as a

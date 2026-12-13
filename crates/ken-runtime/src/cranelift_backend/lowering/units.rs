@@ -1680,6 +1680,9 @@ pub(in crate::cranelift_backend) struct WorkerTargets {
     /// their own function. They share a body origin with the raw worker, so
     /// an emission selects them by its own specialization, never by origin.
     specialized: BTreeMap<PredeclaredFunctionId, ResolvedUnitTarget>,
+    /// Template contracts of capturing-closure workers of closure-argument
+    /// specializations, executable or not, by function.
+    specialized_templates: BTreeMap<PredeclaredFunctionId, WorkerTemplate>,
 }
 
 /// **`D5a` checkpoint 1 -- one raw worker body's descriptor contract.**
@@ -1748,8 +1751,32 @@ impl WorkerTargets {
         let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = definition else {
             return Ok(());
         };
+        let template_only = plan.closure_argument_template_overrides(specialization)?;
         for (body, worker) in plan.closure_argument_worker_overrides(specialization)? {
             let function = plan.closure_argument_function(worker)?;
+            if template_only.contains(&body) {
+                let template = self.specialized_templates.get(&function).ok_or_else(|| {
+                    backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "a template-only capturing closure worker has no template".to_string(),
+                    )
+                })?;
+                if template.origin != body {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "a capturing closure worker names another body".to_string(),
+                    ));
+                }
+                if local.worker_calls.contains_key(&body) || local.raw_worker_calls.contains_key(&body) {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "a template-only capturing closure body has a callable worker in this function"
+                            .to_string(),
+                    ));
+                }
+                local.worker_templates.insert(body, template.clone());
+                continue;
+            }
             let target = self.specialized.get(&function).ok_or_else(|| backend_module(
                 LoweringCause::PlannerInvariant,
                 "a capturing closure worker has no declared function".to_string(),
@@ -1795,6 +1822,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     bundle: &UnitBundle,
 ) -> Result<WorkerTargets, CraneliftBackendError> {
     let mut templates: BTreeMap<StaticOriginId, WorkerTemplate> = BTreeMap::new();
+    let mut specialized_templates = BTreeMap::new();
     // The TEMPLATE population is every emittable unit -- `D5a` checkpoint 1
     // keeps the raw worker's descriptor and source binding whether or not it
     // still receives a `Function`.
@@ -1816,9 +1844,29 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     #[cfg(not(test))]
     let template_population = plan.emittable_units()?;
     for unit in template_population {
-        // A specialized declaration is a call target by function identity,
-        // not a lexical worker template keyed by the shared body origin.
-        if matches!(unit.definition(), AbiUnitDefinition::ClosureArgumentSpecialization { .. }) {
+        if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() {
+            // Capturing workers have their own template contract, not the
+            // raw worker's contract at the shared body origin.
+            if !matches!(
+                plan.closure_argument_specialization(specialization)?.scope,
+                crate::cranelift_backend::planning::ClosureArgumentScope::Declaration
+            ) {
+                let (offsets, frame_bytes) = unit.slot_offsets()?;
+                if frame_bytes != unit.header().frame_bytes {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "worker template frame size disagrees with its slot run".to_string(),
+                    ));
+                }
+                let origin = unit.body_occurrence();
+                specialized_templates.insert(unit.function(), WorkerTemplate {
+                    origin,
+                    call_site_origin: origin,
+                    header: unit.header(),
+                    slots: unit.slots().to_vec(),
+                    offsets,
+                });
+            }
             continue;
         }
         let (offsets, frame_bytes) = unit.slot_offsets()?;
@@ -1904,6 +1952,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
         by_origin,
         templates,
         specialized,
+        specialized_templates,
     })
 }
 
