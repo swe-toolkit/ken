@@ -164,6 +164,8 @@ pub struct BoundaryActivationV1 {
     arena: Box<BoundaryArenaV1>,
     /// Fixed backing and boxed owner are reserved before publishing services.
     call_events: Box<InvocationTicketIssuerV1>,
+    /// Owns the stack backing in both linked and JIT activations.
+    _control_stack: Box<crate::activation_abi::ControlStackV1>,
     /// ⛔ Boxed for the same reason: generated code receives its address.
     services: Box<GeneratedActivationServicesV1>,
     /// The base [`BoundaryArenaV1::publish`] returned, remembered so the
@@ -238,10 +240,9 @@ impl BoundaryActivationV1 {
     /// **Begin an activation: bind, reserve this invocation's storage, publish,
     /// in the ruled order.**
     ///
-    /// ⛔ Every *invocation* reservation happens here and nowhere else. There is
-    /// no public reserve on the returned value, so *"no post-publication
-    /// reservation"* is a property of the type rather than a rule someone has to
-    /// remember. ⭐ The persistent half was already reserved and published by
+    /// Invocation arena reservation happens here. The control stack keeps its
+    /// backing private and may grow it after publication. The persistent arena
+    /// was already reserved and published by
     /// [`BoundaryStoreBindingV1::open`].
     pub fn begin(binding: &BoundaryStoreBindingV1) -> Result<Self, ken_host::CapacityExhaustedV1> {
         let profile = binding.profile;
@@ -268,11 +269,13 @@ impl BoundaryActivationV1 {
         let epoch = mint_invocation_epoch(profile.runtime.invocation_epochs)?;
         call_events.bind_epoch_before_publication(epoch);
         // 4 — publish, and only now build the services record.
+        let mut control_stack = Box::<crate::activation_abi::ControlStackV1>::default();
         let published_boundary_base = arena.publish();
         let services = Box::new(GeneratedActivationServicesV1::new(
             native_base,
             published_boundary_base,
             (&mut *call_events as *mut InvocationTicketIssuerV1).cast(),
+            (&mut *control_stack as *mut crate::activation_abi::ControlStackV1).cast(),
         ));
 
         Ok(BoundaryActivationV1 {
@@ -281,6 +284,7 @@ impl BoundaryActivationV1 {
             native_int_arena,
             arena,
             call_events,
+            _control_stack: control_stack,
             services,
             published_boundary_base,
             published_persistent_base,
@@ -328,7 +332,9 @@ impl BoundaryActivationV1 {
     /// generated code is called, ⛔ never a launcher that runs and then quietly
     /// skips it.
     pub fn is_published(&self) -> bool {
-        !self.published_boundary_base.is_null() && !self.published_persistent_base.is_null()
+        self.services.is_published()
+            && !self.published_boundary_base.is_null()
+            && !self.published_persistent_base.is_null()
     }
 
     /// The published boundary-arena base, as the owner recorded it at publish

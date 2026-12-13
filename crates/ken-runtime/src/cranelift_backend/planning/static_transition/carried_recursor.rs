@@ -1,17 +1,12 @@
-//! Static membership for value-returning carried recursor units.
+//! Checked source membership for in-host carried returns.
 //!
-//! The installed planner declaration controls the route. Lowering checks
-//! pending frame identities only to choose between a call and a header jump
-//! for that declared target; it does not classify outline eligibility.
+//! Membership enables the return protocol, not a separate emitter. The
+//! lowering still compares the pending frame identities at each edge.
 
-use super::{planner_capacity_error, planner_error, CraneliftBackendError, PredeclaredFunctionId, RuntimeExpr, StaticOriginId, StaticTransitionPlan};
-use super::continuations::{
-    continuation_owner_entry_sources, continuation_owner_source_root,
-    walk_continuation_value_environment, ContinuationValueSourceAuthority,
-};
-use super::{owner_keyed::OwnerKeyedFamily, occurrence_authority, ContinuationEmissionOwner};
+use super::brackets::BracketSettlementControlView;
+use super::{planner_error, CraneliftBackendError, RuntimeExpr, StaticOriginId, StaticTransitionPlan};
 use crate::OrientedSubcontinuationPlanV1;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::cranelift_backend) struct CarriedRecursorKey {
@@ -19,100 +14,240 @@ pub(in crate::cranelift_backend) struct CarriedRecursorKey {
     pub frame: u64,
 }
 
+/// Why a carried-recursor candidate keeps the inline route.
+///
+/// The host route lowers a key's case bodies under one invocation-return
+/// frame and returns the key's answer to its caller. Each reason names an
+/// issued fact inside the key's case bodies that holds only when those bodies
+/// are composed into the enclosing eliminators, as on the inline route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum CarriedRecursorIneligibility {
-    OwnerKeyedFactNotIssuedForUnit {
-        origin: StaticOriginId,
-        family: OwnerKeyedFamily,
-        owner: ContinuationEmissionOwner,
+pub(in crate::cranelift_backend) enum HostRouteInlineReason {
+    /// A delivery whose head is `head` lies in the scrutinee of `clause`, a
+    /// bracket return clause outside the key's case bodies. The carried
+    /// activation holds no frame that settles the region.
+    HostRouteNeedsOuterBracketClause { head: StaticOriginId, clause: StaticOriginId, region: u32 },
+    /// A wrapped checked-IH transport reader at `reader` consumes a residual
+    /// of the enclosing eliminator `source_continuation`, and its source
+    /// answer reaches an origin other than the reader's destination body. On
+    /// the host route that answer comes back through the invocation return as
+    /// a plain value, not the residual the reader decodes.
+    HostRouteNeedsOuterTransportOwner {
+        reader: StaticOriginId,
+        seat: StaticOriginId,
+        source_continuation: StaticOriginId,
+    },
+    /// A continuation result edge whose producer Construct `construct` lies in
+    /// the key's case bodies and whose producer result `result` lies outside
+    /// them. Its detached-result seat must receive the planned constructor at
+    /// `construct`; on the host route that constructor comes back through the
+    /// invocation return as a plain carried value.
+    HostRouteNeedsDetachedConstructor {
+        construct: StaticOriginId,
+        result: StaticOriginId,
+    },
+    /// A Tail producer-to-Ret member whose producer call `producer` lies in
+    /// the key's case bodies and whose certificate entry `entry` lies outside
+    /// them. Its forward edge replaces the entry's arrival only when both are
+    /// lowered in one composed eliminator; on the host route the entry is
+    /// lowered again after the key returns.
+    HostRouteNeedsComposedForwardRet {
+        producer: StaticOriginId,
+        entry: StaticOriginId,
     },
 }
 
 impl StaticTransitionPlan<'_> {
-    pub(in crate::cranelift_backend) fn install_carried_recursors(
-        &mut self,
-        oriented: Option<&OrientedSubcontinuationPlanV1>,
+    /// Fix each candidate's route once, from facts already issued. Lowering
+    /// reads only the resulting host-carried set.
+    pub(in crate::cranelift_backend) fn install_host_carried_recursors(
+        &mut self, oriented: Option<&OrientedSubcontinuationPlanV1>,
     ) -> Result<(), CraneliftBackendError> {
-        let Some(oriented) = oriented else { return Ok(()); };
-        // Derive eligibility for the entire source population before issuing
-        // ids; a new unit must not enter the census that authorizes it.
-        let mut eligible = Vec::new();
-        for key in self.carried_recursor_candidates(oriented)? {
-            let reason = self.carried_recursor_ineligibility(key)?;
-            #[cfg(feature = "checked-ih-realization-observation")]
-            super::owner_keyed::observe::record(self, key, reason)?;
-            if let Some(reason) = reason {
-                self.ineligible_carried_recursors.insert(key, reason);
-            } else {
-                eligible.push(key);
+        let Some(oriented) = oriented else { return Ok(()) };
+        let candidates = self.carried_recursor_candidates(oriented)?;
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let brackets = BracketSettlementControlView::from_plan(self)?;
+        let mut host = BTreeSet::new();
+        let mut inline = BTreeMap::new();
+        for key in candidates {
+            match self.host_route_inline_reason(key, &brackets)? {
+                Some(reason) => { inline.insert(key, reason); }
+                None => { host.insert(key); }
             }
         }
-        let mut next = self.emittable_units()?.iter().map(|unit| unit.function().0)
-            .max().map_or(0, |id| u64::from(id) + 1);
-        for key in eligible {
-            let captures = u32::try_from(self.carried_recursor_lexical_environment(key)?.len())
-                .map_err(|_| planner_capacity_error("carried recursor captures exhausted"))?;
-            let function = PredeclaredFunctionId(u32::try_from(next)
-                .map_err(|_| planner_capacity_error("carried recursor unit identity exhausted"))?);
-            self.abi.add_carried_recursor(key, function, captures)?;
-            next += 1;
+        self.host_carried_recursors = host;
+        self.host_route_inline_reasons = inline;
+        Ok(())
+    }
+
+    pub(in crate::cranelift_backend) fn is_host_carried_recursor(&self, key: CarriedRecursorKey) -> bool {
+        self.host_carried_recursors.contains(&key)
+    }
+
+    /// Refuse before lowering when a host-carried key's case bodies hold a
+    /// fact the host route cannot honour. This catches a route set that
+    /// changed after the decision; it shares the comparands with the route
+    /// authority, so it does not catch a comparand the authority misses.
+    pub(in crate::cranelift_backend) fn validate_host_carried_routes(&self) -> Result<(), CraneliftBackendError> {
+        if self.host_carried_recursors.is_empty() {
+            return Ok(());
+        }
+        let brackets = BracketSettlementControlView::from_plan(self)?;
+        for &key in &self.host_carried_recursors {
+            if let Some(reason) = self.host_route_inline_reasons.get(&key) {
+                return Err(planner_error(format!(
+                    "HostCarriedRouteMismatch: key {key:?} is host-carried and kept inline by {reason:?}",
+                )));
+            }
+            if let Some(reason) = self.host_route_inline_reason(key, &brackets)? {
+                return Err(planner_error(format!(
+                    "HostCarriedRouteMismatch: host-carried key {key:?} fails {reason:?}",
+                )));
+            }
         }
         Ok(())
     }
 
-    fn carried_recursor_ineligibility(
+    /// The first fact in `key`'s case bodies that the host route cannot honour.
+    fn host_route_inline_reason(
         &self,
         key: CarriedRecursorKey,
-    ) -> Result<Option<CarriedRecursorIneligibility>, CraneliftBackendError> {
-        for origin in self.carried_recursor_origins(key)? {
-            if let Some((family, owner)) = self.owner_keyed_facts_at(origin)?.next() {
-                return Ok(Some(CarriedRecursorIneligibility::OwnerKeyedFactNotIssuedForUnit {
-                    origin, family, owner,
-                }));
+        brackets: &BracketSettlementControlView,
+    ) -> Result<Option<HostRouteInlineReason>, CraneliftBackendError> {
+        let mut body = BTreeSet::new();
+        for root in self.source_match_case_body_origins(key.origin)? {
+            body.extend(self.origin_subtree(root));
+        }
+        if let Some(reason) = self.host_route_bracket_obligation(key, &body, brackets)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.host_route_transport_obligation(key, &body)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.host_route_detached_result_obligation(&body)? {
+            return Ok(Some(reason));
+        }
+        Ok(self.forward_ret_entry_outside(&body)?.map(|(producer, entry)| {
+            HostRouteInlineReason::HostRouteNeedsComposedForwardRet { producer, entry }
+        }))
+    }
+
+    /// A continuation result edge produced inside the case bodies and
+    /// answered outside them. A checked-IH transport source is excluded: its
+    /// detached seat takes the carried result as the transport payload.
+    fn host_route_detached_result_obligation(
+        &self,
+        body: &BTreeSet<StaticOriginId>,
+    ) -> Result<Option<HostRouteInlineReason>, CraneliftBackendError> {
+        for edge in self.prefusion_continuation_result_edges()? {
+            if !body.contains(&edge.producer_construct_origin)
+                || body.contains(&edge.producer_result_origin)
+                || self.checked_ih_environment_transport_source(&edge.identity).is_some()
+            {
+                continue;
+            }
+            return Ok(Some(HostRouteInlineReason::HostRouteNeedsDetachedConstructor {
+                construct: edge.producer_construct_origin,
+                result: edge.producer_result_origin,
+            }));
+        }
+        Ok(None)
+    }
+
+    /// The plan image of `require_bracket_clause_on_stack` with the carried
+    /// stack: the invocation-return frame plus the computational frames
+    /// introduced inside the case bodies, and no active frame.
+    fn host_route_bracket_obligation(
+        &self,
+        key: CarriedRecursorKey,
+        body: &BTreeSet<StaticOriginId>,
+        brackets: &BracketSettlementControlView,
+    ) -> Result<Option<HostRouteInlineReason>, CraneliftBackendError> {
+        if brackets.regions().next().is_none() {
+            return Ok(None);
+        }
+        let heads = body.iter().copied()
+            .filter(|origin| *origin != key.origin && self.is_computational_match(*origin))
+            .collect::<Vec<_>>();
+        let mut scrutinees = BTreeMap::new();
+        for &head in &heads {
+            scrutinees.insert(head, self.origin_subtree(self.child_static_origin(head, 0)?));
+        }
+        for &head in &heads {
+            let frames = heads.iter().copied()
+                .filter(|frame| *frame == head || scrutinees[frame].contains(&head))
+                .collect::<Vec<_>>();
+            for region in brackets.regions() {
+                let Some(clause) = region.clause_origin() else { continue };
+                if clause == key.origin || frames.contains(&clause)
+                    || !region.clause_scrutinee_contains(head)
+                {
+                    continue;
+                }
+                let settled = frames.iter().any(|frame| region.clause_scrutinee_contains(*frame)
+                    && brackets.regions().any(|nested| nested.clause_origin() == Some(*frame)));
+                if !settled {
+                    return Ok(Some(HostRouteInlineReason::HostRouteNeedsOuterBracketClause {
+                        head, clause, region: region.id().ordinal(),
+                    }));
+                }
             }
         }
         Ok(None)
     }
 
-    pub(super) fn carried_recursor_origins(
+    /// A wrapped transport reader in the case bodies whose source is an
+    /// enclosing eliminator's continuation, answered at an origin other than
+    /// the reader's destination body.
+    fn host_route_transport_obligation(
         &self,
         key: CarriedRecursorKey,
-    ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
-        let mut origins = BTreeSet::from([key.origin]);
-        for root in self.source_match_case_body_origins(key.origin)? {
-            origins.extend(self.source_origins_in_owner_subtree(root)?);
+        body: &BTreeSet<StaticOriginId>,
+    ) -> Result<Option<HostRouteInlineReason>, CraneliftBackendError> {
+        for transport in &self.checked_ih_environment_transports {
+            let source_continuation = transport.source_continuation_origin();
+            if source_continuation == key.origin
+                || !body.contains(&transport.seat())
+                || !body.contains(&transport.destination_construct_origin())
+                || transport.source_result_origin() == transport.destination_body_origin()
+                || !self.is_computational_match(source_continuation)
+            {
+                continue;
+            }
+            let wrapped = self.recursive_residual_for_specialization(transport.source_specialization())?
+                .is_some_and(|disposition| disposition.wrapped());
+            if !wrapped || !self.origin_subtree(self.child_static_origin(source_continuation, 0)?)
+                .contains(&key.origin)
+            {
+                continue;
+            }
+            return Ok(Some(HostRouteInlineReason::HostRouteNeedsOuterTransportOwner {
+                reader: transport.destination_construct_origin(),
+                seat: transport.seat(),
+                source_continuation,
+            }));
         }
-        Ok(origins)
+        Ok(None)
     }
 
-    pub(in crate::cranelift_backend) fn carried_recursor_is_ineligible(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> bool {
-        self.ineligible_carried_recursors.contains_key(&key)
+    fn is_computational_match(&self, origin: StaticOriginId) -> bool {
+        matches!(self.planned_occurrence_expr(origin), Ok(RuntimeExpr::ComputationalMatch { .. }))
     }
 
-    pub(in crate::cranelift_backend) fn carried_recursor_owns_scope(
-        &self,
-        key: CarriedRecursorKey,
-        origin: StaticOriginId,
-    ) -> Result<bool, CraneliftBackendError> {
-        if key.origin == origin {
-            return Ok(true);
-        }
-        for case in self.source_match_case_body_origins(key.origin)? {
-            if self.source_origins_in_owner_subtree(case)?.contains(&origin) {
-                return Ok(true);
+    /// Every origin reachable from `root` through semantic children, across
+    /// function owners, as `occurrence_subtree_contains` walks it.
+    fn origin_subtree(&self, root: StaticOriginId) -> BTreeSet<StaticOriginId> {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![root];
+        while let Some(origin) = pending.pop() {
+            if seen.insert(origin) {
+                if let Ok(children) = self.semantic.child_origins(origin) {
+                    pending.extend(children.iter().copied());
+                }
             }
         }
-        Ok(false)
-    }
-
-    pub(in crate::cranelift_backend) fn carried_recursor_source_owner(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> Result<PredeclaredFunctionId, CraneliftBackendError> {
-        Ok(occurrence_authority(self, key.origin)?.owner)
+        seen
     }
 
     fn carried_recursor_candidates(
@@ -186,22 +321,6 @@ impl StaticTransitionPlan<'_> {
         Ok(candidates)
     }
 
-    /// The raw lexical prefix, before a generated context's input suffix.
-    /// Keep the per-binding authority: lexical length alone is not a runtime
-    /// capture contract and cannot decide which bindings are compile-time.
-    pub(super) fn carried_recursor_lexical_environment(
-        &self,
-        key: CarriedRecursorKey,
-    ) -> Result<Vec<ContinuationValueSourceAuthority>, CraneliftBackendError> {
-        let owner = occurrence_authority(self, key.origin)?.owner;
-        let root = continuation_owner_source_root(self, owner)?;
-        let entry = continuation_owner_entry_sources(self, owner)?
-            .into_iter()
-            .map(ContinuationValueSourceAuthority::source)
-            .collect::<Vec<_>>();
-        let (_, reached) = walk_continuation_value_environment(self, root, key.origin, &entry)?;
-        reached.ok_or_else(|| planner_error("carried recursor source environment is unreachable"))
-    }
 }
 
 #[derive(Default)]

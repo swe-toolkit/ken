@@ -24,6 +24,7 @@ use residual::{append_carried_block_param, CarriedBlockParam, CarriedResidualWor
 mod frame_validation;
 mod bracket_ledger;
 mod bracket_emission;
+mod carried_resume;
 use bracket_ledger::BracketSettlementLedger;
 use frame_validation::{FrameEventKind, FrameEvents, FrameTerminalKind};
 
@@ -1155,10 +1156,18 @@ struct ArtifactHelpers<'h> {
     seed_material: &'h seed_material::SeedMaterial,
     host_dispatch: Option<FuncId>,
     selected_call_issue: FuncId,
+    control_stack: ControlStackHelpers<FuncId>,
     record_region_capacity: FuncId,
     selected_call_consume: FuncId,
     native_int: &'h crate::native_int_clif::NativeIntLocalFuncs,
     boundary_value_abi: &'h crate::boundary_value_clif::BoundaryLocalFuncs,
+}
+
+#[derive(Clone, Copy)]
+struct ControlStackHelpers<Ref> {
+    push: Ref,
+    top: Ref,
+    pop: Ref,
 }
 
 impl ArtifactHelpers<'_> {
@@ -1183,6 +1192,12 @@ impl ArtifactHelpers<'_> {
                 .host_dispatch
                 .map(|id| module.declare_func_in_func(id, func)),
             selected_call_issue: Some(module.declare_func_in_func(self.selected_call_issue, func)),
+            control_stack: Some(ControlStackHelpers {
+                push: module.declare_func_in_func(self.control_stack.push, func),
+                top: module.declare_func_in_func(self.control_stack.top, func),
+                pop: module.declare_func_in_func(self.control_stack.pop, func),
+            }),
+            carried_resume_wiring: CarriedResumeWiring::default(),
             record_region_capacity: Some(
                 module.declare_func_in_func(self.record_region_capacity, func),
             ),
@@ -1216,9 +1231,6 @@ impl ArtifactHelpers<'_> {
             // two structs are separate types rather than one with a `reset()`.
             native_int_tags: BTreeMap::new(),
             unit_calls: BTreeMap::new(),
-            carried_recursor_calls: BTreeMap::new(),
-            carried_recursor_body: None,
-            delegated_carried_recursors: BTreeSet::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
             worker_templates: BTreeMap::new(),
@@ -1409,6 +1421,8 @@ struct FunctionLocalRefs {
     host_dispatch: Option<FuncRef>,
     /// Checked imported FFI helpers, resolved per generated function.
     selected_call_issue: Option<FuncRef>,
+    control_stack: Option<ControlStackHelpers<FuncRef>>,
+    carried_resume_wiring: CarriedResumeWiring,
     record_region_capacity: Option<FuncRef>,
     selected_call_consume: Option<FuncRef>,
     host_dispatch_context: Option<cranelift_codegen::ir::Value>,
@@ -1451,9 +1465,6 @@ struct FunctionLocalRefs {
     /// reaching an emitted call.
     boundary_carrier: Option<BoundaryCarrierRefs>,
     unit_calls: BTreeMap<StaticOriginId, units::DeclaredUnitCall>,
-    carried_recursor_calls: BTreeMap<super::planning::CarriedRecursorKey, units::DeclaredUnitCall>,
-    carried_recursor_body: Option<super::planning::CarriedRecursorKey>,
-    delegated_carried_recursors: BTreeSet<StaticOriginId>,
     /// **`D4`** -- this function's own static-worker call targets, keyed by
     /// exact body origin. Minted per generated function; a `FuncRef` here
     /// belongs to that function and is never copied to another.
@@ -3213,6 +3224,35 @@ struct ActiveCarriedComputationalElimination {
     entry_pending: Vec<PendingFrameKey>,
     header: Block,
     ret_sink: Option<ActiveCarriedComputationalRetSink>,
+    resume_sites: Option<Vec<CarriedResumeSite>>,
+}
+
+/// A local return continuation and the push buffer filled after the
+/// continuation has exposed its live SSA words.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct CarriedResumeSite {
+    resume: Block,
+    issue_next: Block,
+    push_call: cranelift_codegen::ir::Inst,
+    push_buffer: cranelift_codegen::ir::StackSlot,
+}
+
+#[derive(Clone, Copy)]
+struct CarriedResumeTransfer {
+    header: Block,
+    resume: Block,
+    issue_next: Block,
+    push_call: cranelift_codegen::ir::Inst,
+    push_buffer: cranelift_codegen::ir::StackSlot,
+    pop_call: cranelift_codegen::ir::Inst,
+    pop_buffer: cranelift_codegen::ir::StackSlot,
+    pop_next: Block,
+}
+
+#[derive(Default)]
+struct CarriedResumeWiring {
+    transfers: Vec<CarriedResumeTransfer>,
+    dispatched_exits: BTreeMap<Block, Block>,
 }
 
 /// One move-only compiler proof joining the selected planner member to the
@@ -15059,6 +15099,80 @@ impl<'a> Lowering<'a> {
         let failure = builder.ins().iconst(types::I64, -1);
         builder.ins().return_(&[failure]);
         builder.switch_to_block(valid);
+    }
+
+    /// Call an activation-owned control-stack helper. The helper has already
+    /// recorded any typed terminal, so only pass those statuses through.
+    fn call_control_stack(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+        helper: impl FnOnce(ControlStackHelpers<FuncRef>) -> FuncRef,
+        operands: &[cranelift_codegen::ir::Value],
+    ) -> Result<cranelift_codegen::ir::Inst, CraneliftBackendError> {
+        use cranelift_codegen::ir::condcodes::IntCC;
+        let services = self.function_local.services_pointer.ok_or_else(|| {
+            backend_module(LoweringCause::PlannerInvariant,
+                "carried resumption has no published activation services".to_string())
+        })?;
+        let refs = self.function_local.control_stack.ok_or_else(|| {
+            backend_module(LoweringCause::PlannerInvariant,
+                "carried resumption has no control stack helper imports".to_string())
+        })?;
+        let mut arguments = Vec::with_capacity(operands.len() + 1);
+        arguments.push(services);
+        arguments.extend_from_slice(operands);
+        let call = builder.ins().call(helper(refs), &arguments);
+        let status = builder.inst_results(call)[0];
+        let ok = builder.ins().icmp_imm(IntCC::Equal, status, 0);
+        let continued = builder.create_block();
+        let failed = builder.create_block();
+        builder.ins().brif(ok, continued, &[], failed, &[]);
+        builder.switch_to_block(failed);
+        // Keep each negative status a literal at its return; the finished
+        // Result verifier does not infer nonzero through a select.
+        for fault in [ken_host::CAPACITY_EXHAUSTED_STATUS_V1, ken_host::SELECTED_CALL_INTEGRITY_STATUS_V1] {
+            let is_fault = builder.ins().icmp_imm(IntCC::Equal, status, fault);
+            let typed = builder.create_block();
+            let other = builder.create_block();
+            let branch = builder.current_block().expect("fault discriminator block");
+            builder.ins().brif(is_fault, typed, &[], other, &[]);
+            builder.seal_block(branch);
+            builder.switch_to_block(typed);
+            let word = builder.ins().iconst(types::I64, fault);
+            builder.ins().return_(&[word]);
+            self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+            builder.seal_block(typed);
+            builder.switch_to_block(other);
+        }
+        let trap = builder.ins().iconst(types::I64, -1);
+        builder.ins().return_(&[trap]);
+        self.record_checked_frame_terminal(builder, FrameTerminalKind::Abort)?;
+        builder.seal_block(builder.current_block().expect("fault catch-all block"));
+        builder.switch_to_block(continued);
+        builder.seal_block(continued);
+        Ok(call)
+    }
+
+    fn carried_control_stack_top(
+        &mut self,
+        builder: &mut FunctionBuilder<'_>,
+    ) -> Result<[cranelift_codegen::ir::Value; 2], CraneliftBackendError> {
+        use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
+        let slot = builder.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot, 16, 3,
+        ));
+        let services = self.function_local.services_pointer.ok_or_else(|| {
+            backend_module(LoweringCause::PlannerInvariant,
+                "carried resumption has no published activation services".to_string())
+        })?;
+        let pointer = builder.func.dfg.value_type(services);
+        let depth = builder.ins().stack_addr(pointer, slot, 0);
+        let tag = builder.ins().stack_addr(pointer, slot, 8);
+        self.call_control_stack(builder, |helpers| helpers.top, &[depth, tag])?;
+        Ok([
+            builder.ins().stack_load(types::I64, slot, 0),
+            builder.ins().stack_load(types::I64, slot, 8),
+        ])
     }
 
     /// Propagate a boundary helper's capacity status only after the activation

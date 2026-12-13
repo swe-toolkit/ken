@@ -1525,6 +1525,16 @@ impl CheckedIhEnvironmentTransport {
     pub(in crate::cranelift_backend) fn destination_body_origin(&self) -> StaticOriginId {
         self.destination_body_origin
     }
+
+    /// The eliminator whose continuation the source specialization runs.
+    pub(in crate::cranelift_backend) fn source_continuation_origin(&self) -> StaticOriginId {
+        self.source_continuation_origin
+    }
+
+    /// The origin that receives the source call's answer.
+    pub(in crate::cranelift_backend) fn source_result_origin(&self) -> StaticOriginId {
+        self.source_result_origin
+    }
 }
 impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn continuation_input_index(
@@ -7755,6 +7765,36 @@ fn strict_ret_sink_assessment(
 }
 
 impl StaticTransitionPlan<'_> {
+    /// The first Tail producer-to-Ret member whose producer call lies in
+    /// `body` and whose governed certificate entry lies outside it, unless a
+    /// bracket settlement owns the member. Returns `(producer, entry)`.
+    ///
+    /// The forward edge such a member forms replaces the entry's own arrival.
+    /// That replacement holds only while the producer and the entry are
+    /// lowered in one composed eliminator.
+    pub(in crate::cranelift_backend) fn forward_ret_entry_outside(
+        &self,
+        body: &std::collections::BTreeSet<StaticOriginId>,
+    ) -> Result<Option<(StaticOriginId, StaticOriginId)>, CraneliftBackendError> {
+        for (coordinate, confluence) in &self.checked_ih_generated_entry_confluences {
+            if !matches!(confluence.projection.route(), CheckedIhGeneratedEntryRoute::TailProducerToRet)
+                || body.contains(&coordinate.invocation_origin)
+            {
+                continue;
+            }
+            for (identity, tail) in &confluence.members {
+                let Some(tail) = tail else { continue };
+                if !body.contains(&tail.source.invocation_origin)
+                    || self.bracket_settlement_owning_continuation(identity)?.is_some()
+                {
+                    continue;
+                }
+                return Ok(Some((tail.source.invocation_origin, coordinate.invocation_origin)));
+            }
+        }
+        Ok(None)
+    }
+
     pub(in crate::cranelift_backend) fn strict_ret_sink_assessment(
         &self,
         active_frame: StaticOriginId,

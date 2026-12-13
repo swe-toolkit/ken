@@ -171,6 +171,12 @@ fn run_plain_recursive_match_census() {
     // strip_carried_terminal_ret's carrier tag literal moves; no other byte
     // changes. Capacity routing is unchanged. PX12-EVENTFD adds the
     // EventCounter name span and again moves only the two tag occurrences.
+    // LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT R2-prime declares the
+    // three activation control-stack imports (cstack push/top/pop) module-
+    // wide. Each unit's preamble gains three uncalled import refs ahead of
+    // the region-capacity recorder, so import, fn and sig references shift
+    // by three and the unit ids move 44/45 -> 47/48. No instruction, block
+    // or call changes. Capacity routing is unchanged.
     assert_eq!(emitted_ir.trim_end_matches('\n').as_bytes(),
         PLAIN_MATCH_CAPACITY_IR.trim_end_matches('\n').as_bytes(),
         "the measured zero-S native unit IR differs from reviewed capacity routing");

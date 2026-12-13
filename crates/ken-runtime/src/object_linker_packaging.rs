@@ -320,6 +320,7 @@ fn decode_signed_root_trap(
 /// Region reservations can fail below their declared bound when the physical
 /// backing cannot represent or allocate it; unlike epoch exhaustion their
 /// request is the attempted whole reservation, not the declared limit + 1.
+/// The control stack has no declared grant, so only its physical backing claim is checked.
 fn capacity_failure_matches_profile(
     fault: ken_host::CapacityExhaustedV1,
     profile: crate::boundary_resource_profile::BoundaryResourceProfileV3,
@@ -339,6 +340,10 @@ fn capacity_failure_matches_profile(
             return (fault.limit == limit && fault.requested == limit + 1)
                 || (fault.requested == limit && fault.limit < limit);
         }
+        (Scope::Invocation, Resource::ControlStackWords) => {
+            let word_max = (isize::MAX as usize / std::mem::size_of::<u64>()) as u128;
+            return fault.limit <= word_max && fault.limit < fault.requested;
+        }
         (Scope::Invocation | Scope::Persistent, resource) => {
             let region = if fault.scope == Scope::Invocation { profile.invocation } else { profile.persistent };
             let word_max = (isize::MAX as usize / std::mem::size_of::<u64>()) as u128;
@@ -348,7 +353,8 @@ fn capacity_failure_matches_profile(
                 Resource::Words => (region.words as u128, word_max),
                 Resource::DataBytes => (region.data_bytes as u128, isize::MAX as u128),
                 Resource::NativeIntLimbs => (region.native_int_limbs as u128, word_max),
-                Resource::InvocationEpochs | Resource::EventGenerations | Resource::LivePendingSlots => return false,
+                Resource::InvocationEpochs | Resource::EventGenerations | Resource::LivePendingSlots
+                | Resource::ControlStackWords => return false,
             }
         }
         _ => return false,
@@ -1759,6 +1765,7 @@ fn smoke_executable(
                 match trace.terminal_error {
                     Some(ken_host::TerminalErrorV1::CapacityExhausted(fault))
                         if trace.terminal_value == ken_host::CAPACITY_EXHAUSTED_STATUS_V1
+                            && fault.resource != ken_host::CapacityResourceV1::ControlStackWords
                             && capacity_failure_matches_profile(fault, profile) =>
                     {
                         return Err(ObjectLinkerPackagingError {
@@ -3086,6 +3093,33 @@ mod tests {
             capacity_failure_matches_profile(physical, profile),
             "store-open physical reservation shape must remain admitted"
         );
+    }
+
+    /// Durable invariant. MEASURED: matching uses the physical word bound,
+    /// strict exhaustion and invocation scope. CLAIMED: the shared validator
+    /// admits the issuer's backing claim, not a declared grant. THE GAP: this
+    /// does not exercise a linked carried edge or authenticate the issuer.
+    #[test]
+    fn control_stack_capacity_admission_checks_physical_backing() {
+        use ken_host::{CapacityResourceV1 as Resource, CapacityScopeV1 as Scope};
+        let profile = crate::boundary_resource_profile::starter_smoke_profile();
+        let word_max = (isize::MAX as usize / std::mem::size_of::<u64>()) as u128;
+        let valid = ken_host::CapacityExhaustedV1 {
+            scope: Scope::Invocation,
+            resource: Resource::ControlStackWords,
+            limit: 4,
+            requested: 7,
+        };
+        for (name, fault, admitted) in [
+            ("invocation physical backing", valid, true),
+            ("unrepresentable backing", ken_host::CapacityExhaustedV1 {
+                limit: word_max + 1, requested: word_max + 2, ..valid
+            }, false),
+            ("not exhausted", ken_host::CapacityExhaustedV1 { requested: 4, ..valid }, false),
+            ("not invocation", ken_host::CapacityExhaustedV1 { scope: Scope::Persistent, ..valid }, false),
+        ] {
+            assert_eq!(capacity_failure_matches_profile(fault, profile), admitted, "{name}");
+        }
     }
 
     /// Durable invariant. A native/evaluator disagreement remains a backend

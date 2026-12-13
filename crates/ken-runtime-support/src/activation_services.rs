@@ -57,14 +57,17 @@ pub enum ActivationServiceField {
     /// The activation-owned, fixed-backing call-event issuer. This is an
     /// opaque Rust owner, not a source-valued slot or borrowed operand.
     CallEvents,
+    /// The activation-owned raw-word control stack. No backing pointer is published.
+    ControlStack,
 }
 
 impl ActivationServiceField {
     /// Every field, in layout order.
-    pub const ALL: [ActivationServiceField; 3] = [
+    pub const ALL: [ActivationServiceField; 4] = [
         ActivationServiceField::NativeIntArena,
         ActivationServiceField::BoundaryArena,
         ActivationServiceField::CallEvents,
+        ActivationServiceField::ControlStack,
     ];
 
     /// This field's byte offset — its position, times the word width.
@@ -82,6 +85,8 @@ pub const SERVICES_NATIVE_INT_ARENA: i32 = ActivationServiceField::NativeIntAren
 pub const SERVICES_BOUNDARY_ARENA: i32 = ActivationServiceField::BoundaryArena.offset();
 /// Offset of the opaque activation-owned issuer pointer.
 pub const SERVICES_CALL_EVENTS: i32 = ActivationServiceField::CallEvents.offset();
+/// Offset of the opaque activation-owned control stack pointer.
+pub const SERVICES_CONTROL_STACK: i32 = ActivationServiceField::ControlStack.offset();
 
 /// Byte size of the record, **derived** from the field inventory.
 pub const ACTIVATION_SERVICES_BYTES: i32 = (ActivationServiceField::ALL.len() * 8) as i32;
@@ -123,9 +128,8 @@ pub struct GeneratedUnitCallFrameV1 {
 ///
 /// ## Ownership and publication order — ⛔ not open to the emitter
 ///
-/// The source of both fields is the runtime/store **activation owner**, never
-/// lowering and never a call site. Materialization and *all* capacity
-/// reservation happen **before** publication:
+/// The source of these fields is the runtime/store **activation owner**, never
+/// lowering and never a call site. The arena bases are reserved before publication:
 ///
 /// 1. publish the store's persistent image and bind that pointer into the
 ///    invocation boundary arena through
@@ -138,9 +142,9 @@ pub struct GeneratedUnitCallFrameV1 {
 /// 3. reserve invocation storage, publish the boundary arena, and put the
 ///    published base in [`Self::boundary_arena`].
 ///
-/// ⛔ **No reservation or materialization may occur after either published
-/// pointer is handed to generated code** — growth would move a region under a
-/// pointer emitted code already holds.
+/// The published arena bases may not move. The control stack publishes only
+/// an opaque boxed owner, not its backing: runtime helpers may grow its private
+/// backing without invalidating any pointer held by generated code.
 ///
 /// ## Fail closed — there is no fallback equality
 ///
@@ -159,6 +163,8 @@ pub struct GeneratedActivationServicesV1 {
     pub boundary_arena: *mut u64,
     /// `*mut InvocationTicketIssuerV1` stored as an opaque service pointer.
     pub call_events: *mut std::ffi::c_void,
+    /// `*mut ControlStackV1` stored as an opaque service pointer.
+    pub control_stack: *mut std::ffi::c_void,
 }
 
 impl Default for GeneratedActivationServicesV1 {
@@ -167,16 +173,20 @@ impl Default for GeneratedActivationServicesV1 {
             native_int_arena: std::ptr::null_mut(),
             boundary_arena: std::ptr::null_mut(),
             call_events: std::ptr::null_mut(),
+            control_stack: std::ptr::null_mut(),
         }
     }
 }
 
 impl GeneratedActivationServicesV1 {
-    /// Bind both services. ⛔ Both are required: a record is either wholly
-    /// published or not handed to generated code at all, which is why there is
-    /// no per-field setter and no partial constructor.
-    pub fn new(native_int_arena: *mut u64, boundary_arena: *mut u64, call_events: *mut std::ffi::c_void) -> Self {
-        Self { native_int_arena, boundary_arena, call_events }
+    /// Bind the services together; generated code receives no partial record.
+    pub fn new(
+        native_int_arena: *mut u64,
+        boundary_arena: *mut u64,
+        call_events: *mut std::ffi::c_void,
+        control_stack: *mut std::ffi::c_void,
+    ) -> Self {
+        Self { native_int_arena, boundary_arena, call_events, control_stack }
     }
 
     /// The address generated code receives as its `services_ptr`.
@@ -185,10 +195,10 @@ impl GeneratedActivationServicesV1 {
     }
 
     /// ⛔ **The launcher's precondition**, as a value rather than a comment:
-    /// generated code is called only when both services are non-null.
+    /// generated code is called only when all services are non-null.
     pub fn is_published(&self) -> bool {
         !self.native_int_arena.is_null() && !self.boundary_arena.is_null()
-            && !self.call_events.is_null()
+            && !self.call_events.is_null() && !self.control_stack.is_null()
     }
 }
 
@@ -216,10 +226,12 @@ mod tests {
         let native = std::ptr::addr_of!(record.native_int_arena) as usize;
         let boundary = std::ptr::addr_of!(record.boundary_arena) as usize;
         let calls = std::ptr::addr_of!(record.call_events) as usize;
+        let stack = std::ptr::addr_of!(record.control_stack) as usize;
 
         assert_eq!(native - base, SERVICES_NATIVE_INT_ARENA as usize);
         assert_eq!(boundary - base, SERVICES_BOUNDARY_ARENA as usize);
         assert_eq!(calls - base, SERVICES_CALL_EVENTS as usize);
+        assert_eq!(stack - base, SERVICES_CONTROL_STACK as usize);
         assert_eq!(
             std::mem::size_of::<GeneratedActivationServicesV1>(),
             ACTIVATION_SERVICES_BYTES as usize
@@ -269,7 +281,6 @@ mod tests {
             UNIT_CALL_FRAME_BYTES as usize
         );
         assert_eq!(UnitCallFrameField::ALL.len(), 2);
-        assert_eq!(ActivationServiceField::ALL.len(), 3);
     }
 
     /// ⛔ **A partially bound record is not publishable**, and the launcher's
@@ -280,10 +291,12 @@ mod tests {
         let pointer = &mut word as *mut u64;
 
         assert!(!GeneratedActivationServicesV1::default().is_published());
-        let calls = pointer.cast::<std::ffi::c_void>();
-        assert!(!GeneratedActivationServicesV1::new(pointer, std::ptr::null_mut(), calls).is_published());
-        assert!(!GeneratedActivationServicesV1::new(std::ptr::null_mut(), pointer, calls).is_published());
-        assert!(!GeneratedActivationServicesV1::new(pointer, pointer, std::ptr::null_mut()).is_published());
-        assert!(GeneratedActivationServicesV1::new(pointer, pointer, calls).is_published());
+        let opaque = pointer.cast::<std::ffi::c_void>();
+        let null = std::ptr::null_mut();
+        assert!(!GeneratedActivationServicesV1::new(pointer, null, opaque, opaque).is_published());
+        assert!(!GeneratedActivationServicesV1::new(null, pointer, opaque, opaque).is_published());
+        assert!(!GeneratedActivationServicesV1::new(pointer, pointer, null.cast(), opaque).is_published());
+        assert!(!GeneratedActivationServicesV1::new(pointer, pointer, opaque, null.cast()).is_published());
+        assert!(GeneratedActivationServicesV1::new(pointer, pointer, opaque, opaque).is_published());
     }
 }

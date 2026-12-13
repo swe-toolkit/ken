@@ -5966,6 +5966,7 @@ pub enum CapacityResourceV1 {
     Words,
     DataBytes,
     NativeIntLimbs,
+    ControlStackWords,
 }
 
 /// Exact refusal of a named finite resource. `requested` is wider than the
