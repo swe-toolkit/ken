@@ -1,7 +1,7 @@
 ---
 id: CI-MAIN-BACKSTOP-FIT
 title: "The main backstop that CI-GROUP-SCOPED-PR-RUNS added takes the whole 20-job cap on every landing, a third-party apt source can fail any audited job before it builds, and the publisher's disjoint-merge check does not treat the selector inventories as global. Fit the backstop under the cap, make the audit setup independent of third-party apt sources, and extend the disjoint global set"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T2
