@@ -21,12 +21,10 @@ Behavior:
     until they complete; stop on the first failing check. Merge only when
     the PR's latest CI run is
     green AND tested a merge commit whose first parent is the current
-    origin/main tip and whose second parent is the routed head. If main has
-    moved since that run, merge anyway when what landed in between is
-    path-disjoint from the candidate (stale_base_disjoint; disable with
-    PUBLISHER_DISJOINT_MERGE=0); otherwise close and reopen the PR to
-    re-trigger CI and wait again (at most PUBLISHER_MAX_CI_RETRIGGERS times,
-    default 3). A contended merge lock is waited for up to
+    origin/main tip and whose second parent is the routed head. A stale first
+    parent is never accepted: close and reopen the PR for a fresh merge ref and
+    CI run, bounded by PUBLISHER_MAX_CI_RETRIGGERS (default 3). A contended
+    merge lock is waited for up to
     PUBLISHER_LOCK_WAIT_S (default 900s), so two publishers can run at once.
 
 The pre-merge check authorizes the merge. A separate main push backstop
@@ -643,7 +641,8 @@ Investigate before retrying."
 # landed tree after publication; it does not authorize the merge. Normally a
 # green PR run authorizes only THIS merge: a merge commit whose first parent is
 # the origin/main tip we are about to merge onto and whose second parent is the
-# routed head. The stale-base disjoint gate below handles the exception.
+# routed head. A stale first parent is refused and retriggered, never accepted
+# through a path-disjoint exception.
 #
 # Each run records that commit in its `ci-tested-tree` artifact
 # (scripts/ci-tested-merge.py, recorded from the checked-out HEAD). This reads
@@ -665,7 +664,14 @@ Investigate before retrying."
 tested_state=""
 tested_run_id=""
 tested_base=""
-tested_tree=""
+
+tested_parent_matches_current_main() {
+  [ "$tested_base" = "$1" ]
+}
+
+tested_run_is_current() {
+  [ "$tested_state" = current ] && tested_parent_matches_current_main "$checked_base"
+}
 
 list_ci_runs_for_head() {
   gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head_sha&per_page=50" |
@@ -687,7 +693,6 @@ classify_tested_run() {
   tested_state=""
   tested_run_id=""
   tested_base=""
-  tested_tree=""
 
   pr_head="$(gh pr view "$pr_number" --json headRefOid,state \
     --jq 'select(.state == "OPEN") | .headRefOid')" ||
@@ -749,9 +754,8 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
     die "publisher gate: run $tested_run_id's record ($rec_view) disagrees with GitHub's merge commit ($api_view). Not merging."
 
   tested_base="$(jq -r '.base_sha' "$rec")"
-  tested_tree="$(jq -r '.tree' "$rec")"
   mode="$(jq -r '.mode' "$rec")"
-  if [ "$tested_base" != "$want_base" ]; then
+  if ! tested_parent_matches_current_main "$want_base"; then
     tested_state=stale
     return 0
   fi
@@ -763,233 +767,6 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
 }
 
 # ---------------------------------------------------------------------------
-# STALE-BASE DISJOINT MERGE (PARALLEL-PUBLISH, operator 2026-12-08).
-#
-#   "given the way that we segregate work between teams, I think the risk of
-#    post-merge semantic conflicts is low. let's try parallelizing CI and
-#    re-evaluate when we hit a defect that was caused by a semantic mismatch
-#    that only occurs in the main branch."
-#
-# A green run on a base that main has since moved past may still authorize the
-# merge when nothing that landed in between touches what the candidate
-# touches. Returns 0 only when ALL of these hold, and sets $disjoint_detail
-# either way:
-#
-#   1. PUBLISHER_DISJOINT_MERGE is not 0 (the revert-to-serial switch);
-#   2. the tested base is an ancestor of the current origin/main;
-#   3. the tree that run tested is the merge of the routed head onto the
-#      tested base, recomputed here (the stale run tested THIS candidate);
-#   4. the paths changed tested_base..origin/main and the candidate's own
-#      paths (merge-base..head) do not intersect;
-#   5. neither side touches a workspace-wide input: root Cargo files, the
-#      toolchain pin, .cargo/, .github/, or the CI selector implementation.
-#      Selector/read-audit inventories are checked by recomputing and comparing
-#      the selected groups on the tested and current merge trees below.
-#
-# The caller has already built the merge result on the current origin/main
-# under the lock (fresh_result_gate), so the squash is known to apply cleanly.
-#
-# ACCEPTED RESIDUAL, by the operator's decision: path-disjoint changes can
-# still interact semantically (a caller on main of an API the candidate changes
-# in another file). The main push backstop checks that combination only after
-# landing. The squash body records the use of this path so a main-only defect
-# can be traced to it; such a defect is the trigger to set
-# PUBLISHER_DISJOINT_MERGE=0 and return to serial retesting.
-# ---------------------------------------------------------------------------
-disjoint_detail=""
-DISJOINT_GLOBAL_PATHS_RE='(^|/)(Cargo\.toml|Cargo\.lock)$|^(rust-toolchain(\.toml)?|\.cargo/|\.github/|scripts/(ci_group_selection\.py|ci-changed-paths\.py|ci_audit_exclusions\.py|ci_read_sets\.py|ci_shard_lanes\.py|ci_workspace_duration_basis\.py|ci_workspace_timings\.py|ci-z3-relevant\.py|ci-strip-catalog\.py|ci-doc-only\.py))'
-DISJOINT_SELECTOR_INVENTORIES_RE='^scripts/(ci-read-sets|ci-workspace-consumers|ci-read-audit-untraced)\.tsv$'
-
-selector_groups_cover() {
-  python3 - "$1" "$2" <<'PY'
-import json
-import sys
-
-
-def load(path):
-    with open(path, encoding="utf-8") as stream:
-        selection = json.load(stream)
-    required = {"targets", "pools", "parity", "write", "z3", "matrix"}
-    if not isinstance(selection, dict) or not required <= selection.keys():
-        raise ValueError("selector output lacks required fields")
-    targets = selection["targets"]
-    if targets is not None and not isinstance(targets, dict):
-        raise ValueError("selector targets are malformed")
-    if isinstance(targets, dict) and any(v not in {"all", "catalog"} for v in targets.values()):
-        raise ValueError("selector target scope is malformed")
-    if not isinstance(selection["matrix"], dict) or not isinstance(
-            selection["matrix"].get("include"), list):
-        raise ValueError("selector matrix is malformed")
-    for seat in selection["matrix"]["include"]:
-        if not isinstance(seat, dict) or not isinstance(seat.get("lane"), str):
-            raise ValueError("selector matrix seat is malformed")
-        if not isinstance(seat.get("pool"), str):
-            raise ValueError("selector matrix pool is malformed")
-        if not isinstance(seat.get("catalog_part", 0), int):
-            raise ValueError("selector catalog part is malformed")
-        if seat.get("catalog_part", 0) and not isinstance(seat.get("catalog_parts"), int):
-            raise ValueError("selector catalog partition count is malformed")
-    return selection
-
-
-try:
-    tested, merged = map(load, sys.argv[1:])
-    old, new = tested["targets"], merged["targets"]
-    missing = []
-    if old is not None:
-        if new is None:
-            missing.append("all targets")
-        else:
-            for target, scope in new.items():
-                old_scope = old.get(target)
-                if old_scope is None or (scope == "all" and old_scope != "all"):
-                    missing.append(target)
-    for key in ("parity", "z3"):
-        if merged[key] and not tested[key]:
-            missing.append(key)
-    if not isinstance(tested["write"], list) or not isinstance(merged["write"], list):
-        raise ValueError("selector write groups are malformed")
-    missing.extend(sorted(set(merged["write"]) - set(tested["write"])))
-    if not isinstance(tested["pools"], list) or not isinstance(merged["pools"], list):
-        raise ValueError("selector pools are malformed")
-    missing.extend(sorted(set(merged["pools"]) - set(tested["pools"])))
-    old_seats, new_seats = tested["matrix"]["include"], merged["matrix"]["include"]
-    if new_seats and not old_seats:
-        missing.append("test shards")
-    old_lanes = {seat.get("lane") for seat in old_seats if isinstance(seat, dict)}
-    new_lanes = {seat.get("lane") for seat in new_seats if isinstance(seat, dict)}
-    missing.extend(sorted(str(lane) for lane in new_lanes - old_lanes))
-    old_catalog_parts = max((seat.get("catalog_parts", 0) for seat in old_seats
-                             if isinstance(seat, dict)), default=0)
-    new_catalog_parts = max((seat.get("catalog_parts", 0) for seat in new_seats
-                             if isinstance(seat, dict)), default=0)
-    if new_catalog_parts > old_catalog_parts:
-        missing.append("additional catalog-unit shards")
-except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
-    print(f"selector coverage unavailable: {exc}")
-    sys.exit(2)
-
-if missing:
-    print("uncovered merged CI groups: " + ", ".join(sorted(set(missing))))
-    sys.exit(1)
-print("tested CI groups cover merged tree")
-PY
-}
-
-selector_groups_for_tree() {
-  local root="$1" base="$2" merge="$3" output="$4" paths="$5" metadata="$6"
-  ( cd "$root" && set -o pipefail &&
-    git -c core.quotePath=true diff --name-only --no-renames "$base" "$merge" |
-      python3 scripts/ci-changed-paths.py > "$paths" ) || return 1
-  if ! ( cd "$root" && cargo metadata --format-version 1 --no-deps --offline > "$metadata" ); then
-    printf 'null\n' > "$metadata"
-  fi
-  ( cd "$root" && PR_BASE="$base" python3 scripts/ci_group_selection.py \
-      "$paths" "$metadata" > "$output" )
-}
-
-stale_base_disjoint() {
-  local tested="$1" current="$2" tree="$3"
-  local recomputed main_paths cand_base cand_paths overlap global inventories
-  local selector_tmp tested_commit current_tree current_commit tested_wt current_wt
-  local tested_selection current_selection coverage
-  disjoint_detail=""
-
-  if [ "${PUBLISHER_DISJOINT_MERGE:-1}" = 0 ]; then
-    disjoint_detail="disjoint merge disabled (PUBLISHER_DISJOINT_MERGE=0)"
-    return 1
-  fi
-  if ! git cat-file -e "$tested^{commit}" 2>/dev/null ||
-     ! git merge-base --is-ancestor "$tested" "$current" 2>/dev/null; then
-    disjoint_detail="tested base $tested is not an ancestor of origin/main $current"
-    return 1
-  fi
-  if ! recomputed="$(git merge-tree --write-tree "$tested" "$head_sha" 2>/dev/null)" ||
-     [ "$recomputed" != "$tree" ]; then
-    disjoint_detail="the tested tree $tree is not the merge of $head_sha onto $tested"
-    return 1
-  fi
-  main_paths="$(git diff --name-only --no-renames "$tested" "$current" | sort -u)" &&
-    cand_base="$(git merge-base "$head_sha" "$current")" &&
-    cand_paths="$(git diff --name-only --no-renames "$cand_base" "$head_sha" | sort -u)" || {
-      disjoint_detail="could not list the changed paths"
-      return 1
-    }
-  global="$(printf '%s\n%s\n' "$main_paths" "$cand_paths" |
-    grep -E "$DISJOINT_GLOBAL_PATHS_RE" | sort -u | head -5 | tr '\n' ' ')"
-  if [ -n "$global" ]; then
-    disjoint_detail="a workspace-wide build path changed: $global"
-    return 1
-  fi
-  overlap="$(comm -12 <(printf '%s\n' "$main_paths") <(printf '%s\n' "$cand_paths") |
-    sed '/^$/d' | head -5 | tr '\n' ' ')"
-  if [ -n "$overlap" ]; then
-    disjoint_detail="paths changed on both main and the candidate: $overlap"
-    return 1
-  fi
-
-  inventories="$(printf '%s\n%s\n' "$main_paths" "$cand_paths" |
-    grep -E "$DISJOINT_SELECTOR_INVENTORIES_RE" | sort -u)"
-  if [ -n "$inventories" ]; then
-    selector_tmp="$(mktemp -d -t ken-pubselect-XXXXXX)" || {
-      disjoint_detail="could not allocate selector-comparison scratch space"
-      return 1
-    }
-    tested_commit="$(git commit-tree "$tree" -p "$tested" -p "$head_sha" 2>/dev/null)" || {
-      rm -rf "$selector_tmp"
-      disjoint_detail="could not materialize the tested merge tree for CI selection"
-      return 1
-    }
-    current_tree="$(git merge-tree --write-tree "$current" "$head_sha" 2>/dev/null)" || {
-      rm -rf "$selector_tmp"
-      disjoint_detail="could not reconstruct the current merge tree for CI selection"
-      return 1
-    }
-    current_commit="$(git commit-tree "$current_tree" -p "$current" -p "$head_sha" 2>/dev/null)" || {
-      rm -rf "$selector_tmp"
-      disjoint_detail="could not materialize the current merge tree for CI selection"
-      return 1
-    }
-    tested_wt="$selector_tmp/tested"
-    current_wt="$selector_tmp/current"
-    if ! git worktree add --detach "$tested_wt" "$tested_commit" >/dev/null 2>&1 ||
-       ! git worktree add --detach "$current_wt" "$current_commit" >/dev/null 2>&1; then
-      git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
-      git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
-      rm -rf "$selector_tmp"
-      disjoint_detail="could not create selector-comparison worktrees"
-      return 1
-    fi
-    tested_selection="$selector_tmp/tested-selection.json"
-    current_selection="$selector_tmp/current-selection.json"
-    if ! selector_groups_for_tree "$tested_wt" "$tested" "$tested_commit" \
-         "$tested_selection" "$selector_tmp/tested-paths.json" "$selector_tmp/tested-metadata.json" ||
-       ! selector_groups_for_tree "$current_wt" "$current" "$current_commit" \
-         "$current_selection" "$selector_tmp/current-paths.json" "$selector_tmp/current-metadata.json"; then
-      git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
-      git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
-      rm -rf "$selector_tmp"
-      disjoint_detail="could not recompute CI selection on both merge trees"
-      return 1
-    fi
-    if coverage="$(selector_groups_cover "$tested_selection" "$current_selection")"; then
-      git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
-      git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
-      rm -rf "$selector_tmp"
-      disjoint_detail="$(printf '%s\n' "$main_paths" | sed '/^$/d' | wc -l | tr -d ' ') path(s) changed on main; $coverage"
-      return 0
-    fi
-    git worktree remove --force "$tested_wt" >/dev/null 2>&1 || true
-    git worktree remove --force "$current_wt" >/dev/null 2>&1 || true
-    rm -rf "$selector_tmp"
-    disjoint_detail="selector inventories changed CI selection: $coverage"
-    return 1
-  fi
-
-  disjoint_detail="$(printf '%s\n' "$main_paths" | sed '/^$/d' | wc -l | tr -d ' ') path(s) changed on main since the tested base; none is the candidate's"
-  return 0
-}
-
 # Re-trigger CI on a moved base. `gh run rerun` is refused (COORDINATION
 # §12a) and would retest the stale merge ref anyway; a close and reopen makes
 # GitHub compute a fresh merge ref against the current main. Returns once a run
@@ -1440,8 +1217,8 @@ while :; do
   #
   #   So re-derive the merge result on a freshly fetched origin/main and run
   #   origin/main's checker on it, under the lock, immediately before merging.
-  #   Then require a green run for that base and head (classify_tested_run),
-  #   unless the stale-base disjoint gate below permits the older base. The
+  #   Then require a green run whose first parent is that base
+  #   (classify_tested_run). The
   #   main push backstop runs after landing, not as pre-merge evidence.
   acquire_merge_lock
   # ⛔ RE-CHECK THE FREEZE HERE, not only at startup -- @librarian QA.
@@ -1456,7 +1233,7 @@ while :; do
   refresh_gh_token
   fresh_result_gate
   classify_tested_run "$checked_base" "$checked_tree_oid"
-  if [ "$tested_state" = current ]; then
+  if tested_run_is_current; then
     merge_pr
     printf 'PR #%s checks passed and merge command succeeded.\n' "$pr_number"
     verify_landed_tree
@@ -1465,22 +1242,8 @@ while :; do
   fi
 
   if [ "$tested_state" = stale ]; then
-    if stale_base_disjoint "$tested_base" "$checked_base" "$tested_tree"; then
-      printf 'Publisher gate: stale-base disjoint merge -- CI run %s tested base %s; origin/main is %s; %s.\n' \
-        "$tested_run_id" "$tested_base" "$checked_base" "$disjoint_detail"
-      # Recorded in the squash body so a main-only defect can be traced to the
-      # merge that took this path (git log --grep 'stale-base disjoint merge').
-      # Copy first: $body_file may be the caller's own --description-file.
-      cp "$body_file" "$tmpdir/pr-body-disjoint.md" && body_file="$tmpdir/pr-body-disjoint.md"
-      printf '\nPublisher: stale-base disjoint merge. CI run %s tested base %s;\nlanded on %s. %s.\n' \
-        "$tested_run_id" "$tested_base" "$checked_base" "$disjoint_detail" >>"$body_file"
-      merge_pr
-      printf 'PR #%s merge command succeeded (stale-base disjoint merge).\n' "$pr_number"
-      verify_landed_tree
-      sync_primary_checkout || true
-      exit 0
-    fi
-    printf 'Publisher gate: no disjoint merge -- %s.\n' "$disjoint_detail"
+    printf 'Publisher gate: CI run %s has first parent %s, not current origin/main %s; refusing the stale merge ref.\n' \
+      "$tested_run_id" "$tested_base" "$checked_base"
   fi
 
   # Not mergeable yet: leave the critical section before any further wait.
@@ -1494,14 +1257,16 @@ while :; do
     continue
   fi
 
-  # stale: the green run tested a base that is no longer origin/main.
+  # stale: the green run's first parent is not current origin/main; it is never
+  # accepted through a disjoint-path exception.
   retriggers=$((retriggers + 1))
   if [ "$retriggers" -gt "$max_retriggers" ]; then
-    die "publisher gate: origin/main moved past PR #$pr_number's tested base $max_retriggers times.
+    die "publisher gate: PR #$pr_number never produced a merge ref whose first parent matches current origin/main.
 
-Latest green run $tested_run_id tested base $tested_base; origin/main is now
-$checked_base. Not merging. Something is landing on main faster than CI can
-retest this PR; hold other merges and re-run the publisher on the same SHA."
+Latest green run $tested_run_id still has first parent $tested_base; the current
+origin/main is $checked_base after $max_retriggers close/reopen retries. Refusing
+the stale merge ref; do not merge. Re-run the publisher on the same SHA only
+after the merge ref can be refreshed."
   fi
   printf 'Publisher gate: CI run %s tested base %s but origin/main is %s; re-triggering CI (%s of %s).\n' \
     "$tested_run_id" "$tested_base" "$checked_base" "$retriggers" "$max_retriggers"
