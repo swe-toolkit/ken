@@ -137,7 +137,46 @@ def file_name(arg):
     return os.fsdecode(ast.literal_eval("b" + arg))
 
 
-def unfinished_reads(syscall, prefix, cwd, *, include_dirfd=False):
+def path_operands(syscall, args, cwd, *, completed=False, null_statx=None, parse_error=None):
+    # A bad operand must not hide independently decoded siblings. Still fail
+    # the record after yielding those reads if any operand was unresolved.
+    error = parse_error
+    for index, fd in PATH_ARGS[syscall]:
+        try:
+            arg = args[index]
+            descriptor = args[fd] if fd is not None else None
+            if arg == "NULL":
+                # Only tolerate statx with decoded zero flags. AT_EMPTY_PATH
+                # can access the dirfd itself even when pathname is NULL.
+                if (syscall == "statx" and null_statx is not None and len(args) >= 4
+                        and args[2] in {"0", "AT_STATX_SYNC_AS_STAT"}):
+                    null_statx()
+                    continue
+                flag_index = {"statx": 2, "newfstatat": 3, "fstatat64": 3}.get(syscall)
+                # A completed utimensat with a NULL pathname is futimens: it
+                # acts on its numeric fd, which is checked here as the
+                # operand. AT_FDCWD and unfinished records stay undecodable.
+                fd_only = (completed and syscall == "utimensat" and descriptor is not None
+                           and re.fullmatch(r"\d+(?:<.*)?", descriptor))
+                if not (fd_only or completed and flag_index is not None
+                        and "AT_EMPTY_PATH" in args[flag_index].split("|")):
+                    raise AuditError("undecodable file argument: NULL")
+                path = ""
+            else:
+                path = file_name(arg)
+            if completed and not path and descriptor and re.fullmatch(r"\d+<(?!/)[^>]+>", descriptor):
+                continue  # AT_EMPTY_PATH on pipes, sockets, and anonymous descriptors.
+            resolved = absolute(path, descriptor, cwd)
+        except (ValueError, SyntaxError, IndexError) as detail:
+            if error is None:
+                error = detail
+            continue
+        yield path, descriptor, resolved
+    if error is not None:
+        raise error
+
+
+def unfinished_reads(syscall, prefix, cwd, *, include_dirfd=False, null_statx=None):
     # A tracee reaped inside a syscall may lack a result. Consume only the
     # arguments needed for the input: trailing argv/flags may be absent.
     if syscall in FD_READS:
@@ -151,15 +190,24 @@ def unfinished_reads(syscall, prefix, cwd, *, include_dirfd=False):
         raise AuditError(f"unsupported unfinished file syscall: {syscall}")
     indexes = PATH_ARGS[syscall]
     needed = max(max(index, fd if fd is not None else index) for index, fd in indexes) + 1
-    args = list(itertools.islice(arguments(prefix), needed))
-    if len(args) != needed:
-        raise AuditError(f"missing unfinished {syscall} path argument")
-    for index, fd in indexes:
-        path = file_name(args[index])
-        descriptor = args[fd] if fd is not None else None
-        if include_dirfd and descriptor is not None and (base := descriptor_path(descriptor)):
-            yield Read(syscall, os.path.normpath(base), "?")
-        yield Read(syscall, absolute(path, descriptor, cwd), "?")
+    fields = arguments(prefix)
+    args, parse_error = [], None
+    try:
+        args.extend(itertools.islice(fields, needed))
+        # Read through the flag delimiter only for a NULL statx operand.
+        # A normal pathname still needs no decoded trailing fields.
+        if syscall == "statx" and null_statx is not None and args[1:] == ["NULL"]:
+            args.extend(itertools.islice(fields, 2))
+    except AuditError as error:
+        parse_error = error
+    try:
+        for _, descriptor, resolved in path_operands(syscall, args, cwd, null_statx=null_statx,
+                                                     parse_error=parse_error):
+            if include_dirfd and descriptor is not None and (base := descriptor_path(descriptor)):
+                yield Read(syscall, os.path.normpath(base), "?")
+            yield Read(syscall, resolved, "?")
+    except IndexError as error:
+        raise AuditError(f"missing unfinished {syscall} path argument") from error
 
 
 def descriptor_path(descriptor):
@@ -444,12 +492,14 @@ def trace_body(lines):
     return itertools.chain([first], lines), set()
 
 
-def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, require_closed=True):
+def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None,
+                 tolerated_null_statx=None, require_closed=True):
     cwds, images, parents = {}, {}, {}
     fd_tables = {}
     pending_fds = {}
     groups, group_exits, killed_groups, discharged = {}, collections.defaultdict(set), set(), {}
-    undischarged = {}  # pid -> (form, original opaque entry)
+    undischarged = None  # first opaque entry without a prior group witness
+    null_statx_tids = []
     first_record = True
     lines, traced = trace_body(lines)
     fd_protocol = FD_PROOF_SYSCALLS <= traced
@@ -466,23 +516,19 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, r
                     killed_groups.add(group)
                 elif not require_closed:
                     raise AuditError(f"unrecognized strace record without known thread group: {line!r}")
-                if pid in undischarged and re.fullmatch(rf"{pid}\s+\+\+\+ killed by SIGKILL \+\+\+", line):
-                    discharged[pid] = undischarged.pop(pid)[0]
                 continue
             if syscall == "???":
                 if group is None:
-                    raise AuditError(f"unrecognized strace record without known group exit: {line!r}")
+                    raise AuditError(f"audit inconclusive (opaque record) without known group exit: {line!r}")
                 if group in killed_groups or group_exits[group] - {pid}:
                     discharged[pid] = "unpaired"
-                else:
-                    # A printed resume does not prove a return. The fallback
-                    # needs this TID's own SIGKILL reap, not sibling print order.
-                    undischarged[pid] = ("unpaired-killed", line)
+                elif undischarged is None:
+                    # Neither a later reap nor a placeholder resume shows
+                    # that this entry did not execute.
+                    undischarged = line
                 continue
             if syscall == "??? resumed":
-                if pid in undischarged:
-                    undischarged[pid] = ("paired-killed", undischarged[pid][1])
-                else:
+                if pid in discharged:
                     discharged[pid] = "paired"
                 continue
             table = fd_tables.get(pid)
@@ -504,11 +550,12 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, r
                         if syscall == "io_uring_setup" and result is not None:
                             affected[None] = None  # opaque fd operations may now occur
                 continue
+            null_statx = (lambda: null_statx_tids.append(pid)) if require_closed and syscall == "statx" else None
             if require_closed and result == "?" and syscall in ATTEMPTED_INPUT:
                 reads = unfinished_reads(syscall, args.removesuffix("<unfinished ...>").rstrip(),
-                                         cwds.get(pid, initial_cwd), include_dirfd=True)
+                                         cwds.get(pid, initial_cwd), include_dirfd=True, null_statx=null_statx)
             else:
-                reads = record_reads(pid, syscall, args, result, cwds, initial_cwd, root)
+                reads = record_reads(pid, syscall, args, result, cwds, initial_cwd, root, null_statx=null_statx)
             for read in reads:
                 if syscall in EXECS and result == "0":
                     if (old := images.get(pid)) and old != read.path:
@@ -549,14 +596,17 @@ def trace_events(lines, initial_cwd, *, root=None, group_exit_unfinished=None, r
                 fd_tables.pop(pid, None)
         except (ValueError, SyntaxError, IndexError, StopIteration) as error:
             raise AuditError(f"{error}: {line!r}") from error
-    for _, entry in undischarged.values():
-        raise AuditError(f"unrecognized strace record without known group exit: {entry!r}")
+    if undischarged is not None:
+        raise AuditError(f"audit inconclusive (opaque record) without known group exit: {undischarged!r}")
+    if tolerated_null_statx is not None:
+        for pid in null_statx_tids:
+            tolerated_null_statx(pid)
     if group_exit_unfinished is not None:
         for pid, form in discharged.items():
             group_exit_unfinished(pid, form)
 
 
-def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
+def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root, *, null_statx=None):
     if syscall in PROCESS:
         return
     cwd = cwds.get(pid, initial_cwd)
@@ -577,7 +627,13 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
         if C_STRING.fullmatch(arg):
             cwds[pid] = file_name(arg)
         return
-    args = list(arguments(argtext))
+    args, parse_error = [], None
+    try:
+        args.extend(arguments(argtext))
+    except AuditError as error:
+        if syscall not in PATH_ARGS:
+            raise
+        parse_error = error
     if syscall in FD_READS:
         fd_path = descriptor_path(args[0])
         if fd_path is None:
@@ -595,17 +651,13 @@ def record_reads(pid, syscall, argtext, result, cwds, initial_cwd, root):
             re.search(r"\bO_WRONLY\b|\bO_CREAT\b.*\bO_EXCL\b|\bO_EXCL\b.*\bO_CREAT\b",
                       args[1 if syscall == "open" else 2]))
     if write_only and root is None:
+        if parse_error is not None:
+            raise parse_error
         return
-    for index, fd in PATH_ARGS[syscall]:
-        # A NULL probe without AT_EMPTY_PATH has no pathname (EFAULT).
-        if args[index] == "NULL" and (fd is None or not any("AT_EMPTY_PATH" in arg for arg in args)):
-            continue
-        path = "" if args[index] == "NULL" else file_name(args[index])
-        descriptor = args[fd] if fd is not None else None
-        if not path and descriptor and re.fullmatch(r"\d+<(?!/)[^>]+>", descriptor):
-            # AT_EMPTY_PATH on pipes, sockets, and anonymous descriptors.
-            continue
-        resolved = absolute(path, descriptor, cwd)
+    if null_statx is not None and not re.fullmatch(r"-1 EFAULT(?: \(.*\))?", result):
+        null_statx = None
+    for path, descriptor, resolved in path_operands(syscall, args, cwd, completed=True, null_statx=null_statx,
+                                                    parse_error=parse_error):
         if write_only and resolved != str(root):
             continue
         flags = frozenset()
@@ -898,6 +950,7 @@ class RuntimeFindings(collections.defaultdict):
     def __init__(self):
         super().__init__(set)
         self.provenance = collections.defaultdict(set)
+        self.tolerated_null_statx = 0
 
     def record(self, key, read):
         result = result_class(read.result)
@@ -963,9 +1016,13 @@ def audit_trace(policy, binary, package, trace, cwd, findings, kept, *, executab
     try:
         with trace.open(encoding="utf-8") as lines:
             saw_call = False
+            def note_null_statx(tid):
+                findings.tolerated_null_statx += 1
+                print(f"CI_READ_AUDIT tolerated NULL statx: {binary}\t{tid}")
+
             for read in trace_events(lines, cwd, root=policy.root, group_exit_unfinished=lambda tid, form: print(
                 f"CI_READ_AUDIT group-exit unfinished: {binary}\t{tid}\t{form}"
-            )):
+            ), tolerated_null_statx=note_null_statx):
                 saw_call = True
                 record_read(policy, binary, package, read, findings, kept, executable=executable)
             return saw_call
@@ -1268,6 +1325,8 @@ def main(argv=None, *, diagnostic_fd=2):
             findings, kept = audit_build(policy, args.profile_dir, [z3.load(path) for path in args.listing])
         if args.report:
             args.report.write_text("".join(f"{owner}\t{path}\n" for owner, path in sorted(kept)), encoding="utf-8")
+        if getattr(findings, "tolerated_null_statx", 0):
+            print(f"CI_READ_AUDIT {args.mode}: {findings.tolerated_null_statx} NULL statx records tolerated")
         if findings:
             sys.stdout.flush()
             emit_findings(diagnostic_fd, findings)
