@@ -1035,6 +1035,9 @@ selector is specified in §1.4, not §2.
   independence for arbitrary HTTP inputs.
 - [Byte lines and words](77-text-lines.md) — LF-delimited records, ASCII
   word counts, and chunked counting and head over the structural byte view.
+- [Byte translation, deletion and squeezing](78-byte-translation.md) —
+  `Data.Text.Translate` specifies ordered byte translation, deletion and
+  squeezing across chunks with at most one carried byte.
 - A `Stream`/`Iterator` type for lazy iteration (productivity per
   OQ-coinduction) — a package.
 
