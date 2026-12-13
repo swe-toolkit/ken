@@ -242,7 +242,7 @@ fn row(env: &mut ElabEnv, name: &str, ty: &str, lhs: &str, rhs: &str) {
     let source = format!("const {observed} : {ty} = {lhs}\nconst {expected} : {ty} = {rhs}");
     env.elaborate_file(&source)
         .unwrap_or_else(|err| panic!("{name}: {err:?}"));
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
         .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));

@@ -39,19 +39,13 @@ fn nat_lit(n: u32) -> String {
     s
 }
 
-fn nat_depth(v: &EvalVal, suc_id: ken_kernel::GlobalId) -> u32 {
-    let mut d = 0;
-    let mut cur = v.clone();
-    loop {
-        match cur {
-            EvalVal::Ctor { id, ref args, .. } if id == suc_id => {
-                d += 1;
-                cur = args[0].clone();
-            }
-            _ => break,
-        }
-    }
-    d
+fn nat_depth(env: &ElabEnv, value: &EvalVal) -> u32 {
+    u32::try_from(
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(value)
+            .expect("ground Nat"),
+    )
+    .unwrap()
 }
 
 fn run(src: &str) -> (Duration, EvalVal, ElabEnv) {
@@ -62,7 +56,7 @@ fn run(src: &str) -> (Duration, EvalVal, ElabEnv) {
         .expect("checked catalog root");
     let ids = env.elaborate_file(src).expect("elaborate");
     let main_id = *ids.last().unwrap();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, lit) in &env.num_values {
         let val = match lit {
@@ -97,8 +91,11 @@ fn single_self_reference_stays_linear_at_depth_40() {
         nat_lit(40)
     );
     let (dt, v, env) = run(&src);
-    let suc_id = *env.globals.get("Suc").unwrap();
-    assert_eq!(nat_depth(&v, suc_id), 40, "single(n) must equal n exactly — value-preservation");
+    assert_eq!(
+        nat_depth(&env, &v),
+        40,
+        "single(n) must equal n exactly — value-preservation"
+    );
     assert!(
         dt < BUDGET,
         "single(40) took {dt:?}, budget {BUDGET:?} — the eager-IH exponential blowup may have returned"

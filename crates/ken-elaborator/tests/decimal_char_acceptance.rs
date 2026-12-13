@@ -38,7 +38,7 @@ fn eval_view_with_import(src: &str, imported: Option<&str>) -> EvalVal {
             .expect("select the checked Char operation");
     }
     let r = env.elaborate_decl_v1(src).expect("elaborates");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, v) in &env.num_values {
         let val = match v {
@@ -84,8 +84,13 @@ fn eval_decimal_binary(operation: &str, left: (i128, i128), right: (i128, i128))
         pair(right),
     );
     let ty = infer(&env.env, &Context::new(), &term).expect("Decimal operation checks");
-    eval_checked(&term, &ty, &env.env, &mut EvalStore::new())
-        .expect("checked Decimal operation evaluates")
+    eval_checked(
+        &term,
+        &ty,
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    )
+    .expect("checked Decimal operation evaluates")
 }
 
 /// Extract `(coeff, exp)` from a `Decimal` `Ctor` value — never constructs

@@ -28,14 +28,9 @@ fn fresh_env() -> ElabEnv {
 }
 
 fn nat_count(env: &ken_elaborator::ElabEnv, v: &ken_interp::eval::EvalVal) -> u64 {
-    use ken_interp::eval::EvalVal;
-    match v {
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id && args.is_empty() => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-            1 + nat_count(env, &args[0])
-        }
-        other => panic!("expected a Nat Ctor chain, got {other:?}"),
-    }
+    ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+        .count(v)
+        .unwrap_or_else(|| panic!("expected a ground Nat, got {v:?}"))
 }
 
 /// Control — flat (non-nested) match, ONE sibling field recurses. Baseline
@@ -127,7 +122,7 @@ fn shape_a_accepts_and_evaluates_correctly() {
     env.elaborate_decl("const result : Nat = rightDepth t3")
         .expect("rightDepth t3 should elaborate");
 
-    let mut store = ken_interp::eval::EvalStore::new();
+    let mut store = ken_interp::eval::EvalStore::for_prelude(&env.prelude_env);
     for (nid, v) in &env.num_values {
         if let ken_elaborator::NumericLitVal::Int(n) = v {
             store

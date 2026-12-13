@@ -118,7 +118,7 @@ fn inferred_nested_result_cannot_escape_a_constructor_field() {
 }
 
 fn eval_nat(env: &ElabEnv, name: &str) -> usize {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,
@@ -138,20 +138,9 @@ fn eval_nat(env: &ElabEnv, name: &str) -> usize {
     }
     let id = env.globals[name];
     let body = env.env.transparent_body(id).expect("checked value").1;
-    fn count(value: EvalVal, zero: ken_kernel::GlobalId, suc: ken_kernel::GlobalId) -> usize {
-        match value {
-            EvalVal::Ctor { id, args, .. } if id == zero && args.is_empty() => 0,
-            EvalVal::Ctor { id, args, .. } if id == suc && args.len() == 1 => {
-                1 + count(args[0].clone(), zero, suc)
-            }
-            other => panic!("expected Nat result, got {other:?}"),
-        }
-    }
-    count(
-        eval(&[], &body, &env.env, &mut store),
-        env.globals["Zero"],
-        env.globals["Suc"],
-    )
+    let value = eval(&[], &body, &env.env, &mut store);
+    let ids = ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env);
+    usize::try_from(ids.count(&value).expect("ground Nat")).expect("Nat fits usize")
 }
 
 #[test]

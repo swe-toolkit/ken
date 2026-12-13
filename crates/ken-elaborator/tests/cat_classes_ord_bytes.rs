@@ -199,7 +199,7 @@ fn decide(
 #[test]
 fn ac1_bytes_order_is_unsigned_lexicographic_with_prefix_first() {
     let (env, owned) = lawful_env();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,

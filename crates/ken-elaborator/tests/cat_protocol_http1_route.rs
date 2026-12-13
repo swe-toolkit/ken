@@ -238,7 +238,7 @@ fn row(env: &mut ElabEnv, name: &str, lhs: &str, rhs: &str) {
         format!("const {observed} : Lookup Tag = {lhs}\nconst {expected} : Lookup Tag = {rhs}");
     env.elaborate_file(&source)
         .unwrap_or_else(|err| panic!("{name}: {err:?}"));
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
         .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));

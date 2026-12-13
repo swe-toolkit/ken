@@ -57,7 +57,7 @@ fn drive(
     path: &[u8],
     op: DriverOp<'_>,
 ) -> EvalVal {
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.elab.prelude_env);
     let id = match op {
         DriverOp::Read => env.read_bytes,
         DriverOp::Write(_) => env.write_file,

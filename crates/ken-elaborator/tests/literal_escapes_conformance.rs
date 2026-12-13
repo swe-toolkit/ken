@@ -17,7 +17,7 @@ use ken_kernel::Decl;
 /// prelude-rebuild cost per fixture.
 fn eval_const_in(env: &mut ElabEnv, src: &str) -> EvalVal {
     let r = env.elaborate_decl_v1(src).expect("must elaborate");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, v) in &env.num_values {
         let val = match v {

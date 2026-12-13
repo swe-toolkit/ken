@@ -79,7 +79,7 @@ fn read_via_real_driver(
     env: &mut FsEnv,
     path: &str,
 ) -> Result<ken_interp::EvalVal, ken_interp::RunIoError> {
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.elab_env.prelude_env);
     let term = ken_kernel::Term::const_(env.read_bytes_id, vec![]);
     let f = ken_interp::eval(&[], &term, &env.elab_env.env, &mut store);
     let a_term = ken_kernel::Term::Constructor {
@@ -175,7 +175,7 @@ fn absent_path_surfaces_total_not_found_result() {
 #[test]
 fn pure_reduction_builds_vis_before_any_syscall() {
     let env = mk_env();
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.elab_env.prelude_env);
     let term = ken_kernel::Term::const_(env.read_bytes_id, vec![]);
     let f = ken_interp::eval(&[], &term, &env.elab_env.env, &mut store);
     let a_term = ken_kernel::Term::Constructor {

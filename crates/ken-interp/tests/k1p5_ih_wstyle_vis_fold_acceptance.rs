@@ -146,7 +146,7 @@ fn wstyle_ih_folds_at_depth_two() {
     let b = mk_bool(&mut env);
     let it = mk_itree(&mut env, b.id);
     let nat = mk_nat(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
 
     let r_ty = fmr(b.id);
 
@@ -207,7 +207,7 @@ fn wstyle_pair_valued_fold_threads_state_through_vis() {
     let mut env = GlobalEnv::new();
     let b = mk_bool(&mut env);
     let it = mk_itree(&mut env, b.id);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
 
     let r_ty = fmr(b.id);
 
@@ -294,7 +294,7 @@ fn wstyle_unused_ih_is_dead_code_skipped() {
     let b = mk_bool(&mut env);
     let it = mk_itree(&mut env, b.id);
     let nat = mk_nat(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
 
     let r_ty = fmr(b.id);
     let mr = Term::lam(fmr(b.id), ctor(nat.zero_id));
@@ -359,7 +359,7 @@ fn mixed_direct_and_wstyle_positions_fold_together() {
     let decl = env.inductive(mixed).unwrap();
     let mk_id = decl.constructors[0].id;
     let leaf_id = decl.constructors[1].id;
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
 
     // Motive is a constant Nat. `mm` (the Mk method) receives, in order:
     // direct field, k field, ih_direct : Nat, ih_w : Bool -> Nat. Result:

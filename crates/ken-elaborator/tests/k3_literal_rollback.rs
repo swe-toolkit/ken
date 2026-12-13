@@ -32,7 +32,7 @@ fn assert_refl_refused(env: &mut ElabEnv, name: &str) {
 }
 
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (&id, value) in &env.num_values {
         let runtime = match value {
             NumericLitVal::Int(n) => EvalVal::from(n.clone()),

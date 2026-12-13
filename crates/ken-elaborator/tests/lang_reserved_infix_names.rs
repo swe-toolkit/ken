@@ -63,7 +63,7 @@ fn body(env: &ElabEnv, name: &str) -> Term {
 }
 
 fn eval_int(env: &ElabEnv, name: &str) -> i128 {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (id, value) in &env.num_values {
         if let ken_elaborator::NumericLitVal::Int(value) = value {
             store.num_values.insert(*id, EvalVal::from(value.clone()));

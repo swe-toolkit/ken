@@ -10,7 +10,7 @@ const WIDE: &str = "9223372036854775808";
 fn eval_view(src: &str) -> EvalVal {
     let mut env = ElabEnv::new().expect("base env");
     let result = env.elaborate_decl_v1(src).expect("declaration elaborates");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (id, value) in &env.num_values {
         let evaluated = match value {
             NumericLitVal::Int(n) => EvalVal::from(n.clone()),

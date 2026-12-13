@@ -22,8 +22,8 @@ impl Fixture {
                 .unwrap_or_else(|error| panic!("{declaration}: {error:?}"));
         }
         Self {
+            store: EvalStore::for_prelude(&elab.prelude_env),
             elab,
-            store: EvalStore::new(),
         }
     }
 

@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use ken_elaborator::ElabEnv;
-use ken_interp::eval::{eval, EvalStore, EvalVal};
+use ken_interp::eval::{eval, EvalStore};
 use ken_kernel::{whnf, Context, Decl, GlobalId, Term};
 
 #[path = "support/catalog_or.rs"]
@@ -98,13 +98,14 @@ fn list_combinators_compose_with_checked_derived_providers() {
         Some(Decl::Transparent { body, .. }) => body,
         other => panic!("composition must be checked and transparent: {other:?}"),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let value = eval(&[], body, &env.env, &mut store);
-    match value {
-        EvalVal::Ctor { id, args, .. } if id == env.prelude_env.suc_id && args.len() == 1 => {
+    let ids = ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env);
+    match ken_interp::eval::ctor_view(&value, Some(&ids)) {
+        Some((id, args)) if id == env.prelude_env.suc_id && args.len() == 1 => {
             assert!(
-                matches!(&args[0], EvalVal::Ctor { id, args, .. }
-                    if *id == env.prelude_env.zero_id && args.is_empty()),
+                matches!(ken_interp::eval::ctor_view(&args[0], Some(&ids)), Some((id, args))
+                    if id == env.prelude_env.zero_id && args.is_empty()),
                 "singleton composition must count exactly one; got {args:?}"
             );
         }

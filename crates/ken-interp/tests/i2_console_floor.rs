@@ -45,7 +45,7 @@ fn eval_global(env: &ConsoleEnv, id: GlobalId, store: &mut EvalStore) -> EvalVal
 
 fn eval_store(env: &ConsoleEnv) -> EvalStore {
     use ken_elaborator::NumericLitVal;
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.elab.prelude_env);
     for (id, literal) in &env.elab.num_values {
         let value = match literal {
             NumericLitVal::Int(value) => EvalVal::from(value.clone()),

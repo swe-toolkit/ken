@@ -6,7 +6,7 @@
 
 use ken_elaborator::lossless::parse_lossless;
 use ken_elaborator::{error::ElabError, ArmDeadCause, Decl, ElabEnv, Expr};
-use ken_interp::eval::{eval, EvalStore, EvalVal};
+use ken_interp::eval::{eval, EvalStore};
 use ken_kernel::{whnf, Context, GlobalId, Term};
 
 fn elaborate(env: &mut ElabEnv, source: &str) -> GlobalId {
@@ -32,21 +32,10 @@ fn constructor(id: GlobalId, arguments: impl IntoIterator<Item = Term>) -> Term 
 }
 
 fn interpreter_nat(env: &ElabEnv, id: GlobalId) -> usize {
-    fn count(value: EvalVal, zero: GlobalId, suc: GlobalId) -> usize {
-        match value {
-            EvalVal::Ctor { id, args, .. } if id == zero && args.is_empty() => 0,
-            EvalVal::Ctor { id, args, .. } if id == suc && args.len() == 1 => {
-                1 + count(args[0].clone(), zero, suc)
-            }
-            other => panic!("expected an interpreter Nat, got {other:?}"),
-        }
-    }
-    let mut store = EvalStore::new();
-    count(
-        eval(&[], &body(env, id), &env.env, &mut store),
-        env.globals["Zero"],
-        env.globals["Suc"],
-    )
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
+    let value = eval(&[], &body(env, id), &env.env, &mut store);
+    let ids = ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env);
+    usize::try_from(ids.count(&value).expect("ground Nat")).expect("Nat fits usize")
 }
 
 #[test]

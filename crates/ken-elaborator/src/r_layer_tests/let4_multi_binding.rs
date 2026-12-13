@@ -160,7 +160,12 @@ fn ac4_strict_evaluation_and_effectful_lowering_keep_source_order() {
         grouped_core,
         Term::Let { ref body, .. } if matches!(body.as_ref(), Term::Let { .. })
     ));
-    let grouped_value = eval(&[], &grouped_core, &grouped_env.env, &mut EvalStore::new());
+    let grouped_value = eval(
+        &[],
+        &grouped_core,
+        &grouped_env.env,
+        &mut EvalStore::for_prelude(&grouped_env.prelude_env),
+    );
     let suc = grouped_env.globals["Suc"];
     let zero = grouped_env.globals["Zero"];
     assert!(matches!(

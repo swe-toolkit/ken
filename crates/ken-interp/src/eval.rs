@@ -25,6 +25,7 @@
 //! - `Neutral` — stuck on an unsupported form or open variable; quotient
 //!   equality is neutral only when a class endpoint is not canonical.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, IsTerminal, Read, Write};
 use std::rc::Rc;
@@ -32,6 +33,8 @@ use std::rc::Rc;
 use ken_elaborator::capabilities;
 
 mod machine;
+#[cfg(test)]
+mod nat_tests;
 #[cfg(test)]
 mod stack_tests;
 mod value;
@@ -144,27 +147,26 @@ pub struct EvalStore {
     /// historical field/type name is retained for API compatibility; `Nil` and
     /// `Cons` are polymorphic, so the same ids construct both element types.
     pub list_char_ids: Option<ListCharIds>,
+    checked_nat: Option<CheckedNatIds>,
 }
 
 impl EvalStore {
-    pub fn new() -> Self {
-        EvalStore {
-            k3: Store::new(),
-            code_ids: HashMap::new(),
-            next_code_id: 1,
-            erasure_scope: None,
-            #[cfg(test)]
-            watched_term: None,
-            num_values: HashMap::new(),
-            capacity_error: None,
-            list_char_ids: None,
-        }
+    pub fn for_prelude(prelude: &ken_elaborator::prelude::PreludeEnv) -> Self {
+        Self::with_store(Store::new(), Some(CheckedNatIds::from_prelude(prelude)))
     }
 
-    /// Create a store with a soft capacity limit (for AC2 testing).
+    pub fn without_checked_nat() -> Self {
+        Self::with_store(Store::new(), None)
+    }
+
+    /// Create an unconfigured store with a soft capacity limit.
     pub fn with_capacity_limit(limit: u64) -> Self {
+        Self::with_store(Store::with_capacity_limit(limit), None)
+    }
+
+    fn with_store(k3: Store, checked_nat: Option<CheckedNatIds>) -> Self {
         EvalStore {
-            k3: Store::with_capacity_limit(limit),
+            k3,
             code_ids: HashMap::new(),
             next_code_id: 1,
             erasure_scope: None,
@@ -173,6 +175,7 @@ impl EvalStore {
             num_values: HashMap::new(),
             capacity_error: None,
             list_char_ids: None,
+            checked_nat,
         }
     }
 
@@ -220,8 +223,12 @@ impl EvalStore {
         self.k3.intern(v)
     }
 
+    pub fn checked_nat_ids(&self) -> Option<&CheckedNatIds> {
+        self.checked_nat.as_ref()
+    }
+
     pub fn publish(&mut self, val: &EvalVal) -> Publication {
-        let Some(rt) = to_rt(val) else {
+        let Some(rt) = to_rt_with_nat(val, self.checked_nat.as_ref()) else {
             return Publication::Refused;
         };
         if !rt.is_compound() {
@@ -256,6 +263,39 @@ fn env_extend(env: &[EvalVal], val: EvalVal) -> Env {
     e
 }
 
+/// Binary runtime Nat. `Big` is used only above `u64::MAX`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NatVal {
+    Small(u64),
+    Big(Rc<BigUint>),
+}
+
+impl NatVal {
+    pub fn succ(&self) -> Self {
+        match self {
+            Self::Small(n) => match n.checked_add(1) {
+                Some(m) => Self::Small(m),
+                None => Self::Big(Rc::new(BigUint::from(*n) + 1u32)),
+            },
+            Self::Big(n) => Self::Big(Rc::new(&**n + 1u32)),
+        }
+    }
+
+    pub fn pred(&self) -> Option<Self> {
+        match self {
+            Self::Small(0) => None,
+            Self::Small(n) => Some(Self::Small(n - 1)),
+            Self::Big(n) => {
+                let p = &**n - 1u32;
+                Some(match u64::try_from(&p) {
+                    Ok(s) => Self::Small(s),
+                    Err(_) => Self::Big(Rc::new(p)),
+                })
+            }
+        }
+    }
+}
+
 /// Runtime value — the output type of `eval` (`spec/40-runtime/41`, `42 §3.1`).
 ///
 /// `Debug` is written out in `value.rs` so that printing a long constructor
@@ -265,6 +305,7 @@ pub enum EvalVal {
     // --- Scalar immediates (K3 stores these without interning) ---
     Bool(bool),
     Int(i64),
+    Nat(NatVal),
     /// Immutable byte sequence (Bytes primitive, `38 §1.1`). Treated as a
     /// pseudo-immediate at the eval layer for simplicity; K3 interns as compound.
     Bytes(Vec<u8>),
@@ -403,7 +444,12 @@ const QUOT_CLASS_TYPE_ID: u32 = u32::MAX - 1;
 /// Convert an `EvalVal` to a K3 `Value` for interning.
 /// Returns `None` if the value cannot be represented as a K3 compound
 /// (type-former values, Unknown, Neutral, pending).
+#[cfg(test)]
 fn to_rt(val: &EvalVal) -> Option<RtValue> {
+    to_rt_with_nat(val, None)
+}
+
+fn to_rt_with_nat(val: &EvalVal, checked_nat: Option<&CheckedNatIds>) -> Option<RtValue> {
     /// Post-order work: visit a value, or assemble a record from the
     /// conversions of its last `n` visited components.
     enum Work<'v> {
@@ -414,7 +460,28 @@ fn to_rt(val: &EvalVal) -> Option<RtValue> {
     let mut done: Vec<Option<RtValue>> = Vec::new();
     while let Some(step) = work.pop() {
         match step {
-            Work::Visit(EvalVal::Ctor { id, args }) => {
+            Work::Visit(EvalVal::Nat(n)) => {
+                let ids =
+                    checked_nat.expect("cannot publish binary Nat without checked Nat identity");
+                let mut unary = RtValue::Record {
+                    type_id: ids.zero_id.0,
+                    fields: vec![],
+                };
+                let mut cursor = n.clone();
+                while let Some(pred) = cursor.pred() {
+                    unary = RtValue::Record {
+                        type_id: ids.suc_id.0,
+                        fields: vec![unary],
+                    };
+                    cursor = pred;
+                }
+                done.push(Some(unary));
+            }
+            Work::Visit(v @ EvalVal::Ctor { .. }) => {
+                let (id, args) = ctor_view(v, checked_nat).expect("constructor");
+                let Cow::Borrowed(args) = args else {
+                    unreachable!()
+                };
                 work.push(Work::Record {
                     type_id: id.0,
                     fields: args.len(),
@@ -517,7 +584,7 @@ mod nfc_construction_tests {
     fn bytes_decode_normalizes_and_preserves_string_retraction() {
         let env = ken_elaborator::ElabEnv::new().expect("base env");
         let ids = list_ids(&env);
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
 
         let decoded = prim_reduce_elaborated(
             "bytes_decode",
@@ -579,7 +646,7 @@ mod nfc_construction_tests {
         ] {
             let mut env = ken_elaborator::ElabEnv::new().expect("base env");
             let original_id = env.globals[symbol];
-            let mut store = EvalStore::new();
+            let mut store = EvalStore::for_prelude(&env.prelude_env);
             let control = prim_reduce_elaborated(symbol, &args, &env, &mut store);
             let control_id = match control {
                 EvalVal::Ctor { id, .. } => id,
@@ -618,7 +685,7 @@ mod nfc_construction_tests {
     fn normalized_list_ingress_value_preserves_string_retraction() {
         let env = ken_elaborator::ElabEnv::new().expect("base env");
         let ids = list_ids(&env);
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
 
         let decomposed = build_list_char("e\u{301}", &ids, EvalVal::Unknown, &mut store);
         let raw = list_char_to_evalval_string(&decomposed, &ids).expect("well-formed List Char");
@@ -629,10 +696,71 @@ mod nfc_construction_tests {
 }
 
 /// Build a fully-applied constructor without publishing it.
-fn make_ctor(id: GlobalId, args: Vec<EvalVal>, _store: &mut EvalStore) -> EvalVal {
+fn make_ctor(id: GlobalId, args: Vec<EvalVal>, store: &mut EvalStore) -> EvalVal {
+    if let Some(ids) = store.checked_nat_ids() {
+        if id == ids.zero_id || id == ids.suc_id {
+            return checked_nat_ctor(ids, id, args);
+        }
+    }
+    ordinary_ctor(id, args)
+}
+
+fn ordinary_ctor(id: GlobalId, args: Vec<EvalVal>) -> EvalVal {
     EvalVal::Ctor {
         id,
         args: Fields::new(args),
+    }
+}
+
+fn checked_nat_ctor(ids: &CheckedNatIds, id: GlobalId, args: Vec<EvalVal>) -> EvalVal {
+    if id == ids.zero_id {
+        assert!(args.is_empty(), "checked Zero received fields");
+        return EvalVal::Nat(NatVal::Small(0));
+    }
+    assert!(id == ids.suc_id && args.len() == 1, "malformed checked Suc");
+    if let [EvalVal::Nat(n)] = args.as_slice() {
+        return EvalVal::Nat(n.succ());
+    }
+    // A successor of a non-ground value still has an observable Suc head.
+    ordinary_ctor(id, args)
+}
+
+/// Construct a checked Nat from a host magnitude in one step.
+impl CheckedNatIds {
+    pub fn value(&self, n: u64) -> EvalVal {
+        match n.checked_sub(1) {
+            None => checked_nat_ctor(self, self.zero_id, vec![]),
+            Some(p) => checked_nat_ctor(self, self.suc_id, vec![EvalVal::Nat(NatVal::Small(p))]),
+        }
+    }
+}
+
+/// The one-cell inductive view. Ordinary constructors borrow their fields;
+/// binary Nat exposes only Zero or a single binary predecessor.
+pub fn ctor_view<'a>(
+    value: &'a EvalVal,
+    checked_nat: Option<&CheckedNatIds>,
+) -> Option<(GlobalId, Cow<'a, [EvalVal]>)> {
+    match value {
+        EvalVal::Nat(n) => {
+            let ids = checked_nat.expect("binary Nat used without checked Nat identity");
+            Some(match n.pred() {
+                None => (ids.zero_id, Cow::Borrowed(&[])),
+                Some(pred) => (ids.suc_id, Cow::Owned(vec![EvalVal::Nat(pred)])),
+            })
+        }
+        EvalVal::Ctor { id, args } => {
+            assert!(
+                !checked_nat.is_some_and(|ids| {
+                    *id == ids.zero_id
+                        || (*id == ids.suc_id
+                            && !matches!(args.as_slice(), [p] if !matches!(p, EvalVal::Nat(_))))
+                }),
+                "non-canonical checked Nat constructor in configured evaluator"
+            );
+            Some((*id, Cow::Borrowed(args.as_slice())))
+        }
+        _ => None,
     }
 }
 
@@ -836,7 +964,7 @@ mod nested_lift_coordinate_tests {
         let shape = RecursiveShape::Direct {
             index_exprs: vec![],
         };
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
 
         let positive = lift_recursive_value(
             &[],
@@ -897,7 +1025,7 @@ mod nested_lift_coordinate_tests {
                 })),
             }],
         };
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let list_value = make_ctor(
             list_nil,
             vec![EvalVal::IndFormerVal { id: guest }],
@@ -1112,10 +1240,8 @@ fn cast_push_params(
     {
         return None;
     }
-    let EvalVal::Ctor { id: ctor, args, .. } = val else {
-        return None;
-    };
-    let (owner, k) = globals.constructor(*ctor)?;
+    let (ctor, args) = ctor_view(val, store.checked_nat_ids())?;
+    let (owner, k) = globals.constructor(ctor)?;
     if owner.id != *family || args.len() != m + owner.constructors[k].args.len() {
         return None;
     }
@@ -1139,7 +1265,7 @@ fn cast_push_params(
     }
     let mut rebuilt = target[..m].to_vec();
     rebuilt.extend(fields.iter().cloned());
-    Some(make_ctor(*ctor, rebuilt, store))
+    Some(make_ctor(ctor, rebuilt, store))
 }
 
 /// `eqReduce A a b` — Eq-by-type (`16 §2.2`, C2–C4).
@@ -1197,15 +1323,10 @@ fn eq_reduce(
 
     // C4: Eq at an inductive type, same constructor (0-field → Top), diff → Bottom.
     // Both are represented as opaque IndFormerVal pointing to the prelude constants.
-    if let (
-        EvalVal::Ctor {
-            id: l_id,
-            args: l_args,
-            ..
-        },
-        EvalVal::Ctor { id: r_id, .. },
-    ) = (&lhs, &rhs)
-    {
+    if let (Some((l_id, l_args)), Some((r_id, _))) = (
+        ctor_view(&lhs, store.checked_nat_ids()),
+        ctor_view(&rhs, store.checked_nat_ids()),
+    ) {
         if l_id == r_id {
             if l_args.is_empty() {
                 // 0-field same-ctor: trivially equal proposition → Top.
@@ -1271,6 +1392,7 @@ fn values_agree(a: &EvalVal, b: &EvalVal, up_to_closures: bool) -> bool {
             (EvalVal::BigInt(x), EvalVal::Int(y)) => *x == BigInt::from(*y),
             (EvalVal::Bool(x), EvalVal::Bool(y)) => x == y,
             (EvalVal::Bytes(x), EvalVal::Bytes(y)) => x == y,
+            (EvalVal::Nat(x), EvalVal::Nat(y)) => x == y,
             (EvalVal::Str(x), EvalVal::Str(y)) => x == y,
             // IEEE `==` is neither reflexive on NaN nor sound for signed zero.
             // Distinct bit patterns are distinct literal identities for C5.
@@ -1609,7 +1731,7 @@ mod primitive_type_cast_tests {
     #[test]
     fn closed_opaque_type_identity_casts_but_differing_identity_does_not() {
         let env = ken_elaborator::ElabEnv::new().expect("checked prelude");
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
         let int_id = env.globals["Int"];
         let string_id = env.globals["String"];
         let int = eval(&[], &Term::const_(int_id, vec![]), &env.env, &mut store);
@@ -1712,7 +1834,7 @@ mod primitive_type_cast_tests {
             .transparent_body(elab.globals["textIndexValue"])
             .expect("closed String has a checked body");
         let ty = Term::app(Term::indformer(text_id, vec![]), text_body.clone());
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&elab.prelude_env);
         assert!(matches!(
             eval(&[], &ty, &elab.env, &mut store),
             EvalVal::IndTypeApp { args, .. } if matches!(args.first(), Some(EvalVal::Str(_)))
@@ -1771,7 +1893,7 @@ mod primitive_type_cast_tests {
             .expect("closed first scalar literal");
         elab.elaborate_decl(&format!("const scalarIndexOther : {type_name} = {second}"))
             .expect("closed second scalar literal");
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&elab.prelude_env);
         for (id, literal) in &elab.num_values {
             match literal {
                 ken_elaborator::NumericLitVal::Float(value) => {
@@ -1892,7 +2014,7 @@ mod primitive_type_cast_tests {
         let cap = Term::const_(cap_id, vec![]);
         let full = Term::constructor(full_id, vec![]);
         let partial = Term::constructor(partial_id, vec![]);
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
         let full_ty = eval(&[], &Term::app(cap.clone(), full), &env.env, &mut store);
         let partial_ty = eval(&[], &Term::app(cap, partial), &env.env, &mut store);
         assert!(
@@ -1969,7 +2091,15 @@ mod computational_j_tests {
             Box::new(Term::constructor(zero, Vec::new())),
             Box::new(evidence),
         );
-        (eval(&[], &raw_j, &globals.env, &mut EvalStore::new()), zero)
+        (
+            eval(
+                &[],
+                &raw_j,
+                &globals.env,
+                &mut EvalStore::for_prelude(&globals.prelude_env),
+            ),
+            zero,
+        )
     }
 
     // Promise class: durable invariant (15 §4): a constant family with two
@@ -1987,8 +2117,8 @@ mod computational_j_tests {
                 Term::indformer(nat, Vec::new()),
             ),
         );
-        let (value, zero) = run(motive, equation(closure_endpoint(1), closure_endpoint(2)));
-        assert!(matches!(value, EvalVal::Ctor { id, .. } if id == zero));
+        let (value, _zero) = run(motive, equation(closure_endpoint(1), closure_endpoint(2)));
+        assert_eq!(value, EvalVal::Nat(NatVal::Small(0)));
     }
 
     // Promise class: durable invariant: a dependent motive at unequal
@@ -2071,10 +2201,10 @@ impl From<BigInt> for EvalVal {
 /// turn an elaborated `NumericLitVal::Decimal` into its `EvalVal`; not
 /// interned here (callers may publish via the store when needed).
 pub fn decimal_value(mkdecimalpair_id: GlobalId, coeff: BigInt, exp: i32) -> EvalVal {
-    EvalVal::Ctor {
-        id: mkdecimalpair_id,
-        args: Fields::new(vec![EvalVal::from(coeff), EvalVal::Int(exp as i64)]),
-    }
+    ordinary_ctor(
+        mkdecimalpair_id,
+        vec![EvalVal::from(coeff), EvalVal::Int(exp as i64)],
+    )
 }
 
 fn eval_to_bigint(v: &EvalVal) -> Option<BigInt> {
@@ -2369,6 +2499,18 @@ pub fn eval_vals_eq(a: &EvalVal, b: &EvalVal) -> bool {
 /// fault-triggering operations remain outside this registry (`43 §2.2`).
 /// Exposed `pub` for conformance tests in `ken-elaborator`.
 pub fn prim_reduce(symbol: &str, args: &[EvalVal]) -> EvalVal {
+    require_primitive_nat_identity(args, None);
+    prim_reduce_inner(symbol, args)
+}
+
+fn require_primitive_nat_identity(args: &[EvalVal], checked_nat: Option<&CheckedNatIds>) {
+    assert!(
+        checked_nat.is_some() || !args.iter().any(|arg| matches!(arg, EvalVal::Nat(_))),
+        "binary Nat passed to primitive without checked Nat identity"
+    );
+}
+
+fn prim_reduce_inner(symbol: &str, args: &[EvalVal]) -> EvalVal {
     // Unknown operand: propagate strictly.
     if args.iter().any(|a| matches!(a, EvalVal::Unknown)) {
         return EvalVal::Unknown;
@@ -2575,6 +2717,14 @@ pub fn eval(env: &[EvalVal], term: &Term, globals: &GlobalEnv, store: &mut EvalS
 fn run_scoped(ctl: machine::Ctl<'_>, globals: &GlobalEnv, store: &mut EvalStore) -> EvalVal {
     if store.erasure_scope.is_some() {
         return machine::run(ctl, globals, store);
+    }
+    if let Some(ids) = store.checked_nat {
+        let parent = |id| globals.constructor(id).map(|(ind, _)| ind.id);
+        assert!(
+            parent(ids.zero_id()) == Some(ids.nat_id())
+                && parent(ids.suc_id()) == Some(ids.nat_id()),
+            "EvalStore checked Nat identity does not belong to this GlobalEnv"
+        );
     }
     store.erasure_scope = Some(ErasureScope {
         env: globals as *const GlobalEnv as usize,
@@ -2832,6 +2982,7 @@ pub fn prim_reduce_elaborated(
     elab: &ken_elaborator::ElabEnv,
     store: &mut EvalStore,
 ) -> EvalVal {
+    require_primitive_nat_identity(args, store.checked_nat_ids());
     if is_safe_constructor_primitive(symbol) {
         // A same-spelled source declaration can replace `elab.globals[symbol]`.
         // The checked kernel primitive retains its registry identity instead.
@@ -2848,7 +2999,7 @@ pub fn prim_reduce_elaborated(
         };
         reduce_safe_bytes_primitive(id, symbol, args, &elab.env, store)
     } else {
-        prim_reduce(symbol, args)
+        prim_reduce_inner(symbol, args)
     }
 }
 
@@ -3018,6 +3169,45 @@ impl ConsoleIds {
 pub struct ListCharIds {
     pub nil_id: GlobalId,
     pub cons_id: GlobalId,
+}
+
+/// Checked identity of the prelude's `Nat`, from the same `PreludeEnv`
+/// whose `GlobalEnv` this store evaluates.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckedNatIds {
+    nat_id: GlobalId,
+    zero_id: GlobalId,
+    suc_id: GlobalId,
+}
+
+impl CheckedNatIds {
+    pub fn from_prelude(prelude: &ken_elaborator::prelude::PreludeEnv) -> Self {
+        Self {
+            nat_id: prelude.nat_id,
+            zero_id: prelude.zero_id,
+            suc_id: prelude.suc_id,
+        }
+    }
+
+    pub fn nat_id(&self) -> GlobalId {
+        self.nat_id
+    }
+    pub fn zero_id(&self) -> GlobalId {
+        self.zero_id
+    }
+    pub fn suc_id(&self) -> GlobalId {
+        self.suc_id
+    }
+
+    /// Read a ground magnitude without traversing predecessor cells. The
+    /// constructor view validates the head; open or wider values return `None`.
+    pub fn count(&self, value: &EvalVal) -> Option<u64> {
+        let (id, _) = ctor_view(value, Some(self))?;
+        match value {
+            EvalVal::Nat(NatVal::Small(n)) if id == self.zero_id || id == self.suc_id => Some(*n),
+            _ => None,
+        }
+    }
 }
 
 /// Decode a Rust `&str` into a `List Char` value (`string_to_list_char`,
@@ -7078,6 +7268,14 @@ fn fs_dispatch<H: HostHandler>(
 }
 
 fn buffer_nat_value(value: u64, fs: &FSIds, store: &mut EvalStore) -> Result<EvalVal, ()> {
+    if let Some(ids) = store.checked_nat_ids() {
+        assert_eq!(
+            (fs.zero_id, fs.suc_id),
+            (ids.zero_id, ids.suc_id),
+            "buffer Nat identity differs from the configured evaluator"
+        );
+        return Ok(ids.value(value));
+    }
     let mut result = make_ctor(fs.zero_id, vec![], store);
     for _ in 0..usize::try_from(value).map_err(|_| ())? {
         result = make_ctor(fs.suc_id, vec![result], store);
@@ -7800,7 +7998,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
         loop {
             let next = match tree {
                 EvalVal::Unknown => return Err(RunIoError::UnknownTree),
-                EvalVal::Ctor { id, args, .. } => {
+                EvalVal::Ctor { id, ref args, .. } => {
                     if id == ids.ret_id {
                         // Ret r → done
                         return Ok(args.get(m).cloned().unwrap_or(EvalVal::Unknown));
@@ -7808,17 +8006,16 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                         // Guard args access — a malformed Vis returns Err rather than panic.
                         let op = match args.get(m).cloned() {
                             Some(v) => v,
-                            None => {
-                                return Err(RunIoError::NotAnIOTree(EvalVal::Ctor { id, args }));
-                            }
+                            None => return Err(RunIoError::NotAnIOTree(tree)),
                         };
                         let k = match args.get(m + 1).cloned() {
                             Some(v) => v,
                             None => {
-                                return Err(RunIoError::NotAnIOTree(EvalVal::Ctor {
+                                return Err(RunIoError::NotAnIOTree(make_ctor(
                                     id,
-                                    args: Fields::new(vec![op]),
-                                }));
+                                    vec![op],
+                                    store,
+                                )));
                             }
                         };
                         let reply_slots = result_reply_slots(args.get(1), &op, ids, globals, store);
@@ -7999,7 +8196,7 @@ fn run_io_with_effect_recorder<H: HostHandler>(
                         apply(k, resp, globals, store)
                     } else {
                         // Unrecognised ITree constructor
-                        return Err(RunIoError::NotAnIOTree(EvalVal::Ctor { id, args }));
+                        return Err(RunIoError::NotAnIOTree(tree));
                     }
                 }
                 other => return Err(RunIoError::NotAnIOTree(other)),
@@ -8203,7 +8400,7 @@ mod px0_target_classification_tests {
     fn px1_named_unavailable_lane_maps_to_ken_unsupported() {
         let unsupported_id = GlobalId(91);
         let ids = console_ids(unsupported_id);
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let value = io_error_value(&host_abi_unsupported(), &ids, &mut store);
         assert!(matches!(
             value,
@@ -8529,7 +8726,7 @@ mod px5b_effect_observation_tests {
     #[test]
     fn host_bool_operand_accepts_both_representations_and_refuses_non_bools() {
         let ids = console_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let cases = [
             (EvalVal::Bool(true), Some(true)),
             (EvalVal::Bool(false), Some(false)),
@@ -8668,7 +8865,7 @@ mod px5b_effect_observation_tests {
     ) -> Option<Result<EvalVal, ()>> {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let mut resources = ken_host::ResourceTableV1::default();
         let mut revocation = ken_host::RevocationDomain::default();
         fs_dispatch(
@@ -8739,7 +8936,7 @@ mod px5b_effect_observation_tests {
     fn abi_s6_d1_mapping_resource_errors_reify_with_exact_kind_identity() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
 
         let mismatch = resource_error_value_v1(
             ken_host::ResourceErrorV1::ResourceKindMismatch {
@@ -8803,7 +9000,7 @@ mod px5b_effect_observation_tests {
     fn abi_s6_d2_mapping_view_results_use_existing_interp_values_and_refusals() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let request = ken_host::CanonicalRequestV1::BufferFreeze {
             start: 0,
             length: 3,
@@ -8911,7 +9108,7 @@ mod px5b_effect_observation_tests {
     fn abi_s6_d5a_mapping_dispatch_uses_the_in_process_interpreter_backend() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let capabilities = ken_host::CapabilityTableV1::default();
         let revocation = ken_host::RevocationDomain::default();
         let mut resources = ken_host::ResourceTableV1::default();
@@ -9054,7 +9251,7 @@ mod px5b_effect_observation_tests {
     fn revoked_path_dispatch_reifies_exact_revoked_file_error() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let mut revocation = ken_host::RevocationDomain::default();
         let mut capabilities = ken_host::CapabilityTableV1::default();
         let token = capabilities.insert(ken_host::CapabilityGrantV1::mint_root(
@@ -9149,7 +9346,7 @@ mod px5b_effect_observation_tests {
 
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let mut revocation = ken_host::RevocationDomain::default();
         let grant = ken_host::CapabilityGrantV1::mint_root(
             ken_host::program_caps_fs_trace_identity_v1(),
@@ -9363,7 +9560,7 @@ mod px5b_effect_observation_tests {
     fn buffer_reservation_failure_reifies_the_checked_allocation_error() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let mut host = CaptureHost::new(Vec::new());
         let mut resources = ken_host::ResourceTableV1::with_buffer_limits(
             ken_host::BufferLimitsV1::new(u64::MAX, u64::MAX, u64::MAX).unwrap(),
@@ -9419,7 +9616,7 @@ mod px5b_effect_observation_tests {
     fn mapping_limit_reifies_the_distinct_checked_resource_error() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let value = resource_error_value_v1(
             ken_host::ResourceErrorV1::MappingLimit,
             &fs,
@@ -9446,7 +9643,7 @@ mod px5b_effect_observation_tests {
     ) {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root(label);
         std::fs::write(root.join("source"), b"abcd").unwrap();
         std::fs::write(root.join("target"), b"unchanged").unwrap();
@@ -9712,7 +9909,7 @@ mod px5b_effect_observation_tests {
         let mut fs = fs_ids();
         fs.metadata_instant_id = globals.inductive(instant).unwrap().constructors[0].id;
         let ids = console_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         for (value, expected) in [(EDGE, true), (EDGE - 1, false)] {
             let mut metadata = ken_host::FileMetadataV1::without_optional_fields(
                 19,
@@ -9897,7 +10094,7 @@ mod px5b_effect_observation_tests {
     fn rt_parity_short_read_reifies_remaining_and_request_budget() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root("short-read");
         std::fs::write(root.join("short"), b"x").unwrap();
         let mut host = PosixHost::new_at(&root);
@@ -10007,7 +10204,7 @@ mod px5b_effect_observation_tests {
     fn budget_eff_capped_full_read_reifies_effective_not_raw_remaining() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root("budget-eff-capped-full-read");
         std::fs::write(root.join("source"), b"abcdefgh").unwrap();
         let mut host = PosixHost::new_at(&root);
@@ -10107,7 +10304,7 @@ mod px5b_effect_observation_tests {
     fn budget_eff_capped_short_read_reifies_effective_not_raw_remaining() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root("budget-eff-capped-short-read");
         // Only 2 bytes available, so the real read is short of BOTH the
         // capacity-4 buffer and the length-8 request: count = 2 < effective
@@ -10193,7 +10390,7 @@ mod px5b_effect_observation_tests {
     fn budget_eff_capped_full_write_reifies_effective_not_raw_remaining() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root("budget-eff-capped-full-write");
         // A buffer only carries real bytes through an actual `FsReadAt`
         // installing its window (`BufferFreeze` only reads back an already-
@@ -10318,7 +10515,7 @@ mod px5b_effect_observation_tests {
     fn px8_wrote_component_short_write_reifies_effective_remaining() {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root("px8-wrote-component-short");
         std::fs::write(root.join("source"), b"abcdefgh").unwrap();
         std::fs::write(root.join("target"), Vec::new()).unwrap();
@@ -10458,7 +10655,7 @@ mod px5b_effect_observation_tests {
     ) {
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root(label);
         std::fs::write(root.join("source"), b"abcd").unwrap();
         std::fs::write(root.join("target"), Vec::new()).unwrap();
@@ -10917,7 +11114,7 @@ mod px5b_effect_observation_tests {
         let ids = console_ids();
         let clock = abi_s3_clock_ids();
         let mut host = CaptureHost::new(Vec::new());
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let mut resources = ken_host::ResourceTableV1::default();
 
         host.set_clock_script([3_000, 1_000]);
@@ -10998,7 +11195,7 @@ mod px5b_effect_observation_tests {
     fn ac3_the_deadline_a_caller_passes_is_the_deadline_honoured() {
         let ids = console_ids();
         let clock = abi_s3_clock_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
 
         let mut sleep_with = |deadline: u64| -> Vec<ClockTrace> {
             let mut host = CaptureHost::new(Vec::new());
@@ -11203,7 +11400,7 @@ mod px5b_effect_observation_tests {
         };
         let mut host = CaptureHost::new(Vec::new());
         host.set_fixed_clock(17);
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let mut recorder = EffectTraceRecorder::default();
         let mut resources = ken_host::ResourceTableV1::default();
 
@@ -11270,7 +11467,7 @@ mod px5b_effect_observation_tests {
             }]),
         };
         let mut host = CaptureHost::new(Vec::new());
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let observation = run_io_effect_observation(
             tree,
             &mut host,
@@ -11322,7 +11519,7 @@ mod px5b_effect_observation_tests {
             (EvalVal::Int(9), ken_host::TerminalExitClass::ControlledTrap),
         ] {
             let mut host = CaptureHost::new(Vec::new());
-            let mut store = EvalStore::new();
+            let mut store = EvalStore::without_checked_nat();
             let observation = run_io_effect_observation(
                 tree,
                 &mut host,
@@ -11353,7 +11550,7 @@ mod px5b_effect_observation_tests {
         // "already released" rejection this pins.
         let ids = console_ids();
         let fs = fs_ids();
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let root = rt_parity_root("shared-table");
         std::fs::write(root.join("source"), b"abcd").unwrap();
         let mut host = PosixHost::new_at(&root);
@@ -11539,7 +11736,7 @@ mod f1_bignum_tests {
             "round-trip must be byte-identical (18a §5.2.1(3))"
         );
 
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let (InternResult::New(slot1) | InternResult::Hit(slot1)) = store.k3.intern(&rt) else {
             panic!("expected successful intern, not capacity exhaustion");
         };
@@ -11570,7 +11767,7 @@ mod f1_bignum_tests {
         let rt1 = to_rt(&path1).expect("path1 must intern");
         let rt2 = to_rt(&path2).expect("path2 must intern");
 
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let (InternResult::New(slot1) | InternResult::Hit(slot1)) = store.k3.intern(&rt1) else {
             panic!("expected successful intern, not capacity exhaustion");
         };
@@ -11620,7 +11817,7 @@ mod f1_bignum_tests {
         let (neg_sign, _) = as_bigint_rt(&rt_neg);
         assert_eq!(neg_sign, RtSign::Negative, "sign must be preserved");
 
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let (InternResult::New(slot_neg) | InternResult::Hit(slot_neg)) = store.k3.intern(&rt_neg)
         else {
             panic!("expected successful intern, not capacity exhaustion");

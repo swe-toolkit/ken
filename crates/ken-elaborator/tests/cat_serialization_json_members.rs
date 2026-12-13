@@ -276,7 +276,7 @@ fn observe(env: &mut ElabEnv, label: &str, ty: &str, observed: &str, expected: &
     };
     let lhs = elaborate(env, "observed", observed);
     let rhs = elaborate(env, "expected", expected);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
         .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));

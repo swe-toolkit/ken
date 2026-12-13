@@ -21,7 +21,7 @@ fn body(env: &ElabEnv, id: GlobalId) -> &Term {
 }
 
 fn store_for(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,
@@ -51,17 +51,9 @@ fn eval_value(env: &ElabEnv, id: GlobalId) -> EvalVal {
 }
 
 fn eval_nat(env: &ElabEnv, id: GlobalId) -> usize {
-    fn count(value: EvalVal, zero: GlobalId, suc: GlobalId) -> usize {
-        match value {
-            EvalVal::Ctor { id, args, .. } if id == zero && args.is_empty() => 0,
-            EvalVal::Ctor { id, args, .. } if id == suc && args.len() == 1 => {
-                1 + count(args[0].clone(), zero, suc)
-            }
-            other => panic!("expected Nat result, got {other:?}"),
-        }
-    }
-
-    count(eval_value(env, id), env.globals["Zero"], env.globals["Suc"])
+    let value = eval_value(env, id);
+    let ids = ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env);
+    usize::try_from(ids.count(&value).expect("ground Nat")).expect("Nat fits usize")
 }
 
 fn assert_selects(env: &mut ElabEnv, function: &str, matching: &str, nonmatching: &str) {

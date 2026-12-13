@@ -141,7 +141,7 @@ fn bytes_immutable_concat_allocates_fresh() {
 #[test]
 fn bytes_index_inbounds_and_oob() {
     let env = ElabEnv::new().expect("ElabEnv::new()");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let some_id = env.globals["Some"];
     let none_id = env.globals["None"];
     let b = EvalVal::Bytes(vec![0xAB, 0xCD]);
@@ -172,7 +172,7 @@ fn bytes_index_inbounds_and_oob() {
 #[test]
 fn bytes_slice_inbounds_and_oob() {
     let env = ElabEnv::new().expect("ElabEnv::new()");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let some_id = env.globals["Some"];
     let none_id = env.globals["None"];
     let b = EvalVal::Bytes(vec![0x10, 0x20, 0x30, 0x40]);
@@ -359,7 +359,7 @@ fn fs_and_console_real_producer_rows_are_distinct() {
 #[test]
 fn decode_invalid_utf8_returns_error() {
     let env = ElabEnv::new().expect("ElabEnv::new()");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let result = prim_reduce_elaborated(
         "bytes_decode",
         &[EvalVal::Bytes(vec![0xFF])],
@@ -383,7 +383,7 @@ fn decode_invalid_utf8_returns_error() {
 #[test]
 fn decode_valid_utf8_returns_string() {
     let env = ElabEnv::new().expect("ElabEnv::new()");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let result = prim_reduce_elaborated(
         "bytes_decode",
         &[EvalVal::Bytes(b"hello".to_vec())],
@@ -512,7 +512,7 @@ fn decode_encode_roundtrip_provable() {
 #[test]
 fn reverse_roundtrip_is_not_a_law() {
     let env = ElabEnv::new().expect("ElabEnv::new()");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     // NFD "é": e (0x65) + combining acute accent (U+0301 = 0xCC 0x81)
     let nfd_e_acute: Vec<u8> = vec![0x65, 0xCC, 0x81];
 

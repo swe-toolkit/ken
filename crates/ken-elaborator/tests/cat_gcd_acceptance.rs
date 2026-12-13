@@ -69,13 +69,9 @@ fn nat_term(env: &ElabEnv, n: u32) -> Term {
 }
 
 fn nat_count(env: &ElabEnv, value: &EvalVal) -> u64 {
-    match value {
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id && args.is_empty() => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-            1 + nat_count(env, &args[0])
-        }
-        other => panic!("expected a Nat constructor chain, got {other:?}"),
-    }
+    ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+        .count(value)
+        .unwrap_or_else(|| panic!("expected a ground Nat, got {value:?}"))
 }
 
 fn evaluate_gcd(env: &ElabEnv, gcd: GlobalId, a: u32, b: u32) -> u64 {
@@ -83,7 +79,15 @@ fn evaluate_gcd(env: &ElabEnv, gcd: GlobalId, a: u32, b: u32) -> u64 {
         Term::app(Term::const_(gcd, vec![]), nat_term(env, a)),
         nat_term(env, b),
     );
-    nat_count(env, &eval(&[], &term, &env.env, &mut EvalStore::new()))
+    nat_count(
+        env,
+        &eval(
+            &[],
+            &term,
+            &env.env,
+            &mut EvalStore::for_prelude(&env.prelude_env),
+        ),
+    )
 }
 
 #[test]

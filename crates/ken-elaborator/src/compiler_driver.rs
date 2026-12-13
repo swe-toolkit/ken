@@ -10871,7 +10871,7 @@ const zz_example : String = ac0_need
                     .expect("native eval"),
                 RuntimeObservation::Returned(RuntimeGroundValue::Int(7.into())),
             );
-            let mut store = ken_interp::eval::EvalStore::new();
+            let mut store = ken_interp::eval::EvalStore::for_prelude(&env.prelude_env);
             assert!(matches!(
                 ken_interp::eval::eval_checked(&body, &int_ty, &env.env, &mut store)
                     .expect("checked eval"),
@@ -10992,7 +10992,7 @@ const zz_example : String = ac0_need
                     .expect("native eval"),
                 RuntimeObservation::Returned(RuntimeGroundValue::Int(7.into())),
             );
-            let mut store = ken_interp::eval::EvalStore::new();
+            let mut store = ken_interp::eval::EvalStore::for_prelude(&env.prelude_env);
             assert!(matches!(
                 ken_interp::eval::eval_checked(&body, &int_ty, &env.env, &mut store)
                     .expect("checked eval"),
