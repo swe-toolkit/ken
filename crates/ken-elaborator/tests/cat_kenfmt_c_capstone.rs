@@ -315,6 +315,70 @@ fn sigma_chain_packing(source: &str) -> Vec<String> {
     violations
 }
 
+/// An over-width application inside a comma-tuple item. The tuple item
+/// `and_intro ...` must break like the same application outside a tuple: one
+/// argument per line at the head's indent + `INDENT_WIDTH`. The control drops
+/// the `witness_first, ` tuple wrapper and must keep passing unchanged.
+const TUPLE_ITEM_APPLICATION_FIXTURES: &[(&str, &str)] = &[
+    (
+        "tuple_item",
+        "const tuple_item_packing : T =\n  trunc_intro (witness_first, and_intro (list_elem a witness_first (Cons a p ys)) (Equal Bool (eq x witness_first) True) (list_elem_later a witness_first p ys (and_fst (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second)) (and_snd (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second))\n",
+    ),
+    (
+        "control",
+        "const tuple_item_packing : T =\n  trunc_intro (and_intro (list_elem a witness_first (Cons a p ys)) (Equal Bool (eq x witness_first) True) (list_elem_later a witness_first p ys (and_fst (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second)) (and_snd (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second))\n",
+    ),
+];
+
+/// Promise class: durable invariant. MEASURED: the formatted fixture has no
+/// splay violation, no line over `CANONICAL_WIDTH`, and is a byte fixed point.
+/// CLAIMED: an application inside a tuple item breaks with the ordinary
+/// application ladder. THE GAP: this measures one tuple position (the last
+/// item); the corpus fixed-point and splay rows cover the rest of the corpus.
+#[test]
+fn over_width_tuple_item_application_breaks_one_argument_per_line() {
+    let failures: Vec<String> = TUPLE_ITEM_APPLICATION_FIXTURES
+        .iter()
+        .filter_map(|(label, source)| {
+            tuple_item_failure(source).map(|failure| format!("{label}: {failure}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn tuple_item_failure(source: &str) -> Option<String> {
+    let flat = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        display_width(&flat) > CANONICAL_WIDTH,
+        "fixture must exercise the doesn't-fit path: {source}"
+    );
+    let formatted = format_ken(source).expect("fixture must format");
+
+    let violations = splay_violations(&formatted);
+    if !violations.is_empty() {
+        return Some(format!(
+            "formatter output failed the splay detector: {violations:?}\n{formatted}"
+        ));
+    }
+    let over_width: Vec<&str> = formatted
+        .lines()
+        .filter(|line| {
+            display_width(line) > CANONICAL_WIDTH
+                && !line
+                    .split_whitespace()
+                    .any(|word| display_width(word) > CANONICAL_WIDTH)
+        })
+        .collect();
+    if !over_width.is_empty() {
+        return Some(format!(
+            "formatter output has lines over width: {over_width:?}\n{formatted}"
+        ));
+    }
+
+    let again = format_ken(&formatted).expect("formatted fixture must format again");
+    (again != formatted).then(|| format!("second format changed the output:\n{again}"))
+}
+
 fn assert_no_splay(label: &str, source: &str) {
     let violations = splay_violations(source);
     assert!(violations.is_empty(), "{label}: {}", violations.join("; "));

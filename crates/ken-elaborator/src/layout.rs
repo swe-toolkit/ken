@@ -982,11 +982,59 @@ impl<'a> LayoutPrinter<'a> {
             if start > 0 {
                 items.push(self.token_boundary(indices[start - 1], indices[start], Doc::line()));
             }
-            items.push(self.raw_grouped_token_slice(&indices[start..end]));
+            let item = &indices[start..end];
+            items.push(if self.is_application_item(item) {
+                self.consistent_token_slice(item)
+            } else {
+                self.raw_grouped_token_slice(item)
+            });
             start = end;
         }
         let head = items.remove(0);
         Some(Doc::concat([head, Doc::concat(items).nest(INDENT_WIDTH)]).fit_group())
+    }
+
+    /// Whether a comma-list item (its trailing comma excluded) is an
+    /// application: two or more top-level atoms or delimited groups and
+    /// nothing else at top level. Such an item breaks with the ordinary
+    /// application ladder; every other item keeps raw token grouping.
+    fn is_application_item(&self, indices: &[usize]) -> bool {
+        let tokens = self.source.tokens();
+        let item = match indices.split_last() {
+            Some((last, rest)) if matches!(tokens[*last].kind, Token::Comma) => rest,
+            _ => indices,
+        };
+        let mut depth = 0usize;
+        let mut top_level_children = 0usize;
+        for index in item.iter().copied() {
+            let token = &tokens[index].kind;
+            match token {
+                Token::LParen | Token::LBracket | Token::LBrace => {
+                    if depth == 0 {
+                        top_level_children += 1;
+                    }
+                    depth += 1;
+                }
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    let Some(next) = depth.checked_sub(1) else {
+                        return false;
+                    };
+                    depth = next;
+                }
+                _ if depth > 0 => {}
+                Token::Ident(_)
+                | Token::ConId(_)
+                | Token::Nat(_)
+                | Token::IntLit(_)
+                | Token::FloatLit(_)
+                | Token::DecimalLit(_, _)
+                | Token::Float32Lit(_)
+                | Token::Str(_)
+                | Token::KwType => top_level_children += 1,
+                _ => return false,
+            }
+        }
+        depth == 0 && top_level_children >= 2
     }
 
     /// Build a recursive application/arrow group inside a delimited child.

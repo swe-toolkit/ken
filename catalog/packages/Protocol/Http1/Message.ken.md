@@ -1584,10 +1584,13 @@ theorem canonical_value_octets (xs : List Octet) : value_ok xs → allowed_octet
           tail = (proof right for bool_and) (is_value_edge o) tail_ok h
         in
           (or_from_left (is_value_edge o) (is_ows o) edge,
-            checked_octets is_value rest ((proof left for bool_and)
-              (all_octets is_value rest)
-              (last_value_edge o rest)
-              tail))
+            checked_octets
+              is_value
+              rest
+              ((proof left for bool_and)
+                (all_octets is_value rest)
+                (last_value_edge o rest)
+                tail))
   }
 
 theorem trim_front_canonical

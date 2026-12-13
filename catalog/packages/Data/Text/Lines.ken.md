@@ -689,16 +689,22 @@ pub fn head_prefix
           (first_last False (head_emit n xs)))
   in
     (head_rest n xs,
-      J (λhead _.Equal (List UInt8) (list_append UInt8 head (head_rest n xs)) xs) (emit_joins
-        n
-        xs) emitted_is_head,
-      J (λhead
-        _.Equal
-        Nat
-        (length UInt8 (filter UInt8 is_newline head))
-        (min n (length UInt8 (filter UInt8 is_newline xs)))) (emit_lf n xs) emitted_is_head,
-      J (λhead _.IsTrue (head_boundary n head (head_rest n xs))) emitted_boundary
-      emitted_is_head)
+      J
+        (λhead _.Equal (List UInt8) (list_append UInt8 head (head_rest n xs)) xs)
+        (emit_joins n xs)
+        emitted_is_head,
+      J
+        (λhead
+          _.Equal
+          Nat
+          (length UInt8 (filter UInt8 is_newline head))
+          (min n (length UInt8 (filter UInt8 is_newline xs))))
+        (emit_lf n xs)
+        emitted_is_head,
+      J
+        (λhead _.IsTrue (head_boundary n head (head_rest n xs)))
+        emitted_boundary
+        emitted_is_head)
 
 fn head_rest (k : Nat) (xs : List UInt8) : List UInt8 =
   match k {

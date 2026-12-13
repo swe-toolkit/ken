@@ -818,9 +818,10 @@ theorem undeclared_cons
     False ↦
       λe.
         λh.
-          (some_here (name_eq (member_name m) (member_name m)) (named_some
-            (member_name m)
-            rest) (octets_eq_self (member_name m)),
+          (some_here
+            (name_eq (member_name m) (member_name m))
+            (named_some (member_name m) rest)
+            (octets_eq_self (member_name m)),
             e)
   }
 
