@@ -47,11 +47,15 @@ are not supported.
 `N` is, so a field number is capped at 100000. A file of 2^53 octets or more is
 refused as exceeding the requested range.
 
-**Memory and time grow with the file (GAP).** On a 64 KiB file of 1989 lines,
-run locally with the debug build of `ken` on a shared machine, `cut -f 2-` took
-119 s with a peak RSS of 960 MiB, and its output equalled `LC_ALL=C cut -f 2-`.
-As for `sort`, most of that is `Data.Text.Lines.lines` of the whole file in the
-interpreter: on the same file, `lines` and nothing after it took 79 s and 954
-MiB, about 13 KiB of memory and 1 ms per input byte. At that rate a 1 MiB file
-would need about 14 GiB, an extrapolation that was not run. The fix belongs to
-the package or the runtime, not to this tool.
+**Memory and time grow with the file (GAP).** On a 64 KiB file of 1990 lines,
+the last unterminated, run locally with the debug build of `ken` on a shared
+machine, `cut -f 2-` took 119 s with a peak RSS of 960 MiB, and its output
+equalled `LC_ALL=C cut -f 2-`. Two controls on the same file, measured for
+`sort`, bound where that goes. A program that ran only the read loop took 10 s
+and 73 MiB. One that also split the file with `Data.Text.Lines.lines`, converted
+each line to `Bytes` with `list_to_bytes` and wrote it took 79 s and 954 MiB. So
+that line pipeline, not the field selection, accounts for most of the cost,
+about 13 KiB of memory and 1 ms per input byte; the controls do not separate
+`lines` from the conversion and the writes. At that rate a 1 MiB file would need
+about 14 GiB, an extrapolation that was not run. The fix belongs to the package
+or the runtime, not to this tool.
