@@ -242,24 +242,23 @@ fn px10_argv_alternative_writer_fixture_emits_binder_field_artifacts() {
 }
 
 #[test]
-fn px10_live_alternative_writer_fixture_emits_binder_field_artifacts() {
-    assert_retained_binder_field_seals("px10_answer_live", LIVE_CHILD, 791, 797);
+fn px10_live_alternative_writer_returns_through_host_binder_fields() {
+    assert_returning_binder_fields("px10_answer_live", LIVE_CHILD, 791, 797);
 }
 
-/// Transition sentinel for NONTAIL: specialization-owned cases retain their
-/// inline seals until the continuation-unit planner can issue for this owner.
-/// MEASURED: emission succeeds and the existing seal arm reports all four
-/// checked field seats. CLAIMED: the returning-recursion change does not
-/// widen those field transfers. THE GAP: this observes the seal token, not
-/// runtime trap reachability; exact c868 object comparison is separate.
-fn assert_retained_binder_field_seals(
+/// Transition sentinel for the BC host-route population: four emitted copies
+/// of the checked field site must return, not seal. Revisit on a lawful
+/// change to the specialization population. The recorder observes successful
+/// lowering through the resume site, not execution of the generated edge.
+fn assert_returning_binder_fields(
     name: &'static str, source: &'static str, match_origin: u32, construct_origin: u32,
 ) {
     in_census_thread(name, move || {
-        let ((), seals) = ken_runtime::with_carried_binder_field_seals(|| {
+        let ((), observed) = ken_runtime::with_carried_binder_field_observation(|| {
             assert_binder_field_artifacts(name, source);
         });
-        assert_eq!(seals, [ken_runtime::CarriedBinderFieldSeal {
+        assert!(observed.seals.is_empty(), "{name}: {observed:?}");
+        assert_eq!(observed.returns, [ken_runtime::CarriedBinderFieldSite {
             match_origin, construct_origin, field: 1,
         }; 4]);
     });
@@ -510,8 +509,8 @@ fn px10_argv_below_process_gate_emits_binder_field_artifacts() {
 }
 
 #[test]
-fn px10_g_erasure_argv_emits_binder_field_artifacts() {
-    assert_retained_binder_field_seals("px10_g_erasure_argv", ARGV_ENV_PIPE, 1704, 1710);
+fn px10_g_erasure_argv_returns_through_host_binder_fields() {
+    assert_returning_binder_fields("px10_g_erasure_argv", ARGV_ENV_PIPE, 1704, 1710);
 }
 
 #[test]

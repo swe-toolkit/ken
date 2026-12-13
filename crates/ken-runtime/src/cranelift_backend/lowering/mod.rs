@@ -12343,40 +12343,64 @@ fn record_checked_ih_fresh_result_route_active_edge(
     });
 }
 
-/// The checked match, constructor occurrence and field reported by the
-/// existing BinderField seal. No physical block number is an identity here.
+/// The checked match, constructor occurrence and field at a BinderField
+/// outcome. No physical block number is an identity here.
 #[cfg(feature = "px8-ds-test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CarriedBinderFieldSeal {
+pub struct CarriedBinderFieldSite {
     pub match_origin: u32,
     pub construct_origin: u32,
     pub field: usize,
 }
 
 #[cfg(feature = "px8-ds-test-support")]
+#[derive(Debug, Default)]
+pub struct CarriedBinderFieldObservation {
+    pub seals: Vec<CarriedBinderFieldSite>,
+    pub returns: Vec<CarriedBinderFieldSite>,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
 thread_local! {
-    static CARRIED_BINDER_FIELD_SEALS: std::cell::RefCell<Option<Vec<CarriedBinderFieldSeal>>> =
+    static CARRIED_BINDER_FIELDS: std::cell::RefCell<Option<CarriedBinderFieldObservation>> =
         const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(feature = "px8-ds-test-support")]
-pub fn with_carried_binder_field_seals<T>(
+pub fn with_carried_binder_field_observation<T>(
     f: impl FnOnce() -> T,
-) -> (T, Vec<CarriedBinderFieldSeal>) {
+) -> (T, CarriedBinderFieldObservation) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            CARRIED_BINDER_FIELD_SEALS.with(|seals| seals.borrow_mut().take());
+            CARRIED_BINDER_FIELDS.with(|rows| rows.borrow_mut().take());
         }
     }
-    CARRIED_BINDER_FIELD_SEALS.with(|seals| {
-        assert!(seals.borrow().is_none(), "nested seal observation");
-        *seals.borrow_mut() = Some(Vec::new());
+    CARRIED_BINDER_FIELDS.with(|rows| {
+        assert!(rows.borrow().is_none(), "nested BinderField observation");
+        *rows.borrow_mut() = Some(CarriedBinderFieldObservation::default());
     });
     let _reset = Reset;
     let output = f();
-    let seals = CARRIED_BINDER_FIELD_SEALS.with(|seals| seals.borrow_mut().take().unwrap());
-    (output, seals)
+    let observation = CARRIED_BINDER_FIELDS.with(|rows| rows.borrow_mut().take().unwrap());
+    (output, observation)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+fn record_carried_binder_field_return(
+    frame_origin: StaticOriginId,
+    construct_origin: StaticOriginId,
+    field: usize,
+) {
+    CARRIED_BINDER_FIELDS.with(|rows| {
+        if let Some(rows) = rows.borrow_mut().as_mut() {
+            rows.returns.push(CarriedBinderFieldSite {
+                match_origin: frame_origin.observation_ordinal(),
+                construct_origin: construct_origin.observation_ordinal(),
+                field,
+            });
+        }
+    });
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -12384,9 +12408,9 @@ pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_sealed_
     frame_origin: StaticOriginId,
     token: SealedBinderFieldTrap,
 ) {
-    CARRIED_BINDER_FIELD_SEALS.with(|seals| {
-        if let Some(seals) = seals.borrow_mut().as_mut() {
-            seals.push(CarriedBinderFieldSeal {
+    CARRIED_BINDER_FIELDS.with(|rows| {
+        if let Some(rows) = rows.borrow_mut().as_mut() {
+            rows.seals.push(CarriedBinderFieldSite {
                 match_origin: frame_origin.observation_ordinal(),
                 construct_origin: token.origin.observation_ordinal(),
                 field: token.field,
