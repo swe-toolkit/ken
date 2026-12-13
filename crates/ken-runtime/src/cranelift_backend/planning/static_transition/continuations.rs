@@ -3249,8 +3249,7 @@ pub(super) fn continuation_owner_entry_sources(
                     // locals are its activation, and sourcing them out would be
                     // activation state crossing the descriptor boundary. It
                     // refuses on the class, not on the absence of an emitter.
-                    AbiUnitDefinition::CarriedRecursor { .. }
-                    | AbiUnitDefinition::StaticContinuationFusion { .. } => {
+                    AbiUnitDefinition::StaticContinuationFusion { .. } => {
                         return Err(planner_error(
                             "a static continuation fusion cannot source another planner \
                              environment; its region keeps its activation local",

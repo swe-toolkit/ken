@@ -81,6 +81,8 @@ pub const KEN_ACTIVATION_ERR_PROFILE_MISMATCH: i64 = -8;
 /// A region-capacity recorder call supplied an invalid tag/table or counters
 /// that do not attest the claimed exhaustion. No terminal fault is recorded.
 pub const KEN_ACTIVATION_ERR_REGION_CAPACITY_STATE: i64 = -9;
+/// The control stack does not have a top record with the requested tag and size.
+pub const KEN_ACTIVATION_ERR_CSTACK_MISMATCH: i64 = -10;
 
 /// The region operation whose returned capacity status generated the record.
 /// These identifiers are shared with emitted lowering; they are not a second
@@ -223,6 +225,163 @@ pub fn with_copied_old_ticket_at_issue<T>(
     COPIED_OLD_TICKET_AT_ISSUE.with(|cell| cell.set(None));
     let applications = COPIED_OLD_TICKET_APPLICATIONS.with(std::cell::Cell::get);
     (outcome, applications)
+}
+
+/// Raw payload words followed by the payload size and static resume tag.
+/// Only the owner is published; neither generated code nor the boundary arena
+/// may retain a pointer to the Vec backing.
+#[derive(Default)]
+pub(crate) struct ControlStackV1 {
+    words: Vec<u64>,
+    depth: u64,
+}
+
+impl ControlStackV1 {
+    fn top_tag(&self) -> u64 {
+        self.words.last().copied().unwrap_or(0)
+    }
+
+    fn reserve_record(&mut self, n: u64) -> Result<usize, ken_host::CapacityExhaustedV1> {
+        let additional = u128::from(n) + 2;
+        let requested = self.words.len() as u128 + additional;
+        let failure = ken_host::CapacityExhaustedV1 {
+            scope: ken_host::CapacityScopeV1::Invocation,
+            resource: ken_host::CapacityResourceV1::ControlStackWords,
+            limit: self.words.capacity() as u128,
+            requested,
+        };
+        let additional = usize::try_from(additional).map_err(|_| failure)?;
+        // Unlike try_reserve_exact, this allows amortized growth. After this
+        // succeeds the payload and suffix fit without any fallible operation.
+        self.words.try_reserve(additional).map_err(|_| failure)?;
+        Ok(additional - 2)
+    }
+
+    fn payload(&self, tag: u64, n: u64) -> Option<&[u64]> {
+        let end = self.words.len().checked_sub(2)?;
+        if self.top_tag() != tag || self.words[end] != n {
+            return None;
+        }
+        let start = end.checked_sub(usize::try_from(n).ok()?)?;
+        Some(&self.words[start..end])
+    }
+}
+
+/// Invoke a control-stack operation, preserving the first terminal fault.
+///
+/// # Safety
+/// Non-null `services` and fields must be the live, exclusively used service
+/// pointers of this activation.
+unsafe fn with_control_stack(
+    services: *const GeneratedActivationServicesV1,
+    action: impl FnOnce(&mut ControlStackV1, &mut InvocationTicketIssuerV1) -> i64,
+) -> i64 {
+    let Some(service) = (unsafe { services.as_ref() }) else {
+        return KEN_ACTIVATION_ERR_NULL;
+    };
+    if service.control_stack.is_null() || service.call_events.is_null() {
+        return KEN_ACTIVATION_ERR_NULL;
+    }
+    let issuer = unsafe { &mut *service.call_events.cast::<InvocationTicketIssuerV1>() };
+    if let Some(fault) = issuer.terminal_fault() {
+        return match fault {
+            IssuerTerminalFaultV1::Capacity(_) => ken_host::CAPACITY_EXHAUSTED_STATUS_V1,
+            IssuerTerminalFaultV1::Integrity(_) => ken_host::SELECTED_CALL_INTEGRITY_STATUS_V1,
+        };
+    }
+    let stack = unsafe { &mut *service.control_stack.cast::<ControlStackV1>() };
+    action(stack, issuer)
+}
+
+/// Push a raw-word record. Reserve before reading the payload or mutating the
+/// stack so a failed reservation cannot publish a partial record.
+///
+/// # Safety
+/// `services` must come from a live, exclusively used activation. After a
+/// successful reservation, `words` must address `n` initialized, aligned words
+/// outside the stack and issuer, without concurrent mutation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ken_activation_v1_cstack_push(
+    services: *const GeneratedActivationServicesV1,
+    tag: u64,
+    words: *const u64,
+    n: u64,
+) -> i64 {
+    if words.is_null() {
+        return KEN_ACTIVATION_ERR_NULL;
+    }
+    unsafe {
+        with_control_stack(services, |stack, issuer| {
+            let count = match stack.reserve_record(n) {
+                Ok(count) => count,
+                Err(failure) => {
+                    issuer.record_terminal_fault(IssuerTerminalFaultV1::Capacity(failure));
+                    return ken_host::CAPACITY_EXHAUSTED_STATUS_V1;
+                }
+            };
+            if count != 0 {
+                stack.words.extend_from_slice(std::slice::from_raw_parts(words, count));
+            }
+            stack.words.extend_from_slice(&[n, tag]);
+            stack.depth += 1;
+            KEN_ACTIVATION_OK
+        })
+    }
+}
+
+/// Read record depth and the top tag (zero when empty).
+///
+/// # Safety
+/// `services` must come from a live, exclusively used activation. Both output
+/// slots must be aligned, writable and disjoint from each other and the services.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ken_activation_v1_cstack_top(
+    services: *const GeneratedActivationServicesV1,
+    out_depth: *mut u64,
+    out_tag: *mut u64,
+) -> i64 {
+    if out_depth.is_null() || out_tag.is_null() {
+        return KEN_ACTIVATION_ERR_NULL;
+    }
+    unsafe {
+        with_control_stack(services, |stack, _| {
+            out_depth.write(stack.depth);
+            out_tag.write(stack.top_tag());
+            KEN_ACTIVATION_OK
+        })
+    }
+}
+
+/// Pop exactly one matching record; a mismatch leaves the output and stack
+/// unchanged. Truncation makes the backing available to the next push.
+///
+/// # Safety
+/// `services` must come from a live, exclusively used activation. `out` must
+/// address `n` aligned writable words disjoint from the services and backing.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ken_activation_v1_cstack_pop(
+    services: *const GeneratedActivationServicesV1,
+    tag: u64,
+    out: *mut u64,
+    n: u64,
+) -> i64 {
+    if out.is_null() {
+        return KEN_ACTIVATION_ERR_NULL;
+    }
+    unsafe {
+        with_control_stack(services, |stack, _| {
+            let Some(payload) = stack.payload(tag, n) else {
+                return KEN_ACTIVATION_ERR_CSTACK_MISMATCH;
+            };
+            let count = payload.len();
+            if count != 0 {
+                std::ptr::copy_nonoverlapping(payload.as_ptr(), out, count);
+            }
+            stack.words.truncate(stack.words.len() - count - 2);
+            stack.depth -= 1;
+            KEN_ACTIVATION_OK
+        })
+    }
 }
 
 /// Issue one selected call from the live activation's checked service record.
@@ -913,6 +1072,105 @@ mod tests {
         }
     }
 
+    fn with_control_stack_services(action: impl FnOnce(*const GeneratedActivationServicesV1)) {
+        let mut store = BoundaryValueStore::new();
+        let profile = c_profile().to_rust().expect("test profile");
+        let binding = BoundaryStoreBindingV1::open(&mut store, profile).expect("test store");
+        let activation = BoundaryActivationV1::begin(&binding).expect("test activation");
+        action(activation.services_ptr().unwrap().cast());
+    }
+
+    /// Durable invariant. MEASURED: helper-observed depth, returned payload,
+    /// and backing growth across 100,000 repetitions. CLAIMED: depth-one
+    /// push/pop reuses capacity. GAP: this does not measure a lowered R2 edge.
+    #[test]
+    fn control_stack_reuses_backing_at_depth_one() {
+        with_control_stack_services(|services| unsafe {
+            let mut peak = 0;
+            let mut backing = 0;
+            for word in 0..100_000u64 {
+                let mut out = [0; 2];
+                let mut depth = 0;
+                let mut tag = 0;
+                assert_eq!(ken_activation_v1_cstack_push(services, 9, [word, !word].as_ptr(), 2), 0);
+                assert_eq!(ken_activation_v1_cstack_top(services, &mut depth, &mut tag), 0);
+                assert_eq!((depth, tag), (1, 9));
+                peak = peak.max(depth);
+                let capacity = (*(*services).control_stack.cast::<ControlStackV1>()).words.capacity();
+                if word == 0 { backing = capacity; }
+                assert_eq!(capacity, backing);
+                assert_eq!(ken_activation_v1_cstack_pop(services, 9, out.as_mut_ptr(), 2), 0);
+                assert_eq!(out, [word, !word]);
+                assert_eq!(ken_activation_v1_cstack_top(services, &mut depth, &mut tag), 0);
+                assert_eq!((depth, tag), (0, 0));
+            }
+            assert_eq!(peak, 1);
+            eprintln!("control stack: 100000 push/pop pairs, peak depth {peak}, backing {backing} words");
+        });
+    }
+
+    /// Durable invariant. A rejected pop neither writes output nor consumes the
+    /// top. The next valid pop and independent earlier record witness both.
+    #[test]
+    fn control_stack_mismatch_keeps_top_and_respects_nested_base() {
+        with_control_stack_services(|services| unsafe {
+            let mismatch = KEN_ACTIVATION_ERR_CSTACK_MISMATCH;
+            let null = std::ptr::null_mut();
+            let mut word = 71;
+            let mut depth = 0;
+            let mut tag = 0;
+            let absent = GeneratedActivationServicesV1::default();
+            assert_eq!(ken_activation_v1_cstack_top(&absent, &mut depth, &mut tag), KEN_ACTIVATION_ERR_NULL);
+            assert_eq!(ken_activation_v1_cstack_top(std::ptr::null(), &mut depth, &mut tag), KEN_ACTIVATION_ERR_NULL);
+            assert_eq!(ken_activation_v1_cstack_top(services, null, &mut tag), KEN_ACTIVATION_ERR_NULL);
+            assert_eq!(ken_activation_v1_cstack_top(services, &mut depth, null), KEN_ACTIVATION_ERR_NULL);
+            assert_eq!(ken_activation_v1_cstack_push(services, 1, null, 0), KEN_ACTIVATION_ERR_NULL);
+            assert_eq!(ken_activation_v1_cstack_pop(services, 1, null, 0), KEN_ACTIVATION_ERR_NULL);
+            assert_eq!(ken_activation_v1_cstack_pop(services, 1, &mut word, 0), mismatch);
+            assert_eq!(ken_activation_v1_cstack_push(services, 1, &17, 1), 0);
+            assert_eq!(ken_activation_v1_cstack_top(services, &mut depth, &mut tag), 0);
+            let base = depth;
+            assert_eq!((base, tag), (1, 1));
+            assert_eq!(ken_activation_v1_cstack_push(services, 2, &word, 0), 0);
+            assert_eq!(ken_activation_v1_cstack_pop(services, 9, &mut word, 0), mismatch);
+            assert_eq!(ken_activation_v1_cstack_pop(services, 2, &mut word, 1), mismatch);
+            assert_eq!(word, 71);
+            assert_eq!(ken_activation_v1_cstack_top(services, &mut depth, &mut tag), 0);
+            assert_eq!((depth, tag), (base + 1, 2));
+            assert_eq!(ken_activation_v1_cstack_pop(services, 2, &mut word, 0), 0);
+            assert_eq!(ken_activation_v1_cstack_top(services, &mut depth, &mut tag), 0);
+            assert_eq!((depth, tag), (base, 1));
+            assert_eq!(ken_activation_v1_cstack_pop(services, 1, &mut word, 1), 0);
+            assert_eq!(word, 17);
+        });
+    }
+
+    /// Durable invariant. Force the real reserve branch with a representable
+    /// word count whose byte size exceeds Vec's maximum, not host memory load.
+    #[test]
+    fn control_stack_reservation_failure_is_an_issuer_terminal() {
+        with_control_stack_services(|services| unsafe {
+            let stack = (*services).control_stack.cast::<ControlStackV1>();
+            let issuer = (*services).call_events.cast::<InvocationTicketIssuerV1>();
+            assert_eq!(ken_activation_v1_cstack_push(services, 4, &17, 1), 0);
+            let limit = (*stack).words.capacity() as u128;
+            let n = isize::MAX as u64;
+            assert_eq!(ken_activation_v1_cstack_push(services, 5, &17, n), ken_host::CAPACITY_EXHAUSTED_STATUS_V1);
+            let expected = IssuerTerminalFaultV1::Capacity(ken_host::CapacityExhaustedV1 {
+                scope: ken_host::CapacityScopeV1::Invocation,
+                resource: ken_host::CapacityResourceV1::ControlStackWords,
+                limit,
+                requested: u128::from(n) + 5,
+            });
+            assert_eq!((*issuer).take_terminal_fault(), Some(expected));
+            let mut depth = 37;
+            let mut tag = 43;
+            assert_eq!(ken_activation_v1_cstack_top(services, &mut depth, &mut tag), ken_host::CAPACITY_EXHAUSTED_STATUS_V1);
+            assert_eq!((depth, tag), (37, 43));
+            assert_eq!((*stack).words.as_slice(), &[17, 1, 4]);
+        });
+    }
+
     fn with_region_capacity_services(
         action: impl FnOnce(
             *const GeneratedActivationServicesV1,
@@ -951,6 +1209,7 @@ mod tests {
             std::ptr::null_mut(),
             invocation.as_mut_ptr(),
             (&mut issuer as *mut InvocationTicketIssuerV1).cast(),
+            std::ptr::null_mut(),
         );
         action(&services, &mut invocation, &mut persistent);
     }

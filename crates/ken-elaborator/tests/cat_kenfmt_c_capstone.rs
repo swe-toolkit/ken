@@ -203,6 +203,118 @@ fn unparenthesized_multiline_let_keeps_in_at_let_indent() {
     assert_eq!(again, formatted, "second format must be byte-identical");
 }
 
+/// Over-width dependent-pair chains. The `return_type` row holds the packed
+/// layout the formatter produced for a four-component signature chain: the
+/// third component's opener sits at the end of the second component's last
+/// argument line, so its arguments nest at the chain indent under a deeper
+/// line. The `expression` row is a right-nested chain in a body. A chain
+/// that does not fit flat must break before every `×` of that chain.
+const SIGMA_CHAIN_FIXTURES: &[(&str, &str)] = &[
+    (
+        "return_type",
+        "pub fn head_prefix\n      (n : Nat) (xs : List UInt8)\n    : (rest : List UInt8) × (joins : Equal\n          (List UInt8)\n          (list_append UInt8 (head_list n xs) rest)\n          xs) × (lf_count : Equal\n          Nat\n          (length UInt8 (filter UInt8 is_newline (head_list n xs)))\n          (min n (length UInt8 (filter UInt8 is_newline xs)))) × IsTrue\n        (head_boundary n (head_list n xs) rest) =\n  head_witness n xs\n",
+    ),
+    (
+        "expression",
+        "pub fn response_holds (status : Nat) (reason : List Octet) (fs : List Field) : Prop = (ps : IsTrue (check_status status)) × ((pr : IsTrue (reason_ok reason)) × (pf : IsTrue (fields_ok fs)) × IsTrue (no_transfer fs))\n",
+    ),
+];
+
+#[test]
+fn over_width_sigma_chain_breaks_at_every_times() {
+    let packed = splay_violations(SIGMA_CHAIN_FIXTURES[0].1);
+    assert!(
+        packed
+            .iter()
+            .any(|violation| violation.contains("missing +2")),
+        "the return_type row must hold the rejected packed shape: {packed:?}"
+    );
+    let failures: Vec<String> = SIGMA_CHAIN_FIXTURES
+        .iter()
+        .filter_map(|(label, source)| {
+            sigma_chain_failure(source).map(|failure| format!("{label}: {failure}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn sigma_chain_failure(source: &str) -> Option<String> {
+    let flat = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        display_width(&flat) > CANONICAL_WIDTH,
+        "fixture must exercise the doesn't-fit path: {source}"
+    );
+    let formatted = format_ken(source).expect("fixture must format");
+
+    let violations = splay_violations(&formatted);
+    if !violations.is_empty() {
+        return Some(format!(
+            "formatter output failed the splay detector: {violations:?}\n{formatted}"
+        ));
+    }
+    let packed = sigma_chain_packing(&formatted);
+    if !packed.is_empty() {
+        return Some(format!(
+            "formatter output packed a broken chain: {packed:?}\n{formatted}"
+        ));
+    }
+
+    let again = format_ken(&formatted).expect("formatted fixture must format again");
+    (again != formatted).then(|| format!("second format changed the output:\n{again}"))
+}
+
+/// Every `×` whose chain spans more than one line must start its line. The
+/// chain is the innermost enclosing parenthesized group, or the declaration
+/// for a top-level `×`; the fixtures' declarations never fit on one line.
+fn sigma_chain_packing(source: &str) -> Vec<String> {
+    let parsed = parse_lossless(source).expect("chain detector requires parseable Ken");
+    let tokens = parsed.tokens();
+    let line_of = |offset: usize| source[..offset].matches('\n').count();
+    let mut close_of = vec![None; tokens.len()];
+    let mut open: Vec<usize> = Vec::new();
+    for (position, token) in tokens.iter().enumerate() {
+        match token.kind {
+            Token::LParen => open.push(position),
+            Token::RParen => {
+                if let Some(start) = open.pop() {
+                    close_of[start] = Some(position);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut violations = Vec::new();
+    let mut parens: Vec<usize> = Vec::new();
+    for (position, token) in tokens.iter().enumerate() {
+        match token.kind {
+            Token::LParen => parens.push(position),
+            Token::RParen => {
+                parens.pop();
+            }
+            Token::Times => {
+                let chain_spans_lines = parens.last().map_or(true, |&start| {
+                    close_of[start].is_some_and(|close| {
+                        line_of(tokens[start].span.start) != line_of(tokens[close].span.start)
+                    })
+                });
+                let line_start = source[..token.span.start].rfind('\n').map_or(0, |at| at + 1);
+                let starts_line = source[line_start..token.span.start]
+                    .chars()
+                    .all(char::is_whitespace);
+                if chain_spans_lines && !starts_line {
+                    violations.push(format!(
+                        "line {}: `×` follows the previous component of a broken chain",
+                        line_of(token.span.start) + 1
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    violations
+}
+
 fn assert_no_splay(label: &str, source: &str) {
     let violations = splay_violations(source);
     assert!(violations.is_empty(), "{label}: {}", violations.join("; "));

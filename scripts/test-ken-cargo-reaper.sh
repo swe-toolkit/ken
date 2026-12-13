@@ -41,7 +41,8 @@ touch "$scratch/tmp/ken-runtime-active/log"
 
 cat > "$scratch/bin/cargo" <<'SH'
 #!/usr/bin/env bash
-exit 0
+set -euo pipefail
+[[ "$TMPDIR" == "$KEN_TMPDIR" ]]
 SH
 cat > "$scratch/bin/sem" <<'SH'
 #!/usr/bin/env bash
@@ -61,6 +62,8 @@ exec "$real_flock" "\$@"
 SH
 chmod +x "$scratch/bin/flock"
 
+# Use `check` so the Cargo stub exercises locking and reaping without
+# being asked to build the runtime support archive first.
 # A waiting invocation must not reap anything before it owns the build lock.
 exec 9>"$scratch/locks/build.lock"
 "$real_flock" 9
@@ -69,7 +72,7 @@ KEN_BUILD_SLOTS=1 \
 KEN_TMPDIR="$scratch/tmp" \
 KEN_LOCK_DIR="$scratch/locks" \
 KEN_BUILD_WAIT=30 \
-  "$root/scripts/ken-cargo" build -p ken-kernel &
+  "$root/scripts/ken-cargo" check -p ken-kernel &
 wrapper=$!
 for _ in {1..100}; do
   [[ -e "$scratch/waiting-for-lock" ]] && break
@@ -101,7 +104,7 @@ KEN_BUILD_SLOTS=2 \
 KEN_TEST_SEM_RAN="$scratch/sem-ran" \
 KEN_TMPDIR="$scratch/slots/tmp" \
 KEN_LOCK_DIR="$scratch/slots/locks" \
-  "$root/scripts/ken-cargo" build -p ken-kernel
+  "$root/scripts/ken-cargo" check -p ken-kernel
 [[ -e "$scratch/sem-ran" ]]
 assert_dir "$scratch/slots/tmp/ken-runtime-old"
 printf 'ken-cargo reaper: passed\n'

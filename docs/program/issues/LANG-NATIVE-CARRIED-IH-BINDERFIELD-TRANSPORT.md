@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT
 title: "Carried-loop IH transport, recut R2-prime: with one planner route authority per carried key, lower carried non-tail resumption inside the host function with defunctionalized heap continuations, retiring the separate carried-recursor unit, so consumers at keys 1704 and 791 resolve to host-issued rows"
-status: ready
+status: merged
 owner: language
 size: L
 tier: T1

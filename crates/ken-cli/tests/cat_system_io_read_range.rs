@@ -118,6 +118,24 @@ fn complete_chunks(line: &str) -> Vec<(usize, String)> {
         .strip_suffix('\n')
         .and_then(|line| line.strip_prefix("complete"))
         .unwrap_or_else(|| panic!("expected a complete result, got {line:?}"));
+    parse_chunks(rest)
+}
+
+/// Parses an `eof <reached>` line into the offset reached and its chunks.
+fn eof_chunks(line: &str) -> (usize, Vec<(usize, String)>) {
+    let rest = line
+        .strip_suffix('\n')
+        .and_then(|line| line.strip_prefix("eof "))
+        .unwrap_or_else(|| panic!("expected an eof result, got {line:?}"));
+    let (reached, chunks) = rest.split_once(' ').unwrap_or((rest, ""));
+    (
+        reached.parse().expect("decimal offset"),
+        parse_chunks(chunks),
+    )
+}
+
+/// Parses space-separated `offset:octets` chunks.
+fn parse_chunks(rest: &str) -> Vec<(usize, String)> {
     rest.split(' ')
         .filter(|chunk| !chunk.is_empty())
         .map(|chunk| {
@@ -179,16 +197,16 @@ fn range_of_several_windows_completes_through_a_fixed_buffer() {
     assert!(chunks.len() > 4, "the range must cross windows: {chunks:?}");
 }
 
-/// SOURCE: AC-1, at the bound's edge.
+/// SOURCE: AC-1, as reshaped by APP-SYSTEM-IO-READ-RANGE-BOUNDED-FUEL AC-0
+/// (Architect evt_55br77gr8qg4x).
 /// MEASURED: the same 65-octet range while every positioned read transfers one
-/// octet, so the loop makes 65 reads: one before the bound and 64 under it.
-/// CLAIMED: a bound of `length` steps covers a range read one octet at a time,
-/// so the result is `ReadRangeComplete` with 65 one-octet chunks covering the
-/// slice (durable invariant). The first read is outside the bound, so the
-/// bound has one spare: a bridge two short of `length` ends `short 65`, and
-/// one short still completes.
-/// GAP: the `Int` half of the bound (`bounded_nat_of_int length >= length`) is
-/// measured at this length only.
+/// octet, so the loop makes 65 reads, all under the 2^54-leaf bound, which
+/// does not depend on `length`; the bound's edge is pinned by AC-3's
+/// mutation, not by this row.
+/// CLAIMED: a range read one octet at a time completes, so the result is
+/// `ReadRangeComplete` with 65 one-octet chunks covering the slice (durable
+/// invariant).
+/// GAP: reads <= length is claimed (Int), measured here and at AC-1.
 #[test]
 fn one_octet_reads_complete_a_range_at_the_bound() {
     let input = long_input();
@@ -196,6 +214,26 @@ fn one_octet_reads_complete_a_range_at_the_bound() {
     let chunks = complete_chunks(&out);
     // Capacity one: covering 65 octets takes 65 one-octet reads.
     assert_covers(&chunks, &input, 1, 65, 1);
+}
+
+/// SOURCE: APP-SYSTEM-IO-READ-RANGE-BOUNDED-FUEL AC-1 (Adversary F1: the
+/// loop's memory depends on the buffer, not on the range's length).
+/// MEASURED: a request for 10^12 octets from offset 0 of a 65-octet file
+/// through a 16-octet buffer. The bridge bound built `length` `Suc` cells
+/// before its second read, so this row exceeded its watchdog on base.
+/// CLAIMED: the loop reads the file one window at a time and ends
+/// `ReadRangeEof` at 65 with every octet once, in order, in chunks no larger
+/// than the buffer (durable invariant).
+/// GAP: the host transfers each clamped request in full. The row observes
+/// that the result arrives within the `RUN` watchdog; it does not measure the
+/// process's peak memory.
+#[test]
+fn huge_range_over_a_short_file_ends_at_eof() {
+    let input = &long_input()[..65];
+    let out = run_capped(input, "huge", None);
+    let (reached, chunks) = eof_chunks(&out);
+    assert_eq!(reached, 65, "eof must be at the file's end: {out:?}");
+    assert_covers(&chunks, input, 0, 65, 16);
 }
 
 /// SOURCE: APP-SYSTEM-IO-POSITIONED-READ-LOOP AC-0 R2, as repaired by

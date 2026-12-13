@@ -4,8 +4,9 @@ program capabilities FS AFull
 -- every chunk the step saw, as `offset:octets`. The argument's first letter
 -- picks the buffer's capacity against the 9-octet range: `s` 4, `m` 8 (one
 -- under), `e` 9 (equal), `p` 10 (one over), anything else 16. An argument
--- starting with `z` reads zero octets at offset 1 instead, and one starting
--- with `l` reads 65 octets, 3 * 16 + 17, through the 16-octet buffer.
+-- starting with `z` reads zero octets at offset 1 instead, one starting with
+-- `l` reads 65 octets, 3 * 16 + 17, through the 16-octet buffer, and one
+-- starting with `h` asks for 10^12 octets from offset 0 through it.
 import Capability.Console.Text (write)
 
 import Capability.Parsing.Numeric (render_decimal)
@@ -81,14 +82,17 @@ fn report (ended : Result (ReadRangeError Unit) (ReadRangeEnd Bytes)) : Bytes =
 const Body : Type = ResourceBodyResult Unit Bytes
 
 proc read_window
-      (length : Int) (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+      (offset : Int)
+      (length : Int)
+      (file : Resource ResourceKind.FsHandle)
+      (buffer : BufferHandle)
     : HostIO AFull Body
     visits [FS] =
   host_bind
     AFull
     (Result (ReadRangeError Unit) (ReadRangeEnd Bytes))
     Body
-    (readRange AFull Unit Bytes file buffer (1 : Int) length (t "") (note_chunk buffer))
+    (readRange AFull Unit Bytes file buffer offset length (t "") (note_chunk buffer))
     (λended. host_pure AFull Body (ResourceBodyOk Unit Bytes (report ended)))
 
 fn bracket_line (bracket : ResourceBracketResult Unit Bytes) (failed : Bytes) : Bytes =
@@ -137,10 +141,24 @@ fn range_length (mode : Bytes) : Int =
         False ↦
           match eq_int (uint8_to_int first) (108 : Int) {
             True ↦ (65 : Int);
-            False ↦ (9 : Int)
+            False ↦
+              match eq_int (uint8_to_int first) (104 : Int) {
+                True ↦ (1000000000000 : Int);
+                False ↦ (9 : Int)
+              }
           }
       };
     None ↦ (9 : Int)
+  }
+
+fn range_offset (mode : Bytes) : Int =
+  match bytes_at mode (0 : Int) {
+    Some first ↦
+      match eq_int (uint8_to_int first) (104 : Int) {
+        True ↦ (0 : Int);
+        False ↦ (1 : Int)
+      };
+    None ↦ (1 : Int)
   }
 
 proc with_window
@@ -151,7 +169,12 @@ proc with_window
     AFull
     (Result ResourceError (ResourceBracketResult Unit Bytes))
     Body
-    (withBuffer AFull Unit Bytes (capacity mode) (read_window (range_length mode) file))
+    (withBuffer
+      AFull
+      Unit
+      Bytes
+      (capacity mode)
+      (read_window (range_offset mode) (range_length mode) file))
     (λoutcome. host_pure AFull Body (opened outcome))
 
 fn line (outcome : Result FileError (ResourceBracketResult Unit Bytes)) : Bytes =

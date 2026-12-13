@@ -29,27 +29,22 @@ done
 
 slots="${KEN_BUILD_SLOTS:-2}"
 
-# Build scratch goes on the repo volume, not the container's /tmp.
-#
-# /tmp here is a 7.8G tmpfs shared with everything else on the box; the
-# ken-runtime suites leave tens of MB of scratch per run and exhaust it. When
-# they do, the linker fails with "No space left on device" and those rows land
-# in a test report looking like semantic failures — that misreading has cost
-# this project real time twice. The repo volume has room, and TMPDIR is what
-# `std::env::temp_dir()`, rustc, and the linker all read.
-#
-# KEN_TMPDIR overrides (CI sets its own runner temp).
-# Only redirect when the parent volume actually exists, so this is a no-op on a
-# CI runner (which has its own ample temp) rather than creating a stray
-# directory at the filesystem root.
-ken_tmpdir="${KEN_TMPDIR:-/workspaces/ken/tmp}"
-if [[ -d "$(dirname "$ken_tmpdir")" ]] && mkdir -p "$ken_tmpdir" 2>/dev/null; then
+# /tmp is a shared tmpfs on the dev box and runtime tests can exhaust it.
+# /var/tmp is on the disk-backed overlay, outside the checkout: Ken files
+# written to std::env::temp_dir() must not inherit the checkout's catalog.
+# KEN_TMPDIR still overrides this default. If the parent does not exist,
+# leave the caller's TMPDIR alone rather than creating the parent.
+ken_tmpdir="${KEN_TMPDIR:-/var/tmp/ken-cargo-$UID}"
+tmpdir_mode=()
+[[ -n "${KEN_TMPDIR:-}" ]] || tmpdir_mode=(-m 700)
+if [[ -d "$(dirname "$ken_tmpdir")" ]] && mkdir -p "${tmpdir_mode[@]}" -- "$ken_tmpdir" 2>/dev/null; then
+  # /var/tmp is shared. Do not use or reap a default directory supplied by
+  # another user, or follow a symlink to a directory under a checkout.
+  if [[ -z "${KEN_TMPDIR:-}" && ( -L "$ken_tmpdir" || ! -O "$ken_tmpdir" ) ]]; then
+    echo "ken-cargo: unsafe default scratch directory: $ken_tmpdir" >&2
+    exit 1
+  fi
   export TMPDIR="$ken_tmpdir"
-
-  # Reaping is done below, only after the exclusive build lock is held. This
-  # prevents another invocation from deleting scratch used by a live test.
-  # Only named per-test scratch directories are eligible; logs and campaign
-  # evidence under TMPDIR must survive unrelated builds.
 fi
 
 # The build mutex must NOT follow TMPDIR. Two seats that resolve different lock

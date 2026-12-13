@@ -6629,7 +6629,6 @@ mod tests {
                 | AbiUnitDefinition::ContinuationSpecialization { .. }
                 // `D2f`: a fusion region is not a scheduling entry, so it is
                 // outside the population this census measures.
-                | AbiUnitDefinition::CarriedRecursor { .. }
                 | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
             })
             .collect::<Vec<_>>();
@@ -6699,7 +6698,6 @@ mod tests {
                 // `D2f`: grouped with the `None` arm because a fusion region
                 // declares no captures -- a property of the class, so no later
                 // fusion unit has captures to be silently dropped here.
-                | AbiUnitDefinition::CarriedRecursor { .. }
                 | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
             })
             .collect::<Vec<_>>();
@@ -6733,7 +6731,6 @@ mod tests {
                 // `D2f`: grouped with the `None` arm because a fusion region
                 // declares no captures -- a property of the class, so no later
                 // fusion unit has captures to be silently dropped here.
-                | AbiUnitDefinition::CarriedRecursor { .. }
                 | AbiUnitDefinition::StaticContinuationFusion { .. } => None,
             })
             .collect::<Vec<_>>();

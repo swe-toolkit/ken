@@ -1,0 +1,320 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Parsing.Numeric (char_to_digit, numeric_argument_origin, parse_nat)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Data.Numeric.Nat.Arithmetic (add, mul)
+
+import Data.Text.Lines (MkHeadStep, head_step)
+
+-- head [-n N] FILE prints the first N lines of FILE, 10 by default, as
+-- Data.Text.Lines.head_bytes N of the whole file. It reads the file through
+-- readRange one buffer at a time and writes each chunk's selected prefix as
+-- soon as head_step returns it. The step stops the read with HeadDone once no
+-- line is owed, so no read starts at zero allowance.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦ dispatch cap argv
+      }
+  }
+
+proc dispatch
+      (cap : Cap APartial) (argv : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match argv {
+    Nil ↦ usage;
+    Cons first rest ↦
+      match is_count_flag first {
+        False ↦
+          match rest {
+            Nil ↦ head_file cap ten first;
+            Cons _ _ ↦ usage
+          };
+        True ↦
+          match rest {
+            Nil ↦ usage;
+            Cons count after ↦
+              match after {
+                Nil ↦ usage;
+                Cons path extra ↦
+                  match extra {
+                    Nil ↦ counted cap count path;
+                    Cons _ _ ↦ usage
+                  }
+              }
+          }
+      }
+  }
+
+fn is_count_flag (argument : Bytes) : Bool =
+  match bytes_to_list argument {
+    Nil ↦ False;
+    Cons dash rest ↦
+      match eq_int (uint8_to_int dash) (45 : Int) {
+        False ↦ False;
+        True ↦
+          match rest {
+            Nil ↦ False;
+            Cons letter more ↦
+              match more {
+                Nil ↦ eq_int (uint8_to_int letter) (110 : Int);
+                Cons _ _ ↦ False
+              }
+          }
+      }
+  }
+
+proc usage : HostIO APartial ExitCode visits [Console] =
+  complain (t "usage: head [-n N] FILE") (ExitCode.Failure 2)
+
+proc counted
+      (cap : Cap APartial) (count : Bytes) (path : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match line_count count {
+    Err problem ↦ complain problem (ExitCode.Failure 2);
+    Ok n ↦ head_file cap n path
+  }
+
+-- The allowance is a unary Nat, so N has a ceiling: 10^9 lines owed would
+-- allocate the allowance's Suc cells before the first read.
+const line_ceiling : Int = 100000
+
+fn line_count (raw : Bytes) : Result Bytes Nat =
+  match bytes_decode raw {
+    Err _ ↦ Err Bytes Nat (bytes_concat (t "invalid line count: ") raw);
+    Ok text ↦
+      match parse_nat (numeric_argument_origin Zero) text {
+        Err _ ↦ Err Bytes Nat (bytes_concat (t "invalid line count: ") raw);
+        Ok n ↦
+          match leq_int n line_ceiling {
+            True ↦ Ok Bytes Nat (nat_of_digits Zero (string_to_list_char text));
+            False ↦ Err Bytes Nat (t "line count exceeds 100000")
+          }
+      }
+  }
+
+-- parse_nat accepted every character as a decimal digit, so each one has a
+-- digit value.
+fn nat_of_digits (acc : Nat) (digits : List Char) : Nat =
+  match digits {
+    Nil ↦ acc;
+    Cons c rest ↦
+      match char_to_digit c {
+        None ↦ acc;
+        Some d ↦ nat_of_digits (add (mul ten acc) (digit_nat d)) rest
+      }
+  }
+
+fn digit_nat (d : Int) : Nat = digit_from d (0 : Int) ten Zero
+
+-- Counts up from Zero until `value` matches `d`, at most ten steps.
+fn digit_from (d : Int) (value : Int) (fuel : Nat) (acc : Nat) : Nat =
+  match fuel {
+    Zero ↦ acc;
+    Suc rest ↦
+      match eq_int d value {
+        True ↦ acc;
+        False ↦ digit_from d (add_int value (1 : Int)) rest (Suc acc)
+      }
+  }
+
+const ten : Nat = Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc (Suc Zero)))))))))
+
+data HeadExit = HeadDone | HeadFreezeFailed ResourceError | HeadWriteFailed IOError
+
+data Outcome = Printed | Unreadable | WriteFailed | Exceeded
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc head_file
+      (cap : Cap APartial) (n : Nat) (path : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    ExitCode
+    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (head_open n))
+    (λopened.
+      match opened {
+        Err _ ↦ finish path Unreadable;
+        Ok bracket ↦ finish path (bracket_outcome bracket)
+      })
+
+-- At zero lines the file is opened, so a missing file still fails, but no
+-- read is made.
+proc head_open
+      (n : Nat) (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS, Console] =
+  match n {
+    Zero ↦
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome Printed);
+    Suc _ ↦
+      host_bind
+        APartial
+        (Result ResourceError (ResourceBracketResult Unit Outcome))
+        (ResourceBodyResult Unit Outcome)
+        (withBuffer APartial Unit Outcome chunk_capacity (head_read file n))
+        (λbuffered.
+          host_pure
+            APartial
+            (ResourceBodyResult Unit Outcome)
+            (ResourceBodyOk
+              Unit
+              Outcome
+              (match buffered {
+                Err _ ↦ Unreadable;
+                Ok bracket ↦ bracket_outcome bracket
+              })))
+  }
+
+proc head_read
+      (file : Resource ResourceKind.FsHandle) (n : Nat) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result (ReadRangeError HeadExit) (ReadRangeEnd Nat))
+    (ResourceBodyResult Unit Outcome)
+    (readRange APartial HeadExit Nat file buffer (0 : Int) range_length n (head_chunk buffer))
+    (λended.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+
+-- One readRange step: write this chunk's selected prefix, then stop at zero.
+proc head_chunk
+      (buffer : BufferHandle) (offset : Int) (owed : Nat) (span : BufferSpan)
+    : HostIO APartial (Result HeadExit Nat)
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result HeadExit Nat)
+    (freeze APartial buffer span)
+    (λfrozen.
+      match frozen {
+        Err e ↦
+          host_pure APartial (Result HeadExit Nat) (Err HeadExit Nat (HeadFreezeFailed e));
+        Ok octets ↦
+          match head_step owed (bytes_to_list octets) {
+            MkHeadStep emitted remaining ↦
+              host_bind
+                APartial
+                (Result IOError Unit)
+                (Result HeadExit Nat)
+                (host_console
+                  APartial
+                  (Result IOError Unit)
+                  (write ConsoleStream.Stdout (list_to_bytes emitted)))
+                (λwritten.
+                  match written {
+                    Err e ↦
+                      host_pure
+                        APartial
+                        (Result HeadExit Nat)
+                        (Err HeadExit Nat (HeadWriteFailed e));
+                    Ok _ ↦ host_pure APartial (Result HeadExit Nat) (head_continue remaining)
+                  })
+          }
+      })
+
+fn head_continue (remaining : Nat) : Result HeadExit Nat =
+  match remaining {
+    Zero ↦ Err HeadExit Nat HeadDone;
+    Suc _ ↦ Ok HeadExit Nat remaining
+  }
+
+-- Complete or Short would mean the file has 2^53 octets or more before its
+-- last owed line; neither is reachable below that size, and both fail closed.
+fn ended_outcome (ended : Result (ReadRangeError HeadExit) (ReadRangeEnd Nat)) : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ _) ↦ Printed;
+    Ok (ReadRangeComplete _) ↦ Exceeded;
+    Ok (ReadRangeShort _ _) ↦ Exceeded;
+    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeStepFailed HeadDone) ↦ Printed;
+    Err (ReadRangeStepFailed (HeadFreezeFailed _)) ↦ Unreadable;
+    Err (ReadRangeStepFailed (HeadWriteFailed _)) ↦ WriteFailed
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable;
+    ResourceBracketReleaseError _ ↦ Unreadable;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+  }
+
+proc finish (path : Bytes) (outcome : Outcome) : HostIO APartial ExitCode visits [Console] =
+  match outcome {
+    Printed ↦ host_pure APartial ExitCode ExitCode.Success;
+    WriteFailed ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+    Unreadable ↦ complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1);
+    Exceeded ↦
+      complain (bytes_concat (t "file exceeds the requested range: ") path) (ExitCode.Failure 1)
+  }
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text

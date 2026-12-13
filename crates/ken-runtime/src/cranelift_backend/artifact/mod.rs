@@ -296,6 +296,18 @@ fn new_jit_module() -> Result<JITModule, CraneliftBackendError> {
         "ken_activation_v1_record_region_capacity",
         crate::activation_abi::ken_activation_v1_record_region_capacity as *const u8,
     );
+    builder.symbol(
+        "ken_activation_v1_cstack_push",
+        crate::activation_abi::ken_activation_v1_cstack_push as *const u8,
+    );
+    builder.symbol(
+        "ken_activation_v1_cstack_top",
+        crate::activation_abi::ken_activation_v1_cstack_top as *const u8,
+    );
+    builder.symbol(
+        "ken_activation_v1_cstack_pop",
+        crate::activation_abi::ken_activation_v1_cstack_pop as *const u8,
+    );
     Ok(JITModule::new(builder))
 }
 

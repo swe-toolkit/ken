@@ -374,22 +374,6 @@ pub(in crate::cranelift_backend) fn record_boundary_environment_owner_refusal(
     });
 }
 
-/// `reader` propagated a refusal its callee `inner` raised: extend the latest
-/// observation only when `inner` is its outermost reader so far.
-#[cfg(feature = "px8-ds-test-support")]
-pub(in crate::cranelift_backend) fn extend_boundary_environment_owner_refusal(
-    inner: &'static str,
-    reader: &'static str,
-) {
-    BOUNDARY_ENVIRONMENT_OWNER_REFUSALS.with(|slot| {
-        if let Some(latest) = slot.borrow_mut().as_mut().and_then(|rows| rows.last_mut()) {
-            if latest.readers.last() == Some(&inner) {
-                latest.readers.push(reader);
-            }
-        }
-    });
-}
-
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct StaticClosureKey {
     closure_origin: StaticOriginId,
@@ -1277,37 +1261,6 @@ impl StaticTransitionPlan<'_> {
         Ok(provenance.iter().copied().find(|owner| excluded.contains(owner)))
     }
 
-    /// Emission-scoped closure worker and call-target facts at an occurrence.
-    /// An interned target without a scope is ordinary source-call authority.
-    pub(super) fn closure_argument_owner_facts_at(
-        &self,
-        origin: StaticOriginId,
-        emission_owners: &[ContinuationEmissionOwner],
-    ) -> Result<Vec<(super::owner_keyed::OwnerKeyedFamily, ContinuationEmissionOwner)>, CraneliftBackendError> {
-        use super::owner_keyed::OwnerKeyedFamily;
-        let ClosureArgumentPlan {
-            specializations: _,
-            static_declarations: _,
-            static_callees: _,
-            unresolved: _,
-            targets,
-            workers,
-        } = &self.closure_arguments;
-        let mut facts = Vec::new();
-        for &emitter in emission_owners {
-            let ContinuationEmissionOwner::Predeclared(function) = emitter else { continue };
-            let Some(scope) = self.closure_argument_scope_of(function)? else { continue };
-            // The value in workers is the target, never the actual emitter.
-            if workers.contains_key(&(scope, origin)) {
-                facts.push((OwnerKeyedFamily::ClosureArgumentWorker, emitter));
-            }
-            if targets.contains_key(&(Some(scope), origin)) {
-                facts.push((OwnerKeyedFamily::ClosureArgumentTarget, emitter));
-            }
-        }
-        Ok(facts)
-    }
-
     /// The owner law for an aggregate-family record derived from one interned
     /// continuation specialization: its emission owner is authority, and the
     /// specialization's producer and consumer owners are provenance, exactly
@@ -1353,9 +1306,9 @@ impl StaticTransitionPlan<'_> {
     /// naming the disposition, instead of reaching lowering's N0003.
     ///
     /// Called only from the last planning boundary (lowering/core.rs), after
-    /// fusion-owned bodies and carried recursors are installed: both feed
-    /// `body_dispositions` and `executable_units`, and neither is installed when
-    /// construction validates the owners.
+    /// fusion-owned bodies are installed: they feed `body_dispositions` and
+    /// `executable_units`, and are not installed when construction validates
+    /// the owners.
     pub(in crate::cranelift_backend) fn closure_argument_worker_disposition_refusal(
         &self,
     ) -> Result<(), CraneliftBackendError> {

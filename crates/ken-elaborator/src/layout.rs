@@ -736,9 +736,10 @@ impl<'a> LayoutPrinter<'a> {
         .fit_group()
     }
 
-    /// Preserve arrow chains as the return type's outer break structure. When
-    /// the chain breaks, each arrow and its operand remain a locally fitted
-    /// unit; only an operand that is itself too wide may break internally.
+    /// Preserve arrow and dependent-pair chains as the return type's outer
+    /// break structure. When the chain breaks, each `→` or `×` and its operand
+    /// remain a locally fitted unit on its own line; only an operand that is
+    /// itself too wide may break internally, nested from its own line.
     fn print_return_type(&self, indices: &[usize]) -> Doc {
         let mut starts = vec![0usize];
         let mut paren_depth = 0usize;
@@ -746,7 +747,8 @@ impl<'a> LayoutPrinter<'a> {
         let mut brace_depth = 0usize;
         for (position, index) in indices.iter().copied().enumerate() {
             let token = &self.source.tokens()[index].kind;
-            if matches!(token, Token::Arrow)
+            if matches!(token, Token::Arrow | Token::Times)
+                && position > 0
                 && paren_depth == 0
                 && bracket_depth == 0
                 && brace_depth == 0
@@ -776,6 +778,52 @@ impl<'a> LayoutPrinter<'a> {
             operands.push(self.grouped_token_slice(&indices[start..end]).fit_group());
         }
         Doc::concat(operands).fit_group()
+    }
+
+    /// A dependent-pair chain outside the declaration return ladder. It fits
+    /// flat or breaks before every top-level `×`, so each later component
+    /// starts its own continuation line at +2 and never shares a line with
+    /// the previous component's arguments. A component that still does not
+    /// fit breaks internally, nested from the line it starts.
+    fn sigma_chain_token_slice(&self, indices: &[usize]) -> Option<Doc> {
+        let mut starts = vec![0usize];
+        let mut paren_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
+        for (position, index) in indices.iter().copied().enumerate() {
+            let token = &self.source.tokens()[index].kind;
+            if matches!(token, Token::Times)
+                && paren_depth == 0
+                && bracket_depth == 0
+                && brace_depth == 0
+            {
+                if position == 0 || position + 1 == indices.len() {
+                    return None;
+                }
+                starts.push(position);
+            }
+            match token {
+                Token::LParen => paren_depth += 1,
+                Token::RParen => paren_depth = paren_depth.saturating_sub(1),
+                Token::LBracket => bracket_depth += 1,
+                Token::RBracket => bracket_depth = bracket_depth.saturating_sub(1),
+                Token::LBrace => brace_depth += 1,
+                Token::RBrace => brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        if starts.len() == 1 {
+            return None;
+        }
+
+        let head = self.grouped_token_slice(&indices[..starts[1]]);
+        let mut continuation = Vec::new();
+        for (position, start) in starts.iter().copied().enumerate().skip(1) {
+            let end = starts.get(position + 1).copied().unwrap_or(indices.len());
+            continuation.push(self.token_boundary(indices[start - 1], indices[start], Doc::line()));
+            continuation.push(self.grouped_token_slice(&indices[start..end]).fit_group());
+        }
+        Some(Doc::concat([head, Doc::concat(continuation).nest(INDENT_WIDTH)]).fit_group())
     }
 
     fn print_token_decl_block(&self, decl: &Decl, span: &Span) -> Doc {
@@ -836,6 +884,9 @@ impl<'a> LayoutPrinter<'a> {
                 Doc::text(self.token_text(indices[indices.len() - 1])),
             ])
             .fit_group();
+        }
+        if let Some(chain) = self.sigma_chain_token_slice(indices) {
+            return chain;
         }
 
         let mut segments = Vec::new();
@@ -942,6 +993,9 @@ impl<'a> LayoutPrinter<'a> {
     /// Unlike the declaration-level R1 return ladder, every top-level atom in
     /// this local group is an application child and therefore owns a +2 break.
     fn consistent_token_slice(&self, indices: &[usize]) -> Doc {
+        if let Some(chain) = self.sigma_chain_token_slice(indices) {
+            return chain;
+        }
         let mut starts = vec![0usize];
         let mut paren_depth = 0usize;
         let mut bracket_depth = 0usize;

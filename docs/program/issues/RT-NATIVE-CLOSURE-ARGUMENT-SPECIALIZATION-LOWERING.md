@@ -87,11 +87,20 @@ evt_3etsx6ed206zz, evt_2rgcz27b0dhm).
   closure-argument body that emits a re-issued continuation, so neither
   mutation can change an observed outcome yet.
 
-## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
+## Symptom inventory
 
-Seeded by the Architect's stop-3 ruling (evt_4261f3h6w33wc). All three
-are keyed on an identity other than the one the unit is lowered under.
+Append one line per hard stop; never rewrite history.
 
-1. W-ABI owner vs source ClosureBody.
-2. Predeclared(6) SynthesizedUse.
-3. Per-unit census records issued under `Predeclared(unit.function())`.
+```text
+SYMPTOM INVENTORY
+1. static-worker member validator selects the source ClosureBody for a
+   capturing-worker-keyed specialization — keyed on worker.closure_origin
+   (source identity) instead of the key's capturing_worker (evt_3df386gsqx0d6)
+2. carried-recursor eligibility reads an aggregate-ownership
+   BoundaryClosureEnvironment row under the replaced declaration's raw owner
+   (Predeclared(6) at CA1's seat 966) — keyed on the source declaration owner
+   instead of the specialization root (evt_g8psk81hxwcr)
+3. per-unit census records issued under Predeclared(unit.function()) for a
+   closure-argument unit lowered under ClosureArgument(S) — keyed on the
+   unit's function instead of its emission owner (evt_4261f3h6w33wc)
+```
