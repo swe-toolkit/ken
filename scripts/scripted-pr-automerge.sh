@@ -990,17 +990,95 @@ stale_base_disjoint() {
   return 0
 }
 
+# A PR's test merge ref can lag after open/reopen. Do not spend a CI run on
+# that stale ref: read the API's merge_commit_sha and its first parent against a
+# freshly fetched origin/main before waiting on CI.
+PUBLISHER_MERGE_REF_POLLS="${PUBLISHER_MERGE_REF_POLLS:-20}"
+PUBLISHER_MERGE_REF_POLL_S="${PUBLISHER_MERGE_REF_POLL_S:-15}"
+pr_merge_sha=""
+pr_merge_parent=""
+pr_merge_main=""
+
+wait_for_current_pr_merge_ref() {
+  local attempt=0 merge_ref first_parent
+  case "$PUBLISHER_MERGE_REF_POLLS" in ''|*[!0-9]*|0)
+    die "PUBLISHER_MERGE_REF_POLLS must be a positive whole number" ;;
+  esac
+  case "$PUBLISHER_MERGE_REF_POLL_S" in ''|*[!0-9]*)
+    die "PUBLISHER_MERGE_REF_POLL_S must be a whole number" ;;
+  esac
+
+  while [ "$attempt" -lt "$PUBLISHER_MERGE_REF_POLLS" ]; do
+    attempt=$((attempt + 1))
+    if ! git_fetch_retry origin main --quiet; then
+      pr_merge_sha=""
+      pr_merge_parent=""
+      pr_merge_main="unreadable"
+      printf 'Publisher gate: could not refresh origin/main while checking PR #%s merge ref (%s of %s).\n' \
+        "$pr_number" "$attempt" "$PUBLISHER_MERGE_REF_POLLS" >&2
+    else
+      pr_merge_main="$(git rev-parse origin/main)" ||
+        die "publisher gate: could not resolve freshly fetched origin/main."
+      merge_ref="$(gh api "repos/{owner}/{repo}/pulls/$pr_number" \
+        --jq '.merge_commit_sha // empty' 2>/dev/null)" || merge_ref=""
+      case "$merge_ref" in
+        *[!0-9a-f]*|'') pr_merge_sha="" ;;
+        *)
+          if [ "${#merge_ref}" -eq 40 ]; then pr_merge_sha="$merge_ref"; else pr_merge_sha=""; fi
+          ;;
+      esac
+      pr_merge_parent=""
+      if [ -n "$pr_merge_sha" ]; then
+        first_parent="$(gh api "repos/{owner}/{repo}/commits/$pr_merge_sha" \
+          --jq '.parents[0].sha // empty' 2>/dev/null)" || first_parent=""
+        case "$first_parent" in
+          *[!0-9a-f]*|'') pr_merge_parent="" ;;
+          *)
+            if [ "${#first_parent}" -eq 40 ]; then pr_merge_parent="$first_parent"; fi
+            ;;
+        esac
+      fi
+      if [ -n "$pr_merge_parent" ] && [ "$pr_merge_parent" = "$pr_merge_main" ]; then
+        printf 'Publisher gate: PR #%s merge ref %s has first parent current origin/main %s.\n' \
+          "$pr_number" "$pr_merge_sha" "$pr_merge_main"
+        return 0
+      fi
+      printf 'Publisher gate: PR #%s merge ref first parent %s does not match current origin/main %s (%s of %s).\n' \
+        "$pr_number" "${pr_merge_parent:-<unavailable>}" "$pr_merge_main" \
+        "$attempt" "$PUBLISHER_MERGE_REF_POLLS" >&2
+    fi
+    [ "$attempt" -lt "$PUBLISHER_MERGE_REF_POLLS" ] || break
+    sleep "$PUBLISHER_MERGE_REF_POLL_S"
+  done
+  return 1
+}
+
 # Re-trigger CI on a moved base. `gh run rerun` is refused (COORDINATION
-# §12a) and would retest the stale merge ref anyway; a close and reopen makes
-# GitHub compute a fresh merge ref against the current main. Returns once a run
-# newer than $1 exists for the routed head.
+# §12a) and would retest the stale merge ref anyway. Reopen until GitHub exposes
+# a merge ref based on freshly fetched origin/main, then wait for the new run.
 retrigger_ci_by_reopen() {
   local stale_run="$1" waited=0 newest
-  gh pr close "$pr_number" >/dev/null ||
-    die "publisher gate: could not close PR #$pr_number to re-trigger CI."
-  gh pr reopen "$pr_number" >/dev/null ||
-    die "publisher gate: PR #$pr_number was CLOSED to re-trigger CI and could NOT be reopened.
+  : "${retriggers:=0}"
+  : "${max_retriggers:=${PUBLISHER_MAX_CI_RETRIGGERS:-3}}"
+  while :; do
+    retriggers=$((retriggers + 1))
+    if [ "$retriggers" -gt "$max_retriggers" ]; then
+      die "publisher gate: PR #$pr_number merge ref remained stale after $max_retriggers close/reopen retries.
+
+Latest merge ref $pr_merge_sha has first parent ${pr_merge_parent:-<unavailable>};
+current origin/main is $pr_merge_main. Not merging or waiting on CI until the
+PR merge ref can be refreshed."
+    fi
+    gh pr close "$pr_number" >/dev/null ||
+      die "publisher gate: could not close PR #$pr_number to re-trigger CI."
+    gh pr reopen "$pr_number" >/dev/null ||
+      die "publisher gate: PR #$pr_number was CLOSED to re-trigger CI and could NOT be reopened.
 Reopen it by hand: gh pr reopen $pr_number"
+    if wait_for_current_pr_merge_ref; then break; fi
+    printf 'Publisher gate: PR #%s merge ref stayed stale; reopening again (%s of %s).\n' \
+      "$pr_number" "$retriggers" "$max_retriggers"
+  done
+
   while :; do
     newest="$(list_ci_runs_for_head | jq -r 'map(.id) | max // 0')" || newest=0
     case "$newest" in ''|*[!0-9]*) newest=0 ;; esac
@@ -1181,6 +1259,22 @@ wait_for_green_checks() {
     printf 'PR #%s checks still pending (%s); polling again in 15s.\n' "$pr_number" "$pending_count"
     sleep 15
   done
+}
+
+# A stale PR merge ref is detected and retriggered before the first CI wait,
+# and again after every close/reopen. The post-run artifact gate remains the
+# authority for which CI result may authorize a merge.
+wait_for_pr_ci() {
+  local wait_seconds="$1" latest_run
+  while ! wait_for_current_pr_merge_ref; do
+    printf 'Publisher gate: stale or unavailable PR merge ref detected before the CI wait; requesting a fresh ref.\n' >&2
+    latest_run="$(list_ci_runs_for_head 2>/dev/null | jq -r 'map(.id) | max // 0')" || latest_run=0
+    case "$latest_run" in ''|*[!0-9]*) latest_run=0 ;; esac
+    retrigger_ci_by_reopen "$latest_run"
+  done
+  printf 'Waiting %ss before polling PR #%s checks.\n' "$wait_seconds" "$pr_number"
+  sleep "$wait_seconds"
+  wait_for_green_checks
 }
 
 # Clause 4: the detector. Runs AFTER the merge, still holding the lock.
@@ -1405,6 +1499,8 @@ fi
 
 gh pr merge "$pr_number" --disable-auto >/dev/null 2>&1 || true
 
+max_retriggers="${PUBLISHER_MAX_CI_RETRIGGERS:-3}"
+retriggers=0
 if [ -n "$existing_pr" ]; then
   retrigger_if_latest_run_red
 fi
@@ -1419,14 +1515,10 @@ case "$wait_seconds" in ''|*[!0-9]*)
   die "PUBLISHER_FIRST_WAIT_S must be a whole number of seconds" ;;
 esac
 
-max_retriggers="${PUBLISHER_MAX_CI_RETRIGGERS:-3}"
-retriggers=0
 poll_wait="$wait_seconds"
 
 while :; do
-  printf 'Waiting %ss before polling PR #%s checks.\n' "$poll_wait" "$pr_number"
-  sleep "$poll_wait"
-  wait_for_green_checks
+  wait_for_pr_ci "$poll_wait"
 
   # ⛔ GREEN CI IS NOT AUTHORIZATION. This is the whole point of SRC-ATTEST
   #   Part 2, and the normal path needs it MORE than `--doc-only` does, not
@@ -1495,16 +1587,8 @@ while :; do
   fi
 
   # stale: the green run tested a base that is no longer origin/main.
-  retriggers=$((retriggers + 1))
-  if [ "$retriggers" -gt "$max_retriggers" ]; then
-    die "publisher gate: origin/main moved past PR #$pr_number's tested base $max_retriggers times.
-
-Latest green run $tested_run_id tested base $tested_base; origin/main is now
-$checked_base. Not merging. Something is landing on main faster than CI can
-retest this PR; hold other merges and re-run the publisher on the same SHA."
-  fi
   printf 'Publisher gate: CI run %s tested base %s but origin/main is %s; re-triggering CI (%s of %s).\n' \
-    "$tested_run_id" "$tested_base" "$checked_base" "$retriggers" "$max_retriggers"
+    "$tested_run_id" "$tested_base" "$checked_base" "$((retriggers + 1))" "$max_retriggers"
   refresh_gh_token
   retrigger_ci_by_reopen "$tested_run_id"
   poll_wait="$wait_seconds"

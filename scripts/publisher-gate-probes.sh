@@ -131,7 +131,9 @@ retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
 drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the latest run's and other workflows' are kept)
 pending_check_runs_state|probe 15 (running, finished and failed runs behind a pending check)
-wait_for_green_checks|probe 15 (a check stuck pending on a green run ends the wait; a live run does not; no checks yet is polled, then refused)
+wait_for_green_checks|probes 15 and 21 (stuck checks are bounded; PR merge-ref freshness precedes the CI wait)
+wait_for_current_pr_merge_ref|probe 21 (freshly fetched main matches the PR merge ref's first parent, or the bounded poll refuses)
+wait_for_pr_ci|probe 21 (a stale ref is reopened before any CI wait; a current ref proceeds)
 sync_primary_checkout|EXCLUDED: writes to the real primary checkout at /workspaces/ken, unsafe to drive here
 "
 declared_cov="$(printf '%s' "$COVERAGE" | sed '/^$/d' | cut -d'|' -f1 | sort -u)"
@@ -618,15 +620,19 @@ build_sandbox
 TESTED_STUB='
   fresh_result_gate >/dev/null 2>&1 || { echo FRESH_FAILED; exit 1; }
   tmpdir="$(mktemp -d)"
+  sleep() { :; }
   head_branch=candidate
   T_BASE="${T_BASE:-$checked_base}"
   T_TREE="${T_TREE:-$checked_tree_oid}"
   T_MHEAD="${T_MHEAD:-$head_sha}"
   T_PRHEAD="${T_PRHEAD:-$head_sha}"
   T_MERGE=dddddddddddddddddddddddddddddddddddddddd
+  T_REF=ffffffffffffffffffffffffffffffffffffffff
   gh() {
     case "$1 $2" in
       "pr view") printf "%s\n" "$T_PRHEAD" ;;
+      "api repos/{owner}/{repo}/pulls/9001") printf "%s\n" "$T_REF" ;;
+      "api repos/{owner}/{repo}/commits/$T_REF") printf "%s\n" "$T_BASE" ;;
       "pr close") echo CLOSED >&2 ;;
       "pr reopen") [ -z "${T_NOREOPEN:-}" ] || return 1
         T_IDS="${T_IDS_AFTER:-${T_IDS:-[500]}}" ;;
@@ -1020,6 +1026,98 @@ out="$(FAILS=2 fetch_case)"
 if grep -q 'RESULT=ok n=3' <<<"$out"; then ok "two lost fetches, third succeeds: retried"; else bad "transient fetch failure not retried: $out"; fi
 out="$(FAILS=9 fetch_case)"
 if grep -q 'RESULT=fail n=5' <<<"$out"; then ok "five failed fetches give up and report failure"; else bad "persistent fetch failure hidden or retried forever: $out"; fi
+
+head_ "Probe 21 -- refresh the PR merge ref before waiting on CI"
+REF_GATE_STUB='
+  refresh_gh_token() { :; }
+  sleep() { :; }
+  PUBLISHER_MERGE_REF_POLLS=1
+  PUBLISHER_MERGE_REF_POLL_S=0
+  TEST_REF=ffffffffffffffffffffffffffffffffffffffff
+  gh() {
+    case "$1 $2" in
+      "api repos/{owner}/{repo}/pulls/9001") printf "%s\n" "$TEST_REF" ;;
+      "api repos/{owner}/{repo}/commits/$TEST_REF") printf "%s\n" "$TEST_REF_PARENT" ;;
+      *) echo "unexpected gh call: $*" >&2; return 9 ;;
+    esac
+  }
+'
+ref_gate_case() {
+  run_gate "$REF_GATE_STUB"'
+  fresh_result_gate >/dev/null 2>&1
+  if wait_for_current_pr_merge_ref; then echo RESULT=current; else echo RESULT=stale; fi'
+}
+current_parent="$(git -C "$SANDBOX/clone" rev-parse origin/main)"
+out="$(TEST_REF_PARENT="$current_parent" ref_gate_case)"
+if grep -q 'RESULT=current' <<<"$out" && grep -q 'has first parent current origin/main' <<<"$out"; then
+  ok "a current PR merge-ref parent is accepted against freshly fetched origin/main"
+else
+  bad "a current PR merge ref was not accepted: $out"
+fi
+out="$(TEST_REF_PARENT=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ref_gate_case)"
+if grep -q 'RESULT=stale' <<<"$out" && grep -q 'does not match current origin/main' <<<"$out"; then
+  ok "a stale PR merge-ref parent is refused after the bounded poll"
+else
+  bad "a stale PR merge ref was not refused: $out"
+fi
+
+ORCHESTRATE_STUB='
+  sleep() { :; }
+  max_retriggers=3
+  retriggers=0
+  wait_calls=0
+  events=""
+  head_branch=candidate
+  wait_for_current_pr_merge_ref() {
+    wait_calls=$((wait_calls + 1))
+    if [ "${START_CURRENT:-}" = yes ] || [ "$wait_calls" -gt 1 ]; then
+      for event in $events; do echo "$event"; done
+      echo REF_CURRENT
+      return 0
+    fi
+    echo REF_STALE
+    return 1
+  }
+  list_ci_runs_for_head() {
+    if [ "$retriggers" -eq 0 ]; then printf "[{\"id\":500}]\n";
+    else printf "[{\"id\":500},{\"id\":501}]\n"; fi
+  }
+  gh() {
+    case "$1 $2" in
+      "pr close") events="$events PR_CLOSE" ;;
+      "pr reopen") events="$events PR_REOPEN" ;;
+      *) echo "unexpected gh call: $*" >&2; return 9 ;;
+    esac
+  }
+  wait_for_green_checks() { echo CI_WAIT_REACHED; }
+'
+out="$(run_gate "$ORCHESTRATE_STUB"'
+  wait_for_pr_ci 0
+  echo RESULT=waited
+')"
+stale_line="$(grep -n 'stale or unavailable PR merge ref detected before the CI wait' <<<"$out" | head -1 | cut -d: -f1)"
+close_line="$(grep -n 'PR_CLOSE' <<<"$out" | head -1 | cut -d: -f1)"
+reopen_line="$(grep -n 'PR_REOPEN' <<<"$out" | head -1 | cut -d: -f1)"
+current_line="$(grep -n 'REF_CURRENT' <<<"$out" | head -1 | cut -d: -f1)"
+wait_line="$(grep -n 'CI_WAIT_REACHED' <<<"$out" | head -1 | cut -d: -f1)"
+if [ -n "$stale_line" ] && [ -n "$close_line" ] && [ -n "$reopen_line" ] && [ -n "$current_line" ] && [ -n "$wait_line" ] &&
+   [ "$stale_line" -lt "$close_line" ] && [ "$close_line" -lt "$reopen_line" ] &&
+   [ "$reopen_line" -lt "$current_line" ] && [ "$current_line" -lt "$wait_line" ] &&
+   grep -q 'RESULT=waited' <<<"$out"; then
+  ok "a stale merge ref is reopened and refreshed before the CI wait"
+else
+  bad "stale merge ref did not trigger a fresh ref before CI wait: $out"
+fi
+out="$(START_CURRENT=yes run_gate "$ORCHESTRATE_STUB"'
+  wait_for_pr_ci 0
+  echo RESULT=waited
+')"
+if grep -q 'REF_CURRENT' <<<"$out" && grep -q 'CI_WAIT_REACHED' <<<"$out" &&
+   ! grep -q 'PR_CLOSE\|PR_REOPEN\|stale or unavailable' <<<"$out"; then
+  ok "a current merge ref proceeds to CI without reopening"
+else
+  bad "a current merge ref did not proceed directly: $out"
+fi
 
 printf '\n=== %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
