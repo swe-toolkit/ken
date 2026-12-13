@@ -539,6 +539,8 @@ crates/ken-elaborator/tests/cat_serialization_json_text.rs	catalog/packages/	ken
 crates/ken-elaborator/tests/cat_serialization_json_token_codec.rs	catalog/packages/	ken-elaborator::cat_serialization_json_token_codec
 crates/ken-elaborator/tests/cat_serialization_json_token_codec.rs	conformance/stdlib/serialization/seed-json-token-codec.md	ken-elaborator::cat_serialization_json_token_codec
 crates/ken-elaborator/tests/cat_sort_insertion_sort_acceptance.rs	catalog/packages/Algorithm/Sorting/InsertionSort.ken.md	ken-elaborator::cat_sort_insertion_sort_acceptance
+crates/ken-elaborator/tests/cat_sorting_merge_sort.rs	catalog/packages/	ken-elaborator::cat_sorting_merge_sort
+crates/ken-elaborator/tests/cat_sorting_merge_sort.rs	conformance/stdlib/collections/seed-merge-sort.md	ken-elaborator::cat_sorting_merge_sort
 crates/ken-elaborator/tests/cat_statistics_empirical_sample.rs	catalog/packages/	ken-elaborator::cat_statistics_empirical_sample
 crates/ken-elaborator/tests/cat_statistics_exact_distribution.rs	catalog/packages/	ken-elaborator::cat_statistics_exact_distribution
 crates/ken-elaborator/tests/cat_string_bijection_pub_export.rs	catalog/packages/	ken-elaborator::cat_string_bijection_pub_export
