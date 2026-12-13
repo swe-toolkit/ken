@@ -7,6 +7,7 @@ use super::{
     planner_capacity_error, planner_error,
 };
 use super::abi::AbiCaptureProvenance;
+use super::continuations::BodyEmissionDisposition;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -311,6 +312,64 @@ pub(in crate::cranelift_backend) fn record_closure_argument_owner_refusal(family
     OWNER_REFUSALS.with(|slot| {
         if let Some(rows) = slot.borrow_mut().as_mut() {
             rows.push(family.name());
+        }
+    });
+}
+
+/// One read of a boundary closure environment refused because its row's
+/// emission root is a declaration that closure-argument specializations
+/// replace: the readers the refusal propagated through, innermost first, the
+/// row's own owner and seat, and the replaced declaration at its root.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BoundaryEnvironmentOwnerRefusalObservation {
+    pub readers: Vec<&'static str>,
+    /// `Some(id)` when the row's owner is `Predeclared(id)` itself.
+    pub predeclared_owner: Option<u32>,
+    /// The replaced declaration at the row owner's emission root.
+    pub replaced_owner: u32,
+    pub seat: u32,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static BOUNDARY_ENVIRONMENT_OWNER_REFUSALS: std::cell::RefCell<Option<Vec<BoundaryEnvironmentOwnerRefusalObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `operation` and return every boundary closure environment read refused
+/// for a replaced declaration inside it, in order.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_boundary_environment_owner_refusal_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<BoundaryEnvironmentOwnerRefusalObservation>) {
+    BOUNDARY_ENVIRONMENT_OWNER_REFUSALS.with(|slot| {
+        assert!(slot.borrow().is_none(), "boundary environment refusal windows cannot nest");
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let result = operation();
+    let rows = BOUNDARY_ENVIRONMENT_OWNER_REFUSALS
+        .with(|slot| slot.borrow_mut().take().expect("boundary environment refusal window"));
+    (result, rows)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) fn record_boundary_environment_owner_refusal(
+    owner: ContinuationEmissionOwner,
+    replaced_owner: PredeclaredFunctionId,
+    seat: StaticOriginId,
+) {
+    BOUNDARY_ENVIRONMENT_OWNER_REFUSALS.with(|slot| {
+        if let Some(rows) = slot.borrow_mut().as_mut() {
+            rows.push(BoundaryEnvironmentOwnerRefusalObservation {
+                readers: vec!["boundary_closure_crossing_environment"],
+                predeclared_owner: match owner {
+                    ContinuationEmissionOwner::Predeclared(id) => Some(id.0),
+                    _ => None,
+                },
+                replaced_owner: replaced_owner.0,
+                seat: seat.observation_ordinal(),
+            });
         }
     });
 }
@@ -1080,6 +1139,19 @@ impl StaticTransitionPlan<'_> {
                         ))?
                         .key.emission_owner;
                 }
+                // C2 (Architect evt_4261f3h6w33wc): a closure-argument unit has
+                // two names, its fresh function and `ClosureArgument(S)`; only
+                // the second is an emission owner. Keyed on the descriptor
+                // population, not on any issuer's spelling.
+                ContinuationEmissionOwner::Predeclared(function)
+                    if self.abi.closure_argument_descriptors.iter()
+                        .any(|descriptor| descriptor.function == function) =>
+                {
+                    return Err(planner_error(
+                        "a closure-argument unit is named by its function; its emission owner \
+                         is its ClosureArgument specialization",
+                    ));
+                }
                 ContinuationEmissionOwner::Predeclared(_)
                 | ContinuationEmissionOwner::Fusion(_)
                 | ContinuationEmissionOwner::ClosureArgument(_) => return Ok(current),
@@ -1227,6 +1299,62 @@ impl StaticTransitionPlan<'_> {
         Ok(())
     }
 
+    /// CASL C4: the override population must be executable. A capturing-closure
+    /// worker whose body has a disposition (D5a continuation template, D2f fusion
+    /// ownership) leaves `executable_units`, so an emission naming it as an
+    /// override has no Function to call. Not yet composed: refuse at planning,
+    /// naming the disposition, instead of reaching lowering's N0003.
+    ///
+    /// Called only from the last planning boundary (lowering/core.rs), after
+    /// fusion-owned bodies are installed: they feed `body_dispositions` and
+    /// `executable_units`, and are not installed when construction validates
+    /// the owners.
+    pub(in crate::cranelift_backend) fn closure_argument_worker_disposition_refusal(
+        &self,
+    ) -> Result<(), CraneliftBackendError> {
+        if self.abi.closure_argument_descriptors.is_empty() {
+            return Ok(());
+        }
+        let dispositions = self.body_dispositions()?;
+        let body_axis: BTreeMap<PredeclaredFunctionId, StaticOriginId> = self
+            .emittable_units()?
+            .into_iter()
+            .map(|unit| (unit.function(), unit.body_occurrence()))
+            .collect();
+        let executable = self.executable_units()?;
+        let executable_functions: BTreeSet<PredeclaredFunctionId> =
+            executable.iter().map(|unit| unit.function()).collect();
+        for unit in &executable {
+            let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() else {
+                continue;
+            };
+            for (_, worker) in self.closure_argument_worker_overrides(specialization)? {
+                let function = self.closure_argument_function(worker)?;
+                let body = body_axis.get(&function).ok_or_else(|| {
+                    planner_error("a capturing closure worker an emission overrides with has no descriptor")
+                })?;
+                let reason = match dispositions.get(body) {
+                    None if executable_functions.contains(&function) => continue,
+                    None => return Err(planner_error(
+                        "a capturing closure worker an emission overrides with is not executable",
+                    )),
+                    Some(BodyEmissionDisposition::ContinuationTemplate) =>
+                        "is template-only: every continuation specialization selecting it retargeted to a generated context",
+                    Some(BodyEmissionDisposition::FusionOwned(_)) =>
+                        "is lowered inside a static continuation fusion",
+                };
+                let scope = self.closure_argument_specialization(specialization)?.scope_context();
+                let origin = self.closure_argument_specialization(scope)?.declaration_origin;
+                let symbol = self.closure_argument_diagnostic_symbol(origin)?;
+                return Err(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
+                    "a capturing closure in {symbol} is specialized for a closure argument, and its worker body \
+                     {reason}; a closure-argument worker does not compose with that yet"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// The owner law for one response or bracket row: its emission owner is
     /// authority, and its effect and operation owners are provenance.
     fn response_row_refusal(
@@ -1307,6 +1435,16 @@ impl StaticTransitionPlan<'_> {
         if excluded.is_empty() {
             return Ok(None);
         }
+        // C2: `synthesized_aggregate_record` looks synthesized uses up
+        // directly, without reaching `continuation_emission_root`, so every
+        // issued owner is put through the guard here. Every closure-argument
+        // specialization enters `static_declarations`, so a plan this early
+        // return skips has no closure-argument unit for the guard to name.
+        for record in &self.aggregate_ownership {
+            if let super::aggregates::AggregateOccurrenceProducer::SynthesizedUse { owner, .. } = &record.producer {
+                self.continuation_emission_root(*owner)?;
+            }
+        }
         use ClosureArgumentOwnerFamily as Family;
         // Re-issued families: the emission owner is authority, the source
         // owners are provenance joined through the replacement enumerator.
@@ -1326,6 +1464,16 @@ impl StaticTransitionPlan<'_> {
             let emitter = ContinuationEmissionOwner::Specialization(record.enclosing_specialization);
             if let Some(owner) = self.reissued_record_refusal(emitter, &[record.raw_owner])? {
                 return Ok(Some((Family::ContinuationContexts, owner)));
+            }
+        }
+        // Producer alternative sets group re-issued continuation calls by
+        // their raw emission owner and result, so each set is already per
+        // emitter; its members' producer owners are provenance.
+        for record in &self.producer_alternative_sets {
+            let provenance: Vec<PredeclaredFunctionId> =
+                record.members.iter().map(|member| member.producer_owner()).collect();
+            if let Some(owner) = self.reissued_record_refusal(record.emission_owner, &provenance)? {
+                return Ok(Some((Family::ProducerAlternativeSets, owner)));
             }
         }
         // Response rows are derived per specialization from its own unit's
@@ -1362,16 +1510,24 @@ impl StaticTransitionPlan<'_> {
             }
             Ok(None)
         };
-        let families: [(Family, Option<PredeclaredFunctionId>); 11] = [
+        let families: [(Family, Option<PredeclaredFunctionId>); 10] = [
             (Family::Fusion, first(&mut self.static_continuation_fusions.installed_keys().iter()
                 .flat_map(|record| [Ok(source(record.producer_owner)), Ok(source(record.consumer_owner))]))?),
             (Family::HandlerResumptions, first(&mut self.handler_resumptions.iter().map(|record| unowned(record.emission_owner)))?),
-            (Family::RelayDrivePairs, first(&mut self.relay_drive_pairs.keys().map(|(_, owner)| unowned(*owner)))?),
-            (Family::RelayRoutes, first(&mut self.relay_routes.keys().map(|(_, owner, _)| unowned(*owner)))?),
+            // C3: relay facts are materialized per emission frame, and a
+            // closure-argument unit's slot run is its own, so they are keyed on
+            // the instance and admitted by lineage from semantic provenance.
+            (Family::RelayDrivePairs, first(&mut self.relay_drive_pairs.keys().map(|(origin, owner)| {
+                let provenance = self.semantic.function_owner(*origin)?;
+                self.reissued_record_refusal(*owner, provenance.as_slice())
+            }))?),
+            (Family::RelayRoutes, first(&mut self.relay_routes.keys().map(|(origin, owner, _)| {
+                let provenance = self.semantic.function_owner(*origin)?;
+                self.reissued_record_refusal(*owner, provenance.as_slice())
+            }))?),
             (Family::RecursiveResidualDispositions, first(&mut self.recursive_residual_dispositions.iter()
                 .map(|record| self.specialization_derived_refusal(record.owner, record.specialization)))?),
             (Family::RecursiveCarrierBoxedStores, first(&mut self.recursive_carrier_boxed_stores.iter().map(|record| unowned(record.owner)))?),
-            (Family::ProducerAlternativeSets, first(&mut self.producer_alternative_sets.iter().map(|record| unowned(record.emission_owner)))?),
             (Family::CheckedIhEnvironmentTransports, first(&mut self.checked_ih_environment_transports.iter()
                 .flat_map(|record| match self.transport_lineage_refusal(record) {
                     Ok(Some(verdict)) => vec![Ok(verdict)],
@@ -1392,22 +1548,11 @@ impl StaticTransitionPlan<'_> {
                 | super::selected_pending_calls::PendingCallAdmission::NotApplicable => None,
             }).flatten().map(unowned))?),
         ];
-        if let Some(found) = families.into_iter().find_map(|(family, owner)| owner.map(|owner| (family, owner))) {
-            return Ok(Some(found));
-        }
-        // Every family admits its records. Native lowering still defines each
-        // unit as `Predeclared(unit.function)` and declares no call a
-        // closure-argument specialization emits, so a re-issued continuation
-        // refuses by name here rather than reaching emission.
-        for record in &self.continuation_specialization_calls {
-            if let ContinuationEmissionOwner::ClosureArgument(id) =
-                self.continuation_emission_root(record.token.emission_owner)?
-            {
-                let owner = self.closure_argument_specialization(id)?.original_owner;
-                return Ok(Some((Family::ContinuationLowering, owner)));
-            }
-        }
-        Ok(None)
+        // Every family admits its records. Native lowering defines a
+        // closure-argument unit under its own `ClosureArgument(S)` owner (see
+        // `abi_unit_emission_owner`), so a re-issued continuation reaches
+        // emission and is declared there.
+        Ok(families.into_iter().find_map(|(family, owner)| owner.map(|owner| (family, owner))))
     }
 
     /// The refusal for a plan owned per declaration by a source emission that
@@ -1877,6 +2022,61 @@ impl StaticTransitionPlan<'_> {
     }
 
     /// The emitted function of one specialization.
+    /// Verify that closure-argument specialization `id`'s entry frame declares
+    /// a member for `coordinate` at exactly `declared_slot`: the predeclared
+    /// membership of the replaced owner's entry run, carried into `id`'s entry
+    /// coordinates by the same projection the planner issued the claim with.
+    /// Refuses when the source run declares no member, when the member is a
+    /// static argument `id` does not take as an entry input, or when the
+    /// projected position is not the declared slot.
+    pub(in crate::cranelift_backend) fn verify_closure_argument_entry_frame_membership(
+        &self,
+        id: ClosureArgumentSpecializationId,
+        coordinate: super::ContinuationSourceCoordinate,
+        declared_slot: u32,
+    ) -> Result<(), CraneliftBackendError> {
+        let original_owner = self.closure_argument_specialization(id)?.original_owner;
+        let source_position = super::continuations::predeclared_entry_frame_slot(self, original_owner, coordinate)?
+            .ok_or_else(|| planner_error(
+                "a closure-argument entry frame's source run declares no member for this \
+                 continuation coordinate, so its entry run cannot make that value available",
+            ))?;
+        let position = self.closure_argument_entry_position(id, source_position)?
+            .ok_or_else(|| planner_error(
+                "a closure-argument entry-frame claim names a static argument the \
+                 specialization does not take as an entry input",
+            ))?;
+        if position != declared_slot {
+            return Err(planner_error(
+                "an entry-frame claim's declared slot is not the position at which that \
+                 closure-argument frame declares the coordinate, so the slot names a different member",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The emission owner an ABI unit body is lowered under: its
+    /// closure-argument specialization when it is one, otherwise its
+    /// predeclared function. The one authority native lowering reads for the
+    /// owner of the unit it defines.
+    pub(in crate::cranelift_backend) fn abi_unit_emission_owner(
+        &self,
+        definition: &AbiUnitDefinition,
+        function: PredeclaredFunctionId,
+    ) -> Result<ContinuationEmissionOwner, CraneliftBackendError> {
+        match definition {
+            AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
+                if self.closure_argument_function(*specialization)? != function {
+                    return Err(planner_error(
+                        "a closure-argument unit's function is not its specialization's function",
+                    ));
+                }
+                Ok(ContinuationEmissionOwner::ClosureArgument(*specialization))
+            }
+            _ => Ok(ContinuationEmissionOwner::Predeclared(function)),
+        }
+    }
+
     pub(in crate::cranelift_backend) fn closure_argument_function(
         &self,
         id: ClosureArgumentSpecializationId,

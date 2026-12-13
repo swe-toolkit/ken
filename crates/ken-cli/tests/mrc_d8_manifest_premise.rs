@@ -861,10 +861,13 @@ fn mrc_d8_real_control_fact_three_reds_on_the_shipped_cli_manifest() {
          not red the pin"
     );
 
+    // The shipped dev edge also enables `casl-closure-argument-lexical-shift`
+    // (RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING, Architect
+    // evt_mw7hatr628j9), so the removal names that spelling.
     let no_dev = mutated(
         &text,
         text.replace(
-            "ken-runtime = { path = \"../ken-runtime\", features = [\"px8-ds-test-support\"] }\n",
+            "ken-runtime = { path = \"../ken-runtime\", features = [\"px8-ds-test-support\", \"casl-closure-argument-lexical-shift\"] }\n",
             "",
         ),
         "dev-edge-removal",

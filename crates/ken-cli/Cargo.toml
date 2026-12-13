@@ -37,6 +37,6 @@ libc = { version = "=0.2.186", default-features = false }
 
 [dev-dependencies]
 ken-host = { path = "../ken-host" }
-ken-runtime = { path = "../ken-runtime", features = ["px8-ds-test-support"] }
+ken-runtime = { path = "../ken-runtime", features = ["px8-ds-test-support", "casl-closure-argument-lexical-shift"] }
 num-bigint = "=0.4.6"
 tempfile = "3"

@@ -360,17 +360,26 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel for RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT; retire it
-/// when closure-argument specializations own the plans a declaration owns
-/// today. MEASURED: the native build gets past the captured static-formal
-/// guard, then refuses with no artifacts when boundary-continuation result
-/// authorization reads a proof owned by run_actions, which the
-/// specializations replaced. CLAIMED: the closures capturing run_actions'
-/// static closure argument are emitted per specialization. GAP: returned-Vis
-/// settlement runs after this refusal and is not reached here. This pins the
-/// first refusal only, not native parity.
+/// Transition sentinel for the closure-argument worker x continuation template
+/// composition (Architect evt_3etsx6ed206zz, evt_2rgcz27b0dhm); retire it when
+/// a closure-argument specialization's capturing-closure worker whose body is
+/// template-only is lowered. MEASURED: the native build passes the
+/// closure-argument owner validation and the static-worker member population
+/// (RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING), then refuses with no
+/// artifacts at the last planning boundary, before any unit body, because the
+/// worker overrides of its closure-argument specializations name worker bodies
+/// with a D5a continuation-template disposition. CLAIMED: those workers are
+/// not executable, so no emission could call them. Behind this refusal the
+/// build reaches the checked recursive template ledger (template 24 in body
+/// 3237, one of the refused bodies), measured as this row's mutation witness.
+/// GAP: no unit body is defined, so native lowering of the closure-argument
+/// specializations is not exercised here; this pins the first refusal only,
+/// not native parity.
+// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
+// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
+// on this row before landing.
 #[test]
-fn supervisor_native_build_refuses_closure_argument_owned_plan() {
+fn supervisor_native_build_refuses_a_closure_argument_worker_on_a_continuation_template() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -393,8 +402,10 @@ fn supervisor_native_build_refuses_closure_argument_owned_plan() {
         concat!(
             "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
             "unsupported runtime-IR lowering: ClosureArgument: ",
-            "an occurrence in decl:native-program::run_actions has a plan owned per ",
-            "declaration, which a closure-argument specialization does not own"
+            "a capturing closure in decl:native-program::run_actions is specialized for a ",
+            "closure argument, and its worker body is template-only: every continuation ",
+            "specialization selecting it retargeted to a generated context; a closure-argument ",
+            "worker does not compose with that yet"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);

@@ -2578,6 +2578,7 @@ impl<'a> Lowering<'a> {
         pub(super) fn validate_join_plan_consumption(
             &mut self,
             function: PredeclaredFunctionId,
+            owner: ContinuationEmissionOwner,
             body_occurrence: StaticOriginId,
         ) -> Result<(), CraneliftBackendError> {
             self.close_statically_unselected_match_cases()?;
@@ -2611,17 +2612,19 @@ impl<'a> Lowering<'a> {
                 );
             }
             outcome?;
-            self.record_locally_unselected_calls(function)
+            self.record_locally_unselected_calls(owner)
         }
 
         /// Keep the unit's detached-result filter and post-closeout tripwire.
         /// Suppressing a local edge is provisional until artifact closeout
         /// confirms the producer was not reached by another emitted body.
+        /// `owner` is the emission owner the unit is defined under, from
+        /// `abi_unit_emission_owner`, so a closure-argument unit records the
+        /// calls it owns under `ClosureArgument(S)`.
         fn record_locally_unselected_calls(
             &mut self,
-            function: PredeclaredFunctionId,
+            owner: ContinuationEmissionOwner,
         ) -> Result<(), CraneliftBackendError> {
-            let owner = ContinuationEmissionOwner::Predeclared(function);
             let mut dead_all = BTreeSet::new();
             let mut dead_witnessed = BTreeSet::new();
             for (&root, seat) in &self.function_local.statically_unselected_roots {
