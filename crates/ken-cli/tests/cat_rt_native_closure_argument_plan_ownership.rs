@@ -127,6 +127,8 @@ fn profile() -> BoundaryResourceProfileV3 {
 
 struct Observed {
     refusal: String,
+    /// The refusal's diagnostic code, which its text does not carry.
+    code: String,
     families: Vec<&'static str>,
     runs: Vec<StaticFormalRunObservation>,
     rows: Vec<ClosureArgumentResponseRowObservation>,
@@ -198,9 +200,9 @@ fn build_source_with(
                     } else {
                         windowed()
                     };
-                let refusal = match built {
+                let (refusal, code) = match built {
                     Ok(_) => panic!("{example}: the native build was expected to refuse"),
-                    Err(error) => error.to_string(),
+                    Err(error) => (error.to_string(), error.code().as_str().to_owned()),
                 };
                 assert_eq!(
                     std::fs::read_dir(artifacts.path()).unwrap().count(),
@@ -209,6 +211,7 @@ fn build_source_with(
                 );
                 Observed {
                     refusal,
+                    code,
                     families,
                     runs,
                     rows,
@@ -666,8 +669,8 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
 
 // Transition sentinel, named for carried-recursor eligibility (Architect
 // evt_13rrr4vzeqc5b slice (c)); it moves when carried recursors relate to
-// per-specialization copies of the body they outline. MEASURED: the refusal,
-// the families recorded while the one-specialization fixture builds, and every
+// per-specialization copies of the body they outline. MEASURED: the refusal and
+// its code, the families recorded while the one-specialization fixture builds, and every
 // boundary closure environment read refused for a replaced declaration, with
 // the readers it propagated through, the row's owner and seat, and the
 // replaced declaration at its root. CLAIMED: no family this slice closes
@@ -692,6 +695,7 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
 fn one_specialization_bracket_refuses_at_carried_recursor_eligibility() {
     let label = "one-specialization bracket";
     let observed = build_source(label, ONE_SPECIALIZATION_BRACKET, false);
+    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
     assert!(
         observed.refusal.contains(LSCA_REFUSAL),
         "{label}: {}",
