@@ -3444,7 +3444,7 @@ macro_rules! generated_entry_split_checked_case {
 #[derive(Clone, Copy)]
 enum D1ControlSite {
     AppliedInitial,
-    Sealed,
+    AppliedActive,
 }
 
 impl D1ControlSite {
@@ -3453,8 +3453,8 @@ impl D1ControlSite {
             Self::AppliedInitial => {
                 format!("RT_ITREE_D1_CONTROL_APPLIED mode={control} frame=1 edge=initial")
             }
-            Self::Sealed => {
-                format!("RT_ITREE_D1_CONTROL_SEALED mode={control} frame=1 edge=binder-field")
+            Self::AppliedActive => {
+                format!("RT_ITREE_D1_CONTROL_APPLIED mode={control} frame=1 edge=active")
             }
         }
     }
@@ -6360,10 +6360,12 @@ fn assert_d1_route_control_child() {
 //   - The runtime route-control MECHANISM itself stays under test via drop_write
 //     (the WRITE route is unspecialized -- live producer, None below -- so its
 //     producer-reached assertion is kept).
+// Frame-1 binder-field edges are member returning edges since BC; the control
+// reaches them. The active marker records emission, not runtime application.
 d1_route_case!(
     d1_route_control_drop_read,
     "drop-read",
-    Some(("active-checked-to-direct", D1ControlSite::Sealed)),
+    Some(("active-checked-to-direct", D1ControlSite::AppliedActive)),
     None,
     Some(
         "D3-specialized read: runtime active checked->direct word eliminated; static route fail-closed by forward_ret ProjectionDisagreement+WrongMember; denotation by child-body parity; mechanism kept live by drop_write"
@@ -6372,14 +6374,14 @@ d1_route_case!(
 d1_route_case!(
     d1_route_control_drop_write,
     "drop-write",
-    Some(("active-checked-to-direct", D1ControlSite::Sealed)),
+    Some(("active-checked-to-direct", D1ControlSite::AppliedActive)),
     None,
     None
 );
 d1_route_case!(
     d1_route_control_unknown_read,
     "unknown-read",
-    Some(("active-checked-to-unknown", D1ControlSite::Sealed)),
+    Some(("active-checked-to-unknown", D1ControlSite::AppliedActive)),
     None,
     Some(
         "D3-specialized read: runtime active checked->unknown word eliminated; static route fail-closed by forward_ret WrongMember+WrongSource; denotation by child-body parity"
@@ -6406,7 +6408,7 @@ d1_route_case!(
 d1_route_case!(
     d1_route_control_misroute_direct_read,
     "misroute-direct-read",
-    Some(("active-direct-to-checked", D1ControlSite::Sealed)),
+    Some(("active-direct-to-checked", D1ControlSite::AppliedActive)),
     Some("drop-checked-frame-1"),
     Some(
         "D3-specialized read: runtime active direct->checked word + recursor drop eliminated; static route fail-closed by forward_ret WrongSource+ProducerSourceFromEntry; denotation by child-body parity"
