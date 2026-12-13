@@ -21,7 +21,8 @@ from unittest.mock import patch
 from ci_audit_exclusions import INVENTORY as UNTRACED_INVENTORY
 from ci_group_selection import projection
 from ci_read_audit import (ERROR_TRACE_BYTES, AuditError, Policy, Read, RuntimeFindings, audit_build, audit_runtime,
-                           dep_inputs, emit_findings, main, root_fd_probe, tracked_inputs, trace_events, trace_paths)
+                           audit_trace, dep_inputs, emit_findings, main, root_fd_probe, tracked_inputs, trace_events,
+                           trace_paths)
 
 
 class SetupTests(unittest.TestCase):
@@ -339,7 +340,7 @@ class ParserTests(unittest.TestCase):
                          [('16717', 'paired-killed')])
 
     def test_opaque_entry_cannot_use_wrong_or_missing_own_reap(self):
-        message = f'unrecognized strace record without known group exit: {self.opaque_entry!r}'
+        message = f'audit inconclusive (opaque record) without known group exit: {self.opaque_entry!r}'
         for tail in ([], [self.opaque_resume]):
             for reap in ('16717 +++ exited with 0 +++', '16717 +++ killed by SIGTERM +++'):
                 with self.subTest(paired=bool(tail), reap=reap), self.assertRaises(AuditError) as error:
@@ -357,13 +358,29 @@ class ParserTests(unittest.TestCase):
         # distinct entry-layer error even with both reap records present.
         with self.assertRaises(AuditError) as error:
             self.opaque_trace([self.opaque_entry, self.sibling_killed, self.opaque_tid_killed], attributed=False)
-        self.assertEqual(str(error.exception), 'unrecognized strace record without known group exit: '
+        self.assertEqual(str(error.exception), 'audit inconclusive (opaque record) without known group exit: '
                          f'{self.opaque_entry!r}: {self.opaque_entry!r}')
         later = '16717 access("/checkout/hidden", R_OK) = 0'
         with self.assertRaises(AuditError) as error:
             self.opaque_trace([self.opaque_entry, later, self.sibling_killed, self.opaque_tid_killed])
         self.assertEqual(str(error.exception),
                          f'syscall after identity-free unfinished record {self.opaque_entry!r}: {later!r}')
+
+    def test_hosted_opaque_shapes_stay_inconclusive_without_group_exit(self):
+        # WBA and RT-NAT job logs supply the entry only. Give each synthetic
+        # neighbors and a complete census, but no pre-existing group witness.
+        for tid, prior, reap in (
+            ('17484', 'execve("/tmp/probe", ["probe"], 0x1) = 0', 'exited with 0'),
+            ('20260', 'access("/tmp/probe", F_OK) = 0', 'killed by SIGKILL'),
+        ):
+            with self.subTest(tid=tid):
+                entry = f'{tid} ???( <unfinished ...>'
+                lines = [f'{tid} {prior}', entry, f'{tid} +++ {reap} +++']
+                discharged = []
+                with self.assertRaisesRegex(AuditError, r'audit inconclusive \(opaque record\)') as err:
+                    list(trace_events(lines, '/checkout', group_exit_unfinished=lambda *x: discharged.append(x)))
+                self.assertIn(entry, str(err.exception))
+                self.assertEqual(discharged, [])
 
     def test_opaque_entry_keeps_earlier_witness_precedence(self):
         for tail, form in (([], 'unpaired'), ([self.opaque_resume], 'paired')):
@@ -648,6 +665,66 @@ class PolicyTests(unittest.TestCase):
                           diagnostic_fd=err.fileno())
                 err.seek(0)
                 return rc, stdout.getvalue(), err.read()
+
+    def test_sort_uniq_null_statx_is_tolerated_and_counted(self):
+        # Reduced from SORT-UNIQ shard 3, run 49080734821. Its worker's
+        # last syscall displayed zero flags before its own SIGKILL reap.
+        record = '1 statx(0</dev/null>, NULL, AT_STATX_SYNC_AS_STAT, STATX_ALL <unfinished ...>) = ?'
+        start = '1 execve("/tmp/probe", ["probe"], 0x1) = 0\n'
+        rc, stdout, stderr = self.attempted_runtime_case(start + record)
+        self.assertEqual((rc, stderr), (0, ''))
+        self.assertEqual(stdout.count('CI_READ_AUDIT tolerated NULL statx: probe\t1\n'), 1)
+        self.assertIn('CI_READ_AUDIT runtime: 1 NULL statx records tolerated\n', stdout)
+
+    def test_null_statx_needs_decoded_zero_flags_and_trace_closure(self):
+        for flags in ('AT_EMPTY_PATH', 'AT_STATX_SYNC_AS_STAT|AT_EMPTY_PATH', '0x1000', '???', None):
+            with self.subTest(flags=flags):
+                args = '4</checkout/library/forbidden>, NULL'
+                if flags is not None:
+                    args += f', {flags}, STATX_ALL'
+                rc, stdout, stderr = self.attempted_runtime_case(f'1 statx({args} <unfinished ...>')
+                self.assertEqual(rc, 2, stderr)
+                self.assertIn('undecodable file argument: NULL', stderr)
+                self.assertNotIn('tolerated', stdout)
+        tolerated = []
+        with self.assertRaisesRegex(AuditError, 'missing reap record'):
+            list(trace_events(['1 statx(0</dev/null>, NULL, 0, STATX_ALL <unfinished ...>) = ?'],
+                              '/checkout', tolerated_null_statx=tolerated.append))
+        self.assertEqual(tolerated, [])
+
+    def test_completed_null_statx_checks_empty_path_and_counts_only_proven_no_path(self):
+        prefix = '1 statx(4</checkout/library/forbidden>, NULL, '
+        fields = ', STATX_ALL, {stx_mode=S_IFREG})'
+        rc, stdout, stderr = self.attempted_runtime_case(prefix + 'AT_EMPTY_PATH' + fields + ' = 0')
+        self.assertEqual(rc, 1, stderr)
+        self.assertIn('uncovered read: probe\tlibrary/forbidden\tstatx=ok', stderr)
+        self.assertNotIn('tolerated', stdout)
+        start = '1 execve("/tmp/probe", ["probe"], 0x1) = 0\n'
+        rc, stdout, stderr = self.attempted_runtime_case(start + prefix + '0' + fields + ' = -1 EFAULT')
+        self.assertEqual((rc, stderr), (0, ''))
+        self.assertIn('CI_READ_AUDIT runtime: 1 NULL statx records tolerated\n', stdout)
+        rc, stdout, stderr = self.attempted_runtime_case(start + prefix + '0' + fields + ' = 0')
+        self.assertEqual(rc, 2, stderr)
+        self.assertIn('undecodable file argument: NULL', stderr)
+        self.assertNotIn('tolerated', stdout)
+
+    def test_out_of_set_operand_is_checked_despite_another_operand_being_undecodable(self):
+        # The unresolved operand stays fatal. Assert the *policy finding* on
+        # the other one too, so a parser-only rejection can't pass this pin.
+        for ending, kind in ((' <unfinished ...>', 'attempted'), (') = -1 EFAULT', 'EFAULT')):
+            for unknown in ('NULL', '0x1234'):
+                for args in (f'{unknown}, "library/forbidden"', f'"library/forbidden", {unknown}'):
+                    with self.subTest(ending=ending, args=args), tempfile.TemporaryDirectory() as d:
+                        trace = Path(d) / 'probe-123.42'
+                        trace.write_text('1 execve("/tmp/probe", ["probe"], 0x1) = 0\n'
+                                         f'1 link({args}{ending}\n1 +++ killed by SIGKILL +++\n')
+                        findings = RuntimeFindings()
+                        with self.assertRaisesRegex(AuditError, f'undecodable file argument: {unknown}'):
+                            audit_trace(self.policy(), 'probe', 'probe', trace, '/checkout', findings, set())
+                        key = ('uncovered read', 'probe', 'library/forbidden')
+                        self.assertEqual(dict(findings), {key: {('link', kind)}})
+                        self.assertIn(('link', kind, '1', '/tmp/probe', (), None),
+                                      findings.provenance[key])
 
     def test_attempted_readlink_of_tracked_root_is_structural(self):
         rc, stdout, stderr = self.attempted_runtime_case('1 readlink("/checkout" <unfinished ...>')
