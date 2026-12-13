@@ -136,10 +136,9 @@ kept and False where it is dropped. Because `after_marks` also tests
 ```ken
 pub theorem dedup_sublist
       (a : Type) (eq : a → a → Bool) (xs : List a)
-    : ‖ (marked : List (Pair Bool a)) × (source : Equal
-          (List a)
-          (map (Pair Bool a) a (pair_snd Bool a) marked)
-          xs) × Equal
+    : ‖ (marked : List (Pair Bool a))
+      × (source : Equal (List a) (map (Pair Bool a) a (pair_snd Bool a) marked) xs)
+      × Equal
         (List a)
         (map (Pair Bool a) a (pair_snd Bool a) (filter (Pair Bool a) (pair_fst Bool a) marked))
         (dedup a eq xs) ‖ =
@@ -484,20 +483,7 @@ theorem covered_later
     elim_trunc
       (covered a eq x (Cons a p ys))
       (λwitness.
-        trunc_intro
-          (witness.1,
-            and_intro (list_elem a witness.1 (Cons a p ys)) (Equal Bool (eq x witness.1) True) (list_elem_later
-              a
-              witness.1
-              p
-              ys
-              (and_fst
-                (list_elem a witness.1 ys)
-                (Equal Bool (eq x witness.1) True)
-                witness.2)) (and_snd
-              (list_elem a witness.1 ys)
-              (Equal Bool (eq x witness.1) True)
-              witness.2)))
+        trunc_intro (witness.1, (list_elem_later a witness.1 p ys witness.2.1, witness.2.2)))
       cover
 
 theorem covered_head
@@ -508,12 +494,7 @@ theorem covered_head
       (ys : List a)
       (related : Equal Bool (eq x p) True)
     : covered a eq x (Cons a p ys) =
-  trunc_intro
-    (p,
-      and_intro (list_elem a p (Cons a p ys)) (Equal Bool (eq x p) True) (list_elem_head
-        a
-        p
-        ys) related)
+  trunc_intro (p, (list_elem_head a p ys, related))
 
 theorem dedup_covers_from
       (a : Type)
