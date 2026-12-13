@@ -23,8 +23,8 @@ use ken_runtime::boundary_resource_profile::{
     RuntimeResourceLimitsV2,
 };
 use ken_runtime::{
-    AggregateOwnershipMeetRefusalObservation, ClosureArgumentResponseRowObservation,
-    StaticFormalRunObservation,
+    AggregateOwnershipMeetRefusalObservation, BoundaryEnvironmentOwnerRefusalObservation,
+    ClosureArgumentResponseRowObservation, StaticFormalRunObservation,
 };
 
 const LSCA_REFUSAL: &str = concat!(
@@ -132,6 +132,8 @@ struct Observed {
     rows: Vec<ClosureArgumentResponseRowObservation>,
     /// The meet guard's refusals; observed only under `meet_companion`.
     meet_refusals: Vec<AggregateOwnershipMeetRefusalObservation>,
+    /// Boundary closure environment reads refused for a replaced declaration.
+    environment_refusals: Vec<BoundaryEnvironmentOwnerRefusalObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -164,17 +166,19 @@ fn build_source_with(
             .stack_size(256 * 1024 * 1024)
             .spawn_scoped(scope, || {
                 let run = || {
-                    ken_runtime::with_static_formal_run_observations(|| {
-                        ken_runtime::with_closure_argument_response_row_observations(|| {
-                            ken_runtime::with_closure_argument_owner_refusal_families(|| {
-                                ken_cli::build_native_program_with_roots(
-                                    source,
-                                    ken_cli::SourceFormat::Ken,
-                                    &roots,
-                                    "native-program",
-                                    artifacts.path(),
-                                    profile(),
-                                )
+                    ken_runtime::with_boundary_environment_owner_refusal_observations(|| {
+                        ken_runtime::with_static_formal_run_observations(|| {
+                            ken_runtime::with_closure_argument_response_row_observations(|| {
+                                ken_runtime::with_closure_argument_owner_refusal_families(|| {
+                                    ken_cli::build_native_program_with_roots(
+                                        source,
+                                        ken_cli::SourceFormat::Ken,
+                                        &roots,
+                                        "native-program",
+                                        artifacts.path(),
+                                        profile(),
+                                    )
+                                })
                             })
                         })
                     })
@@ -188,11 +192,12 @@ fn build_source_with(
                         (run(), Vec::new())
                     }
                 };
-                let ((((built, families), rows), runs), meet_refusals) = if suppress_reissue {
-                    ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
-                } else {
-                    windowed()
-                };
+                let (((((built, families), rows), runs), environment_refusals), meet_refusals) =
+                    if suppress_reissue {
+                        ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
+                    } else {
+                        windowed()
+                    };
                 let refusal = match built {
                     Ok(_) => panic!("{example}: the native build was expected to refuse"),
                     Err(error) => error.to_string(),
@@ -202,7 +207,14 @@ fn build_source_with(
                     0,
                     "{example}: a refused build leaves no artifact"
                 );
-                Observed { refusal, families, runs, rows, meet_refusals }
+                Observed {
+                    refusal,
+                    families,
+                    runs,
+                    rows,
+                    meet_refusals,
+                    environment_refusals,
+                }
             })
             .unwrap()
             .join()
@@ -654,17 +666,25 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
 
 // Transition sentinel, named for carried-recursor eligibility (Architect
 // evt_13rrr4vzeqc5b slice (c)); it moves when carried recursors relate to
-// per-specialization copies of the body they outline. MEASURED: the refusal
-// and the families recorded while the one-specialization fixture builds.
-// CLAIMED: no family this slice closes refuses, and pending-call admission
-// admits the single copy, so the first refusal is carried-recursor eligibility
-// (`install_carried_recursors` -> `owner_keyed_facts_at` ->
-// `boundary_closure_crossing_environment`), which reads an aggregate-ownership
-// BoundaryClosureEnvironment row under the replaced declaration's own owner and
-// records it under the recursive-residual label. THE GAP: the label is shared
-// with the owner validator's recursive-residual family, and the row's owner and
-// seat are not observed here; no unit body is defined, so native lowering of
-// the specialization is not exercised.
+// per-specialization copies of the body they outline. MEASURED: the refusal,
+// the families recorded while the one-specialization fixture builds, and every
+// boundary closure environment read refused for a replaced declaration, with
+// the readers it propagated through, the row's owner and seat, and the
+// replaced declaration at its root. CLAIMED: no family this slice closes
+// refuses, and pending-call admission admits the single copy, so the first
+// refusal is carried-recursor eligibility: `carried_recursor_ineligibility` ->
+// `owner_keyed_facts_at` -> `boundary_closure_crossing_environment`, reading an
+// aggregate-ownership BoundaryClosureEnvironment row whose owner is the
+// replaced declaration itself, `Predeclared(6)`, at seat 966. The replaced
+// declaration is checked against the one the static formal runs and response
+// rows name, so the owner is related to the specialization, not only pinned
+// by number. THE GAP: the owner and seat numbers are this fixture's planned
+// identities (evt_13rrr4vzeqc5b); an elaboration change that renumbers them
+// moves this pin without moving the wall, and its reviewer re-derives them
+// from the relational assertions. The family label is shared with the owner
+// validator's recursive-residual family; the reader chain distinguishes them.
+// No unit body is defined, so native lowering of the specialization is not
+// exercised.
 // CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
 // m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
 // on this row before landing.
@@ -682,5 +702,46 @@ fn one_specialization_bracket_refuses_at_carried_recursor_eligibility() {
         [CARRIED_RECURSOR_READER_FAMILY],
         "{label}: refusing families {:?}",
         observed.families
+    );
+    let [refusal] = observed.environment_refusals.as_slice() else {
+        panic!(
+            "{label}: expected one refused boundary environment read, saw {:?}",
+            observed.environment_refusals
+        );
+    };
+    assert_eq!(
+        refusal.readers,
+        [
+            "boundary_closure_crossing_environment",
+            "owner_keyed_facts_at",
+            "carried_recursor_ineligibility",
+        ],
+        "{label}: {refusal:?}"
+    );
+    let replaced: std::collections::BTreeSet<u32> = observed
+        .runs
+        .iter()
+        .map(|run| run.source_owner)
+        .chain(
+            observed
+                .rows
+                .iter()
+                .filter_map(|row| row.root_replaced_owner),
+        )
+        .collect();
+    assert_eq!(
+        replaced,
+        std::collections::BTreeSet::from([refusal.replaced_owner]),
+        "{label}: the refused row's replaced declaration is not the one the specialization replaces: {refusal:?}"
+    );
+    assert_eq!(
+        refusal.predeclared_owner,
+        Some(refusal.replaced_owner),
+        "{label}: the row is not owned by the replaced declaration itself: {refusal:?}"
+    );
+    assert_eq!(
+        (refusal.predeclared_owner, refusal.seat),
+        (Some(6), 966),
+        "{label}: {refusal:?}"
     );
 }

@@ -4911,7 +4911,14 @@ impl StaticTransitionPlan<'_> {
         // continuation side's own refusal for a proof the replaced owner still
         // emits; every other read of a replaced owner refuses here.
         let replaced_owner = match self.continuation_emission_root(owner)? {
-            ContinuationEmissionOwner::Predeclared(id) => self.excluded_closure_argument_owner(id)?,
+            ContinuationEmissionOwner::Predeclared(id) => {
+                let refusal = self.excluded_closure_argument_owner(id)?;
+                #[cfg(feature = "px8-ds-test-support")]
+                if refusal.is_some() {
+                    super::closure_arguments::record_boundary_environment_owner_refusal(owner, id, seat);
+                }
+                refusal
+            }
             ContinuationEmissionOwner::Fusion(_) | ContinuationEmissionOwner::ClosureArgument(_) => None,
             ContinuationEmissionOwner::Specialization(_) => {
                 return Err(planner_error("a continuation emission root is a generated context"));

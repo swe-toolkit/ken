@@ -28,6 +28,7 @@ pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFam
 #[cfg(feature = "px8-ds-test-support")]
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,
+    with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
     with_suppressed_closure_argument_continuation_reissue,
     with_aggregate_ownership_meet_root_companion,
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,

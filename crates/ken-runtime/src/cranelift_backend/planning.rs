@@ -59,6 +59,7 @@ pub use static_transition::{
     ProducerAlternativeReaderNegativeObservation,
     with_pending_checked_ret_sink_applications,
     with_closure_argument_owner_refusal_families,
+    with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
     with_suppressed_closure_argument_continuation_reissue,
     with_aggregate_ownership_meet_root_companion,
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,

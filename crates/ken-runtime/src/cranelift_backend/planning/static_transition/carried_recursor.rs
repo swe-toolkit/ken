@@ -65,7 +65,15 @@ impl StaticTransitionPlan<'_> {
         key: CarriedRecursorKey,
     ) -> Result<Option<CarriedRecursorIneligibility>, CraneliftBackendError> {
         for origin in self.carried_recursor_origins(key)? {
-            if let Some((family, owner)) = self.owner_keyed_facts_at(origin)?.next() {
+            let facts = self.owner_keyed_facts_at(origin);
+            #[cfg(feature = "px8-ds-test-support")]
+            if facts.is_err() {
+                super::closure_arguments::extend_boundary_environment_owner_refusal(
+                    "owner_keyed_facts_at",
+                    "carried_recursor_ineligibility",
+                );
+            }
+            if let Some((family, owner)) = facts?.next() {
                 return Ok(Some(CarriedRecursorIneligibility::OwnerKeyedFactNotIssuedForUnit {
                     origin, family, owner,
                 }));

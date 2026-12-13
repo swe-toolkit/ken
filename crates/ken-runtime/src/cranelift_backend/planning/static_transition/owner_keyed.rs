@@ -274,10 +274,15 @@ impl StaticTransitionPlan<'_> {
             }
             match role {
                 SynthesizedAggregateRole::BoundaryClosureEnvironment => {
-                    if self
-                        .boundary_closure_crossing_environment(owner, seat)?
-                        .is_some()
-                    {
+                    let environment = self.boundary_closure_crossing_environment(owner, seat);
+                    #[cfg(feature = "px8-ds-test-support")]
+                    if environment.is_err() {
+                        super::closure_arguments::extend_boundary_environment_owner_refusal(
+                            "boundary_closure_crossing_environment",
+                            "owner_keyed_facts_at",
+                        );
+                    }
+                    if environment?.is_some() {
                         add(seat, F::BoundaryClosureEnvironment, owner);
                     }
                 }

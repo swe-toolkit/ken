@@ -2048,7 +2048,7 @@ pub(in crate::cranelift_backend) fn set_d3b_consumer_mutation(mutation: D3bConsu
     D3B_CONSUMER_APPLIED.with(|cell| cell.set(0));
 }
 
-#[cfg(feature = "px8-ds-test-support")]
+#[cfg(feature = "casl-closure-argument-lexical-shift")]
 thread_local! {
     static CASL_LEXICAL_INDEX_SHIFT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
@@ -2058,7 +2058,7 @@ thread_local! {
 /// `verify_current_lexical_availability` revalidates it. Returns the
 /// operation's result and how many times the shift was applied, so a row can
 /// prove the mutation reached the consumer before it reads the refusal.
-#[cfg(feature = "px8-ds-test-support")]
+#[cfg(feature = "casl-closure-argument-lexical-shift")]
 pub fn with_closure_argument_lexical_index_shift<T>(operation: impl FnOnce() -> T) -> (T, usize) {
     CASL_LEXICAL_INDEX_SHIFT.with(|cell| {
         assert!(cell.get().is_none(), "lexical index shift windows cannot nest");
@@ -2070,12 +2070,12 @@ pub fn with_closure_argument_lexical_index_shift<T>(operation: impl FnOnce() -> 
     (result, applied)
 }
 
-#[cfg(feature = "px8-ds-test-support")]
+#[cfg(feature = "casl-closure-argument-lexical-shift")]
 pub(in crate::cranelift_backend) fn casl_shift_closure_argument_lexical_index() -> bool {
     CASL_LEXICAL_INDEX_SHIFT.with(|cell| cell.get().is_some())
 }
 
-#[cfg(feature = "px8-ds-test-support")]
+#[cfg(feature = "casl-closure-argument-lexical-shift")]
 pub(in crate::cranelift_backend) fn record_casl_closure_argument_lexical_shift() {
     CASL_LEXICAL_INDEX_SHIFT.with(|cell| cell.set(cell.get().map(|count| count + 1)));
 }

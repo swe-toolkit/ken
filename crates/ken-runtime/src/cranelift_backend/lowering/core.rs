@@ -11130,7 +11130,7 @@ impl<'a> Lowering<'a> {
                 // m4 (CASL AC-2): shift the index this consumer indexes with,
                 // between the claim and its revalidation, so the revalidation
                 // must refuse it. The counter proves the mutation fired.
-                #[cfg(feature = "px8-ds-test-support")]
+                #[cfg(feature = "casl-closure-argument-lexical-shift")]
                 let nearest_alias_index = if crate::cranelift_backend::lowering::casl_shift_closure_argument_lexical_index() {
                     crate::cranelift_backend::lowering::record_casl_closure_argument_lexical_shift();
                     nearest_alias_index.wrapping_add(1)

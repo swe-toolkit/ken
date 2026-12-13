@@ -315,6 +315,80 @@ pub(in crate::cranelift_backend) fn record_closure_argument_owner_refusal(family
     });
 }
 
+/// One read of a boundary closure environment refused because its row's
+/// emission root is a declaration that closure-argument specializations
+/// replace: the readers the refusal propagated through, innermost first, the
+/// row's own owner and seat, and the replaced declaration at its root.
+#[cfg(feature = "px8-ds-test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BoundaryEnvironmentOwnerRefusalObservation {
+    pub readers: Vec<&'static str>,
+    /// `Some(id)` when the row's owner is `Predeclared(id)` itself.
+    pub predeclared_owner: Option<u32>,
+    /// The replaced declaration at the row owner's emission root.
+    pub replaced_owner: u32,
+    pub seat: u32,
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+thread_local! {
+    static BOUNDARY_ENVIRONMENT_OWNER_REFUSALS: std::cell::RefCell<Option<Vec<BoundaryEnvironmentOwnerRefusalObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `operation` and return every boundary closure environment read refused
+/// for a replaced declaration inside it, in order.
+#[cfg(feature = "px8-ds-test-support")]
+pub fn with_boundary_environment_owner_refusal_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<BoundaryEnvironmentOwnerRefusalObservation>) {
+    BOUNDARY_ENVIRONMENT_OWNER_REFUSALS.with(|slot| {
+        assert!(slot.borrow().is_none(), "boundary environment refusal windows cannot nest");
+        *slot.borrow_mut() = Some(Vec::new());
+    });
+    let result = operation();
+    let rows = BOUNDARY_ENVIRONMENT_OWNER_REFUSALS
+        .with(|slot| slot.borrow_mut().take().expect("boundary environment refusal window"));
+    (result, rows)
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) fn record_boundary_environment_owner_refusal(
+    owner: ContinuationEmissionOwner,
+    replaced_owner: PredeclaredFunctionId,
+    seat: StaticOriginId,
+) {
+    BOUNDARY_ENVIRONMENT_OWNER_REFUSALS.with(|slot| {
+        if let Some(rows) = slot.borrow_mut().as_mut() {
+            rows.push(BoundaryEnvironmentOwnerRefusalObservation {
+                readers: vec!["boundary_closure_crossing_environment"],
+                predeclared_owner: match owner {
+                    ContinuationEmissionOwner::Predeclared(id) => Some(id.0),
+                    _ => None,
+                },
+                replaced_owner: replaced_owner.0,
+                seat: seat.observation_ordinal(),
+            });
+        }
+    });
+}
+
+/// `reader` propagated a refusal its callee `inner` raised: extend the latest
+/// observation only when `inner` is its outermost reader so far.
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) fn extend_boundary_environment_owner_refusal(
+    inner: &'static str,
+    reader: &'static str,
+) {
+    BOUNDARY_ENVIRONMENT_OWNER_REFUSALS.with(|slot| {
+        if let Some(latest) = slot.borrow_mut().as_mut().and_then(|rows| rows.last_mut()) {
+            if latest.readers.last() == Some(&inner) {
+                latest.readers.push(reader);
+            }
+        }
+    });
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct StaticClosureKey {
     closure_origin: StaticOriginId,
