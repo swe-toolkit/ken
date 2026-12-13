@@ -64,7 +64,7 @@ fn ac2_tree_size_uses_both_ihs_and_computes_right_value() {
         .elaborate_decl("const result : Nat = size t3")
         .expect("size t3 should elaborate");
 
-    let mut store = ken_interp::eval::EvalStore::new();
+    let mut store = ken_interp::eval::EvalStore::for_prelude(&env.prelude_env);
     for (nid, v) in &env.num_values {
         if let ken_elaborator::NumericLitVal::Int(n) = v {
             store
@@ -82,14 +82,9 @@ fn ac2_tree_size_uses_both_ihs_and_computes_right_value() {
 
     // Walk the Suc-chain to a plain count.
     fn nat_count(env: &ken_elaborator::ElabEnv, v: &ken_interp::eval::EvalVal) -> u64 {
-        use ken_interp::eval::EvalVal;
-        match v {
-            EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id && args.is_empty() => 0,
-            EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-                1 + nat_count(env, &args[0])
-            }
-            other => panic!("expected a Nat Ctor chain, got {other:?}"),
-        }
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(v)
+            .unwrap_or_else(|| panic!("expected a ground Nat, got {v:?}"))
     }
     assert_eq!(nat_count(&env, &v), 3, "size of the 3-node tree must be 3, not a wrong-but-flat value");
 }

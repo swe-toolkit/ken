@@ -311,7 +311,7 @@ fn lit_to_eval(v: &NumericLitVal, mkdecimalpair_id: GlobalId) -> EvalVal {
 /// The interpreter store a program run gets: literal values, and the list
 /// constructors the String/List Char views build with.
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, v) in &env.num_values {
         store

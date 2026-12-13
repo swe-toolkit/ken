@@ -209,7 +209,7 @@ fn interpreter_evaluates_real_elaborated_intlit() {
         .transparent_body(id)
         .expect("const binding must be transparent");
 
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.prelude_env);
     // Deliberately do NOT populate store.num_values — if eval() still
     // depended on the side table for this term, it would degrade to
     // Neutral instead of the real value.

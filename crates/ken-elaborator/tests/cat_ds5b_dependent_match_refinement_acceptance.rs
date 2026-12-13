@@ -388,7 +388,7 @@ fn two_vector_zip_recursive_step_convoy_fixture() {
         .transparent_body(expected_id)
         .expect("const binding must be transparent");
 
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.prelude_env);
     let result = ken_interp::eval(&[], &result_body, &env.env, &mut store);
     let expected = ken_interp::eval(&[], &expected_body, &env.env, &mut store);
 
@@ -433,7 +433,7 @@ fn assert_primitive_type_convoy(type_name: &str, element: &str) {
         .expect("closed primitive-type vector checks");
     let (_, result_body) = env.env.transparent_body(result_id).expect("checked result");
     let (_, expected_body) = env.env.transparent_body(expected_id).expect("checked expected");
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.prelude_env);
     let result = ken_interp::eval(&[], &result_body, &env.env, &mut store);
     let expected = ken_interp::eval(&[], &expected_body, &env.env, &mut store);
     assert!(

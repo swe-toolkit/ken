@@ -95,7 +95,7 @@ fn ac2_runstate_next_post_increment_through_real_interp() {
         &[coproduct_ty.clone(), resp_ty.clone(), nat_ty.clone(), nat_ty.clone(), get_call, outer_cont],
     );
 
-    let mut store = ken_interp::eval::EvalStore::new();
+    let mut store = ken_interp::eval::EvalStore::for_prelude(&env.prelude_env);
     let val = ken_interp::eval::eval(&[], &next_body, &env.env, &mut store);
 
     // Since F = Empty (no other effects), `next` never performs an unhandled
@@ -114,15 +114,7 @@ fn ac2_runstate_next_post_increment_through_real_interp() {
     let full_term = Term::app(run_state_app, next_body.clone());
     let result = ken_interp::eval::eval(&[], &full_term, &env.env, &mut store);
 
-    fn nat_count(env: &GlobalEnv, v: &ken_interp::eval::EvalVal, zero_id: GlobalId, suc_id: GlobalId) -> u64 {
-        use ken_interp::eval::EvalVal;
-        let _ = env;
-        match v {
-            EvalVal::Ctor { id, args, .. } if *id == zero_id && args.is_empty() => 0,
-            EvalVal::Ctor { id, args, .. } if *id == suc_id && args.len() == 1 => 1 + nat_count(env, &args[0], zero_id, suc_id),
-            other => panic!("expected a Nat Ctor chain, got {other:?}"),
-        }
-    }
+    let nat = ken_interp::eval::CheckedNatIds::from_prelude(&p);
 
     // `run_state`'s codomain is `ITree F RespF (Sigma A S)` — since `F = Empty`
     // is uninhabited, the ONLY possible value is `Ret (Pair result state)`
@@ -136,8 +128,8 @@ fn ac2_runstate_next_post_increment_through_real_interp() {
     };
     match pair {
         ken_interp::eval::EvalVal::Pair { fst, snd, .. } => {
-            let result_val = nat_count(&env.env, &fst, p.zero_id, p.suc_id);
-            let final_state = nat_count(&env.env, &snd, p.zero_id, p.suc_id);
+            let result_val = nat.count(&fst).expect("ground Nat");
+            let final_state = nat.count(&snd).expect("ground Nat");
             assert_eq!(result_val, 0, "AC2: result must be the OLD (pre-increment) value");
             assert_eq!(final_state, 1, "AC2: final state must be incremented");
         }

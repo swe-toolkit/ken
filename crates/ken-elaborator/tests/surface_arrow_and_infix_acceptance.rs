@@ -17,7 +17,7 @@ fn fresh_env() -> ElabEnv {
 
 fn eval_int_decl(env: &mut ElabEnv, src: &str) -> i128 {
     let id = env.elaborate_decl(src).expect("decl should elaborate");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (nid, v) in &env.num_values {
         if let ken_elaborator::NumericLitVal::Int(n) = v {
             store

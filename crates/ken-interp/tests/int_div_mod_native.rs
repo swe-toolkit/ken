@@ -136,7 +136,7 @@ fn assert_zero_fault(symbol: &'static str, a: EvalVal, zero: EvalVal) {
 #[test]
 fn zero_divisors_fault_in_both_primitive_and_registered_core_paths() {
     let elab = ElabEnv::new().expect("numeric prelude");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elab.prelude_env);
     for symbol in ["div_int", "mod_int"] {
         assert_zero_fault(symbol, EvalVal::Int(7), EvalVal::Int(0));
         assert_zero_fault(
@@ -157,7 +157,7 @@ fn zero_divisors_fault_in_both_primitive_and_registered_core_paths() {
 #[test]
 fn nonzero_core_calls_evaluate_and_wrong_operand_shapes_do_not_fabricate_ints() {
     let elab = ElabEnv::new().expect("numeric prelude");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elab.prelude_env);
     for (symbol, a, b, expected) in [("div_int", -7, 2, -3), ("mod_int", -7, 3, -1)] {
         let term = call(elab.globals[symbol], a.into(), b.into());
         assert_eq!(

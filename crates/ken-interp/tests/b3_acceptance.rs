@@ -295,7 +295,7 @@ fn trusted_base_set(env: &GlobalEnv) -> BTreeSet<GlobalId> {
 fn sigma_event_concretizes_sigma_member() {
     let mut env = GlobalEnv::new();
     let it = mk_itree(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
 
     let events = run_two_effect_tree("space_a", &mut store, &env, &it);
 
@@ -354,7 +354,7 @@ fn no_event_outside_perform_point() {
 
     // K=0: Ret only → 0 events
     {
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let ret_tree = eval(
             &[],
             &mk_ret(Term::Type(Level::zero()), it.ret_id),
@@ -378,7 +378,7 @@ fn no_event_outside_perform_point() {
 
     // K=1: single Vis → exactly 1 event
     {
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let tree_term = mk_vis(
             op1_term(),
             Term::Lam(
@@ -405,7 +405,7 @@ fn no_event_outside_perform_point() {
 
     // K=2: two Vis nodes → exactly 2 events; sequence positions 0,1 (no gaps)
     {
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let events = run_two_effect_tree("space", &mut store, &env, &it);
         assert_eq!(
             events.len(),
@@ -440,14 +440,14 @@ fn correlated_events_link_uncorrelated_dont() {
 
     // Space A: 2 events — event[0] local (no provenance), event[1] send (provenance)
     let mut events_a = {
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         run_two_effect_tree("space_a", &mut store, &env, &it)
     };
     events_a[1].message_provenance = Some(prov.clone());
 
     // Space B: 1 receive event (provenance = same prov, links to A's send)
     let events_b = {
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::without_checked_nat();
         let tree_term = mk_vis(
             op2_term(),
             Term::Lam(
@@ -529,7 +529,7 @@ fn correlated_events_link_uncorrelated_dont() {
 fn q_p_assertion_points_project_from_export() {
     let mut env = GlobalEnv::new();
     let it = mk_itree(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
     let events = run_two_effect_tree("space", &mut store, &env, &it);
 
     // phi = Ω₀ → Ω₀ (dischargeable proposition)
@@ -658,7 +658,7 @@ fn q_p_assertion_points_project_from_export() {
 fn monitor_changes_when_t_changes() {
     let mut env = GlobalEnv::new();
     let it = mk_itree(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
     let events = run_two_effect_tree("space", &mut store, &env, &it);
 
     // Export1: one T obligation (delegated temporal)
@@ -737,7 +737,7 @@ fn monitor_changes_when_t_changes() {
 fn monitor_verdict_never_promoted_to_proved() {
     let mut env = GlobalEnv::new();
     let it = mk_itree(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
     let events = run_two_effect_tree("space", &mut store, &env, &it);
 
     // B1 export with one delegated T, no Q/P
@@ -810,7 +810,7 @@ fn monitor_verdict_never_promoted_to_proved() {
 fn trace_events_are_checked_against_the_one_b1_alphabet() {
     let mut env = GlobalEnv::new();
     let it = mk_itree(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
     let events = run_two_effect_tree("space", &mut store, &env, &it);
     let export = emit_export(
         "prog",
@@ -873,7 +873,7 @@ proc target (_value : Unit)
 
     let mut env = GlobalEnv::new();
     let it = mk_itree(&mut env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
     let mut event = run_two_effect_tree("space", &mut store, &env, &it)
         .into_iter()
         .next()

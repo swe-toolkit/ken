@@ -25,7 +25,12 @@ fn checked_bool(env: &ElabEnv, name: &str) -> bool {
     let Some(Decl::Transparent { body, .. }) = env.env.lookup(id) else {
         panic!("{name} must have a checked transparent body");
     };
-    match eval(&[], body, &env.env, &mut EvalStore::new()) {
+    match eval(
+        &[],
+        body,
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    ) {
         EvalVal::Ctor { id, args, .. } if id == env.numeric_env.bool_true_id && args.is_empty() => {
             true
         }

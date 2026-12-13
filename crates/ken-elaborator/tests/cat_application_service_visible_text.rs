@@ -87,7 +87,7 @@ fn on_stated_stack(body: impl FnOnce() + Send + 'static) {
 }
 
 fn store_for(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (id, literal) in &env.num_values {
         let value = match literal {
             NumericLitVal::Int(n) => EvalVal::from(n.clone()),

@@ -23,13 +23,12 @@ fn eval_global(env: &ElabEnv, store: &mut EvalStore, name: &str) -> EvalVal {
 }
 
 fn nat_count(env: &ElabEnv, value: &EvalVal) -> usize {
-    match value {
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id && args.is_empty() => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-            1 + nat_count(env, &args[0])
-        }
-        other => panic!("expected Nat, got {other:?}"),
-    }
+    usize::try_from(
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(value)
+            .unwrap_or_else(|| panic!("expected a ground Nat, got {value:?}")),
+    )
+    .expect("Nat magnitude fits usize")
 }
 
 /// Promise class: durable invariant.
@@ -146,7 +145,7 @@ const honest_pure_empty : DecoderResult (List Bool) Nat Bool =
     let after_fixture: BTreeSet<_> = env.env.trusted_base().into_iter().collect();
     assert_eq!(after_decoder, after_fixture, "fixture adds no trust");
 
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (name, expected) in [
         ("remaining_zero", 0),
         ("remaining_one", 1),

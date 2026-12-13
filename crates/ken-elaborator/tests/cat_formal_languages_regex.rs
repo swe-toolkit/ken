@@ -27,8 +27,13 @@ fn checked_bool(env: &ElabEnv, name: &str) -> bool {
     let Some(Decl::Transparent { ty, body, .. }) = env.env.lookup(id) else {
         panic!("{name} must have a kernel-checked transparent body");
     };
-    match eval_checked(body, ty, &env.env, &mut EvalStore::new())
-        .expect("kernel-classified erasure plan for a checked transparent body")
+    match eval_checked(
+        body,
+        ty,
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    )
+    .expect("kernel-classified erasure plan for a checked transparent body")
     {
         EvalVal::Ctor { id, args, .. } if id == env.numeric_env.bool_true_id && args.is_empty() => {
             true
@@ -500,11 +505,16 @@ fn seven_regex_seed_cases_match_the_independent_evidence() {
         panic!("d_same must have a kernel-checked transparent body");
     };
     assert!(matches!(
-        eval(&[], body, &env.env, &mut EvalStore::new()),
+        eval(
+            &[],
+            body,
+            &env.env,
+            &mut EvalStore::for_prelude(&env.prelude_env)
+        ),
         EvalVal::Neutral
     ));
     assert!(matches!(
-        eval_checked(body, ty, &env.env, &mut EvalStore::new())
+        eval_checked(body, ty, &env.env, &mut EvalStore::for_prelude(&env.prelude_env))
             .expect("the same checked d_same body has a kernel-classified plan"),
         EvalVal::Ctor { id, ref args, .. }
             if id == env.numeric_env.bool_true_id && args.is_empty()

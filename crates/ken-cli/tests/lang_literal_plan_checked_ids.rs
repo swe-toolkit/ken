@@ -213,7 +213,7 @@ fn evaluate_nat(env: &mut ElabEnv, source: &str) -> usize {
     let Some(Decl::Transparent { body, ty, .. }) = env.env.lookup(id) else {
         panic!("expected transparent checked observation")
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,
@@ -235,11 +235,11 @@ fn evaluate_nat(env: &mut ElabEnv, source: &str) -> usize {
         eval_checked(body, ty, &env.env, &mut store).expect("typed literal match must evaluate");
     let mut count = 0;
     loop {
-        match value {
-            EvalVal::Ctor { id, args, .. } if id == env.prelude_env.zero_id && args.is_empty() => {
+        match ken_interp::eval::ctor_view(&value, store.checked_nat_ids()) {
+            Some((id, args)) if id == env.prelude_env.zero_id && args.is_empty() => {
                 return count;
             }
-            EvalVal::Ctor { id, args, .. } if id == env.prelude_env.suc_id && args.len() == 1 => {
+            Some((id, args)) if id == env.prelude_env.suc_id && args.len() == 1 => {
                 count += 1;
                 value = args[0].clone();
             }

@@ -62,7 +62,7 @@ fn real_buffer_bracket_exposes_ordered_target_bindings() {
         inr_id: env.globals["Coproduct.InR"],
     };
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let tree = action(&env, &mut store);
     let mut host = PosixHost::new_at(root);
     let observation = ken_interp::run_io_effect_observation(

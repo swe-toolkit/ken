@@ -176,7 +176,7 @@ mod tests {
     }
 
     fn mk_store() -> EvalStore {
-        EvalStore::new()
+        EvalStore::without_checked_nat()
     }
 
     // ── CAN1 — canonicity ──────────────────────────────────────────────────────
@@ -1991,7 +1991,7 @@ mod eff_tests {
     }
 
     fn mk_store() -> EvalStore {
-        EvalStore::new()
+        EvalStore::without_checked_nat()
     }
 
     /// `Ret val_term` as a closed core Term (0-param ITree).
@@ -2969,7 +2969,7 @@ mod console_io_tests {
     }
 
     fn mk_store() -> EvalStore {
-        EvalStore::new()
+        EvalStore::without_checked_nat()
     }
 
     // Helpers for building closed ITree terms (0-param).

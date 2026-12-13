@@ -513,7 +513,7 @@ fn interpreter_view_and_codes_use_the_kernel_checked_payload() {
         .1
         .clone();
     let expected = scalars(&env, &literal);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,

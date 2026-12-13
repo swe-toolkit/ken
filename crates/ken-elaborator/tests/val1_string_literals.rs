@@ -14,7 +14,7 @@ use ken_interp::eval::{EvalStore, EvalVal};
 use ken_kernel::{Decl, GlobalId};
 
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, v) in &env.num_values {
         store

@@ -14,7 +14,7 @@ fn erased_body_cache_does_not_survive_checked_rollback_and_id_reuse() {
     // THE GAP: this observes one Int constant and public eval entry; unwind
     // cleanup and nested evaluation share the scoped-cache implementation.
     let mut env = ElabEnv::new().expect("prelude admits");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mark = ken_kernel::env_mark(&env.env);
     env.elaborate_decl("const seven_or_eight : Int = 7")
         .expect("first declaration admits");

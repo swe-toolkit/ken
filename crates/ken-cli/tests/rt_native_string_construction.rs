@@ -81,7 +81,7 @@ fn interpreter_chars(chars: &[i64]) -> EvalVal {
             "const rt_string_ingress : String = list_char_to_string {list}"
         ))
         .expect("the actual List Char expression checks");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,
@@ -91,7 +91,7 @@ fn interpreter_chars(chars: &[i64]) -> EvalVal {
 
 fn interpreter_bytes(bytes: &[u8]) -> EvalVal {
     let env = ElabEnv::new().expect("interpreter prelude");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let decoded = prim_reduce_elaborated(
         "bytes_decode",
         &[EvalVal::Bytes(bytes.to_vec())],

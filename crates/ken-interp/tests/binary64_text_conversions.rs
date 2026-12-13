@@ -32,10 +32,9 @@ struct Seam {
 
 impl Seam {
     fn new() -> Self {
-        Self {
-            env: ken_elaborator::ElabEnv::new().expect("base env"),
-            store: EvalStore::new(),
-        }
+        let env = ken_elaborator::ElabEnv::new().expect("base env");
+        let store = EvalStore::for_prelude(&env.prelude_env);
+        Self { env, store }
     }
 
     /// `Option` payload of a registered primitive's result, checking that

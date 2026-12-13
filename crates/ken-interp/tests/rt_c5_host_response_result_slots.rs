@@ -41,7 +41,7 @@ impl Fixture {
             inl_id: elab.prelude_env.inl_id,
             inr_id: elab.prelude_env.inr_id,
         };
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&elab.prelude_env);
         for (id, literal) in &elab.num_values {
             use ken_elaborator::NumericLitVal;
             let val = match literal {

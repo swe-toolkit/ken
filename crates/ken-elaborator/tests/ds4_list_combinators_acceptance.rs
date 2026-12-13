@@ -132,20 +132,22 @@ fn ds4_owner_examples(examples: &[(&str, &[&str])]) -> (ElabEnv, BTreeMap<String
 
 fn checked_nat(env: &ElabEnv, id: GlobalId) -> u64 {
     fn count(env: &ElabEnv, value: &EvalVal) -> u64 {
-        match value {
-            EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id && args.is_empty() => {
-                0
-            }
-            EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-                1 + count(env, &args[0])
-            }
-            other => panic!("expected a Nat constructor chain, got {other:?}"),
-        }
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(value)
+            .unwrap_or_else(|| panic!("expected a ground Nat, got {value:?}"))
     }
     let Some(Decl::Transparent { body, .. }) = env.env.lookup(id) else {
         panic!("checked Nat example must be transparent");
     };
-    count(env, &eval(&[], body, &env.env, &mut EvalStore::new()))
+    count(
+        env,
+        &eval(
+            &[],
+            body,
+            &env.env,
+            &mut EvalStore::for_prelude(&env.prelude_env),
+        ),
+    )
 }
 
 #[test]

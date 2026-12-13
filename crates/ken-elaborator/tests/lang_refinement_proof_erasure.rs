@@ -131,7 +131,7 @@ fn subset_pair_with_open_proof_is_only_its_carrier() {
         observed(&native_body(&package, &target, &[target.clone()])),
         RuntimeObservation::Returned(RuntimeGroundValue::Int(7.into()))
     );
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     assert!(matches!(
         eval_checked(&pair, &sigma, &elaborated.env, &mut store).expect("interpreter classifies"),
         EvalVal::Int(7)
@@ -279,7 +279,7 @@ fn omega_let_binder_is_erased_without_a_runtime_binding() {
         observed(&lowered),
         RuntimeObservation::Returned(RuntimeGroundValue::Int(9.into()))
     );
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     assert!(matches!(
         eval_checked(&body, &int_ty, &elaborated.env, &mut store)
             .expect("interpreter evaluates the checked Let"),
@@ -340,7 +340,7 @@ fn omega_let_erasure_preserves_outer_runtime_variable() {
         RuntimeObservation::Returned(RuntimeGroundValue::Int(7.into())),
         "outer x survives native Let-binder remapping"
     );
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     assert!(matches!(
         eval_checked(&call, &int_ty, &elaborated.env, &mut store)
             .expect("interpreter evaluates the checked open-context Let"),
@@ -382,7 +382,7 @@ fn relevant_sigma_pair_keeps_both_components() {
             ]
         })
     );
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     let result =
         eval_checked(&pair, &sigma, &elaborated.env, &mut store).expect("typed interpreter");
     assert!(
@@ -457,7 +457,7 @@ fn relevant_sigma_pair_keeps_both_components() {
         "a computational codomain retains its Σ pair"
     );
     assert_eq!(plan.erased_subterms, BTreeSet::from([1]));
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     let result = eval_checked(&proof_pair, &proof_sigma, &elaborated.env, &mut store)
         .expect("interpreter retains proof-first relevant pair");
     assert!(
@@ -624,7 +624,7 @@ fn relevant_sigma_second_projection_from_a_checked_variable_keeps_its_field() {
         )),
         RuntimeObservation::Returned(RuntimeGroundValue::Int(8.into()))
     );
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     assert!(matches!(
         eval_checked(&call, &int_ty, &elaborated.env, &mut store).expect("typed accessor call"),
         EvalVal::Int(8)
@@ -784,7 +784,7 @@ fn alias_hidden_proof_argument_erases_binder_and_application_slot() {
         observed(&native_body(&package, &sym("target"), &selected)),
         RuntimeObservation::Returned(RuntimeGroundValue::Int(7.into()))
     );
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     assert!(matches!(
         eval_checked(&call, &subset, &elaborated.env, &mut store).expect("typed interpreter"),
         EvalVal::Int(7)
@@ -840,7 +840,7 @@ fn interpreter_projection_paths_use_erased_transparent_bodies() {
         Term::app(Term::const_(identity, vec![]), source_ref.clone()),
     );
     let directly_projected = Term::proj1(Term::proj2(source_ref));
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elaborated.prelude_env);
     assert!(matches!(
         eval_checked(&wrapped, &int_ty, &elaborated.env, &mut store)
             .expect("checked accessor through wrapper"),

@@ -556,7 +556,7 @@ fn cat_map_dependency_closure_roots_loads_declared_imports() {
 }
 
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, v) in &env.num_values {
         store.num_values.insert(*id, lit_to_eval(v, mkdecimalpair_id));
@@ -614,13 +614,9 @@ fn nat(n: u32) -> String {
 /// a real inductive, not an `Int`-backed immediate — mirrors
 /// `l_match_ih_fix_acceptance.rs`'s `nat_count`).
 fn nat_count(env: &ElabEnv, v: &EvalVal) -> u64 {
-    match v {
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id && args.is_empty() => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-            1 + nat_count(env, &args[0])
-        }
-        other => panic!("expected a Nat Ctor chain, got {other:?}"),
-    }
+    ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+        .count(v)
+        .unwrap_or_else(|| panic!("expected a ground Nat, got {v:?}"))
 }
 
 /// Decode a `List (Pair Nat Nat)` value into `Vec<(u64,u64)>` by walking the

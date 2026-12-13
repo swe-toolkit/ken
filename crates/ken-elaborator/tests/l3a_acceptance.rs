@@ -380,7 +380,7 @@ fn structurally_equal_lists_share_slot() {
         )
         .expect("[2,1] elaborates");
 
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, lit) in &env.num_values {
         store

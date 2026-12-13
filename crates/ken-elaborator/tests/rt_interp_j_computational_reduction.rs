@@ -2,7 +2,7 @@
 //! Spec 15 §4 and 42 §3.6; Architect ruling evt_2rjaht2mjnsje.
 
 use ken_elaborator::{ElabEnv, ElabError};
-use ken_interp::eval::{eval_checked, EvalStore, EvalVal};
+use ken_interp::eval::{ctor_view, eval_checked, CheckedNatIds, EvalStore};
 use ken_kernel::{Decl, KernelError};
 
 // Promise class: durable invariant. MEASURED: each checked source has an
@@ -40,19 +40,25 @@ fn check_j_case(source: &str, result: &str, right: &str, wrong: &str, expected: 
     let Some(Decl::Transparent { body, ty, .. }) = env.env.lookup(id) else {
         panic!("checked J observation must have a transparent body");
     };
-    let value = eval_checked(body, ty, &env.env, &mut EvalStore::new())
-        .expect("kernel-classified interpreter erasure");
+    let value = eval_checked(
+        body,
+        ty,
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    )
+    .expect("kernel-classified interpreter erasure");
     let mut count = 0;
-    let mut current = &value;
+    let mut current = value;
+    let nat_ids = CheckedNatIds::from_prelude(&env.prelude_env);
     loop {
-        match current {
-            EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id => {
+        match ctor_view(&current, Some(&nat_ids)) {
+            Some((id, args)) if id == env.prelude_env.zero_id => {
                 assert!(args.is_empty(), "Zero is nullary");
                 break;
             }
-            EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id => {
+            Some((id, args)) if id == env.prelude_env.suc_id => {
                 count += 1;
-                current = args.first().expect("Suc carries predecessor");
+                current = args.first().expect("Suc carries predecessor").clone();
             }
             other => panic!("expected a checked Nat constructor, got {other:?}"),
         }
@@ -152,22 +158,28 @@ fn check_statically_regular_j_cost(name: &'static str, source: &'static str) {
             panic!("{name}: checked runtime observation must be transparent");
         };
         ready_tx.send(()).expect("clock start delivered");
-        let value = eval_checked(body, ty, &env.env, &mut EvalStore::new())
-            .expect("kernel-classified erasure must evaluate");
-        let mut current = &value;
+        let value = eval_checked(
+            body,
+            ty,
+            &env.env,
+            &mut EvalStore::for_prelude(&env.prelude_env),
+        )
+        .expect("kernel-classified erasure must evaluate");
+        let mut current = value;
+        let nat_ids = CheckedNatIds::from_prelude(&env.prelude_env);
         let mut count = 0;
         loop {
-            match current {
-                EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id => {
+            match ctor_view(&current, Some(&nat_ids)) {
+                Some((id, args)) if id == env.prelude_env.zero_id => {
                     assert!(args.is_empty(), "Zero is nullary");
                     break;
                 }
-                EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id => {
-                    let [previous] = args.as_slice() else {
+                Some((id, args)) if id == env.prelude_env.suc_id => {
+                    let [previous] = args.as_ref() else {
                         panic!("{name}: Suc must have one predecessor");
                     };
                     count += 1;
-                    current = previous;
+                    current = previous.clone();
                 }
                 other => panic!("{name}: expected a Nat constructor, got {other:?}"),
             }

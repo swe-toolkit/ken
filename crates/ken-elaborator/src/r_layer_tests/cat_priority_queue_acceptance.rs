@@ -102,13 +102,12 @@ fn nat_value(env: &ElabEnv, store: &mut EvalStore, n: u32) -> EvalVal {
 }
 
 fn decode_nat(env: &ElabEnv, value: &EvalVal) -> u32 {
-    match value {
-        EvalVal::Ctor { id, .. } if *id == env.prelude_env.zero_id => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id => {
-            1 + decode_nat(env, &args[0])
-        }
-        other => panic!("expected Nat constructor value, got {other:?}"),
-    }
+    u32::try_from(
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(value)
+            .unwrap_or_else(|| panic!("expected a ground Nat, got {value:?}")),
+    )
+    .expect("Nat magnitude fits u32")
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1822,7 +1821,7 @@ fn public_client_constructs_peeks_merges_and_drains_exact_exports() {
         assert_transparent_body_mentions(&env, wrapper, id);
     }
 
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let values = install_test_values(&mut env, &mut store);
     let left = build_queue(
         &env,
@@ -1900,7 +1899,7 @@ fn public_client_constructs_peeks_merges_and_drains_exact_exports() {
 fn empty_singleton_duplicates_and_pop_persistence_match_seed() {
     let (mut env, _) = load_module();
     let api = Api::from_env(&env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let values = install_test_values(&mut env, &mut store);
 
     let q0 = empty_queue(&env, &mut store, &api, &values, Order::Up);
@@ -1958,7 +1957,7 @@ fn empty_singleton_duplicates_and_pop_persistence_match_seed() {
 fn two_lawful_orders_equal_function_interop_and_opposite_type_refusal() {
     let (mut env, _) = load_module();
     let api = Api::from_env(&env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let values = install_test_values(&mut env, &mut store);
     let entries = [
         Entry {
@@ -2106,7 +2105,7 @@ fn two_lawful_orders_equal_function_interop_and_opposite_type_refusal() {
 fn entries_ties_self_merge_count_vectors_and_persistence_match_seed() {
     let (mut env, _) = load_module();
     let api = Api::from_env(&env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let values = install_test_values(&mut env, &mut store);
 
     let tied_entries = [
@@ -2451,7 +2450,7 @@ fn entries_ties_self_merge_count_vectors_and_persistence_match_seed() {
 fn recursive_leftist_validity_and_isolated_malformed_fixtures() {
     let (mut env, _) = load_module();
     let api = Api::from_env(&env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let values = install_test_values(&mut env, &mut store);
     let histories = [
         vec![0, 1, 2, 3, 4, 5],
@@ -2718,7 +2717,7 @@ fn kernel_checked_program_structure_derives_right_spine_costs() {
     assert!(verifier.verify_find_min(&bodies[0]).is_err());
     assert!(verifier.verify_pop_min(&bodies[6]).is_err());
 
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let values = install_test_values(&mut env, &mut store);
     let empty = empty_queue(&env, &mut store, &api, &values, Order::Up);
     let singleton = build_queue(
@@ -3020,7 +3019,7 @@ fn check_bounded_order(order: Order) -> usize {
 
     let (mut env, _) = load_module();
     let api = Api::from_env(&env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let values = install_test_values(&mut env, &mut store);
     let mut executed = 0;
     let histories = finite_histories(&env, &mut store, &api, &values, order, 3);

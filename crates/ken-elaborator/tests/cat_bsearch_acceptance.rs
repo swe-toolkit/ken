@@ -76,7 +76,7 @@ fn evaluate_bool(env: &ElabEnv, name: &str) -> bool {
         Some(Decl::Transparent { body, .. }) => body,
         other => panic!("{name} must be transparent, got {other:?}"),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
         .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));

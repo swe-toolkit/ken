@@ -90,7 +90,7 @@ fn read_via_real_driver(
     cap: &Cap,
     path: &str,
 ) -> Result<ken_interp::EvalVal, ken_interp::RunIoError> {
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.elab_env.prelude_env);
     let term = ken_kernel::Term::const_(env.read_bytes_id, vec![]);
     let f = ken_interp::eval(&[], &term, &env.elab_env.env, &mut store);
     let a_id = auth_ctor_id(env, ken_elaborator::capabilities::authority(cap));

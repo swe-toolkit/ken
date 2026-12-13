@@ -217,7 +217,7 @@ fn assert_outer_error(env: &ken_elaborator::ElabEnv, value: &EvalVal, error: &st
 fn positive_capacity_settles_normally_and_body_error_still_settles() {
     let env = env();
 
-    let mut ok_store = EvalStore::new();
+    let mut ok_store = EvalStore::for_prelude(&env.prelude_env);
     let unit = type_value(&env, &mut ok_store, "Unit");
     let ok_tree = with_buffer(&env, &mut ok_store, unit.clone(), unit, 8, "px8p_ok_body");
     let ok = drive(&env, &mut ok_store, ok_tree);
@@ -230,7 +230,7 @@ fn positive_capacity_settles_normally_and_body_error_still_settles() {
         EvalVal::Ctor { id, .. } if *id == env.globals["ResourceBracketOk"]
     ));
 
-    let mut error_store = EvalStore::new();
+    let mut error_store = EvalStore::for_prelude(&env.prelude_env);
     let error_type = type_value(&env, &mut error_store, "ResourceError");
     let unit = type_value(&env, &mut error_store, "Unit");
     let error_tree = with_buffer(
@@ -259,7 +259,7 @@ fn positive_capacity_settles_normally_and_body_error_still_settles() {
 fn malformed_and_policy_invalid_capacities_have_exact_distinct_errors() {
     let env = env();
 
-    let mut malformed_store = EvalStore::new();
+    let mut malformed_store = EvalStore::for_prelude(&env.prelude_env);
     let unit = type_value(&env, &mut malformed_store, "Unit");
     let tree = with_buffer(
         &env,
@@ -273,7 +273,7 @@ fn malformed_and_policy_invalid_capacities_have_exact_distinct_errors() {
     assert_outer_error(&env, &result, "InvalidBounds");
 
     for capacity in [0, 1_048_577] {
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
         let unit = type_value(&env, &mut store, "Unit");
         let tree = with_buffer(
             &env,
@@ -291,7 +291,7 @@ fn malformed_and_policy_invalid_capacities_have_exact_distinct_errors() {
 #[test]
 fn escaped_copy_reaches_exact_closed_after_bracket_settlement() {
     let env = env();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let release = eval(&[], &private_release(&env), &env.env, &mut store);
     let mut action = eval_global(&env, &mut store, "px8p_escape_then_release");
     action = apply(action, release, &env.env, &mut store);

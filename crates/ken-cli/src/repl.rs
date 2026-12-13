@@ -96,7 +96,8 @@ fn show_verdict(v: &Verdict) -> String {
 /// Render an `EvalVal` for the user. Constructor arguments and pair
 /// components are rendered from an explicit worklist, so a long list does
 /// not recurse once per cell.
-fn show_val(v: &EvalVal) -> String {
+fn show_val(v: &EvalVal, nat_ids: Option<&ken_interp::eval::CheckedNatIds>) -> String {
+    use std::fmt::Write as _;
     enum Task<'v> {
         Text(String),
         Value(&'v EvalVal),
@@ -113,6 +114,15 @@ fn show_val(v: &EvalVal) -> String {
                     parts.push(Task::Value(arg));
                 }
                 tasks.extend(parts.into_iter().rev());
+            }
+            Task::Value(EvalVal::Nat(n)) => {
+                let ids = nat_ids.expect("configured Nat display");
+                let mut cursor = n.clone();
+                while let Some(pred) = cursor.pred() {
+                    write!(out, "ctor({}) ", ids.suc_id()).unwrap();
+                    cursor = pred;
+                }
+                write!(out, "ctor({})", ids.zero_id()).unwrap();
             }
             Task::Value(EvalVal::Pair { fst, snd, .. }) => {
                 tasks.push(Task::Text(")".to_owned()));
@@ -132,7 +142,9 @@ fn show_leaf(v: &EvalVal) -> String {
     match v {
         EvalVal::Bool(b) => b.to_string(),
         EvalVal::Int(n) => n.to_string(),
-        EvalVal::Ctor { .. } | EvalVal::Pair { .. } => unreachable!("rendered by show_val"),
+        EvalVal::Nat(_) | EvalVal::Ctor { .. } | EvalVal::Pair { .. } => {
+            unreachable!("rendered by show_val")
+        }
         EvalVal::Closure { .. } => "<closure>".to_owned(),
         EvalVal::IhClosure { .. } => "<closure>".to_owned(),
         EvalVal::CtorPending { id, args, need } => {
@@ -234,7 +246,11 @@ fn do_eval(session: &mut Session, expr_src: &str) {
 fn eval_line(session: &mut Session, expr_src: &str) -> String {
     match session.env.elaborate_expr("ken repl eval", expr_src.trim()) {
         Ok((term, ty)) => match eval_checked(&term, &ty, &session.env.env, &mut session.store) {
-            Ok(val) => format!("  {} : {}", show_val(&val), show_term(&ty)),
+            Ok(val) => format!(
+                "  {} : {}",
+                show_val(&val, session.store.checked_nat_ids()),
+                show_term(&ty)
+            ),
             Err(e) => format!("  error: {}", e),
         },
         Err(e) => format!("  error: {}", e),
@@ -569,9 +585,25 @@ mod omega_erasure_repl_tests {
 
 #[cfg(test)]
 mod show_val_stack_tests {
-    use super::show_val;
+    use super::{eval_line, show_val, Session};
     use ken_interp::{EvalVal, Fields};
     use ken_kernel::GlobalId;
+
+    /// Normative compatibility vector for the REPL's existing rendering:
+    /// the same checked constructor identities in the same order, no binary
+    /// representation exposed. The selected corpus includes both heads.
+    #[test]
+    fn repl_nat_keeps_unary_constructor_display() {
+        let mut session = Session::new().expect("prelude");
+        let zero = session.env.prelude_env.zero_id;
+        let suc = session.env.prelude_env.suc_id;
+        for (source, n) in [("Zero", 0), ("Suc Zero", 1), ("Suc (Suc (Suc Zero))", 3)] {
+            let expected = format!("  {}ctor({zero})", format!("ctor({suc}) ").repeat(n));
+            let output = eval_line(&mut session, source);
+            let (rendered, _) = output.split_once(" : ").expect("evaluated value and type");
+            assert_eq!(rendered, expected, "{source}");
+        }
+    }
 
     /// 256 KiB: rendering builds no deep native recursion, so a fixed size
     /// below every harness default makes the control deterministic. A
@@ -599,7 +631,7 @@ mod show_val_stack_tests {
                         args: Fields::new(vec![EvalVal::Int((cell % 7) as i64), value]),
                     };
                 }
-                show_val(&value).len()
+                show_val(&value, None).len()
             })
             .expect("spawn stated-stack thread")
             .join()
@@ -622,9 +654,9 @@ mod show_val_stack_tests {
         };
         let id1 = GlobalId(1);
         let id2 = GlobalId(2);
-        assert_eq!(show_val(&small), format!("ctor({id2}) 5 ctor({id1})"));
+        assert_eq!(show_val(&small, None), format!("ctor({id2}) 5 ctor({id1})"));
         assert_eq!(
-            show_val(&pair),
+            show_val(&pair, None),
             format!("(true, ctor({id2}) 5 ctor({id1}))")
         );
     }

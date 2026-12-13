@@ -179,7 +179,7 @@ fn fixture() -> (ElabEnv, EvalStore) {
         .expect("real Lexer and provider closure roots-load");
     env.elaborate_file(FIXTURE)
         .expect("§6 runtime fixtures must elaborate without byte Proved assertions");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, value) in &env.num_values {
         let value = match value {

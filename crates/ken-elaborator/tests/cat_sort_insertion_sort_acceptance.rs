@@ -137,7 +137,7 @@ fn evaluate_boolean_list(env: &ElabEnv, id: GlobalId) -> Vec<bool> {
         Some(Decl::Transparent { body, .. }) => body,
         other => panic!("sort vector must be transparent, got {other:?}"),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     // Class dictionaries end in the structural `record_nil_val` postulate.
     // Give that erased tail a closed runtime sentinel so evaluation can reach
     // the computational `leq` field; no program projection observes the tail.
@@ -148,13 +148,12 @@ fn evaluate_boolean_list(env: &ElabEnv, id: GlobalId) -> Vec<bool> {
 }
 
 fn nat_value(env: &ElabEnv, value: EvalVal) -> usize {
-    match value {
-        EvalVal::Ctor { id, args, .. } if id == env.prelude_env.zero_id && args.is_empty() => 0,
-        EvalVal::Ctor { id, args, .. } if id == env.prelude_env.suc_id && args.len() == 1 => {
-            1 + nat_value(env, args[0].clone())
-        }
-        other => panic!("expected a Nat constructor chain, got {other:?}"),
-    }
+    usize::try_from(
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(&value)
+            .unwrap_or_else(|| panic!("expected a ground Nat, got {value:?}")),
+    )
+    .expect("Nat magnitude fits usize")
 }
 
 fn evaluate_nat(env: &ElabEnv, id: GlobalId) -> usize {
@@ -162,7 +161,7 @@ fn evaluate_nat(env: &ElabEnv, id: GlobalId) -> usize {
         Some(Decl::Transparent { body, .. }) => body,
         other => panic!("Nat vector must be transparent, got {other:?}"),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store
         .num_values
         .insert(env.class_env.record_nil_val_id, EvalVal::Bool(false));

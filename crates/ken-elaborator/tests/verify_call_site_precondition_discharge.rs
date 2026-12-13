@@ -265,7 +265,7 @@ fn missing_call_premise_is_reported_and_does_not_change_the_result() {
     let (call, _) = env
         .elaborate_expr("runtime-call", "g 7")
         .expect("the checked caller is callable");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     assert_eq!(eval(&[], &call, &env.env, &mut store), EvalVal::Int(7));
 }
 

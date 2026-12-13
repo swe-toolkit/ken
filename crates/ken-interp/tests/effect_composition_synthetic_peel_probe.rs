@@ -74,7 +74,7 @@ fn single_wrap_peels_to_the_synthetic_base_tag() {
             k,
         ]),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elab.prelude_env);
     let mut host = CaptureHost::new(Vec::new());
     let result = run_io(
         vis,
@@ -132,7 +132,7 @@ fn nested_wrap_peels_through_multiple_layers_to_the_synthetic_base_tag() {
             k,
         ]),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elab.prelude_env);
     let mut host = CaptureHost::new(Vec::new());
     let result = run_io(
         vis,
@@ -181,7 +181,7 @@ fn no_coproduct_ids_disables_peeling() {
             k,
         ]),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elab.prelude_env);
     let mut host = CaptureHost::new(Vec::new());
     let result = run_io(
         vis,
