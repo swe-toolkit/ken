@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-BINDERFIELD-REACH
 title: "No native run takes a converted BinderField edge: BC's fs-write run returns 10 times through converted sites but executes zero carried pushes, and the px10 rows never write through the alternative writer. Add a fixture that writes through it so a converted edge runs natively with exec = run"
-status: ready
+status: closed
 owner: language
 size: S
 tier: T2
@@ -58,3 +58,12 @@ existing fixture.
 - Stop and report to the Architect if no program written against the
   public surface writes through the alternative writer at a host-carried
   key. Do not change the mechanism to force reach.
+
+## Closed without a fixture (Architect `evt_1kgmbe0pbtbrx`)
+
+The stop route fired. No public-surface program both builds natively and
+executes a converted pair: P1 (runtime-chosen body) is refused natively
+in every spelling, and P2 (recursive body) builds with an empty static
+table, 0 relocations and 0 executed pushes. The residual is recorded on
+BC. P1's N0003 refusal is filed separately as
+`LANG-NATIVE-N0003-FORWARDING-BIND-FROM-CHECKED-PROGRAM`.

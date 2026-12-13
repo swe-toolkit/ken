@@ -1,0 +1,67 @@
+---
+id: LANG-KENFMT-INTERIOR-COMMENT-LOSS
+title: "ken fmt loses a comment in ten interior gaps of the lambda, let, arrow and match printers (refused by the PAREN-GAP fail-closed guard once that lands). Keep those comments so the guard's inventory empties"
+status: ready
+owner: foundation
+size: M
+tier: T2
+gate: architect
+depends_on: [LANG-KENFMT-PAREN-GAP-COMMENT-LOSS]
+blocks: []
+github: null
+origin: "Architect PAREN-GAP AC-0 ruling evt_6xrnsnf7nj8yv, section 3 inventory and section 4; Steward scope ruling (A) evt_6vzwanz562zb0. Violates spec/30-surface/31-lexical.md 'Every comment is retained'. Queued for foundation after CAT-DATA-TEXT-TRANSLATE. Steward-filed per COORDINATION section 2."
+---
+
+# The formatter keeps comments inside lambda, let, arrow and match
+
+## Objective
+
+`ken fmt` keeps a comment in every interior gap of a lambda, let, arrow
+and match expression, and its output is a fixed point. The allowed
+inventory of refused gaps in the PAREN-GAP generated oracle is empty.
+
+## Settled inputs (anchors are perishable)
+
+- **The loss is measured** on a probe of main `710a69ba2` with the
+  PAREN-GAP fix applied (evt_6xrnsnf7nj8yv). These ten gaps lose their
+  comment, with or without enclosing parens:
+  - lambda: `λx.|x`
+  - let: `let|y`, `=|b`
+  - arrow: `b|→`, `→|c`
+  - match: `{|Nil`, `↦|c;`, `c;|Cons`, `↦|x`, `x|}`
+
+  In the match rows the lossy output is itself a fixed point.
+- **After PAREN-GAP lands**, the fail-closed guard at `format_ken`
+  refuses these inputs. The generated oracle pins them as "refused" in an
+  allowed inventory, and a row that starts passing fails with "delete
+  this row".
+- **Rendering** goes through the existing `push_comments_between`, as in
+  the PAREN-GAP ruling.
+
+If a settled input is false on the landed base, stop and report the
+mismatch rather than building around it.
+
+## Scope
+
+Comment emission for the ten interior gaps in the four reconstructed
+printers in `crates/ken-elaborator/src/layout.rs`, and deletion of the
+matching inventory rows. No change to `lossless.rs` attachment
+classification or to the surface grammar.
+
+## Acceptance
+
+- **AC-0 (Architect, before code).** Rule where each interior gap
+  comment lands and how it breaks the enclosing group.
+- **AC-1, the comments survive.** All 20 inventory inputs (block and
+  line comment per gap) format Ok with the comment multiset preserved,
+  and a second pass is byte-identical. The inventory is empty.
+- **AC-2, the oracle bites.** Revert one printer's change and the
+  oracle fails naming that printer's gaps; restore byte-identically.
+- **AC-3, catalog.** The capstone formatter fixed-point test stays
+  green. List any catalog file that reformats.
+
+## Stop
+
+Stop and report if a gap needs a `lossless.rs` attachment change, or if
+a printer's comment placement cannot be a fixed point without a surface
+grammar change.
