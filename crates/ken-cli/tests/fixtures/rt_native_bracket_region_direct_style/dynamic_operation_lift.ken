@@ -1,0 +1,37 @@
+program capabilities FS AFull, RootExecution Allow
+
+import Capability.Console.Text (read, write)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+import Capability.System.Resource (ResourceBodyOk, ResourceBodyResult, ResourceBracketOk, ResourceBracketResult, withBuffer)
+
+fn choose_stdout (bytes : Bytes) : Bool =
+  match bytes_at bytes (0 : Int) {
+    Some byte ↦ eq_int (uint8_to_int byte) (97 : Int);
+    None ↦ False
+  }
+
+proc run_body (bytes : Bytes) : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result ResourceError (ResourceBracketResult Unit Unit)) ExitCode
+    (withBuffer AFull Unit Unit (8 : Int)
+      (\_buffer. host_bind AFull (Result IOError Unit) (ResourceBodyResult Unit Unit)
+        (host_console AFull (Result IOError Unit)
+          (match choose_stdout bytes {
+            True ↦ write ConsoleStream.Stdout (bytes_encode "stdout\n");
+            False ↦ write ConsoleStream.Stderr (bytes_encode "stderr\n")
+          }))
+        (\_. host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit))))
+    (\outcome. match outcome {
+      Ok (ResourceBracketOk _) ↦ host_pure AFull ExitCode ExitCode.Success;
+      Ok _ ↦ host_pure AFull ExitCode (ExitCode.Failure 73);
+      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 74)
+    })
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode visits [FS, Console] =
+  host_bind AFull (Result IOError ReadResult) ExitCode
+    (host_console AFull (Result IOError ReadResult) (read ConsoleStream.Stdin (1 : Int)))
+    (\incoming. match incoming {
+      Ok (ReadResult.Chunk bytes) ↦ run_body bytes;
+      Ok ReadResult.Eof ↦ host_pure AFull ExitCode (ExitCode.Failure 65);
+      Err _ ↦ host_pure AFull ExitCode (ExitCode.Failure 66)
+    })

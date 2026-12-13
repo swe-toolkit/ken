@@ -9,6 +9,7 @@ use super::closure::CaseEmissionStatus;
 use super::continuations::{ContinuationCallIdentity, ContinuationEmissionOwner};
 use super::{planner_capacity_error, planner_error, CraneliftBackendError, StaticOriginId,
     StaticTransitionPlan};
+use crate::cranelift_backend::surface::{LoweringCause, unsupported};
 use crate::{CheckedBracketMarkRole, CheckedBracketRegionMarker,
     CheckedComputationalIHInvocationKind, NativeProcessSymbols, RuntimeDeclaration,
     RuntimeDeclarationKind, RuntimeExpr, RuntimeSymbol};
@@ -516,10 +517,20 @@ fn forwarding_bind(plan: &StaticTransitionPlan<'_>, origin: StaticOriginId,
     };
     let (ret, vis) = select_cases(plan, origin, &roles.ret, &roles.vis)?;
     let vis_case = &cases[vis];
-    if vis_case.argument_binders != 2 || vis_case.recursive_positions.as_slice() != [1]
-        || !forwarding_vis_arm(&vis_case.body, &roles.vis)
-    {
+    if vis_case.argument_binders != 2 || vis_case.recursive_positions.as_slice() != [1] {
         return Err(planner_error("fold is not a forwarding bind"));
+    }
+    // A checked fold that changes the operation or continuation is lawful
+    // input, but this walk cannot trace settlement through it. The datatype
+    // shape checks above remain planner invariants.
+    if !forwarding_vis_arm(&vis_case.body, &roles.vis) {
+        return Err(unsupported(
+            LoweringCause::Fragment,
+            "BracketBodyFold",
+            "a computational fold inside an acquired bracket body changes the operations it \
+             forwards (for example an effect lift over a runtime-chosen operation tree); \
+             native bracket settlement supports only a forwarding bind there",
+        ));
     }
     Ok(ret)
 }
