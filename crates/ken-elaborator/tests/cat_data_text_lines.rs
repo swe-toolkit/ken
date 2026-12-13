@@ -19,9 +19,10 @@ const MODULE: &str = "Data.Text.Lines";
 const SEED: &str = include_str!("../../../conformance/stdlib/text/seed-text-lines.md");
 const VALUES_HEADING: &str = "Evaluated inputs";
 const CLIENTS_HEADING: &str = "stdlib/text/lines-completion-law-clients";
+const TAIL_HEADING: &str = "stdlib/text/lines-tail-chunked";
 
 /// The public operations and laws of §77 that are checked definitions.
-const PUBLIC_DEFINITIONS: [&str; 18] = [
+const PUBLIC_DEFINITIONS: [&str; 30] = [
     "counts_zero",
     "counts_lines",
     "counts_words",
@@ -34,12 +35,24 @@ const PUBLIC_DEFINITIONS: [&str; 18] = [
     "head_list",
     "head_bytes",
     "head_step",
+    "tail_list",
+    "tail_bytes",
+    "tail_start",
+    "tail_step",
+    "tail_finish",
+    "split_fields",
+    "join_fields",
+    "fields",
     "is_newline",
     "is_ascii_space",
     "lines_concat",
     "line_count_newlines",
     "count_chunked",
     "head_chunked",
+    "tail_chunked",
+    "tail_bounded",
+    "fields_join",
+    "fields_select",
 ];
 
 fn root() -> PathBuf {
@@ -301,9 +314,9 @@ fn cites(env: &ElabEnv, client: &str, law: &str) {
 /// Source: §77.5 and the frame's AC-3. Promise class: durable invariant.
 /// MEASURED: loading Lines after its import closure leaves the
 /// `trusted_base()` identity set equal; each public operation and law is a
-/// Transparent declaration owned by the loaded module, the two public data
+/// Transparent declaration owned by the loaded module, the three public data
 /// types are owned by it, and their constructors resolve under its name.
-/// CLAIMED: the operations and the five laws are checked definitions that add
+/// CLAIMED: the operations and the ten laws are checked definitions that add
 /// no trusted identity.
 /// THE GAP: this fixes neither the inherited provider trust nor an export
 /// count; extra private helpers or proof refactors stay green. A new trusted
@@ -323,7 +336,11 @@ fn exact_trust_and_owned_public_api() {
         after.len()
     );
     assert_eq!(before, after, "Lines adds no trusted GlobalIds");
-    for name in PUBLIC_DEFINITIONS.iter().copied().chain(["head_prefix"]) {
+    for name in PUBLIC_DEFINITIONS
+        .iter()
+        .copied()
+        .chain(["head_prefix", "tail_suffix"])
+    {
         let id = owned(&env, name);
         assert!(loaded.contains(&id), "Lines owns {name}");
         assert!(
@@ -331,10 +348,10 @@ fn exact_trust_and_owned_public_api() {
             "{name} is a checked Transparent declaration"
         );
     }
-    for name in ["Counts", "HeadStep"] {
+    for name in ["Counts", "HeadStep", "TailState"] {
         assert!(loaded.contains(&owned(&env, name)), "Lines owns {name}");
     }
-    for name in ["MkCounts", "MkHeadStep"] {
+    for name in ["MkCounts", "MkHeadStep", "MkTailState"] {
         assert!(
             env.globals.contains_key(&format!("{MODULE}.{name}")),
             "Lines exports constructor {name}"
@@ -514,4 +531,34 @@ fn seed_law_clients_cite_owned_laws() {
     ] {
         cites(&env, client, law);
     }
+}
+
+/// Source: seed case `lines-tail-chunked` and §77.2.3, through the case's own
+/// block. Promise class: durable invariant.
+/// MEASURED: the block elaborates against the package on its own;
+/// `whole_tail` and `split_tail` evaluate to `b"b\nc"`, and the twin
+/// `split_tail_without_pending` evaluates to `b"\nc"`, which is unequal to
+/// `b"b\nc"`.
+/// CLAIMED: the pending partial record carries across a chunk boundary, and
+/// a final unterminated record takes one of the `n` slots; a reader that
+/// cleared the pending part at a boundary would lose the `b` record.
+/// THE GAP: finite rows check outputs, not the generic `tail_chunked` law,
+/// which the kernel checks in the package. The twin is required to
+/// elaborate and evaluate, so an import or evaluation failure panics here
+/// instead of counting as the expected disagreement. A twin that agreed with
+/// the positive rows, or a positive row other than `b"b\nc"`, is breaking.
+#[test]
+fn seed_tail_chunked_rows_and_dropped_pending_twin() {
+    let mut env = loaded();
+    env.elaborate_file(fence(TAIL_HEADING))
+        .expect("the tail-chunked block elaborates");
+    let mut store = make_store(&env);
+    let positive = Row::List(b"b\nc".to_vec());
+    for name in ["whole_tail", "split_tail"] {
+        let actual = evaluate(&env, &mut store, name, &positive);
+        assert_eq!(actual, positive, "{name}");
+    }
+    let twin = evaluate(&env, &mut store, "split_tail_without_pending", &positive);
+    assert_eq!(twin, Row::List(b"\nc".to_vec()), "twin value");
+    assert_ne!(twin, positive, "the twin fails the byte comparison");
 }
