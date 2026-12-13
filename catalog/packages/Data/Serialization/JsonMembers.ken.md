@@ -2665,9 +2665,10 @@ theorem clear_snoc
     Cons p tail ↦
       λc.
         λh.
-          (or_false_right (name_eq (member_name p) (spec_name s)) (declared
-            (member_name p)
-            rest) c.1,
+          (or_false_right
+            (name_eq (member_name p) (spec_name s))
+            (declared (member_name p) rest)
+            c.1,
             clear_snoc tail m s rest c.2 h)
   }
 

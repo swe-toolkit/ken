@@ -983,58 +983,34 @@ impl<'a> LayoutPrinter<'a> {
                 items.push(self.token_boundary(indices[start - 1], indices[start], Doc::line()));
             }
             let item = &indices[start..end];
-            items.push(if self.is_application_item(item) {
-                self.consistent_token_slice(item)
-            } else {
-                self.raw_grouped_token_slice(item)
-            });
+            items.push(
+                self.application_item_slice(item)
+                    .unwrap_or_else(|| self.raw_grouped_token_slice(item)),
+            );
             start = end;
         }
         let head = items.remove(0);
         Some(Doc::concat([head, Doc::concat(items).nest(INDENT_WIDTH)]).fit_group())
     }
 
-    /// Whether a comma-list item (its trailing comma excluded) is an
-    /// application: two or more top-level atoms or delimited groups and
-    /// nothing else at top level. Such an item breaks with the ordinary
-    /// application ladder; every other item keeps raw token grouping.
-    fn is_application_item(&self, indices: &[usize]) -> bool {
-        let tokens = self.source.tokens();
-        let item = match indices.split_last() {
-            Some((last, rest)) if matches!(tokens[*last].kind, Token::Comma) => rest,
-            _ => indices,
-        };
-        let mut depth = 0usize;
-        let mut top_level_children = 0usize;
-        for index in item.iter().copied() {
-            let token = &tokens[index].kind;
-            match token {
-                Token::LParen | Token::LBracket | Token::LBrace => {
-                    if depth == 0 {
-                        top_level_children += 1;
-                    }
-                    depth += 1;
-                }
-                Token::RParen | Token::RBracket | Token::RBrace => {
-                    let Some(next) = depth.checked_sub(1) else {
-                        return false;
-                    };
-                    depth = next;
-                }
-                _ if depth > 0 => {}
-                Token::Ident(_)
-                | Token::ConId(_)
-                | Token::Nat(_)
-                | Token::IntLit(_)
-                | Token::FloatLit(_)
-                | Token::DecimalLit(_, _)
-                | Token::Float32Lit(_)
-                | Token::Str(_)
-                | Token::KwType => top_level_children += 1,
-                _ => return false,
-            }
+    /// Lay out a comma-list item that is an application with the ordinary
+    /// application break structure: the head, then one argument per line at
+    /// the head's indent + `INDENT_WIDTH`. Returns `None` for any other item,
+    /// which keeps raw token grouping.
+    ///
+    /// The ordinary application path is the AST printer; a tuple item reaches
+    /// layout as tokens, so its argument boundaries come from
+    /// [`application_item_starts`] rather than the soft-break atom tables.
+    fn application_item_slice(&self, indices: &[usize]) -> Option<Doc> {
+        let starts = application_item_starts(self.source.tokens(), indices)?;
+        let head = self.raw_grouped_token_slice(&indices[..starts[1]]);
+        let mut continuation = Vec::new();
+        for (position, start) in starts.iter().copied().enumerate().skip(1) {
+            let end = starts.get(position + 1).copied().unwrap_or(indices.len());
+            continuation.push(self.token_boundary(indices[start - 1], indices[start], Doc::line()));
+            continuation.push(self.raw_grouped_token_slice(&indices[start..end]));
         }
-        depth == 0 && top_level_children >= 2
+        Some(Doc::concat([head, Doc::concat(continuation).nest(INDENT_WIDTH)]).fit_group())
     }
 
     /// Build a recursive application/arrow group inside a delimited child.
@@ -2142,6 +2118,154 @@ fn signature_clause_ranges(
             (*start, end)
         })
         .collect()
+}
+
+/// The role a token plays at the top level of a comma-list item when deciding
+/// whether the item is an application. The match is exhaustive on purpose: a
+/// new token kind must be classified here before it compiles.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ItemTokenRole {
+    /// Starts an application child: a name, universe or literal.
+    Atom,
+    /// Joins its neighbours into one child without a space (`M.x`, `p.1`,
+    /// `x::proof`).
+    Connector,
+    Open,
+    Close,
+    Comma,
+    /// Anything that makes the item something other than an application.
+    Other,
+}
+
+fn item_token_role(token: &Token) -> ItemTokenRole {
+    use ItemTokenRole::*;
+    match token {
+        Token::Ident(_) | Token::ConId(_) | Token::KwType => Atom,
+        Token::Nat(_)
+        | Token::IntLit(_)
+        | Token::FloatLit(_)
+        | Token::DecimalLit(_, _)
+        | Token::Float32Lit(_)
+        | Token::Str(_)
+        | Token::CharLit(_)
+        | Token::ByteStr(_) => Atom,
+        Token::Dot | Token::DoubleColon => Connector,
+        Token::LParen | Token::LBracket | Token::LBrace => Open,
+        Token::RParen | Token::RBracket | Token::RBrace => Close,
+        Token::Comma => Comma,
+        Token::KwConst
+        | Token::KwFn
+        | Token::KwProc
+        | Token::KwLet
+        | Token::KwIn
+        | Token::KwIf
+        | Token::KwThen
+        | Token::KwElse
+        | Token::KwInfixl
+        | Token::KwInfixr
+        | Token::KwInfix
+        | Token::KwRequires
+        | Token::KwEnsures
+        | Token::KwProve
+        | Token::KwLaw
+        | Token::KwOld
+        | Token::KwSpace
+        | Token::KwMut
+        | Token::KwBecomes
+        | Token::KwData
+        | Token::KwMatch
+        | Token::KwDef
+        | Token::KwTypeReserved
+        | Token::KwForeign
+        | Token::KwRecord
+        | Token::KwClass
+        | Token::KwInstance
+        | Token::KwDerive
+        | Token::KwWhere
+        | Token::KwTemporal
+        | Token::KwModule
+        | Token::KwImport
+        | Token::KwExport
+        | Token::KwUseReserved
+        | Token::KwPub
+        | Token::KwProgram
+        | Token::KwPackage
+        | Token::KwAdmits
+        | Token::KwCapabilities
+        | Token::KwProp
+        | Token::KwTheorem
+        | Token::KwAxiom
+        | Token::KwProof
+        | Token::Colon
+        | Token::Eq
+        | Token::Arrow
+        | Token::Lambda
+        | Token::Semicolon
+        | Token::Pipe
+        | Token::Operator(_)
+        | Token::Plus
+        | Token::PlusPercent
+        | Token::Minus
+        | Token::Star
+        | Token::Slash
+        | Token::Percent
+        | Token::EqEq
+        | Token::PropEq
+        | Token::Le
+        | Token::Ge
+        | Token::Ne
+        | Token::And
+        | Token::Or
+        | Token::Member
+        | Token::FlowsTo
+        | Token::Join
+        | Token::Meet
+        | Token::Times
+        | Token::MapsTo
+        | Token::TruncBar
+        | Token::Eof => Other,
+    }
+}
+
+/// Positions (into `indices`) where each top-level child of an application
+/// item starts: the head first, then one entry per argument. A trailing comma
+/// stays with the last argument. Returns `None` unless the item is an
+/// application: balanced, two or more children, and nothing at top level but
+/// atoms, connectors and delimited groups.
+fn application_item_starts(
+    tokens: &[crate::lossless::SourceToken],
+    indices: &[usize],
+) -> Option<Vec<usize>> {
+    use ItemTokenRole::*;
+    let mut starts = Vec::new();
+    let mut depth = 0usize;
+    let mut joined = false;
+    for (position, index) in indices.iter().copied().enumerate() {
+        let role = item_token_role(&tokens[index].kind);
+        if depth > 0 {
+            match role {
+                Open => depth += 1,
+                Close => depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        match role {
+            Atom | Open => {
+                if !joined {
+                    starts.push(position);
+                }
+                joined = false;
+                if role == Open {
+                    depth = 1;
+                }
+            }
+            Connector if !starts.is_empty() && !joined => joined = true,
+            Comma if position + 1 == indices.len() && !joined => {}
+            _ => return None,
+        }
+    }
+    (depth == 0 && !joined && starts.len() >= 2).then_some(starts)
 }
 
 fn needs_space(left: &Token, right: &Token) -> bool {

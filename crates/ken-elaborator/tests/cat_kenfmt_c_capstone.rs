@@ -315,14 +315,29 @@ fn sigma_chain_packing(source: &str) -> Vec<String> {
     violations
 }
 
-/// An over-width application inside a comma-tuple item. The tuple item
-/// `and_intro ...` must break like the same application outside a tuple: one
-/// argument per line at the head's indent + `INDENT_WIDTH`. The control drops
-/// the `witness_first, ` tuple wrapper and must keep passing unchanged.
+/// Over-width applications inside comma-tuple items. Each tuple item must
+/// break like the same application outside a tuple: one argument per line at
+/// the head's indent + `INDENT_WIDTH`. The `tuple_item` row is the frame's
+/// reproducer; the control drops its `witness_first, ` tuple wrapper and must
+/// keep passing unchanged. The literal rows hold arguments that are character
+/// and byte-string literals, and the connector row holds arguments joined
+/// without spaces (`Mod.name`, `xs.leq`, `x::proof`).
 const TUPLE_ITEM_APPLICATION_FIXTURES: &[(&str, &str)] = &[
     (
         "tuple_item",
         "const tuple_item_packing : T =\n  trunc_intro (witness_first, and_intro (list_elem a witness_first (Cons a p ys)) (Equal Bool (eq x witness_first) True) (list_elem_later a witness_first p ys (and_fst (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second)) (and_snd (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second))\n",
+    ),
+    (
+        "char_literal",
+        "const tuple_char : T =\n  wrap (head, f 'x' argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "byte_string",
+        "const tuple_bytes : T =\n  wrap (head, f b\"payload\" argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "connector",
+        "const tuple_connector : T =\n  wrap (head, f Mod.name xs.leq subject::proof_name argument_00_with_a_long_name argument_01_with_a_long_name)\n",
     ),
     (
         "control",
@@ -331,10 +346,14 @@ const TUPLE_ITEM_APPLICATION_FIXTURES: &[(&str, &str)] = &[
 ];
 
 /// Promise class: durable invariant. MEASURED: the formatted fixture has no
-/// splay violation, no line over `CANONICAL_WIDTH`, and is a byte fixed point.
-/// CLAIMED: an application inside a tuple item breaks with the ordinary
-/// application ladder. THE GAP: this measures one tuple position (the last
-/// item); the corpus fixed-point and splay rows cover the rest of the corpus.
+/// splay violation, no broken tuple item with two arguments on one line or an
+/// argument off the head indent + 2, no line over `CANONICAL_WIDTH`, and is a
+/// byte fixed point. CLAIMED: an
+/// application inside a tuple item breaks with the ordinary application
+/// ladder. THE GAP: the fixtures hold the application in the last tuple
+/// position; argument separation is read from source spacing, so it holds
+/// for the fixtures, which are applications by construction, not for every
+/// broken tuple item.
 #[test]
 fn over_width_tuple_item_application_breaks_one_argument_per_line() {
     let failures: Vec<String> = TUPLE_ITEM_APPLICATION_FIXTURES
@@ -360,6 +379,12 @@ fn tuple_item_failure(source: &str) -> Option<String> {
             "formatter output failed the splay detector: {violations:?}\n{formatted}"
         ));
     }
+    let packed = packed_tuple_item_arguments(&formatted);
+    if !packed.is_empty() {
+        return Some(format!(
+            "formatter output packed tuple-item arguments: {packed:?}\n{formatted}"
+        ));
+    }
     let over_width: Vec<&str> = formatted
         .lines()
         .filter(|line| {
@@ -377,6 +402,89 @@ fn tuple_item_failure(source: &str) -> Option<String> {
 
     let again = format_ken(&formatted).expect("formatted fixture must format again");
     (again != formatted).then(|| format!("second format changed the output:\n{again}"))
+}
+
+/// In a tuple item that spans lines, every top-level child after the head
+/// that is separated from the token before it by whitespace must start its
+/// own line, at the head line's indent + `INDENT_WIDTH`. Children are read
+/// from source spacing, not token kinds, so the check does not share the
+/// formatter's classification of atoms.
+fn packed_tuple_item_arguments(source: &str) -> Vec<String> {
+    let parsed = parse_lossless(source).expect("tuple detector requires parseable Ken");
+    let tokens = parsed.tokens();
+    let line_of = |offset: usize| source[..offset].matches('\n').count();
+    let indent_at = |offset: usize| {
+        let line_start = source[..offset].rfind('\n').map_or(0, |at| at + 1);
+        source[line_start..].len() - source[line_start..].trim_start_matches(' ').len()
+    };
+    let opens = |kind: &Token| matches!(kind, Token::LParen | Token::LBracket | Token::LBrace);
+    let closes = |kind: &Token| matches!(kind, Token::RParen | Token::RBracket | Token::RBrace);
+
+    let mut violations = Vec::new();
+    for (open, token) in tokens.iter().enumerate() {
+        if !matches!(token.kind, Token::LParen) {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut items = vec![(open + 1, None)];
+        let mut close = None;
+        for position in open + 1..tokens.len() {
+            let kind = &tokens[position].kind;
+            if depth == 0 && matches!(kind, Token::RParen) {
+                close = Some(position);
+                break;
+            }
+            if depth == 0 && matches!(kind, Token::Comma) {
+                items.last_mut().unwrap().1 = Some(position);
+                items.push((position + 1, None));
+            }
+            if opens(kind) {
+                depth += 1;
+            } else if closes(kind) {
+                depth = depth.saturating_sub(1);
+            }
+        }
+        let Some(close) = close else { continue };
+        if items.len() < 2 {
+            continue;
+        }
+        for (start, end) in items {
+            let end = end.unwrap_or(close);
+            if end <= start + 1
+                || line_of(tokens[start].span.start) == line_of(tokens[end - 1].span.start)
+            {
+                continue;
+            }
+            let head_indent = indent_at(tokens[start].span.start);
+            let mut depth = 0usize;
+            for position in start..end {
+                let kind = &tokens[position].kind;
+                if depth == 0 && position > start {
+                    let offset = tokens[position].span.start;
+                    let gap = &source[tokens[position - 1].span.end..offset];
+                    let line_start = source[..offset].rfind('\n').map_or(0, |at| at + 1);
+                    let starts_line = source[line_start..offset].chars().all(char::is_whitespace);
+                    if !gap.is_empty() && !starts_line {
+                        violations.push(format!(
+                            "line {}: tuple-item argument shares a line with the one before it",
+                            line_of(offset) + 1
+                        ));
+                    } else if starts_line && indent_at(offset) != head_indent + INDENT_WIDTH {
+                        violations.push(format!(
+                            "line {}: tuple-item argument is not at the head indent + {INDENT_WIDTH}",
+                            line_of(offset) + 1
+                        ));
+                    }
+                }
+                if opens(kind) {
+                    depth += 1;
+                } else if closes(kind) {
+                    depth = depth.saturating_sub(1);
+                }
+            }
+        }
+    }
+    violations
 }
 
 fn assert_no_splay(label: &str, source: &str) {
