@@ -24,7 +24,7 @@ the committed file matches the generator's output.
 
 ## Last generated
 
-2026-12-13 07:10:00Z — from 1584 issue file(s) in `docs/program/issues/`.
+2026-12-13 09:41:08Z — from 1584 issue file(s) in `docs/program/issues/`.
 
 ## Work-item status
 
@@ -550,7 +550,7 @@ the committed file matches the generator's output.
 | `LANG-MODULE-PATH-OWNER-GATE` | Enforce 33 §3.1's one-owner-per-module-path rule in the elaborator (a hard ModuleOwnerClash in either load order, keyed on unit-ownership records), and re-home the ~36 tests that build same-spelling collisions through the now-forbidden foreign same-path claim without losing their identity coverage | merged | language | M | architect | — |
 | `LANG-NAMED-REFINED-BINDER-FIRST-CLASS` | A function whose binder is a named refinement, used first-class, skips its obligation: fn take5 (x : Five) : Int = use5 x; fn apply (g : Int → Int) : Int = g six; const observed : Int = apply take5 checks with zero obligations, because the same-root reuse exemption trusts the binder as already introduced. Its literal twin emits the obligation inside take5. Introduce or refuse | closed | language | M | architect | — |
 | `LANG-NAMED-REFINEMENT-TYPE-ARGUMENT` | A conversion that holds only by unfolding a named refinement to its carrier is accepted with zero obligations: List Five admits Cons Int six and List Char admits 55296. Keep the ruled polarity guard, and decide whether alignment needs a refinement unfold by kernel conversion in which predicate-owning refinement roots never unfold, after substituting let-bound values | closed | language | M | architect | — |
-| `LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC` | Slice BC of the carried-loop IH transport: give the class-B keys (1935, 1022, 1216) and class-C keys (1883, 970) carried units under the CarriedRecursor owner, so the px10 argv_pipe BinderField seats store the carried IH through the checked-IH functional representation and the rows native-build with exec = run | ready | language | L | architect | — |
+| `LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC` | Slice BC of the carried-loop IH transport: at a host-carried key, the BinderField self-resumption returns through the landed carried resume site instead of sealing, so the px10 argv_pipe rows native-build with exec = run | ready | language | M | architect | — |
 | `LANG-NATIVE-CARRIED-IH-BINDERFIELD-TRANSPORT` | Carried-loop IH transport, recut R2-prime: with one planner route authority per carried key, lower carried non-tail resumption inside the host function with defunctionalized heap continuations, retiring the separate carried-recursor unit, so consumers at keys 1704 and 791 resolve to host-issued rows | ready | language | L | architect | — |
 | `LANG-NATIVE-CARRIED-IH-SCRUTINEE-REFUSAL` | Refuse a carried-recursor method that evaluates a same-frame IH slot call inside a match or if scrutinee; it native-builds and traps where ken run succeeds | ready | verify | S | architect | — |
 | `LANG-NATIVE-CARRIED-RECURSIVE-SCRUTINEE-LOWERING` | Lower a recursive invocation inside a match or if scrutinee of a carried-recursor method so it native-builds with exec = run, replacing SCRUTINEE-PENDING's planner refusal | draft | language | M | architect | — |
