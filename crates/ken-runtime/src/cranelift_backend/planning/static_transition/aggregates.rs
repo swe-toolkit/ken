@@ -7765,6 +7765,36 @@ fn strict_ret_sink_assessment(
 }
 
 impl StaticTransitionPlan<'_> {
+    /// The first Tail producer-to-Ret member whose producer call lies in
+    /// `body` and whose governed certificate entry lies outside it, unless a
+    /// bracket settlement owns the member. Returns `(producer, entry)`.
+    ///
+    /// The forward edge such a member forms replaces the entry's own arrival.
+    /// That replacement holds only while the producer and the entry are
+    /// lowered in one composed eliminator.
+    pub(in crate::cranelift_backend) fn forward_ret_entry_outside(
+        &self,
+        body: &std::collections::BTreeSet<StaticOriginId>,
+    ) -> Result<Option<(StaticOriginId, StaticOriginId)>, CraneliftBackendError> {
+        for (coordinate, confluence) in &self.checked_ih_generated_entry_confluences {
+            if !matches!(confluence.projection.route(), CheckedIhGeneratedEntryRoute::TailProducerToRet)
+                || body.contains(&coordinate.invocation_origin)
+            {
+                continue;
+            }
+            for (identity, tail) in &confluence.members {
+                let Some(tail) = tail else { continue };
+                if !body.contains(&tail.source.invocation_origin)
+                    || self.bracket_settlement_owning_continuation(identity)?.is_some()
+                {
+                    continue;
+                }
+                return Ok(Some((tail.source.invocation_origin, coordinate.invocation_origin)));
+            }
+        }
+        Ok(None)
+    }
+
     pub(in crate::cranelift_backend) fn strict_ret_sink_assessment(
         &self,
         active_frame: StaticOriginId,

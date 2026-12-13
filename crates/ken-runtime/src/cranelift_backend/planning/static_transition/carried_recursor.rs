@@ -36,6 +36,24 @@ pub(in crate::cranelift_backend) enum HostRouteInlineReason {
         seat: StaticOriginId,
         source_continuation: StaticOriginId,
     },
+    /// A continuation result edge whose producer Construct `construct` lies in
+    /// the key's case bodies and whose producer result `result` lies outside
+    /// them. Its detached-result seat must receive the planned constructor at
+    /// `construct`; on the host route that constructor comes back through the
+    /// invocation return as a plain carried value.
+    HostRouteNeedsDetachedConstructor {
+        construct: StaticOriginId,
+        result: StaticOriginId,
+    },
+    /// A Tail producer-to-Ret member whose producer call `producer` lies in
+    /// the key's case bodies and whose certificate entry `entry` lies outside
+    /// them. Its forward edge replaces the entry's arrival only when both are
+    /// lowered in one composed eliminator; on the host route the entry is
+    /// lowered again after the key returns.
+    HostRouteNeedsComposedForwardRet {
+        producer: StaticOriginId,
+        entry: StaticOriginId,
+    },
 }
 
 impl StaticTransitionPlan<'_> {
@@ -104,7 +122,37 @@ impl StaticTransitionPlan<'_> {
         if let Some(reason) = self.host_route_bracket_obligation(key, &body, brackets)? {
             return Ok(Some(reason));
         }
-        self.host_route_transport_obligation(key, &body)
+        if let Some(reason) = self.host_route_transport_obligation(key, &body)? {
+            return Ok(Some(reason));
+        }
+        if let Some(reason) = self.host_route_detached_result_obligation(&body)? {
+            return Ok(Some(reason));
+        }
+        Ok(self.forward_ret_entry_outside(&body)?.map(|(producer, entry)| {
+            HostRouteInlineReason::HostRouteNeedsComposedForwardRet { producer, entry }
+        }))
+    }
+
+    /// A continuation result edge produced inside the case bodies and
+    /// answered outside them. A checked-IH transport source is excluded: its
+    /// detached seat takes the carried result as the transport payload.
+    fn host_route_detached_result_obligation(
+        &self,
+        body: &BTreeSet<StaticOriginId>,
+    ) -> Result<Option<HostRouteInlineReason>, CraneliftBackendError> {
+        for edge in self.prefusion_continuation_result_edges()? {
+            if !body.contains(&edge.producer_construct_origin)
+                || body.contains(&edge.producer_result_origin)
+                || self.checked_ih_environment_transport_source(&edge.identity).is_some()
+            {
+                continue;
+            }
+            return Ok(Some(HostRouteInlineReason::HostRouteNeedsDetachedConstructor {
+                construct: edge.producer_construct_origin,
+                result: edge.producer_result_origin,
+            }));
+        }
+        Ok(None)
     }
 
     /// The plan image of `require_bracket_clause_on_stack` with the carried
