@@ -24,7 +24,12 @@ fn evaluated_list(env: &ElabEnv, name: &str) -> EvalVal {
     let Some(Decl::Transparent { body, .. }) = env.env.lookup(id) else {
         panic!("{name} must be a checked transparent list");
     };
-    eval(&[], body, &env.env, &mut EvalStore::new())
+    eval(
+        &[],
+        body,
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    )
 }
 
 /// MEASURED: after its actual Vector and Derived provider closure loads,

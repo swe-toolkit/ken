@@ -279,13 +279,14 @@ fn eval_row(env: &mut ElabEnv, label: &str, ty: &str, observed: &str, expected: 
     let observed = elaborate("observed", observed);
     let expected = elaborate("expected", expected);
     let globals = &env.env;
+    let prelude = &env.prelude_env;
     let nil_record = env.class_env.record_nil_val_id;
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name(format!("evaluate {label}"))
             .stack_size(EVAL_STACK_BYTES)
             .spawn_scoped(scope, move || {
-                let mut store = EvalStore::new();
+                let mut store = EvalStore::for_prelude(prelude);
                 store.num_values.insert(nil_record, EvalVal::Bool(false));
                 let start = Instant::now();
                 let got = eval(&[], &observed, globals, &mut store);

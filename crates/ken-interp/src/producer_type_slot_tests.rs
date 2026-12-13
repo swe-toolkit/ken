@@ -10,7 +10,7 @@ fn fixture(decls: &[&str]) -> (ElabEnv, EvalStore) {
         elab.elaborate_decl(decl)
             .unwrap_or_else(|err| panic!("{decl}: {err:?}"));
     }
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&elab.prelude_env);
     for (id, literal) in &elab.num_values {
         let val = match literal {
             NumericLitVal::Int(n) => EvalVal::from(n.clone()),

@@ -63,7 +63,7 @@ fn eval_view(src: &str) -> EvalVal {
     let mut env = ElabEnv::new().expect("prelude init");
     import_width_conversions(&mut env, src);
     let r = env.elaborate_decl_v1(src).expect("elaborates");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, v) in &env.num_values {
         let val = match v {

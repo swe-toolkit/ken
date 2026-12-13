@@ -44,7 +44,7 @@ fn interpreter_add_2_3_fixture() -> OracleFixture {
     let lit_3 =
         declare_primitive(&mut globals, vec![], int_ty, PrimReduction::Literal).expect("literal 3");
 
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::without_checked_nat();
     store.num_values.insert(lit_2, EvalVal::Int(2));
     store.num_values.insert(lit_3, EvalVal::Int(3));
 

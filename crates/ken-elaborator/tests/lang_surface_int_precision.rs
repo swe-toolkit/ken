@@ -29,7 +29,7 @@ fn huge_surface_int_reaches_kernel_and_evaluation_exactly() {
 
     assert_eq!(body, Term::IntLit(huge()));
 
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&env.prelude_env);
     assert_eq!(
         ken_interp::eval(&[], &body, &env.env, &mut store),
         ken_interp::EvalVal::BigInt(huge())

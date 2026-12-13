@@ -407,7 +407,8 @@ fn fixture() -> (ElabEnv, EvalStore) {
         .expect("real graph package and its providers must roots-load");
     env.elaborate_file(FIXTURE)
         .expect("all §1 runtime fixtures must elaborate without trust");
-    (env, EvalStore::new())
+    let store = EvalStore::for_prelude(&env.prelude_env);
+    (env, store)
 }
 
 fn observe(env: &mut ElabEnv, store: &mut EvalStore, name: &str, ty: &str, expr: &str) -> EvalVal {
@@ -454,13 +455,12 @@ fn bools(env: &ElabEnv, val: &EvalVal) -> Vec<bool> {
 }
 
 fn nat(env: &ElabEnv, val: &EvalVal) -> usize {
-    match val {
-        EvalVal::Ctor { id, .. } if *id == env.prelude_env.zero_id => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-            1 + nat(env, args.last().expect("Suc predecessor"))
-        }
-        other => panic!("expected Nat, got {other:?}"),
-    }
+    usize::try_from(
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(val)
+            .unwrap_or_else(|| panic!("expected a ground Nat, got {val:?}")),
+    )
+    .expect("Nat magnitude fits usize")
 }
 
 // Kernel reduction checks the expected value before interpretation can mask a

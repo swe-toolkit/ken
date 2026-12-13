@@ -780,6 +780,7 @@ fn saturate(
         ..
     }) = globals.lookup(id)
     {
+        require_primitive_nat_identity(&args, store.checked_nat_ids());
         // Structural String/Bytes views are intercepted here: they need
         // `store` (make_ctor) and the polymorphic `Nil`/`Cons` ids, neither
         // available to the pure `prim_reduce(symbol, args)` helper. They fall
@@ -813,7 +814,7 @@ fn saturate(
         if is_safe_constructor_primitive(symbol) {
             return reduce_safe_bytes_primitive(id, symbol, &args, globals, store);
         }
-        return prim_reduce(symbol, &args);
+        return prim_reduce_inner(symbol, &args);
     }
     make_ctor(id, args, store)
 }
@@ -828,9 +829,9 @@ fn elim_step<'a>(
     scrut: EvalVal,
     stack: &mut Vec<Kont<'a>>,
     globals: &GlobalEnv,
-    _store: &mut EvalStore,
+    store: &mut EvalStore,
 ) -> Ctl<'a> {
-    match scrut {
+    match &scrut {
         EvalVal::Unknown => Ctl::Return(EvalVal::Unknown),
         EvalVal::Neutral => Ctl::Return(EvalVal::Neutral),
         // `eq_int`/`leq_int`/`not_bool`/`and_bool`/`or_bool`/`eq_float(32)`
@@ -841,10 +842,20 @@ fn elim_step<'a>(
         // selected method needs no argument application: this is the zero-arg
         // `Ctor` case reached from the other value representation of `Bool`.
         EvalVal::Bool(b) => {
-            let k = if b { 0 } else { 1 };
+            let k = if *b { 0 } else { 1 };
             Ctl::Eval(cx.env.clone(), cx.method(k))
         }
-        EvalVal::Ctor { id: ctor_id, args } => {
+        _ => {
+            let Some((ctor_id, view)) = ctor_view(&scrut, store.checked_nat_ids()) else {
+                return Ctl::Return(EvalVal::Neutral);
+            };
+            let args = match view {
+                Cow::Owned(args) => Fields::new(args),
+                Cow::Borrowed(args) => match &scrut {
+                    EvalVal::Ctor { args, .. } => args.clone(),
+                    _ => Fields::new(args.to_vec()),
+                },
+            };
             let Some((ind, k)) = globals.constructor(ctor_id) else {
                 return Ctl::Return(EvalVal::Neutral);
             };
@@ -908,7 +919,6 @@ fn elim_step<'a>(
             // Evaluate ONLY the selected method (the others are never touched).
             Ctl::Eval(env, method)
         }
-        _ => Ctl::Return(EvalVal::Neutral),
     }
 }
 
@@ -991,8 +1001,8 @@ fn lift_step<'a>(
 ) -> Ctl<'a> {
     match shape {
         RecursiveShape::Direct { .. } => {
-            if let EvalVal::Ctor { id, .. } = &value {
-                let Some((host, _)) = globals.constructor(*id) else {
+            if let Some((id, _)) = ctor_view(&value, store.checked_nat_ids()) {
+                let Some((host, _)) = globals.constructor(id) else {
                     return Ctl::Return(EvalVal::Neutral);
                 };
                 if host.id != cx.fam {
@@ -1033,10 +1043,7 @@ fn lift_step<'a>(
             let Some(sort) = sort else {
                 return Ctl::Return(EvalVal::Neutral);
             };
-            let EvalVal::Ctor {
-                id: source_ctor,
-                args: source_args,
-            } = value
+            let Some((source_ctor, source_args)) = ctor_view(&value, store.checked_nat_ids())
             else {
                 return Ctl::Return(EvalVal::Neutral);
             };
@@ -1281,28 +1288,29 @@ fn resume<'a>(
             carrier: Rc::new(carrier),
             relation: Rc::new(value),
         }),
-        Kont::QuotElim(env, method) => match value {
-            EvalVal::Unknown => Ctl::Return(EvalVal::Unknown),
-            EvalVal::Ctor { args, .. } => {
-                // QuotClass constructor: apply f to the representative,
-                // args[0]. The method is evaluated either way.
-                match args.first() {
-                    Some(rep) => stack.push(Kont::ApplyTo(rep.clone())),
-                    None => stack.push(Kont::Replace(EvalVal::Neutral)),
-                }
-                Ctl::Eval(env, method)
+        Kont::QuotElim(env, method) => {
+            if matches!(value, EvalVal::Unknown) {
+                return Ctl::Return(EvalVal::Unknown);
             }
-            _ => Ctl::Return(EvalVal::Neutral),
-        },
+            match ctor_view(&value, store.checked_nat_ids()) {
+                Some((id, args)) if id == GlobalId(QUOT_CLASS_TYPE_ID) => {
+                    // QuotClass constructor: apply f to the representative,
+                    // args[0]. The method is evaluated either way.
+                    match args.first() {
+                        Some(rep) => stack.push(Kont::ApplyTo(rep.clone())),
+                        None => stack.push(Kont::Replace(EvalVal::Neutral)),
+                    }
+                    Ctl::Eval(env, method)
+                }
+                _ => Ctl::Return(EvalVal::Neutral),
+            }
+        }
         Kont::Replace(replacement) => Ctl::Return(replacement),
         Kont::QuotClass => {
             // Represent [a] as a 1-arg constructor with a synthetic type_id.
             // Uses QUOT_CLASS_TYPE_ID (u32::MAX - 1) which is disjoint from both
             // real GlobalIds and PAIR_TYPE_ID (u32::MAX).
-            Ctl::Return(EvalVal::Ctor {
-                id: GlobalId(QUOT_CLASS_TYPE_ID),
-                args: Fields::new(vec![value]),
-            })
+            Ctl::Return(make_ctor(GlobalId(QUOT_CLASS_TYPE_ID), vec![value], store))
         }
         Kont::Spine(spine) => spine_step(spine, value, stack),
         Kont::SpineIh(method, spine) => {

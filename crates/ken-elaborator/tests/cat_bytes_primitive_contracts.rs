@@ -158,7 +158,7 @@ fn byte_primitives_satisfy_each_contract_on_independent_inputs() {
     let mut env = ElabEnv::new().expect("prelude");
     env.elaborate_module_from_roots(&[catalog_root()], MODULE)
         .expect("checked source contracts");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     store.list_char_ids = Some(ListCharIds {
         nil_id: env.prelude_env.nil_id,
         cons_id: env.prelude_env.cons_id,

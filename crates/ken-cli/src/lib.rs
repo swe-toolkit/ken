@@ -770,7 +770,7 @@ fn lit_to_eval(
 /// store field every caller needs.
 #[doc(hidden)]
 pub fn build_eval_store(elab_env: &ken_elaborator::ElabEnv) -> ken_interp::EvalStore {
-    let mut store = ken_interp::EvalStore::new();
+    let mut store = ken_interp::EvalStore::for_prelude(&elab_env.prelude_env);
     let mkdecimalpair_id = elab_env.prelude_env.mkdecimalpair_id;
     for (id, lit) in &elab_env.num_values {
         let val = lit_to_eval(lit, mkdecimalpair_id);

@@ -228,7 +228,7 @@ fn evaluate_ken_checker(
             "Ken checker result did not elaborate to a transparent definition",
         )
     })?;
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let value = eval(&[], &body, &env.env, &mut store);
     decode_ken_bool(&env, value)
 }

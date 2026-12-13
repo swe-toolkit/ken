@@ -268,7 +268,7 @@ fn assert_injected_release_failure(env: &ken_elaborator::ElabEnv, value: &EvalVa
 fn public_bracket_success_and_early_release_settle_once() {
     let env = env();
     for body in ["px7f_escape_body", "px7f_early_release_body"] {
-        let mut store = EvalStore::new();
+        let mut store = EvalStore::for_prelude(&env.prelude_env);
         let tree = with_resource(&env, &mut store, "ResourceOpenMode.ResourceMetadata", body);
         let value = drive(&env, &mut store, tree);
         let bracket = result_payload(&env, &value);
@@ -282,7 +282,7 @@ fn public_bracket_success_and_early_release_settle_once() {
 #[test]
 fn read_only_handle_metadata_surfaces_exact_right_not_held_masks() {
     let env = env();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let tree = with_resource(
         &env,
         &mut store,
@@ -310,7 +310,7 @@ fn read_only_handle_metadata_surfaces_exact_right_not_held_masks() {
 #[test]
 fn escaped_copy_is_legal_but_every_later_use_is_closed() {
     let env = env();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mut action = eval_global(&env, &mut store, "px7f_escape_then_use");
     let cap = PosixHost::new_at(repo_root()).mint_fs_cap(AUTH_FULL);
     action = apply(action, EvalVal::Cap(cap), &env.env, &mut store);
@@ -337,7 +337,7 @@ fn escaped_copy_is_legal_but_every_later_use_is_closed() {
 fn caller_control_release_failure_preserves_success_and_body_error_ordering() {
     let env = env();
 
-    let mut success_store = EvalStore::new();
+    let mut success_store = EvalStore::for_prelude(&env.prelude_env);
     let success_error_type = type_value(&env, &mut success_store, "ResourceError");
     let success_unit_type = type_value(&env, &mut success_store, "Unit");
     let success_unit = ctor(&env, &mut success_store, "MkUnit");
@@ -360,7 +360,7 @@ fn caller_control_release_failure_preserves_success_and_body_error_ordering() {
     assert_eq!(*id, env.globals["ResourceBracketReleaseError"]);
     assert_injected_release_failure(&env, &args[2]);
 
-    let mut error_store = EvalStore::new();
+    let mut error_store = EvalStore::for_prelude(&env.prelude_env);
     let body_error = ctor(&env, &mut error_store, "ResourceError.MalformedResource");
     let error_type = type_value(&env, &mut error_store, "ResourceError");
     let error_unit_type = type_value(&env, &mut error_store, "Unit");

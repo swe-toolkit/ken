@@ -166,7 +166,7 @@ fn ac2_verdict_flip_provable_vs_open() {
 #[test]
 fn ac3_eval_goes_through_real_interpreter() {
     let mut env = fresh();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     // `(\x . x) : Nat -> Nat` — identity on Nat with type ascription.
     let (term, _ty) = env
         .elaborate_expr(
@@ -186,7 +186,7 @@ fn ac3_eval_goes_through_real_interpreter() {
 #[test]
 fn ac3_eval_type_universe() {
     let mut env = fresh();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let (term, _ty) = env
         .elaborate_expr("ac3_eval_type_universe", "Type")
         .expect("elaborate Type");
@@ -289,7 +289,7 @@ fn ac6_verify_path_is_real_prover() {
 #[test]
 fn ac6_eval_path_is_real_interpreter() {
     let mut env = fresh();
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let (term, _ty) = env
         .elaborate_expr(
             "ac6_eval_path_is_real_interpreter",

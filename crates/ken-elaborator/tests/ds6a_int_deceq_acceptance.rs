@@ -67,7 +67,13 @@ fn deceq_char_transports_from_deceq_int_not_a_fresh_postulate() {
         check(&env.env, &Context::new(), &term, &bool_ty)
             .expect("DecEq Char operates on checked subset pairs");
         assert_eq!(
-            eval_checked(&term, &bool_ty, &env.env, &mut EvalStore::new()).unwrap(),
+            eval_checked(
+                &term,
+                &bool_ty,
+                &env.env,
+                &mut EvalStore::for_prelude(&env.prelude_env)
+            )
+            .unwrap(),
             EvalVal::Bool(expected),
         );
     }

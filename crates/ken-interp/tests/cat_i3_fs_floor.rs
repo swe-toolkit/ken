@@ -48,7 +48,7 @@ fn drive(
     authority: ken_elaborator::capabilities::Authority,
     mut args: Vec<EvalVal>,
 ) -> EvalVal {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.elab.prelude_env);
     let mut function = ken_interp::eval(
         &[],
         &Term::const_(get(env, name), vec![]),

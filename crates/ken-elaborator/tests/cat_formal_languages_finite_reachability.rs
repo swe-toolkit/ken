@@ -27,7 +27,12 @@ fn checked_bool(env: &ElabEnv, name: &str) -> bool {
     let Some(Decl::Transparent { body, .. }) = env.env.lookup(id) else {
         panic!("{name} must have a checked, transparent body");
     };
-    match eval(&[], body, &env.env, &mut EvalStore::new()) {
+    match eval(
+        &[],
+        body,
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    ) {
         EvalVal::Ctor { id, args, .. } if id == env.numeric_env.bool_true_id && args.is_empty() => {
             true
         }
@@ -219,7 +224,12 @@ fn finite_state_witness_empty_and_disjoint_intersection_compute() {
     let Some(Decl::Transparent { body, .. }) = env.env.lookup(env.globals["witness"]) else {
         panic!("accepted_word witness must have a checked transparent body");
     };
-    match eval(&[], body, &env.env, &mut EvalStore::new()) {
+    match eval(
+        &[],
+        body,
+        &env.env,
+        &mut EvalStore::for_prelude(&env.prelude_env),
+    ) {
         EvalVal::Ctor { id, args, .. } if id == env.prelude_env.some_id && args.len() == 2 => {
             assert!(
                 matches!(&args[1], EvalVal::Ctor { id, .. } if *id == env.prelude_env.cons_id),

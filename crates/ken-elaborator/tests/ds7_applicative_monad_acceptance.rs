@@ -134,7 +134,12 @@ fn derived_concat_map_import_identity_and_concrete_vector_are_pinned() {
     .expect("the fixed list_bind vector must elaborate through canonical concat_map");
     let vector_id = env.globals["list_bind_duplicate_vector"];
     let vector = match env.env.lookup(vector_id) {
-        Some(Decl::Transparent { body, .. }) => eval(&[], body, &env.env, &mut EvalStore::new()),
+        Some(Decl::Transparent { body, .. }) => eval(
+            &[],
+            body,
+            &env.env,
+            &mut EvalStore::for_prelude(&env.prelude_env),
+        ),
         other => panic!("list_bind_duplicate_vector must be transparent, got {other:?}"),
     };
     let mut values = Vec::new();

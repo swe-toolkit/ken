@@ -52,8 +52,7 @@ struct FokIds {
     fforall_obj: GlobalId,
     qbound: GlobalId,
     qparameter: GlobalId,
-    zero: GlobalId,
-    suc: GlobalId,
+    nat: ken_interp::eval::CheckedNatIds,
     nil: GlobalId,
     cons: GlobalId,
     fmk_sequent: GlobalId,
@@ -81,8 +80,7 @@ impl FokIds {
             fforall_obj: id("FokForallObj"),
             qbound: id("FokQBound"),
             qparameter: id("FokQParameter"),
-            zero: id("Zero"),
-            suc: id("Suc"),
+            nat: ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env),
             nil: id("Nil"),
             cons: id("Cons"),
             fmk_sequent: id("FokMkSequent"),
@@ -94,17 +92,7 @@ impl FokIds {
 }
 
 fn decode_nat(ids: &FokIds, v: &EvalVal) -> usize {
-    match v {
-        EvalVal::Ctor { id, args, .. } if *id == ids.zero => {
-            assert!(args.is_empty(), "Zero must carry no args");
-            0
-        }
-        EvalVal::Ctor { id, args, .. } if *id == ids.suc => {
-            assert_eq!(args.len(), 1, "Suc must carry exactly one arg");
-            1 + decode_nat(ids, &args[0])
-        }
-        other => panic!("expected a Nat Ctor (Zero/Suc), got {other:?}"),
-    }
+    usize::try_from(ids.nat.count(v).expect("ground Nat")).expect("Nat fits usize")
 }
 
 fn decode_qterm(ids: &FokIds, v: &EvalVal) -> QTerm {
@@ -219,7 +207,7 @@ fn eval_bool(env: &mut ElabEnv, ids: &FokIds, name: &str, expr: &str) -> bool {
         .env
         .transparent_body(id)
         .unwrap_or_else(|| panic!("{name}: not a transparent definition"));
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let value = eval(&[], &body, &env.env, &mut store);
     decode_bool(ids, &value)
 }
@@ -359,7 +347,7 @@ fn ken_embed(env: &mut ElabEnv, ids: &FokIds, case: &str, f: &IForm) -> Form {
         .env
         .transparent_body(output_id)
         .unwrap_or_else(|| panic!("case {case}: output is not a transparent definition"));
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let value = eval(&[], &body, &env.env, &mut store);
     decode_form(ids, &value)
 }
@@ -492,7 +480,7 @@ fn fok_sequent_and_init_preserve_positional_field_order() {
     env.elaborate_file(FOK_SOURCE)
         .expect("FoKripke.ken failed to elaborate/kernel-check");
     let ids = FokIds::resolve(&env);
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
 
     let seq_id = env
         .elaborate_decl(

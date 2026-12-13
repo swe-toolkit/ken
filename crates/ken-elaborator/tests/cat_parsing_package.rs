@@ -114,7 +114,7 @@ fn lit_to_eval(v: &NumericLitVal, mkdecimalpair_id: GlobalId) -> EvalVal {
 }
 
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, v) in &env.num_values {
         store
@@ -141,13 +141,9 @@ fn eval_def(env: &ElabEnv, store: &mut EvalStore, name: &str) -> EvalVal {
 }
 
 fn nat_count(env: &ElabEnv, v: &EvalVal) -> u64 {
-    match v {
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.zero_id && args.is_empty() => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.prelude_env.suc_id && args.len() == 1 => {
-            1 + nat_count(env, &args[0])
-        }
-        other => panic!("expected a Nat Ctor chain, got {other:?}"),
-    }
+    ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+        .count(v)
+        .unwrap_or_else(|| panic!("expected a ground Nat, got {v:?}"))
 }
 
 fn checked_constructor(

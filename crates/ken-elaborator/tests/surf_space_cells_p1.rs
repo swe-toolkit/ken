@@ -51,7 +51,7 @@ fn literal_value(value: &NumericLitVal, decimal_pair: GlobalId) -> EvalVal {
 }
 
 fn eval_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (id, value) in &env.num_values {
         store
             .num_values

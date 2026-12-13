@@ -38,7 +38,7 @@ fn catalog_env() -> (ElabEnv, EvalStore) {
     ])
     .expect("checked catalog root");
     env.elaborate_file(PROBE).expect("probe source elaborates");
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (id, literal) in &env.num_values {
         let value = match literal {
             NumericLitVal::Int(n) => EvalVal::from(n.clone()),

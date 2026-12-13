@@ -155,7 +155,7 @@ fn lit_to_eval(value: &NumericLitVal, mkdecimalpair_id: GlobalId) -> EvalVal {
 }
 
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     for (id, value) in &env.num_values {
         store
             .num_values
@@ -424,7 +424,7 @@ fn schema_help_growth_reaches_both_clients_behaviorally() {
     add_schema_fixtures(&mut env);
     let mut store = make_store(&env);
 
-    let width = constructor_value(env.globals["Zero"], vec![]);
+    let width = ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env).value(0);
     let base = eval_global(&env, &mut store, "cc8_base_schema");
     let grown = eval_global(&env, &mut store, "cc8_grown_schema");
     let base_doc = call_global(&env, &mut store, "env_config_help", [base]);

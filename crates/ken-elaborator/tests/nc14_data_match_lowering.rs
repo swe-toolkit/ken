@@ -121,7 +121,7 @@ fn interpreter_bool_for_source(source: &str, target_name: &str) -> bool {
         Some(Decl::Transparent { body, .. }) => body.clone(),
         other => panic!("expected transparent target, got {:?}", other.map(|_| ())),
     };
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     match eval(&[], &body, &env.env, &mut store) {
         EvalVal::Ctor { id, args, .. } if id == env.globals["True"] && args.is_empty() => true,
         EvalVal::Ctor { id, args, .. } if id == env.globals["False"] && args.is_empty() => false,
@@ -153,16 +153,6 @@ fn assert_runtime_and_interpreter_bool_agree(package_name: &str, target_name: &s
 }
 
 fn interpreter_nat_for_source(source: &str, target_name: &str) -> usize {
-    fn count(value: EvalVal, zero: GlobalId, suc: GlobalId) -> usize {
-        match value {
-            EvalVal::Ctor { id, args, .. } if id == zero && args.is_empty() => 0,
-            EvalVal::Ctor { id, args, .. } if id == suc && args.len() == 1 => {
-                1 + count(args[0].clone(), zero, suc)
-            }
-            other => panic!("expected interpreter Nat constructor, got {other:?}"),
-        }
-    }
-
     let mut env = ElabEnv::new().expect("prelude env");
     env.elaborate_file(source).expect("source elaborates");
     let target = env.globals[target_name];
@@ -170,12 +160,10 @@ fn interpreter_nat_for_source(source: &str, target_name: &str) -> usize {
         Some(Decl::Transparent { body, .. }) => body.clone(),
         other => panic!("expected transparent target, got {:?}", other.map(|_| ())),
     };
-    let mut store = EvalStore::new();
-    count(
-        eval(&[], &body, &env.env, &mut store),
-        env.globals["Zero"],
-        env.globals["Suc"],
-    )
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
+    let value = eval(&[], &body, &env.env, &mut store);
+    let ids = ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env);
+    usize::try_from(ids.count(&value).expect("ground Nat")).expect("Nat fits usize")
 }
 
 fn nested_checked_runtime_program_for_source(

@@ -144,7 +144,7 @@ fn lit_to_eval(value: &NumericLitVal, mkdecimalpair_id: GlobalId) -> EvalVal {
 }
 
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, value) in &env.num_values {
         store
@@ -248,11 +248,12 @@ fn nat_value(env: &ElabEnv, store: &mut EvalStore, count: usize) -> EvalVal {
 }
 
 fn nat_count(env: &ElabEnv, value: &EvalVal) -> usize {
-    match value {
-        EvalVal::Ctor { id, args, .. } if *id == env.globals["Zero"] => 0,
-        EvalVal::Ctor { id, args, .. } if *id == env.globals["Suc"] => 1 + nat_count(env, &args[0]),
-        other => panic!("expected Nat, got {other:?}"),
-    }
+    usize::try_from(
+        ken_interp::eval::CheckedNatIds::from_prelude(&env.prelude_env)
+            .count(value)
+            .unwrap_or_else(|| panic!("expected a ground Nat, got {value:?}")),
+    )
+    .expect("Nat magnitude fits usize")
 }
 
 fn ctor_args<'a>(env: &ElabEnv, value: &'a EvalVal, name: &str) -> &'a [EvalVal] {

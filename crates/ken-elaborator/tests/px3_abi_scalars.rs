@@ -29,7 +29,7 @@ fn max_for(width: u32, signed: bool) -> BigInt {
 }
 
 fn eval_const(env: &ElabEnv, id: ken_kernel::GlobalId) -> EvalVal {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (literal_id, value) in &env.num_values {
         let value = match value {
