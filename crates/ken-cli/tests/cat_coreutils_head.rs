@@ -241,6 +241,24 @@ fn no_read_follows_the_last_owed_line() {
     assert_eq!(ran.stdout, b"1\n22\n333\n4444\n55555\n");
 }
 
+/// AC-4 of APP-COREUTILS-TAIL-CUT. Promise class: durable invariant. At zero
+/// lines head opens the file and makes no read, so a directory, which opens
+/// but fails to read, exits 0 with nothing on either stream (spec §77.2.1).
+/// MEASURED: exit code and both streams on a directory operand. CLAIMED: no
+/// read starts at zero allowance. THE GAP: the read is observed only through
+/// its failure on a directory; at -n 1 the same operand exits 1.
+#[test]
+fn zero_lines_make_no_read_of_a_directory() {
+    let make_dir = |dir: &Path| std::fs::create_dir(dir.join("d")).unwrap();
+    let zero = run_in(&[], make_dir, &["-n", "0", "d"], None, false);
+    assert_eq!(zero.code, 0, "{:?}", String::from_utf8_lossy(&zero.stderr));
+    assert!(zero.stdout.is_empty() && zero.stderr.is_empty());
+
+    let one = run_in(&[], make_dir, &["-n", "1", "d"], None, false);
+    assert_eq!(one.code, 1);
+    assert_eq!(one.stderr, b"cannot read file: d\n");
+}
+
 /// Promise class: normative compatibility vector. N is decimal and at most
 /// 100000, the ceiling the unary allowance sets; above it, or not a decimal,
 /// is an invalid invocation.
