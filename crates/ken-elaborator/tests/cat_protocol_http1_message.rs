@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use ken_elaborator::ElabEnv;
-use ken_interp::eval::{eval, EvalStore, EvalVal};
+use ken_interp::eval::{ctor_view, eval, CheckedNatIds, EvalStore, EvalVal};
 use ken_kernel::{Decl, GlobalId};
 
 const MESSAGE: &str = "Protocol.Http1.Message";
@@ -217,20 +217,13 @@ fn fields(entries: &[(&[u8], &[u8])]) -> String {
 
 // Ground observations: compare constructor identity and payloads, not arena
 // slots or closure representation. A new unexpected value kind fails closed.
-fn same_ground(lhs: &EvalVal, rhs: &EvalVal) -> bool {
+fn same_ground(nat: &CheckedNatIds, lhs: &EvalVal, rhs: &EvalVal) -> bool {
+    if let (Some((a, xs)), Some((b, ys))) = (ctor_view(lhs, Some(nat)), ctor_view(rhs, Some(nat))) {
+        return a == b
+            && xs.len() == ys.len()
+            && xs.iter().zip(ys.iter()).all(|(x, y)| same_ground(nat, x, y));
+    }
     match (lhs, rhs) {
-        (
-            EvalVal::Ctor {
-                id: a, args: xs, ..
-            },
-            EvalVal::Ctor {
-                id: b, args: ys, ..
-            },
-        ) => {
-            a == b
-                && xs.len() == ys.len()
-                && xs.iter().zip(ys.iter()).all(|(x, y)| same_ground(x, y))
-        }
         (EvalVal::IndFormerVal { id: a }, EvalVal::IndFormerVal { id: b }) => a == b,
         _ => false,
     }
@@ -255,7 +248,7 @@ fn row(env: &mut ElabEnv, name: &str, ty: &str, lhs: &str, rhs: &str) {
     let lhs = value(&observed);
     let rhs = value(&expected);
     assert!(
-        same_ground(&lhs, &rhs),
+        same_ground(store.checked_nat_ids().unwrap(), &lhs, &rhs),
         "{name}: got {lhs:?}, expected {rhs:?}"
     );
 }

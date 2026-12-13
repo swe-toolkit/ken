@@ -10551,6 +10551,10 @@ mod d1b_role_c1_roster_projection_is_fail_closed {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/kernel_convoy_terms.rs"]
+mod kernel_convoy_terms;
+
+#[cfg(test)]
 mod package_route_example_declarations {
     use super::*;
 
@@ -10773,80 +10777,18 @@ const zz_example : String = ac0_need
     /// MEASURED: both backend paths return the same Int as an unconvoyed if.
     /// CLAIMED: the motive dependency adds no runtime parameter or argument.
     /// THE GAP: the package's typed erasure plan must feed the method decoder.
+    /// The checked-eval leg is `bool_convoy_checked_eval` in
+    /// `tests/kernel_convoy_checked_eval.rs`; the two backend legs run in
+    /// separate test crates. Parity is by a shared fixture and constant.
     #[test]
     fn kernel_bool_convoy_matches_unconvoyed_runtime_value() {
-        use ken_kernel::{declare_def, Level};
         use ken_runtime::{
             evaluate_runtime_ir_expr, RuntimeDeclarationKind, RuntimeGroundValue,
             RuntimeIrSeedEnvironment, RuntimeObservation,
         };
         for convoy in [false, true] {
             let mut env = ElabEnv::new().expect("closed prelude");
-            let bool_id = env.globals["Bool"];
-            let true_id = env.globals["True"];
-            let false_id = env.globals["False"];
-            let int_ty = Term::const_(env.globals["Int"], vec![]);
-            let bool_ty = Term::indformer(bool_id, vec![]);
-            let scrut = Term::Constructor {
-                id: true_id,
-                level_args: vec![],
-            };
-            let proposition = |ctor: Term| {
-                Term::Eq(
-                    Box::new(bool_ty.clone()),
-                    Box::new(scrut.clone()),
-                    Box::new(ctor),
-                )
-            };
-            let motive_body = if convoy {
-                Term::pi(
-                    Term::Eq(
-                        Box::new(bool_ty.clone()),
-                        Box::new(scrut.clone()),
-                        Box::new(Term::var(0)),
-                    ),
-                    int_ty.clone(),
-                )
-            } else {
-                int_ty.clone()
-            };
-            let motive = Term::Ascript(
-                Box::new(Term::lam(bool_ty.clone(), motive_body)),
-                Box::new(Term::pi(bool_ty.clone(), Term::ty(Level::zero()))),
-            );
-            let method = |ctor: Term, value: i64| {
-                let result = Term::IntLit(num_bigint::BigInt::from(value));
-                if convoy {
-                    Term::lam(proposition(ctor), result)
-                } else {
-                    result
-                }
-            };
-            let elimination = Term::Elim {
-                fam: bool_id,
-                level_args: vec![],
-                params: vec![],
-                motive: Box::new(motive),
-                methods: vec![
-                    method(scrut.clone(), 7),
-                    method(
-                        Term::Constructor {
-                            id: false_id,
-                            level_args: vec![],
-                        },
-                        8,
-                    ),
-                ],
-                indices: vec![],
-                scrut: Box::new(scrut.clone()),
-            };
-            let body = if convoy {
-                Term::app(elimination, Term::Refl(Box::new(scrut)))
-            } else {
-                elimination
-            };
-            let id = declare_def(&mut env.env, vec![], int_ty.clone(), body.clone())
-                .expect("kernel admits the convoy");
+            let id = super::kernel_convoy_terms::bool_convoy(&mut env.env, &env.globals, convoy).id;
             env.globals.insert("convoy_bool".into(), id);
             let name = if convoy { "bool_convoy" } else { "bool_plain" };
             let target = declaration_symbol(name, "convoy_bool");
@@ -10869,14 +10811,10 @@ const zz_example : String = ac0_need
             assert_eq!(
                 evaluate_runtime_ir_expr(&native, &RuntimeIrSeedEnvironment::empty())
                     .expect("native eval"),
-                RuntimeObservation::Returned(RuntimeGroundValue::Int(7.into())),
+                RuntimeObservation::Returned(RuntimeGroundValue::Int(
+                    super::kernel_convoy_terms::EXPECTED.into(),
+                )),
             );
-            let mut store = ken_interp::eval::EvalStore::for_prelude(&env.prelude_env);
-            assert!(matches!(
-                ken_interp::eval::eval_checked(&body, &int_ty, &env.env, &mut store)
-                    .expect("checked eval"),
-                ken_interp::eval::EvalVal::Int(7)
-            ));
         }
     }
 
@@ -10885,89 +10823,18 @@ const zz_example : String = ac0_need
     /// MEASURED: convoyed and plain Nat cases run at native/interp parity.
     /// CLAIMED: the extra proof slot does not shift n or its IH at runtime.
     /// THE GAP: the runtime match remapper must extend the source telescope.
+    /// The checked-eval leg is `nat_convoy_checked_eval` in
+    /// `tests/kernel_convoy_checked_eval.rs`; the two backend legs run in
+    /// separate test crates. Parity is by a shared fixture and constant.
     #[test]
     fn kernel_nat_match_convoy_keeps_recursive_binders_and_erases_proof() {
-        use ken_kernel::{declare_def, whnf, Context, Level};
         use ken_runtime::{
             evaluate_runtime_ir_expr, RuntimeDeclarationKind, RuntimeGroundValue,
             RuntimeIrSeedEnvironment, RuntimeObservation,
         };
-        fn pi_parts(env: &ken_kernel::GlobalEnv, ctx: &Context, ty: &Term) -> (Term, Term) {
-            let Term::Pi(dom, cod) = whnf(env, ctx, ty) else {
-                panic!("kernel method type must be a Π")
-            };
-            (*dom, *cod)
-        }
         for convoy in [false, true] {
             let mut env = ElabEnv::new().expect("closed prelude");
-            let nat_id = env.globals["Nat"];
-            let nat_ty = Term::indformer(nat_id, vec![]);
-            let int_ty = Term::const_(env.globals["Int"], vec![]);
-            let zero = Term::Constructor {
-                id: env.globals["Zero"],
-                level_args: vec![],
-            };
-            let suc = Term::Constructor {
-                id: env.globals["Suc"],
-                level_args: vec![],
-            };
-            let scrut = Term::app(suc, zero);
-            let motive_body = if convoy {
-                Term::pi(
-                    Term::Eq(
-                        Box::new(nat_ty.clone()),
-                        Box::new(scrut.clone()),
-                        Box::new(Term::var(0)),
-                    ),
-                    int_ty.clone(),
-                )
-            } else {
-                int_ty.clone()
-            };
-            let motive = Term::Ascript(
-                Box::new(Term::lam(nat_ty.clone(), motive_body)),
-                Box::new(Term::pi(nat_ty, Term::ty(Level::zero()))),
-            );
-            let family = env.env.inductive(nat_id).expect("Nat family");
-            let zero_ty =
-                ken_kernel::inductive::method_type(&env.env, family, 0, &motive, &[], &[])
-                    .expect("kernel zero method type");
-            let zero_method = if convoy {
-                let (proof_ty, _) = pi_parts(&env.env, &Context::new(), &zero_ty);
-                Term::lam(proof_ty, Term::IntLit(8.into()))
-            } else {
-                Term::IntLit(8.into())
-            };
-            let suc_ty = ken_kernel::inductive::method_type(&env.env, family, 1, &motive, &[], &[])
-                .expect("kernel suc method type");
-            let mut context = Context::new();
-            let (n_ty, ih_pi) = pi_parts(&env.env, &context, &suc_ty);
-            context.push(n_ty.clone());
-            let (ih_ty, proof_pi) = pi_parts(&env.env, &context, &ih_pi);
-            context.push(ih_ty.clone());
-            let result = if convoy {
-                let (proof_ty, _) = pi_parts(&env.env, &context, &proof_pi);
-                Term::lam(proof_ty, Term::IntLit(7.into()))
-            } else {
-                Term::IntLit(7.into())
-            };
-            let suc_method = Term::lam(n_ty, Term::lam(ih_ty, result));
-            let elimination = Term::Elim {
-                fam: nat_id,
-                level_args: vec![],
-                params: vec![],
-                motive: Box::new(motive),
-                methods: vec![zero_method, suc_method],
-                indices: vec![],
-                scrut: Box::new(scrut.clone()),
-            };
-            let body = if convoy {
-                Term::app(elimination, Term::Refl(Box::new(scrut)))
-            } else {
-                elimination
-            };
-            let id = declare_def(&mut env.env, vec![], int_ty.clone(), body.clone())
-                .expect("kernel admits Nat match");
+            let id = super::kernel_convoy_terms::nat_convoy(&mut env.env, &env.globals, convoy).id;
             env.globals.insert("convoy_nat".into(), id);
             let name = if convoy { "nat_convoy" } else { "nat_plain" };
             let target = declaration_symbol(name, "convoy_nat");
@@ -10990,14 +10857,10 @@ const zz_example : String = ac0_need
             assert_eq!(
                 evaluate_runtime_ir_expr(&native, &RuntimeIrSeedEnvironment::empty())
                     .expect("native eval"),
-                RuntimeObservation::Returned(RuntimeGroundValue::Int(7.into())),
+                RuntimeObservation::Returned(RuntimeGroundValue::Int(
+                    super::kernel_convoy_terms::EXPECTED.into(),
+                )),
             );
-            let mut store = ken_interp::eval::EvalStore::for_prelude(&env.prelude_env);
-            assert!(matches!(
-                ken_interp::eval::eval_checked(&body, &int_ty, &env.env, &mut store)
-                    .expect("checked eval"),
-                ken_interp::eval::EvalVal::Int(7)
-            ));
         }
     }
 }

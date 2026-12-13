@@ -212,6 +212,7 @@ crates/ken-elaborator/src/modules.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/omega_erasure.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/omega_erasure.rs	crates/ken-cli/tests/fixtures/	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_lang_mod_catalog_evidence_frontier.rs	catalog/packages/	ken-elaborator
+crates/ken-elaborator/src/r_layer_tests/cat_priority_queue_acceptance.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_cursor_import.rs	catalog/packages/Capability/Diagnostics/Core.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_cursor_import.rs	catalog/packages/Capability/Formatting/Doc.ken.md	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/cat_tier_d_cursor_import.rs	catalog/packages/Capability/Parsing/Cursor.ken.md	ken-elaborator
@@ -229,7 +230,6 @@ crates/ken-elaborator/src/r_layer_tests/formatter_corpus.rs	catalog/	ken-elabora
 crates/ken-elaborator/src/r_layer_tests/formatter_corpus.rs	examples/rosetta/	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/formatter_corpus.rs	spec/	ken-elaborator
 crates/ken-elaborator/src/r_layer_tests/kenfmt_b3_layout.rs	conformance/surface/formatting/seed-canonical-format.md	ken-elaborator
-crates/ken-elaborator/src/r_layer_tests/let4_multi_binding.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/src/seal2_tests/catalog.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/tests/cat1_lawful_functors_package.rs	catalog/packages/Core/Classes/LawfulFunctors.ken.md	ken-elaborator::cat1_lawful_functors_package
 crates/ken-elaborator/tests/cat_and_sorted_prelude_move.rs	catalog/packages/	ken-elaborator::cat_and_sorted_prelude_move
@@ -758,6 +758,7 @@ crates/ken-elaborator/tests/lang_strict_isolated_routes_inc3a_diverge.rs	example
 crates/ken-elaborator/tests/lang_strict_isolated_routes_inc3a_diverge.rs	examples/rosetta/palindrome/palindrome.ken	ken-elaborator::lang_strict_isolated_routes_inc3a_diverge
 crates/ken-elaborator/tests/lang_strict_isolated_routes_inc3a_diverge.rs	examples/rosetta/tree-traversal/tree-traversal.ken	ken-elaborator::lang_strict_isolated_routes_inc3a_diverge
 crates/ken-elaborator/tests/lang_strict_multi_source_import_scope.rs	catalog/packages/	ken-elaborator::lang_strict_multi_source_import_scope
+crates/ken-elaborator/tests/let4_multi_binding_eval.rs	catalog/packages/	ken-elaborator::let4_multi_binding_eval
 crates/ken-elaborator/tests/lifted_host_checked_transport.rs	catalog/packages/	ken-elaborator::lifted_host_checked_transport
 crates/ken-elaborator/tests/lifted_host_checked_transport.rs	crates/ken-cli/tests/fixtures/rt_native_nested_inductive_recursion_trap/r3in.ken	ken-elaborator::lifted_host_checked_transport
 crates/ken-elaborator/tests/n2_in_repo_loader.rs	catalog/packages/	ken-elaborator::n2_in_repo_loader
@@ -860,7 +861,6 @@ crates/ken-elaborator/tests/support/catalog_private/cat_ord_nat_canonical_owner.
 crates/ken-elaborator/tests/support/catalog_private/cat_ord_nat_canonical_owner.rs	catalog/packages/	ken-elaborator::cat_ord_nat_canonical_owner
 crates/ken-elaborator/tests/support/catalog_private/cat_order_pub_export.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/tests/support/catalog_private/cat_order_pub_export.rs	catalog/packages/	ken-elaborator::cat_order_pub_export
-crates/ken-elaborator/tests/support/catalog_private/cat_priority_queue_acceptance.rs	catalog/packages/	ken-elaborator
 crates/ken-elaborator/tests/support/catalog_private/cat_priority_queue_acceptance.rs	catalog/packages/	ken-elaborator::cat_priority_queue_acceptance
 crates/ken-elaborator/tests/support/catalog_private/cat_tier_d_process_environment_import.rs	catalog/packages/Capability/Process/Environment.ken.md	ken-elaborator
 crates/ken-elaborator/tests/support/catalog_private/cat_tier_d_process_environment_import.rs	catalog/packages/Capability/Process/Environment.ken.md	ken-elaborator::cat_tier_d_process_environment_import

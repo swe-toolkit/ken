@@ -9,15 +9,16 @@
 //! the provider's private Ken terms separately prove the general semantic laws.
 //! A machine-checked complexity theorem remains outside this suite.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use ken_elaborator::{ElabEnv, ElabError};
-use ken_interp::eval::{apply, eval, eval_checked, EvalStore, EvalVal};
-use ken_kernel::{Decl, GlobalId, KernelError, Term};
+use ken_kernel::{Decl, GlobalId};
 
 include!("support/catalog_private/cat_priority_queue_acceptance.rs");
+
+#[path = "support/catalog_private/cat_priority_queue_runtime.rs"]
+mod runtime;
 
 fn expect_unbound(result: Result<Vec<GlobalId>, ElabError>, expected: &str) {
     match result {
