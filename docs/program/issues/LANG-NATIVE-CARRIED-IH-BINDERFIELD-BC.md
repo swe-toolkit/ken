@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-BINDERFIELD-BC
 title: "Slice BC of the carried-loop IH transport: at a host-carried key, the BinderField self-resumption returns through the landed carried resume site instead of sealing, so the px10 argv_pipe rows native-build with exec = run"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1
@@ -82,3 +82,14 @@ stderr and status.
   driver application that needs a `CheckedComputationalIHCallTemplateV1`.
 - A row passes only by jumping to the loop, a closure carrier, or an
   invocation-local record stored into the aggregate.
+
+## Residual (Architect `evt_1kgmbe0pbtbrx`)
+
+Landed `bd4255897`. Converted BinderField pairs are dynamically
+unmeasured. No public-surface producer was found: the px10 and pipe rows
+plus the fs-write differential execute 0 pushes, the runtime-chosen body
+P1 is refused natively, and the recursive body P2 builds without
+converted pairs. This is "not found", not "unreachable": the edge's
+source is the `Ok resource` arm of `private_with_buffer_after_allocate`
+(`ITree::Vis` field 1), which is not proved dead. Receipts:
+`/workspaces/ken/tmp/language-bc-reach.h0b1G0/{d0,producer}/`.
