@@ -10,9 +10,9 @@
 //! RT-NATIVE-STATIC-CLOSURE-RESPONSE-ARGUMENT moves both past the static
 //! closure response family. RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING
 //! moves line_service past native continuation lowering and supervisor past
-//! the producer alternative sets; each now stops before any closure-argument
-//! unit body is lowered, at a wall a later slice owns (Architect
-//! evt_6x14nbkagdkqp, evt_13rrr4vzeqc5b, evt_3etsx6ed206zz).
+//! the producer alternative sets. C4 moves supervisor and the one-specialization
+//! bracket fixture past the worker disposition refusal. Only the bracket fixture
+//! reaches a closure-argument unit body (Architect evt_4hvek1mkz8mft).
 
 #![cfg(target_os = "linux")]
 
@@ -52,16 +52,9 @@ const PRODUCER_ALTERNATIVE_FAMILY: &str = "aggregates.producer_alternative_sets"
 /// admission, whose witness cannot tell per-specialization copies apart.
 const PENDING_ADMISSION_FAMILY: &str = "pending.admission_units";
 
-/// The planning-side refusal for a closure-argument specialization whose
-/// capturing-closure worker override names a worker body with a D5a
-/// continuation-template disposition (Architect evt_3etsx6ed206zz). The
-/// one-specialization fixture refuses here.
-const WORKER_TEMPLATE_REFUSAL: &str = concat!(
-    "a capturing closure in decl:native-program::run_actions is specialized for a ",
-    "closure argument, and its worker body is template-only: every continuation ",
-    "specialization selecting it retargeted to a generated context; a closure-argument ",
-    "worker does not compose with that yet"
-);
+/// The identifying fragment of the planning-side refusal, shared by the
+/// original C4 text and the retained refusal for an uncovered template.
+const WORKER_TEMPLATE_REFUSAL: &str = "closure argument, and its worker body is template-only";
 
 /// The emitted text of every `ClosureArgument` lowering refusal before its
 /// reason.
@@ -295,6 +288,10 @@ fn assert_moved(example: &str, next: Next) {
             );
         }
         Next::Exact { code, refusal } => {
+            assert!(
+                !reissued.refusal.contains(WORKER_TEMPLATE_REFUSAL),
+                "{example}: regressed to the C4 refusal: {}", reissued.refusal
+            );
             assert_eq!(reissued.code, code, "{example}: {}", reissued.refusal);
             assert_eq!(reissued.refusal, refusal, "{example}");
             assert!(
@@ -371,28 +368,25 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
     assert_moved("line_service", Next::Family(PENDING_ADMISSION_FAMILY));
 }
 
-// Transition sentinel, as above, for supervisor, named for the moved-past
-// producer alternative sets. It now stops at the closure-argument worker x
-// continuation template refusal (Architect evt_3etsx6ed206zz,
-// evt_2rgcz27b0dhm); it moves when those workers are lowered. CLAIMED: the
-// producer alternative sets are admitted per specialization by lineage, so no
-// closure-argument family refuses; 99 capturing-closure worker overrides of
-// 13 executable specializations name template-only worker bodies, so the
-// planning-side validator refuses before any unit body. Behind it, with the
-// validator removed, the build reaches the checked recursive template ledger
-// (template 24, body 3237, one of the refused bodies), measured as this
-// row's mutation witness. THE GAP: no unit body is defined, so native
-// lowering of the specializations is not exercised here.
-// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
-// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
-// on this row before landing.
+// Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
+// (Architect evt_4hvek1mkz8mft). MEASURED: no prior family or C4 refusal;
+// exact N0003 from CheckedCallLedger::open. CLAIMED: the producer alternative
+// sets and the covered template-only overrides pass planning. THE GAP: the
+// ledger refuses before unit definition; this does not exercise native unit
+// lowering or prove which worker template a lowering consumer would read.
+// The CASL m4 window recorded zero shifts: the ledger refused before the
+// lexical claim consumer. SUPERSEDED-BODY-TEMPLATE-LEDGER inherits that gap.
 #[test]
 fn supervisor_refusal_moves_past_producer_alternative_sets() {
     assert_moved(
         "supervisor",
         Next::Exact {
-            code: "N0001",
-            refusal: format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{WORKER_TEMPLATE_REFUSAL}"),
+            code: "N0003",
+            refusal: concat!(
+                "ObjectEmission/checked_process_object: Cranelift backend failure: ",
+                "module operation failed: the checked recursive templates represented ",
+                "by unit bodies do not equal the planned ones"
+            ).into(),
         },
     );
 }
@@ -680,35 +674,29 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
     );
 }
 
-// Transition sentinel, named for the closure-argument worker x continuation
-// template composition (Architect evt_3etsx6ed206zz); it moves when a
-// closure-argument specialization's capturing-closure worker whose body is
-// template-only is lowered, or its unit is re-keyed off the body axis it
-// shares with the raw worker. MEASURED: the refusal and its code, the families
-// recorded while the one-specialization fixture builds, and the refused
-// boundary closure environment reads. CLAIMED: no family this slice closes
-// refuses, pending-call admission admits the single copy, both carried
-// recursor keys are lawfully ineligible (NonPredeclaredEmission under the
-// specialization), so the first refusal is the planning-side override
-// validator: the specialization's capturing-closure worker (fn 8, body 958)
-// has a D5a continuation-template disposition and is not executable, so no
-// emission could call it. It refuses before lowering, with no closure-argument
-// owner family and no boundary environment read refused. THE GAP: the text is
-// the only discriminator between this and other ClosureArgument N0001
-// refusals; no unit body is defined, so native lowering of the specialization
-// is not exercised.
-// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
-// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
-// on this row before landing.
+// Transition sentinel; VALUE-POSITION-BUILD owns the next move (Architect
+// evt_4hvek1mkz8mft). MEASURED: the first code/text, absence of the C4 refusal,
+// and no refused owner family or boundary environment read. CLAIMED: the
+// single-copy fixture moves past owner validation and C4 and enters
+// define_unit_body for its CA unit. The diagnostic probe located the refusal
+// at lower_expr's LexicalClosure arm (core.rs:18699 on the C4 base), passing
+// closure origin 1032 to refuse_unspliced_capturing_worker. THE GAP: the test
+// itself pins the text, not its producer, and does not exercise native parity.
+// The CASL m4 window recorded zero shifts before the value-position refusal;
+// entry into define_unit_body alone does not reach the lexical claim consumer.
 #[test]
-fn one_specialization_bracket_refuses_a_closure_argument_worker_on_a_continuation_template() {
+fn one_specialization_bracket_moves_past_worker_disposition() {
     let label = "one-specialization bracket";
     let observed = build_source(label, ONE_SPECIALIZATION_BRACKET, false);
-    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
     assert!(
-        observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
-        "{label}: {}",
-        observed.refusal
+        !observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
+        "{label}: regressed to the C4 refusal: {}", observed.refusal
+    );
+    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
+    assert_eq!(
+        observed.refusal,
+        format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}a closure capturing a static closure argument is not admitted"),
+        "{label}"
     );
     assert!(
         observed.families.is_empty(),
