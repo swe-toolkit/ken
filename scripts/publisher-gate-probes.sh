@@ -124,13 +124,16 @@ release_merge_lock|probe 8b (a released lock is acquirable from another worktree
 list_ci_runs_for_head|probe 13 (run selection, through a stubbed gh)
 classify_tested_run|probe 13 (current, stale, pending, and each fail-closed refusal)
 git_fetch_retry|probe 20 (a fetch that fails then succeeds is retried; five failures give up)
-tested_parent_matches_current_main|probe 13 (a stale first parent is never current)
-tested_run_is_current|probe 13 (only the current first parent authorizes merge)
+stale_base_disjoint|probes 19/19b (path-disjoint merge, path/build guards, inventory selection coverage, non-ancestor base, wrong tested tree and off switch)
+selector_groups_for_tree|probe 19b (runs a selector-contract fixture on both merge trees)
+selector_groups_cover|probe 19b (requires tested CI groups to cover merged-tree groups)
 retrigger_ci_by_reopen|probe 13 (returns on a newer run; dies if reopen fails)
 retrigger_if_latest_run_red|probe 14 (fresh run on a red or cancelled latest run only)
 drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the latest run's and other workflows' are kept)
 pending_check_runs_state|probe 15 (running, finished and failed runs behind a pending check)
-wait_for_green_checks|probe 15 (a check stuck pending on a green run ends the wait; a live run does not; no checks yet is polled, then refused)
+wait_for_green_checks|probes 15 and 21 (stuck checks are bounded; PR merge-ref freshness precedes the CI wait)
+wait_for_current_pr_merge_ref|probe 21 (freshly fetched main matches the PR merge ref's first parent, or the bounded poll refuses)
+wait_for_pr_ci|probe 21 (a stale ref is reopened before any CI wait; a current ref proceeds)
 sync_primary_checkout|EXCLUDED: writes to the real primary checkout at /workspaces/ken, unsafe to drive here
 "
 declared_cov="$(printf '%s' "$COVERAGE" | sed '/^$/d' | cut -d'|' -f1 | sort -u)"
@@ -617,15 +620,19 @@ build_sandbox
 TESTED_STUB='
   fresh_result_gate >/dev/null 2>&1 || { echo FRESH_FAILED; exit 1; }
   tmpdir="$(mktemp -d)"
+  sleep() { :; }
   head_branch=candidate
   T_BASE="${T_BASE:-$checked_base}"
   T_TREE="${T_TREE:-$checked_tree_oid}"
   T_MHEAD="${T_MHEAD:-$head_sha}"
   T_PRHEAD="${T_PRHEAD:-$head_sha}"
   T_MERGE=dddddddddddddddddddddddddddddddddddddddd
+  T_REF=ffffffffffffffffffffffffffffffffffffffff
   gh() {
     case "$1 $2" in
       "pr view") printf "%s\n" "$T_PRHEAD" ;;
+      "api repos/{owner}/{repo}/pulls/9001") printf "%s\n" "$T_REF" ;;
+      "api repos/{owner}/{repo}/commits/$T_REF") printf "%s\n" "$T_BASE" ;;
       "pr close") echo CLOSED >&2 ;;
       "pr reopen") [ -z "${T_NOREOPEN:-}" ] || return 1
         T_IDS="${T_IDS_AFTER:-${T_IDS:-[500]}}" ;;
@@ -660,23 +667,14 @@ TESTED_STUB='
 tested_case() {
   run_gate "$TESTED_STUB"'
   classify_tested_run "$checked_base" "$checked_tree_oid"
-  echo "STATE=$tested_state RUN=$tested_run_id"
-  if tested_run_is_current; then echo AUTHORIZED=yes; else echo AUTHORIZED=no; fi'
+  echo "STATE=$tested_state RUN=$tested_run_id"'
 }
 other=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 
 out="$(tested_case)"
-if grep -q 'STATE=current RUN=500' <<<"$out" && grep -q 'AUTHORIZED=yes' <<<"$out"; then
-  ok "control: the current first parent is accepted"
-else
-  bad "current first parent was not accepted: $out"
-fi
+if grep -q 'STATE=current RUN=500' <<<"$out"; then ok "control: a green run that tested (origin/main, routed head) is current"; else bad "accepting case did not accept: $out"; fi
 out="$(T_BASE=$other tested_case)"
-if grep -q 'STATE=stale' <<<"$out" && grep -q 'AUTHORIZED=no' <<<"$out"; then
-  ok "a stale first parent is refused and requires a fresh merge ref"
-else
-  bad "stale first parent was not refused: $out"
-fi
+if grep -q 'STATE=stale' <<<"$out"; then ok "a green run on an older base is stale (re-trigger, not merge)"; else bad "moved base not reported stale: $out"; fi
 out="$(T_STATUS=in_progress tested_case)"
 if grep -q 'STATE=pending' <<<"$out"; then ok "an incomplete latest run is pending"; else bad "incomplete run not pending: $out"; fi
 out="$(T_IDS='[400,500]' T_RUN=400 tested_case)"
@@ -892,6 +890,129 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+# PROBE 19 -- the stale-base disjoint merge (PARALLEL-PUBLISH, operator
+# 2026-12-08). Real git in the sandbox: the tested base is the old main, the
+# advancer lands one change, and stale_base_disjoint decides from the real
+# paths and the real recomputed merge tree. Nothing about the answer is
+# stubbed.
+# ---------------------------------------------------------------------------
+head_ "Probe 19 -- a stale base merges only when main's change is path-disjoint"
+advance_main() {
+  ( cd "$SANDBOX/advancer"
+    git fetch -q origin && git checkout -q -B main origin/main
+    mkdir -p "$(dirname "$1")" && echo "$2" > "$1"
+    git add -A && git -c user.email=p@x -c user.name=p commit -q -m "advance $1"
+    git push -q origin main ) >/dev/null 2>&1
+}
+advance_main_inventory() {
+  ( cd "$SANDBOX/advancer"
+    git fetch -q origin && git checkout -q -B main origin/main
+    mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >> "$1"
+    git add -A && git -c user.email=p@x -c user.name=p commit -q -m "append $1"
+    git push -q origin main ) >/dev/null 2>&1
+}
+rename_main_inventory() {
+  ( cd "$SANDBOX/advancer"
+    git fetch -q origin && git checkout -q -B main origin/main
+    git mv "$1" scripts/renamed-inventory.tsv
+    git -c user.email=p@x -c user.name=p commit -q -m "rename $1"
+    git push -q origin main ) >/dev/null 2>&1
+}
+advance_candidate_inventory() {
+  ( cd "$SANDBOX/clone"
+    git checkout -q -B candidate origin/candidate
+    mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >> "$1"
+    git add -A && git -c user.email=p@x -c user.name=p commit -q -m "append $1"
+    git push -q origin candidate && git checkout -q main ) >/dev/null 2>&1
+}
+disjoint_case() {
+  run_gate '
+  git fetch -q origin
+  tested="$(git rev-parse origin/main~1)"
+  current="$(git rev-parse origin/main)"
+  tree="${D_TREE:-$(git merge-tree --write-tree "$tested" "$head_sha")}"
+  [ -n "${D_TESTED:-}" ] && tested="$D_TESTED"
+  if stale_base_disjoint "$tested" "$current" "$tree"; then echo "DISJOINT=yes $disjoint_detail"
+  else echo "DISJOINT=no $disjoint_detail"; fi'
+}
+build_sandbox; advance_main other.txt landed
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=yes 1 path' <<<"$out"; then ok "control: main changed only other.txt; the candidate (content.txt) merges"; else bad "disjoint change refused: $out"; fi
+out="$(PUBLISHER_DISJOINT_MERGE=0 disjoint_case)"
+if grep -q 'DISJOINT=no disjoint merge disabled' <<<"$out"; then ok "PUBLISHER_DISJOINT_MERGE=0 returns to serial retesting"; else bad "off switch ignored: $out"; fi
+out="$(D_TREE=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee disjoint_case)"
+if grep -q 'DISJOINT=no the tested tree' <<<"$out"; then ok "a tested tree that is not this candidate's merge refuses"; else bad "wrong tested tree accepted: $out"; fi
+out="$(run_gate 'git fetch -q origin; D=$(git rev-parse origin/candidate); echo D=$D')"
+cand_sha="$(sed -n 's/^D=//p' <<<"$out")"
+out="$(D_TESTED="$cand_sha" disjoint_case)"
+if grep -q 'DISJOINT=no tested base .* is not an ancestor' <<<"$out"; then ok "a tested base off main's history refuses"; else bad "non-ancestor base accepted: $out"; fi
+build_sandbox; advance_main content.txt clash
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no paths changed on both main and the candidate: content.txt' <<<"$out"; then ok "main changed the candidate's own path: retest"; else bad "overlapping path accepted: $out"; fi
+build_sandbox; advance_main Cargo.lock lock
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no a workspace-wide build path changed: Cargo.lock' <<<"$out"; then ok "main changed Cargo.lock: retest even though disjoint"; else bad "global build path accepted: $out"; fi
+build_sandbox; advance_main crates/fixture/Cargo.toml manifest
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no a workspace-wide build path changed: crates/fixture/Cargo.toml' <<<"$out"; then ok "main changed a nested Cargo.toml: retest even though disjoint"; else bad "nested Cargo.toml accepted: $out"; fi
+build_sandbox; advance_main .github/workflows/ci.yml ci
+out="$(disjoint_case)"
+if grep -q 'DISJOINT=no a workspace-wide build path changed: .github/workflows/ci.yml' <<<"$out"; then ok "main changed CI config: retest"; else bad "CI config change accepted: $out"; fi
+
+# The minimal sandbox cannot host the full CI workspace. Its selector fixture
+# has the production output shape and makes inventory-to-target changes
+# observable; the classifier's own behavior remains covered by
+# test-ci-group-selection.py.
+head_ "Probe 19b -- inventory edits require tested selection coverage"
+for inventory in scripts/ci-read-sets.tsv scripts/ci-workspace-consumers.tsv scripts/ci-read-audit-untraced.tsv; do
+  if ! build_sandbox || ! advance_main_inventory "$inventory" $'other.txt\tgroup-b'; then
+    bad "could not create unchanged-selection fixture (main changes $inventory)"
+    continue
+  fi
+  out="$(disjoint_case)"
+  if grep -q 'DISJOINT=yes .*tested CI groups cover merged tree' <<<"$out"; then
+    ok "main appends an unrelated row to $inventory: unchanged selection remains disjoint"
+  else
+    bad "main's unrelated add-only row in $inventory refused: $out"
+  fi
+
+done
+if ! build_sandbox || ! advance_main_inventory scripts/ci-read-sets.tsv $'content.txt\tgroup-b'; then
+  bad "could not create selected-group-change fixture"
+else
+  out="$(disjoint_case)"
+  if grep -q 'DISJOINT=no selector inventories changed CI selection: uncovered merged CI groups: cli, group-b' <<<"$out"; then
+    ok "main adds a row matching the candidate input: newly selected group refuses"
+  else
+    bad "inventory-induced group change was not refused: $out"
+  fi
+fi
+if ! build_sandbox || ! rename_main_inventory scripts/ci-read-sets.tsv; then
+  bad "could not create inventory-rename fixture"
+else
+  out="$(disjoint_case)"
+  if grep -q 'DISJOINT=no selector inventories changed CI selection:' <<<"$out"; then
+    ok "main renames a selector inventory: recomputed full selection is not covered"
+  else
+    bad "renamed selector inventory escaped the inventory guard: $out"
+  fi
+fi
+
+for inventory in scripts/ci-read-sets.tsv scripts/ci-workspace-consumers.tsv scripts/ci-read-audit-untraced.tsv; do
+  if ! build_sandbox || ! advance_candidate_inventory "$inventory" $'other.txt\tgroup-b' ||
+     ! advance_main other.txt landed; then
+    bad "could not create candidate-side inventory fixture ($inventory)"
+    continue
+  fi
+  out="$(disjoint_case)"
+  if grep -q 'DISJOINT=yes .*tested CI groups cover merged tree' <<<"$out"; then
+    ok "candidate appends an unrelated row to $inventory: full tested selection covers merged tree"
+  else
+    bad "candidate-side add-only row in $inventory refused: $out"
+  fi
+done
+
+echo
 echo "=== Probe 20 -- a transiently failing fetch is retried, a persistent one is not hidden"
 # Two publishers may fetch at once; a lost ref lock must not freeze publication.
 # git is shadowed by a function that fails the first N fetches.
@@ -905,6 +1026,98 @@ out="$(FAILS=2 fetch_case)"
 if grep -q 'RESULT=ok n=3' <<<"$out"; then ok "two lost fetches, third succeeds: retried"; else bad "transient fetch failure not retried: $out"; fi
 out="$(FAILS=9 fetch_case)"
 if grep -q 'RESULT=fail n=5' <<<"$out"; then ok "five failed fetches give up and report failure"; else bad "persistent fetch failure hidden or retried forever: $out"; fi
+
+head_ "Probe 21 -- refresh the PR merge ref before waiting on CI"
+REF_GATE_STUB='
+  refresh_gh_token() { :; }
+  sleep() { :; }
+  PUBLISHER_MERGE_REF_POLLS=1
+  PUBLISHER_MERGE_REF_POLL_S=0
+  TEST_REF=ffffffffffffffffffffffffffffffffffffffff
+  gh() {
+    case "$1 $2" in
+      "api repos/{owner}/{repo}/pulls/9001") printf "%s\n" "$TEST_REF" ;;
+      "api repos/{owner}/{repo}/commits/$TEST_REF") printf "%s\n" "$TEST_REF_PARENT" ;;
+      *) echo "unexpected gh call: $*" >&2; return 9 ;;
+    esac
+  }
+'
+ref_gate_case() {
+  run_gate "$REF_GATE_STUB"'
+  fresh_result_gate >/dev/null 2>&1
+  if wait_for_current_pr_merge_ref; then echo RESULT=current; else echo RESULT=stale; fi'
+}
+current_parent="$(git -C "$SANDBOX/clone" rev-parse origin/main)"
+out="$(TEST_REF_PARENT="$current_parent" ref_gate_case)"
+if grep -q 'RESULT=current' <<<"$out" && grep -q 'has first parent current origin/main' <<<"$out"; then
+  ok "a current PR merge-ref parent is accepted against freshly fetched origin/main"
+else
+  bad "a current PR merge ref was not accepted: $out"
+fi
+out="$(TEST_REF_PARENT=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ref_gate_case)"
+if grep -q 'RESULT=stale' <<<"$out" && grep -q 'does not match current origin/main' <<<"$out"; then
+  ok "a stale PR merge-ref parent is refused after the bounded poll"
+else
+  bad "a stale PR merge ref was not refused: $out"
+fi
+
+ORCHESTRATE_STUB='
+  sleep() { :; }
+  max_retriggers=3
+  retriggers=0
+  wait_calls=0
+  events=""
+  head_branch=candidate
+  wait_for_current_pr_merge_ref() {
+    wait_calls=$((wait_calls + 1))
+    if [ "${START_CURRENT:-}" = yes ] || [ "$wait_calls" -gt 1 ]; then
+      for event in $events; do echo "$event"; done
+      echo REF_CURRENT
+      return 0
+    fi
+    echo REF_STALE
+    return 1
+  }
+  list_ci_runs_for_head() {
+    if [ "$retriggers" -eq 0 ]; then printf "[{\"id\":500}]\n";
+    else printf "[{\"id\":500},{\"id\":501}]\n"; fi
+  }
+  gh() {
+    case "$1 $2" in
+      "pr close") events="$events PR_CLOSE" ;;
+      "pr reopen") events="$events PR_REOPEN" ;;
+      *) echo "unexpected gh call: $*" >&2; return 9 ;;
+    esac
+  }
+  wait_for_green_checks() { echo CI_WAIT_REACHED; }
+'
+out="$(run_gate "$ORCHESTRATE_STUB"'
+  wait_for_pr_ci 0
+  echo RESULT=waited
+')"
+stale_line="$(grep -n 'stale or unavailable PR merge ref detected before the CI wait' <<<"$out" | head -1 | cut -d: -f1)"
+close_line="$(grep -n 'PR_CLOSE' <<<"$out" | head -1 | cut -d: -f1)"
+reopen_line="$(grep -n 'PR_REOPEN' <<<"$out" | head -1 | cut -d: -f1)"
+current_line="$(grep -n 'REF_CURRENT' <<<"$out" | head -1 | cut -d: -f1)"
+wait_line="$(grep -n 'CI_WAIT_REACHED' <<<"$out" | head -1 | cut -d: -f1)"
+if [ -n "$stale_line" ] && [ -n "$close_line" ] && [ -n "$reopen_line" ] && [ -n "$current_line" ] && [ -n "$wait_line" ] &&
+   [ "$stale_line" -lt "$close_line" ] && [ "$close_line" -lt "$reopen_line" ] &&
+   [ "$reopen_line" -lt "$current_line" ] && [ "$current_line" -lt "$wait_line" ] &&
+   grep -q 'RESULT=waited' <<<"$out"; then
+  ok "a stale merge ref is reopened and refreshed before the CI wait"
+else
+  bad "stale merge ref did not trigger a fresh ref before CI wait: $out"
+fi
+out="$(START_CURRENT=yes run_gate "$ORCHESTRATE_STUB"'
+  wait_for_pr_ci 0
+  echo RESULT=waited
+')"
+if grep -q 'REF_CURRENT' <<<"$out" && grep -q 'CI_WAIT_REACHED' <<<"$out" &&
+   ! grep -q 'PR_CLOSE\|PR_REOPEN\|stale or unavailable' <<<"$out"; then
+  ok "a current merge ref proceeds to CI without reopening"
+else
+  bad "a current merge ref did not proceed directly: $out"
+fi
 
 printf '\n=== %s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
