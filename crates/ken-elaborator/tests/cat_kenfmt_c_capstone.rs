@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use ken_elaborator::layout::{display_width, format_ken, CANONICAL_WIDTH, INDENT_WIDTH};
 use ken_elaborator::lexer::Token;
 use ken_elaborator::lossless::parse_lossless;
-use ken_elaborator::{extract_ken_md, format_ken_md};
+use ken_elaborator::parser::parse_decls;
+use ken_elaborator::{extract_ken_md, format_ken_md, Decl, Expr};
 
 #[test]
 fn canonical_live_corpus_is_a_fixed_point() {
@@ -319,9 +320,11 @@ fn sigma_chain_packing(source: &str) -> Vec<String> {
 /// break like the same application outside a tuple: one argument per line at
 /// the head's indent + `INDENT_WIDTH`. The `tuple_item` row is the frame's
 /// reproducer; the control drops its `witness_first, ` tuple wrapper and must
-/// keep passing unchanged. The literal rows hold arguments that are character
-/// and byte-string literals, and the connector row holds arguments joined
-/// without spaces (`Mod.name`, `xs.leq`, `x::proof`).
+/// keep passing unchanged. The other rows hold arguments of every atom form
+/// that is not a bare name: character and byte-string literals, names joined
+/// without spaces (`Mod.name`, `xs.leq`, `x::proof`), a pre-state reference
+/// (`old x`), a truncation (`‖A‖`), and the multi-word contextual selectors
+/// (`recursive result for x`, `induction hypothesis for x`).
 const TUPLE_ITEM_APPLICATION_FIXTURES: &[(&str, &str)] = &[
     (
         "tuple_item",
@@ -340,20 +343,32 @@ const TUPLE_ITEM_APPLICATION_FIXTURES: &[(&str, &str)] = &[
         "const tuple_connector : T =\n  wrap (head, f Mod.name xs.leq subject::proof_name argument_00_with_a_long_name argument_01_with_a_long_name)\n",
     ),
     (
+        "old",
+        "const tuple_old : T =\n  wrap (head, f old x argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "truncation",
+        "const tuple_truncation : T =\n  wrap (head, f ‖A‖ argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "selectors",
+        "const tuple_selectors : T =\n  wrap (head, f recursive result for xs induction hypothesis for ys argument_00_with_a_long_name argument_01)\n",
+    ),
+    (
         "control",
         "const tuple_item_packing : T =\n  trunc_intro (and_intro (list_elem a witness_first (Cons a p ys)) (Equal Bool (eq x witness_first) True) (list_elem_later a witness_first p ys (and_fst (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second)) (and_snd (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second))\n",
     ),
 ];
 
 /// Promise class: durable invariant. MEASURED: the formatted fixture has no
-/// splay violation, no broken tuple item with two arguments on one line or an
-/// argument off the head indent + 2, no line over `CANONICAL_WIDTH`, and is a
-/// byte fixed point. CLAIMED: an
-/// application inside a tuple item breaks with the ordinary application
-/// ladder. THE GAP: the fixtures hold the application in the last tuple
-/// position; argument separation is read from source spacing, so it holds
-/// for the fixtures, which are applications by construction, not for every
-/// broken tuple item.
+/// splay violation; in every tuple item that parses as an application and
+/// spans lines, each parsed argument starts its own line at the head line's
+/// indent + 2 and stays on one line when it fits; no line is over
+/// `CANONICAL_WIDTH`; and it is a byte fixed point. CLAIMED: an application inside a tuple item breaks with the
+/// ordinary application ladder. THE GAP: argument boundaries come from the
+/// parser, which defines them; the check covers tuples that are arguments of
+/// a declaration body's top-level application, which is where every fixture
+/// holds its tuple.
 #[test]
 fn over_width_tuple_item_application_breaks_one_argument_per_line() {
     let failures: Vec<String> = TUPLE_ITEM_APPLICATION_FIXTURES
@@ -379,10 +394,10 @@ fn tuple_item_failure(source: &str) -> Option<String> {
             "formatter output failed the splay detector: {violations:?}\n{formatted}"
         ));
     }
-    let packed = packed_tuple_item_arguments(&formatted);
-    if !packed.is_empty() {
+    let misplaced = misplaced_tuple_item_arguments(&formatted);
+    if !misplaced.is_empty() {
         return Some(format!(
-            "formatter output packed tuple-item arguments: {packed:?}\n{formatted}"
+            "formatter output misplaced tuple-item arguments: {misplaced:?}\n{formatted}"
         ));
     }
     let over_width: Vec<&str> = formatted
@@ -404,82 +419,78 @@ fn tuple_item_failure(source: &str) -> Option<String> {
     (again != formatted).then(|| format!("second format changed the output:\n{again}"))
 }
 
-/// In a tuple item that spans lines, every top-level child after the head
-/// that is separated from the token before it by whitespace must start its
-/// own line, at the head line's indent + `INDENT_WIDTH`. Children are read
-/// from source spacing, not token kinds, so the check does not share the
-/// formatter's classification of atoms.
-fn packed_tuple_item_arguments(source: &str) -> Vec<String> {
-    let parsed = parse_lossless(source).expect("tuple detector requires parseable Ken");
-    let tokens = parsed.tokens();
+/// For each tuple that is an argument of a declaration body's top-level
+/// application, every item that parses as an application and spans lines
+/// must put each parsed argument at the start of its own line, at the head
+/// line's indent + `INDENT_WIDTH`, and an argument whose flat text fits from
+/// there (with the closers that follow it) must stay on one line. Argument
+/// boundaries are the parser's, so a multi-token atom (`old x`,
+/// `recursive result for x`) is one argument.
+fn misplaced_tuple_item_arguments(source: &str) -> Vec<String> {
+    fn spine<'a>(expr: &'a Expr, arguments: &mut Vec<&'a Expr>) -> &'a Expr {
+        if let Expr::EApp(function, argument, _) = expr {
+            let head = spine(function, arguments);
+            arguments.push(argument);
+            head
+        } else {
+            expr
+        }
+    }
     let line_of = |offset: usize| source[..offset].matches('\n').count();
+    let line_start = |offset: usize| source[..offset].rfind('\n').map_or(0, |at| at + 1);
     let indent_at = |offset: usize| {
-        let line_start = source[..offset].rfind('\n').map_or(0, |at| at + 1);
-        source[line_start..].len() - source[line_start..].trim_start_matches(' ').len()
+        let start = line_start(offset);
+        source[start..].len() - source[start..].trim_start_matches(' ').len()
     };
-    let opens = |kind: &Token| matches!(kind, Token::LParen | Token::LBracket | Token::LBrace);
-    let closes = |kind: &Token| matches!(kind, Token::RParen | Token::RBracket | Token::RBrace);
 
+    let decls = parse_decls(source).expect("tuple detector requires parseable Ken");
     let mut violations = Vec::new();
-    for (open, token) in tokens.iter().enumerate() {
-        if !matches!(token.kind, Token::LParen) {
+    for decl in &decls {
+        let Decl::ViewDecl { body, .. } = decl else {
             continue;
-        }
-        let mut depth = 0usize;
-        let mut items = vec![(open + 1, None)];
-        let mut close = None;
-        for position in open + 1..tokens.len() {
-            let kind = &tokens[position].kind;
-            if depth == 0 && matches!(kind, Token::RParen) {
-                close = Some(position);
-                break;
-            }
-            if depth == 0 && matches!(kind, Token::Comma) {
-                items.last_mut().unwrap().1 = Some(position);
-                items.push((position + 1, None));
-            }
-            if opens(kind) {
-                depth += 1;
-            } else if closes(kind) {
-                depth = depth.saturating_sub(1);
-            }
-        }
-        let Some(close) = close else { continue };
-        if items.len() < 2 {
-            continue;
-        }
-        for (start, end) in items {
-            let end = end.unwrap_or(close);
-            if end <= start + 1
-                || line_of(tokens[start].span.start) == line_of(tokens[end - 1].span.start)
-            {
+        };
+        let mut body_arguments = Vec::new();
+        spine(body, &mut body_arguments);
+        for argument in body_arguments {
+            let Expr::EPair(items, _) = argument else {
                 continue;
-            }
-            let head_indent = indent_at(tokens[start].span.start);
-            let mut depth = 0usize;
-            for position in start..end {
-                let kind = &tokens[position].kind;
-                if depth == 0 && position > start {
-                    let offset = tokens[position].span.start;
-                    let gap = &source[tokens[position - 1].span.end..offset];
-                    let line_start = source[..offset].rfind('\n').map_or(0, |at| at + 1);
-                    let starts_line = source[line_start..offset].chars().all(char::is_whitespace);
-                    if !gap.is_empty() && !starts_line {
+            };
+            for item in items {
+                let mut arguments = Vec::new();
+                let head = spine(item, &mut arguments);
+                if arguments.is_empty() || line_of(item.span().start) == line_of(item.span().end) {
+                    continue;
+                }
+                let expected = indent_at(head.span().start) + INDENT_WIDTH;
+                for argument in arguments {
+                    let offset = argument.span().start;
+                    let starts_line = source[line_start(offset)..offset]
+                        .chars()
+                        .all(char::is_whitespace);
+                    let end = argument.span().end;
+                    if !starts_line || indent_at(offset) != expected {
                         violations.push(format!(
-                            "line {}: tuple-item argument shares a line with the one before it",
-                            line_of(offset) + 1
+                            "line {}: tuple-item argument `{}` is not on its own line at the head indent + {INDENT_WIDTH}",
+                            line_of(offset) + 1,
+                            &source[offset..end]
                         ));
-                    } else if starts_line && indent_at(offset) != head_indent + INDENT_WIDTH {
+                    }
+                    let flat = source[offset..end]
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let closers = source[end..]
+                        .chars()
+                        .take_while(|ch| matches!(ch, ')' | ']' | '}' | ','))
+                        .count();
+                    if line_of(offset) != line_of(end)
+                        && indent_at(offset) + display_width(&flat) + closers <= CANONICAL_WIDTH
+                    {
                         violations.push(format!(
-                            "line {}: tuple-item argument is not at the head indent + {INDENT_WIDTH}",
+                            "line {}: tuple-item argument `{flat}` fits on one line but is broken",
                             line_of(offset) + 1
                         ));
                     }
-                }
-                if opens(kind) {
-                    depth += 1;
-                } else if closes(kind) {
-                    depth = depth.saturating_sub(1);
                 }
             }
         }
