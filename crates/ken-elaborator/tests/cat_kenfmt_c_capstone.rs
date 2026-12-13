@@ -498,6 +498,132 @@ fn misplaced_tuple_item_arguments(source: &str) -> Vec<String> {
     violations
 }
 
+/// Tuple patterns are outside the tuple-item application layout: a
+/// constructor pattern inside a tuple keeps the layout it had before that
+/// layout existed. Each row is (label, source, expected), where `expected`
+/// is the base formatter's output. The two tuple rows hold a 10+10 `Cons`
+/// tuple pattern and a 7+7 `MkQuad` tuple pattern; each control is the same
+/// first constructor pattern without the tuple.
+const TUPLE_PATTERN_FIXTURES: &[(&str, &str, &str)] = &[
+    (
+        "cons_tuple",
+        "const c : Nat =\n  match (xs, ys) {\n    (Cons first_left_pattern second_left_pattern third_left_pattern fourth_left_pattern fifth_left_pattern sixth_left_pattern seventh_left_pattern eighth_left_pattern ninth_left_pattern tenth_left_pattern, Cons first_right_pattern second_right_pattern third_right_pattern fourth_right_pattern fifth_right_pattern sixth_right_pattern seventh_right_pattern eighth_right_pattern ninth_right_pattern tenth_right_pattern) ↦ Zero\n  }\n",
+        r#"const c : Nat =
+  match (xs, ys) {
+    (Cons
+    first_left_pattern
+    second_left_pattern
+    third_left_pattern
+    fourth_left_pattern
+    fifth_left_pattern
+    sixth_left_pattern
+    seventh_left_pattern
+    eighth_left_pattern
+    ninth_left_pattern
+    tenth_left_pattern,
+      Cons
+      first_right_pattern
+      second_right_pattern
+      third_right_pattern
+      fourth_right_pattern
+      fifth_right_pattern
+      sixth_right_pattern
+      seventh_right_pattern
+      eighth_right_pattern
+      ninth_right_pattern
+      tenth_right_pattern) ↦
+      Zero
+  }
+"#,
+    ),
+    (
+        "cons_control",
+        "const d : Nat =\n  match xs {\n    Cons first_left_pattern second_left_pattern third_left_pattern fourth_left_pattern fifth_left_pattern sixth_left_pattern seventh_left_pattern eighth_left_pattern ninth_left_pattern tenth_left_pattern ↦ Zero\n  }\n",
+        r#"const d : Nat =
+  match xs {
+    Cons
+    first_left_pattern
+    second_left_pattern
+    third_left_pattern
+    fourth_left_pattern
+    fifth_left_pattern
+    sixth_left_pattern
+    seventh_left_pattern
+    eighth_left_pattern
+    ninth_left_pattern
+    tenth_left_pattern ↦
+      Zero
+  }
+"#,
+    ),
+    (
+        "mkquad_tuple",
+        "const t : Nat =\n  match (p, q) {\n    (MkQuad alpha_long_name beta_long_name gamma_long_name delta_long_name epsilon_long_name zeta_long_name eta_long_name, MkQuad zeta_long_name eta_long_name theta_long_name iota_long_name kappa_long_name lambda_long_name mu_long_name) ↦ Zero\n  }\n",
+        r#"const t : Nat =
+  match (p, q) {
+    (MkQuad
+    alpha_long_name
+    beta_long_name
+    gamma_long_name
+    delta_long_name
+    epsilon_long_name
+    zeta_long_name
+    eta_long_name,
+      MkQuad
+      zeta_long_name
+      eta_long_name
+      theta_long_name
+      iota_long_name
+      kappa_long_name
+      lambda_long_name
+      mu_long_name) ↦
+      Zero
+  }
+"#,
+    ),
+    (
+        "mkquad_control",
+        "const u : Nat =\n  match p {\n    MkQuad alpha_long_name beta_long_name gamma_long_name delta_long_name epsilon_long_name zeta_long_name eta_long_name ↦ Zero\n  }\n",
+        r#"const u : Nat =
+  match p {
+    MkQuad
+    alpha_long_name
+    beta_long_name
+    gamma_long_name
+    delta_long_name
+    epsilon_long_name
+    zeta_long_name
+    eta_long_name ↦
+      Zero
+  }
+"#,
+    ),
+];
+
+/// Promise class: transition sentinel for pattern layout, named for the
+/// boundary. MEASURED: each fixture formats to the bytes the base formatter
+/// (`1ee5733be`) produced, and a second format leaves them unchanged.
+/// CLAIMED: the tuple-item application ladder does not reach constructor
+/// patterns, so tuple-pattern layout is unchanged. THE GAP: the expected
+/// bytes are the current flush pattern ladder, not a stated pattern-layout
+/// rule; a framed change to pattern layout retires these expectations.
+#[test]
+fn tuple_pattern_layout_is_unchanged_by_the_tuple_item_application_layout() {
+    let failures: Vec<String> = TUPLE_PATTERN_FIXTURES
+        .iter()
+        .filter_map(|(label, source, expected)| {
+            let formatted = format_ken(source).expect("pattern fixture must format");
+            if formatted != *expected {
+                return Some(format!("{label}: layout changed:\n{formatted}"));
+            }
+            let again = format_ken(&formatted).expect("formatted pattern fixture must format");
+            (again != formatted)
+                .then(|| format!("{label}: second format changed the output:\n{again}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 fn assert_no_splay(label: &str, source: &str) {
     let violations = splay_violations(source);
     assert!(violations.is_empty(), "{label}: {}", violations.join("; "));

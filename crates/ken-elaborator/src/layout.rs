@@ -4,7 +4,10 @@
 //! production boundaries and the token stream supplies protected lexemes; the
 //! source is never re-lexed and notation spelling remains B2's responsibility.
 
-use crate::ast::{BinOp, Decl, Expr, LetBinding, MatchArm, Type};
+use crate::ast::{
+    BinOp, ConstructorSignatureArg, Decl, ExplicitDataCtor, Expr, LetBinding, MatchArm, PatKind,
+    Pattern, Type,
+};
 use crate::error::{ElabError, Span};
 use crate::format::rewrite_format_characters_for_formatter;
 use crate::lexer::Token;
@@ -329,11 +332,22 @@ pub fn format_ken(source: &str) -> Result<String, ElabError> {
 
 struct LayoutPrinter<'a> {
     source: &'a dyn FormattableSource,
+    /// The span of every parsed `Pattern` in the unit. Pattern layout is not
+    /// expression layout, so the tuple-item application ladder skips items
+    /// inside these spans.
+    pattern_spans: Vec<Span>,
 }
 
 impl<'a> LayoutPrinter<'a> {
     fn new(source: &'a dyn FormattableSource) -> Self {
-        Self { source }
+        let mut pattern_spans = Vec::new();
+        for decl in source.typed_decls() {
+            collect_decl_patterns(decl, &mut pattern_spans);
+        }
+        Self {
+            source,
+            pattern_spans,
+        }
     }
 
     fn format(&self) -> String {
@@ -1007,6 +1021,11 @@ impl<'a> LayoutPrinter<'a> {
     /// changes shape. The item must parse whole, as an application spanning
     /// every token, with each argument starting on a token; anything else
     /// falls back.
+    ///
+    /// Constructor patterns parse as expression applications too, but a
+    /// pattern's ordinary break structure is not the expression ladder. An
+    /// item inside a parsed pattern therefore falls back, keeping its
+    /// existing pattern layout.
     fn application_item_slice(&self, indices: &[usize]) -> Option<Doc> {
         let tokens = self.source.tokens();
         let item = match indices.split_last() {
@@ -1015,6 +1034,13 @@ impl<'a> LayoutPrinter<'a> {
         };
         let (first, last) = (*item.first()?, *item.last()?);
         let span = Span::new(tokens[first].span.start, tokens[last].span.end);
+        if self
+            .pattern_spans
+            .iter()
+            .any(|pattern| pattern.start <= span.start && span.end <= pattern.end)
+        {
+            return None;
+        }
         let mut stream: Vec<(Token, Span)> = item
             .iter()
             .map(|index| (tokens[*index].kind.clone(), tokens[*index].span.clone()))
@@ -2299,6 +2325,300 @@ fn collect_let_segment<'a>(
             segment.push(binding);
         }
         tail = next_body;
+    }
+}
+
+/// Push the span of every `Pattern` reachable from `decl`. Each match is
+/// exhaustive, so a new AST node that can hold a pattern must be walked here
+/// before the crate compiles.
+fn collect_decl_patterns(decl: &Decl, spans: &mut Vec<Span>) {
+    match decl {
+        Decl::ViewDecl {
+            params,
+            ret_ty,
+            requires,
+            ensures,
+            constraints,
+            body,
+            ..
+        } => {
+            collect_binder_patterns(params, spans);
+            if let Some(ty) = ret_ty {
+                collect_type_patterns(ty, spans);
+            }
+            for expr in requires.iter().chain(ensures).chain([body]) {
+                collect_expr_patterns(expr, spans);
+            }
+            for constraint in constraints {
+                collect_type_patterns(&constraint.head_type, spans);
+            }
+        }
+        Decl::SpaceDecl {
+            cells, operations, ..
+        } => {
+            for cell in cells {
+                collect_type_patterns(&cell.ty, spans);
+                collect_expr_patterns(&cell.init, spans);
+            }
+            for operation in operations {
+                collect_binder_patterns(&operation.params, spans);
+                collect_type_patterns(&operation.ret_ty, spans);
+                for expr in operation
+                    .requires
+                    .iter()
+                    .chain(&operation.ensures)
+                    .chain([&operation.body])
+                {
+                    collect_expr_patterns(expr, spans);
+                }
+            }
+        }
+        Decl::LetDecl { ty, val, .. } => {
+            if let Some(ty) = ty {
+                collect_type_patterns(ty, spans);
+            }
+            collect_expr_patterns(val, spans);
+        }
+        Decl::ProveDecl { prop, .. } => collect_expr_patterns(prop, spans),
+        Decl::PropDecl {
+            params,
+            ret_ty,
+            intros,
+            ..
+        } => {
+            collect_binder_patterns(params, spans);
+            collect_type_patterns(ret_ty, spans);
+            for intro in intros {
+                collect_type_patterns(&intro.ty, spans);
+            }
+        }
+        Decl::TheoremDecl {
+            params,
+            theorem,
+            body,
+            ..
+        }
+        | Decl::AttachedProofDecl {
+            params,
+            theorem,
+            body,
+            ..
+        } => {
+            collect_binder_patterns(params, spans);
+            collect_type_patterns(theorem, spans);
+            collect_expr_patterns(body, spans);
+        }
+        Decl::AxiomDecl { theorem, .. } => collect_type_patterns(theorem, spans),
+        Decl::LawDecl { fields, .. } => {
+            for (_, expr) in fields {
+                collect_expr_patterns(expr, spans);
+            }
+        }
+        Decl::InstanceDecl {
+            head_type,
+            constraints,
+            fields,
+            ..
+        } => {
+            collect_type_patterns(head_type, spans);
+            for constraint in constraints {
+                collect_type_patterns(&constraint.head_type, spans);
+            }
+            for (_, expr) in fields {
+                collect_expr_patterns(expr, spans);
+            }
+        }
+        Decl::DataDecl { ctors, .. } => {
+            for ctor in ctors {
+                for ty in &ctor.args {
+                    collect_type_patterns(ty, spans);
+                }
+            }
+        }
+        Decl::ExplicitDataDecl {
+            params,
+            family,
+            ctors,
+            ..
+        } => {
+            collect_binder_patterns(params, spans);
+            collect_type_patterns(family, spans);
+            for ctor in ctors {
+                match ctor {
+                    ExplicitDataCtor::Simple(ctor) => {
+                        for ty in &ctor.args {
+                            collect_type_patterns(ty, spans);
+                        }
+                    }
+                    ExplicitDataCtor::Signature { signature, .. } => {
+                        for argument in &signature.args {
+                            match argument {
+                                ConstructorSignatureArg::Explicit(binder)
+                                | ConstructorSignatureArg::Implicit(binder) => {
+                                    collect_type_patterns(&binder.ty, spans);
+                                }
+                                ConstructorSignatureArg::Anonymous(expr) => {
+                                    collect_expr_patterns(expr, spans);
+                                }
+                            }
+                        }
+                        collect_expr_patterns(&signature.result, spans);
+                    }
+                }
+            }
+        }
+        Decl::TypeAlias { ty, .. } | Decl::ForeignDecl { ty, .. } => {
+            collect_type_patterns(ty, spans);
+        }
+        Decl::RecordDecl { fields, .. } => {
+            for (_, ty) in fields {
+                collect_type_patterns(ty, spans);
+            }
+        }
+        Decl::ClassDecl {
+            param_kind, fields, ..
+        } => {
+            if let Some(ty) = param_kind {
+                collect_type_patterns(ty, spans);
+            }
+            for field in fields {
+                collect_type_patterns(&field.ty, spans);
+            }
+        }
+        Decl::ModuleDecl { decls, .. } => {
+            for decl in decls {
+                collect_decl_patterns(decl, spans);
+            }
+        }
+        Decl::Pub(inner) => collect_decl_patterns(inner, spans),
+        Decl::BoundaryDecl { .. }
+        | Decl::FixityDecl { .. }
+        | Decl::TemporalDecl { .. }
+        | Decl::DeriveDecl { .. }
+        | Decl::ImportDecl { .. }
+        | Decl::ExportDecl { .. } => {}
+    }
+}
+
+fn collect_binder_patterns(binders: &[crate::ast::Binder], spans: &mut Vec<Span>) {
+    for binder in binders {
+        collect_type_patterns(&binder.ty, spans);
+    }
+}
+
+fn collect_type_patterns(ty: &Type, spans: &mut Vec<Span>) {
+    match ty {
+        Type::TPi(_, domain, codomain, _)
+        | Type::TSigma(_, domain, codomain, _)
+        | Type::TArr(domain, codomain, _)
+        | Type::TEffectArr(domain, _, codomain, _)
+        | Type::TApp(domain, codomain, _) => {
+            collect_type_patterns(domain, spans);
+            collect_type_patterns(codomain, spans);
+        }
+        Type::TRefine(_, base, predicate, _) => {
+            collect_type_patterns(base, spans);
+            collect_expr_patterns(predicate, spans);
+        }
+        Type::TTrunc(inner, _) => collect_type_patterns(inner, spans),
+        Type::TProj(base, _, _) => collect_expr_patterns(base, spans),
+        Type::TUniv(_, _) | Type::TCon(_, _) | Type::TVar(_, _) => {}
+    }
+}
+
+fn collect_expr_patterns(expr: &Expr, spans: &mut Vec<Span>) {
+    match expr {
+        Expr::EMatch { scrut, arms, .. } => {
+            collect_expr_patterns(scrut, spans);
+            for arm in arms {
+                collect_pattern_spans(&arm.pat, spans);
+                if let Some(guard) = &arm.guard {
+                    collect_expr_patterns(guard, spans);
+                }
+                collect_expr_patterns(&arm.body, spans);
+            }
+        }
+        Expr::EApp(left, right, _)
+        | Expr::EBecomes(left, right, _)
+        | Expr::EBinOp(_, left, right, _)
+        | Expr::EArrow(left, right, _) => {
+            collect_expr_patterns(left, spans);
+            collect_expr_patterns(right, spans);
+        }
+        Expr::ELam(_, inner, _)
+        | Expr::EOld(inner, _)
+        | Expr::EProj(inner, _, _)
+        | Expr::EPosProj(inner, _, _)
+        | Expr::ETrunc(inner, _) => collect_expr_patterns(inner, spans),
+        Expr::ELet(bindings, body, _) => {
+            for binding in bindings {
+                if let Some(ty) = &binding.annotation {
+                    collect_type_patterns(ty, spans);
+                }
+                collect_expr_patterns(&binding.value, spans);
+            }
+            collect_expr_patterns(body, spans);
+        }
+        Expr::EAsc(inner, ty, _) => {
+            collect_expr_patterns(inner, spans);
+            collect_type_patterns(ty, spans);
+        }
+        Expr::EPi(_, domain, codomain, _) | Expr::ESigma(_, domain, codomain, _) => {
+            collect_type_patterns(domain, spans);
+            collect_expr_patterns(codomain, spans);
+        }
+        Expr::EInfixSpine { operands, .. } | Expr::EPair(operands, _) => {
+            for operand in operands {
+                collect_expr_patterns(operand, spans);
+            }
+        }
+        Expr::EIf {
+            condition,
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            for branch in [condition, then_branch, else_branch] {
+                collect_expr_patterns(branch, spans);
+            }
+        }
+        Expr::ERecord { base, fields, .. } => {
+            if let Some(base) = base {
+                collect_expr_patterns(base, spans);
+            }
+            for field in fields {
+                collect_expr_patterns(&field.value, spans);
+            }
+        }
+        Expr::EVar(_, _)
+        | Expr::ECon(_, _)
+        | Expr::EUniv(_, _)
+        | Expr::ENumLit(_, _)
+        | Expr::EStr(_, _)
+        | Expr::ECharLit(_, _)
+        | Expr::EByteStr(_, _)
+        | Expr::EAttachedProofRef { .. }
+        | Expr::ERecursiveResult { .. } => {}
+    }
+}
+
+fn collect_pattern_spans(pattern: &Pattern, spans: &mut Vec<Span>) {
+    spans.push(pattern.span.clone());
+    match &pattern.kind {
+        PatKind::Ctor(_, patterns) | PatKind::Tuple(patterns) | PatKind::Or(patterns) => {
+            for pattern in patterns {
+                collect_pattern_spans(pattern, spans);
+            }
+        }
+        PatKind::Record(fields) => {
+            for field in fields {
+                if let Some(pattern) = &field.pattern {
+                    collect_pattern_spans(pattern, spans);
+                }
+            }
+        }
+        PatKind::As(inner, _) => collect_pattern_spans(inner, spans),
+        PatKind::Wild | PatKind::Var(_) | PatKind::Literal(_) => {}
     }
 }
 
