@@ -818,9 +818,10 @@ theorem undeclared_cons
     False ↦
       λe.
         λh.
-          (some_here (name_eq (member_name m) (member_name m)) (named_some
-            (member_name m)
-            rest) (octets_eq_self (member_name m)),
+          (some_here
+            (name_eq (member_name m) (member_name m))
+            (named_some (member_name m) rest)
+            (octets_eq_self (member_name m)),
             e)
   }
 
@@ -2664,9 +2665,10 @@ theorem clear_snoc
     Cons p tail ↦
       λc.
         λh.
-          (or_false_right (name_eq (member_name p) (spec_name s)) (declared
-            (member_name p)
-            rest) c.1,
+          (or_false_right
+            (name_eq (member_name p) (spec_name s))
+            (declared (member_name p) rest)
+            c.1,
             clear_snoc tail m s rest c.2 h)
   }
 

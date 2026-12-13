@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use ken_elaborator::layout::{display_width, format_ken, CANONICAL_WIDTH, INDENT_WIDTH};
 use ken_elaborator::lexer::Token;
 use ken_elaborator::lossless::parse_lossless;
-use ken_elaborator::{extract_ken_md, format_ken_md};
+use ken_elaborator::parser::parse_decls;
+use ken_elaborator::{extract_ken_md, format_ken_md, Decl, Expr};
 
 #[test]
 fn canonical_live_corpus_is_a_fixed_point() {
@@ -313,6 +314,314 @@ fn sigma_chain_packing(source: &str) -> Vec<String> {
         }
     }
     violations
+}
+
+/// Over-width applications inside comma-tuple items. Each tuple item must
+/// break like the same application outside a tuple: one argument per line at
+/// the head's indent + `INDENT_WIDTH`. The `tuple_item` row is the frame's
+/// reproducer; the control drops its `witness_first, ` tuple wrapper and must
+/// keep passing unchanged. The other rows hold arguments of every atom form
+/// that is not a bare name: character and byte-string literals, names joined
+/// without spaces (`Mod.name`, `xs.leq`, `x::proof`), a pre-state reference
+/// (`old x`), a truncation (`‖A‖`), and the multi-word contextual selectors
+/// (`recursive result for x`, `induction hypothesis for x`).
+const TUPLE_ITEM_APPLICATION_FIXTURES: &[(&str, &str)] = &[
+    (
+        "tuple_item",
+        "const tuple_item_packing : T =\n  trunc_intro (witness_first, and_intro (list_elem a witness_first (Cons a p ys)) (Equal Bool (eq x witness_first) True) (list_elem_later a witness_first p ys (and_fst (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second)) (and_snd (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second))\n",
+    ),
+    (
+        "char_literal",
+        "const tuple_char : T =\n  wrap (head, f 'x' argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "byte_string",
+        "const tuple_bytes : T =\n  wrap (head, f b\"payload\" argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "connector",
+        "const tuple_connector : T =\n  wrap (head, f Mod.name xs.leq subject::proof_name argument_00_with_a_long_name argument_01_with_a_long_name)\n",
+    ),
+    (
+        "old",
+        "const tuple_old : T =\n  wrap (head, f old x argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "truncation",
+        "const tuple_truncation : T =\n  wrap (head, f ‖A‖ argument_00_with_a_long_name argument_01_with_a_long_name argument_02_with_a_long_name)\n",
+    ),
+    (
+        "selectors",
+        "const tuple_selectors : T =\n  wrap (head, f recursive result for xs induction hypothesis for ys argument_00_with_a_long_name argument_01)\n",
+    ),
+    (
+        "control",
+        "const tuple_item_packing : T =\n  trunc_intro (and_intro (list_elem a witness_first (Cons a p ys)) (Equal Bool (eq x witness_first) True) (list_elem_later a witness_first p ys (and_fst (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second)) (and_snd (list_elem a witness_first ys) (Equal Bool (eq x witness_first) True) witness_second))\n",
+    ),
+];
+
+/// Promise class: durable invariant. MEASURED: the formatted fixture has no
+/// splay violation; in every tuple item that parses as an application and
+/// spans lines, each parsed argument starts its own line at the head line's
+/// indent + 2 and stays on one line when it fits; no line is over
+/// `CANONICAL_WIDTH`; and it is a byte fixed point. CLAIMED: an application inside a tuple item breaks with the
+/// ordinary application ladder. THE GAP: argument boundaries come from the
+/// parser, which defines them; the check covers tuples that are arguments of
+/// a declaration body's top-level application, which is where every fixture
+/// holds its tuple.
+#[test]
+fn over_width_tuple_item_application_breaks_one_argument_per_line() {
+    let failures: Vec<String> = TUPLE_ITEM_APPLICATION_FIXTURES
+        .iter()
+        .filter_map(|(label, source)| {
+            tuple_item_failure(source).map(|failure| format!("{label}: {failure}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn tuple_item_failure(source: &str) -> Option<String> {
+    let flat = source.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        display_width(&flat) > CANONICAL_WIDTH,
+        "fixture must exercise the doesn't-fit path: {source}"
+    );
+    let formatted = format_ken(source).expect("fixture must format");
+
+    let violations = splay_violations(&formatted);
+    if !violations.is_empty() {
+        return Some(format!(
+            "formatter output failed the splay detector: {violations:?}\n{formatted}"
+        ));
+    }
+    let misplaced = misplaced_tuple_item_arguments(&formatted);
+    if !misplaced.is_empty() {
+        return Some(format!(
+            "formatter output misplaced tuple-item arguments: {misplaced:?}\n{formatted}"
+        ));
+    }
+    let over_width: Vec<&str> = formatted
+        .lines()
+        .filter(|line| {
+            display_width(line) > CANONICAL_WIDTH
+                && !line
+                    .split_whitespace()
+                    .any(|word| display_width(word) > CANONICAL_WIDTH)
+        })
+        .collect();
+    if !over_width.is_empty() {
+        return Some(format!(
+            "formatter output has lines over width: {over_width:?}\n{formatted}"
+        ));
+    }
+
+    let again = format_ken(&formatted).expect("formatted fixture must format again");
+    (again != formatted).then(|| format!("second format changed the output:\n{again}"))
+}
+
+/// For each tuple that is an argument of a declaration body's top-level
+/// application, every item that parses as an application and spans lines
+/// must put each parsed argument at the start of its own line, at the head
+/// line's indent + `INDENT_WIDTH`, and an argument whose flat text fits from
+/// there (with the closers that follow it) must stay on one line. Argument
+/// boundaries are the parser's, so a multi-token atom (`old x`,
+/// `recursive result for x`) is one argument.
+fn misplaced_tuple_item_arguments(source: &str) -> Vec<String> {
+    fn spine<'a>(expr: &'a Expr, arguments: &mut Vec<&'a Expr>) -> &'a Expr {
+        if let Expr::EApp(function, argument, _) = expr {
+            let head = spine(function, arguments);
+            arguments.push(argument);
+            head
+        } else {
+            expr
+        }
+    }
+    let line_of = |offset: usize| source[..offset].matches('\n').count();
+    let line_start = |offset: usize| source[..offset].rfind('\n').map_or(0, |at| at + 1);
+    let indent_at = |offset: usize| {
+        let start = line_start(offset);
+        source[start..].len() - source[start..].trim_start_matches(' ').len()
+    };
+
+    let decls = parse_decls(source).expect("tuple detector requires parseable Ken");
+    let mut violations = Vec::new();
+    for decl in &decls {
+        let Decl::ViewDecl { body, .. } = decl else {
+            continue;
+        };
+        let mut body_arguments = Vec::new();
+        spine(body, &mut body_arguments);
+        for argument in body_arguments {
+            let Expr::EPair(items, _) = argument else {
+                continue;
+            };
+            for item in items {
+                let mut arguments = Vec::new();
+                let head = spine(item, &mut arguments);
+                if arguments.is_empty() || line_of(item.span().start) == line_of(item.span().end) {
+                    continue;
+                }
+                let expected = indent_at(head.span().start) + INDENT_WIDTH;
+                for argument in arguments {
+                    let offset = argument.span().start;
+                    let starts_line = source[line_start(offset)..offset]
+                        .chars()
+                        .all(char::is_whitespace);
+                    let end = argument.span().end;
+                    if !starts_line || indent_at(offset) != expected {
+                        violations.push(format!(
+                            "line {}: tuple-item argument `{}` is not on its own line at the head indent + {INDENT_WIDTH}",
+                            line_of(offset) + 1,
+                            &source[offset..end]
+                        ));
+                    }
+                    let flat = source[offset..end]
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let closers = source[end..]
+                        .chars()
+                        .take_while(|ch| matches!(ch, ')' | ']' | '}' | ','))
+                        .count();
+                    if line_of(offset) != line_of(end)
+                        && indent_at(offset) + display_width(&flat) + closers <= CANONICAL_WIDTH
+                    {
+                        violations.push(format!(
+                            "line {}: tuple-item argument `{flat}` fits on one line but is broken",
+                            line_of(offset) + 1
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    violations
+}
+
+/// Tuple patterns are outside the tuple-item application layout: a
+/// constructor pattern inside a tuple keeps the layout it had before that
+/// layout existed. Each row is (label, source, expected), where `expected`
+/// is the base formatter's output. The two tuple rows hold a 10+10 `Cons`
+/// tuple pattern and a 7+7 `MkQuad` tuple pattern; each control is the same
+/// first constructor pattern without the tuple.
+const TUPLE_PATTERN_FIXTURES: &[(&str, &str, &str)] = &[
+    (
+        "cons_tuple",
+        "const c : Nat =\n  match (xs, ys) {\n    (Cons first_left_pattern second_left_pattern third_left_pattern fourth_left_pattern fifth_left_pattern sixth_left_pattern seventh_left_pattern eighth_left_pattern ninth_left_pattern tenth_left_pattern, Cons first_right_pattern second_right_pattern third_right_pattern fourth_right_pattern fifth_right_pattern sixth_right_pattern seventh_right_pattern eighth_right_pattern ninth_right_pattern tenth_right_pattern) ↦ Zero\n  }\n",
+        r#"const c : Nat =
+  match (xs, ys) {
+    (Cons
+    first_left_pattern
+    second_left_pattern
+    third_left_pattern
+    fourth_left_pattern
+    fifth_left_pattern
+    sixth_left_pattern
+    seventh_left_pattern
+    eighth_left_pattern
+    ninth_left_pattern
+    tenth_left_pattern,
+      Cons
+      first_right_pattern
+      second_right_pattern
+      third_right_pattern
+      fourth_right_pattern
+      fifth_right_pattern
+      sixth_right_pattern
+      seventh_right_pattern
+      eighth_right_pattern
+      ninth_right_pattern
+      tenth_right_pattern) ↦
+      Zero
+  }
+"#,
+    ),
+    (
+        "cons_control",
+        "const d : Nat =\n  match xs {\n    Cons first_left_pattern second_left_pattern third_left_pattern fourth_left_pattern fifth_left_pattern sixth_left_pattern seventh_left_pattern eighth_left_pattern ninth_left_pattern tenth_left_pattern ↦ Zero\n  }\n",
+        r#"const d : Nat =
+  match xs {
+    Cons
+    first_left_pattern
+    second_left_pattern
+    third_left_pattern
+    fourth_left_pattern
+    fifth_left_pattern
+    sixth_left_pattern
+    seventh_left_pattern
+    eighth_left_pattern
+    ninth_left_pattern
+    tenth_left_pattern ↦
+      Zero
+  }
+"#,
+    ),
+    (
+        "mkquad_tuple",
+        "const t : Nat =\n  match (p, q) {\n    (MkQuad alpha_long_name beta_long_name gamma_long_name delta_long_name epsilon_long_name zeta_long_name eta_long_name, MkQuad zeta_long_name eta_long_name theta_long_name iota_long_name kappa_long_name lambda_long_name mu_long_name) ↦ Zero\n  }\n",
+        r#"const t : Nat =
+  match (p, q) {
+    (MkQuad
+    alpha_long_name
+    beta_long_name
+    gamma_long_name
+    delta_long_name
+    epsilon_long_name
+    zeta_long_name
+    eta_long_name,
+      MkQuad
+      zeta_long_name
+      eta_long_name
+      theta_long_name
+      iota_long_name
+      kappa_long_name
+      lambda_long_name
+      mu_long_name) ↦
+      Zero
+  }
+"#,
+    ),
+    (
+        "mkquad_control",
+        "const u : Nat =\n  match p {\n    MkQuad alpha_long_name beta_long_name gamma_long_name delta_long_name epsilon_long_name zeta_long_name eta_long_name ↦ Zero\n  }\n",
+        r#"const u : Nat =
+  match p {
+    MkQuad
+    alpha_long_name
+    beta_long_name
+    gamma_long_name
+    delta_long_name
+    epsilon_long_name
+    zeta_long_name
+    eta_long_name ↦
+      Zero
+  }
+"#,
+    ),
+];
+
+/// Promise class: transition sentinel for pattern layout, named for the
+/// boundary. MEASURED: each fixture formats to the bytes the base formatter
+/// (`1ee5733be`) produced, and a second format leaves them unchanged.
+/// CLAIMED: the tuple-item application ladder does not reach constructor
+/// patterns, so tuple-pattern layout is unchanged. THE GAP: the expected
+/// bytes are the current flush pattern ladder, not a stated pattern-layout
+/// rule; a framed change to pattern layout retires these expectations.
+#[test]
+fn tuple_pattern_layout_is_unchanged_by_the_tuple_item_application_layout() {
+    let failures: Vec<String> = TUPLE_PATTERN_FIXTURES
+        .iter()
+        .filter_map(|(label, source, expected)| {
+            let formatted = format_ken(source).expect("pattern fixture must format");
+            if formatted != *expected {
+                return Some(format!("{label}: layout changed:\n{formatted}"));
+            }
+            let again = format_ken(&formatted).expect("formatted pattern fixture must format");
+            (again != formatted)
+                .then(|| format!("{label}: second format changed the output:\n{again}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 fn assert_no_splay(label: &str, source: &str) {
