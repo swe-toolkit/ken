@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-TEXT-TAIL-FIELDS
 title: "The coreutils `tail -n` and `cut -d -f` clients need the last n records of a chunked stream and delimiter field selection, and spec §77.2.2-2.4 contracts them but Data.Text.Lines does not implement them. Add the operations and the five checked laws, so chunked tail provably equals whole-input tail within its record bound"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2
