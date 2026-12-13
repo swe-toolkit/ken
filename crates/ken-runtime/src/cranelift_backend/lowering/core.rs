@@ -16728,7 +16728,9 @@ impl<'a> Lowering<'a> {
                 let result = self.lower_carried_resume_site(builder, header, scrutinee, route_control)?;
                 #[cfg(feature = "px8-ds-test-support")]
                 if let CarriedSelfResumption::BinderField { origin, field } = self_resumption {
-                    record_carried_binder_field_return(eliminator.static_origin, origin, field);
+                    record_checked_ih_fresh_result_route_returned_binder_field(
+                        eliminator.static_origin, origin, field,
+                    );
                 }
                 return Ok(result);
             }

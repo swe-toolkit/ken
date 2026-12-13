@@ -12069,6 +12069,8 @@ pub struct CheckedIhFreshResultRouteEmissionObservation {
     pub ret_input_order: Option<usize>,
     pub sealed_binder_field: Option<usize>,
     pub sealed_order: Option<usize>,
+    pub returned_binder_field: Option<usize>,
+    pub returned_order: Option<usize>,
 }
 
 /// The substantive legs of the dynamic fresh-result pairing predicate.
@@ -12130,6 +12132,7 @@ impl CheckedIhFreshResultRouteEmissionObservation {
             && self.source_result_value.is_some()
             && self.header_input_value.is_some()
             && self.sealed_binder_field.is_none()
+            && self.returned_binder_field.is_none()
             && CheckedIhFreshResultRoutePairingLeg::ALL
                 .iter()
                 .copied()
@@ -12140,8 +12143,27 @@ impl CheckedIhFreshResultRouteEmissionObservation {
         self.source_emitted
             && self.source_result_value.is_some()
             && self.sealed_binder_field.is_some()
+            && self.returned_binder_field.is_none()
             && matches!((self.source_order, self.sealed_order),
                 (Some(source), Some(sealed)) if self.selected_order < source && source < sealed)
+            && self.active_edge_value.is_none()
+            && self.active_answer_route.is_none()
+            && self.header_block.is_none()
+            && self.header_input_value.is_none()
+            && self.ret_input_value.is_none()
+            && self.actual_ret_case_body_origin.is_none()
+            && self.active_edge_order.is_none()
+            && self.ret_input_order.is_none()
+    }
+
+    pub fn is_returned_binder_field(&self) -> bool {
+        self.source_emitted
+            && self.source_result_value.is_some()
+            && self.returned_binder_field.is_some()
+            && self.sealed_binder_field.is_none()
+            && self.sealed_order.is_none()
+            && matches!((self.source_order, self.returned_order),
+                (Some(source), Some(returned)) if self.selected_order < source && source < returned)
             && self.active_edge_value.is_none()
             && self.active_answer_route.is_none()
             && self.header_block.is_none()
@@ -12166,12 +12188,14 @@ impl CheckedIhFreshResultRouteEmissionObservation {
     }
 }
 
-/// Suppress only the observer's seal evidence, never the emitted trap.
 #[cfg(feature = "px8-ds-test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CheckedIhFreshResultRouteObservationMutation {
     Exact,
+    /// Suppress only the observer's seal evidence, never the emitted trap.
     SealSuppressed,
+    /// Suppress only the observer's return evidence, never the emitted resume site.
+    ReturnSuppressed,
 }
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -12278,6 +12302,8 @@ pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_selecte
                 ret_input_order: None,
                 sealed_binder_field: None,
                 sealed_order: None,
+                returned_binder_field: None,
+                returned_order: None,
             },
         });
     });
@@ -12438,6 +12464,38 @@ pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_sealed_
             });
             row.observation.sealed_binder_field = Some(token.field);
             row.observation.sealed_order = Some(order);
+        }
+    });
+}
+
+#[cfg(feature = "px8-ds-test-support")]
+pub(in crate::cranelift_backend) fn record_checked_ih_fresh_result_route_returned_binder_field(
+    frame_origin: StaticOriginId,
+    construct_origin: StaticOriginId,
+    field: usize,
+) {
+    record_carried_binder_field_return(frame_origin, construct_origin, field);
+    if !FRESH_RESULT_ROUTE_OBSERVATION_ACTIVE.with(std::cell::Cell::get) {
+        return;
+    }
+    let order = next_fresh_result_route_observation_order();
+    if FRESH_RESULT_ROUTE_OBSERVATION_MUTATION.with(std::cell::Cell::get)
+        == CheckedIhFreshResultRouteObservationMutation::ReturnSuppressed
+    {
+        return;
+    }
+    FRESH_RESULT_ROUTE_OBSERVATIONS.with(|rows| {
+        if let Some(row) = rows.borrow_mut().iter_mut().rev().find(|row| {
+            row.frame_origin == frame_origin
+                && row.classification.is_none()
+                && row.observation.source_emitted
+        }) {
+            row.classification = Some(CarriedSelfResumption::BinderField {
+                origin: construct_origin,
+                field,
+            });
+            row.observation.returned_binder_field = Some(field);
+            row.observation.returned_order = Some(order);
         }
     });
 }

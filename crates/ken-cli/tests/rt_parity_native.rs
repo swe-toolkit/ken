@@ -2950,6 +2950,8 @@ fn constructed_paired_row() -> FreshRow {
         ret_input_order: Some(3),
         sealed_binder_field: None,
         sealed_order: None,
+        returned_binder_field: None,
+        returned_order: None,
     }
 }
 
@@ -2986,11 +2988,11 @@ fn fresh_result_route_pairing_control(leg: Option<FreshResultPairingLeg>) {
     }
 }
 
-/// Transition sentinel for the checked fs-write population. The observer
-/// records a positive classified seal; lack of a jump cannot stand in for it.
-/// This is emission evidence, not evidence that trap 77 executed.
+/// Transition sentinel for the checked fs-write population. Each route must
+/// positively pair, seal, or return. Return suppression removes only the
+/// observation; this is emission evidence, not execution coverage.
 #[test]
-fn checked_ih_fresh_result_live_routes_require_positive_seal() {
+fn checked_ih_fresh_result_live_routes_require_positive_classification() {
     use ken_runtime::CheckedIhFreshResultRouteObservationMutation as Mutation;
     in_generated_entry_stack_thread("rt-parity-fresh-result-route-seal", || {
         let run = |mutation| {
@@ -2998,30 +3000,33 @@ fn checked_ih_fresh_result_live_routes_require_positive_seal() {
                 differential("fs-write-at-offset-single", "rt_write_writable_stage")
             })
         };
+        let classes = |row: &FreshRow| [
+            row.is_forward_and_paired(),
+            row.is_sealed_binder_field(),
+            row.is_returned_binder_field(),
+        ];
         let (result, exact) = run(Mutation::Exact);
-        assert!(exact.iter().all(|row| {
-            row.is_forward_and_paired() ^ row.is_sealed_binder_field()
-        }), "every selected route must pair or positively seal: {exact:#?}");
+        assert!(exact.iter().all(|row| classes(row).iter().filter(|c| **c).count() == 1),
+            "every selected route must pair, positively seal, or positively return: {exact:#?}");
         assert_eq!(
             (
                 exact.iter().filter(|row| row.is_forward_and_paired()).count(),
                 exact.iter().filter(|row| row.is_sealed_binder_field()).count(),
+                exact.iter().filter(|row| row.is_returned_binder_field()).count(),
             ),
-            (0, 10),
-            "fs-write's governed routes must be positively sealed"
+            (0, 0, 10),
+            "fs-write's governed routes must positively return through the host route"
         );
-
-        let (controlled_result, suppressed) = run(Mutation::SealSuppressed);
-        let expected_without_seals: Vec<_> = exact.into_iter().map(|mut row| {
-            row.sealed_binder_field = None;
-            row.sealed_order = None;
+        let (controlled_result, suppressed) = run(Mutation::ReturnSuppressed);
+        let expected_without_returns: Vec<_> = exact.into_iter().map(|mut row| {
+            row.returned_binder_field = None;
+            row.returned_order = None;
             row
         }).collect();
-        assert_eq!(suppressed, expected_without_seals,
-            "seal suppression must preserve each selected row's other observations");
-        assert!(suppressed.iter().all(|row| {
-            !row.is_forward_and_paired() && !row.is_sealed_binder_field()
-        }), "absence of a jump does not prove a seal: {suppressed:#?}");
+        assert_eq!(suppressed, expected_without_returns,
+            "return suppression must preserve each selected row's other observations");
+        assert!(suppressed.iter().all(|row| classes(row) == [false, false, false]),
+            "absence of a jump does not prove a return: {suppressed:#?}");
         assert_eq!(result.native.effect_trace, controlled_result.native.effect_trace);
         assert_eq!(result.native.terminal_error, controlled_result.native.terminal_error);
     });
