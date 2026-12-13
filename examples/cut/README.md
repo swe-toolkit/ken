@@ -50,12 +50,13 @@ refused as exceeding the requested range.
 **Memory and time grow with the file (GAP).** On a 64 KiB file of 1990 lines,
 the last unterminated, run locally with the debug build of `ken` on a shared
 machine, `cut -f 2-` took 119 s with a peak RSS of 960 MiB, and its output
-equalled `LC_ALL=C cut -f 2-`. Two controls on the same file, measured for
-`sort`, bound where that goes. A program that ran only the read loop took 10 s
-and 73 MiB. One that also split the file with `Data.Text.Lines.lines`, converted
-each line to `Bytes` with `list_to_bytes` and wrote it took 79 s and 954 MiB. So
-that line pipeline, not the field selection, accounts for most of the cost,
-about 13 KiB of memory and 1 ms per input byte; the controls do not separate
-`lines` from the conversion and the writes. At that rate a 1 MiB file would need
-about 14 GiB, an extrapolation that was not run. The fix belongs to the package
-or the runtime, not to this tool.
+equalled `LC_ALL=C cut -f 2-`. Two attribution probes on the same file, run for
+SORT-UNIQ as copies of `uniq.ken` with the output step replaced, bound where
+that goes. One that read the file whole and wrote it back took 10 s and 73 MiB.
+One that instead split the file with `Data.Text.Lines.lines`, converted each
+line to `Bytes` with `list_to_bytes` and wrote it took 79 s and 954 MiB. So that
+line pipeline, not the field selection, accounts for most of the cost, about 13
+KiB of memory and 1 ms per input byte; the probes do not separate `lines` from
+the conversion and the writes. At that rate a 1 MiB file would need about 14
+GiB, an extrapolation that was not run. The fix belongs to the package or the
+runtime, not to this tool.

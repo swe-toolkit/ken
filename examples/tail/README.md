@@ -41,16 +41,17 @@ were measured locally with the debug build of `ken` on a shared machine. On a 64
 KiB file of 1990 lines, the last unterminated, `tail` with the default `-n 10`
 took 134 s with a peak RSS of 77 MiB, and its output equalled `LC_ALL=C tail`.
 The memory stays flat because the state holds ten lines. The time is about 2 ms
-per input byte. Controls on the same file, measured for `sort`, put the reading
-low: a program that read the whole file through the same 4096-octet buffer and
-wrote it took 10 s, and one that also turned it into a byte list with
-`bytes_to_list` and back took 10 s. So most of the rest is likely the per-byte
-fold of `tail_step` in the interpreter; no control isolates it. Two shapes of
-input cost far more. The pending line grows by appending one byte to a list, so
-a line costs time quadratic in its length: a 4 KiB file whose third line is 4081
-octets took 540 s. And when `N` is at or above the number of lines, every line
-stays in the state: on files of 25, 50 and 100 ten-octet lines, `-n 1000` took
-8.7 s, 11.3 s and 31.3 s, against about 8.5 s at `-n 3`, so the extra time grew
-about eightfold each time the line count doubled. On the 4 KiB test fixture of
-412 lines, `-n 1000` took 1513 s with a peak RSS of 80 MiB, and printed the
-whole file. The fix belongs to the package or the runtime, not to this tool.
+per input byte. Attribution probes on the same file, run for SORT-UNIQ as copies
+of `uniq.ken` with the output step replaced, put reading and writing low: one
+that read the whole file through the same 4096-octet buffer and wrote it took 10
+s, and one that also turned it into a byte list with `bytes_to_list` and back
+before writing took 10 s. So most of the rest is likely the per-byte fold of
+`tail_step` in the interpreter; no probe isolates it. Two shapes of input cost
+far more. The pending line grows by appending one byte to a list, so a line
+costs time quadratic in its length: a 4 KiB file whose third line is 4081 octets
+took 540 s. And when `N` is at or above the number of lines, every line stays in
+the state: on files of 25, 50 and 100 ten-octet lines, `-n 1000` took 8.7 s,
+11.3 s and 31.3 s, against about 8.5 s at `-n 3`, so the extra time grew about
+eightfold each time the line count doubled. On the 4 KiB test fixture of 412
+lines, `-n 1000` took 1513 s with a peak RSS of 80 MiB, and printed the whole
+file. The fix belongs to the package or the runtime, not to this tool.
