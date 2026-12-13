@@ -47,3 +47,32 @@ state; then the lowering, removing the refusal.
   ruling.
 - SCRUTINEE-PENDING's unchanged controls and NONTAIL's rows keep
   exec = run. Full CI green on the exact candidate.
+
+## Residuals (implementer, for the Steward)
+
+- **Non-scalar InvocationReturn answers ride the root site.** A callable
+  whose codomain head is not Int, Bool or StructuralNat mints no answer
+  site of its own (Architect `evt_djhdfptrndzy`). It resolves the
+  distinguished root's ExitCode site, which carries its answer as an opaque
+  word. User data (`g : M -> B` in r_p0-p3, `f : M -> P` in n14_pair),
+  HostIO answers (19 fixtures) and ExitCode helpers are all in this set. A
+  proper answer kind for them is a successor, not this WP.
+- **The closure-captured path has no source witness.** The walker refuses,
+  by name, a closure that captures a same-frame IH slot and is reached
+  inside a scrutinee. That covers a literal closure, a let-bound local, and
+  an alias of one. Three source shapes were tried, and each erases to a
+  direct IH slot call, which the lowering covers:
+  - a let-bound lambda (r_ac5-let);
+  - a lambda passed to a higher-order helper;
+  - an applied lambda.
+
+  The refusal is pinned by planner unit tests on constructed `RuntimeExpr`s
+  in `carried_recursor.rs`.
+- **Carried Int, Bool and ExitCode scalar merges were measured, not
+  changed** (Architect `evt_5jyd7zc513ymk`):
+  - In the 404-build census the carried Int and ExitCode arms are reached by
+    no build.
+  - The carried Bool arm is reached by 58 builds, through the existing
+    carried Bool Match and carried Bool effect seat.
+  - Only the carried StructuralNat arm moved. It now refuses the scalar pair
+    and feeds back to a carrier-word join (n9_if, w3_if_twice_fresh).

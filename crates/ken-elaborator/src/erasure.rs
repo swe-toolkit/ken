@@ -285,6 +285,13 @@ fn lower_checked_host_declaration(
             "recursive checked HostIO declaration must be a function",
         ));
     }
+    let mut native_plans = native_plans;
+    if let Some(joins) = native_plans
+        .as_deref_mut()
+        .and_then(|plans| plans.joins.as_mut())
+    {
+        joins.record_invocation_return(symbol, &declaration.checked_type, parameter_count)?;
+    }
     let mut stack = vec![symbol.clone()];
     let body = lower_checked_host_computation(
         body,
@@ -2464,6 +2471,63 @@ impl NativeJoinPlanCollector {
             runtime_frame_fingerprint: ken_runtime::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1,
             answer_kind: ken_runtime::NativeJoinAnswerKindV1::ExitCode,
         });
+    }
+
+    /// A non-root callable's checked answer: one InvocationReturn site at
+    /// [0] keyed by the callable's own symbol, carrying its codomain head's
+    /// kind. Minted only for Int, Bool and StructuralNat heads. ExitCode is
+    /// never minted here, so the distinguished root's ExitCode site stays the
+    /// unique root authority; every other head mints nothing and the callable
+    /// keeps riding the root site as an opaque word.
+    fn record_invocation_return(
+        &mut self,
+        owner: &StableSymbol,
+        checked_type: &[u8],
+        binders: usize,
+    ) -> Result<(), ErasureError> {
+        let type_error = |reason: String| {
+            expression_lowering_error(owner, "native_join_plan_invocation_return", reason)
+        };
+        let Some(answer) =
+            checked_core::checked_pi_codomain(checked_type, binders).map_err(type_error)?
+        else {
+            return Ok(());
+        };
+        let Some(head) = checked_core::checked_type_head_symbol(&answer).map_err(type_error)? else {
+            return Ok(());
+        };
+        let answer_kind = if head == self.answer_symbols.int {
+            ken_runtime::NativeJoinAnswerKindV1::Int
+        } else if head == self.answer_symbols.bool_ {
+            ken_runtime::NativeJoinAnswerKindV1::Bool
+        } else if head == self.answer_symbols.structural_nat {
+            ken_runtime::NativeJoinAnswerKindV1::StructuralNat
+        } else {
+            return Ok(());
+        };
+        let site_id = self.next_site_id;
+        self.next_site_id = self
+            .next_site_id
+            .checked_add(1)
+            .expect("compiler-private join site identity exhausted");
+        let path = vec![0];
+        let type_fp = ken_runtime::fnv1a_64(&answer);
+        self.sites.push(ken_runtime::NativeJoinPlanSiteV1 {
+            site_id,
+            declaration: owner.to_string(),
+            checked_occurrence_path: path.clone(),
+            checked_result_type_fingerprint: type_fp,
+            occurrence_binding_fingerprint:
+                ken_runtime::compiler_private_join_occurrence_binding_fingerprint(
+                    site_id,
+                    &owner.to_string(),
+                    &path,
+                    type_fp,
+                ),
+            runtime_frame_fingerprint: ken_runtime::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1,
+            answer_kind,
+        });
+        Ok(())
     }
 
     fn record_match(
@@ -6462,6 +6526,11 @@ fn lower_transparent_declaration_with_plans(
         .fold(BranchBinderRemap::default(), |map, erased| {
             map.enter_binding(*erased)
         });
+    if parameter_count > 0 {
+        if let Some(joins) = native_plans.joins.as_mut() {
+            joins.record_invocation_return(symbol, &declaration.checked_type, parameter_count)?;
+        }
+    }
     let mut stack = vec![symbol.clone()];
     let body = lower_body_term_with_plans(
         body,

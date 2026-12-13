@@ -523,6 +523,140 @@ impl<'a> Lowering<'a> {
         }
 }
 
+impl Lowering<'_> {
+        /// Decode the two immediate Nat representations of a carried word into
+        /// the Zero and Suc targets. Suc receives the predecessor, re-minted
+        /// under the word's own immediate tag, when `suc_binds_predecessor`;
+        /// otherwise it is jumped to with no arguments (a param-less default).
+        /// Returns with the builder in the block where a represented (handle)
+        /// word continues.
+        ///
+        /// Shared by the established carried match and the source-machine
+        /// carried match, so both decode the same representations through one
+        /// selector.
+        pub(super) fn emit_carried_nat_immediate_selector(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            scrutinee: CarriedBoundaryWord,
+            zero_target: cranelift_codegen::ir::Block,
+            suc_target: cranelift_codegen::ir::Block,
+            suc_binds_predecessor: bool,
+        ) -> Result<(), CraneliftBackendError> {
+            let tag = builder.ins().band_imm(
+                scrutinee.word,
+                crate::boundary_value::BOUNDARY_TAG_MASK as i64,
+            );
+            let bounded = builder.create_block();
+            let structural_probe = builder.create_block();
+            let structural = builder.create_block();
+            let represented = builder.create_block();
+            let is_bounded = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::Equal,
+                tag,
+                BoundaryTag::ImmediateBoundedNat as i64,
+            );
+            builder.ins().brif(is_bounded, bounded, &[], structural_probe, &[]);
+
+            builder.switch_to_block(bounded);
+            let value = builder.ins().ushr_imm(
+                scrutinee.word,
+                i64::from(crate::boundary_value::BOUNDARY_TAG_BITS),
+            );
+            let is_zero = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::Equal, value, 0,
+            );
+            let bounded_suc = builder.create_block();
+            builder.ins().brif(is_zero, zero_target, &[], bounded_suc, &[]);
+            builder.switch_to_block(bounded_suc);
+            if suc_binds_predecessor {
+                let predecessor = BoundedNatV1::derived_from_validated(value).predecessor(builder);
+                let pred = self.emit_carrier_immediate(
+                    builder, BoundaryTag::ImmediateBoundedNat, predecessor.value,
+                )?;
+                builder.ins().jump(suc_target, &[pred.word.into()]);
+            } else {
+                builder.ins().jump(suc_target, &[]);
+            }
+
+            builder.switch_to_block(structural_probe);
+            #[cfg(test)]
+            let structural_tag = if carried_match_dispatch_mutation_applies(
+                CarriedMatchDispatchMutation::DropStructuralNatAdapter,
+            ) {
+                BoundaryTag::ImmediateBoundedNat
+            } else {
+                BoundaryTag::ImmediateStructuralNat
+            };
+            #[cfg(not(test))]
+            let structural_tag = BoundaryTag::ImmediateStructuralNat;
+            let is_structural = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::Equal,
+                tag,
+                structural_tag as i64,
+            );
+            builder.ins().brif(is_structural, structural, &[], represented, &[]);
+
+            builder.switch_to_block(structural);
+            let value = builder.ins().ushr_imm(
+                scrutinee.word,
+                i64::from(crate::boundary_value::BOUNDARY_TAG_BITS),
+            );
+            let is_zero = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::Equal, value, 0,
+            );
+            let structural_suc = builder.create_block();
+            builder.ins().brif(is_zero, zero_target, &[], structural_suc, &[]);
+            builder.switch_to_block(structural_suc);
+            if suc_binds_predecessor {
+                let predecessor = BoundedNatV1::derived_from_validated(value).predecessor(builder);
+                let pred = self.emit_carrier_immediate(
+                    builder, BoundaryTag::ImmediateStructuralNat, predecessor.value,
+                )?;
+                builder.ins().jump(suc_target, &[pred.word.into()]);
+            } else {
+                builder.ins().jump(suc_target, &[]);
+            }
+
+            builder.switch_to_block(represented);
+            Ok(())
+        }
+
+        /// Decode an immediate `Bool` carried word into the false and true
+        /// targets. Returns with the builder in the block where any other
+        /// representation continues.
+        pub(super) fn emit_carried_bool_immediate_selector(
+            &mut self,
+            builder: &mut FunctionBuilder<'_>,
+            scrutinee: CarriedBoundaryWord,
+            false_target: cranelift_codegen::ir::Block,
+            true_target: cranelift_codegen::ir::Block,
+        ) -> Result<(), CraneliftBackendError> {
+            let tag = builder.ins().band_imm(
+                scrutinee.word,
+                crate::boundary_value::BOUNDARY_TAG_MASK as i64,
+            );
+            let immediate = builder.create_block();
+            let other = builder.create_block();
+            let is_bool = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::Equal,
+                tag,
+                BoundaryTag::ImmediateBool as i64,
+            );
+            builder.ins().brif(is_bool, immediate, &[], other, &[]);
+            builder.switch_to_block(immediate);
+            let payload = builder.ins().ushr_imm(
+                scrutinee.word,
+                i64::from(crate::boundary_value::BOUNDARY_TAG_BITS),
+            );
+            let is_true = builder.ins().icmp_imm(
+                cranelift_codegen::ir::condcodes::IntCC::NotEqual, payload, 0,
+            );
+            builder.ins().brif(is_true, true_target, &[], false_target, &[]);
+            builder.switch_to_block(other);
+            Ok(())
+        }
+}
+
 impl<'a> Lowering<'a> {
         /// ⭐⭐ **`D3` — `Match` eliminating a value that has NO compile-time
         /// template.** This is the second, *executable* route the whole node exists
@@ -612,80 +746,15 @@ impl<'a> Lowering<'a> {
                 let zero_arm = builder.create_block();
                 let suc_arm = builder.create_block();
                 builder.append_block_param(suc_arm, types::I64);
-                let tag = builder.ins().band_imm(
-                    scrutinee.word,
-                    crate::boundary_value::BOUNDARY_TAG_MASK as i64,
-                );
-                let bounded = builder.create_block();
-                let structural_probe = builder.create_block();
-                let structural = builder.create_block();
-                let represented = builder.create_block();
                 let merge = join_plan
                     .has_continuing_predecessor
                     .then(|| builder.create_block());
                 if let Some(merge) = merge {
                     self.append_planned_join_params(builder, merge, &join_plan);
                 }
-                let is_bounded = builder.ins().icmp_imm(
-                    cranelift_codegen::ir::condcodes::IntCC::Equal,
-                    tag,
-                    BoundaryTag::ImmediateBoundedNat as i64,
-                );
-                builder.ins().brif(is_bounded, bounded, &[], structural_probe, &[]);
-
-                builder.switch_to_block(bounded);
-                let value = builder.ins().ushr_imm(
-                    scrutinee.word,
-                    i64::from(crate::boundary_value::BOUNDARY_TAG_BITS),
-                );
-                let is_zero = builder.ins().icmp_imm(
-                    cranelift_codegen::ir::condcodes::IntCC::Equal, value, 0,
-                );
-                let bounded_suc = builder.create_block();
-                builder.ins().brif(is_zero, zero_arm, &[], bounded_suc, &[]);
-                builder.switch_to_block(bounded_suc);
-                let predecessor = BoundedNatV1::derived_from_validated(value).predecessor(builder);
-                let pred = self.emit_carrier_immediate(
-                    builder, BoundaryTag::ImmediateBoundedNat, predecessor.value,
+                self.emit_carried_nat_immediate_selector(
+                    builder, scrutinee, zero_arm, suc_arm, true,
                 )?;
-                builder.ins().jump(suc_arm, &[pred.word.into()]);
-
-                builder.switch_to_block(structural_probe);
-                #[cfg(test)]
-                let structural_tag = if carried_match_dispatch_mutation_applies(
-                    CarriedMatchDispatchMutation::DropStructuralNatAdapter,
-                ) {
-                    BoundaryTag::ImmediateBoundedNat
-                } else {
-                    BoundaryTag::ImmediateStructuralNat
-                };
-                #[cfg(not(test))]
-                let structural_tag = BoundaryTag::ImmediateStructuralNat;
-                let is_structural = builder.ins().icmp_imm(
-                    cranelift_codegen::ir::condcodes::IntCC::Equal,
-                    tag,
-                    structural_tag as i64,
-                );
-                builder.ins().brif(is_structural, structural, &[], represented, &[]);
-
-                builder.switch_to_block(structural);
-                let value = builder.ins().ushr_imm(
-                    scrutinee.word,
-                    i64::from(crate::boundary_value::BOUNDARY_TAG_BITS),
-                );
-                let is_zero = builder.ins().icmp_imm(
-                    cranelift_codegen::ir::condcodes::IntCC::Equal, value, 0,
-                );
-                let structural_suc = builder.create_block();
-                builder.ins().brif(is_zero, zero_arm, &[], structural_suc, &[]);
-                builder.switch_to_block(structural_suc);
-                let predecessor = BoundedNatV1::derived_from_validated(value).predecessor(builder);
-                let pred = self.emit_carrier_immediate(
-                    builder, BoundaryTag::ImmediateStructuralNat, predecessor.value,
-                )?;
-                builder.ins().jump(suc_arm, &[pred.word.into()]);
-
-                builder.switch_to_block(represented);
                 let class = self.emit_carrier_class(builder, scrutinee)?;
                 Self::require_i64(builder, class, BoundaryClass::Constructor as i64);
                 let constructor_tag = self.emit_carrier_tag(builder, scrutinee)?;
@@ -2977,6 +3046,19 @@ impl<'a> Lowering<'a> {
                         "a carried scalar reached an untyped private merge consumer".to_string(),
                     )
                 })?;
+                if required_kind == ScalarMergeKind::StructuralNat {
+                    // A carried Nat is lawfully either immediate or
+                    // represented (a `Suc` of a carried field is always
+                    // represented). The scalar pair admits only the immediate
+                    // encoding, so this join must be a carrier-word join; the
+                    // refusal feeds back through
+                    // compile_with_scalar_join_feedback.
+                    self.scalar_operand_refused = true;
+                    return Err(unsupported(LoweringCause::Fragment,
+                        construct,
+                        "a carried structural Nat may be represented, so it cannot enter a scalar merge",
+                    ));
+                }
                 let boundary_tag = builder
                     .ins()
                     .band_imm(word.word, crate::boundary_value::BOUNDARY_TAG_MASK as i64);
@@ -2989,10 +3071,12 @@ impl<'a> Lowering<'a> {
                         BoundaryTag::ImmediateBool,
                         builder.ins().iconst(types::I64, 0),
                     ),
-                    ScalarMergeKind::StructuralNat => (
-                        BoundaryTag::ImmediateStructuralNat,
-                        builder.ins().iconst(types::I64, 0),
-                    ),
+                    ScalarMergeKind::StructuralNat => {
+                        return Err(unsupported(LoweringCause::PlannerInvariant,
+                            construct,
+                            "carried StructuralNat past the scalar refusal",
+                        ));
+                    }
                     ScalarMergeKind::ExitCode => (
                         BoundaryTag::ImmediateExitStatus,
                         builder.ins().iconst(types::I64, 0),

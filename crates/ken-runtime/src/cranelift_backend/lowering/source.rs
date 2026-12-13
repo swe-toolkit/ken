@@ -474,6 +474,10 @@ fn source_carried_control_refusal(
 /// The status the carried source-machine `Match` returns when the boundary
 /// word's CLASS is one this case set never decoded.
 ///
+/// The immediate Nat (bounded and structural) and Bool words are decoded by the
+/// shared immediate selectors before the class chain runs, so they never reach
+/// this status.
+///
 /// Named locally and deliberately: this is NOT claimed to be a canonical
 /// carrier-wide failure word. It reuses the value the dynamic-constructor
 /// emitter already returns for a malformed represented value, because both mean
@@ -2272,14 +2276,23 @@ match_origin={static_origin:?} input[{}] frame_route={answer_route:?} next_top={
         };
         match edge.target.join_plan.representation {
             JoinResultRepresentation::NativeScalarPair => {
-                let (value, actual_kind) =
-                    self.merge_planned_scalar_branch(
-                        builder,
-                        edge.target.join_plan.as_ref(),
-                        value,
-                        edge.target.required_kind,
-                        "NativeJoinPlanV1",
-                    )?;
+                let (value, actual_kind) = match self.merge_planned_scalar_branch(
+                    builder,
+                    edge.target.join_plan.as_ref(),
+                    value,
+                    edge.target.required_kind,
+                    "NativeJoinPlanV1",
+                ) {
+                    Ok(merged) => merged,
+                    Err(refusal) => {
+                        if std::mem::take(&mut self.scalar_operand_refused) {
+                            if let Some(cell) = self.refused_scalar_join {
+                                cell.set(Some(edge.target.join_plan.origin));
+                            }
+                        }
+                        return Err(refusal);
+                    }
+                };
                 if actual_kind != ScalarMergeKind::RecursiveBackedge
                     && actual_kind != edge.target.required_kind
                 {
@@ -4890,6 +4903,46 @@ eliminated_origin: static_origin,
         // Nothing below lowers a source body. Every path created here ends in a
         // `brif`, a `jump` or a `return_`, so no block is left live when leaf
         // lowering begins.
+        //
+        // The immediate Nat and Bool representations are decoded first, by the
+        // same selectors the established carried match uses, so a re-entry's
+        // structural-Nat or Bool word reaches its source arm rather than the
+        // representation-mismatch arm. Each target is the case's carried leaf,
+        // or the shared default when that case is absent or eliminated. The
+        // class chain below then runs unchanged on every other word.
+        let case_of = |constructor: &RuntimeSymbol, binders: usize| {
+            cases.iter().position(|case| &case.constructor == constructor && case.binders == binders)
+        };
+        let target_of = |index: Option<usize>| {
+            index
+                .and_then(|index| leaf_of(&carried_leaves, index))
+                .unwrap_or(default_block)
+        };
+        if cases.len() == 2 {
+            if let (Some(zero), Some(suc)) = (
+                case_of(&self.process_symbols.nat_zero, 0),
+                case_of(&self.process_symbols.nat_suc, 1),
+            ) {
+                let suc_target = target_of(Some(suc));
+                self.emit_carried_nat_immediate_selector(
+                    builder,
+                    scrutinee,
+                    target_of(Some(zero)),
+                    suc_target,
+                    suc_target != default_block,
+                )?;
+            } else if let (Some(false_case), Some(true_case)) = (
+                case_of(&self.process_symbols.bool_false, 0),
+                case_of(&self.process_symbols.bool_true, 0),
+            ) {
+                self.emit_carried_bool_immediate_selector(
+                    builder,
+                    scrutinee,
+                    target_of(Some(false_case)),
+                    target_of(Some(true_case)),
+                )?;
+            }
+        }
         let class = self.emit_carrier_class(builder, scrutinee)?;
         let mut class_test = builder.current_block().expect("carried source match block");
 

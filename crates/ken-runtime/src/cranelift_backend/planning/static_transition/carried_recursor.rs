@@ -288,13 +288,13 @@ impl StaticTransitionPlan<'_> {
                     slot_template_ids.split_at(case.recursive_positions.len());
                 let mut used = IhUses::default();
                 collect_non_tail_ih_slots(body, same_frame_slots, lifted_slots.len(), false, false, &mut used)?;
-                if used.recursive_scrutinee {
+                if used.closure_captured_scrutinee {
                     return Err(super::unsupported(
                         super::LoweringCause::Fragment,
                         "CarriedSelfResumption",
-                        "a re-entry of this eliminator (a CheckedRecursiveInvocation or a same-frame IH slot call) \
-                         is evaluated inside a match or if scrutinee of a carried-recursor method; \
-                         carried lowering does not support that re-entry".to_string(),
+                        "a closure that captures a same-frame IH slot is reached inside a match or if \
+                         scrutinee of a carried-recursor method; carried lowering covers a direct \
+                         re-entry there, not one through a captured closure".to_string(),
                     ));
                 }
                 if !used.non_tail.is_empty() {
@@ -326,11 +326,47 @@ impl StaticTransitionPlan<'_> {
 #[derive(Default)]
 struct IhUses {
     non_tail: BTreeSet<u64>,
-    /// A CheckedRecursiveInvocation or a same-frame IH slot call evaluated
-    /// inside an If, Match or ComputationalMatch scrutinee of this method.
-    /// Native re-entry there can fault or misroute under carried lowering,
-    /// so the planner refuses the method.
-    recursive_scrutinee: bool,
+    /// A closure capturing a same-frame IH slot, reached inside an If, Match
+    /// or ComputationalMatch scrutinee of this method (as a literal, or as a
+    /// let-bound local). A direct re-entry there (a CheckedRecursiveInvocation
+    /// or a same-frame IH slot call) is lowered through the carried resume
+    /// protocol; a re-entry through the closure's retained body is not, so the
+    /// planner refuses the method.
+    closure_captured_scrutinee: bool,
+    /// Binder levels (depth at which the binder was introduced, counted like
+    /// `nested_binders`) of let-bound locals whose value is a closure that
+    /// captures a same-frame IH slot, directly or through another such local.
+    closure_levels: BTreeSet<usize>,
+}
+
+/// Whether `var` at binder depth `depth` names a same-frame IH slot.
+fn names_same_frame_slot(var: u32, depth: usize, slots: &[u64]) -> bool {
+    (var as usize)
+        .checked_sub(depth)
+        .is_some_and(|index| index < slots.len())
+}
+
+/// Whether `var` at binder depth `depth` names a let-bound slot-capturing
+/// closure.
+fn names_capturing_local(var: u32, depth: usize, used: &IhUses) -> bool {
+    depth
+        .checked_sub(1)
+        .and_then(|top| top.checked_sub(var as usize))
+        .is_some_and(|level| used.closure_levels.contains(&level))
+}
+
+/// Whether `expr` is a closure literal that captures a same-frame IH slot or
+/// a slot-capturing local.
+fn captures_same_frame_slot(expr: &RuntimeExpr, depth: usize, slots: &[u64], used: &IhUses) -> bool {
+    let RuntimeExpr::LexicalClosure { captures, .. } = expr else {
+        return false;
+    };
+    captures.iter().any(|capture| match capture {
+        RuntimeExpr::Var(index) => {
+            names_same_frame_slot(*index, depth, slots) || names_capturing_local(*index, depth, used)
+        }
+        other => captures_same_frame_slot(other, depth, slots, used),
+    })
 }
 
 fn collect_non_tail_ih_slots(
@@ -361,9 +397,6 @@ fn collect_non_tail_ih_slots(
             child(body, 0, pending, used)?;
         }
         RuntimeExpr::CheckedRecursiveInvocation { body, .. } => {
-            if in_scrutinee {
-                used.recursive_scrutinee = true;
-            }
             child(body, 0, pending, used)?;
         }
         RuntimeExpr::Call { callee, args } => {
@@ -374,13 +407,6 @@ fn collect_non_tail_ih_slots(
                 {
                     if pending {
                         used.non_tail.insert(*slot);
-                    }
-                    // A same-frame IH slot call is a re-entry of this
-                    // eliminator, the same property as a
-                    // CheckedRecursiveInvocation. Lifted-host slots are not
-                    // in `slots` and stay out of this key.
-                    if in_scrutinee {
-                        used.recursive_scrutinee = true;
                     }
                 }
             }
@@ -396,7 +422,15 @@ fn collect_non_tail_ih_slots(
         }
         RuntimeExpr::Let { value, body } => {
             child(value, 0, true, used)?;
-            child(body, 1, pending, used)?;
+            let capturing = captures_same_frame_slot(value, nested_binders, slots, used)
+                || matches!(value.as_ref(), RuntimeExpr::Var(index)
+                    if names_capturing_local(*index, nested_binders, used));
+            let fresh = capturing && used.closure_levels.insert(nested_binders);
+            let result = child(body, 1, pending, used);
+            if fresh {
+                used.closure_levels.remove(&nested_binders);
+            }
+            result?;
         }
         RuntimeExpr::If { scrutinee, then_expr, else_expr } => {
             walk(scrutinee, 0, true, true, used)?;
@@ -418,6 +452,9 @@ fn collect_non_tail_ih_slots(
             }
         }
         RuntimeExpr::LexicalClosure { captures, .. } => {
+            if in_scrutinee && captures_same_frame_slot(expr, nested_binders, slots, used) {
+                used.closure_captured_scrutinee = true;
+            }
             // Captures are evaluated here. The retained body is a different
             // invocation, not work on the caller's source continuation.
             for capture in captures {
@@ -438,9 +475,108 @@ fn collect_non_tail_ih_slots(
                 child(arg, 0, true, used)?;
             }
         }
-        RuntimeExpr::Value(_) | RuntimeExpr::Var(_) | RuntimeExpr::Closure { .. }
+        RuntimeExpr::Var(index) => {
+            if in_scrutinee && names_capturing_local(*index, nested_binders, used) {
+                used.closure_captured_scrutinee = true;
+            }
+        }
+        RuntimeExpr::Value(_) | RuntimeExpr::Closure { .. }
         | RuntimeExpr::DeclarationRef { .. } | RuntimeExpr::ImportedDeclarationRef { .. }
         | RuntimeExpr::Trap(_) => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    //! The closure-captured path of the carried scrutinee re-entry key.
+    //! No Ken source reaches it: a let-bound lambda, a lambda passed to a
+    //! higher-order helper, and an applied lambda that each call a same-frame
+    //! IH inside a scrutinee all erase to a direct IH slot call (measured at
+    //! LANG-NATIVE-CARRIED-RECURSIVE-SCRUTINEE-LOWERING), so the walker is
+    //! pinned on constructed `RuntimeExpr`s.
+
+    use super::*;
+
+    fn closure_over(capture: u32) -> RuntimeExpr {
+        RuntimeExpr::LexicalClosure {
+            captures: vec![RuntimeExpr::Var(capture)],
+            params: vec!["x".to_owned()],
+            body: Box::new(RuntimeExpr::Var(0)),
+        }
+    }
+
+    fn call(callee: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::Call { callee: Box::new(callee), args: Vec::new() }
+    }
+
+    fn branch_on(scrutinee: RuntimeExpr) -> RuntimeExpr {
+        RuntimeExpr::If {
+            scrutinee: Box::new(scrutinee),
+            then_expr: Box::new(RuntimeExpr::Var(0)),
+            else_expr: Box::new(RuntimeExpr::Var(0)),
+        }
+    }
+
+    /// Walk `body` as a method whose one same-frame IH slot is the innermost
+    /// binder, with `lifted` lifted-host binders inside it.
+    fn walk(body: &RuntimeExpr, lifted: usize) -> IhUses {
+        let mut used = IhUses::default();
+        collect_non_tail_ih_slots(body, &[7], lifted, false, false, &mut used)
+            .expect("walker accepts the constructed method body");
+        used
+    }
+
+    #[test]
+    fn let_bound_slot_capturing_closure_called_in_a_scrutinee_is_keyed() {
+        let body = RuntimeExpr::Let {
+            value: Box::new(closure_over(0)),
+            body: Box::new(branch_on(call(RuntimeExpr::Var(0)))),
+        };
+        assert!(walk(&body, 0).closure_captured_scrutinee);
+    }
+
+    #[test]
+    fn literal_slot_capturing_closure_in_a_scrutinee_is_keyed() {
+        assert!(walk(&branch_on(call(closure_over(0))), 0).closure_captured_scrutinee);
+    }
+
+    #[test]
+    fn local_aliasing_a_slot_capturing_closure_is_keyed() {
+        let body = RuntimeExpr::Let {
+            value: Box::new(closure_over(0)),
+            body: Box::new(RuntimeExpr::Let {
+                value: Box::new(RuntimeExpr::Var(0)),
+                body: Box::new(branch_on(call(RuntimeExpr::Var(0)))),
+            }),
+        };
+        assert!(walk(&body, 0).closure_captured_scrutinee);
+    }
+
+    #[test]
+    fn direct_slot_call_in_a_scrutinee_is_covered_not_keyed() {
+        let used = walk(&branch_on(call(RuntimeExpr::Var(0))), 0);
+        assert!(!used.closure_captured_scrutinee);
+        assert!(used.non_tail.contains(&7));
+    }
+
+    #[test]
+    fn slot_capturing_closure_called_outside_a_scrutinee_is_not_keyed() {
+        let body = RuntimeExpr::Let {
+            value: Box::new(closure_over(0)),
+            body: Box::new(call(RuntimeExpr::Var(0))),
+        };
+        assert!(!walk(&body, 0).closure_captured_scrutinee);
+    }
+
+    #[test]
+    fn closure_over_a_lifted_host_binder_is_not_keyed() {
+        // With one lifted-host binder innermost, Var(0) names it, not the
+        // same-frame slot, so it stays out of the key.
+        let body = RuntimeExpr::Let {
+            value: Box::new(closure_over(0)),
+            body: Box::new(branch_on(call(RuntimeExpr::Var(0)))),
+        };
+        assert!(!walk(&body, 1).closure_captured_scrutinee);
+    }
 }
