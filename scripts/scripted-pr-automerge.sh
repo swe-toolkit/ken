@@ -29,8 +29,8 @@ Behavior:
     default 3). A contended merge lock is waited for up to
     PUBLISHER_LOCK_WAIT_S (default 900s), so two publishers can run at once.
 
-The pre-merge check authorizes the merge. A separate main push backstop
-checks the landed tree; this script does not wait for that run.
+The pre-merge check authorizes the merge. No CI runs on the landed tree
+after publication.
 USAGE
 }
 
@@ -639,8 +639,8 @@ Investigate before retrying."
 }
 
 # ---------------------------------------------------------------------------
-# TESTED-BASE GATE (operator, 2026-10-26). The main push backstop checks the
-# landed tree after publication; it does not authorize the merge. Normally a
+# TESTED-BASE GATE (operator, 2026-10-26). No CI runs on the landed tree
+# after publication (operator, 2026-12-13), so this gate is the check. Normally a
 # green PR run authorizes only THIS merge: a merge commit whose first parent is
 # the origin/main tip we are about to merge onto and whose second parent is the
 # routed head. The stale-base disjoint gate below handles the exception.
@@ -791,8 +791,8 @@ cannot authorize a merge. Close and reopen the PR to get a run that records it."
 #
 # ACCEPTED RESIDUAL, by the operator's decision: path-disjoint changes can
 # still interact semantically (a caller on main of an API the candidate changes
-# in another file). The main push backstop checks that combination only after
-# landing. The squash body records the use of this path so a main-only defect
+# in another file). No CI runs on main after landing to check that
+# combination. The squash body records the use of this path so a main-only defect
 # can be traced to it; such a defect is the trigger to set
 # PUBLISHER_DISJOINT_MERGE=0 and return to serial retesting.
 # ---------------------------------------------------------------------------
@@ -1533,8 +1533,8 @@ while :; do
   #   So re-derive the merge result on a freshly fetched origin/main and run
   #   origin/main's checker on it, under the lock, immediately before merging.
   #   Then require a green run for that base and head (classify_tested_run),
-  #   unless the stale-base disjoint gate below permits the older base. The
-  #   main push backstop runs after landing, not as pre-merge evidence.
+  #   unless the stale-base disjoint gate below permits the older base. No CI
+  #   runs on main after landing.
   acquire_merge_lock
   # ⛔ RE-CHECK THE FREEZE HERE, not only at startup -- @librarian QA.
   #    The startup `refuse_if_frozen` runs BEFORE the lock and, on the normal

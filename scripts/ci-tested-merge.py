@@ -6,7 +6,7 @@ whose first parent is the `main` tip GitHub merged against and whose second
 parent is the PR head. The publisher (scripts/scripted-pr-automerge.sh) uses
 this evidence to authorize the merge: it requires a run for the routed SHA
 and current origin/main tip, subject to the stale-base disjoint exception.
-The main push backstop checks the landed tree separately after publication.
+No CI runs on the landed tree after publication; this is the only check.
 
   record MODE OUT   write the tested merge commit, both of its parents, its
                     tree, the PR number and head, the run id and the classified
