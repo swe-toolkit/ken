@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ken_elaborator::ElabEnv;
-use ken_interp::eval::{eval, EvalStore, EvalVal};
+use ken_interp::eval::{ctor_view, eval, CheckedNatIds, EvalStore, EvalVal};
 use ken_kernel::{Decl, GlobalEnv, GlobalId, Term};
 
 // Provisioned baseline for interpreter evaluation only; the loader, checker
@@ -293,29 +293,22 @@ fn wire(xs: &[u8]) -> String {
 
 // Both expressions elaborate at the same type. Compare runtime payloads,
 // not the interpreter's captured environments for constructor parameters.
-fn same_ground(globals: &GlobalEnv, lhs: &EvalVal, rhs: &EvalVal) -> bool {
+fn same_ground(globals: &GlobalEnv, nat: &CheckedNatIds, lhs: &EvalVal, rhs: &EvalVal) -> bool {
+    if let (Some((a, xs)), Some((b, ys))) = (ctor_view(lhs, Some(nat)), ctor_view(rhs, Some(nat))) {
+        let Some((family, ctor)) = globals.constructor(a) else {
+            return false;
+        };
+        let params = family.params.len();
+        let arity = params + family.constructors[ctor].args.len();
+        return a == b
+            && xs.len() == arity
+            && ys.len() == arity
+            && xs[params..]
+                .iter()
+                .zip(&ys[params..])
+                .all(|(x, y)| same_ground(globals, nat, x, y));
+    }
     match (lhs, rhs) {
-        (
-            EvalVal::Ctor {
-                id: a, args: xs, ..
-            },
-            EvalVal::Ctor {
-                id: b, args: ys, ..
-            },
-        ) => {
-            let Some((family, ctor)) = globals.constructor(*a) else {
-                return false;
-            };
-            let params = family.params.len();
-            let arity = params + family.constructors[ctor].args.len();
-            a == b
-                && xs.len() == arity
-                && ys.len() == arity
-                && xs[params..]
-                    .iter()
-                    .zip(&ys[params..])
-                    .all(|(x, y)| same_ground(globals, x, y))
-        }
         (EvalVal::Bool(a), EvalVal::Bool(b)) => a == b,
         (EvalVal::Int(a), EvalVal::Int(b)) => a == b,
         (EvalVal::BigInt(a), EvalVal::BigInt(b)) => a == b,
@@ -353,7 +346,7 @@ fn eval_row(env: &mut ElabEnv, label: &str, ty: &str, observed: &str, expected: 
                 );
                 let want = eval(&[], &expected, globals, &mut store);
                 assert!(
-                    same_ground(globals, &got, &want),
+                    same_ground(globals, store.checked_nat_ids().unwrap(), &got, &want),
                     "{label}: got {got:?}, expected {want:?}"
                 );
                 elapsed

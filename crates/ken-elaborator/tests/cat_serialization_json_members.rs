@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use ken_elaborator::ElabEnv;
-use ken_interp::eval::{eval, EvalStore, EvalVal};
+use ken_interp::eval::{ctor_view, eval, CheckedNatIds, EvalStore, EvalVal};
 use ken_kernel::{Decl, GlobalEnv, GlobalId};
 
 const PACKAGE: &str = "Data.Serialization.JsonMembers";
@@ -222,32 +222,25 @@ fn named(refusal: &str, name: &[u8]) -> String {
 
 // Ground observations: compare constructor identity and payloads, skipping
 // the constructor's type parameters. A new unexpected value kind fails closed.
-fn same_ground(globals: &GlobalEnv, lhs: &EvalVal, rhs: &EvalVal) -> bool {
+fn same_ground(globals: &GlobalEnv, nat: &CheckedNatIds, lhs: &EvalVal, rhs: &EvalVal) -> bool {
+    if let (Some((a, xs)), Some((b, ys))) = (ctor_view(lhs, Some(nat)), ctor_view(rhs, Some(nat))) {
+        let Some((family, ctor)) = globals.constructor(a) else {
+            return false;
+        };
+        let params = family.params.len();
+        let arity = params + family.constructors[ctor].args.len();
+        return a == b
+            && xs.len() == arity
+            && ys.len() == arity
+            && xs[params..]
+                .iter()
+                .zip(&ys[params..])
+                .all(|(x, y)| same_ground(globals, nat, x, y));
+    }
     match (lhs, rhs) {
-        (
-            EvalVal::Ctor {
-                id: a, args: xs, ..
-            },
-            EvalVal::Ctor {
-                id: b, args: ys, ..
-            },
-        ) => {
-            let Some((family, ctor)) = globals.constructor(*a) else {
-                return false;
-            };
-            let params = family.params.len();
-            let arity = params + family.constructors[ctor].args.len();
-            a == b
-                && xs.len() == arity
-                && ys.len() == arity
-                && xs[params..]
-                    .iter()
-                    .zip(&ys[params..])
-                    .all(|(x, y)| same_ground(globals, x, y))
-        }
         (EvalVal::Bool(a), EvalVal::Bool(b)) => a == b,
         (EvalVal::Pair { fst: a, snd: b, .. }, EvalVal::Pair { fst: x, snd: y, .. }) => {
-            same_ground(globals, a, x) && same_ground(globals, b, y)
+            same_ground(globals, nat, a, x) && same_ground(globals, nat, b, y)
         }
         _ => false,
     }
@@ -283,7 +276,7 @@ fn observe(env: &mut ElabEnv, label: &str, ty: &str, observed: &str, expected: &
     let lhs = eval(&[], &lhs, &env.env, &mut store);
     let rhs = eval(&[], &rhs, &env.env, &mut store);
     assert!(
-        same_ground(&env.env, &lhs, &rhs),
+        same_ground(&env.env, store.checked_nat_ids().unwrap(), &lhs, &rhs),
         "{label}: got {lhs:?}, expected {rhs:?}"
     );
 }
