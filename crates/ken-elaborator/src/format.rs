@@ -146,6 +146,10 @@ pub(crate) fn map_formatter_error_spans(
                 span: map(span),
             }
         }
+        ElabError::FormatterCommentLoss { comment, span } => ElabError::FormatterCommentLoss {
+            comment,
+            span: map(span),
+        },
         other => other,
     }
 }
