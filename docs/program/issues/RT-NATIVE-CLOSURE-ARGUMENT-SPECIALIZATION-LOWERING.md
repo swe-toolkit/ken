@@ -61,6 +61,32 @@ result, or stops at a named first error past this WP's families.
 - A sentinel's next first error is in a family that this WP's mechanism
   should have closed.
 
+## Residuals
+
+Recorded under the Architect's stop-3 rulings (evt_4261f3h6w33wc,
+evt_3etsx6ed206zz, evt_2rgcz27b0dhm).
+
+- **Relay lineage (C3).** Relay drive pairs and routes are admitted by
+  lineage from semantic provenance. No corpus row reaches the
+  `ClosureArgument`-rooted arm: 0 such relay keys across the
+  plan-ownership, hostio-answer-member, static-closure, nontail,
+  supervisor and network-service rows. An origin with no function owner
+  gets empty provenance and is admitted, as `UnclassifiedMaterializations`
+  is today.
+- **Closure-argument worker x continuation template (C4).** The follow-on
+  is an override filter, not a re-key. Continuation contexts whose
+  enclosing specialization is rooted at `ClosureArgument(_)` were measured
+  in both programs: the one-specialization fixture (worker bodies 958 and
+  1025) and supervisor (99 contexts). So the closure-argument calls into
+  those bodies did retarget.
+- **Supervisor's checked-template ledger.** The ledger mismatch (template
+  24, body 3237) sits behind the C4 refusal and comes back when these
+  workers are lowered.
+- **m2/m4 debt.** It carries on the line_service, supervisor and
+  one-specialization tripwire rows and on both CLI pins. No row defines a
+  closure-argument body that emits a re-issued continuation, so neither
+  mutation can change an observed outcome yet.
+
 ## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
 
 Seeded by the Architect's stop-3 ruling (evt_4261f3h6w33wc). All three

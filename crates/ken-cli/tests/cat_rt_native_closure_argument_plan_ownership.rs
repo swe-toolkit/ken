@@ -63,11 +63,10 @@ const WORKER_TEMPLATE_REFUSAL: &str = concat!(
     "worker does not compose with that yet"
 );
 
-/// supervisor's first refusal once its producer alternative sets are re-keyed:
-/// the checked recursive template ledger, which no closure-argument family
-/// raises.
-const TEMPLATE_LEDGER_REFUSAL: &str =
-    "the checked recursive templates represented by unit bodies do not equal the planned ones";
+/// The emitted text of every `ClosureArgument` lowering refusal before its
+/// reason.
+const CLOSURE_ARGUMENT_REFUSAL_PREFIX: &str =
+    "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ClosureArgument: ";
 
 /// The two families RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING closes.
 /// Neither may refuse on any build in this file once they are closed.
@@ -77,8 +76,9 @@ const CLOSED_FAMILIES: [&str; 2] = [CONTINUATION_LOWERING_FAMILY, PRODUCER_ALTER
 enum Next {
     /// The closure-argument owner refusal, raised first by this family.
     Family(&'static str),
-    /// A refusal no closure-argument family raises, containing this text.
-    Refusal(&'static str),
+    /// A refusal no closure-argument family raises, with exactly this code and
+    /// emitted text.
+    Exact { code: &'static str, refusal: String },
 }
 
 /// The families slice 1 re-issues, plus proof authorization, which reads
@@ -294,15 +294,12 @@ fn assert_moved(example: &str, next: Next) {
                 reissued.families
             );
         }
-        Next::Refusal(text) => {
-            assert!(
-                reissued.refusal.contains(text),
-                "{example}: {}",
-                reissued.refusal
-            );
+        Next::Exact { code, refusal } => {
+            assert_eq!(reissued.code, code, "{example}: {}", reissued.refusal);
+            assert_eq!(reissued.refusal, refusal, "{example}");
             assert!(
                 reissued.families.is_empty(),
-                "{example}: a closure-argument family refused before {text:?}: {:?}",
+                "{example}: a closure-argument family refused before {refusal:?}: {:?}",
                 reissued.families
             );
         }
@@ -374,20 +371,30 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
     assert_moved("line_service", Next::Family(PENDING_ADMISSION_FAMILY));
 }
 
-// Transition sentinel, as above, for supervisor, named for the checked
-// recursive template ledger (Architect evt_6x14nbkagdkqp slice (b)); it moves
-// when a checked template carried only by a superseded body is represented.
-// CLAIMED: the producer alternative sets are admitted per specialization by
-// lineage, so no closure-argument family refuses, and the build stops at
-// `CheckedCallLedger::open` (lowering/units.rs) before any unit body. THE GAP:
-// no unit body is defined, so native lowering of the specializations is not
-// exercised here.
+// Transition sentinel, as above, for supervisor, named for the moved-past
+// producer alternative sets. It now stops at the closure-argument worker x
+// continuation template refusal (Architect evt_3etsx6ed206zz,
+// evt_2rgcz27b0dhm); it moves when those workers are lowered. CLAIMED: the
+// producer alternative sets are admitted per specialization by lineage, so no
+// closure-argument family refuses; 99 capturing-closure worker overrides of
+// 13 executable specializations name template-only worker bodies, so the
+// planning-side validator refuses before any unit body. Behind it, with the
+// validator removed, the build reaches the checked recursive template ledger
+// (template 24, body 3237, one of the refused bodies), measured as this
+// row's mutation witness. THE GAP: no unit body is defined, so native
+// lowering of the specializations is not exercised here.
 // CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
 // m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
 // on this row before landing.
 #[test]
 fn supervisor_refusal_moves_past_producer_alternative_sets() {
-    assert_moved("supervisor", Next::Refusal(TEMPLATE_LEDGER_REFUSAL));
+    assert_moved(
+        "supervisor",
+        Next::Exact {
+            code: "N0001",
+            refusal: format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{WORKER_TEMPLATE_REFUSAL}"),
+        },
+    );
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
