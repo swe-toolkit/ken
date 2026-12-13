@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use ken_elaborator::{ElabEnv, NumericLitVal};
-use ken_interp::eval::{apply, eval_checked, EvalStore, EvalVal, ListCharIds};
+use ken_interp::eval::{apply, eval_checked, CheckedNatIds, EvalStore, EvalVal, ListCharIds};
 use ken_kernel::{Decl, GlobalId, Term};
 
 const MODULE: &str = "Data.Text.Lines";
@@ -127,7 +127,7 @@ fn lit_to_eval(value: &NumericLitVal, mkdecimalpair_id: GlobalId) -> EvalVal {
 }
 
 fn make_store(env: &ElabEnv) -> EvalStore {
-    let mut store = EvalStore::new();
+    let mut store = EvalStore::for_prelude(&env.prelude_env);
     let mkdecimalpair_id = env.prelude_env.mkdecimalpair_id;
     for (id, value) in &env.num_values {
         store
@@ -187,14 +187,9 @@ impl Decoder<'_> {
     }
 
     fn nat(&self, value: &EvalVal) -> u64 {
-        let prelude = &self.env.prelude_env;
-        match value {
-            EvalVal::Ctor { id, args } if *id == prelude.zero_id && args.is_empty() => 0,
-            EvalVal::Ctor { id, args } if *id == prelude.suc_id && args.len() == 1 => {
-                1 + self.nat(&args[0])
-            }
-            other => panic!("expected Nat, got {other:?}"),
-        }
+        CheckedNatIds::from_prelude(&self.env.prelude_env)
+            .count(value)
+            .unwrap_or_else(|| panic!("expected Nat, got {value:?}"))
     }
 
     fn bool(&self, value: &EvalVal) -> bool {
