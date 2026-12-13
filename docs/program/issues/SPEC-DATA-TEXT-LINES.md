@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-LINES
 title: "The coreutils `wc` and `head` clients need newline records and ASCII-whitespace words over Bytes, counted over a stream read in chunks. Contract a Data.Text lines package with its Completion laws, including that chunked counting equals whole-input counting"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

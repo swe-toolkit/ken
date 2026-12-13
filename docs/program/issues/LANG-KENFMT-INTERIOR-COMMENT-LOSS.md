@@ -1,6 +1,6 @@
 ---
 id: LANG-KENFMT-INTERIOR-COMMENT-LOSS
-title: "ken fmt loses a comment in ten interior gaps of the lambda, let, arrow and match printers (refused by the PAREN-GAP fail-closed guard once that lands). Keep those comments so the guard's inventory empties"
+title: "ken fmt loses a comment in eleven interior gaps of the lambda, let, arrow and match printers (refused by the PAREN-GAP fail-closed guard once that lands). Keep those comments so the guard's inventory empties"
 status: ready
 owner: foundation
 size: M
@@ -28,9 +28,19 @@ inventory of refused gaps in the PAREN-GAP generated oracle is empty.
   - lambda: `λx.|x`
   - let: `let|y`, `=|b`
   - arrow: `b|→`, `→|c`
-  - match: `{|Nil`, `↦|c;`, `c;|Cons`, `↦|x`, `x|}`
+  - match: `{|Nil`, `↦|c;`, `c|;`, `c;|Cons`, `↦|x`, `x|}`
 
-  In the match rows the lossy output is itself a fixed point.
+  In the match rows the lossy output is itself a fixed point. The
+  `c|;` row is the eleventh refused gap, ratified with the PAREN-GAP
+  population (Architect evt_47w2js1bfw8ta, item 3).
+- **The let printer moves the `in|y` comment.** `let y = b {- c5 -} in
+  {- c6 -} y` prints c6 before `in` on pass 1 and after it on pass 2,
+  then holds. PAREN-GAP pins these as NOT_FIXED_POINT transition
+  sentinels (evt_47w2js1bfw8ta, item 1); this WP retires them.
+- **A comment can cross a keyword silently.** `let y = b in {- c6 -} y`
+  alone formats to `y = b  {- c6 -}` ahead of `in`, and that output is a
+  fixed point. The multiset guard cannot see it (evt_47w2js1bfw8ta,
+  item 4).
 - **After PAREN-GAP lands**, the fail-closed guard at `format_ken`
   refuses these inputs. The generated oracle pins them as "refused" in an
   allowed inventory, and a row that starts passing fails with "delete
@@ -43,18 +53,22 @@ mismatch rather than building around it.
 
 ## Scope
 
-Comment emission for the ten interior gaps in the four reconstructed
+Comment emission for the eleven interior gaps in the four reconstructed
 printers in `crates/ken-elaborator/src/layout.rs`, and deletion of the
-matching inventory rows. No change to `lossless.rs` attachment
+matching inventory rows, and a token-adjacency check in the generated
+oracle. No change to `lossless.rs` attachment
 classification or to the surface grammar.
 
 ## Acceptance
 
 - **AC-0 (Architect, before code).** Rule where each interior gap
   comment lands and how it breaks the enclosing group.
-- **AC-1, the comments survive.** All 20 inventory inputs (block and
-  line comment per gap) format Ok with the comment multiset preserved,
-  and a second pass is byte-identical. The inventory is empty.
+- **AC-1, the comments stay put.** Every interior inventory input
+  (block and line comment per gap) formats Ok with the comment multiset
+  preserved, each comment still between the same two tokens it sat
+  between in the input, and a second pass byte-identical. The REFUSED
+  and NOT_FIXED_POINT rows are deleted, and the `in|y` keyword-crossing
+  input is a passing row of the positional check.
 - **AC-2, the oracle bites.** Revert one printer's change and the
   oracle fails naming that printer's gaps; restore byte-identically.
 - **AC-3, catalog.** The capstone formatter fixed-point test stays

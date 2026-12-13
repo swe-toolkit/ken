@@ -1,7 +1,7 @@
 ---
 id: KERNEL-FIELD-DOMAIN-SORT-IN-TELESCOPE
 title: "Kernel incompleteness: the nested-inductive field-domain classifier runs in an empty context, so a field domain that mentions a parameter or an earlier field fails with VarOutOfScope (fail-closed). Classify each domain in its real telescope"
-status: draft
+status: ready
 owner: language
 size: S
 gate: architect

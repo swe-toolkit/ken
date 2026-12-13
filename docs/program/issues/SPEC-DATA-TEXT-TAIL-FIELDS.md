@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-TAIL-FIELDS
 title: "The coreutils `tail -n` and `cut -d -f` clients need the last n records of a chunked stream and delimiter field selection over a record. Contract both in Data.Text.Lines with Completion laws, including that chunked tail equals whole-input tail"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1

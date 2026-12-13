@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-TEXT-LINES
 title: "The coreutils `wc` and `head` clients need line records, word and line counts, and a chunked head prefix over bytes, and spec §77 contracts Data.Text.Lines but no package exists. Deliver the package with its operations and the five checked Completion laws, so chunked counting and chunked head provably equal their whole-input forms"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2

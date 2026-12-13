@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-WC-HEAD
 title: "The coreutils wc and head tools do not exist, and Data.Text.Lines proves that chunked counting and chunked head equal their whole-input forms with no client that reads in chunks. Build examples/wc and examples/head over readRange and the package, so each tool's output is the package's whole-input result at any read boundary"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
