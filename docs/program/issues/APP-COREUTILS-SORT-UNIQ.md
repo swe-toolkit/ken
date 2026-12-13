@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-SORT-UNIQ
 title: "The coreutils sort and uniq tools do not exist, while MergeSort, Dedup, Ord Bytes and Data.Text.Lines prove their parts with no client. Build examples/sort and examples/uniq over those packages so each tool's output is the package result on the file's records, matching LC_ALL=C sort and uniq"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
