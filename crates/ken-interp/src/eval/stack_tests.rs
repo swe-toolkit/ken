@@ -224,17 +224,8 @@ fn call_on_octets(env: &ElabEnv, store: &mut EvalStore, name: &str, n: usize) ->
 }
 
 fn nat_value(value: &EvalVal, env: &ElabEnv) -> usize {
-    let suc = env.prelude_env.suc_id;
-    let mut count = 0;
-    let mut current = value;
-    while let EvalVal::Ctor { id, args } = current {
-        if *id != suc {
-            break;
-        }
-        count += 1;
-        current = &args[0];
-    }
-    count
+    let ids = CheckedNatIds::from_prelude(&env.prelude_env);
+    usize::try_from(ids.count(value).expect("ground Nat")).expect("Nat fits usize")
 }
 
 /// Only language-layer packages (`Data.Collections.List`,
