@@ -2957,6 +2957,10 @@ fn compile_expr_into_module_with_root_projection<'a, M: Module>(
     // Fusion and selected-pending-call records use checked metadata only
     // available at this last planning boundary, still before IR emission.
     static_transition_plan.validate_closure_argument_owners()?;
+    // CASL C4: the closure-argument override population must be executable.
+    // Here, not at construction: it reads the dispositions and carried
+    // recursors installed just above.
+    static_transition_plan.closure_argument_worker_disposition_refusal()?;
     #[cfg(test)]
     scale_b_begin_emission_attempt(&static_transition_plan, true);
     let mut sig = module.make_signature();

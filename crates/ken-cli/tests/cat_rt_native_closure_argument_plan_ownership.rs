@@ -12,7 +12,7 @@
 //! moves line_service past native continuation lowering and supervisor past
 //! the producer alternative sets; each now stops before any closure-argument
 //! unit body is lowered, at a wall a later slice owns (Architect
-//! evt_6x14nbkagdkqp, evt_13rrr4vzeqc5b).
+//! evt_6x14nbkagdkqp, evt_13rrr4vzeqc5b, evt_3etsx6ed206zz).
 
 #![cfg(target_os = "linux")]
 
@@ -52,10 +52,16 @@ const PRODUCER_ALTERNATIVE_FAMILY: &str = "aggregates.producer_alternative_sets"
 /// admission, whose witness cannot tell per-specialization copies apart.
 const PENDING_ADMISSION_FAMILY: &str = "pending.admission_units";
 
-/// The label the aggregate-ownership boundary-environment reader records when
-/// carried-recursor eligibility reads a row owned by the replaced declaration
-/// (Architect evt_13rrr4vzeqc5b). The one-specialization fixture refuses here.
-const CARRIED_RECURSOR_READER_FAMILY: &str = "aggregates.recursive_residual_dispositions";
+/// The planning-side refusal for a closure-argument specialization whose
+/// capturing-closure worker override names a worker body with a D5a
+/// continuation-template disposition (Architect evt_3etsx6ed206zz). The
+/// one-specialization fixture refuses here.
+const WORKER_TEMPLATE_REFUSAL: &str = concat!(
+    "a capturing closure in decl:native-program::run_actions is specialized for a ",
+    "closure argument, and its worker body is template-only: every continuation ",
+    "specialization selecting it retargeted to a generated context; a closure-argument ",
+    "worker does not compose with that yet"
+);
 
 /// supervisor's first refusal once its producer alternative sets are re-keyed:
 /// the checked recursive template ledger, which no closure-argument family
@@ -667,85 +673,44 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
     );
 }
 
-// Transition sentinel, named for carried-recursor eligibility (Architect
-// evt_13rrr4vzeqc5b slice (c)); it moves when carried recursors relate to
-// per-specialization copies of the body they outline. MEASURED: the refusal and
-// its code, the families recorded while the one-specialization fixture builds, and every
-// boundary closure environment read refused for a replaced declaration, with
-// the readers it propagated through, the row's owner and seat, and the
-// replaced declaration at its root. CLAIMED: no family this slice closes
-// refuses, and pending-call admission admits the single copy, so the first
-// refusal is carried-recursor eligibility: `carried_recursor_ineligibility` ->
-// `owner_keyed_facts_at` -> `boundary_closure_crossing_environment`, reading an
-// aggregate-ownership BoundaryClosureEnvironment row whose owner is the
-// replaced declaration itself, `Predeclared(6)`, at seat 966. The replaced
-// declaration is checked against the one the static formal runs and response
-// rows name, so the owner is related to the specialization, not only pinned
-// by number. THE GAP: the owner and seat numbers are this fixture's planned
-// identities (evt_13rrr4vzeqc5b); an elaboration change that renumbers them
-// moves this pin without moving the wall, and its reviewer re-derives them
-// from the relational assertions. The family label is shared with the owner
-// validator's recursive-residual family; the reader chain distinguishes them.
-// No unit body is defined, so native lowering of the specialization is not
-// exercised.
+// Transition sentinel, named for the closure-argument worker x continuation
+// template composition (Architect evt_3etsx6ed206zz); it moves when a
+// closure-argument specialization's capturing-closure worker whose body is
+// template-only is lowered, or its unit is re-keyed off the body axis it
+// shares with the raw worker. MEASURED: the refusal and its code, the families
+// recorded while the one-specialization fixture builds, and the refused
+// boundary closure environment reads. CLAIMED: no family this slice closes
+// refuses, pending-call admission admits the single copy, both carried
+// recursor keys are lawfully ineligible (NonPredeclaredEmission under the
+// specialization), so the first refusal is the planning-side override
+// validator: the specialization's capturing-closure worker (fn 8, body 958)
+// has a D5a continuation-template disposition and is not executable, so no
+// emission could call it. It refuses before lowering, with no closure-argument
+// owner family and no boundary environment read refused. THE GAP: the text is
+// the only discriminator between this and other ClosureArgument N0001
+// refusals; no unit body is defined, so native lowering of the specialization
+// is not exercised.
 // CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
 // m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
 // on this row before landing.
 #[test]
-fn one_specialization_bracket_refuses_at_carried_recursor_eligibility() {
+fn one_specialization_bracket_refuses_a_closure_argument_worker_on_a_continuation_template() {
     let label = "one-specialization bracket";
     let observed = build_source(label, ONE_SPECIALIZATION_BRACKET, false);
     assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
     assert!(
-        observed.refusal.contains(LSCA_REFUSAL),
+        observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
         "{label}: {}",
         observed.refusal
     );
-    assert_eq!(
-        observed.families,
-        [CARRIED_RECURSOR_READER_FAMILY],
-        "{label}: refusing families {:?}",
+    assert!(
+        observed.families.is_empty(),
+        "{label}: a closure-argument owner family refused first: {:?}",
         observed.families
     );
-    let [refusal] = observed.environment_refusals.as_slice() else {
-        panic!(
-            "{label}: expected one refused boundary environment read, saw {:?}",
-            observed.environment_refusals
-        );
-    };
-    assert_eq!(
-        refusal.readers,
-        [
-            "boundary_closure_crossing_environment",
-            "owner_keyed_facts_at",
-            "carried_recursor_ineligibility",
-        ],
-        "{label}: {refusal:?}"
-    );
-    let replaced: std::collections::BTreeSet<u32> = observed
-        .runs
-        .iter()
-        .map(|run| run.source_owner)
-        .chain(
-            observed
-                .rows
-                .iter()
-                .filter_map(|row| row.root_replaced_owner),
-        )
-        .collect();
-    assert_eq!(
-        replaced,
-        std::collections::BTreeSet::from([refusal.replaced_owner]),
-        "{label}: the refused row's replaced declaration is not the one the specialization replaces: {refusal:?}"
-    );
-    assert_eq!(
-        refusal.predeclared_owner,
-        Some(refusal.replaced_owner),
-        "{label}: the row is not owned by the replaced declaration itself: {refusal:?}"
-    );
-    assert_eq!(
-        (refusal.predeclared_owner, refusal.seat),
-        (Some(6), 966),
-        "{label}: {refusal:?}"
+    assert!(
+        observed.environment_refusals.is_empty(),
+        "{label}: a boundary environment read refused first: {:?}",
+        observed.environment_refusals
     );
 }

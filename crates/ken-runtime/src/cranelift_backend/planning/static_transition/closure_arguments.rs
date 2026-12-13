@@ -7,6 +7,7 @@ use super::{
     planner_capacity_error, planner_error,
 };
 use super::abi::AbiCaptureProvenance;
+use super::continuations::BodyEmissionDisposition;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -1341,6 +1342,62 @@ impl StaticTransitionPlan<'_> {
             #[cfg(not(feature = "px8-ds-test-support"))]
             let _ = family;
             return Err(self.closure_argument_owner_refusal(owner)?);
+        }
+        Ok(())
+    }
+
+    /// CASL C4: the override population must be executable. A capturing-closure
+    /// worker whose body has a disposition (D5a continuation template, D2f fusion
+    /// ownership) leaves `executable_units`, so an emission naming it as an
+    /// override has no Function to call. Not yet composed: refuse at planning,
+    /// naming the disposition, instead of reaching lowering's N0003.
+    ///
+    /// Called only from the last planning boundary (lowering/core.rs), after
+    /// fusion-owned bodies and carried recursors are installed: both feed
+    /// `body_dispositions` and `executable_units`, and neither is installed when
+    /// construction validates the owners.
+    pub(in crate::cranelift_backend) fn closure_argument_worker_disposition_refusal(
+        &self,
+    ) -> Result<(), CraneliftBackendError> {
+        if self.abi.closure_argument_descriptors.is_empty() {
+            return Ok(());
+        }
+        let dispositions = self.body_dispositions()?;
+        let body_axis: BTreeMap<PredeclaredFunctionId, StaticOriginId> = self
+            .emittable_units()?
+            .into_iter()
+            .map(|unit| (unit.function(), unit.body_occurrence()))
+            .collect();
+        let executable = self.executable_units()?;
+        let executable_functions: BTreeSet<PredeclaredFunctionId> =
+            executable.iter().map(|unit| unit.function()).collect();
+        for unit in &executable {
+            let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() else {
+                continue;
+            };
+            for (_, worker) in self.closure_argument_worker_overrides(specialization)? {
+                let function = self.closure_argument_function(worker)?;
+                let body = body_axis.get(&function).ok_or_else(|| {
+                    planner_error("a capturing closure worker an emission overrides with has no descriptor")
+                })?;
+                let reason = match dispositions.get(body) {
+                    None if executable_functions.contains(&function) => continue,
+                    None => return Err(planner_error(
+                        "a capturing closure worker an emission overrides with is not executable",
+                    )),
+                    Some(BodyEmissionDisposition::ContinuationTemplate) =>
+                        "is template-only: every continuation specialization selecting it retargeted to a generated context",
+                    Some(BodyEmissionDisposition::FusionOwned(_)) =>
+                        "is lowered inside a static continuation fusion",
+                };
+                let scope = self.closure_argument_specialization(specialization)?.scope_context();
+                let origin = self.closure_argument_specialization(scope)?.declaration_origin;
+                let symbol = self.closure_argument_diagnostic_symbol(origin)?;
+                return Err(unsupported(LoweringCause::Fragment, "ClosureArgument", format!(
+                    "a capturing closure in {symbol} is specialized for a closure argument, and its worker body \
+                     {reason}; a closure-argument worker does not compose with that yet"
+                )));
+            }
         }
         Ok(())
     }
