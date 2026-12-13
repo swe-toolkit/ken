@@ -60,3 +60,12 @@ result, or stops at a named first error past this WP's families.
 - Lowering a specialization needs a new value representation.
 - A sentinel's next first error is in a family that this WP's mechanism
   should have closed.
+
+## SYMPTOM INVENTORY (append one line per hard-stop; never rewrite history)
+
+Seeded by the Architect's stop-3 ruling (evt_4261f3h6w33wc). All three
+are keyed on an identity other than the one the unit is lowered under.
+
+1. W-ABI owner vs source ClosureBody.
+2. Predeclared(6) SynthesizedUse.
+3. Per-unit census records issued under `Predeclared(unit.function())`.

@@ -1154,6 +1154,19 @@ impl StaticTransitionPlan<'_> {
                         ))?
                         .key.emission_owner;
                 }
+                // C2 (Architect evt_4261f3h6w33wc): a closure-argument unit has
+                // two names, its fresh function and `ClosureArgument(S)`; only
+                // the second is an emission owner. Keyed on the descriptor
+                // population, not on any issuer's spelling.
+                ContinuationEmissionOwner::Predeclared(function)
+                    if self.abi.closure_argument_descriptors.iter()
+                        .any(|descriptor| descriptor.function == function) =>
+                {
+                    return Err(planner_error(
+                        "a closure-argument unit is named by its function; its emission owner \
+                         is its ClosureArgument specialization",
+                    ));
+                }
                 ContinuationEmissionOwner::Predeclared(_)
                 | ContinuationEmissionOwner::Fusion(_)
                 | ContinuationEmissionOwner::ClosureArgument(_) => return Ok(current),
@@ -1412,6 +1425,16 @@ impl StaticTransitionPlan<'_> {
         if excluded.is_empty() {
             return Ok(None);
         }
+        // C2: `synthesized_aggregate_record` looks synthesized uses up
+        // directly, without reaching `continuation_emission_root`, so every
+        // issued owner is put through the guard here. Every closure-argument
+        // specialization enters `static_declarations`, so a plan this early
+        // return skips has no closure-argument unit for the guard to name.
+        for record in &self.aggregate_ownership {
+            if let super::aggregates::AggregateOccurrenceProducer::SynthesizedUse { owner, .. } = &record.producer {
+                self.continuation_emission_root(*owner)?;
+            }
+        }
         use ClosureArgumentOwnerFamily as Family;
         // Re-issued families: the emission owner is authority, the source
         // owners are provenance joined through the replacement enumerator.
@@ -1481,8 +1504,17 @@ impl StaticTransitionPlan<'_> {
             (Family::Fusion, first(&mut self.static_continuation_fusions.installed_keys().iter()
                 .flat_map(|record| [Ok(source(record.producer_owner)), Ok(source(record.consumer_owner))]))?),
             (Family::HandlerResumptions, first(&mut self.handler_resumptions.iter().map(|record| unowned(record.emission_owner)))?),
-            (Family::RelayDrivePairs, first(&mut self.relay_drive_pairs.keys().map(|(_, owner)| unowned(*owner)))?),
-            (Family::RelayRoutes, first(&mut self.relay_routes.keys().map(|(_, owner, _)| unowned(*owner)))?),
+            // C3: relay facts are materialized per emission frame, and a
+            // closure-argument unit's slot run is its own, so they are keyed on
+            // the instance and admitted by lineage from semantic provenance.
+            (Family::RelayDrivePairs, first(&mut self.relay_drive_pairs.keys().map(|(origin, owner)| {
+                let provenance = self.semantic.function_owner(*origin)?;
+                self.reissued_record_refusal(*owner, provenance.as_slice())
+            }))?),
+            (Family::RelayRoutes, first(&mut self.relay_routes.keys().map(|(origin, owner, _)| {
+                let provenance = self.semantic.function_owner(*origin)?;
+                self.reissued_record_refusal(*owner, provenance.as_slice())
+            }))?),
             (Family::RecursiveResidualDispositions, first(&mut self.recursive_residual_dispositions.iter()
                 .map(|record| self.specialization_derived_refusal(record.owner, record.specialization)))?),
             (Family::RecursiveCarrierBoxedStores, first(&mut self.recursive_carrier_boxed_stores.iter().map(|record| unowned(record.owner)))?),
