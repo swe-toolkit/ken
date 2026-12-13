@@ -16654,6 +16654,8 @@ impl<'a> Lowering<'a> {
                         return Ok(LoweringOperand::Specialized(Lowered::RecursiveBackedge));
                     }
                 }
+                CarriedSelfResumption::BinderField { .. }
+                    if self.has_carried_recursor(eliminator) => {}
                 CarriedSelfResumption::BinderField { origin, field } => {
                     if self.sealed_binder_field_trap.is_some() {
                         return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -16694,7 +16696,8 @@ impl<'a> Lowering<'a> {
                 CarriedSelfResumption::TailAdmitted | CarriedSelfResumption::Composed => {}
             }
             let returns = self.has_carried_recursor(eliminator)
-                && (matches!(self_resumption, CarriedSelfResumption::LiveSuffix { .. })
+                && (matches!(self_resumption,
+                    CarriedSelfResumption::LiveSuffix { .. } | CarriedSelfResumption::BinderField { .. })
                     || carried_entry_pending(remaining_eliminators, source_pending)? != active.entry_pending);
             #[cfg(feature = "px8-ds-test-support")]
             if !returns {
@@ -16714,15 +16717,22 @@ impl<'a> Lowering<'a> {
                 match self_resumption {
                     CarriedSelfResumption::TailAdmitted => CarriedLoopEdgeClassification::TailAdmitted,
                     CarriedSelfResumption::Composed => CarriedLoopEdgeClassification::Composed,
-                    CarriedSelfResumption::LiveSuffix { .. } => CarriedLoopEdgeClassification::Composed,
-                    CarriedSelfResumption::BinderField { .. } => unreachable!("BinderField already sealed"),
+                    CarriedSelfResumption::LiveSuffix { .. }
+                    | CarriedSelfResumption::BinderField { .. } => CarriedLoopEdgeClassification::Composed,
                 },
                 eliminator.answer_route,
             );
             let route_control = builder.ins().iconst(types::I64, route_control_word);
             if returns {
                 *returned_from_unit = true;
-                return self.lower_carried_resume_site(builder, header, scrutinee, route_control);
+                let result = self.lower_carried_resume_site(builder, header, scrutinee, route_control)?;
+                #[cfg(feature = "px8-ds-test-support")]
+                if let CarriedSelfResumption::BinderField { origin, field } = self_resumption {
+                    record_checked_ih_fresh_result_route_returned_binder_field(
+                        eliminator.static_origin, origin, field,
+                    );
+                }
+                return Ok(result);
             }
             builder.ins().jump(header, &[scrutinee.word, route_control]);
             let unreachable = builder.create_block();

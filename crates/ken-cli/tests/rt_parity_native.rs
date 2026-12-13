@@ -2950,6 +2950,8 @@ fn constructed_paired_row() -> FreshRow {
         ret_input_order: Some(3),
         sealed_binder_field: None,
         sealed_order: None,
+        returned_binder_field: None,
+        returned_order: None,
     }
 }
 
@@ -2986,11 +2988,11 @@ fn fresh_result_route_pairing_control(leg: Option<FreshResultPairingLeg>) {
     }
 }
 
-/// Transition sentinel for the checked fs-write population. The observer
-/// records a positive classified seal; lack of a jump cannot stand in for it.
-/// This is emission evidence, not evidence that trap 77 executed.
+/// Transition sentinel for the checked fs-write population. Each route must
+/// positively pair, seal, or return. Return suppression removes only the
+/// observation; this is emission evidence, not execution coverage.
 #[test]
-fn checked_ih_fresh_result_live_routes_require_positive_seal() {
+fn checked_ih_fresh_result_live_routes_require_positive_classification() {
     use ken_runtime::CheckedIhFreshResultRouteObservationMutation as Mutation;
     in_generated_entry_stack_thread("rt-parity-fresh-result-route-seal", || {
         let run = |mutation| {
@@ -2998,30 +3000,33 @@ fn checked_ih_fresh_result_live_routes_require_positive_seal() {
                 differential("fs-write-at-offset-single", "rt_write_writable_stage")
             })
         };
+        let classes = |row: &FreshRow| [
+            row.is_forward_and_paired(),
+            row.is_sealed_binder_field(),
+            row.is_returned_binder_field(),
+        ];
         let (result, exact) = run(Mutation::Exact);
-        assert!(exact.iter().all(|row| {
-            row.is_forward_and_paired() ^ row.is_sealed_binder_field()
-        }), "every selected route must pair or positively seal: {exact:#?}");
+        assert!(exact.iter().all(|row| classes(row).iter().filter(|c| **c).count() == 1),
+            "every selected route must pair, positively seal, or positively return: {exact:#?}");
         assert_eq!(
             (
                 exact.iter().filter(|row| row.is_forward_and_paired()).count(),
                 exact.iter().filter(|row| row.is_sealed_binder_field()).count(),
+                exact.iter().filter(|row| row.is_returned_binder_field()).count(),
             ),
-            (0, 10),
-            "fs-write's governed routes must be positively sealed"
+            (0, 0, 10),
+            "fs-write's governed routes must positively return through the host route"
         );
-
-        let (controlled_result, suppressed) = run(Mutation::SealSuppressed);
-        let expected_without_seals: Vec<_> = exact.into_iter().map(|mut row| {
-            row.sealed_binder_field = None;
-            row.sealed_order = None;
+        let (controlled_result, suppressed) = run(Mutation::ReturnSuppressed);
+        let expected_without_returns: Vec<_> = exact.into_iter().map(|mut row| {
+            row.returned_binder_field = None;
+            row.returned_order = None;
             row
         }).collect();
-        assert_eq!(suppressed, expected_without_seals,
-            "seal suppression must preserve each selected row's other observations");
-        assert!(suppressed.iter().all(|row| {
-            !row.is_forward_and_paired() && !row.is_sealed_binder_field()
-        }), "absence of a jump does not prove a seal: {suppressed:#?}");
+        assert_eq!(suppressed, expected_without_returns,
+            "return suppression must preserve each selected row's other observations");
+        assert!(suppressed.iter().all(|row| classes(row) == [false, false, false]),
+            "absence of a jump does not prove a return: {suppressed:#?}");
         assert_eq!(result.native.effect_trace, controlled_result.native.effect_trace);
         assert_eq!(result.native.terminal_error, controlled_result.native.terminal_error);
     });
@@ -3444,7 +3449,7 @@ macro_rules! generated_entry_split_checked_case {
 #[derive(Clone, Copy)]
 enum D1ControlSite {
     AppliedInitial,
-    Sealed,
+    AppliedActive,
 }
 
 impl D1ControlSite {
@@ -3453,8 +3458,8 @@ impl D1ControlSite {
             Self::AppliedInitial => {
                 format!("RT_ITREE_D1_CONTROL_APPLIED mode={control} frame=1 edge=initial")
             }
-            Self::Sealed => {
-                format!("RT_ITREE_D1_CONTROL_SEALED mode={control} frame=1 edge=binder-field")
+            Self::AppliedActive => {
+                format!("RT_ITREE_D1_CONTROL_APPLIED mode={control} frame=1 edge=active")
             }
         }
     }
@@ -6360,10 +6365,12 @@ fn assert_d1_route_control_child() {
 //   - The runtime route-control MECHANISM itself stays under test via drop_write
 //     (the WRITE route is unspecialized -- live producer, None below -- so its
 //     producer-reached assertion is kept).
+// Frame-1 binder-field edges are member returning edges since BC; the control
+// reaches them. The active marker records emission, not runtime application.
 d1_route_case!(
     d1_route_control_drop_read,
     "drop-read",
-    Some(("active-checked-to-direct", D1ControlSite::Sealed)),
+    Some(("active-checked-to-direct", D1ControlSite::AppliedActive)),
     None,
     Some(
         "D3-specialized read: runtime active checked->direct word eliminated; static route fail-closed by forward_ret ProjectionDisagreement+WrongMember; denotation by child-body parity; mechanism kept live by drop_write"
@@ -6372,14 +6379,14 @@ d1_route_case!(
 d1_route_case!(
     d1_route_control_drop_write,
     "drop-write",
-    Some(("active-checked-to-direct", D1ControlSite::Sealed)),
+    Some(("active-checked-to-direct", D1ControlSite::AppliedActive)),
     None,
     None
 );
 d1_route_case!(
     d1_route_control_unknown_read,
     "unknown-read",
-    Some(("active-checked-to-unknown", D1ControlSite::Sealed)),
+    Some(("active-checked-to-unknown", D1ControlSite::AppliedActive)),
     None,
     Some(
         "D3-specialized read: runtime active checked->unknown word eliminated; static route fail-closed by forward_ret WrongMember+WrongSource; denotation by child-body parity"
@@ -6406,7 +6413,7 @@ d1_route_case!(
 d1_route_case!(
     d1_route_control_misroute_direct_read,
     "misroute-direct-read",
-    Some(("active-direct-to-checked", D1ControlSite::Sealed)),
+    Some(("active-direct-to-checked", D1ControlSite::AppliedActive)),
     Some("drop-checked-frame-1"),
     Some(
         "D3-specialized read: runtime active direct->checked word + recursor drop eliminated; static route fail-closed by forward_ret WrongSource+ProducerSourceFromEntry; denotation by child-body parity"
