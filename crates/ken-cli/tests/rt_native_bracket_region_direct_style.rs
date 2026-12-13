@@ -147,6 +147,39 @@ fn lines(stdout: &[u8]) -> Vec<&str> {
     std::str::from_utf8(stdout).unwrap().lines().collect()
 }
 
+/// Transition sentinel: retire when native bracket settlement supports
+/// operation-changing folds over a runtime-chosen tree.
+/// MEASURED: the public source checks, then native-build gives the typed
+/// BracketBodyFold refusal and emits nothing. CLAIMED: this checked lift is
+/// outside the forwarding-bind subset, not a planner invariant failure.
+/// THE GAP: this row covers the shared host_console lift, not other folds.
+#[test]
+fn dynamic_operation_lift_in_bracket_body_is_typed_refusal() {
+    let scratch = tempfile::tempdir().unwrap();
+    let name = "dynamic_operation_lift.ken";
+    let checked = timed(KEN, WATCHDOG)
+        .current_dir(scratch.path())
+        .arg("check")
+        .arg(fixture(name))
+        .output()
+        .expect("Ken check command");
+    assert_eq!(checked.status.code(), Some(0), "{checked:?}");
+
+    let artifacts = tempfile::tempdir_in(scratch.path()).unwrap();
+    let built = native_build(name, scratch.path(), artifacts.path(), WATCHDOG);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert_eq!(built.status.code(), Some(1), "{built:?}");
+    assert!(
+        stderr.lines().any(|line| {
+            line.starts_with("error[N0001]: ken native-build: ")
+                && line.contains("BracketBodyFold: ")
+        }) && !stderr.contains("error[N0003]"),
+        "expected typed BracketBodyFold refusal, got {stderr}"
+    );
+    assert!(built.stdout.is_empty(), "{built:?}");
+    assert_eq!(fs::read_dir(artifacts.path()).unwrap().count(), 0, "{built:?}");
+}
+
 /// Durable invariant. MEASURED: one native build of the minimal row (console
 /// steps, then the `src` directory bracket, then done), run from fresh roots
 /// with and without `src/a.txt`; status, stdout, stderr and the final tree

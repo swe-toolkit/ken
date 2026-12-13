@@ -129,6 +129,7 @@ Var call])`. The ruling's `forwarding_vis_arm` is the predicate. Any other
 match refuses as "fold is not a forwarding bind". Successors: the
 scrutinee at depth + 1, the Ret case at the same depth. Body is every node
 visited, scrutinee nodes included.
+- Non-forwarding Vis arm: refusal now typed N0001 `BracketBodyFold`.
 - `Construct(ret, ..)` at depth > 0 is R, legal; at depth 0 it is T3, "body
   bypasses settlement".
 - A Vis with Q's own Finalizer mark at depth 0 is T1; at depth > 0 it
