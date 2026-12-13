@@ -292,9 +292,9 @@ impl StaticTransitionPlan<'_> {
                     return Err(super::unsupported(
                         super::LoweringCause::Fragment,
                         "CarriedSelfResumption",
-                        "a recursive invocation (CheckedRecursiveInvocation) is evaluated inside a \
-                         match or if scrutinee of a carried-recursor method; carried lowering does \
-                         not support that re-entry".to_string(),
+                        "a re-entry of this eliminator (a CheckedRecursiveInvocation or a same-frame IH slot call) \
+                         is evaluated inside a match or if scrutinee of a carried-recursor method; \
+                         carried lowering does not support that re-entry".to_string(),
                     ));
                 }
                 if !used.non_tail.is_empty() {
@@ -326,10 +326,10 @@ impl StaticTransitionPlan<'_> {
 #[derive(Default)]
 struct IhUses {
     non_tail: BTreeSet<u64>,
-    /// A CheckedRecursiveInvocation evaluated anywhere inside an If, Match or
-    /// ComputationalMatch scrutinee of this method body. Its native re-entry
-    /// under carried lowering faults or misroutes (SCRUTINEE-PENDING build
-    /// evidence, 16/16 F1/F2), so the planner refuses the method.
+    /// A CheckedRecursiveInvocation or a same-frame IH slot call evaluated
+    /// inside an If, Match or ComputationalMatch scrutinee of this method.
+    /// Native re-entry there can fault or misroute under carried lowering,
+    /// so the planner refuses the method.
     recursive_scrutinee: bool,
 }
 
@@ -367,13 +367,20 @@ fn collect_non_tail_ih_slots(
             child(body, 0, pending, used)?;
         }
         RuntimeExpr::Call { callee, args } => {
-            if pending {
-                if let RuntimeExpr::Var(index) = callee.as_ref() {
-                    if let Some(slot) = (*index as usize)
-                        .checked_sub(nested_binders)
-                        .and_then(|index| slots.iter().rev().nth(index))
-                    {
+            if let RuntimeExpr::Var(index) = callee.as_ref() {
+                if let Some(slot) = (*index as usize)
+                    .checked_sub(nested_binders)
+                    .and_then(|index| slots.iter().rev().nth(index))
+                {
+                    if pending {
                         used.non_tail.insert(*slot);
+                    }
+                    // A same-frame IH slot call is a re-entry of this
+                    // eliminator, the same property as a
+                    // CheckedRecursiveInvocation. Lifted-host slots are not
+                    // in `slots` and stay out of this key.
+                    if in_scrutinee {
+                        used.recursive_scrutinee = true;
                     }
                 }
             }
