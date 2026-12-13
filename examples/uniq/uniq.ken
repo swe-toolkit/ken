@@ -1,0 +1,254 @@
+program capabilities FS APartial
+
+import Algorithm.Sorting.Dedup (dedup)
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Core.Classes.LawfulClasses (bytes_deceq_eq)
+
+import Data.Collections.Derived (map)
+
+import Data.Text.Lines (is_newline, lines)
+
+-- uniq FILE prints the records of FILE with adjacent duplicates removed, each
+-- followed by one LF. The records are Data.Text.Lines.lines of the whole file,
+-- each without its LF, and the result is dedup with bytes_deceq_eq. readRange
+-- reads the file one buffer at a time, and each chunk is appended to the octets
+-- carried from the chunk before.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match argv {
+            Nil ↦ usage;
+            Cons path rest ↦
+              match rest {
+                Nil ↦ uniq_file cap path;
+                Cons _ _ ↦ usage
+              }
+          }
+      }
+  }
+
+proc usage : HostIO APartial ExitCode visits [Console] =
+  complain (t "usage: uniq FILE") (ExitCode.Failure 2)
+
+data Outcome = Whole Bytes | Unreadable | Exceeded
+
+proc uniq_file
+      (cap : Cap APartial) (path : Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    Outcome
+    ExitCode
+    (read_file cap path)
+    (λoutcome.
+      match outcome {
+        Unreadable ↦ complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1);
+        Exceeded ↦
+          complain
+            (bytes_concat (t "file exceeds the requested range: ") path)
+            (ExitCode.Failure 1);
+        Whole contents ↦ emit (dedup Bytes bytes_deceq_eq (records contents))
+      })
+
+-- The records of the file, each without its trailing LF. A nonempty
+-- unterminated tail is the last record and has no LF to remove.
+fn records (contents : Bytes) : List Bytes = map (List UInt8) Bytes key_of (lines contents)
+
+fn key_of (entry : List UInt8) : Bytes = list_to_bytes (without_newline entry)
+
+fn without_newline (entry : List UInt8) : List UInt8 =
+  match entry {
+    Nil ↦ Nil UInt8;
+    Cons x rest ↦
+      match rest {
+        Nil ↦
+          match is_newline x {
+            True ↦ Nil UInt8;
+            False ↦ Cons UInt8 x (Nil UInt8)
+          };
+        Cons _ _ ↦ Cons UInt8 x (without_newline rest)
+      }
+  }
+
+-- Writes each record and one LF to stdout, in order; exits with 3 at the
+-- first write that fails.
+proc emit (kept : List Bytes) : HostIO APartial ExitCode visits [FS, Console] =
+  match kept {
+    Nil ↦ host_pure APartial ExitCode ExitCode.Success;
+    Cons first rest ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          APartial
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (bytes_concat first (t "\n"))))
+        (λwritten.
+          match written {
+            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Ok _ ↦ emit rest
+          })
+  }
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    Outcome
+    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (read_open))
+    (λopened.
+      host_pure
+        APartial
+        Outcome
+        (match opened {
+          Err _ ↦ Unreadable;
+          Ok bracket ↦ bracket_outcome bracket
+        }))
+
+proc read_open
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit Outcome))
+    (ResourceBodyResult Unit Outcome)
+    (withBuffer APartial Unit Outcome chunk_capacity (read_whole file))
+    (λbuffered.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match buffered {
+            Err _ ↦ Unreadable;
+            Ok bracket ↦ bracket_outcome bracket
+          })))
+
+proc read_whole
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      ResourceError
+      Bytes
+      file
+      buffer
+      (0 : Int)
+      range_length
+      (t "")
+      (read_chunk buffer))
+    (λended.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+
+-- One readRange step: append this chunk to the octets read so far.
+proc read_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Bytes) (span : BufferSpan)
+    : HostIO APartial (Result ResourceError Bytes)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result ResourceError Bytes)
+    (freeze APartial buffer span)
+    (λfrozen.
+      host_pure
+        APartial
+        (Result ResourceError Bytes)
+        (match frozen {
+          Err e ↦ Err ResourceError Bytes e;
+          Ok octets ↦ Ok ResourceError Bytes (bytes_concat seen octets)
+        }))
+
+-- End of file is the only success. Complete or Short would mean the file has
+-- 2^53 octets or more; neither is reachable below that size, and both fail
+-- closed.
+fn ended_outcome
+      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ contents) ↦ Whole contents;
+    Ok (ReadRangeComplete _) ↦ Exceeded;
+    Ok (ReadRangeShort _ _) ↦ Exceeded;
+    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeStepFailed _) ↦ Unreadable
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable;
+    ResourceBracketReleaseError _ ↦ Unreadable;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+  }
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text
