@@ -2473,6 +2473,23 @@ impl NativeJoinPlanCollector {
         });
     }
 
+    /// The checked answer kind of a type head: the one mapping every join
+    /// site producer reads, so the match and invocation-return producers
+    /// cannot drift. `None` for a head that has no scalar answer kind.
+    fn answer_kind_for_head(&self, head: &StableSymbol) -> Option<ken_runtime::NativeJoinAnswerKindV1> {
+        if *head == self.answer_symbols.int {
+            Some(ken_runtime::NativeJoinAnswerKindV1::Int)
+        } else if *head == self.answer_symbols.bool_ {
+            Some(ken_runtime::NativeJoinAnswerKindV1::Bool)
+        } else if *head == self.answer_symbols.structural_nat {
+            Some(ken_runtime::NativeJoinAnswerKindV1::StructuralNat)
+        } else if *head == self.answer_symbols.exit_code {
+            Some(ken_runtime::NativeJoinAnswerKindV1::ExitCode)
+        } else {
+            None
+        }
+    }
+
     /// A non-root callable's checked answer: one InvocationReturn site at
     /// [0] keyed by the callable's own symbol, carrying its codomain head's
     /// kind. Minted only for Int, Bool and StructuralNat heads. ExitCode is
@@ -2496,14 +2513,9 @@ impl NativeJoinPlanCollector {
         let Some(head) = checked_core::checked_type_head_symbol(&answer).map_err(type_error)? else {
             return Ok(());
         };
-        let answer_kind = if head == self.answer_symbols.int {
-            ken_runtime::NativeJoinAnswerKindV1::Int
-        } else if head == self.answer_symbols.bool_ {
-            ken_runtime::NativeJoinAnswerKindV1::Bool
-        } else if head == self.answer_symbols.structural_nat {
-            ken_runtime::NativeJoinAnswerKindV1::StructuralNat
-        } else {
-            return Ok(());
+        let answer_kind = match self.answer_kind_for_head(&head) {
+            Some(ken_runtime::NativeJoinAnswerKindV1::ExitCode) | None => return Ok(()),
+            Some(kind) => kind,
         };
         let site_id = self.next_site_id;
         self.next_site_id = self
@@ -2555,15 +2567,7 @@ impl NativeJoinPlanCollector {
         else {
             return Ok(None);
         };
-        let answer_kind = if head == self.answer_symbols.int {
-            ken_runtime::NativeJoinAnswerKindV1::Int
-        } else if head == self.answer_symbols.bool_ {
-            ken_runtime::NativeJoinAnswerKindV1::Bool
-        } else if head == self.answer_symbols.structural_nat {
-            ken_runtime::NativeJoinAnswerKindV1::StructuralNat
-        } else if head == self.answer_symbols.exit_code {
-            ken_runtime::NativeJoinAnswerKindV1::ExitCode
-        } else {
+        let Some(answer_kind) = self.answer_kind_for_head(&head) else {
             return Ok(None);
         };
         let runtime_frame_fingerprint = match runtime {
