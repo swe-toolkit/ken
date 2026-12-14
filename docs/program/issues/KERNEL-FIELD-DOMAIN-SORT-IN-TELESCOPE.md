@@ -50,6 +50,9 @@ an incompleteness, not a soundness hole; the kernel accepts nothing new.
   each site reddens its own probe.
 - **A2.** A closed-domain control stays green.
 - **A3.** Named kernel targets pass and Full CI is green.
+- **A4.** A closed level-polymorphic nested eliminator at a concrete level
+  (PolyTree[0]) is accepted. Base rejected it because the :673 skeleton leaked
+  the declaration's level parameter (Architect, evt_33zh10xr8pfzx).
 
 ## Stop conditions
 

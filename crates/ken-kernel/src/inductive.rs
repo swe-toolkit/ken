@@ -658,36 +658,50 @@ fn pack_component_types(mut components: Vec<Term>) -> KernelResult<Term> {
 
 fn recursive_shape_sort(
     env: &GlobalEnv,
+    ctx: &Context,
     shape: &RecursiveShape,
+    actual: &Term,
     leaf: &Sort,
 ) -> KernelResult<Sort> {
     match shape {
         RecursiveShape::Direct { .. } => Ok(leaf.clone()),
         RecursiveShape::Pi { domains, body } => {
-            let inner = recursive_shape_sort(env, body, leaf)?;
-            let level = domains
-                .iter()
-                .try_fold(inner.level().clone(), |level, domain| {
-                    Ok::<_, KernelError>(
-                        level.max(
-                            crate::check::classify(env, &Context::new(), domain)?
-                                .level()
-                                .clone(),
-                        ),
-                    )
-                })?
-                .normalize();
+            let (actual_domains, actual_body) = whnf_pi_spine(env, ctx, actual, domains.len());
+            if actual_domains.len() != domains.len() {
+                return Err(unsupported_recursive_shape(
+                    "recursive sort skeleton and normalized field arity disagree",
+                ));
+            }
+            let mut inner_ctx = ctx.clone();
+            inner_ctx.extend_tel(&actual_domains);
+            let inner = recursive_shape_sort(env, &inner_ctx, body, &actual_body, leaf)?;
+            let mut domain_ctx = ctx.clone();
+            let mut level = inner.level().clone();
+            for domain in &actual_domains {
+                level = level.max(crate::check::classify(env, &domain_ctx, domain)?.level().clone());
+                domain_ctx.push(domain.clone());
+            }
+            let level = level.normalize();
             Ok(match inner {
                 Sort::Type(_) => Sort::Type(level),
                 Sort::Omega(_) => Sort::Omega(level),
             })
         }
         RecursiveShape::Sigma { domain, codomain } => {
-            let sorts = domain
-                .iter()
-                .chain(codomain)
-                .map(|shape| recursive_shape_sort(env, shape, leaf))
-                .collect::<KernelResult<Vec<_>>>()?;
+            let Term::Sigma(first, second) = whnf(env, ctx, actual) else {
+                return Err(unsupported_recursive_shape(
+                    "recursive sort lost its Sigma type",
+                ));
+            };
+            let mut sorts = Vec::new();
+            if let Some(shape) = domain {
+                sorts.push(recursive_shape_sort(env, ctx, shape, &first, leaf)?);
+            }
+            if let Some(shape) = codomain {
+                let mut second_ctx = ctx.clone();
+                second_ctx.push((*first).clone());
+                sorts.push(recursive_shape_sort(env, &second_ctx, shape, &second, leaf)?);
+            }
             let level = sorts
                 .iter()
                 .fold(Level::zero(), |level, sort| level.max(sort.level().clone()))
@@ -700,13 +714,25 @@ fn recursive_shape_sort(
         }
         RecursiveShape::Former {
             former,
-            level_args,
+            level_args: _,
             arguments,
         } => {
+            let (head, actual_arguments) = peel_app(&whnf(env, ctx, actual));
+            let Term::IndFormer {
+                id,
+                level_args: actual_level_args,
+            } = head
+            else {
+                return Err(unsupported_recursive_shape("recursive sort former mismatch"));
+            };
+            if id != *former || actual_arguments.len() != arguments.len() {
+                return Err(unsupported_recursive_shape("recursive sort former mismatch"));
+            }
             let leaf_level = arguments
                 .iter()
-                .filter_map(|argument| argument.shape.as_deref())
-                .map(|shape| recursive_shape_sort(env, shape, leaf))
+                .zip(&actual_arguments)
+                .filter_map(|(argument, term)| argument.shape.as_deref().map(|shape| (shape, term)))
+                .map(|(shape, term)| recursive_shape_sort(env, ctx, shape, term, leaf))
                 .collect::<KernelResult<Vec<_>>>()?
                 .into_iter()
                 .fold(Level::zero(), |level, sort| level.max(sort.level().clone()));
@@ -716,7 +742,7 @@ fn recursive_shape_sort(
             let host_level = subst_levels(
                 &Term::Type(host.level.clone()),
                 &host.level_params,
-                level_args,
+                &actual_level_args,
             );
             let Term::Type(host_level) = host_level else {
                 unreachable!("inductive level instantiation is a Type")
@@ -731,6 +757,7 @@ fn recursive_shape_sort(
 
 fn carrier_shape_sort(
     env: &GlobalEnv,
+    ctx: &Context,
     shape: &CarrierShape,
     field_type: &Term,
     leaf: &Sort,
@@ -739,19 +766,16 @@ fn carrier_shape_sort(
         CarrierShape::Direct => Ok(leaf.clone()),
         CarrierShape::Pi { body } => {
             let (domains, codomain) = peel_pi(field_type);
-            let inner = carrier_shape_sort(env, body, &codomain, leaf)?;
-            let level = domains
-                .iter()
-                .try_fold(inner.level().clone(), |level, domain| {
-                    Ok::<_, KernelError>(
-                        level.max(
-                            crate::check::classify(env, &Context::new(), domain)?
-                                .level()
-                                .clone(),
-                        ),
-                    )
-                })?
-                .normalize();
+            let mut inner_ctx = ctx.clone();
+            inner_ctx.extend_tel(&domains);
+            let inner = carrier_shape_sort(env, &inner_ctx, body, &codomain, leaf)?;
+            let mut domain_ctx = ctx.clone();
+            let mut level = inner.level().clone();
+            for domain in &domains {
+                level = level.max(crate::check::classify(env, &domain_ctx, domain)?.level().clone());
+                domain_ctx.push(domain.clone());
+            }
+            let level = level.normalize();
             Ok(match inner {
                 Sort::Type(_) => Sort::Type(level),
                 Sort::Omega(_) => Sort::Omega(level),
@@ -765,10 +789,12 @@ fn carrier_shape_sort(
             };
             let mut sorts = Vec::new();
             if let Some(shape) = domain {
-                sorts.push(carrier_shape_sort(env, shape, first, leaf)?);
+                sorts.push(carrier_shape_sort(env, ctx, shape, first, leaf)?);
             }
             if let Some(shape) = codomain {
-                sorts.push(carrier_shape_sort(env, shape, second, leaf)?);
+                let mut second_ctx = ctx.clone();
+                second_ctx.push((**first).clone());
+                sorts.push(carrier_shape_sort(env, &second_ctx, shape, second, leaf)?);
             }
             let level = sorts
                 .iter()
@@ -795,7 +821,7 @@ fn carrier_shape_sort(
                 .iter()
                 .zip(actual_arguments)
                 .filter_map(|(shape, argument)| shape.as_deref().map(|shape| (shape, argument)))
-                .map(|(shape, argument)| carrier_shape_sort(env, shape, &argument, leaf))
+                .map(|(shape, argument)| carrier_shape_sort(env, ctx, shape, &argument, leaf))
                 .collect::<KernelResult<Vec<_>>>()?
                 .into_iter()
                 .fold(Level::zero(), |level, sort| level.max(sort.level().clone()));
@@ -937,7 +963,7 @@ fn carrier_lift_type(
                     current_support,
                     leaf_sort,
                 )?;
-                let predicate_sort = carrier_shape_sort(env, shape, &argument_type, leaf_sort)?;
+                let predicate_sort = carrier_shape_sort(env, ctx, shape, &argument_type, leaf_sort)?;
                 let support_sort = match predicate_sort {
                     Sort::Type(_) => AllSupportSort::Type,
                     Sort::Omega(_) => AllSupportSort::Omega,
@@ -1482,6 +1508,7 @@ impl MotiveLeafSort<'_> {
 #[allow(clippy::too_many_arguments)]
 fn intrinsic_former_lift_type(
     env: &GlobalEnv,
+    ctx: &Context,
     leaf: &MotiveLeafSort<'_>,
     former: GlobalId,
     former_level_args: &[Level],
@@ -1525,8 +1552,11 @@ fn intrinsic_former_lift_type(
                 "intrinsic All path enters a host index",
             ));
         }
+        let mut predicate_ctx = ctx.clone();
+        predicate_ctx.push(argument.term.clone());
         let predicate_body = structured_lift_type(
             env,
+            &predicate_ctx,
             leaf,
             shape,
             &weaken(&argument.term, 1),
@@ -1535,7 +1565,7 @@ fn intrinsic_former_lift_type(
             d,
             parameter_count,
         )?;
-        let predicate_sort = recursive_shape_sort(env, shape, leaf_sort)?;
+        let predicate_sort = recursive_shape_sort(env, ctx, shape, &argument.term, leaf_sort)?;
         let support_sort = match predicate_sort {
             Sort::Type(_) => AllSupportSort::Type,
             Sort::Omega(_) => AllSupportSort::Omega,
@@ -1596,6 +1626,7 @@ fn whnf_pi_spine(
 /// canonical representative of conversion.
 fn structured_lift_type(
     env: &GlobalEnv,
+    ctx: &Context,
     leaf: &MotiveLeafSort<'_>,
     shape: &RecursiveShape,
     field_type: &Term,
@@ -1630,8 +1661,11 @@ fn structured_lift_type(
             for binder in 0..binder_count {
                 applied_value = Term::app(applied_value, Term::var(binder_count - 1 - binder));
             }
+            let mut inner_ctx = ctx.clone();
+            inner_ctx.extend_tel(&actual_domains);
             let mut lifted = structured_lift_type(
                 env,
+                &inner_ctx,
                 leaf,
                 body,
                 &actual_body,
@@ -1658,6 +1692,7 @@ fn structured_lift_type(
                 .map(|shape| {
                     structured_lift_type(
                         env,
+                        ctx,
                         leaf,
                         shape,
                         &actual_domain,
@@ -1674,6 +1709,7 @@ fn structured_lift_type(
                 .map(|shape| {
                     structured_lift_type(
                         env,
+                        ctx,
                         leaf,
                         shape,
                         &second_type,
@@ -1722,6 +1758,7 @@ fn structured_lift_type(
                 .collect::<Vec<_>>();
             intrinsic_former_lift_type(
                 env,
+                ctx,
                 leaf,
                 *former,
                 &actual_former_level_args,
@@ -1948,8 +1985,11 @@ fn single_all_lift_term(
         .iter()
         .map(|argument| argument.term.clone())
         .collect::<Vec<_>>();
+    let mut predicate_ctx = ctx.clone();
+    predicate_ctx.push(arguments[parameter].term.clone());
     let predicate_body = structured_lift_type(
         env,
+        &predicate_ctx,
         leaf,
         parameter_shape,
         &weaken(&arguments[parameter].term, 1),
@@ -2139,7 +2179,7 @@ fn intrinsic_former_lift_term(
         let Some(shape) = argument.shape.as_deref() else {
             continue;
         };
-        let predicate_sort = recursive_shape_sort(env, shape, leaf_sort)?;
+        let predicate_sort = recursive_shape_sort(env, ctx, shape, &argument.term, leaf_sort)?;
         components.push(single_all_lift_term(
             env,
             ctx,
@@ -2244,47 +2284,48 @@ pub fn method_type_in(
     }
     conclusion = Term::app(conclusion, capp);
 
-    // Wrap IH binders innermost-first (ih_p … ih_1).
+    let a_tys = c
+        .args
+        .iter()
+        .enumerate()
+        .map(|(j, arg)| {
+            subst_levels(&subst_outer(arg, m, params, j), &ind.level_params, level_args)
+        })
+        .collect::<Vec<_>>();
+    let mut ih_ctx = ctx.clone();
+    ih_ctx.extend_tel(&a_tys);
+
+    // Build IH types in telescope order so each can see the earlier binders.
     // Each IH may be:
     //   - Direct (nb=0): `M idxs a_pos` — a plain type.
     //   - W-style (nb≥1): `Π(b₁:B₁)...(b_{nb}:B_{nb}). M idxs (a_pos b₁..b_{nb})`
     //     — a Π-type over the branching telescope (`14 §3.1`).
-    let mut ty = conclusion;
-    for j in (0..p).rev() {
-        let pos = rec[j].position;
-        let field_type = shift(
-            &subst_levels(
-                &subst_outer(&c.args[pos], m, params, pos),
-                &ind.level_params,
-                level_args,
-            ),
-            (n - pos + j) as i64,
-            0,
-        );
+    let mut ih_tys = Vec::with_capacity(p);
+    for (j, recursive) in rec.iter().enumerate() {
+        let pos = recursive.position;
+        let field_type = shift(&a_tys[pos], (n - pos + j) as i64, 0);
         let field_value = Term::var(n - 1 - pos + j);
         let ih_ty = structured_lift_type(
             env,
+            &ih_ctx,
             &leaf,
-            &rec[j].shape,
+            &recursive.shape,
             &field_type,
             &field_value,
             &weaken(motive, (n + j) as i64),
             ind.id,
             m,
         )?;
-        ty = Term::pi(ih_ty, ty);
+        ih_ctx.push(ih_ty.clone());
+        ih_tys.push(ih_ty);
     }
 
-    // Wrap arg binders innermost-first (aₙ' … a₁').
-    for j in (0..n).rev() {
-        let a_ty = subst_levels(
-            &subst_outer(&c.args[j], m, params, j),
-            &ind.level_params,
-            level_args,
-        ); // in [Γ, a₁'..a_j']
-        ty = Term::pi(a_ty, ty);
-    }
-    Ok(ty)
+    // Wrap binders innermost-first (ih_p … ih_1, aₙ' … a₁').
+    Ok(a_tys
+        .into_iter()
+        .chain(ih_tys)
+        .rev()
+        .fold(conclusion, |ty, binder| Term::pi(binder, ty)))
 }
 
 /// Conservatively classify which recursive-IH binders occur in a method.
@@ -2482,6 +2523,9 @@ pub fn iota_reduct_in(
     full_args.extend(ihs);
     Ok(apply_args(reduced_method, &full_args))
 }
+
+#[cfg(test)]
+mod field_domain_sort_tests;
 
 #[cfg(test)]
 mod tests {
