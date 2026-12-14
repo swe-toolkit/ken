@@ -59,6 +59,14 @@ Owed with the moved rows: re-word the one-specialization row's CLAIMED
 text (it names the deleted `NonPredeclaredEmission` variant) to the
 measured order above.
 
+## SYMPTOM INVENTORY
+
+1. The coverage key `shares_emission_root(ClosureArgument(S), selecting
+   continuation owner)` missed the line_service override, which is keyed
+   on the selecting continuation's `scope_context` emission root.
+   Repaired in the PENDING-ADMISSION respin (Architect
+   `evt_1ex0p5wjccphz`).
+
 ## Stop conditions
 
 - A kernel, surface, catalog or example change is needed.

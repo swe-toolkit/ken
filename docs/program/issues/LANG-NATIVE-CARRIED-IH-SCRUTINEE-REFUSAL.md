@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CARRIED-IH-SCRUTINEE-REFUSAL
 title: "Refuse a carried-recursor method that evaluates a same-frame IH slot call inside a match or if scrutinee; it native-builds and traps where ken run succeeds"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2

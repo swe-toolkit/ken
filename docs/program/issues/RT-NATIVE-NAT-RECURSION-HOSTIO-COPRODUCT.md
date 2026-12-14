@@ -40,64 +40,56 @@ base, stop and report the mismatch; do not build around it.
 
 ## Deliverable
 
-One candidate, two increments (Steward `evt_534h1jzsgnjkx`,
-`evt_112a9rhdaazg9`, `evt_m1tpqnr44meb`):
+One candidate on `666e3db7a`, in two parts. Inc 1 (`054d1ef38`) and
+Inc 2 are withdrawn; neither is carried.
 
-- **Inc 1:** the native host-operation layout derived from the checked
-  Vis type (`054d1ef38`), which clears E0079.
-- **Inc 2:** the emitted-member scrutinee lowering. A performing
-  member's call is lowered as a call to its one emission, never as an
-  inlined first unfolding, and a match over a performed call becomes a
-  `Let`. This is B1a WIP2's `erasure.rs` and
-  `erasure/performed_call_scrutinee_tests.rs`, byte-identical, carried
-  here with credit to its author. RNSPK's rebase drops them. Nothing
-  else from WIP2 is carried.
+- **Part 2** (Architect `evt_60a56ptn4bw78`): the
+  `runtime_selected_operation_term` helper and the guard
+  `Err(_error) if allow_runtime_selected &&
+  runtime_selected_operation_term(term, spine)` in
+  `select_checked_host_operation` (`erasure.rs`). It clears `main`.
+- **Part 3** (Architect `evt_18zb04m3b085n`): the host decode entry
+  layer, derived from the Vis node's own checked operation family. A
+  `HostOperationEntry { HostIo, Leaf(StableSymbol) }` comes from
+  `host_operation_entry(vis_args, spine, root)`, which reads args[0]
+  with `checked_core::checked_type_rigid_family_head`. It is threaded
+  through the decode, the selection, and
+  `lower_runtime_selected_host_operation`; `static_vis_operation`
+  derives it the same way. The part-2 helper then applies only on the
+  HostIo entry.
 
 The rows are s23 (IO-typed), `cnth` (the HostIO-typed twin from D1),
 and the s21 Rose control. All five `reject_carried_residual_arguments`
-sites (`core.rs:3581`, `:6873`, `:18421`; `lowering/source.rs:5382`,
-`:5549`) stay byte-unweakened.
+sites stay byte-unweakened.
 
 ## Acceptance
 
-- **AC-0.** The Architect specifies a D0 that locates which constructor
-  reaches the decode for s23 and why s21's does not. The Verify
-  implementer runs it on scratch and reports; the Architect rules the
-  repair site from the report.
 - **AC-1.** s23 and `cnth` each native-build with exec stdout equal to
   run stdout, `p\nb\n`. s21 still does.
-- **AC-2.** Each repair's restoring mutation reddens every row that
-  repair enables, and s21 stays green under each (Steward
-  `evt_66zq90w96fp7b`). Restoring the old fixed HostIO layout reddens
-  s23; `cnth`, which is HostIO-typed, never needed it. Restoring the
-  emitted-member scrutinee lowering reddens s23 and `cnth`.
-- **AC-3.** Before handoff, the committed native suites that lower
-  performed calls run to completion by exact name: the px10 and px8ta
-  smoke and green-three rows, checked_ih parity, and the SLOTS and FSRA
-  native rows. A red committed row stops the WP, which then stacks
-  behind B1a.
+- **AC-2.** Six restoring mutations each redden a row their repair
+  enables, and s21 stays green under each: m-guard, m-identity,
+  m-depth, m-entry, m-leaf-check, m-leaf-runtime.
+- **AC-3.** Before handoff these suites run to completion by exact
+  name (`evt_3sryy9x2nmbtd`): `rt_native_nat_recursion_hostio_coproduct`
+  3/3, `px10_recursive_performed_call_scrutinee` 8/8,
+  `lang_proc_tree_argument_slots` 6/6, `lang_proc_tree_scrutinee_slots`
+  6/6, `lang_proc_fs_row_and_arrow` 8/8, `px8ta_oriented_subcontinuation`
+  (8 pass, 2 ignored), `rt_nested_ih_native_realization` 1/1,
+  `rt_parity_native` checked_ih 21/21, and the elaborator px7l and
+  `selected_host_binder_depth` tests. A red committed row stops the WP.
 
-## Parked behind B1a
+## SYMPTOM INVENTORY
 
-AC-3 fired on candidate `2abfcb0f0` (full CI red, run `42622505983`;
-Verify `evt_2x0qd6vvr6ak3`; Steward `evt_50705xx614069`). Base
-`4b6b3aabe` is green and the candidate alone is red, so the regression is
-the candidate's. The px10 planner invariants come from WIP2's erasure
-half without B1a's runtime and planner half. Inc 1 alone enables no AC-1
-row. The WP resumes on B1a with `2abfcb0f0` as its starting point, and
-carries Inc 1's own px7l `host_vis_arity` E0079 regression (Inc1-only
-`054d1ef38`), repaired in Inc 1.
+Node §1a count: 1.
 
-## Inventory (node §1a)
+1. "host decode entry layer fixed at HostIO; keyed on the HostIO spine
+   rather than the member's checked Vis operation family."
+   (Architect `evt_18zb04m3b085n`.)
 
-1. N0001 fires in `main`, not in `cntn`. Main's Vis continuation
-   (`CheckedHostVisContinuation`, body `Call Var(5) [Var(0)]`) applies
-   the host result to a Carried recursor residual whose
-   `recursive_unit_body` is None. Keyed on: the producer of the
-   eliminated tree is a performing-declaration call that is not a
-   direct ComputationalMatch scrutinee (Architect
-   `evt_7k5hxq098ea7g`; D2 and D3 `evt_1rz5sk3959mxa`,
-   `evt_6h68wkaw348q3`).
+Earlier finding, kept for reference: N0001 fires in `main`, not in
+`cntn`. Main's Vis continuation applies the host result to a Carried
+recursor residual whose `recursive_unit_body` is None (Architect
+`evt_7k5hxq098ea7g`). Part 2 clears it.
 
 ## Stop conditions
 
