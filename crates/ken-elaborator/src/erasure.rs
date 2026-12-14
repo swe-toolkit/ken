@@ -2535,8 +2535,25 @@ impl NativeJoinPlanCollector {
             }
             return Ok(());
         };
-        let Some(head) = checked_core::checked_type_head_symbol(&answer).map_err(type_error)? else {
-            return Ok(());
+        let head = match checked_core::checked_type_whnf_head(
+            semantic,
+            &answer,
+            &self.answer_symbols.exit_code,
+        )
+        .map_err(type_error)?
+        {
+            Some(checked_core::CheckedTypeWhnfHead::Symbol(symbol)) => symbol,
+            // A codomain variable's answer is a property of each call, not of the
+            // declaration; this producer keys one site per declaration.
+            Some(checked_core::CheckedTypeWhnfHead::Variable)
+            | Some(checked_core::CheckedTypeWhnfHead::Other) => return Ok(()),
+            None => {
+                return Err(expression_lowering_error(
+                    owner,
+                    "native_join_plan_answer_alias_depth",
+                    "callable codomain alias chain exceeds the unfolding bound; its answer kind is unresolved",
+                ));
+            }
         };
         let answer_kind = match self.answer_kind_for_head(&head) {
             Some(ken_runtime::NativeJoinAnswerKindV1::ExitCode) | None => return Ok(()),

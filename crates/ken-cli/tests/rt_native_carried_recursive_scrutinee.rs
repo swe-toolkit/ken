@@ -30,6 +30,10 @@
 //!   controls already resolved before the repair: the aliased self-call
 //!   outside the scrutinee, and an aliased wrapper over an unaliased
 //!   recursor.
+//! - **Applied-alias answer kind.** W1S_ID_NAT spells the Nat codomain as
+//!   `Id Nat` through `const Id (a : Type) : Type = a`. The answer kind is
+//!   chosen from the codomain's weak head after the applied alias is
+//!   unfolded with its argument, so it resolves its own site.
 //! - **ExitCode helper.** EC1's codomain is ExitCode. It mints no site of its
 //!   own and resolves the root site, which stays the unique root authority.
 //! - **Control.** S15 has its IH slot call outside the scrutinee.
@@ -166,6 +170,12 @@ fn alias_spelled_controls_match_interpreter() {
 #[test]
 fn alias_chain_within_the_unfolding_bound_matches_interpreter() {
     let (label, source) = fixture!("w1s_alias_chain8");
+    assert_exec_matches_run(label, source, [10, 11]);
+}
+
+#[test]
+fn applied_alias_answer_kind_matches_interpreter() {
+    let (label, source) = fixture!("w1s_id_nat");
     assert_exec_matches_run(label, source, [10, 11]);
 }
 

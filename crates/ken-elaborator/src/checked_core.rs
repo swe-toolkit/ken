@@ -6148,6 +6148,93 @@ pub(crate) fn checked_pi_codomain_through_aliases(
     }
 }
 
+/// What a checked type's weak head is after unfolding transparent constants
+/// other than `keep`, bare or applied, and passing them their arguments.
+pub(crate) enum CheckedTypeWhnfHead {
+    /// An inductive former, `keep`, or a constant with no transparent body
+    /// (opaque, primitive or missing).
+    Symbol(StableSymbol),
+    /// A variable bound outside the type: a binder of the callable itself.
+    Variable,
+    /// A Pi, a sort, an unapplied lambda, or any other non-symbol head.
+    Other,
+}
+
+/// Head-only call-by-name weak-head reduction. No term is rebuilt; arguments
+/// travel as closures. More than eight constant unfoldings fail closed (None).
+pub(crate) fn checked_type_whnf_head(
+    semantic: &CheckedCoreSemanticInputs,
+    checked_type: &[u8],
+    keep: &StableSymbol,
+) -> Result<Option<CheckedTypeWhnfHead>, String> {
+    #[derive(Clone)]
+    struct Closure {
+        term: Vec<u8>,
+        env: std::rc::Rc<Vec<Closure>>,
+    }
+    let mut term = checked_type.to_vec();
+    let mut env: std::rc::Rc<Vec<Closure>> = std::rc::Rc::new(Vec::new()); // [0] innermost
+    let mut stack: Vec<Closure> = Vec::new(); // last = next argument
+    let mut unfolded = 0usize;
+    loop {
+        let mut cursor = CanonicalCursor::new(&term);
+        match cursor.read_tag()?.as_str() {
+            "app" => {
+                let function = capture_canonical_term(&mut cursor)?;
+                let argument = capture_canonical_term(&mut cursor)?;
+                stack.push(Closure {
+                    term: argument,
+                    env: env.clone(),
+                });
+                term = function;
+            }
+            "lam" => {
+                let Some(argument) = stack.pop() else {
+                    return Ok(Some(CheckedTypeWhnfHead::Other));
+                };
+                skip_term(&mut cursor)?; // domain
+                let body = capture_canonical_term(&mut cursor)?;
+                let mut extended = Vec::with_capacity(env.len() + 1);
+                extended.push(argument);
+                extended.extend(env.iter().cloned());
+                env = std::rc::Rc::new(extended);
+                term = body;
+            }
+            "var" => {
+                let raw = cursor.read_u64()?;
+                let index = usize::try_from(raw)
+                    .map_err(|_| format!("variable index {raw} does not fit usize"))?;
+                let Some(bound) = env.get(index).cloned() else {
+                    return Ok(Some(CheckedTypeWhnfHead::Variable));
+                };
+                term = bound.term;
+                env = bound.env;
+            }
+            "const" => {
+                let symbol = decode_stable_symbol(&mut cursor)?;
+                skip_levels(&mut cursor)?;
+                if symbol == *keep {
+                    return Ok(Some(CheckedTypeWhnfHead::Symbol(symbol)));
+                }
+                let Some(body) = delivered_transparent_body(semantic, &symbol)? else {
+                    return Ok(Some(CheckedTypeWhnfHead::Symbol(symbol)));
+                };
+                unfolded += 1;
+                if unfolded > 8 {
+                    return Ok(None);
+                }
+                term = body;
+                env = std::rc::Rc::new(Vec::new()); // a declaration body is closed
+            }
+            "ind_former" => {
+                return decode_stable_symbol(&mut cursor)
+                    .map(|symbol| Some(CheckedTypeWhnfHead::Symbol(symbol)));
+            }
+            _ => return Ok(Some(CheckedTypeWhnfHead::Other)),
+        }
+    }
+}
+
 /// The codomain of a canonical checked type after its first `binders` Pi
 /// binders, or None when it has fewer.
 pub(crate) fn checked_pi_codomain(
