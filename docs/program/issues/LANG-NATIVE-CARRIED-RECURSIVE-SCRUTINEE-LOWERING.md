@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CARRIED-RECURSIVE-SCRUTINEE-LOWERING
 title: "Lower a recursive invocation inside a match or if scrutinee of a carried-recursor method so it native-builds with exec = run, replacing SCRUTINEE-PENDING's planner refusal"
-status: draft
+status: merged
 owner: language
 size: M
 tier: T1

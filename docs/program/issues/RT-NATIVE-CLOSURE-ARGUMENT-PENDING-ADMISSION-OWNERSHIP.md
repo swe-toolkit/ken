@@ -70,3 +70,30 @@ dead synthesized records at `returned_vis.rs:446`, and a latent seventh
 reader, `selected_pending_response_at_vis`. On the combined tip, both
 line_service rows (network_service :431, plan_ownership :385/:468) pin
 the newly measured first error (Architect `evt_1eaz1wahbzn16`).
+
+Respin scope, authorized by the Steward (`evt_2m0h508sve7zf`,
+`evt_4pztedd7yf8zj`):
+
+- test-only re-pins of the line_service rows (`evt_3zxvev20h5ka1`);
+- the C4 coverage-key repair in `closure_arguments.rs`, admitting
+  `root == id || root == scope_context(id)` (Architect D0 class A
+  `evt_1ex0p5wjccphz`, with its acceptance list).
+
+Candidate `59ffa34d5` (parent C4). The new line_service wall is N0003
+at ledger open (`units.rs:2113`): 22 planned templates, 20
+represented, {32, 33} missing. The row is re-pinned under
+`RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER`, pending the Architect's
+owner ruling.
+
+Residual (Architect `evt_5rbvf6zy5aexp`, verbatim):
+
+PA-C4-SIBLING (equivalent mutant): admitting same-scope sibling roots for
+capturing-specialization queries is observationally equivalent to the approved
+predicate `root == id || root == scope_context(id)` at the validator, the
+override installer and the recorder, because overrides(S) ⊆
+overrides(scope_context(S)) (closure_arguments.rs:1027-1031, :2100-2124) and a
+body selected only under a sibling is uncovered for the scope declaration
+copy, which refuses first. Premise: the scope declaration copy is executable
+and validated before S. A plan where it is not, or the first consumer of a
+capturing specialization's template set read independently of the declaration
+copy's, makes the distinction observable and carries the per-root row.

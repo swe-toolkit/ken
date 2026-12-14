@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-WORKER-DISPOSITION
 title: "After SPECIALIZATION-LOWERING, a one-specialization closure-argument program refuses at closure_argument_worker_disposition_refusal: a capturing-closure worker override has a ContinuationTemplate body disposition. Admit closure-argument workers on continuation templates so the CA unit reaches define_unit_body"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1
@@ -58,6 +58,14 @@ runs for the closure-argument unit, so CASL's deferred m2/m4 can run.
 Owed with the moved rows: re-word the one-specialization row's CLAIMED
 text (it names the deleted `NonPredeclaredEmission` variant) to the
 measured order above.
+
+## SYMPTOM INVENTORY
+
+1. The coverage key `shares_emission_root(ClosureArgument(S), selecting
+   continuation owner)` missed the line_service override, which is keyed
+   on the selecting continuation's `scope_context` emission root.
+   Repaired in the PENDING-ADMISSION respin (Architect
+   `evt_1ex0p5wjccphz`).
 
 ## Stop conditions
 
