@@ -36,6 +36,12 @@ WALL_CALIBRATION_COLUMNS = [
 # CI uses each identity's mean passing duration across full-CI sources.
 # A single-source observation is retained; unmeasured live identities use the
 # same-binary median, then the crate median of binary medians, then global.
+# When no live identity of a selection has a timing row, every live test gets
+# this stated estimate. All weights are then equal, so a sum-lpt plan is a
+# deterministic count balance for any positive value; the value only scales
+# the reported seconds. These rows are fallbacks, never training data.
+UNMEASURED_DEFAULT_SECONDS = 1.0
+UNMEASURED_DEFAULT_METHOD = "unmeasured-default"
 NEXTTEST_TIMING_ROW = re.compile(
     r"^(?P<shard>\d+)\s+PASS\s+\[\s*(?P<seconds>[0-9.]+)s\s*\]"
     r"\s+\(\s*\d+/\d+\)\s+(?P<test_id>.+)$"
@@ -267,7 +273,16 @@ def resolve_duration_sources(live, samples):
                 "source": source_id,
             })
     if not measured_live:
-        raise SystemExit("cannot estimate unmeasured tests without any live timing rows")
+        resolved = {rendered: UNMEASURED_DEFAULT_SECONDS for rendered, _, _ in live}
+        fallbacks = [
+            {
+                "test_id": rendered,
+                "seconds": UNMEASURED_DEFAULT_SECONDS,
+                "method": UNMEASURED_DEFAULT_METHOD,
+            }
+            for rendered, _, _ in live
+        ]
+        return resolved, fallbacks, single_run
 
     global_median = statistics.median(measured_live.values())
     binary_medians = {
@@ -897,7 +912,14 @@ def main():
             live, samples, planned_durations, fallbacks, source_shards
         )
     )
-    if fallbacks:
+    if fallbacks and fallbacks[0]["method"] == UNMEASURED_DEFAULT_METHOD:
+        warnings.warn(
+            f"no live test has a timing row; using the unmeasured default "
+            f"{UNMEASURED_DEFAULT_SECONDS}s for all {len(fallbacks)} tests",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+    elif fallbacks:
         binary_fallbacks = sum(
             fallback["method"] == "binary-median" for fallback in fallbacks
         )

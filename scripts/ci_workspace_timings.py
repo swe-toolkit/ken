@@ -30,7 +30,7 @@ NONTERMINAL_STATUSES = {"RETRY", "RUN", "START"}
 ARTIFACT_KEYS = {"run_id", "shard", "shard_count", "unit", "records", "fallbacks"}
 RECORD_KEYS = {"test_id", "seconds", "result"}
 FALLBACK_KEYS = {"test_id", "seconds", "method"}
-FALLBACK_METHODS = {"binary-median", "crate-median", "global-median"}
+FALLBACK_METHODS = {"binary-median", "crate-median", "global-median", "unmeasured-default"}
 
 
 class TimingArtifactError(ValueError):

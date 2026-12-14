@@ -1855,13 +1855,84 @@ class DurationShardControls(unittest.TestCase):
                 ("fixture::ordinary", "known"): 6,
             },
         )
-        with self.assertRaisesRegex(
-            SystemExit, "cannot estimate unmeasured tests without any live timing rows"
-        ):
-            _planner.resolve_durations(
-                [("fixture::never-measured test", "fixture::never-measured", "test")],
-                {},
+
+    def unmeasured_live(self):
+        return [
+            ("alpha::units first", "alpha::units", "first"),
+            ("alpha::units second", "alpha::units", "second"),
+            ("beta::integration only", "beta::integration", "only"),
+        ]
+
+    def test_selection_without_timing_rows_resolves_every_test_to_the_default(self):
+        live = self.unmeasured_live()
+        resolved, fallbacks, single_run = _planner.resolve_duration_sources(live, {})
+        self.assertEqual(resolved, {rendered: 1.0 for rendered, _, _ in live})
+        self.assertEqual(
+            fallbacks,
+            [
+                {"test_id": rendered, "seconds": 1.0, "method": "unmeasured-default"}
+                for rendered, _, _ in live
+            ],
+        )
+        self.assertEqual(single_run, [])
+        assigned = [
+            identity
+            for *_, tests in _planner._plan_bins(live, resolved)
+            for identity in tests
+        ]
+        self.assertEqual(len(assigned), len(set(assigned)))
+        self.assertEqual(set(assigned), {(binary_id, name) for _, binary_id, name in live})
+
+    def test_planner_writes_every_unmeasured_test_into_the_assignment(self):
+        live = self.unmeasured_live()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            suites = {}
+            for _, binary_id, name in live:
+                suite = suites.setdefault(binary_id, {
+                    "binary-id": binary_id,
+                    "binary-name": binary_id.rpartition("::")[2],
+                    "testcases": {},
+                })
+                suite["testcases"][name] = {"filter-match": {"status": "matches"}}
+            (root / "inventory.json").write_text(
+                json.dumps({"test-count": len(live), "rust-suites": suites})
             )
+            (root / "evidence.json").write_text(json.dumps(timing_artifact(
+                [{"test_id": "retired::units gone", "seconds": 5}]
+            )))
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "inventory.json", "evidence.json",
+                 "--output-dir", "out"],
+                cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            assignment = json.loads((root / "out" / "assignments.json").read_text())
+        assigned = [tuple(identity) for item in assignment["bins"] for identity in item["tests"]]
+        self.assertEqual(len(assigned), len(set(assigned)))
+        self.assertEqual(set(assigned), {(binary_id, name) for _, binary_id, name in live})
+        self.assertEqual(
+            [(row["test_id"], row["method"]) for row in assignment["fallbacks"]],
+            [(rendered, "unmeasured-default") for rendered, _, _ in live],
+        )
+
+    def test_unmeasured_default_fallbacks_are_accepted_by_the_timing_artifact(self):
+        live = self.unmeasured_live()
+        resolved, fallbacks, _ = _planner.resolve_duration_sources(live, {})
+        bins = [tests for *_, tests in _planner._plan_bins(live, resolved)]
+        shard = next(index for index, tests in enumerate(bins, 1) if tests)
+        plan = {"bins": [{"tests": tests} for tests in bins], "fallbacks": fallbacks}
+        suites = {}
+        for binary_id, name in bins[shard - 1]:
+            suite = suites.setdefault(binary_id, {"binary-id": binary_id, "testcases": {}})
+            suite["testcases"][name] = {"filter-match": {"status": "matches"}}
+        selected = {"test-count": len(bins[shard - 1]), "rust-suites": suites}
+        log = "\n".join(
+            f"PASS [ 1.000s] (1/1) {binary_id} {name}" for binary_id, name in bins[shard - 1]
+        )
+        artifact = _planner.ci_workspace_timings.emit_artifact(log, selected, 123, shard, plan)
+        self.assertEqual(artifact["fallbacks"], fallbacks)
 
     def test_landed_workspace_source_diagnosis_separates_stale_weights_and_fallbacks(self):
         evidence = Path(
