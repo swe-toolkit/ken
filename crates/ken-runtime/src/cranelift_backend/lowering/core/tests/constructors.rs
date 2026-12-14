@@ -2597,6 +2597,7 @@ fn c1_d3_producer_screens_admissibility_before_it_touches_the_carrier() {
             params: Vec::new(),
             body: closure_body,
             boundary_environment: None,
+            worker: None,
         })],
     };
     let refused = compiler
@@ -6531,6 +6532,7 @@ fn c1_d3_ac_c4_the_recursor_capsule_is_refused_before_its_residual_is_read() {
                 params: Vec::new(),
                 body: inert_test_static_origin(),
                 boundary_environment: None,
+                worker: None,
             }),
         ),
         (
@@ -11270,6 +11272,7 @@ fn selection_template_with_boundary_closure_is_refused_not_inlined() {
                 params: Vec::new(),
                 body: root,
                 boundary_environment: Some(record),
+                worker: None,
             }),
             ok: Box::new(Lowered::Int { value: ok, known: Some(0) }),
             err_constructor: "ctor:fixture::Err".into(),

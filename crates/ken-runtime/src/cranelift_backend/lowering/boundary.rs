@@ -1443,6 +1443,7 @@ mod tests {
             params: Vec::new(),
             body: origin,
             boundary_environment: None,
+            worker: None,
         }
     }
 
