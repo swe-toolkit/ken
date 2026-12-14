@@ -464,3 +464,20 @@ fn law_clients_cite_owned_laws() {
         cites(&env, client, law);
     }
 }
+
+/// Source: the package's `Using it` example. Promise class: durable
+/// invariant.
+/// MEASURED: after the roots load, executing the entry's checked fences
+/// succeeds, so `translate_example_two_reads` (`cong` applied to
+/// `squeeze_chunked`) kernel-checks.
+/// CLAIMED: the documented client reading of the chunked law holds.
+/// THE GAP: the roots loader records but never executes `ken example`
+/// fences, and no catalog-wide test executes this entry's; without this test
+/// the example is checked only by a manual `ken check`. A stale example is
+/// breaking.
+#[test]
+fn using_it_example_checks() {
+    let mut env = loaded();
+    env.execute_loaded_entry_checked_fences(MODULE)
+        .expect("Translate checked fences execute");
+}
