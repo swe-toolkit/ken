@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-TAIL-CUT
 title: "The coreutils tail and cut tools do not exist, while Data.Text.Lines proves chunked tail and field selection with no client. Build examples/tail and examples/cut over tail_step, tail_finish and fields so each tool's output is the package result on the file, matching LC_ALL=C tail -n and cut -d -f"
-status: ready
+status: merged
 owner: ergo
 size: M
 tier: T2
