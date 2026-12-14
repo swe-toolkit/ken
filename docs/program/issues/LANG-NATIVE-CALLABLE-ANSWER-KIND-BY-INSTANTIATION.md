@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CALLABLE-ANSWER-KIND-BY-INSTANTIATION
 title: "A carried recursor whose Nat or Bool answer is spelled through an applied alias (Id Nat) or a codomain variable instantiated at Nat native-builds and traps with a malformed ExitCode. Carry the instantiated answer kind so it runs with exec = run"
-status: active
+status: merged
 owner: verify
 size: M
 tier: T1

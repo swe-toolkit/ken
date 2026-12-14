@@ -1,7 +1,7 @@
 ---
 id: LANG-KENFMT-INTERIOR-COMMENT-LOSS
 title: "ken fmt refuses a comment in eleven interior expression gaps and in the declaration-level gaps of fn, const, data, class, instance and theorem forms (PAREN-GAP fail-closed guard). Keep those comments so the guard's inventory empties"
-status: active
+status: merged
 owner: foundation
 size: L
 tier: T2
