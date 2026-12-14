@@ -949,6 +949,7 @@ fn run_px8j_malformed_recursor_consumer(
             // fixture can no longer pair an arbitrary term with an unrelated tag.
             body: inert_test_static_origin(),
             boundary_environment: None,
+            worker: None,
         })),
         activation: ContinuationActivationId(8),
         invocation: RecursorInvocationSegment::new(
@@ -1244,6 +1245,7 @@ fn run_px8ds_edge_consumer(
             // the origin, and this test never lowers the body.
             body: inert_test_static_origin(),
             boundary_environment: None,
+            worker: None,
         })),
         activation,
         invocation: segment,
