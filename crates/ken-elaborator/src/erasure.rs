@@ -290,7 +290,12 @@ fn lower_checked_host_declaration(
         .as_deref_mut()
         .and_then(|plans| plans.joins.as_mut())
     {
-        joins.record_invocation_return(symbol, &declaration.checked_type, parameter_count)?;
+        joins.record_invocation_return(
+            symbol,
+            &declaration.checked_type,
+            parameter_count,
+            semantic,
+        )?;
     }
     let mut stack = vec![symbol.clone()];
     let body = lower_checked_host_computation(
@@ -2501,13 +2506,31 @@ impl NativeJoinPlanCollector {
         owner: &StableSymbol,
         checked_type: &[u8],
         binders: usize,
+        semantic: &checked_core::CheckedCoreSemanticInputs,
     ) -> Result<(), ErasureError> {
         let type_error = |reason: String| {
             expression_lowering_error(owner, "native_join_plan_invocation_return", reason)
         };
-        let Some(answer) =
-            checked_core::checked_pi_codomain(checked_type, binders).map_err(type_error)?
+        let spelled = checked_core::checked_pi_codomain(checked_type, binders).map_err(type_error)?;
+        // `keep` is ExitCode, a `data` former, so it never stops an unfolding;
+        // it names the root authority's head, which this producer never mints.
+        let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
+            semantic,
+            checked_type,
+            binders,
+            &self.answer_symbols.exit_code,
+        )
+        .map_err(type_error)?
         else {
+            if spelled.is_some() {
+                // The spelled type has all `binders` Pis, so the helper's None
+                // can only be its own eight-unfolding fail-closed bound.
+                return Err(expression_lowering_error(
+                    owner,
+                    "native_join_plan_answer_alias_depth",
+                    "callable codomain alias chain exceeds the unfolding bound; its answer kind is unresolved",
+                ));
+            }
             return Ok(());
         };
         let Some(head) = checked_core::checked_type_head_symbol(&answer).map_err(type_error)? else {
@@ -6532,7 +6555,12 @@ fn lower_transparent_declaration_with_plans(
         });
     if parameter_count > 0 {
         if let Some(joins) = native_plans.joins.as_mut() {
-            joins.record_invocation_return(symbol, &declaration.checked_type, parameter_count)?;
+            joins.record_invocation_return(
+            symbol,
+            &declaration.checked_type,
+            parameter_count,
+            semantic,
+        )?;
         }
     }
     let mut stack = vec![symbol.clone()];
