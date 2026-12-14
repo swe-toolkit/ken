@@ -23,9 +23,10 @@
 //! - **Alias-spelled answer kind.** W1S_ALIAS spells the Nat codomain
 //!   through `const N : Type = Nat` and N19_BOOL_ALIAS the Bool codomain
 //!   through `const B : Type = Bool`. The answer kind is chosen from the
-//!   alias-resolved codomain, so each still resolves its own site. Alias
-//!   chains of depth 8 resolve; depth 9 exceeds the unfolding bound and is
-//!   refused by name, not read through the root's ExitCode site. Two
+//!   alias-resolved codomain, so each still resolves its own site.
+//!   W1S_ALIAS_CHAIN8 spells it through a chain of eight bare aliases and
+//!   resolves; W1S_ALIAS_CHAIN9 uses nine, exceeds the unfolding bound and
+//!   is refused by name, not read through the root's ExitCode site. Two
 //!   controls already resolved before the repair: the aliased self-call
 //!   outside the scrutinee, and an aliased wrapper over an unaliased
 //!   recursor.
@@ -162,31 +163,16 @@ fn alias_spelled_controls_match_interpreter() {
     }
 }
 
-/// W1S with its Nat codomain spelled through a chain of `depth` bare
-/// aliases, `N1 = Nat` and `Nk = N(k-1)`.
-fn w1s_alias_chain(depth: usize) -> String {
-    let (_, source) = fixture!("w1s");
-    let mut chain = String::from("const N1 : Type = Nat\n");
-    for k in 2..=depth {
-        chain.push_str(&format!("const N{k} : Type = N{}\n", k - 1));
-    }
-    let data = "data M : Type where";
-    let codomain = "fn f (m : M) : Nat =";
-    assert_eq!(source.matches(data).count(), 1);
-    assert_eq!(source.matches(codomain).count(), 1);
-    source
-        .replace(data, &format!("{chain}{data}"))
-        .replace(codomain, &format!("fn f (m : M) : N{depth} ="))
-}
-
 #[test]
 fn alias_chain_within_the_unfolding_bound_matches_interpreter() {
-    assert_exec_matches_run("w1s_alias_chain_8", &w1s_alias_chain(8), [10, 11]);
+    let (label, source) = fixture!("w1s_alias_chain8");
+    assert_exec_matches_run(label, source, [10, 11]);
 }
 
 #[test]
 fn alias_chain_beyond_the_unfolding_bound_is_refused_by_name() {
-    let (_root, built) = native_build(&w1s_alias_chain(9));
+    let (_, source) = fixture!("w1s_alias_chain9");
+    let (_root, built) = native_build(source);
     let stderr = String::from_utf8_lossy(&built.stderr);
     assert!(
         !built.status.success() && stderr.contains("[native_join_plan_answer_alias_depth]"),
