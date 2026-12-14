@@ -151,7 +151,10 @@ fn leaf_family_source(import: &str, family: &str, perform: &str, argument: &str)
 fn nat_recursive_clock_leaf_matches_interpreter() {
     for argument in ["Zero", "(Suc Zero)"] {
         let source = leaf_family_source(
-            "Capability.Time.WallClock (wall_now)", "Clock", "wall_now", argument,
+            "Capability.Time.WallClock (wall_now)",
+            "Clock",
+            "wall_now",
+            argument,
         );
         assert_native_matches_run_bytes(&format!("Clock cntn {argument}"), &source, b"b\n");
     }
@@ -161,7 +164,10 @@ fn nat_recursive_clock_leaf_matches_interpreter() {
 fn nat_recursive_entropy_leaf_matches_interpreter() {
     for argument in ["Zero", "(Suc Zero)"] {
         let source = leaf_family_source(
-            "Capability.System.Entropy (random_bytes)", "Entropy", "random_bytes 3", argument,
+            "Capability.System.Entropy (random_bytes)",
+            "Entropy",
+            "random_bytes 3",
+            argument,
         );
         assert_native_matches_run_bytes(&format!("Entropy cntn {argument}"), &source, b"b\n");
     }

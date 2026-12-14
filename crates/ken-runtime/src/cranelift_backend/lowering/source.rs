@@ -4779,7 +4779,8 @@ eliminated_origin: static_origin,
             .static_transition_plan
             .source_match_case_body_origins(static_origin)?;
         if case_bodies.len() != cases.len() {
-            return Err(unsupported(LoweringCause::PlannerInvariant,
+            return Err(unsupported(
+                LoweringCause::PlannerInvariant,
                 "Match",
                 "a carried source match's case bodies disagree with its case list",
             ));
