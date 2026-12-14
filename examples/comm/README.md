@@ -51,8 +51,8 @@ Unsorted input is not diagnosed; the output is whatever the merge walk gives.
 records each, run locally with the debug build of `ken` on a shared machine,
 `comm` took 200 s with a peak RSS of 960 MiB, and its output equalled
 `LC_ALL=C comm`. The run overlapped other test runs, so the time is an upper
-bound for that machine. The stages were not timed separately. The figures are
-consistent with `examples/sort`, where `Data.Text.Lines.lines` of the whole file
-costs about 1 ms per input byte and memory in proportion to the file. The fix
-belongs to the package or the runtime, not to this tool. A file of 2^53 octets
-or more is refused as exceeding the requested range.
+bound for that machine. This is an end-to-end figure: reading, cutting records,
+the walk and the writes were not timed separately, so no share of it is
+attributed to one stage. The fix belongs to the package or the runtime, not to
+this tool. A file of 2^53 octets or more is refused as exceeding the requested
+range.
