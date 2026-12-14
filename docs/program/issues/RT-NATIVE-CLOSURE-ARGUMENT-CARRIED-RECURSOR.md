@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-CARRIED-RECURSOR
 title: "A one-specialization closure-argument program refuses before emission at carried-recursor eligibility: it reads a boundary-environment row under the replaced declaration's raw owner. Relate carried recursors to per-specialization copies"
-status: ready
+status: closed
 owner: runtime
 size: M
 tier: T1
@@ -56,3 +56,11 @@ deferred m2/m4 can run on it.
 - A new value representation is needed.
 - The first error past the wall is at a CASL-ruled lowering site (the
   helper's six, joins, `verify_entry_frame`, the lexical arm, :15184).
+
+## Closed without build (Architect AC-0 `evt_4zmywz6qrykaq`)
+
+At CASL r2 `8ead06601` the wall above does not exist: `8ca854ba6` deleted
+`owner_keyed.rs` and rewrote installation as
+`install_host_carried_recursors`, which reads no owner-keyed row. The
+one-specialization row already passes installation and stops at the CASL
+C4 refusal. Re-framed as `RT-NATIVE-CLOSURE-ARGUMENT-WORKER-DISPOSITION`.

@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-NESTED-INDUCTIVE-RECURSION-TRAP
 title: "A recursive member over a program-declared nested inductive (data Tree = Node : Nat -> List Tree -> Tree) native-builds, then the binary traps with a planned runtime trap token (rc 1) where ken run exits 12. Build success with a wrong run is the worst native failure. Lower the recursion correctly, so the t-rows run with exec = run"
-status: ready
+status: merged
 owner: language
 size: M
 tier: T1

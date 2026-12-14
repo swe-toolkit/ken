@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CARRIED-SCRUTINEE-PENDING-EXEC-EQ-RUN
 title: "A carried recursor whose IH is a match or if scrutinee native-builds and silently computes a wrong value. Refuse it with a named diagnostic, or build it to match the interpreter"
-status: ready
+status: merged
 owner: verify
 size: M
 tier: T1
