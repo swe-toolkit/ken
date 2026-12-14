@@ -1,0 +1,354 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Data.Collections.Derived (list_append, map, zip)
+
+import Data.Text.Lines (is_newline, lines)
+
+-- paste FILE... prints record i of every file on output line i, the fields
+-- separated by TAB. The records are Data.Text.Lines.lines of each whole file
+-- without their LF, and two columns are paired with Derived zip after the
+-- shorter is padded with empty fields, so a short file still contributes its
+-- TAB. Every output line ends with exactly one LF. Every file is read before
+-- anything is written, so a file that cannot be read is reported on stderr,
+-- nothing is printed, and the exit code is 1.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match argv {
+            Nil ↦ usage;
+            Cons _ _ ↦
+              match all_operands argv {
+                False ↦ usage;
+                True ↦ paste_files cap (Nil (List (List UInt8))) argv
+              }
+          }
+      }
+  }
+
+proc usage : HostIO APartial ExitCode visits [Console] =
+  complain (t "usage: paste FILE...") (ExitCode.Failure 2)
+
+-- No argument is an option: a dash followed by one or more bytes. A lone dash
+-- is a file name.
+fn all_operands (argv : List Bytes) : Bool =
+  match argv {
+    Nil ↦ True;
+    Cons first rest ↦
+      match is_option first {
+        True ↦ False;
+        False ↦ all_operands rest
+      }
+  }
+
+fn is_option (raw : Bytes) : Bool =
+  match bytes_to_list raw {
+    Nil ↦ False;
+    Cons dash rest ↦
+      match eq_int (uint8_to_int dash) (45 : Int) {
+        False ↦ False;
+        True ↦
+          match rest {
+            Nil ↦ False;
+            Cons _ _ ↦ True
+          }
+      }
+  }
+
+data Outcome = Whole Bytes | Unreadable | Exceeded
+
+-- Reads each file in turn, keeping its records in `seen` (last file first),
+-- then prints the rows once every file has been read.
+proc paste_files
+      (cap : Cap APartial) (seen : List (List (List UInt8))) (paths : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match paths {
+    Nil ↦ emit (rows seen);
+    Cons path rest ↦
+      host_bind
+        APartial
+        Outcome
+        ExitCode
+        (read_file cap path)
+        (λoutcome.
+          match outcome {
+            Unreadable ↦
+              complain (bytes_concat (t "cannot read file: ") path) (ExitCode.Failure 1);
+            Exceeded ↦
+              complain
+                (bytes_concat (t "file exceeds the requested range: ") path)
+                (ExitCode.Failure 1);
+            Whole contents ↦
+              paste_files cap (Cons (List (List UInt8)) (fields contents) seen) rest
+          })
+  }
+
+-- The fields of one file: its records without their LF.
+fn fields (contents : Bytes) : List (List UInt8) =
+  map (List UInt8) (List UInt8) without_newline (lines contents)
+
+fn without_newline (entry : List UInt8) : List UInt8 =
+  match entry {
+    Nil ↦ Nil UInt8;
+    Cons x rest ↦
+      match rest {
+        Nil ↦
+          match is_newline x {
+            True ↦ Nil UInt8;
+            False ↦ Cons UInt8 x (Nil UInt8)
+          };
+        Cons _ _ ↦ Cons UInt8 x (without_newline rest)
+      }
+  }
+
+-- The output rows of the files, given last file first. Each row is the TAB
+-- join of the files' fields, with an empty field where a file has ended.
+fn rows (seen : List (List (List UInt8))) : List (List UInt8) =
+  match seen {
+    Nil ↦ Nil (List UInt8);
+    Cons last earlier ↦
+      match earlier {
+        Nil ↦ last;
+        Cons _ _ ↦ columns (blank earlier) (rows earlier) last
+      }
+  }
+
+-- The row the files print once all of them have ended: an empty field for
+-- each, so one TAB fewer than there are files.
+fn blank (seen : List (List (List UInt8))) : List UInt8 =
+  match seen {
+    Nil ↦ Nil UInt8;
+    Cons _ earlier ↦
+      match earlier {
+        Nil ↦ Nil UInt8;
+        Cons _ _ ↦ list_append UInt8 tab (blank earlier)
+      }
+  }
+
+-- Appends one column of fields to the rows so far. Both are padded to the
+-- longer length, the rows with `filler` and the column with empty fields, so
+-- zip drops neither.
+fn columns
+      (filler : List UInt8) (left : List (List UInt8)) (right : List (List UInt8))
+    : List (List UInt8) =
+  map
+    (Pair (List UInt8) (List UInt8))
+    (List UInt8)
+    joined
+    (zip (List UInt8) (List UInt8) (pad filler left right) (pad (Nil UInt8) right left))
+
+fn joined (pair : Pair (List UInt8) (List UInt8)) : List UInt8 =
+  list_append
+    UInt8
+    (pair_fst (List UInt8) (List UInt8) pair)
+    (list_append UInt8 tab (pair_snd (List UInt8) (List UInt8) pair))
+
+const tab : List UInt8 = bytes_to_list (t "\t")
+
+-- `xs`, extended with one `filler` for each element of `ys` past the end of
+-- `xs`.
+fn pad
+      (filler : List UInt8) (xs : List (List UInt8)) (ys : List (List UInt8))
+    : List (List UInt8) =
+  match xs {
+    Nil ↦ fill filler ys;
+    Cons h more ↦
+      Cons
+        (List UInt8)
+        h
+        (pad
+          filler
+          more
+          (match ys {
+            Nil ↦ Nil (List UInt8);
+            Cons _ later ↦ later
+          }))
+  }
+
+fn fill (filler : List UInt8) (ys : List (List UInt8)) : List (List UInt8) =
+  match ys {
+    Nil ↦ Nil (List UInt8);
+    Cons _ later ↦ Cons (List UInt8) filler (fill filler later)
+  }
+
+-- Writes each row and its LF to stdout; exits with 3 at the first write that
+-- fails.
+proc emit (output : List (List UInt8)) : HostIO APartial ExitCode visits [Console] =
+  match output {
+    Nil ↦ host_pure APartial ExitCode ExitCode.Success;
+    Cons row more ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          APartial
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (bytes_concat (list_to_bytes row) (t "\n"))))
+        (λwritten.
+          match written {
+            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Ok _ ↦ emit more
+          })
+  }
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    Outcome
+    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (read_open))
+    (λopened.
+      host_pure
+        APartial
+        Outcome
+        (match opened {
+          Err _ ↦ Unreadable;
+          Ok bracket ↦ bracket_outcome bracket
+        }))
+
+proc read_open
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit Outcome))
+    (ResourceBodyResult Unit Outcome)
+    (withBuffer APartial Unit Outcome chunk_capacity (read_whole file))
+    (λbuffered.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match buffered {
+            Err _ ↦ Unreadable;
+            Ok bracket ↦ bracket_outcome bracket
+          })))
+
+proc read_whole
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      ResourceError
+      Bytes
+      file
+      buffer
+      (0 : Int)
+      range_length
+      (t "")
+      (read_chunk buffer))
+    (λended.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+
+-- One readRange step: append this chunk to the octets read so far.
+proc read_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Bytes) (span : BufferSpan)
+    : HostIO APartial (Result ResourceError Bytes)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result ResourceError Bytes)
+    (freeze APartial buffer span)
+    (λfrozen.
+      host_pure
+        APartial
+        (Result ResourceError Bytes)
+        (match frozen {
+          Err e ↦ Err ResourceError Bytes e;
+          Ok octets ↦ Ok ResourceError Bytes (bytes_concat seen octets)
+        }))
+
+-- End of file is the only success. Complete or Short would mean the file has
+-- 2^53 octets or more; neither is reachable below that size, and both fail
+-- closed.
+fn ended_outcome
+      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ contents) ↦ Whole contents;
+    Ok (ReadRangeComplete _) ↦ Exceeded;
+    Ok (ReadRangeShort _ _) ↦ Exceeded;
+    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeStepFailed _) ↦ Unreadable
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable;
+    ResourceBracketReleaseError _ ↦ Unreadable;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+  }
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text
