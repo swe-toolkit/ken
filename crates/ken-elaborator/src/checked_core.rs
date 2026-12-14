@@ -7027,7 +7027,8 @@ mod tests {
     fn type_head_admits_only_known_non_scalar_forms_and_decides_a_closed_match() {
         let keep = decl_symbol("keep");
         let names = [
-            "B", "True", "False", "N", "Z", "S", "Box", "MkBox", "X", "Unknown",
+            "B", "True", "False", "N", "Z", "S", "Box", "MkBox", "X", "Unknown", "U", "UC", "V",
+            "VC",
         ];
         let symbols: Vec<StableSymbol> = names.iter().map(|name| decl_symbol(name)).collect();
         let id = |name: &str| GlobalId(names.iter().position(|n| *n == name).unwrap() as u32 + 1);
@@ -7064,6 +7065,27 @@ mod tests {
         semantic
             .data_metadata
             .insert(sym("Box"), data(1, vec![ctor("MkBox", 2, vec![])]));
+        // Shaped like `B`'s True, but its checked metadata is not trusted: an
+        // unsupported constructor, or one carrying support evidence.
+        let unsupported = ConstructorMetadata {
+            lowerability: LowerabilityStatus::Unsupported {
+                reason: "kernel recursive shapes disagree".to_string(),
+            },
+            ..ctor("UC", 0, vec![])
+        };
+        semantic
+            .data_metadata
+            .insert(sym("U"), data(0, vec![unsupported]));
+        let evidence = ConstructorMetadata {
+            support_evidence: vec![SupportEvidence {
+                source_position: 0,
+                direct_leaf: true,
+            }],
+            ..ctor("VC", 0, vec![])
+        };
+        semantic
+            .data_metadata
+            .insert(sym("V"), data(0, vec![evidence]));
         let head = |term: &Term| {
             let bytes = canonical_term_bytes(term, &table).unwrap();
             checked_type_whnf_head(&semantic, &bytes, &keep).unwrap()
@@ -7158,10 +7180,39 @@ mod tests {
                 undecided(),
             ),
             ("former scrutinee", by_bool(former("X")), undecided()),
+            // Each would select the method `X` if its guard were absent.
+            (
+                "unsupported constructor",
+                elim("U", vec![], vec![former("X")], constructor("UC")),
+                undecided(),
+            ),
+            (
+                "support evidence",
+                elim("V", vec![], vec![former("X")], constructor("VC")),
+                undecided(),
+            ),
+            (
+                "method count",
+                elim("B", vec![], vec![former("X")], constructor("True")),
+                undecided(),
+            ),
         ];
         for (label, term, expected) in cases {
             assert_eq!(head(&term), expected, "{label}");
         }
+
+        // `(\x. x x) (\x. x x)` has no weak head: only the step fuel stops it.
+        let omega = lam(app(Term::Var(0), Term::Var(0)));
+        let bytes = canonical_term_bytes(&app(omega.clone(), omega), &table).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (s, kp) = (semantic.clone(), keep.clone());
+        std::thread::spawn(move || {
+            let _ = sender.send(checked_type_whnf_head(&s, &bytes, &kp).unwrap());
+        });
+        let looping = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("a non-terminating head must exhaust the step fuel within 30s");
+        assert_eq!(looping, undecided(), "exhausted fuel");
     }
 
     #[test]
