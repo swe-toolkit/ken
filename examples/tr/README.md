@@ -52,7 +52,9 @@ that starts with `-` is refused.
 interpreter's time grows with the set size times the file size. On a 64 KiB
 file, in the unoptimized build the tests use, `-d abc` took 32 s and
 `-s a` 61 s, while `-s a-z` took 385 s and `a-z A-Z` 486 s; memory stayed
-under 80 MB. The per-byte cost is the package's set scan and the
-interpreter's speed, so it falls when either improves; this tool does not
-change then. A file of 2^53 octets or more is refused as exceeding the
-requested range.
+under 80 MB. Two package costs set the per-byte work. For translation,
+`translate_scan` walks all of `SET1` for every input byte. For squeezing,
+`squeeze_step` evaluates `squeeze_drops` three times per byte: twice in
+`squeeze_emit` and once in `squeeze_final`. The fix belongs to the package or
+the runtime's speed, and this tool does not change when either improves. A
+file of 2^53 octets or more is refused as exceeding the requested range.
