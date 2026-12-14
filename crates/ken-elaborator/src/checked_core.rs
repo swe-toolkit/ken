@@ -6170,12 +6170,12 @@ pub(crate) enum CheckedTypeWhnfHead {
 /// Head-only call-by-name weak-head reduction. No term is rebuilt; arguments
 /// travel as closures. A bare constant (no argument pending) unfolds to a closed
 /// body, so the next state is a function of its symbol; a repeated bare symbol
-/// in one frame is a cycle and fails closed (None). More than eight applied
-/// constant unfoldings also fail closed. An `elim` reduces its scrutinee in a
-/// new frame; a saturated constructor of the eliminated family selects its
-/// method, applied to the fields and then to one opaque placeholder per
-/// induction-hypothesis binder. Any other scrutinee head, a forced placeholder,
-/// or exhausted step fuel is Undecided.
+/// in one frame is a cycle and fails closed (None); that is the only producer
+/// of None. Applied constant unfoldings are bounded only by the step fuel. An
+/// `elim` reduces its scrutinee in a new frame; a saturated constructor of the
+/// eliminated family selects its method, applied to the fields and then to one
+/// opaque placeholder per induction-hypothesis binder. Any other scrutinee
+/// head, a forced placeholder, or exhausted step fuel is Undecided.
 pub(crate) fn checked_type_whnf_head(
     semantic: &CheckedCoreSemanticInputs,
     checked_type: &[u8],
@@ -6185,27 +6185,52 @@ pub(crate) fn checked_type_whnf_head(
     enum Closure {
         Term {
             term: Vec<u8>,
-            env: std::rc::Rc<Vec<Closure>>,
+            env: std::rc::Rc<Env>,
         },
         /// An induction hypothesis of an iota step, deliberately not rebuilt.
         Hypothesis,
+    }
+    /// An argument environment, [0] innermost. Its teardown is iterative:
+    /// each applied unfolding nests the previous environment inside the next
+    /// one, and the step fuel allows that chain to grow far deeper than a
+    /// recursive drop can walk on a default thread stack.
+    struct Env(Vec<Closure>);
+    impl std::ops::Deref for Env {
+        type Target = [Closure];
+        fn deref(&self) -> &[Closure] {
+            &self.0
+        }
+    }
+    impl Drop for Env {
+        fn drop(&mut self) {
+            let mut pending = std::mem::take(&mut self.0);
+            while let Some(closure) = pending.pop() {
+                if let Closure::Term { env, .. } = closure {
+                    // Last owner: take its closures into the work list, and the
+                    // emptied `Env` drops without recursing. Shared: dropping
+                    // the `Err` only decrements the count.
+                    if let Ok(mut owned) = std::rc::Rc::try_unwrap(env) {
+                        pending.append(&mut owned.0);
+                    }
+                }
+            }
+        }
     }
     /// An `elim` whose scrutinee is being reduced.
     struct Frame {
         family: StableSymbol,
         methods: Vec<Vec<u8>>,
-        env: std::rc::Rc<Vec<Closure>>,
+        env: std::rc::Rc<Env>,
         stack: Vec<Closure>,
         bare: BTreeSet<StableSymbol>,
     }
     const STEP_FUEL: usize = 1 << 16;
     let undecided = || Ok(Some(CheckedTypeWhnfHead::Undecided));
     let mut term = checked_type.to_vec();
-    let mut env: std::rc::Rc<Vec<Closure>> = std::rc::Rc::new(Vec::new()); // [0] innermost
+    let mut env: std::rc::Rc<Env> = std::rc::Rc::new(Env(Vec::new())); // [0] innermost
     let mut stack: Vec<Closure> = Vec::new(); // last = next argument
     let mut bare = BTreeSet::new();
     let mut frames: Vec<Frame> = Vec::new();
-    let mut applied = 0usize;
     let mut steps = 0usize;
     // A terminal head inside a frame is a stuck scrutinee.
     let finish = |frames: &Vec<Frame>, head| {
@@ -6240,7 +6265,7 @@ pub(crate) fn checked_type_whnf_head(
                 let mut extended = Vec::with_capacity(env.len() + 1);
                 extended.push(argument);
                 extended.extend(env.iter().cloned());
-                env = std::rc::Rc::new(extended);
+                env = std::rc::Rc::new(Env(extended));
                 term = body;
             }
             "var" => {
@@ -6268,21 +6293,15 @@ pub(crate) fn checked_type_whnf_head(
                 let Some(body) = delivered_transparent_body(semantic, &symbol)? else {
                     return finish(&frames, CheckedTypeWhnfHead::Symbol(symbol));
                 };
-                if stack.is_empty() {
-                    // Bare: the body is closed and no argument is pending, so the
-                    // state after this step is a function of `symbol` alone. A
-                    // repeat is a cycle.
-                    if !bare.insert(symbol.clone()) {
-                        return Ok(None);
-                    }
-                } else {
-                    applied += 1;
-                    if applied > 8 {
-                        return Ok(None);
-                    }
+                // Bare: the body is closed and no argument is pending, so the
+                // state after this step is a function of `symbol` alone. A
+                // repeat is a cycle. An applied unfolding carries its argument
+                // closures, so it has no such key; the step fuel bounds it.
+                if stack.is_empty() && !bare.insert(symbol.clone()) {
+                    return Ok(None);
                 }
                 term = body;
-                env = std::rc::Rc::new(Vec::new()); // a declaration body is closed
+                env = std::rc::Rc::new(Env(Vec::new())); // a declaration body is closed
             }
             "ind_former" => {
                 let symbol = decode_stable_symbol(&mut cursor)?;
@@ -6940,8 +6959,9 @@ mod tests {
     /// A transparent `C1` whose body is `const C1` is a cycle no checked
     /// package contains. Both type-head helpers must refuse it (None) rather
     /// than loop: the alias walk on its repeated bare symbol, the weak-head
-    /// machine on its repeated bare symbol. `K := \a. K a`, applied, is the
-    /// weak-head machine's remaining bounded arm and must also refuse.
+    /// machine on its repeated bare symbol. `K := \a. K a`, applied, has no
+    /// bare-symbol key: the step fuel bounds it, and it must end Undecided (a
+    /// named refusal) rather than loop.
     /// Each call runs on a worker with a deadline, so a hang fails the test.
     #[test]
     fn type_head_helpers_refuse_a_transparent_cycle() {
@@ -7019,7 +7039,10 @@ mod tests {
         let (s, kp, term) = (semantic, keep, applied);
         within_deadline(
             "weak head of K Type with K := \\a. K a",
-            Box::new(move || checked_type_whnf_head(&s, &term, &kp).unwrap().is_none()),
+            Box::new(move || {
+                checked_type_whnf_head(&s, &term, &kp).unwrap()
+                    == Some(CheckedTypeWhnfHead::Undecided)
+            }),
         );
     }
 

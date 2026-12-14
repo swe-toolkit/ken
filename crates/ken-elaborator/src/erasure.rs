@@ -2531,7 +2531,7 @@ impl NativeJoinPlanCollector {
                 return Err(expression_lowering_error(
                     owner,
                     "native_join_plan_answer_alias_depth",
-                    "callable codomain alias chain exceeds the unfolding bound; its answer kind is unresolved",
+                    "callable codomain has a transparent alias cycle; its answer kind is unresolved",
                 ));
             }
             return Ok(());
@@ -2563,7 +2563,7 @@ impl NativeJoinPlanCollector {
                 return Err(expression_lowering_error(
                     owner,
                     "native_join_plan_answer_alias_depth",
-                    "callable codomain alias chain exceeds the unfolding bound; its answer kind is unresolved",
+                    "callable codomain has a transparent alias cycle; its answer kind is unresolved",
                 ));
             }
         };

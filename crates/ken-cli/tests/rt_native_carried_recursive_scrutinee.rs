@@ -42,6 +42,12 @@
 //!   through `const K (a : Type) : Type = N9` (or `C9`), a nine-alias chain:
 //!   the alias walk keeps the applied term, and the weak-head machine
 //!   unfolds `K` with its argument, then walks the bare chain.
+//!   W1S_APPLIED_ALIAS9/12 and D_APPLIED_ALIAS9/12 spell the codomain as
+//!   `A9 Nat` (or `A12 Nat`) through applied aliases only: `const A1 (a :
+//!   Type) : Type = Nat` (or `D`) and `const A_i (a : Type) : Type = A_(i-1)
+//!   a`. Applied unfoldings are bounded by the reducer's step fuel, not by a
+//!   count, so the Nat rows decide their head and resolve their own site,
+//!   and the D rows decide data `D`, mint nothing and still build.
 //! - **Match-spelled answer.** W1S_MATCH_ANS_TRUE types `f` as `Ans True`
 //!   through `fn Ans (b : Bool) : Type = match b { ... }`, and
 //!   W1S_MATCH_ANS_CONST as `AnsN` through a closed `match True { ... }`.
@@ -222,6 +228,18 @@ fn applied_alias_over_a_nine_alias_chain_matches_interpreter() {
     for ((label, source), expected) in [
         (fixture!("w1s_applied_chain9"), [10, 11]),
         (fixture!("d_applied_chain9"), [8, 7]),
+    ] {
+        assert_exec_matches_run(label, source, expected);
+    }
+}
+
+#[test]
+fn applied_alias_chains_past_eight_match_interpreter() {
+    for ((label, source), expected) in [
+        (fixture!("w1s_applied_alias9"), [10, 11]),
+        (fixture!("w1s_applied_alias12"), [10, 11]),
+        (fixture!("d_applied_alias9"), [8, 7]),
+        (fixture!("d_applied_alias12"), [8, 7]),
     ] {
         assert_exec_matches_run(label, source, expected);
     }
