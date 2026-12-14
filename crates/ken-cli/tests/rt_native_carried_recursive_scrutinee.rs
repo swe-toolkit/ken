@@ -20,6 +20,16 @@
 //! - **Carrier-word join.** N9_IF merges a represented `Suc (f u)` with a
 //!   literal at an if join. The carried structural Nat is refused from the
 //!   scalar pair, and the join is lowered as a carrier-word join.
+//! - **Alias-spelled answer kind.** W1S_ALIAS spells the Nat codomain
+//!   through `const N : Type = Nat` and N19_BOOL_ALIAS the Bool codomain
+//!   through `const B : Type = Bool`. The answer kind is chosen from the
+//!   alias-resolved codomain, so each still resolves its own site.
+//!   W1S_ALIAS_CHAIN8 spells it through a chain of eight bare aliases and
+//!   resolves; W1S_ALIAS_CHAIN9 uses nine, exceeds the unfolding bound and
+//!   is refused by name, not read through the root's ExitCode site. Two
+//!   controls already resolved before the repair: the aliased self-call
+//!   outside the scrutinee, and an aliased wrapper over an unaliased
+//!   recursor.
 //! - **ExitCode helper.** EC1's codomain is ExitCode. It mints no site of its
 //!   own and resolves the root site, which stays the unique root authority.
 //! - **Control.** S15 has its IH slot call outside the scrutinee.
@@ -54,13 +64,20 @@ fn ken(root: &Path, args: &[&str]) -> Output {
 /// Build `source` natively and require, for both inputs (no argument, then
 /// one argument), that `ken run` exits with the pinned code and the native
 /// binary exits with the same code.
-fn assert_exec_matches_run(label: &str, source: &str, expected: [i32; 2]) {
+fn native_build(source: &str) -> (tempfile::TempDir, Output) {
     let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     fs::write(root.path().join("main.ken"), source).unwrap();
     fs::write(root.path().join("profile.json"), PROFILE).unwrap();
     fs::create_dir(root.path().join("artifacts")).unwrap();
+    let built = ken(
+        root.path(),
+        &["native-build", "main.ken", "artifacts", "profile.json"],
+    );
+    (root, built)
+}
 
-    let built = ken(root.path(), &["native-build", "main.ken", "artifacts", "profile.json"]);
+fn assert_exec_matches_run(label: &str, source: &str, expected: [i32; 2]) {
+    let (root, built) = native_build(source);
     assert!(built.status.success(), "{label}: native-build: {built:?}");
 
     for (args, expected) in [(&[][..], expected[0]), (&["x"][..], expected[1])] {
@@ -122,6 +139,45 @@ fn callable_answer_kind_matches_interpreter() {
 fn represented_structural_nat_join_matches_interpreter() {
     let (label, source) = fixture!("n9_if");
     assert_exec_matches_run(label, source, [13, 16]);
+}
+
+#[test]
+fn alias_spelled_nat_answer_kind_matches_interpreter() {
+    let (label, source) = fixture!("w1s_alias");
+    assert_exec_matches_run(label, source, [10, 11]);
+}
+
+#[test]
+fn alias_spelled_bool_answer_kind_matches_interpreter() {
+    let (label, source) = fixture!("n19_bool_alias");
+    assert_exec_matches_run(label, source, [11, 12]);
+}
+
+#[test]
+fn alias_spelled_controls_match_interpreter() {
+    for ((label, source), expected) in [
+        (fixture!("w1s_alias_outside"), [12, 13]),
+        (fixture!("w1s_alias_wrapper"), [10, 11]),
+    ] {
+        assert_exec_matches_run(label, source, expected);
+    }
+}
+
+#[test]
+fn alias_chain_within_the_unfolding_bound_matches_interpreter() {
+    let (label, source) = fixture!("w1s_alias_chain8");
+    assert_exec_matches_run(label, source, [10, 11]);
+}
+
+#[test]
+fn alias_chain_beyond_the_unfolding_bound_is_refused_by_name() {
+    let (_, source) = fixture!("w1s_alias_chain9");
+    let (_root, built) = native_build(source);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success() && stderr.contains("[native_join_plan_answer_alias_depth]"),
+        "an unresolved alias-spelled answer must be refused by name: {built:?}"
+    );
 }
 
 #[test]
