@@ -360,20 +360,21 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel, retired by RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES,
-/// the WP that owns the missing fixed-width conversion primitive. MEASURED:
-/// exit 1 with the `int_to_uint16_raw` primitive refusal as the first error,
-/// and no artifact. CLAIMED: the CLI build passes the C4 planning refusal, the
-/// checked-template ledger's open (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER),
-/// and the checked recursive marker of `run_actions` template 23, which a
-/// nested `list_append` argument call no longer consumes
-/// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect evt_76enpz9bcrwwg). THE
-/// GAP: the refusal fires while unit bodies are defined, before the generated
-/// contexts and the ledger's close run, so this row witnesses neither the
-/// per-context checked calls nor the close, the CASL lexical shift, or native
-/// parity.
+/// Transition sentinel, retired by RT-NATIVE-STATIC-CLOSURE-VALUE-POSITION-BUILD,
+/// the WP that owns the value-position refusal. MEASURED: exit 1 with the
+/// value-position refusal (a closure capturing a static closure argument) as
+/// the first error, and no artifact. CLAIMED: the CLI build passes the C4
+/// planning refusal, the checked-template ledger's open
+/// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), the checked recursive marker
+/// of `run_actions` template 23, which a nested `list_append` argument call no
+/// longer consumes (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect
+/// evt_76enpz9bcrwwg), and the `int_to_uint16_raw` conversion, now native
+/// (RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES). THE GAP: the refusal fires
+/// inside define_unit_bodies, before the generated contexts and close, so this
+/// row witnesses neither the per-context checked calls, the close, AC-2b/c/d,
+/// the CASL lexical shift, nor native parity.
 #[test]
-fn supervisor_native_build_stops_at_the_fixed_width_conversion_primitive() {
+fn supervisor_native_build_stops_at_the_static_closure_value_capture() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -395,8 +396,8 @@ fn supervisor_native_build_stops_at_the_fixed_width_conversion_primitive() {
         first_error,
         concat!(
             "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: PrimitiveCall: ",
-            "primitive int_to_uint16_raw is not in the supported native set"
+            "unsupported runtime-IR lowering: ClosureArgument: ",
+            "a closure capturing a static closure argument is not admitted"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
