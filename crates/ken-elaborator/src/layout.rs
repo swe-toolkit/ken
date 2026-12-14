@@ -662,7 +662,15 @@ impl<'a> LayoutPrinter<'a> {
                 .map_or(close.start, |next| next.span().start);
             match self.first_token_between(Token::Semicolon, child_span.end, limit) {
                 Some(semi) => {
-                    docs.push(Doc::concat([child, Doc::text(";")]));
+                    // A child whose own trailing line comment is printed
+                    // inline ends its line; the `;` must start the next.
+                    let default = if ends_with_line_comment(&child) {
+                        Doc::hard_line()
+                    } else {
+                        Doc::Nil
+                    };
+                    let gap = self.module_gap(child_span.end, semi.start, &child_spans, default);
+                    docs.push(Doc::concat([child, gap, Doc::text(";")]));
                     previous_end = semi.end;
                 }
                 None => {
@@ -2360,6 +2368,23 @@ impl TokenLayout {
 
 fn same_variant(left: &Token, right: &Token) -> bool {
     std::mem::discriminant(left) == std::mem::discriminant(right)
+}
+
+/// Whether the last text `doc` prints is a line comment, so that whatever
+/// follows must start a new line rather than become part of the comment.
+fn ends_with_line_comment(doc: &Doc) -> bool {
+    match doc {
+        Doc::Text(text) => text.starts_with("--"),
+        Doc::Concat(parts) => parts
+            .iter()
+            .rev()
+            .find(|part| !matches!(part, Doc::Nil))
+            .is_some_and(ends_with_line_comment),
+        Doc::Nest(_, child) | Doc::Group(child) | Doc::FitGroup(child) => {
+            ends_with_line_comment(child)
+        }
+        Doc::Nil | Doc::Line | Doc::HardLine => false,
+    }
 }
 
 fn matching_rbrace(

@@ -142,8 +142,12 @@ fn declaration_seed(name: &'static str, source: &str) -> Seed {
 ///   gaps are `DECLARATION_GAPS`.
 /// - An instance field whose value is a match, so the braces nested in a
 ///   token-sliced block item reach `doc_token_slice`'s brace arm.
-/// - Seeds for the forms the interior frame left unmeasured: module, a
-///   `where` block on a prop, an effect row, a record, and signature clauses.
+/// - A match arm whose body is itself a match, so the compound arm's
+///   `↦|body` gap is reached as well as the simple arm's.
+/// - Seeds for the forms the interior frame left unmeasured: module (one
+///   child, and two children joined by `;`, so the module-owned
+///   child-to-`;` gap is reached), a `where` block on a prop, an effect row,
+///   a record, and signature clauses.
 fn seeds() -> Vec<Seed> {
     vec![
         expression_seed("app", "wrap b c"),
@@ -164,6 +168,10 @@ fn seeds() -> Vec<Seed> {
         expression_seed("let", "wrap (let y = b in y)"),
         expression_seed("arrow", "wrap (b → c)"),
         expression_seed("match", "wrap (match b { Nil ↦ c; Cons x r ↦ x })"),
+        expression_seed(
+            "match_compound_arm",
+            "wrap (match b { Nil ↦ match c { A ↦ d }; Cons x r ↦ x })",
+        ),
         expression_seed("root_let", "let y = b in y"),
         expression_seed("nested_let", "let x = b in let y = c in y"),
         expression_seed("shadowed_let", "let x = b in let y = c; x = y in x"),
@@ -187,6 +195,10 @@ fn seeds() -> Vec<Seed> {
         ),
         declaration_seed("module", "module M {\n  const a : T = b\n}\n"),
         declaration_seed(
+            "module_semicolon",
+            "module M {\n  const a : T = b;\n  const d : T = e\n}\n",
+        ),
+        declaration_seed(
             "prop_where",
             "prop P (a : Type) : Ω where {\n  p : P a\n}\n",
         ),
@@ -205,8 +217,8 @@ fn seeds() -> Vec<Seed> {
 /// The declaration-level gaps of the interior AC-0 ruling, as (seed, token
 /// before the gap, token after it). Each row must name exactly one generated
 /// gap, so the generator's population contains every ruled gap; the generator
-/// then checks each with a block and with a line comment (24 gaps, 48
-/// inputs), alongside every other gap of the same seeds.
+/// then checks each with every `CommentKind` (24 gaps, 72 inputs), alongside
+/// every other gap of the same seeds.
 ///
 /// Promise class: normative compatibility vector for the generator's
 /// population: the rows are the ruled gaps, not a count derived from the
@@ -240,10 +252,15 @@ const DECLARATION_GAPS: &[(&str, &str, &str)] = &[
     ("theorem", "=", "match"),
 ];
 
+/// How a generated comment sits in its gap. `Block` and `Line` follow the
+/// token before the gap on its line, so they attach as trailing comments;
+/// `OwnLine` is a block comment on a line of its own, so it attaches as an
+/// interstitial or leading comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommentKind {
     Block,
     Line,
+    OwnLine,
 }
 
 /// Every boundary between consecutive tokens inside the seed's range, as the
@@ -273,6 +290,7 @@ fn comment_text(kind: CommentKind, name: &str) -> String {
     match kind {
         CommentKind::Block => format!("{{- {name} -}}"),
         CommentKind::Line => format!("-- {name}"),
+        CommentKind::OwnLine => format!("{{- {name} -}}"),
     }
 }
 
@@ -280,6 +298,7 @@ fn insertion(kind: CommentKind, name: &str) -> String {
     match kind {
         CommentKind::Block => format!(" {} ", comment_text(kind, name)),
         CommentKind::Line => format!(" {}\n      ", comment_text(kind, name)),
+        CommentKind::OwnLine => format!("\n      {}\n      ", comment_text(kind, name)),
     }
 }
 
@@ -370,8 +389,9 @@ fn formats_keeping_comments(input: &str) -> Option<String> {
 /// Promise class: durable invariant. Comments kept as a multiset, each
 /// between its input neighbours, and the output a fixed point hold under any
 /// layout change that keeps comments where they were written. MEASURED: for
-/// each seed, each token gap commented alone with a block and with a line
-/// comment, and every gap commented at once with each kind. CLAIMED: no
+/// each seed, each token gap commented alone with each `CommentKind` (a
+/// same-line block comment, a same-line line comment, and an own-line block
+/// comment), and every gap commented at once with each kind. CLAIMED: no
 /// comment in a seed gap is lost, moved across a token, or left unsettled by
 /// `ken fmt`. GAP: positions are the seeds' token gaps only, one comment per
 /// gap; two trailing comments in one gap are a known residual outside this
@@ -392,7 +412,7 @@ fn generated_comment_bearing_inputs_keep_every_comment_in_place() {
                     *matched += 1;
                 }
             }
-            for kind in [CommentKind::Block, CommentKind::Line] {
+            for kind in [CommentKind::Block, CommentKind::Line, CommentKind::OwnLine] {
                 inputs += 1;
                 let input = with_comments(
                     &seed.source,
@@ -406,7 +426,7 @@ fn generated_comment_bearing_inputs_keep_every_comment_in_place() {
                 }
             }
         }
-        for kind in [CommentKind::Block, CommentKind::Line] {
+        for kind in [CommentKind::Block, CommentKind::Line, CommentKind::OwnLine] {
             inputs += 1;
             let comments: Vec<_> = seed_gaps
                 .iter()
