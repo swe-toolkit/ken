@@ -39,7 +39,7 @@ const PUBLIC_DEFINITIONS: [&str; 16] = [
     "squeeze_fixed",
 ];
 
-/// Rows elaborated after the package, as the seed's values are. T1-T4 pin
+/// Rows elaborated after the package, as the seed's values are. T1-T5 pin
 /// the translation rule of §78.1, S1 and C1/C2 the squeeze drop test of
 /// §78.2, D1 deletion, and B1-B3 the byte views of §78.3.
 const ROWS: &str = r#"
@@ -54,6 +54,8 @@ const row_t2 : UInt8 = translate_byte (bytes_to_list b"abc") (bytes_to_list b"xy
 const row_t3 : UInt8 = translate_byte (bytes_to_list b"ab") (bytes_to_list b"") (97 : UInt8)
 
 const row_t4 : UInt8 = translate_byte (bytes_to_list b"ab") (bytes_to_list b"xyz") (113 : UInt8)
+
+const row_t5 : UInt8 = translate_byte (bytes_to_list b"ab") (bytes_to_list b"xyz") (98 : UInt8)
 
 const row_s1 : List UInt8 = squeeze_list (bytes_to_list b"b") (bytes_to_list b"aabb")
 
@@ -389,22 +391,26 @@ fn seed_squeeze_chunked_rows_and_reset_twin() {
     assert_ne!(twin, positive, "the twin fails the byte comparison");
 }
 
-/// Source: §78.1-§78.3 and the Architect's AC-0 amendments to AC-1 (rows
-/// T1-T4, S1 and D1). Promise class: normative compatibility vector: each
-/// expected byte is the contract's answer for its input.
+/// Source: §78.1-§78.3, the Architect's AC-0 amendments to AC-1 (rows
+/// T1-T4, S1 and D1), and Foundation QA's T5. Promise class: normative
+/// compatibility vector: each expected byte is the contract's answer for its
+/// input.
 /// MEASURED: every row in `ROWS`, elaborated after the package and evaluated
 /// by the interpreter, equals its expected value: T1 `y`, T2 `y`, T3 `a`,
-/// T4 `q`, S1 `"aab"`, D1 `"ac"`, C1 true, C2 false, B1 `"xyyx"`, B2 `"ac"`
-/// and B3 `"aab"`.
+/// T4 `q`, T5 `y`, S1 `"aab"`, D1 `"ac"`, C1 true, C2 false, B1 `"xyyx"`,
+/// B2 `"ac"` and B3 `"aab"`.
 /// CLAIMED: translation takes the last occurrence in `set1` (T1), extends a
 /// short `set2` with its last byte (T2), is the identity for an empty `set2`
-/// (T3) or an absent byte (T4); squeezing drops only repeats that are in the
-/// set (S1, C1, C2); deletion keeps exactly the bytes outside the set (D1);
-/// the `_bytes` forms are the list operations through the byte views (B1-B3).
+/// (T3) or an absent byte (T4), and at the last `set1` position uses the
+/// aligned `set2` byte, not the extra tail of a longer `set2` (T5); squeezing
+/// drops only repeats that are in the set (S1, C1, C2); deletion keeps
+/// exactly the bytes outside the set (D1); the `_bytes` forms are the list
+/// operations through the byte views (B1-B3).
 /// THE GAP: finite rows, not the rules over every input. The append laws
 /// hold for any per-byte map or filter and the squeeze laws for any drop
 /// test, so these rows are what pin the rules themselves. A first-occurrence
-/// translation (T1 `x`), a squeeze test without the membership conjunct
+/// translation (T1 `x`), a hit that takes the last `set2` byte instead of
+/// the aligned one (T5 `z`), a squeeze test without the membership conjunct
 /// (S1 `"ab"`), or a deletion that keeps the set (D1 `"bb"`) is breaking.
 #[test]
 fn translation_squeeze_and_deletion_rows() {
@@ -416,6 +422,7 @@ fn translation_squeeze_and_deletion_rows() {
         ("row_t2", byte('y')),
         ("row_t3", byte('a')),
         ("row_t4", byte('q')),
+        ("row_t5", byte('y')),
         ("row_s1", Row::List(b"aab".to_vec())),
         ("row_d1", Row::List(b"ac".to_vec())),
         ("row_c1", Row::Bool(true)),
