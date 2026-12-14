@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CALLABLE-ANSWER-KIND-THROUGH-ALIASES
 title: "Classify a carried recursor's native answer kind by its codomain's meaning, not its spelling, so an alias-spelled Nat or Bool answer native-builds with exec = run instead of trapping"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2
