@@ -221,17 +221,11 @@ fn let4_comments_stay_owned_and_shadowing_starts_a_new_segment() {
       -- final body
       y
 "#;
-    let expected = r#"const commented : Nat =
-  let
-    -- first binding
-    x = Zero;
-    -- second binding
-    y = x
-  in
-    -- final body
-    y
-"#;
-    check(commented, expected);
+    // The inner `let` keeps its own `let` and `in`: merging it would move
+    // `-- second binding` from after `let` to after `;` (LANG-KENFMT-INTERIOR-
+    // COMMENT-LOSS AC-0, a commented joint is never merged). The input is
+    // already canonical.
+    check(commented, commented);
 
     check(
         "const shadowed : Nat = let x = Zero in let y = x in let x = Suc y in x",
@@ -256,14 +250,21 @@ fn let4_comments_stay_owned_and_shadowing_starts_a_new_segment() {
     in
       x
 "#;
+    // Neither nested `let` merges into the outer one: the `in let` joint
+    // holds `-- distinct prefix` and the shadowing `;` joint holds
+    // `-- shadow boundary`, and a merge would move each to other tokens
+    // (LANG-KENFMT-INTERIOR-COMMENT-LOSS AC-0).
     let comment_shadow_expected = r#"const comment_shadow_probe : Nat =
   let
-    x = Zero;
-    -- distinct prefix
-    y = x
+    x = Zero
   in
-    -- shadow boundary
-    let x = Suc y in x
+    let
+      -- distinct prefix
+      y = x;
+      -- shadow boundary
+      x = Suc y
+    in
+      x
 "#;
     check(comment_shadow_probe, comment_shadow_expected);
 }

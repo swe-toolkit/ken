@@ -11,7 +11,9 @@ use crate::ast::{
 use crate::error::{ElabError, Span};
 use crate::format::rewrite_format_characters_for_formatter;
 use crate::lexer::Token;
-use crate::lossless::{parse_lossless, CommentPlacement, FormattableSource, TriviaKind};
+use crate::lossless::{
+    parse_lossless, CommentAttachment, CommentPlacement, FormattableSource, SourceToken, TriviaKind,
+};
 
 pub const CANONICAL_WIDTH: usize = 96;
 pub const INDENT_WIDTH: usize = 2;
@@ -330,10 +332,24 @@ pub fn format_source(source: &dyn FormattableSource) -> String {
 pub fn format_ken(source: &str) -> Result<String, ElabError> {
     let rewrite = rewrite_format_characters_for_formatter(source);
     let parsed = parse_lossless(rewrite.source()).map_err(|error| rewrite.original_error(error))?;
-    let formatted = format_source(parsed.as_ref());
+    #[allow(unused_mut)]
+    let mut formatted = format_source(parsed.as_ref());
+    #[cfg(test)]
+    if let Some(text) = DROP_FOR_GUARD_TEST.with(|cell| cell.get()) {
+        formatted = formatted.replacen(text, "", 1);
+    }
     check_comments_retained(parsed.as_ref(), &formatted)
         .map_err(|error| rewrite.original_error(error))?;
     Ok(formatted)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only: the first occurrence of this text is removed from the
+    /// formatted output before the comment guard runs, so the guard's
+    /// refusal path stays reachable once every shape keeps its comments.
+    pub(crate) static DROP_FOR_GUARD_TEST: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// The text and start offset of every comment in `parsed`, in source order.
@@ -619,31 +635,81 @@ impl<'a> LayoutPrinter<'a> {
         };
         let head_span = Span::new(span.start, self.source.tokens()[indices[open_pos]].span.end);
         let close = &self.source.tokens()[indices[close_pos]].span;
-        let children = if let Decl::ModuleDecl { decls, .. } = decl {
-            children
-                .into_iter()
-                .zip(decls)
-                .enumerate()
-                .map(|(position, (child, child_decl))| {
-                    let limit = decls
-                        .get(position + 1)
-                        .map_or(close.start, |next| next.span().start);
-                    if self.has_token_between(Token::Semicolon, child_decl.span().end, limit) {
-                        Doc::concat([child, Doc::text(";")])
-                    } else {
-                        child
-                    }
-                })
-                .collect()
-        } else {
-            children
+        let Decl::ModuleDecl { decls, .. } = decl else {
+            return Doc::concat([
+                self.print_decl_signature(decl, &head_span),
+                Doc::concat([Doc::hard_line(), join(children, Doc::hard_line())])
+                    .nest(INDENT_WIDTH),
+                Doc::hard_line(),
+                Doc::text(&self.source.source()[close.start..close.end]),
+            ]);
         };
+        // Each child, its optional `;`, and the gap before it. `previous_end`
+        // is the end of the last printed token: `{`, a child, or its `;`.
+        let child_spans: Vec<&Span> = decls.iter().map(Decl::span).collect();
+        let mut docs = Vec::with_capacity(children.len() * 3);
+        let mut previous_end = head_span.end;
+        for (position, (child, child_decl)) in children.into_iter().zip(decls).enumerate() {
+            let child_span = child_decl.span();
+            docs.push(self.module_gap(
+                previous_end,
+                child_span.start,
+                &child_spans,
+                Doc::hard_line(),
+            ));
+            let limit = decls
+                .get(position + 1)
+                .map_or(close.start, |next| next.span().start);
+            match self.first_token_between(Token::Semicolon, child_span.end, limit) {
+                Some(semi) => {
+                    // A child whose own trailing line comment is printed
+                    // inline ends its line; the `;` must start the next.
+                    let default = if ends_with_line_comment(&child) {
+                        Doc::hard_line()
+                    } else {
+                        Doc::Nil
+                    };
+                    let gap = self.module_gap(child_span.end, semi.start, &child_spans, default);
+                    docs.push(Doc::concat([child, gap, Doc::text(";")]));
+                    previous_end = semi.end;
+                }
+                None => {
+                    docs.push(child);
+                    previous_end = child_span.end;
+                }
+            }
+        }
         Doc::concat([
             self.print_decl_signature(decl, &head_span),
-            Doc::concat([Doc::hard_line(), join(children, Doc::hard_line())]).nest(INDENT_WIDTH),
-            Doc::hard_line(),
+            Doc::concat(docs).nest(INDENT_WIDTH),
+            self.module_gap(previous_end, close.start, &child_spans, Doc::hard_line()),
             Doc::text(&self.source.source()[close.start..close.end]),
         ])
+    }
+
+    /// The separator between two adjacent pieces of a module body, like
+    /// `gap`, but emitting only the comments homed on the module itself. A
+    /// comment homed on a child declaration is emitted by that child's
+    /// `with_comments`, so emitting it here would print it twice.
+    fn module_gap(&self, start: usize, end: usize, children: &[&Span], default: Doc) -> Doc {
+        let mut comments = Vec::new();
+        self.push_comments_where(
+            &mut comments,
+            start,
+            end,
+            &Span::new(start, end),
+            |attachment| {
+                !children.iter().any(|child| {
+                    child.start <= attachment.home_span.start
+                        && attachment.home_span.end <= child.end
+                })
+            },
+        );
+        if comments.is_empty() {
+            default
+        } else {
+            Doc::concat(comments)
+        }
     }
 
     /// Recognize a declaration block from its typed production boundary and
@@ -689,26 +755,31 @@ impl<'a> LayoutPrinter<'a> {
             complete.start,
             self.source.tokens()[indices[eq_pos]].span.end,
         );
-        let ctor_docs = ctors
-            .iter()
-            .enumerate()
-            .map(|(position, ctor)| {
-                let effective = if position + 1 == ctors.len() {
-                    Span::new(ctor.start, complete.end)
-                } else {
-                    ctor.clone()
-                };
-                let ctor = self.doc_from_tokens(&effective, TokenLayout::Soft);
-                if position == 0 {
-                    ctor
-                } else {
-                    Doc::concat([Doc::text("| "), ctor])
+        let mut ctor_docs = Vec::with_capacity(ctors.len() * 4);
+        let mut previous_end = head.end;
+        for (position, ctor) in ctors.iter().enumerate() {
+            let effective = if position + 1 == ctors.len() {
+                Span::new(ctor.start, complete.end)
+            } else {
+                ctor.clone()
+            };
+            let pipe = (position > 0)
+                .then(|| self.first_token_between(Token::Pipe, previous_end, ctor.start))
+                .flatten();
+            match pipe {
+                Some(pipe) => {
+                    ctor_docs.push(self.gap(previous_end, pipe.start, Doc::line()));
+                    ctor_docs.push(Doc::text("|"));
+                    ctor_docs.push(self.gap(pipe.end, ctor.start, Doc::text(" ")));
                 }
-            })
-            .collect();
+                None => ctor_docs.push(self.gap(previous_end, ctor.start, Doc::line())),
+            }
+            ctor_docs.push(self.doc_from_tokens(&effective, TokenLayout::Soft));
+            previous_end = ctor.end;
+        }
         Doc::concat([
             self.print_decl_signature(decl, &head),
-            Doc::concat([Doc::line(), join(ctor_docs, Doc::line())]).nest(INDENT_WIDTH),
+            Doc::concat(ctor_docs).nest(INDENT_WIDTH),
         ])
         .group()
     }
@@ -723,6 +794,11 @@ impl<'a> LayoutPrinter<'a> {
         } else {
             Doc::line()
         };
+        let separator = self.gap(
+            self.source.tokens()[eq].span.end,
+            body.span().start,
+            separator,
+        );
         Doc::concat([
             self.print_decl_signature(decl, &head_span),
             Doc::concat([separator, self.print_expr(body)]).nest(INDENT_WIDTH),
@@ -783,8 +859,10 @@ impl<'a> LayoutPrinter<'a> {
                 ));
                 parameter_docs.push(tail);
             }
+            let first_line =
+                self.token_boundary(indices[prefix_end - 1], indices[ranges[0].0], Doc::line());
             signature.push(
-                Doc::concat([Doc::line(), Doc::concat(parameter_docs).fit_group()])
+                Doc::concat([first_line, Doc::concat(parameter_docs).fit_group()])
                     .nest(INDENT_WIDTH * 3),
             );
         }
@@ -792,7 +870,7 @@ impl<'a> LayoutPrinter<'a> {
         for (start, end) in clauses {
             signature.push(
                 Doc::concat([
-                    Doc::line(),
+                    self.token_boundary(indices[start - 1], indices[start], Doc::line()),
                     self.print_signature_clause(&indices[start..end]),
                 ])
                 .nest(INDENT_WIDTH * 2),
@@ -931,14 +1009,19 @@ impl<'a> LayoutPrinter<'a> {
             self.source.tokens()[inner[0]].span.start,
             self.source.tokens()[*inner.last().unwrap()].span.end,
         );
+        let tokens = self.source.tokens();
         Doc::concat([
             self.print_decl_signature(decl, &head_span),
             Doc::concat([
-                Doc::hard_line(),
+                self.token_boundary(indices[open_pos], inner[0], Doc::hard_line()),
                 self.print_block_inner(inner, &inner_span, TokenLayout::Block),
             ])
             .nest(INDENT_WIDTH),
-            Doc::hard_line(),
+            self.gap(
+                tokens[*inner.last().unwrap()].span.end,
+                tokens[indices[close_pos]].span.start,
+                Doc::hard_line(),
+            ),
             Doc::text("}"),
         ])
     }
@@ -1269,16 +1352,33 @@ impl<'a> LayoutPrinter<'a> {
     }
 
     fn token_boundary(&self, left: usize, right: usize, default: Doc) -> Doc {
-        let start = self.source.tokens()[left].span.end;
-        let end = self.source.tokens()[right].span.start;
-        let owner = Span::new(start, end);
+        self.gap(
+            self.source.tokens()[left].span.end,
+            self.source.tokens()[right].span.start,
+            default,
+        )
+    }
+
+    /// The separator between two adjacent printed pieces whose source extents
+    /// end at `start` and begin at `end`. Every comment in that byte range is
+    /// emitted here and nowhere else; with none, `default` is the separator.
+    fn gap(&self, start: usize, end: usize, default: Doc) -> Doc {
         let mut comments = Vec::new();
-        self.push_comments_between(&mut comments, start, end, &owner);
+        self.push_comments_between(&mut comments, start, end, &Span::new(start, end));
         if comments.is_empty() {
             default
         } else {
             Doc::concat(comments)
         }
+    }
+
+    fn first_token_between(&self, wanted: Token, start: usize, end: usize) -> Option<Span> {
+        self.source.tokens().iter().find_map(|token| {
+            (start <= token.span.start
+                && token.span.end <= end
+                && same_variant(&token.kind, &wanted))
+            .then(|| token.span.clone())
+        })
     }
 
     fn decl_binder_ranges(&self, decl: &Decl, indices: &[usize]) -> Vec<(usize, usize)> {
@@ -1351,23 +1451,43 @@ impl<'a> LayoutPrinter<'a> {
             match_start,
             self.source.tokens()[indices[open_pos]].span.end,
         );
-        let arm_docs: Vec<_> = arms
+        let close_start = indices
             .iter()
-            .enumerate()
-            .map(|(index, arm)| {
-                let doc = self.print_match_arm(arm);
-                let limit = arms.get(index + 1).map_or(span.end, |next| next.span.start);
-                if self.has_token_between(Token::Semicolon, arm.span.end, limit) {
-                    Doc::concat([doc, Doc::text(";")]).group()
-                } else {
-                    doc
+            .rev()
+            .find(|index| matches!(self.source.tokens()[**index].kind, Token::RBrace))
+            .map_or(span.end, |index| self.source.tokens()[*index].span.start);
+        // Each arm, its optional `;`, and the gap after it. `previous_end` is
+        // the end of the last printed token: the arm's body or its `;`.
+        let mut arm_docs = Vec::with_capacity(arms.len() * 2);
+        let mut previous_end = head.end;
+        for (index, arm) in arms.iter().enumerate() {
+            arm_docs.push(self.gap(previous_end, arm.span.start, Doc::hard_line()));
+            let limit = arms
+                .get(index + 1)
+                .map_or(close_start, |next| next.span.start);
+            let doc = self.print_match_arm(arm);
+            match self.first_token_between(Token::Semicolon, arm.span.end, limit) {
+                Some(semi) => {
+                    arm_docs.push(
+                        Doc::concat([
+                            doc,
+                            self.gap(arm.span.end, semi.start, Doc::Nil),
+                            Doc::text(";"),
+                        ])
+                        .group(),
+                    );
+                    previous_end = semi.end;
                 }
-            })
-            .collect();
+                None => {
+                    arm_docs.push(doc);
+                    previous_end = arm.span.end;
+                }
+            }
+        }
         Doc::concat([
             self.doc_from_tokens(&head, TokenLayout::Soft),
-            Doc::concat([Doc::hard_line(), join(arm_docs, Doc::hard_line())]).nest(INDENT_WIDTH),
-            Doc::hard_line(),
+            Doc::concat(arm_docs).nest(INDENT_WIDTH),
+            self.gap(previous_end, close_start, Doc::hard_line()),
             Doc::text("}"),
         ])
     }
@@ -1387,17 +1507,26 @@ impl<'a> LayoutPrinter<'a> {
         let compound = matches!(arm.body, Expr::EMatch { .. })
             || is_let_chain(&arm.body)
             || is_compound_expr(&arm.body);
+        let body_start = arm.body.span().start;
         if compound {
             Doc::concat([
                 self.doc_from_tokens(&head, TokenLayout::Soft),
-                Doc::concat([Doc::hard_line(), self.print_expr(&arm.body)]).nest(INDENT_WIDTH),
+                Doc::concat([
+                    self.gap(head.end, body_start, Doc::hard_line()),
+                    self.print_expr(&arm.body),
+                ])
+                .nest(INDENT_WIDTH),
             ])
         } else {
             Doc::concat([
                 self.doc_from_tokens(&head, TokenLayout::Soft),
                 // Match the shared "break after the connective, nest the
                 // tail" family used by declaration `:` and let `=` layout.
-                Doc::concat([Doc::line(), self.print_expr(&arm.body)]).nest(INDENT_WIDTH),
+                Doc::concat([
+                    self.gap(head.end, body_start, Doc::line()),
+                    self.print_expr(&arm.body),
+                ])
+                .nest(INDENT_WIDTH),
             ])
             .group()
         }
@@ -1443,7 +1572,9 @@ impl<'a> LayoutPrinter<'a> {
                 in_break
             }
         };
-        let (segment, tail) = collect_let_segment(bindings, body);
+        let (segment, tail) = collect_let_segment(bindings, body, |start, end| {
+            !self.comments_between(start, end).is_empty()
+        });
         let source_let_span = if synthetic_start.is_none() {
             segment.first().and_then(|first| {
                 self.source.tokens().iter().rev().find_map(|token| {
@@ -1477,75 +1608,74 @@ impl<'a> LayoutPrinter<'a> {
             ])
             .group();
         }
-        let mut binding_docs = Vec::with_capacity(segment.len());
-        if let Some(first) = segment.first() {
-            let let_end = synthetic_start
-                .or_else(|| source_let_span.as_ref().map(|span| span.end))
-                .unwrap_or(first.name_span.start);
-            binding_docs.extend(self.let_comment_docs(
-                let_end,
-                first.name_span.start,
-                &[CommentPlacement::Leading, CommentPlacement::Interstitial],
-            ));
-        }
+        let first = segment[0];
+        let let_end = synthetic_start
+            .or_else(|| source_let_span.as_ref().map(|span| span.end))
+            .unwrap_or(first.span.start);
+        let mut binding_docs = Vec::with_capacity(segment.len() * 4);
+        binding_docs.push(self.gap(let_end, first.span.start, Doc::line()));
         for (index, binding) in segment.iter().enumerate() {
             binding_docs.push(self.print_let_binding(binding));
-            if index + 1 < segment.len() {
-                binding_docs.push(Doc::text(";"));
-                let next = segment[index + 1];
-                let trailing = self.let_comment_docs(
-                    binding.value.span().end,
-                    next.name_span.start,
-                    &[CommentPlacement::Trailing],
-                );
-                if trailing.is_empty() {
-                    binding_docs.push(Doc::line());
-                } else {
-                    binding_docs.push(Doc::text("  "));
-                    binding_docs.extend(trailing);
+            let Some(next) = segment.get(index + 1) else {
+                continue;
+            };
+            let value_end = binding.value.span().end;
+            match self.first_token_between(Token::Semicolon, value_end, next.span.start) {
+                Some(semi) => {
+                    binding_docs.push(self.gap(value_end, semi.start, Doc::Nil));
+                    binding_docs.push(Doc::text(";"));
+                    binding_docs.push(self.gap(semi.end, next.span.start, Doc::line()));
                 }
-                binding_docs.extend(self.let_comment_docs(
-                    binding.value.span().end,
-                    next.name_span.start,
-                    &[CommentPlacement::Leading, CommentPlacement::Interstitial],
-                ));
+                // A merged `in let` joint. `collect_let_segment` merges only a
+                // joint that holds no comment, so there is nothing to emit.
+                None => {
+                    binding_docs.push(Doc::text(";"));
+                    binding_docs.push(Doc::line());
+                }
             }
         }
-        let tail_start = match tail {
-            LetTail::Expr(expr) => expr.span().start,
-            LetTail::Group(rest, _) => rest[0].name_span.start,
-        };
         let last_value_end = segment.last().unwrap().value.span().end;
-        let trailing_binding_comments =
-            self.let_comment_docs(last_value_end, tail_start, &[CommentPlacement::Trailing]);
-        let leading_body_comments = self.let_comment_docs(
-            last_value_end,
-            tail_start,
-            &[CommentPlacement::Leading, CommentPlacement::Interstitial],
-        );
+        // `in` and the gaps on both sides of it. A `Group` tail's joint is
+        // comment-free by `collect_let_segment`, so it takes the defaults.
+        let (before_in, after_in_end) = match tail {
+            LetTail::Expr(expr) => {
+                match self.first_token_between(Token::KwIn, last_value_end, expr.span().start) {
+                    Some(in_span) => (
+                        self.gap(last_value_end, in_span.start, Doc::line()),
+                        Some((in_span.end, expr.span().start)),
+                    ),
+                    None => (Doc::line(), None),
+                }
+            }
+            LetTail::Group(..) => (Doc::line(), None),
+        };
+        let in_break = Doc::concat([before_in, Doc::text("in")]);
+        let in_break = if parenthesized {
+            in_break.nest(INDENT_WIDTH)
+        } else {
+            in_break
+        };
         let body_doc = match tail {
             LetTail::Expr(expr) => self.print_expr(expr),
             LetTail::Group(rest, tail_body) => {
                 // The inner `in` already sits at body indent, inside this
                 // let's group, so the recursion is never parenthesized.
-                self.print_let_bindings_from(rest, tail_body, Some(rest[0].name_span.start), false)
+                self.print_let_bindings_from(rest, tail_body, Some(rest[0].span.start), false)
             }
         };
         let body_boundary = match tail {
             LetTail::Expr(expr) if !is_compound_expr(expr) => Doc::line(),
             LetTail::Expr(_) | LetTail::Group(..) => Doc::hard_line(),
         };
+        let body_boundary = match after_in_end {
+            Some((start, end)) => self.gap(start, end, body_boundary),
+            None => body_boundary,
+        };
         Doc::concat([
             Doc::text("let"),
-            Doc::concat([Doc::line(), Doc::concat(binding_docs)]).nest(INDENT_WIDTH),
-            if trailing_binding_comments.is_empty() {
-                Doc::Nil
-            } else {
-                Doc::concat([Doc::text("  "), Doc::concat(trailing_binding_comments)])
-            },
-            in_keyword(),
-            Doc::concat([body_boundary, Doc::concat(leading_body_comments), body_doc])
-                .nest(INDENT_WIDTH),
+            Doc::concat(binding_docs).nest(INDENT_WIDTH),
+            in_break,
+            Doc::concat([body_boundary, body_doc]).nest(INDENT_WIDTH),
         ])
         .group()
     }
@@ -1554,9 +1684,17 @@ impl<'a> LayoutPrinter<'a> {
         let head = Span::new(binding.span.start, binding.value.span().start);
         let head_doc = self.doc_from_tokens(&head, TokenLayout::Soft);
         if is_compound_expr(&binding.value) || self.has_comment_within(&binding.span) {
+            let head_end = self
+                .token_indices(&head)
+                .last()
+                .map_or(head.start, |index| self.source.tokens()[*index].span.end);
             Doc::concat([
                 head_doc,
-                Doc::concat([Doc::hard_line(), self.print_expr(&binding.value)]).nest(INDENT_WIDTH),
+                Doc::concat([
+                    self.gap(head_end, binding.value.span().start, Doc::hard_line()),
+                    self.print_expr(&binding.value),
+                ])
+                .nest(INDENT_WIDTH),
             ])
         } else {
             Doc::concat([
@@ -1565,30 +1703,6 @@ impl<'a> LayoutPrinter<'a> {
             ])
             .fit_group()
         }
-    }
-
-    fn let_comment_docs(
-        &self,
-        start: usize,
-        end: usize,
-        placements: &[CommentPlacement],
-    ) -> Vec<Doc> {
-        self.source
-            .comment_attachments()
-            .iter()
-            .filter(|attachment| {
-                start <= attachment.comment_span.start
-                    && attachment.comment_span.end <= end
-                    && placements.contains(&attachment.placement)
-            })
-            .flat_map(|attachment| {
-                let text = self.source.source()
-                    [attachment.comment_span.start..attachment.comment_span.end]
-                    .trim_end_matches([' ', '\t'])
-                    .to_owned();
-                [Doc::text(text), Doc::hard_line()]
-            })
-            .collect()
     }
 
     fn print_lambda(&self, span: &Span, body: &Expr) -> Doc {
@@ -1603,9 +1717,17 @@ impl<'a> LayoutPrinter<'a> {
             })
             .map_or(span.start, |token| token.span.start);
         let prefix = Span::new(start, body.span().start);
+        let prefix_end = self
+            .token_indices(&prefix)
+            .last()
+            .map_or(start, |index| self.source.tokens()[*index].span.end);
         Doc::concat([
             self.doc_from_tokens(&prefix, TokenLayout::Soft),
-            Doc::concat([Doc::line(), self.print_expr_locally(body)]).nest(INDENT_WIDTH),
+            Doc::concat([
+                self.gap(prefix_end, body.span().start, Doc::line()),
+                self.print_expr_locally(body),
+            ])
+            .nest(INDENT_WIDTH),
         ])
         .group()
     }
@@ -1674,11 +1796,21 @@ impl<'a> LayoutPrinter<'a> {
 
     fn print_arrow(&self, left: &Expr, right: &Expr) -> Doc {
         let boundary = Span::new(left.span().end, right.span().start);
+        let connective = self.token_indices(&boundary);
+        let (Some(first), Some(last)) = (connective.first(), connective.last()) else {
+            return Doc::concat([
+                self.print_expr_locally(left),
+                Doc::line(),
+                self.print_expr_locally(right),
+            ])
+            .fit_group();
+        };
+        let tokens = self.source.tokens();
         Doc::concat([
             self.print_expr_locally(left),
-            Doc::line(),
-            self.doc_from_tokens(&boundary, TokenLayout::Soft),
-            Doc::text(" "),
+            self.gap(left.span().end, tokens[*first].span.start, Doc::line()),
+            self.grouped_token_slice(&connective),
+            self.gap(tokens[*last].span.end, right.span().start, Doc::text(" ")),
             self.print_expr_locally(right),
         ])
         .fit_group()
@@ -1753,8 +1885,9 @@ impl<'a> LayoutPrinter<'a> {
     }
 
     /// `flatten_application`, except that a parenthesized function position
-    /// whose parentheses hold a gap comment is kept as the head: dissolving
-    /// those parentheses would move the comment across them.
+    /// with a comment in a gap of its parentheses, or in the gap just outside
+    /// them, is kept as the head: dissolving those parentheses would move the
+    /// comment across them, or delete a token the comment sits next to.
     fn flatten_application_keeping_gap_comments<'e>(
         &self,
         expr: &'e Expr,
@@ -1774,9 +1907,29 @@ impl<'a> LayoutPrinter<'a> {
     }
 
     fn paren_gaps_hold_comment(&self, span: &Span) -> bool {
-        self.source_paren_levels(span).iter().any(|level| {
-            self.has_comment_within(&level.open_gap) || self.has_comment_within(&level.close_gap)
-        })
+        let levels = self.source_paren_levels(span);
+        let Some(outer) = levels.first() else {
+            return false;
+        };
+        let real = |token: &&SourceToken| token.span.start != token.span.end;
+        let tokens = self.source.tokens();
+        let before = tokens
+            .iter()
+            .rev()
+            .filter(real)
+            .find(|token| token.span.end <= outer.owner.start)
+            .map_or(0, |token| token.span.end);
+        let after = tokens
+            .iter()
+            .filter(real)
+            .find(|token| token.span.start >= outer.owner.end)
+            .map_or(self.source.source().len(), |token| token.span.start);
+        self.has_comment_within(&Span::new(before, outer.owner.start))
+            || self.has_comment_within(&Span::new(outer.owner.end, after))
+            || levels.iter().any(|level| {
+                self.has_comment_within(&level.open_gap)
+                    || self.has_comment_within(&level.close_gap)
+            })
     }
 
     fn with_source_parens(&self, span: &Span, mut doc: Doc) -> Doc {
@@ -1860,12 +2013,16 @@ impl<'a> LayoutPrinter<'a> {
                             );
                             docs.push(
                                 Doc::concat([
-                                    Doc::hard_line(),
+                                    self.token_boundary(index, inner[0], Doc::hard_line()),
                                     self.print_block_inner(inner, &inner_span, TokenLayout::Block),
                                 ])
                                 .nest(INDENT_WIDTH),
                             );
-                            docs.push(Doc::hard_line());
+                            docs.push(self.token_boundary(
+                                *inner.last().unwrap(),
+                                indices[close],
+                                Doc::hard_line(),
+                            ));
                             docs.push(Doc::text("}"));
                         }
                         previous = Some(&self.source.tokens()[indices[close]].kind);
@@ -1906,7 +2063,7 @@ impl<'a> LayoutPrinter<'a> {
                 Token::Semicolon if brace_depth == 0 => {
                     if start < position {
                         let slice = &indices[start..position];
-                        segments.push((self.print_block_segment(slice), true));
+                        segments.push((slice, Some(index)));
                     }
                     start = position + 1;
                 }
@@ -1914,26 +2071,41 @@ impl<'a> LayoutPrinter<'a> {
             }
         }
         if start < indices.len() {
-            let slice = &indices[start..];
-            segments.push((self.print_block_segment(slice), false));
+            segments.push((&indices[start..], None));
         }
         if segments.is_empty() {
-            self.doc_token_slice(indices, span, layout)
-        } else {
-            let len = segments.len();
-            let segments = segments
-                .into_iter()
-                .enumerate()
-                .map(|(index, (segment, terminated))| {
-                    if terminated || index + 1 < len {
-                        Doc::concat([segment, Doc::text(";")]).group()
-                    } else {
-                        segment
-                    }
-                })
-                .collect();
-            join(segments, Doc::hard_line())
+            return self.doc_token_slice(indices, span, layout);
         }
+        // Each segment, the gap before its `;`, the `;`, and the gap to the
+        // next segment. `last` is the last printed token: the segment's own
+        // last token or its `;`.
+        let mut docs = Vec::with_capacity(segments.len() * 4);
+        let mut last: Option<usize> = None;
+        for (slice, semi) in segments {
+            if let Some(last) = last {
+                docs.push(self.token_boundary(last, slice[0], Doc::hard_line()));
+            }
+            let segment = self.print_block_segment(slice);
+            let slice_last = *slice.last().unwrap();
+            match semi {
+                Some(semi) => {
+                    docs.push(
+                        Doc::concat([
+                            segment,
+                            self.token_boundary(slice_last, semi, Doc::Nil),
+                            Doc::text(";"),
+                        ])
+                        .group(),
+                    );
+                    last = Some(semi);
+                }
+                None => {
+                    docs.push(segment);
+                    last = Some(slice_last);
+                }
+            }
+        }
+        Doc::concat(docs)
     }
 
     /// Give a declaration-block field the same locally fitted return-type
@@ -1977,6 +2149,18 @@ impl<'a> LayoutPrinter<'a> {
     }
 
     fn push_comments_between(&self, docs: &mut Vec<Doc>, start: usize, end: usize, owner: &Span) {
+        self.push_comments_where(docs, start, end, owner, |_| true);
+    }
+
+    /// `push_comments_between`, restricted to the attachments `keep` accepts.
+    fn push_comments_where(
+        &self,
+        docs: &mut Vec<Doc>,
+        start: usize,
+        end: usize,
+        owner: &Span,
+        keep: impl Fn(&CommentAttachment) -> bool,
+    ) {
         for attachment in self
             .source
             .comment_attachments()
@@ -1986,6 +2170,7 @@ impl<'a> LayoutPrinter<'a> {
                     && attachment.comment_span.end <= owner.end
                     && start <= attachment.comment_span.start
                     && attachment.comment_span.end <= end
+                    && keep(attachment)
             })
         {
             let text = self.source.source()
@@ -2043,12 +2228,6 @@ impl<'a> LayoutPrinter<'a> {
                     && same_variant(&token.kind, &wanted))
                 .then_some(index)
             })
-    }
-
-    fn has_token_between(&self, wanted: Token, start: usize, end: usize) -> bool {
-        self.source.tokens().iter().any(|token| {
-            start <= token.span.start && token.span.end <= end && same_variant(&token.kind, &wanted)
-        })
     }
 
     fn with_comments(&self, span: &Span, doc: Doc) -> Doc {
@@ -2189,6 +2368,23 @@ impl TokenLayout {
 
 fn same_variant(left: &Token, right: &Token) -> bool {
     std::mem::discriminant(left) == std::mem::discriminant(right)
+}
+
+/// Whether the last text `doc` prints is a line comment, so that whatever
+/// follows must start a new line rather than become part of the comment.
+fn ends_with_line_comment(doc: &Doc) -> bool {
+    match doc {
+        Doc::Text(text) => text.starts_with("--"),
+        Doc::Concat(parts) => parts
+            .iter()
+            .rev()
+            .find(|part| !matches!(part, Doc::Nil))
+            .is_some_and(ends_with_line_comment),
+        Doc::Nest(_, child) | Doc::Group(child) | Doc::FitGroup(child) => {
+            ends_with_line_comment(child)
+        }
+        Doc::Nil | Doc::Line | Doc::HardLine => false,
+    }
 }
 
 fn matching_rbrace(
@@ -2439,9 +2635,16 @@ enum LetTail<'a> {
     Group(&'a [LetBinding], &'a Expr),
 }
 
+/// `commented(start, end)` reports whether a comment lies in that byte range.
+/// An inner `let` is merged only when every joint the merged print re-spells
+/// holds no comment: the `in let` joint before it, the `;` joint where a
+/// shadowed name splits it, and the gap after its body (a closing paren).
+/// Otherwise the inner `let` stays a `LetTail::Expr` and prints its own
+/// `let` and `in` tokens, so no comment changes its neighbouring tokens.
 fn collect_let_segment<'a>(
     bindings: &'a [LetBinding],
     body: &'a Expr,
+    commented: impl Fn(usize, usize) -> bool,
 ) -> (Vec<&'a LetBinding>, LetTail<'a>) {
     let mut segment = Vec::new();
     let mut names = std::collections::HashSet::new();
@@ -2452,9 +2655,23 @@ fn collect_let_segment<'a>(
     }
     let mut tail = body;
     loop {
-        let Expr::ELet(next, next_body, _) = tail else {
+        let Expr::ELet(next, next_body, next_span) = tail else {
             return (segment, LetTail::Expr(tail));
         };
+        let previous_end = segment.last().unwrap().value.span().end;
+        let split = next
+            .iter()
+            .position(|binding| names.contains(binding.name.as_str()));
+        let split_joint_commented = split.is_some_and(|index| {
+            index > 0 && commented(next[index - 1].value.span().end, next[index].span.start)
+        });
+        if next.is_empty()
+            || commented(previous_end, next[0].span.start)
+            || split_joint_commented
+            || commented(next_body.span().end, next_span.end)
+        {
+            return (segment, LetTail::Expr(tail));
+        }
         for (index, binding) in next.iter().enumerate() {
             if !names.insert(binding.name.as_str()) {
                 return (segment, LetTail::Group(&next[index..], next_body));

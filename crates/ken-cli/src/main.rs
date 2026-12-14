@@ -457,50 +457,136 @@ fn format_files(args: &[OsString]) {
 
     let mut failed = false;
     for path in paths {
-        let source = match std::fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(error) => {
-                emit_cli_error(CliError::FmtPathRead(PathBuf::from(path), error));
-                failed = true;
-                continue;
-            }
-        };
-        let formatted = if path.ends_with(".ken.md") {
-            ken_elaborator::format_ken_md(&source)
-        } else if path.ends_with(".ken") {
-            ken_elaborator::layout::format_ken(&source)
-        } else {
-            emit_cli_error(CliError::FmtUnsupportedPath(PathBuf::from(path)));
-            failed = true;
-            continue;
-        };
-        let formatted = match formatted {
-            Ok(formatted) => formatted,
-            Err(error) => {
-                emit_coded_error(
-                    error.code(),
-                    format_args!("ken fmt: formatting error in '{path}': {error:?}"),
-                );
-                failed = true;
-                continue;
-            }
-        };
-
-        if check {
-            if formatted != source {
-                emit_cli_error(CliError::FmtNonCanonical(PathBuf::from(path)));
-                failed = true;
-            }
-        } else if formatted != source {
-            if let Err(error) = std::fs::write(path, formatted) {
-                emit_cli_error(CliError::FmtPathWrite(PathBuf::from(path), error));
-                failed = true;
-            }
-        }
+        failed |= fmt_path(
+            path,
+            check,
+            ken_elaborator::layout::format_ken,
+            ken_elaborator::format_ken_md,
+        );
     }
 
     if failed {
         std::process::exit(1);
+    }
+}
+
+/// A formatter entry: unit source in, formatted source or a refusal out.
+type FormatEntry = fn(&str) -> Result<String, ken_elaborator::ElabError>;
+
+/// Format or check one `ken fmt` path, reporting any failure on stderr.
+/// `format_unit` formats a `.ken` file and `format_literate` a `.ken.md`
+/// file; a refusal writes nothing. Returns whether the path failed.
+fn fmt_path(
+    path: &str,
+    check: bool,
+    format_unit: FormatEntry,
+    format_literate: FormatEntry,
+) -> bool {
+    let source = match std::fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) => {
+            emit_cli_error(CliError::FmtPathRead(PathBuf::from(path), error));
+            return true;
+        }
+    };
+    let formatted = if path.ends_with(".ken.md") {
+        format_literate(&source)
+    } else if path.ends_with(".ken") {
+        format_unit(&source)
+    } else {
+        emit_cli_error(CliError::FmtUnsupportedPath(PathBuf::from(path)));
+        return true;
+    };
+    let formatted = match formatted {
+        Ok(formatted) => formatted,
+        Err(error) => {
+            emit_coded_error(
+                error.code(),
+                format_args!("ken fmt: formatting error in '{path}': {error:?}"),
+            );
+            return true;
+        }
+    };
+
+    let mut failed = false;
+    if check {
+        if formatted != source {
+            emit_cli_error(CliError::FmtNonCanonical(PathBuf::from(path)));
+            failed = true;
+        }
+    } else if formatted != source {
+        if let Err(error) = std::fs::write(path, formatted) {
+            emit_cli_error(CliError::FmtPathWrite(PathBuf::from(path), error));
+            failed = true;
+        }
+    }
+    failed
+}
+
+#[cfg(test)]
+mod fmt_path_tests {
+    use ken_elaborator::{ElabError, Span};
+
+    use super::*;
+
+    fn refuses(_: &str) -> Result<String, ElabError> {
+        Err(ElabError::FormatterCommentLoss {
+            comment: "{- n -}".to_owned(),
+            span: Span::new(0, 7),
+        })
+    }
+
+    fn rewrites(_: &str) -> Result<String, ElabError> {
+        Ok("const a : T = b\n".to_owned())
+    }
+
+    /// A comment-guard refusal at either formatter entry fails the path and
+    /// writes nothing.
+    ///
+    /// Promise class: durable invariant. MEASURED: with a formatter entry
+    /// that returns `FormatterCommentLoss`, `fmt_path` returns failure for a
+    /// `.ken` and a `.ken.md` file and both files keep their bytes; with an
+    /// entry that returns a rewrite, the same files are written, so each
+    /// entry is the one dispatched for its extension. CLAIMED: `ken fmt`
+    /// never writes a refused unit. GAP: the refusal is injected through the
+    /// entry parameters rather than produced by the formatter, and the
+    /// subprocess's stderr line (code E0090) is not exercised; the E0090
+    /// identity is pinned by the elaborator's code mapping.
+    #[test]
+    fn a_refused_unit_fails_the_path_and_writes_nothing_at_both_entries() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let original = "const a : T =\n  wrap (λx. {- n -} x)\n";
+        let unit = dir.path().join("unit.ken");
+        let literate = dir.path().join("doc.ken.md");
+        let document = format!("Prose.\n\n```ken\n{original}```\n");
+        for check in [false, true] {
+            std::fs::write(&unit, original).expect("write unit");
+            std::fs::write(&literate, &document).expect("write document");
+            let unit_path = unit.to_str().expect("utf-8 path");
+            let literate_path = literate.to_str().expect("utf-8 path");
+            assert!(
+                fmt_path(unit_path, check, refuses, rewrites),
+                "unit refused, check {check}"
+            );
+            assert!(
+                fmt_path(literate_path, check, rewrites, refuses),
+                "document refused, check {check}"
+            );
+            assert_eq!(std::fs::read_to_string(&unit).expect("read"), original);
+            assert_eq!(std::fs::read_to_string(&literate).expect("read"), document);
+        }
+        let unit_path = unit.to_str().expect("utf-8 path");
+        let literate_path = literate.to_str().expect("utf-8 path");
+        assert!(!fmt_path(unit_path, false, rewrites, refuses));
+        assert!(!fmt_path(literate_path, false, refuses, rewrites));
+        assert_eq!(
+            std::fs::read_to_string(&unit).expect("read"),
+            "const a : T = b\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&literate).expect("read"),
+            "const a : T = b\n"
+        );
     }
 }
 
