@@ -1,7 +1,7 @@
 ---
 id: LANG-KENFMT-PAREN-GAP-COMMENT-LOSS
 title: "ken fmt deletes a comment that sits just inside the parentheses of a parenthesized application, because with_source_parens peels the source parens and re-wraps the doc without asking for comments in the two gaps it peels, and the output is not a fixed point. Keep those comments and add a generated, comment-bearing oracle so that no comment position the corpus lacks can lose a comment unseen"
-status: ready
+status: merged
 owner: foundation
 size: M
 tier: T2
