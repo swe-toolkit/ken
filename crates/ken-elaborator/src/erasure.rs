@@ -2500,8 +2500,9 @@ impl NativeJoinPlanCollector {
     /// [0] keyed by the callable's own symbol, carrying its codomain head's
     /// kind. Minted only for Int, Bool and StructuralNat heads. ExitCode is
     /// never minted here, so the distinguished root's ExitCode site stays the
-    /// unique root authority; every other head mints nothing and the callable
-    /// keeps riding the root site as an opaque word.
+    /// unique root authority; every other decided head mints nothing and the
+    /// callable keeps riding the root site as an opaque word. A head the
+    /// answer-head reducer does not decide is refused, never left to ride it.
     fn record_invocation_return(
         &mut self,
         owner: &StableSymbol,
@@ -2545,8 +2546,19 @@ impl NativeJoinPlanCollector {
             Some(checked_core::CheckedTypeWhnfHead::Symbol(symbol)) => symbol,
             // A codomain variable's answer is a property of each call, not of the
             // declaration; this producer keys one site per declaration.
+            // A known non-scalar head (Pi, sort, unapplied lambda) mints nothing
+            // and rides the root site as an opaque word.
             Some(checked_core::CheckedTypeWhnfHead::Variable)
-            | Some(checked_core::CheckedTypeWhnfHead::Other) => return Ok(()),
+            | Some(checked_core::CheckedTypeWhnfHead::NonScalar) => return Ok(()),
+            // An undecided head (a stuck match, or a form the reducer does not
+            // reduce) may be scalar; riding the root site would trap at exit.
+            Some(checked_core::CheckedTypeWhnfHead::Undecided) => {
+                return Err(expression_lowering_error(
+                    owner,
+                    "native_join_plan_answer_undecided",
+                    "callable codomain head is not decided by the answer-head reducer (for example a stuck match); its answer kind is unresolved",
+                ));
+            }
             None => {
                 return Err(expression_lowering_error(
                     owner,
