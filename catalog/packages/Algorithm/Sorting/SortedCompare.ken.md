@@ -1615,9 +1615,9 @@ package depends on neither of them, so it states its own.
 
 ## Trust & derivation
 
-1. **Spec and WP.** Spec §3.10,
-   [Comparing two sorted inputs](../../../../spec/50-stdlib/57-collections-and-views.md#310-comparing-two-sorted-inputs);
-   built by `CAT-SORTING-SORTED-COMPARE`. The conformance seed is
+1. **Spec.** Spec §3.10,
+   [Comparing two sorted inputs](../../../../spec/50-stdlib/57-collections-and-views.md#310-comparing-two-sorted-inputs).
+   The conformance seed is
    [`seed-sorted-compare.md`](../../../../conformance/stdlib/collections/seed-sorted-compare.md).
 2. **Public API.** `Compared` with `FirstOnly`, `SecondOnly` and `InBoth`;
    `sorted_compare`, `compared_first`, `compared_second`, `compared_common` and
@@ -1650,13 +1650,13 @@ package depends on neither of them, so it states its own.
    `none_before`. `sorted_compare_sorted` rests on `sorted_values_from`,
    `sorted_values_step`, `values_start_after` and `starts_after_chain`. The
    step lemmas serve all three.
-7. **Consumers.** The coreutils `comm` client, comparing lines by
-   `bytes_ord_leq`.
-8. **Validation.**
-   `crates/ken-elaborator/tests/cat_sorting_sorted_compare.rs` checks the
-   trust identity set and that every owned declaration is a checked
-   definition, runs the seed's accepted case and its refused twin at the
-   closing `Refl`, checks the three laws at their stated types through open
-   clients, and shows that holding the second cursor on a common row leaves
-   the recovery law refused and that emitting a common row as first-only
-   leaves the common-count law refused.
+7. **Consumers.** Written for a coreutils-style `comm` client that compares
+   lines by `bytes_ord_leq`.
+8. **Validation.** The package's acceptance tests check that loading it
+   leaves the `trusted_base()` identity set unchanged and that every
+   declaration it owns is a checked definition. They run the seed's accepted
+   case as written and refuse its twin at the closing `Refl`, and they check
+   the three laws at their stated types. Mutation controls show that holding
+   the second cursor on a common row leaves the recovery law refused, and
+   that emitting a common row as first-only leaves the common-count law
+   refused.
