@@ -635,6 +635,139 @@ The catalog child must prove these laws without adding a trusted identity,
 byte primitive or class. The comparison and laws are generic; they do not
 inspect byte representations.
 
+### 3.11 Joining two sorted inputs on a key
+
+`Algorithm.Sorting.MergeJoin` supplies the sorted walk for joining records
+on a key. Its catalog home is
+`catalog/packages/Algorithm/Sorting/MergeJoin.ken.md`. It imports
+`Compared`, `FirstOnly`, `SecondOnly`, `InBoth` and `compared_common` from
+`Algorithm.Sorting.SortedCompare` (§3.10), with no dependency on `MergeSort`
+or `Dedup`.
+
+A join row is a `Compared a`, not a new type. `InBoth x y` retains the
+first-input record `x` and the second-input record `y`. The §3.10
+projections `compared_first` and `compared_second` do not in general recover
+the inputs from a join: a record with `k` partners occurs `k` times. The
+join's single-side projections instead select just the unpaired rows.
+The public signatures omit their bodies.
+
+```ken
+pub fn merge_join (a : Type) (le : a → a → Bool)
+    (xs : List a) (ys : List a) : List (Compared a)
+
+pub fn compared_first_only (a : Type) (rows : List (Compared a)) : List a
+pub fn compared_second_only (a : Type) (rows : List (Compared a)) : List a
+pub fn compared_keys_agree (a : Type) (le : a → a → Bool) (row : Compared a) : Bool
+pub fn no_equivalent_in (a : Type) (le : a → a → Bool) (others : List a) (x : a) : Bool
+```
+
+- `compared_first_only` takes `x` only from `FirstOnly x`;
+  `compared_second_only` takes `y` only from `SecondOnly y`. Both preserve
+  row order.
+- `compared_keys_agree a le row` is `eq_from_ord a le x y` on `InBoth x y`
+  and `True` on either single-side row.
+- `no_equivalent_in a le others x` is
+  `leq_nat (count a (eq_from_ord a le) x others) Zero`, true exactly when
+  the count is zero.
+
+The walk does not check or repair sortedness. Use §3.10's continuation
+pattern: the outer walk descends on the first list. When `xs` is empty,
+`merge_join` emits a `SecondOnly` row for each value of `ys`, in order.
+For `Cons x xt`, it calls `join_into a le x xt (merge_join a le xt) ys`.
+The argument `rest : List a → List (Compared a)` to the private
+`join_into` is the walk for the first tail `xt`.
+
+| Second input and test | Rows | Continue with |
+| --- | --- | --- |
+| `Nil` | `FirstOnly x` | `rest (Nil a)` |
+| `Cons y yt`, `le x y = False` | `SecondOnly y` | `join_into a le x xt rest yt` |
+| `Cons y yt`, `le x y = True`, `le y x = False` | `FirstOnly x` | `rest (Cons a y yt)` |
+| `Cons y yt`, `le x y = True`, `le y x = True` | One `InBoth x y'` per record `y'` in the leading run satisfying `eq_from_ord a le x y'`, in order | `rest next` |
+
+In the common case, a non-recursive lookahead on `xt` chooses `next`. If
+`xt` begins with `x2` and `eq_from_ord a le x x2 = True`, keep the current
+second list `Cons a y yt` so the run pairs again with `x2`. Otherwise
+(`xt` is empty or its head fails that test), drop the leading equivalent
+run before continuing. Already paired second-input records then do not
+resurface as `SecondOnly` rows. For sorted inputs under a transitive
+comparator, each first-input record of a matching run is paired with
+all second-input records of that run, in their order, before moving on to
+the next first-input record.
+
+Use two private helpers for the run: one drops the leading equivalent
+run, and the fused `join_run a le x ys after` emits its `InBoth` rows
+followed by `after` (the result of `rest next`), without list append.
+Both stop at the first failed equivalence test or the end of the list,
+and recurse only on the second tail. The inner walk likewise recurses
+only on the second tail. Even when lookahead keeps the second cursor,
+calling `rest` proceeds on the first tail. Each recursive definition
+therefore descends structurally on one list. In the catalog source, lead
+with `merge_join` and the laws, then the projections and predicates,
+then the private helpers.
+
+#### Completion laws
+
+Exactly these three public theorems are required. Reuse `is_sorted`,
+`eq_from_ord`, `count` and `filter` from `Data.Collections.Derived`, `mul`
+from `Data.Numeric.Nat.Arithmetic`, `leq_nat` from
+`Core.Classes.LawfulClasses`, `And` from `Core.Logic.Conjunction` and
+`compared_common` from `Algorithm.Sorting.SortedCompare`. Transitivity
+has the same type as in §3.10. No law requires totality.
+
+```ken
+pub theorem merge_join_sound
+      (a : Type) (le : a → a → Bool) (xs : List a) (ys : List a)
+    : Equal (List (Compared a))
+        (filter (Compared a) (compared_keys_agree a le) (merge_join a le xs ys))
+        (merge_join a le xs ys)
+
+pub theorem merge_join_count
+      (a : Type) (le : a → a → Bool)
+      (transitive : (x : a) → (y : a) → (z : a)
+        → Equal Bool (le x y) True → Equal Bool (le y z) True → Equal Bool (le x z) True)
+      (xs : List a) (ys : List a)
+      (sx : is_sorted a le xs) (sy : is_sorted a le ys) (v : a)
+    : Equal Nat
+        (count a (eq_from_ord a le) v (compared_common a (merge_join a le xs ys)))
+        (mul (count a (eq_from_ord a le) v xs) (count a (eq_from_ord a le) v ys))
+
+pub theorem merge_join_unpaired
+      (a : Type) (le : a → a → Bool)
+      (transitive : (x : a) → (y : a) → (z : a)
+        → Equal Bool (le x y) True → Equal Bool (le y z) True → Equal Bool (le x z) True)
+      (xs : List a) (ys : List a)
+      (sx : is_sorted a le xs) (sy : is_sorted a le ys)
+    : And
+        (Equal (List a) (compared_first_only a (merge_join a le xs ys))
+          (filter a (no_equivalent_in a le ys) xs))
+        (Equal (List a) (compared_second_only a (merge_join a le xs ys))
+          (filter a (no_equivalent_in a le xs) ys))
+```
+
+- `merge_join_sound` lets a client rely on every joined row's keys
+  agreeing, even on unsorted inputs. Only the run test emits `InBoth`,
+  and both single-side variants pass the filter. There is no sortedness
+  or comparator-law premise.
+- `merge_join_count` lets a client compute the joined multiplicity of a
+  key by multiplying its two input counts. Sortedness and transitivity
+  make equivalent occurrences contiguous. The lookahead keeps the
+  second run for each equivalent first record and drops it after the last.
+  A failed `le y x` rules out a match for `x` at `y` and, by transitivity
+  with the second list's order, at any later second record. A failed
+  `le x y` likewise rules out a match for `y` at `x` or any later first
+  record.
+- `merge_join_unpaired` gives the client each side's unmatched records
+  in input order, with duplicates preserved. The same failed tests rule
+  out partners still ahead. Once a paired run is dropped, the first walk
+  has reached its last equivalent record: under sortedness and
+  transitivity no later first record can match that run. The last run
+  also drops when the first tail is empty, so paired second records are
+  not emitted in the trailing `SecondOnly` rows.
+
+The catalog child must prove these laws without adding a trusted identity,
+byte primitive or class. The generic walk and laws do not inspect byte
+representations.
+
 ## 4. D3 — The view abstraction
 
 ### 4.1 Fork C — the name: family `view`, flagship `lens`
