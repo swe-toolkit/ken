@@ -1680,6 +1680,9 @@ pub(in crate::cranelift_backend) struct WorkerTargets {
     /// their own function. They share a body origin with the raw worker, so
     /// an emission selects them by its own specialization, never by origin.
     specialized: BTreeMap<PredeclaredFunctionId, ResolvedUnitTarget>,
+    /// The executable capturing-closure workers by their specialization, each
+    /// naming its entry in `specialized`. The key a closure value carries.
+    specialized_workers: BTreeMap<ClosureArgumentSpecializationId, PredeclaredFunctionId>,
     /// Template contracts of capturing-closure workers of closure-argument
     /// specializations, executable or not, by function.
     specialized_templates: BTreeMap<PredeclaredFunctionId, WorkerTemplate>,
@@ -1781,6 +1784,45 @@ impl WorkerTargets {
                 )
             })
             .collect()
+    }
+
+    /// Declare every executable capturing-closure worker into one generated
+    /// function, keyed by the worker (Architect evt_4nbwj150b7532, 3d), the
+    /// way [`Self::override_specialized_in_func`] declares one. Every function
+    /// gets every worker, as [`Self::declare_in_func`] gives it every raw
+    /// worker, because a closure value naming a worker can be called in any
+    /// emission it reaches. A worker whose body is template-only or
+    /// fusion-owned has no `Function` and is absent; an emission that
+    /// constructs one keeps `closure_argument_worker_disposition_refusal`.
+    pub(in crate::cranelift_backend) fn declare_capturing_workers_in_func<M: Module>(
+        &self,
+        plan: &StaticTransitionPlan<'_>,
+        module: &mut M,
+        func: &mut Function,
+    ) -> Result<BTreeMap<ClosureArgumentSpecializationId, DeclaredUnitCall>, CraneliftBackendError> {
+        let mut calls = BTreeMap::new();
+        for (worker, function) in &self.specialized_workers {
+            if plan.closure_argument_function(*worker)? != *function {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "a capturing closure worker's declared function disagrees with its descriptor"
+                        .to_string()));
+            }
+            let target = self.specialized.get(function).ok_or_else(|| backend_module(
+                LoweringCause::PlannerInvariant,
+                "a capturing closure worker has no declared function".to_string(),
+            ))?;
+            calls.insert(*worker, DeclaredUnitCall {
+                function: module.declare_func_in_func(target.function, func),
+                frame_owner: Some(PendingVisFrameOwner::Unit(target.callee)),
+                origin: target.origin,
+                call_site_origin: target.call_site_origin,
+                header: target.header,
+                slots: target.slots.clone(),
+                offsets: target.offsets.clone(),
+                result_contract: None,
+            });
+        }
+        Ok(calls)
     }
 
     /// Replace the raw worker of each capturing closure an emission of a
@@ -1974,6 +2016,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     }
     let mut by_origin: BTreeMap<StaticOriginId, ResolvedUnitTarget> = BTreeMap::new();
     let mut specialized = BTreeMap::new();
+    let mut specialized_workers = BTreeMap::new();
     for unit in plan.executable_units()? {
         let capturing_worker = match unit.definition() {
             AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => {
@@ -1982,9 +2025,9 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
                 {
                     continue;
                 }
-                true
+                Some(specialization)
             }
-            _ => false,
+            _ => None,
         };
         let function = bundle.function(unit.function()).ok_or_else(|| {
             backend_module(
@@ -2011,7 +2054,11 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
             slots: unit.slots().to_vec(),
             offsets,
         };
-        if capturing_worker {
+        if let Some(worker) = capturing_worker {
+            if specialized_workers.insert(worker, unit.function()).is_some() {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "two executable units claim one capturing closure worker".to_string()));
+            }
             specialized.insert(unit.function(), target);
             continue;
         }
@@ -2026,6 +2073,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
         by_origin,
         templates,
         specialized,
+        specialized_workers,
         specialized_templates,
     })
 }
@@ -5948,6 +5996,11 @@ pub(super) fn stage_static_response_owner_bodies<M: Module>(
         }
         function_local.worker_calls = worker_targets.declare_in_func(module, &mut func);
         function_local.raw_worker_calls = function_local.worker_calls.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
         let expected_context_target =
             bundle.context(emission.owner.k_context()).ok_or_else(|| {
@@ -7161,6 +7214,11 @@ pub(super) fn stage_continuation_bodies<M: Module>(
         // rewrites `worker_calls`. This is the only point at which the raw
         // callee for a retargeted body is still in hand.
         function_local.raw_worker_calls = declared_workers.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
         function_local.context_calls = declare_context_calls_in_func(
             module,
@@ -7874,6 +7932,11 @@ pub(super) fn stage_continuation_context_bodies<M: Module>(
         // route must resolve from ITS OWN table in every function, or the
         // resolution silently depends on which function it runs in.
         function_local.raw_worker_calls = function_local.worker_calls.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
         function_local.context_calls = declare_context_calls_in_func(
             module,
@@ -8682,6 +8745,11 @@ pub(super) fn define_static_continuation_fusion_bodies<M: Module>(
         // generated function: the raw route must resolve from its own table here,
         // or resolution silently depends on which function it runs in.
         function_local.raw_worker_calls = function_local.worker_calls.clone();
+        // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+        // keyed by the worker a closure value names.
+        function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+            &compiler.static_transition_plan, module, &mut func,
+        )?;
         function_local.worker_templates = worker_targets.templates().clone();
         function_local.context_calls = declare_context_calls_in_func(
             module,
@@ -11922,6 +11990,11 @@ fn define_unit_body<M: Module>(
     // `D6b` -- an ordinary unit body performs no retarget, so the two tables
     // agree. Populated anyway, for the same reason as the context body above.
     function_local.raw_worker_calls = function_local.worker_calls.clone();
+    // Architect evt_4nbwj150b7532, 3d: every executable capturing worker,
+    // keyed by the worker a closure value names.
+    function_local.capturing_worker_calls = worker_targets.declare_capturing_workers_in_func(
+        &compiler.static_transition_plan, module, &mut func,
+    )?;
     // `D5a` checkpoint 1: the raw template contracts, beside the call targets
     // and deliberately not derived from them.
     function_local.worker_templates = worker_targets.templates().clone();

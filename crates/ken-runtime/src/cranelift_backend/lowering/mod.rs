@@ -434,6 +434,7 @@ pub(in crate::cranelift_backend) use crate::{
 // (Architect `evt_8vhe6rd6r80c`; the landed §10.3 line said support -> surface
 // only, which these four imports and two production bodies refute.)
 pub(in crate::cranelift_backend) use super::compiled::{CompiledModule, ResultDecoder};
+pub(in crate::cranelift_backend) use super::planning::ClosureArgumentSpecializationId;
 #[cfg(any(test, feature = "r3-4b-observation"))]
 pub(in crate::cranelift_backend) use super::planning::{
     StaticContinuationFusionDescriptor, StaticContinuationFusionKey, StaticContinuationFusionPlan,
@@ -1233,6 +1234,7 @@ impl ArtifactHelpers<'_> {
             unit_calls: BTreeMap::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
+            capturing_worker_calls: BTreeMap::new(),
             worker_templates: BTreeMap::new(),
             context_calls: BTreeMap::new(),
             static_response_owner: None,
@@ -1493,6 +1495,14 @@ struct FunctionLocalRefs {
     /// a fallback would silently route a raw call through a generated context
     /// whose ABI expects a capture suffix this caller does not supply.
     raw_worker_calls: BTreeMap<StaticOriginId, units::DeclaredUnitCall>,
+    /// This function's own call targets for every executable capturing-closure
+    /// worker of a closure-argument specialization, keyed by the worker
+    /// (Architect evt_4nbwj150b7532, 3d). A `Lowered::Closure` whose `worker`
+    /// is `Some(W)` is called only through this table: such a value can reach
+    /// an emission whose override table does not map its body to `W`, and the
+    /// body-keyed tables would then name the raw worker. A miss is a planner
+    /// invariant, never a fallback to the body.
+    capturing_worker_calls: BTreeMap<ClosureArgumentSpecializationId, units::DeclaredUnitCall>,
     /// **`RT-DECL-CLOSURE-PORT` `D5a` checkpoint 1** -- the RAW descriptor
     /// contract for every worker body, executable or template-only.
     ///
@@ -4358,6 +4368,15 @@ enum Lowered {
         /// closure. This is environment authority, not body identity; `body`
         /// remains the sole code identity and the word carries no runtime tag.
         boundary_environment: Option<AggregateOccurrenceId>,
+        /// The capturing-closure worker this capsule's code is, when the
+        /// emission that built it constructs `body` as a closure-argument
+        /// capturing worker (Architect evt_4nbwj150b7532, 3b). `None` is the
+        /// ordinary body-keyed dispatch. `Some(W)` is called only through the
+        /// function's `capturing_worker_calls[W]`, never through `body`, so a
+        /// receiving emission whose override table lacks `W` still reaches it.
+        /// `captures` is then `W`'s ABI: the dynamic captures, then each
+        /// static argument's run.
+        worker: Option<ClosureArgumentSpecializationId>,
     },
     DeclarationClosure {
         /// **`RT-DECL-CLOSURE-PORT` `D4` — the planner-issued
@@ -8619,7 +8638,7 @@ impl<'a> Lowering<'a> {
             ));
         };
         let LoweringOperand::Specialized(Lowered::Closure {
-            captures, params, body, ..
+            captures, params, body, worker: None, ..
         }) = &lowered[1] else {
             return Err(backend_module(LoweringCause::PlannerInvariant,
                 "a pending-Vis K is not its planned lexical closure".to_string(),
@@ -14600,10 +14619,12 @@ impl<'a> Lowering<'a> {
                 LoweringOperand::Specialized(Lowered::Closure {
                     body,
                     boundary_environment,
+                    worker,
                     ..
                 }) => Self::refuse_unrouted_boundary_environment(
                     boundary_environment.is_some(),
                 )
+                .and_then(|()| Self::refuse_unrouted_closure_worker(*worker))
                 .map(|()| Some(RecursiveUnitBodySelection::Exact(*body))),
                 LoweringOperand::Specialized(_) | LoweringOperand::Carried(_)
                 | LoweringOperand::Residual(_) => Ok(None),

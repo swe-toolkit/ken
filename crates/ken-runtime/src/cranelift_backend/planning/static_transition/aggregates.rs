@@ -346,6 +346,11 @@ pub(in crate::cranelift_backend) struct BoundaryClosureEnvironment {
     /// The capture words of the closure value the seat constructs under the
     /// owner ([`StaticTransitionPlan::closure_capture_words`]).
     capture_words: Vec<super::continuations::ClosureCaptureWord>,
+    /// The capturing-closure worker whose ABI `capture_words` is, derived
+    /// with them ([`StaticTransitionPlan::closure_capture_words_and_worker`]).
+    /// A closure reconstructed from this environment names it as its code.
+    /// `None` for every closure without a static capture run.
+    worker: Option<super::closure_arguments::ClosureArgumentSpecializationId>,
     record: AggregateOccurrenceId,
 }
 
@@ -368,6 +373,12 @@ impl BoundaryClosureEnvironment {
 
     pub(in crate::cranelift_backend) fn capture_words(&self) -> &[super::continuations::ClosureCaptureWord] {
         &self.capture_words
+    }
+
+    pub(in crate::cranelift_backend) fn worker(
+        &self,
+    ) -> Option<super::closure_arguments::ClosureArgumentSpecializationId> {
+        self.worker
     }
 
     pub(in crate::cranelift_backend) fn record(&self) -> AggregateOccurrenceId {
@@ -4852,7 +4863,7 @@ impl StaticTransitionPlan<'_> {
         };
         let _ = captures;
         let body_origin = self.semantic.child_origin(seat, 0)?;
-        let capture_words = self.closure_capture_words(owner, seat)?;
+        let (worker, capture_words) = self.closure_capture_words_and_worker(owner, seat)?;
         if record.shape != PlannedAggregateShape::Constructor
             || record.children.len() != capture_words.len()
             || record
@@ -4882,6 +4893,7 @@ impl StaticTransitionPlan<'_> {
             body_origin,
             params: params.clone(),
             capture_words,
+            worker,
             record: record.id,
         }))
     }

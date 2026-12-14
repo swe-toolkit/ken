@@ -167,6 +167,7 @@ fn run_checked_bounded_nat_fixture(
             unit_calls: BTreeMap::new(),
             worker_calls: BTreeMap::new(),
             raw_worker_calls: BTreeMap::new(),
+            capturing_worker_calls: BTreeMap::new(),
             continuation_calls: BTreeMap::new(),
             continuation_emissions: BTreeMap::new(),
             checked_ih_transport_emissions: Vec::new(),
