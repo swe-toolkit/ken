@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-N0003-FORWARDING-BIND-FROM-CHECKED-PROGRAM
 title: "A checked public-surface program reaches the N0003 compiler-bug refusal 'fold is not a forwarding bind' in the native static transition planner. N0003 is documented as reachable only from hand-built input. Make the program get a typed unsupported refusal or a supported route"
-status: ready
+status: merged
 owner: language
 size: S
 tier: T2

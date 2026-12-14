@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP
 title: "After SPECIALIZATION-LOWERING, line_service refuses at pending.admission_units when more than one closure-argument copy owns a selected pending call. Own pending admission units per specialization"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
@@ -48,3 +48,25 @@ closure-argument copy, and reaches native lowering past that family.
 - The re-key needs a new value representation.
 - line_service's next first error is in this family or in a family
   SPECIALIZATION-LOWERING closed.
+
+## Scope extended (Architect AC-0 `evt_107hv7m9hgg21`, binding)
+
+The fix is the selected-pending plane, keyed on `(ContinuationEmissionOwner,
+producer)`. Scope covers its five readers: `pending.admission_units`
+(:311), `pending.owner_leaves` (:513), `pending.vis_rows` (:769),
+`pending.selected_pending_calls` (`closure_arguments.rs:1544`) and
+`pending.vis_settlements` (`returned_vis.rs:456`). D0-a/b/c come first;
+the D0 stops return to the Architect. AC-1 and AC-2 as refined in the
+ruling: positive per-owner admissions (2 on TWO_SPECIALIZATION_BRACKET),
+two distinct mutations. Re-anchored on CASL r2 `8ead06601`.
+
+## Respin onto C4 (Steward, 2026-12-14)
+
+Candidate `06a021e4d` was approved, then withdrawn: it conflicts with C4
+`417b4e76b` in `cat_rt_native_closure_argument_plan_ownership.rs`. It is
+respun onto C4 and re-approved before routing. As built it also covers a
+sixth reader, `shares_emission_root` (:325), with AC-2c/2d. Residuals:
+dead synthesized records at `returned_vis.rs:446`, and a latent seventh
+reader, `selected_pending_response_at_vis`. On the combined tip, both
+line_service rows (network_service :431, plan_ownership :385/:468) pin
+the newly measured first error (Architect `evt_1eaz1wahbzn16`).

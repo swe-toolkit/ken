@@ -75,3 +75,6 @@ SYMPTOM INVENTORY
    (Predeclared(6) at CA1's seat 966) — keyed on the source declaration owner
    instead of the specialization root (evt_g8psk81hxwcr)
 ```
+
+As built: symptom 2 was retired by `8ca854ba6`. The live boundary is C4's
+`closure_arguments.rs:1312`.

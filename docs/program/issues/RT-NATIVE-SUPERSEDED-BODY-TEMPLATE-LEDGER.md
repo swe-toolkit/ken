@@ -6,7 +6,7 @@ owner: runtime
 size: M
 tier: T1
 gate: architect
-depends_on: [RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING]
+depends_on: [RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING, RT-NATIVE-CLOSURE-ARGUMENT-WORKER-DISPOSITION]
 blocks: [LINUX-ABI-EXIT-SERVICE-SUPERVISOR]
 github: null
 origin: "Architect ruling evt_6x14nbkagdkqp on CASL WIP 31d2641d1 (runtime report evt_2jze1gcssn6ve, thr_7ck71nt8tgprv): slice (b). Steward-framed, 2026-12-12."
@@ -50,3 +50,10 @@ superseded body.
 - Representing the template needs a new value representation.
 - The fix changes `body_dispositions` or executability for any body
   other than a template-only superseded body.
+
+## Re-sequenced behind C4 (Architect AC-0 `evt_s6c3ygbxw7wy`)
+
+The ledger wall stands, but supervisor stops first at C4
+(`RT-NATIVE-CLOSURE-ARGUMENT-WORKER-DISPOSITION`). AC-0/D0 is ruled
+against C4's installer, and the build base is the PENDING-ADMISSION
+respin onto C4.

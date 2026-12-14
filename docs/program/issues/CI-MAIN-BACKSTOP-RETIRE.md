@@ -1,11 +1,11 @@
 ---
 id: CI-MAIN-BACKSTOP-RETIRE
 title: "Stop running CI on pushes to main; PR runs are the only CI"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2
-gate: architect
+gate: none
 depends_on: []
 blocks: []
 github: null
@@ -46,12 +46,16 @@ stop and report the mismatch; do not build around it.
   exist:
   - `ci.yml:9-10`;
   - `scripts/ci-tested-merge.py:9`;
-  - `scripts/scripted-pr-automerge.sh:32`, `:642`, `:794` and `:1445`.
+  - `scripts/scripted-pr-automerge.sh:32`, `:642`, `:794` and `:1536-1537`
+    (`:1445` at `e69d368fd`).
 
 ## Scope
 
 Change only `.github/workflows/ci.yml`, the two backstop scripts (delete them),
-and the stale comment lines named above.
+the stale comment lines named above, and the dead `backstop-covered` branch in
+`scripts/ci_group_selection.py:320-323` (delete it and dedent its `else` body;
+Steward scope amendment `evt_y99rxcamenz3`). Review route: QA, leader Decision,
+Steward; no Architect review (`COORDINATION.md §8a`, scripts and workflow only).
 
 Do not move:
 - the `pull_request` job graph, the classifier, or scoped-run selection;
