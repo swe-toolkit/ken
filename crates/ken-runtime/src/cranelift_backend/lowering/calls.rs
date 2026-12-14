@@ -2389,10 +2389,7 @@ impl<'a> Lowering<'a> {
                     // must notice a real call that no entry accounts for.
                     return Ok(operand);
                 }
-                let owner = self.defining_unit.ok_or_else(|| backend_module(
-                    LoweringCause::PlannerInvariant,
-                    "an emitted checked call has no defining unit".to_string(),
-                ))?;
+                let owner = self.checked_call_function()?;
                 let admitted_repeat = self.recursive_call_markers.take_repeat_admission(
                     self.defining_function_id,
                     (owner, call_template_id),

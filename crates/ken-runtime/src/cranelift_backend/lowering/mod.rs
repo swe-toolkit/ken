@@ -3746,12 +3746,10 @@ struct Lowering<'a> {
     /// is no population to close against.
     host_effect_seats: Option<effects::EffectSeatLedger>,
     /// **`RT-DECL-CLOSURE-PORT` `D5`** — the checked-call closeout ledger.
-    /// `None` outside the functionized unit-bundle pass, which is the only
-    /// place a checked call can reach a declaration-owned unit.
+    /// Opened by the functionized unit-bundle pass and taken at the artifact
+    /// closeout, after generated contexts have emitted their checked calls;
+    /// `None` outside that span.
     checked_call_ledger: Option<units::CheckedCallLedger>,
-    /// Carrier witnesses for calls removed at unit closeout, to be rechecked
-    /// after the remaining generated bodies have been lowered.
-    checked_call_unselected: BTreeMap<RecursiveCallKey, BTreeSet<StaticOriginId>>,
     /// The exact unit currently being defined, so `D3`'s owner check compares
     /// against a fact supplied independently of the token.
     defining_unit: Option<PredeclaredFunctionId>,
@@ -3772,7 +3770,11 @@ enum InvocationTemplateRef {
     SameSccCall(u64),
     ComputationalIHCall(u64),
 }
-type RecursiveCallKey = (PredeclaredFunctionId, u64);
+/// The checked recursive call obligation is owed by the emitted Function, not
+/// by the raw source owner. A template-only body lowered by N generated
+/// contexts owes N calls, one per context Function. `defining_unit` stays the
+/// raw owner (provenance, `D8o`) and is not this key.
+type RecursiveCallKey = (GraftedSpineFunctionScope, u64);
 
 /// Keep the planned/consumed key set across the whole lowering. Only keys
 /// with repeated emissions need a finished-function CFG proof.
@@ -3902,7 +3904,7 @@ mod recursive_call_marker_tests {
     use super::*;
 
     fn key() -> RecursiveCallKey {
-        (PredeclaredFunctionId::for_test(0), 5)
+        (GraftedSpineFunctionScope::Predeclared(PredeclaredFunctionId::for_test(0)), 5)
     }
 
     fn finishes_with_two_sites(connect: bool) -> Result<(), CraneliftBackendError> {
@@ -6522,6 +6524,15 @@ impl StaticWorkerFieldLedger {
 /// touch. The repair installs the binding; it does not widen what may consume
 /// one.
 impl Lowering<'_> {
+    /// The emitted Function a checked recursive call is owed by: the typed
+    /// generated-unit scope, never the raw `defining_unit` provenance.
+    fn checked_call_function(&self) -> Result<GraftedSpineFunctionScope, CraneliftBackendError> {
+        self.function_local.grafted_spine_scope.ok_or_else(|| backend_module(
+            LoweringCause::PlannerInvariant,
+            "a checked recursive call was lowered outside a typed generated-unit Function".to_string(),
+        ))
+    }
+
     fn bound_constructor_fields(
         &mut self,
         fields: &[ConstructorField],
@@ -13628,10 +13639,7 @@ impl<'a> Lowering<'a> {
                 "recursive invocation marker callee or arity is stale",
             ));
         }
-        let owner = self.defining_unit.ok_or_else(|| unsupported(
-            LoweringCause::PlannerInvariant, "OrientedSubcontinuationPlanV1",
-            "checked recursive invocation has no defining unit",
-        ))?;
+        let owner = self.checked_call_function()?;
         self.recursive_call_markers.record(
             (owner, call_template_id),
             self.defining_function_id.zip(builder.current_block()),
