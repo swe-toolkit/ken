@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING
 title: "After SCRA, line_service refuses at the closure-argument continuation-lowering family and supervisor at the producer-alternative-set family. Own the alternative sets per specialization and lower closure-argument specializations as their own units"
-status: ready
+status: merged
 owner: runtime
 size: L
 tier: T1

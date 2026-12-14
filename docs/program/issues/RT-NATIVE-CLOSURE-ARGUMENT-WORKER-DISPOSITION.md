@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-WORKER-DISPOSITION
 title: "After SPECIALIZATION-LOWERING, a one-specialization closure-argument program refuses at closure_argument_worker_disposition_refusal: a capturing-closure worker override has a ContinuationTemplate body disposition. Admit closure-argument workers on continuation templates so the CA unit reaches define_unit_body"
-status: active
+status: merged
 owner: language
 size: M
 tier: T1

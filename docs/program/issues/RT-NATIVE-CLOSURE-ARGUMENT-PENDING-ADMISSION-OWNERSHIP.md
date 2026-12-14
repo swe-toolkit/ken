@@ -84,3 +84,16 @@ at ledger open (`units.rs:2113`): 22 planned templates, 20
 represented, {32, 33} missing. The row is re-pinned under
 `RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER`, pending the Architect's
 owner ruling.
+
+Residual (Architect `evt_5rbvf6zy5aexp`, verbatim):
+
+PA-C4-SIBLING (equivalent mutant): admitting same-scope sibling roots for
+capturing-specialization queries is observationally equivalent to the approved
+predicate `root == id || root == scope_context(id)` at the validator, the
+override installer and the recorder, because overrides(S) ⊆
+overrides(scope_context(S)) (closure_arguments.rs:1027-1031, :2100-2124) and a
+body selected only under a sibling is uncovered for the scope declaration
+copy, which refuses first. Premise: the scope declaration copy is executable
+and validated before S. A plan where it is not, or the first consumer of a
+capturing specialization's template set read independently of the declaration
+copy's, makes the distinction observable and carries the per-root row.
