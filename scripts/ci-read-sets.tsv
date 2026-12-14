@@ -163,6 +163,7 @@ crates/ken-cli/tests/rt_native_function_capacity.rs	catalog/packages/	ken-cli::r
 crates/ken-cli/tests/rt_native_generated_context_bytes_to_list.rs	catalog/packages/	ken-cli::rt_native_generated_context_bytes_to_list
 crates/ken-cli/tests/rt_native_hostio_answer_member.rs	catalog/packages/	ken-cli::rt_native_hostio_answer_member
 crates/ken-cli/tests/rt_native_invocation_arena_cost.rs	catalog/packages/	ken-cli::rt_native_invocation_arena_cost
+crates/ken-cli/tests/rt_native_nat_recursion_hostio_coproduct.rs	catalog/packages/	ken-cli::rt_native_nat_recursion_hostio_coproduct
 crates/ken-cli/tests/rt_native_nested_constructor_subpattern.rs	catalog/packages/	ken-cli::rt_native_nested_constructor_subpattern
 crates/ken-cli/tests/rt_native_nested_inductive_recursion_trap.rs	catalog/packages/	ken-cli::rt_native_nested_inductive_recursion_trap
 crates/ken-cli/tests/rt_native_nested_match_bound_value.rs	catalog/packages/	ken-cli::rt_native_nested_match_bound_value
