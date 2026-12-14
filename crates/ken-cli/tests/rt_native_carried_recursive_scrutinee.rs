@@ -68,7 +68,10 @@ fn native_build(source: &str) -> (tempfile::TempDir, Output) {
     fs::write(root.path().join("main.ken"), source).unwrap();
     fs::write(root.path().join("profile.json"), PROFILE).unwrap();
     fs::create_dir(root.path().join("artifacts")).unwrap();
-    let built = ken(root.path(), &["native-build", "main.ken", "artifacts", "profile.json"]);
+    let built = ken(
+        root.path(),
+        &["native-build", "main.ken", "artifacts", "profile.json"],
+    );
     (root, built)
 }
 

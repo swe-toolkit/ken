@@ -2511,7 +2511,8 @@ impl NativeJoinPlanCollector {
         let type_error = |reason: String| {
             expression_lowering_error(owner, "native_join_plan_invocation_return", reason)
         };
-        let spelled = checked_core::checked_pi_codomain(checked_type, binders).map_err(type_error)?;
+        let spelled =
+            checked_core::checked_pi_codomain(checked_type, binders).map_err(type_error)?;
         // `keep` is ExitCode, a `data` former, so it never stops an unfolding;
         // it names the root authority's head, which this producer never mints.
         let Some(answer) = checked_core::checked_pi_codomain_through_aliases(
@@ -6556,11 +6557,11 @@ fn lower_transparent_declaration_with_plans(
     if parameter_count > 0 {
         if let Some(joins) = native_plans.joins.as_mut() {
             joins.record_invocation_return(
-            symbol,
-            &declaration.checked_type,
-            parameter_count,
-            semantic,
-        )?;
+                symbol,
+                &declaration.checked_type,
+                parameter_count,
+                semantic,
+            )?;
         }
     }
     let mut stack = vec![symbol.clone()];
