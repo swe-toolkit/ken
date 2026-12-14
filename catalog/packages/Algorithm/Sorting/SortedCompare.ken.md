@@ -72,7 +72,7 @@ pub fn sorted_compare
       (a : Type) (le : a → a → Bool) (xs : List a) (ys : List a)
     : List (Compared a) =
   match xs {
-    Nil ↦ second_only_rows a ys;
+    Nil ↦ map a (Compared a) (SecondOnly a) ys;
     Cons x xt ↦ compare_into a le x xt (sorted_compare a le xt) ys
   }
 ```
@@ -183,7 +183,7 @@ fn compare_into
       (ys : List a)
     : List (Compared a) =
   match ys {
-    Nil ↦ first_only_rows a (Cons a x xt);
+    Nil ↦ map a (Compared a) (FirstOnly a) (Cons a x xt);
     Cons y yt ↦
       match le x y {
         True ↦
@@ -242,22 +242,6 @@ pub fn compared_value (a : Type) (row : Compared a) : a =
     FirstOnly x ↦ x;
     SecondOnly y ↦ y;
     InBoth x y ↦ x
-  }
-```
-
-Two private helpers label the tail left over when one input is exhausted.
-
-```ken
-fn first_only_rows (a : Type) (xs : List a) : List (Compared a) =
-  match xs {
-    Nil ↦ Nil (Compared a);
-    Cons x xt ↦ Cons (Compared a) (FirstOnly a x) (first_only_rows a xt)
-  }
-
-fn second_only_rows (a : Type) (ys : List a) : List (Compared a) =
-  match ys {
-    Nil ↦ Nil (Compared a);
-    Cons y yt ↦ Cons (Compared a) (SecondOnly a y) (second_only_rows a yt)
   }
 ```
 
@@ -361,7 +345,7 @@ theorem recovers_first_step
       cong
         (List a)
         (List a)
-        (compared_first a (first_only_rows a xt))
+        (compared_first a (map a (Compared a) (FirstOnly a) xt))
         xt
         (Cons a x)
         (first_only_rows_first a xt);
@@ -489,7 +473,7 @@ theorem common_count_from
             cong
               (List a)
               Nat
-              (compared_common a (second_only_rows a ys))
+              (compared_common a (map a (Compared a) (SecondOnly a) ys))
               (Nil a)
               (count a (eq_from_ord a le) v)
               (second_only_rows_common a ys);
@@ -547,7 +531,7 @@ theorem common_count_step
         λsy.
           let
             hits = count a (eq_from_ord a le) v;
-            first_rows = first_only_rows a (Cons a x xt)
+            first_rows = map a (Compared a) (FirstOnly a) (Cons a x xt)
           in
             trans
               Nat
@@ -1015,7 +999,7 @@ theorem sorted_values_from
               sy
               (sym
                 (List a)
-                (map (Compared a) a (compared_value a) (second_only_rows a ys))
+                (map (Compared a) a (compared_value a) (map a (Compared a) (SecondOnly a) ys))
                 ys
                 (second_only_rows_values a ys));
     Cons x xt ↦
@@ -1079,7 +1063,11 @@ theorem sorted_values_step
             sx
             (sym
               (List a)
-              (map (Compared a) a (compared_value a) (first_only_rows a (Cons a x xt)))
+              (map
+                (Compared a)
+                a
+                (compared_value a)
+                (map a (Compared a) (FirstOnly a) (Cons a x xt)))
               (Cons a x xt)
               (first_only_rows_values a (Cons a x xt)));
     Cons y yt ↦
@@ -1221,14 +1209,14 @@ totality to reverse a failed comparison.
 ```ken
 theorem first_only_rows_first
       (a : Type) (xs : List a)
-    : Equal (List a) (compared_first a (first_only_rows a xs)) xs =
+    : Equal (List a) (compared_first a (map a (Compared a) (FirstOnly a) xs)) xs =
   match xs {
     Nil ↦ Proved;
     Cons x xt ↦
       cong
         (List a)
         (List a)
-        (compared_first a (first_only_rows a xt))
+        (compared_first a (map a (Compared a) (FirstOnly a) xt))
         xt
         (Cons a x)
         (first_only_rows_first a xt)
@@ -1236,7 +1224,7 @@ theorem first_only_rows_first
 
 theorem first_only_rows_second
       (a : Type) (xs : List a)
-    : Equal (List a) (compared_second a (first_only_rows a xs)) (Nil a) =
+    : Equal (List a) (compared_second a (map a (Compared a) (FirstOnly a) xs)) (Nil a) =
   match xs {
     Nil ↦ Proved;
     Cons x xt ↦ first_only_rows_second a xt
@@ -1244,7 +1232,7 @@ theorem first_only_rows_second
 
 theorem first_only_rows_common
       (a : Type) (xs : List a)
-    : Equal (List a) (compared_common a (first_only_rows a xs)) (Nil a) =
+    : Equal (List a) (compared_common a (map a (Compared a) (FirstOnly a) xs)) (Nil a) =
   match xs {
     Nil ↦ Proved;
     Cons x xt ↦ first_only_rows_common a xt
@@ -1252,14 +1240,17 @@ theorem first_only_rows_common
 
 theorem first_only_rows_values
       (a : Type) (xs : List a)
-    : Equal (List a) (map (Compared a) a (compared_value a) (first_only_rows a xs)) xs =
+    : Equal
+        (List a)
+        (map (Compared a) a (compared_value a) (map a (Compared a) (FirstOnly a) xs))
+        xs =
   match xs {
     Nil ↦ Proved;
     Cons x xt ↦
       cong
         (List a)
         (List a)
-        (map (Compared a) a (compared_value a) (first_only_rows a xt))
+        (map (Compared a) a (compared_value a) (map a (Compared a) (FirstOnly a) xt))
         xt
         (Cons a x)
         (first_only_rows_values a xt)
@@ -1267,7 +1258,7 @@ theorem first_only_rows_values
 
 theorem second_only_rows_first
       (a : Type) (ys : List a)
-    : Equal (List a) (compared_first a (second_only_rows a ys)) (Nil a) =
+    : Equal (List a) (compared_first a (map a (Compared a) (SecondOnly a) ys)) (Nil a) =
   match ys {
     Nil ↦ Proved;
     Cons y yt ↦ second_only_rows_first a yt
@@ -1275,14 +1266,14 @@ theorem second_only_rows_first
 
 theorem second_only_rows_second
       (a : Type) (ys : List a)
-    : Equal (List a) (compared_second a (second_only_rows a ys)) ys =
+    : Equal (List a) (compared_second a (map a (Compared a) (SecondOnly a) ys)) ys =
   match ys {
     Nil ↦ Proved;
     Cons y yt ↦
       cong
         (List a)
         (List a)
-        (compared_second a (second_only_rows a yt))
+        (compared_second a (map a (Compared a) (SecondOnly a) yt))
         yt
         (Cons a y)
         (second_only_rows_second a yt)
@@ -1290,7 +1281,7 @@ theorem second_only_rows_second
 
 theorem second_only_rows_common
       (a : Type) (ys : List a)
-    : Equal (List a) (compared_common a (second_only_rows a ys)) (Nil a) =
+    : Equal (List a) (compared_common a (map a (Compared a) (SecondOnly a) ys)) (Nil a) =
   match ys {
     Nil ↦ Proved;
     Cons y yt ↦ second_only_rows_common a yt
@@ -1298,14 +1289,17 @@ theorem second_only_rows_common
 
 theorem second_only_rows_values
       (a : Type) (ys : List a)
-    : Equal (List a) (map (Compared a) a (compared_value a) (second_only_rows a ys)) ys =
+    : Equal
+        (List a)
+        (map (Compared a) a (compared_value a) (map a (Compared a) (SecondOnly a) ys))
+        ys =
   match ys {
     Nil ↦ Proved;
     Cons y yt ↦
       cong
         (List a)
         (List a)
-        (map (Compared a) a (compared_value a) (second_only_rows a yt))
+        (map (Compared a) a (compared_value a) (map a (Compared a) (SecondOnly a) yt))
         yt
         (Cons a y)
         (second_only_rows_values a yt)
@@ -1634,8 +1628,9 @@ package depends on neither of them, so it states its own.
    | Read the sortedness proof | [Sorted row values](#sorted-row-values) |
 
 4. **Derivation path.** `Compared` is an ordinary inductive type.
-   `sorted_compare`, `compare_into`, the projections and the row helpers are
-   structural recursions on built-in `List`. The proofs use `count`,
+   `sorted_compare`, `compare_into` and the projections are structural
+   recursions on built-in `List`. The rows for an exhausted input's tail are
+   `map` of a constructor. The proofs use `count`,
    `eq_from_ord`, `is_sorted`, `starts_after`, `map` and the public sortedness
    bridges from `Data.Collections.Derived`, `min` from
    `Data.Numeric.Nat.Order`, `And` from `Core.Logic.Conjunction`, the `bool_and`
