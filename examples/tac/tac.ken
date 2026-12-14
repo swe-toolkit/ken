@@ -1,0 +1,284 @@
+program capabilities FS APartial
+
+import Capability.Console.Text (write)
+
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+
+import Capability.System.Buffer (BufferHandle, freeze)
+
+import Capability.System.IO
+  (ReadRangeComplete,
+    ReadRangeEnd,
+    ReadRangeEof,
+    ReadRangeError,
+    ReadRangeFailed,
+    ReadRangeShort,
+    ReadRangeStepFailed,
+    readRange)
+
+import Capability.System.Resource
+  (ResourceBodyOk,
+    ResourceBodyResult,
+    ResourceBracketBodyAndReleaseError,
+    ResourceBracketBodyError,
+    ResourceBracketOk,
+    ResourceBracketReleaseError,
+    ResourceBracketResult,
+    withBuffer,
+    withResource)
+
+import Data.Collections.Derived (reverse)
+
+import Data.Text.Lines (lines)
+
+-- tac FILE... prints the records of each file in reverse order, file by file
+-- in argument order. The records are Data.Text.Lines.lines of the whole file,
+-- each with its LF, and the order is Derived reverse. Each record is written
+-- as it was read, so an unterminated last record is printed first and without
+-- an LF. A file that cannot be read is reported on stderr, the remaining files
+-- are still printed, and the exit code is 1.
+proc main
+      (input : ProcessInput) (caps : ProgramCaps APartial)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match caps {
+    ProgramCaps.MkProgramCaps cap ↦
+      match input {
+        MkProcessInput argv _ _ ↦
+          match argv {
+            Nil ↦ usage;
+            Cons _ _ ↦
+              match all_operands argv {
+                False ↦ usage;
+                True ↦ tac_files cap ExitCode.Success argv
+              }
+          }
+      }
+  }
+
+proc usage : HostIO APartial ExitCode visits [Console] =
+  complain (t "usage: tac FILE...") (ExitCode.Failure 2)
+
+-- No argument is an option: a dash followed by one or more bytes. A lone dash
+-- is a file name.
+fn all_operands (argv : List Bytes) : Bool =
+  match argv {
+    Nil ↦ True;
+    Cons first rest ↦
+      match is_option first {
+        True ↦ False;
+        False ↦ all_operands rest
+      }
+  }
+
+fn is_option (raw : Bytes) : Bool =
+  match bytes_to_list raw {
+    Nil ↦ False;
+    Cons dash rest ↦
+      match eq_int (uint8_to_int dash) (45 : Int) {
+        False ↦ False;
+        True ↦
+          match rest {
+            Nil ↦ False;
+            Cons _ _ ↦ True
+          }
+      }
+  }
+
+data Outcome = Whole Bytes | Unreadable | Exceeded
+
+-- Prints each file in turn. `status` is Failure 1 once a file could not be
+-- read, and Success before that.
+proc tac_files
+      (cap : Cap APartial) (status : ExitCode) (paths : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match paths {
+    Nil ↦ host_pure APartial ExitCode status;
+    Cons path rest ↦
+      host_bind
+        APartial
+        Outcome
+        ExitCode
+        (read_file cap path)
+        (λoutcome.
+          match outcome {
+            Unreadable ↦ report cap (bytes_concat (t "cannot read file: ") path) rest;
+            Exceeded ↦
+              report cap (bytes_concat (t "file exceeds the requested range: ") path) rest;
+            Whole contents ↦ emit cap status (reverse (List UInt8) (lines contents)) rest
+          })
+  }
+
+-- Writes one line to stderr and goes on with the remaining files, now
+-- failing with 1; exits with 3 if the write fails.
+proc report
+      (cap : Cap APartial) (message : Bytes) (rest : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      match written {
+        Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+        Ok _ ↦ tac_files cap (ExitCode.Failure 1) rest
+      })
+
+-- Writes each record to stdout as it was read, then goes on with the
+-- remaining files; exits with 3 at the first write that fails.
+proc emit
+      (cap : Cap APartial) (status : ExitCode) (records : List (List UInt8)) (rest : List Bytes)
+    : HostIO APartial ExitCode
+    visits [FS, Console] =
+  match records {
+    Nil ↦ tac_files cap status rest;
+    Cons entry more ↦
+      host_bind
+        APartial
+        (Result IOError Unit)
+        ExitCode
+        (host_console
+          APartial
+          (Result IOError Unit)
+          (write ConsoleStream.Stdout (list_to_bytes entry)))
+        (λwritten.
+          match written {
+            Err _ ↦ host_pure APartial ExitCode (ExitCode.Failure 3);
+            Ok _ ↦ emit cap status more rest
+          })
+  }
+
+-- The client buffer's capacity in octets.
+const chunk_capacity : Int = 4096
+
+-- 2^53, below readRange's bound of 2^54 reads. A file this long is refused.
+const range_length : Int = 9007199254740992
+
+proc read_file (cap : Cap APartial) (path : Bytes) : HostIO APartial Outcome visits [FS] =
+  host_bind
+    APartial
+    (Result FileError (ResourceBracketResult Unit Outcome))
+    Outcome
+    (withResource APartial Unit Outcome cap path ResourceOpenMode.ResourceRead (read_open))
+    (λopened.
+      host_pure
+        APartial
+        Outcome
+        (match opened {
+          Err _ ↦ Unreadable;
+          Ok bracket ↦ bracket_outcome bracket
+        }))
+
+proc read_open
+      (file : Resource ResourceKind.FsHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError (ResourceBracketResult Unit Outcome))
+    (ResourceBodyResult Unit Outcome)
+    (withBuffer APartial Unit Outcome chunk_capacity (read_whole file))
+    (λbuffered.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk
+          Unit
+          Outcome
+          (match buffered {
+            Err _ ↦ Unreadable;
+            Ok bracket ↦ bracket_outcome bracket
+          })))
+
+proc read_whole
+      (file : Resource ResourceKind.FsHandle) (buffer : BufferHandle)
+    : HostIO APartial (ResourceBodyResult Unit Outcome)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    (ResourceBodyResult Unit Outcome)
+    (readRange
+      APartial
+      ResourceError
+      Bytes
+      file
+      buffer
+      (0 : Int)
+      range_length
+      (t "")
+      (read_chunk buffer))
+    (λended.
+      host_pure
+        APartial
+        (ResourceBodyResult Unit Outcome)
+        (ResourceBodyOk Unit Outcome (ended_outcome ended)))
+
+-- One readRange step: append this chunk to the octets read so far.
+proc read_chunk
+      (buffer : BufferHandle) (offset : Int) (seen : Bytes) (span : BufferSpan)
+    : HostIO APartial (Result ResourceError Bytes)
+    visits [FS] =
+  host_bind
+    APartial
+    (Result ResourceError Bytes)
+    (Result ResourceError Bytes)
+    (freeze APartial buffer span)
+    (λfrozen.
+      host_pure
+        APartial
+        (Result ResourceError Bytes)
+        (match frozen {
+          Err e ↦ Err ResourceError Bytes e;
+          Ok octets ↦ Ok ResourceError Bytes (bytes_concat seen octets)
+        }))
+
+-- End of file is the only success. Complete or Short would mean the file has
+-- 2^53 octets or more; neither is reachable below that size, and both fail
+-- closed.
+fn ended_outcome
+      (ended : Result (ReadRangeError ResourceError) (ReadRangeEnd Bytes))
+    : Outcome =
+  match ended {
+    Ok (ReadRangeEof _ contents) ↦ Whole contents;
+    Ok (ReadRangeComplete _) ↦ Exceeded;
+    Ok (ReadRangeShort _ _) ↦ Exceeded;
+    Err (ReadRangeFailed _) ↦ Unreadable;
+    Err (ReadRangeStepFailed _) ↦ Unreadable
+  }
+
+fn bracket_outcome (bracket : ResourceBracketResult Unit Outcome) : Outcome =
+  match bracket {
+    ResourceBracketOk outcome ↦ outcome;
+    ResourceBracketBodyError _ ↦ Unreadable;
+    ResourceBracketReleaseError _ ↦ Unreadable;
+    ResourceBracketBodyAndReleaseError _ _ ↦ Unreadable
+  }
+
+-- Writes one line to stderr and exits with `code`, or with 3 if the write
+-- fails.
+proc complain (message : Bytes) (code : ExitCode) : HostIO APartial ExitCode visits [Console] =
+  host_bind
+    APartial
+    (Result IOError Unit)
+    ExitCode
+    (host_console
+      APartial
+      (Result IOError Unit)
+      (write ConsoleStream.Stderr (bytes_concat message (t "\n"))))
+    (λwritten.
+      host_pure
+        APartial
+        ExitCode
+        (match written {
+          Err _ ↦ ExitCode.Failure 3;
+          Ok _ ↦ code
+        }))
+
+fn t (text : String) : Bytes = bytes_encode text
