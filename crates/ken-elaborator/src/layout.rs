@@ -11,7 +11,7 @@ use crate::ast::{
 use crate::error::{ElabError, Span};
 use crate::format::rewrite_format_characters_for_formatter;
 use crate::lexer::Token;
-use crate::lossless::{parse_lossless, CommentPlacement, FormattableSource};
+use crate::lossless::{parse_lossless, CommentPlacement, FormattableSource, TriviaKind};
 
 pub const CANONICAL_WIDTH: usize = 96;
 pub const INDENT_WIDTH: usize = 2;
@@ -324,10 +324,80 @@ pub fn format_source(source: &dyn FormattableSource) -> String {
 }
 
 /// Parse and format one Ken compilation unit.
+///
+/// The output is refused, never returned, when it would not keep every
+/// comment of the input: see [`check_comments_retained`].
 pub fn format_ken(source: &str) -> Result<String, ElabError> {
     let rewrite = rewrite_format_characters_for_formatter(source);
     let parsed = parse_lossless(rewrite.source()).map_err(|error| rewrite.original_error(error))?;
-    Ok(format_source(parsed.as_ref()))
+    let formatted = format_source(parsed.as_ref());
+    check_comments_retained(parsed.as_ref(), &formatted)
+        .map_err(|error| rewrite.original_error(error))?;
+    Ok(formatted)
+}
+
+/// The text and start offset of every comment in `parsed`, in source order.
+/// The text is the comment's source with trailing spaces and tabs removed.
+/// This is the one comment extraction routine: the formatter's guard and
+/// the formatter corpus oracle both read comments through it.
+pub(crate) fn comment_trivia(source: &str, parsed: &dyn FormattableSource) -> Vec<(String, usize)> {
+    parsed
+        .trivia()
+        .iter()
+        .filter(|trivia| {
+            matches!(
+                trivia.kind,
+                TriviaKind::LineComment
+                    | TriviaKind::DocLineComment
+                    | TriviaKind::BlockComment
+                    | TriviaKind::DocBlockComment
+            )
+        })
+        .map(|trivia| {
+            (
+                source[trivia.span.start..trivia.span.end]
+                    .trim_end_matches([' ', '\t'])
+                    .to_owned(),
+                trivia.span.start,
+            )
+        })
+        .collect()
+}
+
+/// The fail-closed comment guard (`31-lexical`: every comment is retained).
+/// Re-parse `formatted` and require that its comment texts cover the input's
+/// as a multiset. On a shortfall, name the first input comment, in source
+/// order, that the output has no copy left for. The error's span is in the
+/// coordinates of `input`, the text the formatter parsed.
+fn check_comments_retained(
+    input: &dyn FormattableSource,
+    formatted: &str,
+) -> Result<(), ElabError> {
+    let output = parse_lossless(formatted).map_err(|error| {
+        ElabError::Internal(format!("formatter output does not parse: {error}"))
+    })?;
+    let mut available = std::collections::HashMap::<String, usize>::new();
+    for (text, _) in comment_trivia(formatted, output.as_ref()) {
+        *available.entry(text).or_default() += 1;
+    }
+    for (text, start) in comment_trivia(input.source(), input) {
+        match available.get_mut(&text) {
+            Some(count) if *count > 0 => *count -= 1,
+            _ => {
+                return Err(ElabError::FormatterCommentLoss {
+                    span: Span::new(start, start + text.len()),
+                    comment: text,
+                })
+            }
+        }
+    }
+    Ok(())
+}
+
+struct ParenLevel {
+    owner: Span,
+    open_gap: Span,
+    close_gap: Span,
 }
 
 struct LayoutPrinter<'a> {
@@ -1551,7 +1621,7 @@ impl<'a> LayoutPrinter<'a> {
 
     fn print_application(&self, expr: &Expr, local_fit: bool) -> Doc {
         let mut arguments = Vec::new();
-        let head = flatten_application(expr, &mut arguments);
+        let head = self.flatten_application_keeping_gap_comments(expr, &mut arguments);
         let mut continuation = Vec::new();
         let mut previous_end = head.span().end;
         for argument in arguments {
@@ -1648,18 +1718,85 @@ impl<'a> LayoutPrinter<'a> {
         self.span_has_outer_parens(expr.span())
     }
 
-    fn with_source_parens(&self, span: &Span, mut doc: Doc) -> Doc {
+    /// The source parentheses wrapping `span`, outermost first. Each level
+    /// carries its two gaps: from its `(` to the
+    /// first token inside it, and from the last token inside it to its `)`.
+    fn source_paren_levels(&self, span: &Span) -> Vec<ParenLevel> {
+        let tokens = self.source.tokens();
         let mut indices = self.token_indices(span);
-        let mut wrappers = 0usize;
+        let mut levels = Vec::new();
         while indices.len() >= 2
-            && matches!(self.source.tokens()[indices[0]].kind, Token::LParen)
+            && matches!(tokens[indices[0]].kind, Token::LParen)
             && matching_rparen(self.source, &indices, 0) == Some(indices.len() - 1)
         {
-            wrappers += 1;
-            indices = indices[1..indices.len() - 1].to_vec();
+            let open = &tokens[indices[0]].span;
+            let close = &tokens[indices[indices.len() - 1]].span;
+            let inner = indices[1..indices.len() - 1].to_vec();
+            let (open_gap, close_gap) = match (inner.first(), inner.last()) {
+                (Some(first), Some(last)) => (
+                    Span::new(open.end, tokens[*first].span.start),
+                    Span::new(tokens[*last].span.end, close.start),
+                ),
+                _ => (
+                    Span::new(open.end, close.start),
+                    Span::new(close.start, close.start),
+                ),
+            };
+            levels.push(ParenLevel {
+                owner: Span::new(open.start, close.end),
+                open_gap,
+                close_gap,
+            });
+            indices = inner;
         }
-        for _ in 0..wrappers {
-            doc = Doc::concat([Doc::text("("), doc, Doc::text(")")]).fit_group();
+        levels
+    }
+
+    /// `flatten_application`, except that a parenthesized function position
+    /// whose parentheses hold a gap comment is kept as the head: dissolving
+    /// those parentheses would move the comment across them.
+    fn flatten_application_keeping_gap_comments<'e>(
+        &self,
+        expr: &'e Expr,
+        arguments: &mut Vec<&'e Expr>,
+    ) -> &'e Expr {
+        if let Expr::EApp(function, argument, _) = expr {
+            let head = if self.paren_gaps_hold_comment(function.span()) {
+                function.as_ref()
+            } else {
+                self.flatten_application_keeping_gap_comments(function, arguments)
+            };
+            arguments.push(argument);
+            head
+        } else {
+            expr
+        }
+    }
+
+    fn paren_gaps_hold_comment(&self, span: &Span) -> bool {
+        self.source_paren_levels(span).iter().any(|level| {
+            self.has_comment_within(&level.open_gap) || self.has_comment_within(&level.close_gap)
+        })
+    }
+
+    fn with_source_parens(&self, span: &Span, mut doc: Doc) -> Doc {
+        for level in self.source_paren_levels(span).into_iter().rev() {
+            let mut parts = vec![Doc::text("(")];
+            self.push_comments_between(
+                &mut parts,
+                level.open_gap.start,
+                level.open_gap.end,
+                &level.owner,
+            );
+            parts.push(doc);
+            self.push_comments_between(
+                &mut parts,
+                level.close_gap.start,
+                level.close_gap.end,
+                &level.owner,
+            );
+            parts.push(Doc::text(")"));
+            doc = Doc::concat(parts).fit_group();
         }
         doc
     }

@@ -463,6 +463,11 @@ pub enum ElabError {
     NonTerminatingInstances { span: Span },
     /// A Strict source binder tried to introduce a reserved built-in spelling.
     BuiltinNameBinding { name: String, span: Span },
+    /// `ken fmt` refused a unit because its output would not keep every
+    /// comment of the input (`31-lexical`: every comment is retained).
+    /// `comment` is the first missing comment's text and `span` its place in
+    /// the formatter's input. The formatter returns this instead of writing.
+    FormatterCommentLoss { comment: String, span: Span },
     /// An unqualified import clash (`33 §3.3`): a top-level local and a
     /// selective import, or two selective imports, bind distinct declarations.
     /// `sources` names every colliding qualified origin (the reject must
@@ -995,6 +1000,12 @@ impl fmt::Display for ElabError {
             ElabError::BuiltinNameBinding { name, span } => {
                 write!(f, "built-in binder {name} at {}-{}", span.start, span.end)
             }
+            ElabError::FormatterCommentLoss { comment, span } => write!(
+                f,
+                "the formatter would drop the comment {comment:?} at {}-{}; \
+                 the unit was not formatted",
+                span.start, span.end,
+            ),
             ElabError::AmbiguousReference { name, sources, span } => {
                 let mut sorted = sources.clone();
                 sorted.sort();

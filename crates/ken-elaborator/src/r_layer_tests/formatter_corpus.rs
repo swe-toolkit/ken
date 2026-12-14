@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use ken_elaborator::layout::{display_width, format_ken, CANONICAL_WIDTH};
-use ken_elaborator::lossless::{parse_lossless, TriviaKind};
+use ken_elaborator::layout::{comment_trivia, display_width, format_ken, CANONICAL_WIDTH};
+use ken_elaborator::lossless::parse_lossless;
 use ken_elaborator::resolve::resolve_decls;
 use ken_elaborator::{extract_ken_md, format_ken_md, KenMdFenceRole};
 
@@ -321,25 +321,11 @@ fn check_unit_shapes(label: &str, source: &str, formatted: &str) {
     }
 }
 
-fn comment_texts(source: &str) -> Vec<String> {
+pub(super) fn comment_texts(source: &str) -> Vec<String> {
     let parsed = parse_lossless(source).expect("source must parse");
-    let mut texts: Vec<_> = parsed
-        .trivia()
-        .iter()
-        .filter(|trivia| {
-            matches!(
-                trivia.kind,
-                TriviaKind::LineComment
-                    | TriviaKind::DocLineComment
-                    | TriviaKind::BlockComment
-                    | TriviaKind::DocBlockComment
-            )
-        })
-        .map(|trivia| {
-            source[trivia.span.start..trivia.span.end]
-                .trim_end_matches([' ', '\t'])
-                .to_owned()
-        })
+    let mut texts: Vec<_> = comment_trivia(source, parsed.as_ref())
+        .into_iter()
+        .map(|(text, _)| text)
         .collect();
     texts.sort_unstable();
     texts
