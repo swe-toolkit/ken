@@ -14890,6 +14890,41 @@ impl<'a> Lowering<'a> {
     }
 
 
+    /// The declaration symbol of the callable unit being lowered, spelled as
+    /// erasure spells a join site's `declaration`. `None` for the root and for
+    /// every unit that is not a callable declaration.
+    fn current_callable_answer_declaration(
+        &self,
+    ) -> Result<Option<String>, CraneliftBackendError> {
+        let Some(unit_id) = self.defining_unit else {
+            return Ok(None);
+        };
+        let units = self.static_transition_plan.emittable_units()?;
+        let Some(unit) = units.into_iter().find(|unit| unit.function() == unit_id) else {
+            return Ok(None);
+        };
+        let AbiUnitDefinition::CallableDeclaration { declaration_origin, .. } = unit.definition()
+        else {
+            return Ok(None);
+        };
+        let symbols = self
+            .declarations
+            .keys()
+            .filter(|symbol| {
+                self.static_transition_plan.declaration_occurrence_origin(symbol)
+                    == Some(declaration_origin)
+            })
+            .collect::<Vec<_>>();
+        match symbols.as_slice() {
+            [] => Ok(None),
+            [symbol] => Ok(Some((*symbol).to_string())),
+            _ => Err(unsupported(LoweringCause::PlannerInvariant,
+                "NativeJoinPlanV1",
+                "callable unit declaration origin names multiple declarations",
+            )),
+        }
+    }
+
     fn planned_join_site_for_frame(
         &mut self,
         frame: EliminatorFrame<'_>,
@@ -14907,6 +14942,15 @@ impl<'a> Lowering<'a> {
             EliminatorFrame::InvocationReturn(_) => crate::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1,
             EliminatorFrame::PendingLet(_) | EliminatorFrame::Active(_) => return Ok(None),
         };
+        if self.native_join_plan.is_none() {
+            return Ok(None);
+        }
+        // Computed only for an InvocationReturn resolution, so a unit that
+        // never resolves one cannot newly refuse on its declaration lookup.
+        let callable_answer_declaration = match frame {
+            EliminatorFrame::InvocationReturn(_) => self.current_callable_answer_declaration()?,
+            _ => None,
+        };
         let Some(plan) = &self.native_join_plan else {
             return Ok(None);
         };
@@ -14917,16 +14961,30 @@ impl<'a> Lowering<'a> {
             ));
         }
         let matches = match frame {
-            EliminatorFrame::InvocationReturn(_) => plan
-                .sites
-                .iter()
-                .filter(|site| {
-                    site.runtime_frame_fingerprint == crate::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1
-                        && site.checked_occurrence_path == [0]
-                        && site.answer_kind == crate::NativeJoinAnswerKindV1::ExitCode
-                })
-                .cloned()
-                .collect::<Vec<_>>(),
+            EliminatorFrame::InvocationReturn(_) => {
+                // A callable unit resolves its own checked answer site first;
+                // a unit with none (the root, a non-callable unit, or a
+                // callable whose codomain mints no site) resolves the
+                // distinguished root's ExitCode site as before.
+                let keyed = match &callable_answer_declaration {
+                    Some(symbol) => plan
+                        .sites
+                        .iter()
+                        .filter(|site| is_callable_answer_site(site) && site.declaration == *symbol)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    None => Vec::new(),
+                };
+                if keyed.is_empty() {
+                    plan.sites
+                        .iter()
+                        .filter(|site| is_root_answer_site(site))
+                        .cloned()
+                        .collect::<Vec<_>>()
+                } else {
+                    keyed
+                }
+            }
             EliminatorFrame::Computational(_) | EliminatorFrame::Ordinary(_) => {
                 let Some(site_id) = self.active_join_site else {
                     return Ok(None);
@@ -14984,16 +15042,28 @@ impl<'a> Lowering<'a> {
         let Some(plan) = &self.native_join_plan else {
             return Ok(());
         };
-        let planned = plan
+        // A callable's answer site is consumed only at a carried scalar cut,
+        // which a callable body need not reach, so it is exempt from the
+        // must-consume set; it stays in the known universe, so consuming a
+        // site the plan does not hold is still an orphan.
+        let must_consume = plan
+            .sites
+            .iter()
+            .filter(|site| !is_callable_answer_site(site))
+            .map(|site| site.site_id)
+            .collect::<BTreeSet<_>>();
+        let known = plan
             .sites
             .iter()
             .map(|site| site.site_id)
             .collect::<BTreeSet<_>>();
-        if planned != self.consumed_join_sites {
+        if !must_consume.is_subset(&self.consumed_join_sites)
+            || !self.consumed_join_sites.is_subset(&known)
+        {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "NativeJoinPlanV1",
                 format!(
-                    "checked join plan contains an unconsumed or orphan site: planned {planned:?}, consumed {:?}",
+                    "checked join plan contains an unconsumed or orphan site: planned {must_consume:?}, consumed {:?}",
                     self.consumed_join_sites
                 ),
             ));
@@ -16047,4 +16117,20 @@ impl Lowering<'_> {
             .insert(word.word, authority);
         Ok(())
     }
+}
+
+/// The distinguished root's answer authority: the unique ExitCode
+/// InvocationReturn site at [0] (erasure `record_root_exit_answer`).
+fn is_root_answer_site(site: &crate::NativeJoinPlanSiteV1) -> bool {
+    site.runtime_frame_fingerprint == crate::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1
+        && site.checked_occurrence_path == [0]
+        && site.answer_kind == crate::NativeJoinAnswerKindV1::ExitCode
+}
+
+/// A callable's checked answer kind (erasure `record_invocation_return`).
+/// Never ExitCode, so it can never collide with the root authority.
+fn is_callable_answer_site(site: &crate::NativeJoinPlanSiteV1) -> bool {
+    site.runtime_frame_fingerprint == crate::NATIVE_JOIN_INVOCATION_RETURN_FRAME_V1
+        && site.checked_occurrence_path == [0]
+        && site.answer_kind != crate::NativeJoinAnswerKindV1::ExitCode
 }
