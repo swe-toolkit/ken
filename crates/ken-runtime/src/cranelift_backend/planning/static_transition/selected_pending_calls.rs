@@ -150,6 +150,11 @@ impl SelectedPendingLeafResponse {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::cranelift_backend) struct SelectedPendingRouteWitness {
     producer: StaticOriginId,
+    /// The emission owner whose lowering of the producer this admits: the
+    /// `abi_unit_emission_owner` of a unit containing it, never the raw owner
+    /// of a declaration a closure-argument specialization replaced.
+    /// `route.defining_function` stays source provenance for the route proof.
+    emission_owner: ContinuationEmissionOwner,
     candidates: Vec<PendingCandidate>,
     route: PendingCallRoute,
     responses: Vec<SelectedPendingLeafResponse>,
@@ -158,12 +163,14 @@ pub(in crate::cranelift_backend) struct SelectedPendingRouteWitness {
 impl SelectedPendingRouteWitness {
     fn new(
         producer: StaticOriginId,
+        emission_owner: ContinuationEmissionOwner,
         candidates: Vec<PendingCandidate>,
         route: PendingCallRoute,
         responses: Vec<SelectedPendingLeafResponse>,
     ) -> Self {
         Self {
             producer,
+            emission_owner,
             candidates,
             route,
             responses,
@@ -174,8 +181,12 @@ impl SelectedPendingRouteWitness {
         &self.responses
     }
 
+    pub(super) fn emission_owner(&self) -> ContinuationEmissionOwner {
+        self.emission_owner
+    }
+
     pub(super) fn closure_argument_owner_records(&self) -> impl Iterator<Item = ContinuationEmissionOwner> + '_ {
-        std::iter::once(ContinuationEmissionOwner::Predeclared(self.route.defining_function))
+        std::iter::once(self.emission_owner)
             .chain(self.responses.iter().filter_map(SelectedPendingLeafResponse::owner))
     }
 }
@@ -238,13 +249,32 @@ impl<'src> StaticTransitionPlan<'src> {
     }
 }
 
+/// The emission owners whose lowering of `producer` can execute: every owner
+/// `emission_owners_containing` issues for it, except the raw owner of a
+/// declaration that closure-argument specialization replaced. That unit never
+/// executes; `executable_units` drops it on this same axis.
+fn executing_admission_owners(
+    plan: &StaticTransitionPlan<'_>,
+    producer: StaticOriginId,
+) -> Result<Vec<ContinuationEmissionOwner>, CraneliftBackendError> {
+    let mut owners = super::emission_owners_containing(plan, producer)?;
+    owners.retain(|owner| !matches!(owner,
+        ContinuationEmissionOwner::Predeclared(function)
+            if plan.closure_arguments.static_declarations.contains(function)));
+    owners.sort();
+    owners.dedup();
+    Ok(owners)
+}
+
 /// The only producer-level admission writer. It starts from validated
 /// continuation-unit declarations rather than searching for a CLIF arm or
-/// interpreting a `producer_alternative` shared by both source arms.
+/// interpreting a `producer_alternative` shared by both source arms. Each
+/// producer is admitted once per emission owner that lowers it, against that
+/// owner's own units, contexts and response rows.
 fn plan_selected_pending_calls(
     plan: &StaticTransitionPlan<'_>,
     oriented: Option<&OrientedSubcontinuationPlanV1>,
-) -> Result<BTreeMap<StaticOriginId, PendingCallAdmission>, CraneliftBackendError> {
+) -> Result<BTreeMap<(ContinuationEmissionOwner, StaticOriginId), PendingCallAdmission>, CraneliftBackendError> {
     let units = plan.continuation_units()?;
     let contexts = plan.continuation_contexts()?;
     let mut by_producer = BTreeMap::new();
@@ -266,223 +296,237 @@ fn plan_selected_pending_calls(
         };
         let eliminator_origin = occurrence.static_origin;
         let producer = plan.semantic.child_origin(eliminator_origin, 0)?;
-        let recursive_cases: Vec<_> = cases
-            .iter()
-            .filter(|case| !case.recursive_positions.is_empty())
-            .collect();
-        if recursive_cases.len() != 1 || recursive_cases[0].recursive_positions.len() != 1 {
-            by_producer.insert(producer, PendingCallAdmission::NotApplicable);
-            continue;
-        }
-        let selected_case = recursive_cases[0];
-        let position = selected_case.recursive_positions[0];
-        let mut candidates = Vec::with_capacity(source_arms.len());
-        let mut declared_bodies = Vec::with_capacity(source_arms.len());
-        let mut member_identities = Vec::with_capacity(source_arms.len());
-        let mut eligible = source_arms.len() >= 2;
-        let mut candidate_refusal = None;
-        for (arm, case) in source_arms.iter().enumerate() {
-            let arm_origin = plan.semantic.child_origin(producer, arm + 1)?;
-            let mut leaves = Vec::new();
-            if !pending_source_leaves(plan, arm_origin, &case.body, &mut leaves)? {
-                eligible = false;
-                break;
-            }
-            for (construct_origin, leaf) in leaves {
-            let RuntimeExpr::Construct { constructor, args } = leaf else {
-                unreachable!("the leaf walker returns only constructors")
-            };
-            // L2's selected-constructor bucket: an arm constructing some
-            // other value cannot produce the recursive child in this case.
-            if constructor != &selected_case.constructor {
+        // One admission per emission owner that lowers this eliminator: each
+        // closure-argument copy reads its own units, contexts and rows below.
+        for emission_owner in executing_admission_owners(plan, producer)? {
+            let recursive_cases: Vec<_> = cases
+                .iter()
+                .filter(|case| !case.recursive_positions.is_empty())
+                .collect();
+            if recursive_cases.len() != 1 || recursive_cases[0].recursive_positions.len() != 1 {
+                by_producer.insert((emission_owner, producer), PendingCallAdmission::NotApplicable);
                 continue;
             }
-            if !matches!(args.get(position), Some(RuntimeExpr::LexicalClosure { .. })) {
-                candidate_refusal = Some(PendingRefusal::UnsupportedRouteEdge);
-                break;
+            let selected_case = recursive_cases[0];
+            let position = selected_case.recursive_positions[0];
+            let mut candidates = Vec::with_capacity(source_arms.len());
+            let mut declared_bodies = Vec::with_capacity(source_arms.len());
+            let mut member_identities = Vec::with_capacity(source_arms.len());
+            let mut eligible = source_arms.len() >= 2;
+            let mut candidate_refusal = None;
+            for (arm, case) in source_arms.iter().enumerate() {
+                let arm_origin = plan.semantic.child_origin(producer, arm + 1)?;
+                let mut leaves = Vec::new();
+                if !pending_source_leaves(plan, arm_origin, &case.body, &mut leaves)? {
+                    eligible = false;
+                    break;
+                }
+                for (construct_origin, leaf) in leaves {
+                let RuntimeExpr::Construct { constructor, args } = leaf else {
+                    unreachable!("the leaf walker returns only constructors")
+                };
+                // L2's selected-constructor bucket: an arm constructing some
+                // other value cannot produce the recursive child in this case.
+                if constructor != &selected_case.constructor {
+                    continue;
+                }
+                if !matches!(args.get(position), Some(RuntimeExpr::LexicalClosure { .. })) {
+                    candidate_refusal = Some(PendingRefusal::UnsupportedRouteEdge);
+                    break;
+                }
+                // This owner's own unit: a closure-argument copy declares one
+                // per `ClosureArgument(S)`. More than one under one owner is
+                // the multiplicity error below, never a pick.
+                let mut matching = units.iter().filter(|unit| {
+                    unit.producer_result_origin() == producer
+                        && unit.producer_construct_origin() == construct_origin
+                        && unit.recursive_position() as usize == position
+                        && unit.emission_owner() == emission_owner
+                });
+                let Some(unit) = matching.next() else {
+                    candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
+                    break;
+                };
+                if matching.next().is_some() {
+                    return Err(planner_error(
+                        "one pending source arm declares two recursive units at one position",
+                    ));
+                }
+                // A worker body's contexts are generated once per copy; only
+                // those enclosed by this owner's emission root are its own.
+                // `shares_emission_root` is the identity on non-closure-argument
+                // roots, so a plan without copies keeps its one context.
+                let mut owning = Vec::new();
+                for context in contexts.iter()
+                    .filter(|context| context.worker_body_origin() == unit.worker_body_origin())
+                {
+                    if plan.shares_emission_root(
+                        emission_owner,
+                        ContinuationEmissionOwner::Specialization(context.enclosing_specialization()),
+                    )? {
+                        owning.push(context);
+                    }
+                }
+                let mut owning_contexts = owning.into_iter();
+                let Some(context) = owning_contexts.next() else {
+                    candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
+                    break;
+                };
+                if owning_contexts.next().is_some() {
+                    // The ordinary capture gate also refuses ambiguous contexts.
+                    // Treat this as an excluded arm, not a planner-wide ICE: the
+                    // pending preflight must agree with that existing refusal.
+                    candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
+                    break;
+                }
+                // Every worker capture must be a declared member: a retained word
+                // through its source occurrence, a closure-argument capturing
+                // worker's static argument run word through its issued source.
+                // A seed capture declares none.
+                if unit.worker_captures().iter().any(|capture| match capture.source() {
+                    super::ContinuationWorkerCaptureSource::Lexical(_) => false,
+                    super::ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
+                        capture.run_source().is_none()
+                    }
+                    super::ContinuationWorkerCaptureSource::Seed => true,
+                }) || context.captures()?.is_empty() && unit.worker_capture_count() == 0 {
+                    candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
+                    break;
+                }
+                let identity = plan.continuation_call_binding_for(
+                    Some(unit.emission_owner()), unit.producer_construct_origin(), unit.continuation_origin(),
+                    unit.producer_alternative(), unit.recursive_position(),
+                )?.ok_or_else(|| planner_error(
+                    "a selected pending leaf has no typed direct continuation-call binding",
+                ))?;
+                let callee = plan.resolved_continuation_callee(&identity)?;
+                declared_bodies.push(unit.worker_body_origin());
+                member_identities.push(identity);
+                candidates.push(PendingCandidate {
+                    arm,
+                    construct: construct_origin,
+                    body: unit.worker_body_origin(),
+                    callee,
+                });
+                }
+                if candidate_refusal.is_some() {
+                    break;
+                }
             }
-            let matches = units.iter().filter(|unit| {
-                unit.producer_result_origin() == producer
-                    && unit.producer_construct_origin() == construct_origin
-                    && unit.recursive_position() as usize == position
-            }).collect::<Vec<_>>();
-            // The admission witness carries origins only, so per-S copies of
-            // this unit are indistinguishable here.
-            plan.refuse_closure_argument_copies(
-                matches.iter().map(|unit| unit.emission_owner()),
-                super::closure_arguments::ClosureArgumentOwnerFamily::PendingAdmissionUnits,
-            )?;
-            let mut matching = matches.into_iter();
-            let Some(unit) = matching.next() else {
-                candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
-                break;
+            if let Some(reason) = candidate_refusal {
+                by_producer.insert((emission_owner, producer), PendingCallAdmission::Refused(reason));
+                continue;
+            }
+            if !eligible || candidates.len() < 2 {
+                by_producer.insert((emission_owner, producer), PendingCallAdmission::NotApplicable);
+                continue;
+            }
+            // The existing L2 disagreement predicate remains the authority. Its
+            // error identifies the *population*, not an error to propagate from
+            // this read-only preflight. L2 still runs, unchanged, at lowering.
+            if let Some(admission) = agreed_unit_nonpackage(declared_bodies) {
+                by_producer.insert((emission_owner, producer), admission);
+                continue;
+            }
+            // R3: the issued set alone owns this result. Defer only when it
+            // accounts for the complete candidate population; neither shape
+            // reaches the pending-owner route proof.
+            let issued_sets = member_identities.iter()
+                .map(|identity| plan.producer_alternative_set_of(identity))
+                .collect::<Result<Vec<_>, _>>()?;
+            if let Some(set) = issued_sets.iter().find_map(|set| *set) {
+                let complete = issued_sets.iter().all(|candidate| *candidate == Some(set))
+                    && set.members.len() == member_identities.len()
+                    && set.members.iter().all(|member| member_identities.contains(member));
+                let admission = if complete {
+                    PendingCallAdmission::NotApplicable
+                } else {
+                    PendingCallAdmission::Refused(PendingRefusal::ProducerHasAlternativeSet)
+                };
+                by_producer.insert((emission_owner, producer), admission);
+                continue;
+            }
+            let owner = occurrence_authority(plan, producer)?.owner;
+            // The checked case layout is the authority for the IH's initial
+            // runtime de Bruijn slot. The single recursive position has slot 0;
+            // nested Let/Match binders shift it as the walker descends.
+            let pending_ih_index = match CheckedCaseBinderLayout::for_case(selected_case)?.role_at(0) {
+                CheckedCaseBinderRole::InductionHypothesis { recursive_position }
+                    if recursive_position as usize == position =>
+                {
+                    0_u32
+                }
+                _ => {
+                    by_producer.insert(
+                        (emission_owner, producer),
+                        PendingCallAdmission::Refused(PendingRefusal::UnsupportedRouteEdge),
+                    );
+                    continue;
+                }
             };
-            if matching.next().is_some() {
+            // The consumer proof below is deliberately conservative. Any edge we
+            // cannot identify as a same-function F1-F4 route refuses before the
+            // emitter can ever consume this plan.
+            let case_origin = plan.semantic.child_origin(
+                eliminator_origin,
+                1 + cases
+                    .iter()
+                    .position(|case| std::ptr::eq(case, selected_case))
+                    .ok_or_else(|| planner_error("selected recursive case disappeared"))?,
+            )?;
+            // The slot list is the checked case's authority, in recursive-position
+            // order. A marker's call-template id is not itself a slot id: resolve
+            // its slot through the checked oriented plan, as native lowering does.
+            let selected_slot = match plan.planned_occurrence_expr(case_origin)? {
+                RuntimeExpr::CheckedComputationalIHSlots {
+                    slot_template_ids, ..
+                } if slot_template_ids.len() == selected_case.recursive_positions.len() => {
+                    slot_template_ids[0]
+                }
+                _ => {
+                    by_producer.insert(
+                        (emission_owner, producer),
+                        PendingCallAdmission::Refused(PendingRefusal::MissingDeclaredMembers),
+                    );
+                    continue;
+                }
+            };
+            let slot_for_call = |call_id| {
+                oriented
+                    .and_then(|plan| plan.computational_ih_call(call_id))
+                    .map(|template| template.slot_template_id)
+            };
+            let result = prove_route(
+                plan,
+                producer,
+                case_origin,
+                owner,
+                pending_ih_index,
+                selected_slot,
+                &slot_for_call,
+            );
+            let admission = match result {
+                Ok((paths, gates, visited, gate_binder_pairs)) => {
+                    let route = PendingCallRoute {
+                        defining_function: owner,
+                        visited,
+                        gates,
+                        gate_binder_pairs,
+                    };
+                    match selected_leaf_response_witness(plan, &candidates, emission_owner)? {
+                        Ok(responses) => admit_validated_owner(
+                            producer, emission_owner, candidates, route, responses, paths,
+                        ),
+                        Err(reason) => PendingCallAdmission::Refused(reason),
+                    }
+                }
+                Err(reason) => PendingCallAdmission::Refused(reason),
+            };
+            if by_producer.insert((emission_owner, producer), admission).is_some() {
                 return Err(planner_error(
-                    "one pending source arm declares two recursive units at one position",
+                    "two computational eliminators claim one pending Match",
                 ));
             }
-            let mut owning_contexts = contexts
-                .iter()
-                .filter(|context| context.worker_body_origin() == unit.worker_body_origin());
-            let Some(context) = owning_contexts.next() else {
-                candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
-                break;
-            };
-            if owning_contexts.next().is_some() {
-                // The ordinary capture gate also refuses ambiguous contexts.
-                // Treat this as an excluded arm, not a planner-wide ICE: the
-                // pending preflight must agree with that existing refusal.
-                candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
-                break;
-            }
-            // Every worker capture must be a declared member: a retained word
-            // through its source occurrence, a closure-argument capturing
-            // worker's static argument run word through its issued source.
-            // A seed capture declares none.
-            if unit.worker_captures().iter().any(|capture| match capture.source() {
-                super::ContinuationWorkerCaptureSource::Lexical(_) => false,
-                super::ContinuationWorkerCaptureSource::StaticArgumentRun { .. } => {
-                    capture.run_source().is_none()
-                }
-                super::ContinuationWorkerCaptureSource::Seed => true,
-            }) || context.captures()?.is_empty() && unit.worker_capture_count() == 0 {
-                candidate_refusal = Some(PendingRefusal::MissingDeclaredMembers);
-                break;
-            }
-            let identity = plan.continuation_call_binding_for(
-                Some(unit.emission_owner()), unit.producer_construct_origin(), unit.continuation_origin(),
-                unit.producer_alternative(), unit.recursive_position(),
-            )?.ok_or_else(|| planner_error(
-                "a selected pending leaf has no typed direct continuation-call binding",
-            ))?;
-            let callee = plan.resolved_continuation_callee(&identity)?;
-            declared_bodies.push(unit.worker_body_origin());
-            member_identities.push(identity);
-            candidates.push(PendingCandidate {
-                arm,
-                construct: construct_origin,
-                body: unit.worker_body_origin(),
-                callee,
-            });
-            }
-            if candidate_refusal.is_some() {
-                break;
-            }
-        }
-        if let Some(reason) = candidate_refusal {
-            by_producer.insert(producer, PendingCallAdmission::Refused(reason));
-            continue;
-        }
-        if !eligible || candidates.len() < 2 {
-            by_producer.insert(producer, PendingCallAdmission::NotApplicable);
-            continue;
-        }
-        // The existing L2 disagreement predicate remains the authority. Its
-        // error identifies the *population*, not an error to propagate from
-        // this read-only preflight. L2 still runs, unchanged, at lowering.
-        if let Some(admission) = agreed_unit_nonpackage(declared_bodies) {
-            by_producer.insert(producer, admission);
-            continue;
-        }
-        // R3: the issued set alone owns this result. Defer only when it
-        // accounts for the complete candidate population; neither shape
-        // reaches the pending-owner route proof.
-        let issued_sets = member_identities.iter()
-            .map(|identity| plan.producer_alternative_set_of(identity))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(set) = issued_sets.iter().find_map(|set| *set) {
-            let complete = issued_sets.iter().all(|candidate| *candidate == Some(set))
-                && set.members.len() == member_identities.len()
-                && set.members.iter().all(|member| member_identities.contains(member));
-            let admission = if complete {
-                PendingCallAdmission::NotApplicable
-            } else {
-                PendingCallAdmission::Refused(PendingRefusal::ProducerHasAlternativeSet)
-            };
-            by_producer.insert(producer, admission);
-            continue;
-        }
-        let owner = occurrence_authority(plan, producer)?.owner;
-        // The checked case layout is the authority for the IH's initial
-        // runtime de Bruijn slot. The single recursive position has slot 0;
-        // nested Let/Match binders shift it as the walker descends.
-        let pending_ih_index = match CheckedCaseBinderLayout::for_case(selected_case)?.role_at(0) {
-            CheckedCaseBinderRole::InductionHypothesis { recursive_position }
-                if recursive_position as usize == position =>
-            {
-                0_u32
-            }
-            _ => {
-                by_producer.insert(
-                    producer,
-                    PendingCallAdmission::Refused(PendingRefusal::UnsupportedRouteEdge),
-                );
-                continue;
-            }
-        };
-        // The consumer proof below is deliberately conservative. Any edge we
-        // cannot identify as a same-function F1-F4 route refuses before the
-        // emitter can ever consume this plan.
-        let case_origin = plan.semantic.child_origin(
-            eliminator_origin,
-            1 + cases
-                .iter()
-                .position(|case| std::ptr::eq(case, selected_case))
-                .ok_or_else(|| planner_error("selected recursive case disappeared"))?,
-        )?;
-        // The slot list is the checked case's authority, in recursive-position
-        // order. A marker's call-template id is not itself a slot id: resolve
-        // its slot through the checked oriented plan, as native lowering does.
-        let selected_slot = match plan.planned_occurrence_expr(case_origin)? {
-            RuntimeExpr::CheckedComputationalIHSlots {
-                slot_template_ids, ..
-            } if slot_template_ids.len() == selected_case.recursive_positions.len() => {
-                slot_template_ids[0]
-            }
-            _ => {
-                by_producer.insert(
-                    producer,
-                    PendingCallAdmission::Refused(PendingRefusal::MissingDeclaredMembers),
-                );
-                continue;
-            }
-        };
-        let slot_for_call = |call_id| {
-            oriented
-                .and_then(|plan| plan.computational_ih_call(call_id))
-                .map(|template| template.slot_template_id)
-        };
-        let result = prove_route(
-            plan,
-            producer,
-            case_origin,
-            owner,
-            pending_ih_index,
-            selected_slot,
-            &slot_for_call,
-        );
-        let admission = match result {
-            Ok((paths, gates, visited, gate_binder_pairs)) => {
-                let route = PendingCallRoute {
-                    defining_function: owner,
-                    visited,
-                    gates,
-                    gate_binder_pairs,
-                };
-                match selected_leaf_response_witness(plan, &candidates, owner)? {
-                    Ok(responses) => admit_validated_owner(
-                        producer, candidates, route, responses, paths,
-                    ),
-                    Err(reason) => PendingCallAdmission::Refused(reason),
-                }
-            }
-            Err(reason) => PendingCallAdmission::Refused(reason),
-        };
-        if by_producer.insert(producer, admission).is_some() {
-            return Err(planner_error(
-                "two computational eliminators claim one pending Match",
-            ));
         }
     }
     Ok(by_producer)
@@ -495,26 +539,22 @@ impl StaticTransitionPlan<'_> {
     pub(in crate::cranelift_backend) fn pending_result_validated_owner(
         &self,
         frame: StaticOriginId,
+        emission_owner: Option<ContinuationEmissionOwner>,
     ) -> Result<bool, CraneliftBackendError> {
         let producer = self.semantic.child_origin(frame, 0)?;
-        match self.selected_pending_calls.get(&producer) {
+        match self.pending_admission_for(producer, emission_owner)? {
             Some(PendingCallAdmission::ValidatedResponseOwner(witness)) => {
                 if witness.producer != producer || witness.candidates.is_empty() {
                     return Err(planner_error("a pending owner admission lost its selected leaves"));
                 }
                 let units = self.continuation_units()?;
                 for candidate in &witness.candidates {
-                    let matches = units.iter()
-                        .filter(|unit| unit.producer_construct_origin() == candidate.construct
-                            && unit.worker_body_origin() == candidate.body)
-                        .collect::<Vec<_>>();
-                    // The witness leaf names origins only: never pick one per-S
-                    // copy for another.
-                    self.refuse_closure_argument_copies(
-                        matches.iter().map(|unit| unit.emission_owner()),
-                        super::closure_arguments::ClosureArgumentOwnerFamily::PendingOwnerLeaves,
-                    )?;
-                    let unit = matches.first().copied()
+                    // The witness's own copy of the leaf's unit: never one
+                    // per-S copy for another.
+                    let unit = units.iter()
+                        .find(|unit| unit.producer_construct_origin() == candidate.construct
+                            && unit.worker_body_origin() == candidate.body
+                            && unit.emission_owner() == witness.emission_owner)
                         .ok_or_else(|| planner_error("a pending owner leaf lost its continuation unit"))?;
                     let identity = self.continuation_call_binding_for(
                         Some(unit.emission_owner()), unit.producer_construct_origin(), unit.continuation_origin(),
@@ -543,6 +583,59 @@ impl StaticTransitionPlan<'_> {
         }
     }
 
+    /// The admission for `producer` as lowered under `emission_owner`.
+    ///
+    /// The issued key is exact. An emitter whose owner is not itself an issued
+    /// key (a fusion, response or effect authority lowering the same source
+    /// Match) reads the admission issued under its own emission root, and
+    /// never one issued under a different closure-argument root: on a plan
+    /// without closure-argument copies every owner shares one root, so this
+    /// is that plan's single admission. Without an emission owner only an
+    /// unadmitted producer lowers ordinarily; a refusal is still raised.
+    fn pending_admission_for(
+        &self,
+        producer: StaticOriginId,
+        emission_owner: Option<ContinuationEmissionOwner>,
+    ) -> Result<Option<&PendingCallAdmission>, CraneliftBackendError> {
+        let issued = self.selected_pending_calls.iter()
+            .filter(|((_, issued), _)| *issued == producer)
+            .map(|((owner, _), admission)| (*owner, admission))
+            .collect::<Vec<_>>();
+        let Some(emission_owner) = emission_owner else {
+            return match issued.iter().map(|(_, admission)| *admission)
+                .find(|admission| !matches!(admission, PendingCallAdmission::NotApplicable))
+            {
+                Some(PendingCallAdmission::ValidatedResponseOwner(_)) => Err(planner_error(
+                    "a validated pending-owner Match has no defining emission owner",
+                )),
+                found => Ok(found),
+            };
+        };
+        if let Some(admission) = self.selected_pending_calls.get(&(emission_owner, producer)) {
+            return Ok(Some(admission));
+        }
+        let mut found: Option<&PendingCallAdmission> = None;
+        for (owner, admission) in &issued {
+            if !self.shares_emission_root(emission_owner, *owner)? {
+                continue;
+            }
+            if found.is_some_and(|previous| previous != *admission) {
+                return Err(planner_error(
+                    "two pending admissions under one emission root disagree for one emission owner",
+                ));
+            }
+            found = Some(admission);
+        }
+        if found.is_none()
+            && issued.iter().any(|(_, admission)| !matches!(admission, PendingCallAdmission::NotApplicable))
+        {
+            return Err(planner_error(
+                "a pending admission was not issued under this emission owner's root",
+            ));
+        }
+        Ok(found)
+    }
+
     /// The owner-fed population of one emitted Match instance, keyed by its
     /// emission owner as well as source origin. Only its own return edges may
     /// justify a Ret-only trap and Vis-subtree disposition in that function.
@@ -551,7 +644,7 @@ impl StaticTransitionPlan<'_> {
         origin: StaticOriginId,
         emission_owner: Option<ContinuationEmissionOwner>,
     ) -> Result<Option<usize>, CraneliftBackendError> {
-        if !self.pending_result_validated_owner(origin)? {
+        if !self.pending_result_validated_owner(origin, emission_owner)? {
             return Ok(None);
         }
         let emission_owner = emission_owner.ok_or_else(|| planner_error(
@@ -559,7 +652,7 @@ impl StaticTransitionPlan<'_> {
         ))?;
         let producer = self.semantic.child_origin(origin, 0)?;
         let Some(PendingCallAdmission::ValidatedResponseOwner(witness)) =
-            self.selected_pending_calls.get(&producer)
+            self.pending_admission_for(producer, Some(emission_owner))?
         else {
             return Err(planner_error("a validated pending owner lost its witness"));
         };
@@ -710,6 +803,7 @@ fn marked_pending_read(
 
 fn admit_validated_owner(
     producer: StaticOriginId,
+    emission_owner: ContinuationEmissionOwner,
     candidates: Vec<PendingCandidate>,
     route: PendingCallRoute,
     responses: Vec<SelectedPendingLeafResponse>,
@@ -728,7 +822,7 @@ fn admit_validated_owner(
         PendingCallAdmission::Refused(PendingRefusal::PendingResultNotValidatedByResponseOwner)
     } else {
         PendingCallAdmission::ValidatedResponseOwner(SelectedPendingRouteWitness::new(
-            producer, candidates, route, responses,
+            producer, emission_owner, candidates, route, responses,
         ))
     }
 }
@@ -741,9 +835,8 @@ fn admit_validated_owner(
 fn selected_leaf_response_witness(
     plan: &StaticTransitionPlan<'_>,
     candidates: &[PendingCandidate],
-    defining_function: PredeclaredFunctionId,
+    owner: ContinuationEmissionOwner,
 ) -> Result<Result<Vec<SelectedPendingLeafResponse>, PendingRefusal>, CraneliftBackendError> {
-    let owner = ContinuationEmissionOwner::Predeclared(defining_function);
     let mut responses = Vec::new();
     let mut environment_closed = true;
     let mut unaccounted_joins = false;
@@ -763,13 +856,17 @@ fn selected_leaf_response_witness(
             {
                 continue;
             }
-            let specialized = plan.static_response_continuations.iter()
-                .filter(|row| row.vis_origin() == vis)
-                .collect::<Vec<_>>();
-            plan.refuse_closure_argument_copies(
-                specialized.iter().map(|row| row.base_owner()),
-                super::closure_arguments::ClosureArgumentOwnerFamily::PendingVisRows,
-            )?;
+            // This owner's row: response rows are issued once per copy, under
+            // a base owner rooted at that copy. `shares_emission_root` is the
+            // identity on non-closure-argument roots, so a lawfully relocated
+            // row of a plan without copies is still selected. No row under
+            // the root is no pending response (None), as for any owner.
+            let mut specialized = Vec::new();
+            for row in plan.static_response_continuations.iter().filter(|row| row.vis_origin() == vis) {
+                if plan.shares_emission_root(owner, row.base_owner())? {
+                    specialized.push(row);
+                }
+            }
             let mut specialized = specialized.into_iter();
             let specialized_row = specialized.next();
             if specialized.next().is_some() {
@@ -1387,6 +1484,8 @@ pub enum SelectedPendingCallOutcomeObservation {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectedPendingCallAdmissionObservation {
     pub producer: u32,
+    /// The emission owner the admission is issued under, as its `Debug` text.
+    pub emission_owner: String,
     pub outcome: SelectedPendingCallOutcomeObservation,
 }
 
@@ -1515,7 +1614,7 @@ pub(super) fn record_selected_pending_call_admissions(plan: &StaticTransitionPla
     SELECTED_PENDING_CALL_OBSERVATIONS.with(|cell| {
         let mut cell = cell.borrow_mut();
         let Some(rows) = cell.as_mut() else { return };
-        rows.extend(plan.selected_pending_calls.iter().map(|(producer, admission)| {
+        rows.extend(plan.selected_pending_calls.iter().map(|((emission_owner, producer), admission)| {
             let outcome = match admission {
                 PendingCallAdmission::NotApplicable => SelectedPendingCallOutcomeObservation::NotApplicable,
                 PendingCallAdmission::Refused(reason) => SelectedPendingCallOutcomeObservation::Refused(*reason),
@@ -1557,7 +1656,11 @@ pub(super) fn record_selected_pending_call_admissions(plan: &StaticTransitionPla
                     }
                 }
             };
-            SelectedPendingCallAdmissionObservation { producer: producer.observation_ordinal(), outcome }
+            SelectedPendingCallAdmissionObservation {
+                producer: producer.observation_ordinal(),
+                emission_owner: format!("{emission_owner:?}"),
+                outcome,
+            }
         }));
     });
 }
@@ -1899,13 +2002,15 @@ mod tests {
             },
         ];
         let paths = vec![PendingPathCounts::START.consume().unwrap()];
+        let emission_owner = ContinuationEmissionOwner::Predeclared(route.defining_function);
         let owner_admission = admit_validated_owner(
-            producer, candidates.clone(), route.clone(), Vec::new(), paths.clone(),
+            producer, emission_owner, candidates.clone(), route.clone(), Vec::new(), paths.clone(),
         );
         let PendingCallAdmission::ValidatedResponseOwner(witness) = owner_admission else {
             panic!("a response-owner-fed pending leaf must validate without a package");
         };
         assert_eq!(witness.producer, producer);
+        assert_eq!(witness.emission_owner, emission_owner);
         assert_eq!(witness.candidates, candidates);
         assert_eq!(witness.route, route);
         assert!(witness.responses.is_empty());
@@ -1914,7 +2019,7 @@ mod tests {
             .map(|candidate| PendingCandidate { callee: ordinary_callee, ..candidate })
             .collect();
         assert_eq!(admit_validated_owner(
-            producer, ordinary_candidates, route, Vec::new(), paths,
+            producer, emission_owner, ordinary_candidates, route, Vec::new(), paths,
         ), PendingCallAdmission::Refused(
             PendingRefusal::PendingResultNotValidatedByResponseOwner,
         ));
@@ -2049,7 +2154,7 @@ mod tests {
         assert_eq!(exits, vec![PendingPathCounts::START]);
         assert!(gates.is_empty());
         assert_eq!(
-            admit_validated_owner(root, Vec::new(), PendingCallRoute {
+            admit_validated_owner(root, ContinuationEmissionOwner::Predeclared(owner), Vec::new(), PendingCallRoute {
                 defining_function: owner,
                 visited: Vec::new(),
                 gates: Vec::new(),

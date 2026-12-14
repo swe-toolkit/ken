@@ -13,6 +13,14 @@
 //! the producer alternative sets. C4 moves supervisor and the one-specialization
 //! bracket fixture past the worker disposition refusal. Only the bracket fixture
 //! reaches a closure-argument unit body (Architect evt_4hvek1mkz8mft).
+//! RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP admits a selected
+//! pending call once per emission owner (Architect evt_107hv7m9hgg21,
+//! evt_1pjp65wb03zc4), which moves line_service and the two-specialization
+//! fixture past pending-call admission. The two-specialization fixtures then
+//! pass C4 and stop at the value-position refusal; line_service passes C4 once
+//! its coverage admits a capturing-closure specialization's templates under
+//! the enclosing declaration copy (Architect evt_1ex0p5wjccphz), and stops at
+//! the checked recursive template ledger, as supervisor does.
 
 #![cfg(target_os = "linux")]
 
@@ -24,7 +32,8 @@ use ken_runtime::boundary_resource_profile::{
 };
 use ken_runtime::{
     AggregateOwnershipMeetRefusalObservation, BoundaryEnvironmentOwnerRefusalObservation,
-    ClosureArgumentResponseRowObservation, StaticFormalRunObservation,
+    ClosureArgumentResponseRowObservation, SelectedPendingCallAdmissionObservation,
+    SelectedPendingCallOutcomeObservation, StaticFormalRunObservation,
     TemplateOnlyOverrideObservation,
 };
 
@@ -47,11 +56,6 @@ const CONTINUATION_LOWERING_FAMILY: &str = "lowering.closure_argument_continuati
 /// The family supervisor refused in first once its static response
 /// arguments were substituted, before the alternative sets were re-keyed.
 const PRODUCER_ALTERNATIVE_FAMILY: &str = "aggregates.producer_alternative_sets";
-
-/// The family line_service and the two-specialization fixture refuse in first
-/// once closure-argument units are lowered under their own owner: pending-call
-/// admission, whose witness cannot tell per-specialization copies apart.
-const PENDING_ADMISSION_FAMILY: &str = "pending.admission_units";
 
 /// The identifying fragment of the planning-side refusal, shared by the
 /// original C4 text and the retained refusal for an uncovered template.
@@ -137,6 +141,8 @@ struct Observed {
     /// Boundary closure environment reads refused for a replaced declaration.
     environment_refusals: Vec<BoundaryEnvironmentOwnerRefusalObservation>,
     template_only_overrides: Vec<TemplateOnlyOverrideObservation>,
+    /// Every selected pending-call admission the planner issued.
+    admissions: Vec<SelectedPendingCallAdmissionObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -169,6 +175,7 @@ fn build_source_with(
             .stack_size(256 * 1024 * 1024)
             .spawn_scoped(scope, || {
                 let run = || {
+                    ken_runtime::with_selected_pending_call_admissions(|| {
                     ken_runtime::with_boundary_environment_owner_refusal_observations(|| {
                         ken_runtime::with_static_formal_run_observations(|| {
                             ken_runtime::with_closure_argument_response_row_observations(|| {
@@ -184,6 +191,7 @@ fn build_source_with(
                                 })
                             })
                         })
+                    })
                     })
                 };
                 let windowed = || {
@@ -203,7 +211,7 @@ fn build_source_with(
                             windowed()
                         }
                     });
-                let (((((built, families), rows), runs), environment_refusals), meet_refusals) =
+                let ((((((built, families), rows), runs), environment_refusals), admissions), meet_refusals) =
                     observed;
                 let (refusal, code) = match built {
                     Ok(_) => panic!("{example}: the native build was expected to refuse"),
@@ -223,6 +231,7 @@ fn build_source_with(
                     meet_refusals,
                     environment_refusals,
                     template_only_overrides,
+                    admissions,
                 }
             })
             .unwrap()
@@ -271,7 +280,7 @@ fn assert_specialized_template_carriage(label: &str, records: &[TemplateOnlyOver
     }
 }
 
-fn assert_moved(example: &str, next: Next) {
+fn assert_moved(example: &str, next: Next) -> Observed {
     let reissued = build(example, false);
     assert!(
         reissued.families.iter().all(|family| *family != STATIC_CLOSURE_RESPONSE_FAMILY),
@@ -361,29 +370,155 @@ fn assert_moved(example: &str, next: Next) {
         "{example}: without the re-issue the first refusing family is {first}; all {:?}",
         reverted.families
     );
+    reissued
 }
 
-// Transition sentinel, named for the pending-call admission boundary
-// (Architect evt_6x14nbkagdkqp slice (a)); it moves when pending-call
-// admission is issued per closure-argument specialization. MEASURED: the plan
-// family recorded at each closure-argument owner refusal while line_service
-// builds, with and without the continuation re-issue, and the entry positions
-// each static formal `next` projects to. CLAIMED: the continuation, response
-// and aggregate families are issued per specialization, static closure
-// response arguments are substituted, and closure-argument units are lowered
-// under their own `ClosureArgument(S)` owner
-// (RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING), so neither native
-// continuation lowering nor the producer alternative sets refuse; the first
-// refusal is pending-call admission, before emission. The static formal
-// crosses as its capture run. THE GAP: the owner refusal text is identical for
-// every family; only the recorded family distinguishes them. No unit body is
-// defined, so native lowering of the specializations is not exercised here.
-// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
-// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
-// on this row before landing.
+/// The closure-argument specialization an admission's emission owner names,
+/// read off its `Debug` text; `None` for any other owner.
+fn closure_argument_owner(owner: &str) -> Option<u32> {
+    owner
+        .strip_prefix("ClosureArgument(ClosureArgumentSpecializationId(")?
+        .strip_suffix("))")?
+        .parse()
+        .ok()
+}
+
+/// The checked recursive template ledger's refusal, which line_service reaches
+/// once C4 covers its capturing-closure templates under the enclosing
+/// declaration copy (Architect evt_1ex0p5wjccphz).
+fn checked_template_ledger_refusal() -> Next {
+    Next::Exact {
+        code: "N0003",
+        refusal: concat!(
+            "ObjectEmission/checked_process_object: Cranelift backend failure: ",
+            "module operation failed: the checked recursive templates represented ",
+            "by unit bodies do not equal the planned ones"
+        )
+        .into(),
+    }
+}
+
+/// The refusal VALUE-POSITION-BUILD owns (Architect evt_4hvek1mkz8mft): a
+/// closure-argument unit body lowers a closure that captures a static closure
+/// argument.
+const VALUE_POSITION_REFUSAL: &str = "a closure capturing a static closure argument is not admitted";
+
+/// Transition pin; VALUE-POSITION-BUILD owns the next move (Architect
+/// evt_4hvek1mkz8mft). The build moved past pending-call admission and the
+/// C4 worker disposition refusal into a closure-argument unit body, and stops
+/// at the value-position refusal, as the one-specialization row does.
+fn assert_value_position_refusal(label: &str, observed: &Observed) {
+    assert!(
+        !observed.refusal.contains(WORKER_TEMPLATE_REFUSAL),
+        "{label}: regressed to the C4 refusal: {}",
+        observed.refusal
+    );
+    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
+    assert_eq!(
+        observed.refusal,
+        format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{VALUE_POSITION_REFUSAL}"),
+        "{label}"
+    );
+}
+
+/// Every pending-call admission the build issued, grouped by producer, split
+/// into producers admitted under closure-argument owners and the rest.
+///
+/// Durable invariant (Architect evt_1pjp65wb03zc4, AC-1). MEASURED: the
+/// planner's issued admissions, keyed by (emission owner, producer).
+/// CLAIMED: a producer some closure-argument copy lowers is admitted once per
+/// copy under its own `ClosureArgument(S)` owner, and never under a raw
+/// `Predeclared` owner: the replaced declaration's unit never executes. Every
+/// other producer keeps exactly one admission, under its one raw owner. THE
+/// GAP: which outcome each copy reaches is the caller's assertion.
+fn assert_admitted_per_specialization(
+    label: &str,
+    observed: &Observed,
+) -> std::collections::BTreeMap<u32, Vec<(u32, SelectedPendingCallOutcomeObservation)>> {
+    eprintln!("{label}: {} pending-call admissions: {:?}", observed.admissions.len(), observed.admissions);
+    let mut by_producer = std::collections::BTreeMap::<u32, Vec<&SelectedPendingCallAdmissionObservation>>::new();
+    for admission in &observed.admissions {
+        by_producer.entry(admission.producer).or_default().push(admission);
+    }
+    let mut copied = std::collections::BTreeMap::new();
+    for (producer, admissions) in by_producer {
+        if admissions.iter().any(|admission| closure_argument_owner(&admission.emission_owner).is_some()) {
+            let copies = admissions
+                .iter()
+                .map(|admission| {
+                    let id = closure_argument_owner(&admission.emission_owner).unwrap_or_else(|| {
+                        panic!("{label}: producer {producer} admitted under a raw owner beside its copies: {admissions:?}")
+                    });
+                    (id, admission.outcome.clone())
+                })
+                .collect::<Vec<_>>();
+            let ids = copies.iter().map(|(id, _)| *id).collect::<std::collections::BTreeSet<_>>();
+            assert_eq!(ids.len(), copies.len(), "{label}: producer {producer} admitted twice under one copy: {copies:?}");
+            copied.insert(producer, copies);
+        } else {
+            assert_eq!(admissions.len(), 1, "{label}: producer {producer} without copies has one admission: {admissions:?}");
+            assert!(
+                admissions[0].emission_owner.starts_with("Predeclared("),
+                "{label}: producer {producer}: {admissions:?}"
+            );
+        }
+    }
+    assert!(!copied.is_empty(), "{label}: no producer is admitted under a closure-argument owner");
+    copied
+}
+
+/// As `assert_admitted_per_specialization`, for a fixture whose copied
+/// producers are all admitted `NotApplicable`: one copy per closure-argument
+/// specialization whose response rows the build issues, so each copy reached
+/// its own unit and context (without its own context, a copy is refused
+/// `MissingDeclaredMembers` instead).
+fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
+    let rooted = observed
+        .rows
+        .iter()
+        .filter_map(|row| row.root_specialization)
+        .collect::<std::collections::BTreeSet<_>>();
+    for (producer, copies) in assert_admitted_per_specialization(label, observed) {
+        let ids = copies.iter().map(|(id, _)| *id).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            ids, rooted,
+            "{label}: producer {producer} is admitted once per specialization its response rows are issued for"
+        );
+        for (id, outcome) in &copies {
+            assert_eq!(
+                *outcome,
+                SelectedPendingCallOutcomeObservation::NotApplicable,
+                "{label}: producer {producer} under ClosureArgument({id})"
+            );
+        }
+    }
+}
+
+// Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
+// (Architect evt_4hvek1mkz8mft), as on supervisor. MEASURED: the refusal, its
+// code, the absence of the C4 refusal and the plan families recorded while
+// line_service builds, with and without the continuation re-issue, the entry
+// positions each static formal `next` projects to, and the pending-call
+// admissions. CLAIMED: the continuation, response and aggregate families are
+// issued per specialization, static closure response arguments are
+// substituted, closure-argument units are lowered under their own
+// `ClosureArgument(S)` owner, pending-call admission is issued once per copy
+// (RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP), and C4 covers each
+// capturing-closure specialization's template-only overrides under its
+// enclosing declaration copy (Architect evt_1ex0p5wjccphz), so no
+// closure-argument family refuses and the build reaches the checked recursive
+// template ledger. The static formal crosses as its capture run. The admission
+// assertions are a durable invariant, labelled at
+// `assert_admitted_per_specialization`. THE GAP: the ledger refuses before
+// unit definition, so native lowering of the specializations is not exercised
+// here. The diagnostic probe measured its population: planned templates 32
+// and 33 occur only in template-only body 4001, whose units are not
+// executable. The post-override recorder has no rows and the CASL m4 window
+// recorded zero shifts: the ledger precedes both.
 #[test]
 fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
-    assert_moved("line_service", Next::Family(PENDING_ADMISSION_FAMILY));
+    let observed = assert_moved("line_service", checked_template_ledger_refusal());
+    assert_not_applicable_per_specialization("line_service", &observed);
 }
 
 // Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
@@ -481,9 +616,7 @@ proc main
 
 /// `TWO_SPECIALIZATION_BRACKET` called with one closure, so exactly one
 /// declaration specialization replaces `run_actions`, with the same recursive,
-/// bracketed body and re-issued response and bracket continuations. With one
-/// copy per unit, pending-call admission does not refuse
-/// (`refuse_closure_argument_copies` refuses only on more than one copy).
+/// bracketed body and re-issued response and bracket continuations.
 const ONE_SPECIALIZATION_BRACKET: &str = r#"program capabilities FS AFull, RootExecution Allow
 
 import Capability.Process.Exit (host_bind, host_pure)
@@ -538,6 +671,122 @@ proc main
     (λ_. host_pure AFull ExitCode ExitCode.Success)
 "#;
 
+/// A selected pending call inside a declaration that two closure-argument
+/// specializations replace. `delayed` recurses, so it is not inlined, and
+/// takes the static closure `done`, called with two different closures. Its
+/// recursive arm binds the result of `selected_body`, whose source Match
+/// constructs that result in both arms with differing bodies: the shape a
+/// selected pending call validates by its response owner.
+const TWO_SPECIALIZATION_SELECTED_PENDING: &str = r#"program capabilities FS APartial
+import Capability.Console.Text (flush, is_terminal, print_line)
+import Capability.Process.Exit (host_bind, host_console, host_pure)
+proc selected_body (terminal : Bool) (message : String)
+  : Unit -> HostIO APartial Unit visits [Console] =
+  \_. match terminal {
+    False |-> host_console APartial Unit (print_line message) ;
+    True |-> host_bind APartial (Result IOError Unit) Unit
+      (host_console APartial (Result IOError Unit) (flush ConsoleStream.Stdout))
+      (\_. host_pure APartial Unit MkUnit)
+  }
+
+proc delayed (actions : List Unit) (terminal : Bool) (done : Unit -> HostIO APartial ExitCode)
+  : HostIO APartial ExitCode visits [Console] =
+  match actions {
+    Nil |-> done MkUnit ;
+    Cons _ rest |-> host_bind APartial Unit ExitCode
+      (selected_body terminal "captured" MkUnit)
+      (\_. delayed rest terminal done)
+  }
+
+proc main (_input : ProcessInput) (_caps : ProgramCaps APartial)
+  : HostIO APartial ExitCode visits [Console] =
+  host_bind APartial Bool ExitCode
+    (host_console APartial Bool (is_terminal ConsoleStream.Stdout))
+    (\terminal. match terminal {
+      False |-> delayed (Cons Unit MkUnit (Nil Unit)) terminal (\_. host_pure APartial ExitCode ExitCode.Success) ;
+      True |-> delayed (Cons Unit MkUnit (Nil Unit)) terminal (\_. host_pure APartial ExitCode (ExitCode.Failure (1 : UInt8)))
+    })
+"#;
+
+// Durable invariant (Architect evt_107hv7m9hgg21 AC-1, evt_1pjp65wb03zc4).
+// MEASURED: the pending-call admissions issued for TWO_SPECIALIZATION_SELECTED_PENDING,
+// the closure-argument families recorded and the refusal. CLAIMED: the
+// selected pending call in `delayed` is admitted ValidatedResponseOwner once
+// per closure-argument copy, under its own `ClosureArgument(S)` owner and
+// never under the replaced declaration's raw owner: each copy finds its own
+// recursive unit and its own generated context, validates both source arms by
+// a static response owner of its own, never one another copy uses, and the
+// copies agree on the owner-free route, its source provenance and the
+// (arm, body) of every leaf. The owner validator
+// admits each witness, so no closure-argument family refuses. Two copies,
+// because the source passes two different closures. The refusal assertion is
+// a transition pin; VALUE-POSITION-BUILD owns the next move (Architect
+// evt_4hvek1mkz8mft): the build passes C4 and stops at the value-position
+// refusal inside a closure-argument unit body. THE GAP: the refusal precedes
+// the emitter's per-owner reads (`pending_result_validated_owner`,
+// `owner_fed_match_population`), so this row does not exercise them. The CASL
+// m4 window recorded zero shifts before the value-position refusal.
+#[test]
+fn selected_pending_call_is_validated_once_per_closure_argument_specialization() {
+    let label = "two-specialization selected pending";
+    let observed = build_source(label, TWO_SPECIALIZATION_SELECTED_PENDING, false);
+    assert_value_position_refusal(label, &observed);
+    assert!(
+        observed.families.is_empty(),
+        "{label}: a closure-argument owner family refused: {:?}",
+        observed.families
+    );
+    let copied = assert_admitted_per_specialization(label, &observed);
+    let [(producer, copies)] = copied.iter().collect::<Vec<_>>()[..] else {
+        panic!("{label}: expected one copied producer: {copied:?}")
+    };
+    assert_eq!(copies.len(), 2, "{label}: producer {producer}: one admission per closure: {copies:?}");
+    let mut routes = std::collections::BTreeSet::new();
+    let mut leaves = std::collections::BTreeSet::new();
+    let mut response_owners = Vec::new();
+    for (id, outcome) in copies {
+        let SelectedPendingCallOutcomeObservation::ValidatedResponseOwner {
+            candidates,
+            defining_function,
+            visited,
+            traversed_families,
+            gates,
+            gate_binder_pairs,
+        } = outcome
+        else {
+            panic!("{label}: producer {producer} under ClosureArgument({id}) is not owner-validated: {outcome:?}")
+        };
+        routes.insert(format!("{defining_function:?} {visited:?} {traversed_families:?} {gates:?} {gate_binder_pairs:?}"));
+        leaves.insert(candidates.iter().map(|candidate| (candidate.arm, candidate.body)).collect::<Vec<_>>());
+        response_owners.push(
+            candidates
+                .iter()
+                .map(|candidate| match candidate.callee {
+                    ken_runtime::SelectedPendingCalleeObservation::StaticResponseOwner(owner) => owner,
+                    ken_runtime::SelectedPendingCalleeObservation::OrdinarySpecialization(_) => {
+                        panic!("{label}: a leaf under ClosureArgument({id}) is not validated by a response owner: {candidates:?}")
+                    }
+                })
+                .collect::<std::collections::BTreeSet<_>>(),
+        );
+        assert_eq!(
+            candidates.iter().map(|candidate| candidate.arm).collect::<Vec<_>>(),
+            vec![0, 1],
+            "{label}: both source arms are admitted under ClosureArgument({id})"
+        );
+    }
+    assert_eq!(routes.len(), 1, "{label}: the copies agree on the owner-free route: {routes:?}");
+    assert_eq!(leaves.len(), 1, "{label}: the copies admit the same source leaves: {leaves:?}");
+    for (index, owners) in response_owners.iter().enumerate() {
+        for other in &response_owners[index + 1..] {
+            assert!(
+                owners.is_disjoint(other),
+                "{label}: two copies are validated by one response owner: {response_owners:?}"
+            );
+        }
+    }
+}
+
 fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentResponseRowObservation> {
     observed.rows.iter().filter(|row| row.family == family).collect()
 }
@@ -545,21 +794,25 @@ fn rows_of<'o>(observed: &'o Observed, family: &str) -> Vec<&'o ClosureArgumentR
 fn assert_issued_per_specialization(family: &str) {
     let label = "two-specialization bracket";
     let issued = build_source(label, TWO_SPECIALIZATION_BRACKET, false);
-    // Transition pin (Architect evt_4pndc84qvrje8, evt_6x14nbkagdkqp).
-    // MEASURED: the first refusing family on the two-specialization fixture.
+    // Transition pin; VALUE-POSITION-BUILD owns the next move (Architect
+    // evt_4hvek1mkz8mft). MEASURED: the refusal, its code, the absence of the
+    // C4 refusal and the families recorded on the two-specialization fixture.
     // CLAIMED: the boundary environment issuer and the result-proof builder
     // admit a closure-argument specialization's capture words per (owner,
-    // seat), and closure-argument units are lowered under their own owner, so
-    // the build reaches pending-call admission. THE GAP: a transition pin; it
-    // moves when pending-call admission is issued per specialization.
-    let first = *issued.families.first().unwrap_or_else(|| {
-        panic!("{label}: no family refused: {}", issued.refusal)
-    });
-    assert_eq!(
-        first, PENDING_ADMISSION_FAMILY,
-        "{label}: the aggregate ownership plan admits the per-seat capture words; first refusing family {first}; all {:?}",
+    // seat), closure-argument units are lowered under their own owner,
+    // pending-call admission is issued per copy, and C4 admits the covered
+    // template-only overrides, so no closure-argument family refuses and the
+    // build reaches the value-position refusal in a unit body. THE GAP: the
+    // text is the only discriminator between this and other ClosureArgument
+    // N0001 refusals. The CASL m4 window recorded zero shifts before the
+    // value-position refusal.
+    assert_value_position_refusal(label, &issued);
+    assert!(
+        issued.families.is_empty(),
+        "{label}: a closure-argument owner family refused first: {:?}",
         issued.families
     );
+    assert_not_applicable_per_specialization(label, &issued);
     assert!(
         issued.families.iter().all(|refused| *refused != RESPONSE_FAMILY && *refused != BRACKET_FAMILY),
         "{label}: a response family refused: {:?}",
@@ -602,7 +855,7 @@ fn assert_issued_per_specialization(family: &str) {
 // demand, and the owner law's verdict on each. CLAIMED: every such row is
 // rooted at its own specialization with its own identity, the replaced
 // declaration is provenance only, and the owner validator admits it. THE
-// GAP: the build still refuses later, at pending-call admission, so the rows
+// GAP: the build still refuses later, at the value-position refusal, so the rows
 // are observed at installation rather than in an emitted artifact. The
 // first-family assertion inside is a transition pin, labelled there.
 #[test]
@@ -629,8 +882,8 @@ const AGGREGATE_OWNERSHIP_MEET_FAMILY: &str = "aggregates.aggregate_ownership_me
 // the guard gives one verdict per exact emitting owner, so two owners under
 // one root that disagree refuse by name under
 // aggregates.aggregate_ownership_meet; a guard keyed by emission root folds
-// the pair into one verdict and the build refuses later, at pending-call
-// admission. The refusing group is observed, and must hold the pair itself:
+// the pair into one verdict and the build refuses later, at the worker
+// validator, with no family. The refusing group is observed, and must hold the pair itself:
 // two exact owners under one root whose verdicts differ. THE GAP: the
 // disagreeing pair is supplied by test support; no program yet puts two
 // owners with differing verdicts under one root.
@@ -669,8 +922,9 @@ fn aggregate_ownership_meet_guard_compares_exact_owners_under_one_root() {
 // owner that is not its own emission root gains a companion verdict owned by
 // that root with the same arena answer. CLAIMED: the guard refuses only when
 // per-owner verdicts disagree; two owners under one root that agree fold as
-// before, so no meet refusal is raised and the build refuses later, at
-// pending-call admission. A guard that refused on any same-root pair would
+// before, so no meet refusal is raised and the build refuses later, at the
+// value-position refusal VALUE-POSITION-BUILD owns (Architect
+// evt_4hvek1mkz8mft), with no family. A guard that refused on any same-root pair would
 // refuse here. THE GAP: the agreeing pair is supplied by test support, at the
 // same guarded sites where the opposite-answer row shows the companion
 // reaches the guard.
@@ -683,14 +937,12 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
         "{label}: agreeing owners under one root raised a meet refusal: {:?}",
         agreeing.meet_refusals
     );
-    let first = *agreeing.families.first().unwrap_or_else(|| {
-        panic!("{label}: no family refused under the agreeing companion: {}", agreeing.refusal)
-    });
-    assert_eq!(
-        first, PENDING_ADMISSION_FAMILY,
-        "{label}: first refusing family {first}; all {:?}",
+    assert!(
+        agreeing.families.is_empty(),
+        "{label}: a closure-argument owner family refused under the agreeing companion: {:?}",
         agreeing.families
     );
+    assert_value_position_refusal(label, &agreeing);
 }
 
 // Transition sentinel; VALUE-POSITION-BUILD owns the next move (Architect
@@ -735,4 +987,154 @@ fn one_specialization_bracket_moves_past_worker_disposition() {
         observed.template_only_overrides
     );
     assert_specialized_template_carriage(label, &observed.template_only_overrides);
+}
+
+/// `run_actions` takes a static closure argument `next`, is called with two
+/// different closures, and builds two capturing closures, both passed to the
+/// recursive `after`: `λ_. next MkUnit`, and a closure whose body performs a
+/// bracketed effect and recurses in its continuation. Each capturing closure
+/// is specialized once per declaration copy, so each copy has two sibling
+/// capturing specializations with the same scope context. The bracket body and
+/// its continuation are template-only worker bodies the declaration copy
+/// overrides, selected only by continuations emitted under the bracketing
+/// sibling's own `ClosureArgument` root.
+const SAME_SCOPE_SIBLING_TEMPLATE: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+proc after
+      (xs : List Unit) (k : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match xs {
+    Nil ↦ k MkUnit;
+    Cons _ r ↦ after r k
+  }
+
+proc run_actions
+      (actions : List Unit) (flag : Bool) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match actions {
+    Nil ↦ next MkUnit;
+    Cons _ rest ↦
+      match flag {
+        True ↦
+          after
+            rest
+            (λ_.
+              host_bind
+                AFull
+                (Result ResourceError (ResourceBracketResult Unit Unit))
+                ExitCode
+                (withBuffer
+                  AFull
+                  Unit
+                  Unit
+                  (16 : Int)
+                  (λbuffer.
+                    host_bind
+                      AFull
+                      (Result ResourceError BufferSpan)
+                      (ResourceBodyResult Unit Unit)
+                      (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+                      (λanswer.
+                        match answer {
+                          Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                          Err _ ↦
+                            host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                        })))
+                (λ_. run_actions rest flag next));
+        False ↦ after rest (λ_. next MkUnit)
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦
+          run_actions
+            (Cons Unit MkUnit (Nil Unit))
+            True
+            (λ_. host_pure AFull ExitCode ExitCode.Success);
+        Cons _ _ ↦
+          run_actions
+            (Cons Unit MkUnit (Nil Unit))
+            False
+            (λ_. host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8)))
+      }
+  }
+"#;
+
+/// The C4 refusal for a template-only override no selecting continuation of
+/// the emission covers (Architect evt_1ex0p5wjccphz).
+const UNCOVERED_TEMPLATE_REFUSAL: &str = concat!(
+    "a capturing closure in decl:native-program::run_actions is specialized for a ",
+    "closure argument, and its worker body is template-only, and no continuation ",
+    "specialization this emission owns selects it; a closure-argument worker does not ",
+    "compose with that yet"
+);
+
+// Durable invariant (the C4 coverage relation, Architect evt_1ex0p5wjccphz),
+// observed through its refusal; it changes only with that ruling. MEASURED:
+// the code and refusal of the SAME_SCOPE_SIBLING_TEMPLATE build, the families
+// and boundary environment reads refused, and the post-override recorder.
+// CLAIMED: a template-only body selected only under a capturing
+// specialization's own root covers that specialization alone. It does not
+// cover the declaration copy that encloses it (coverage runs from the
+// enclosing copy to its capturing closures, never back), nor a sibling
+// capturing specialization of the same copy, whose scope context is the same
+// but whose root is neither its own nor that copy's. Both are overrides of
+// the bracket body and its continuation here, so the planning-side validator
+// refuses them, before override setup and with no owner family refused. A
+// relation that admitted any root sharing the queried specialization's scope
+// context covers both and passes C4. Retention of the narrow rule's two
+// covering roots is observed elsewhere: the enclosing copy's root on
+// line_service (the m-root mutation reddens it) and a declaration copy's own
+// root on the two-specialization fixtures. THE GAP: the refusal names
+// neither the specialization nor the body, so this row cannot tell which
+// uncovered pair the validator met first: the declaration copy's or the
+// sibling's. A diagnostic probe measured the population: eight uncovered
+// pairs, both template bodies under each of the two declaration copies and
+// the two sibling copies, while each of the two bracketing specializations
+// covers both bodies under its own root.
+#[test]
+fn template_selected_under_a_capturing_sibling_covers_neither_its_scope_nor_a_sibling() {
+    let label = "same-scope sibling template";
+    let observed = build_source(label, SAME_SCOPE_SIBLING_TEMPLATE, false);
+    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
+    assert_eq!(
+        observed.refusal,
+        format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{UNCOVERED_TEMPLATE_REFUSAL}"),
+        "{label}"
+    );
+    assert!(
+        observed.families.is_empty(),
+        "{label}: a closure-argument owner family refused first: {:?}",
+        observed.families
+    );
+    assert!(
+        observed.environment_refusals.is_empty(),
+        "{label}: a boundary environment read refused first: {:?}",
+        observed.environment_refusals
+    );
+    assert!(
+        observed.template_only_overrides.is_empty(),
+        "{label}: override setup ran, so the validator admitted an uncovered template: {:?}",
+        observed.template_only_overrides
+    );
 }

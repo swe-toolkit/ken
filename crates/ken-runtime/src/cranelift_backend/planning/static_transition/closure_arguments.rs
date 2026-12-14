@@ -36,12 +36,6 @@ pub(in crate::cranelift_backend) enum ClosureArgumentOwnerFamily {
     /// The per-source-occurrence aggregate ownership meet, whose wrapped
     /// residual copies disagree on arena ownership across emission roots.
     AggregateOwnershipMeet,
-    /// A pending admission's recursive unit at one source arm position.
-    PendingAdmissionUnits,
-    /// A validated pending owner leaf's continuation unit.
-    PendingOwnerLeaves,
-    /// A selected pending Vis's specialized response row.
-    PendingVisRows,
     /// A handler-owned Deferred drive's selecting unit at its Vis.
     DeferredDriveUnits,
     PerEmitterMaterializations,
@@ -80,9 +74,6 @@ impl ClosureArgumentOwnerFamily {
             Self::ProducerAlternativeSets => "aggregates.producer_alternative_sets",
             Self::CheckedIhEnvironmentTransports => "aggregates.checked_ih_environment_transports",
             Self::AggregateOwnershipMeet => "aggregates.aggregate_ownership_meet",
-            Self::PendingAdmissionUnits => "pending.admission_units",
-            Self::PendingOwnerLeaves => "pending.owner_leaves",
-            Self::PendingVisRows => "pending.vis_rows",
             Self::DeferredDriveUnits => "responses.deferred_drive_units",
             Self::PerEmitterMaterializations => "aggregates.per_emitter_materializations",
             Self::UnclassifiedMaterializations => "aggregates.unclassified_materializations",
@@ -1544,12 +1535,24 @@ impl StaticTransitionPlan<'_> {
                     let provenance = self.semantic.function_owner(record.construct_origin)?;
                     self.reissued_record_refusal(record.owner, provenance.as_slice())
                 }))?),
+            // Admitted per emission owner: a witness's records (its own owner
+            // and its response owners) must share its owner's emission root.
+            // A record under another closure-argument root, or under a
+            // replaced declaration's raw owner, still refuses.
             (Family::SelectedPendingCalls, first(&mut self.selected_pending_calls.values().flat_map(|record| match record {
                 super::selected_pending_calls::PendingCallAdmission::ValidatedResponseOwner(witness) =>
-                    Some(witness.closure_argument_owner_records()),
+                    Some(witness.closure_argument_owner_records().map(move |owner| (witness.emission_owner(), owner))),
                 super::selected_pending_calls::PendingCallAdmission::Refused(_)
                 | super::selected_pending_calls::PendingCallAdmission::NotApplicable => None,
-            }).flatten().map(unowned))?),
+            }).flatten().map(|(admitted, owner)| -> Result<Option<PredeclaredFunctionId>, CraneliftBackendError> {
+                if !self.shares_emission_root(admitted, owner)? {
+                    return Ok(unowned(owner)?.or(unowned(admitted)?));
+                }
+                Ok(match self.continuation_emission_root(owner)? {
+                    ContinuationEmissionOwner::Predeclared(id) => excluded.contains(&id).then_some(id),
+                    _ => None,
+                })
+            }))?),
         ];
         // Every family admits its records. Native lowering defines a
         // closure-argument unit under its own `ClosureArgument(S)` owner (see
@@ -2122,14 +2125,23 @@ impl StaticTransitionPlan<'_> {
     }
 
     /// Template-only overrides selected by a continuation specialization under
-    /// this emission root. D5a closes the executable worker routes into these
-    /// bodies; the specialization supplies a template, not a callable worker.
+    /// this emission root or its scope's. D5a closes the executable worker
+    /// routes into these bodies; the specialization supplies a template, not a
+    /// callable worker.
+    ///
+    /// A selecting continuation covers `id` when its emission root is
+    /// `ClosureArgument(id)` itself or `ClosureArgument(scope_context(id))`:
+    /// a capturing closure's specialization runs inside the declaration copy
+    /// that encloses it, so that copy's continuations cover its templates
+    /// (Architect evt_1ex0p5wjccphz). The relation is one-way: a declaration
+    /// copy's scope context is itself, so it gains no coverage from its
+    /// capturing closures, and sibling copies never cover one another.
     pub(in crate::cranelift_backend) fn closure_argument_template_overrides(
         &self,
         id: ClosureArgumentSpecializationId,
     ) -> Result<BTreeSet<StaticOriginId>, CraneliftBackendError> {
         let dispositions = self.body_dispositions()?;
-        let owner = ContinuationEmissionOwner::ClosureArgument(id);
+        let scope = self.closure_argument_specialization(id)?.scope_context();
         let units = self.continuation_units()?;
         let mut admitted = BTreeSet::new();
         for body in self.closure_argument_worker_overrides(id)?.into_keys() {
@@ -2140,9 +2152,13 @@ impl StaticTransitionPlan<'_> {
                 continue;
             }
             for unit in units.iter().filter(|unit| unit.worker_body_origin() == body) {
-                if self.shares_emission_root(owner, unit.emission_owner())? {
-                    admitted.insert(body);
-                    break;
+                if let ContinuationEmissionOwner::ClosureArgument(root) =
+                    self.continuation_emission_root(unit.emission_owner())?
+                {
+                    if root == id || root == scope {
+                        admitted.insert(body);
+                        break;
+                    }
                 }
             }
         }

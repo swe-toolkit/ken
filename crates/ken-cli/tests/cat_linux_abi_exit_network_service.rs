@@ -410,25 +410,19 @@ fn invalid_arguments_do_not_start_the_listener() {
     }
 }
 
-/// Transition sentinel for pending-call admission ownership (Architect
-/// evt_6x14nbkagdkqp slice (a)); retire it when `pending.admission_units` is
-/// issued per closure-argument specialization. MEASURED: the native build
-/// passes the closure-argument owner validation and the static-worker member
-/// population (RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING), then refuses
-/// with no artifacts before emission, when pending-call admission
-/// (`selected_pending_calls.rs`, `refuse_closure_argument_copies`) finds one
-/// recursive unit issued once per specialization of run_actions. The text is
-/// the closure-argument owner refusal for run_actions; which family raised it
-/// is observed in cat_rt_native_closure_argument_plan_ownership. CLAIMED: the
-/// admission witness carries origins only, so the per-specialization copies
-/// are indistinguishable to it. GAP: no unit body is defined, so native lowering
-/// of the closure-argument specializations is not exercised here; this pins the
-/// first refusal only, not native parity.
-// CASL m2/m4 debt: when this wall moves, the slice that moves it must run CASL
-// m2 (helper forced Predeclared) and m4 (lexical index shift, applications > 0)
-// on this row before landing.
+/// Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
+/// (Architect evt_4hvek1mkz8mft), as on supervisor. MEASURED: exit 1 with the
+/// ledger diagnostic and no artifact. CLAIMED: the CLI build passes
+/// closure-argument owner validation, pending-call admission, now issued once
+/// per closure-argument copy
+/// (RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP), and the C4
+/// planning refusal, whose coverage admits a capturing-closure
+/// specialization's templates under its enclosing declaration copy (Architect
+/// evt_1ex0p5wjccphz). THE GAP: the ledger refuses before unit definition, so
+/// this row cannot witness native lowering of the closure-argument
+/// specializations, the CASL lexical shift, or native parity.
 #[test]
-fn line_service_native_build_refuses_at_pending_call_admission() {
+fn line_service_native_build_moves_past_worker_disposition() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let artifacts = root.path().join("artifacts");
     fs::create_dir(&artifacts).unwrap();
@@ -448,10 +442,9 @@ fn line_service_native_build_refuses_at_pending_call_admission() {
     assert_eq!(
         first_error,
         concat!(
-            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: ClosureArgument: ",
-            "an occurrence in decl:native-program::run_actions has a plan owned per ",
-            "declaration, which a closure-argument specialization does not own"
+            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
+            "Cranelift backend failure: module operation failed: the checked recursive ",
+            "templates represented by unit bodies do not equal the planned ones"
         )
     );
     assert_eq!(fs::read_dir(artifacts).unwrap().count(), 0);
