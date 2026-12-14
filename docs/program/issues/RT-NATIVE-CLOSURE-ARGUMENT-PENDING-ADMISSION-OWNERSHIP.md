@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP
 title: "After SPECIALIZATION-LOWERING, line_service refuses at pending.admission_units when more than one closure-argument copy owns a selected pending call. Own pending admission units per specialization"
-status: active
+status: merged
 owner: runtime
 size: M
 tier: T1

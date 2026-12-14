@@ -1,7 +1,7 @@
 ---
 id: CI-DURATION-SHARD-UNMEASURED-SELECTION
 title: "The CI duration planner exits when none of a scoped selection's tests has a timing row, so the shard plans nothing, runs no test, and the PR goes red. Plan an unmeasured selection with a default estimate instead"
-status: ready
+status: merged
 owner: verify
 size: S
 tier: T2

@@ -1,7 +1,7 @@
 ---
 id: CAT-DATA-TEXT-TRANSLATE
 title: "The coreutils tr client needs byte translation, deletion and chunked squeezing, which SPEC-DATA-TEXT-TRANSLATE contracts but no catalog package implements. Add the operations and prove their Completion laws, so chunked squeeze provably equals whole-input squeeze"
-status: ready
+status: active
 owner: foundation
 size: M
 tier: T2

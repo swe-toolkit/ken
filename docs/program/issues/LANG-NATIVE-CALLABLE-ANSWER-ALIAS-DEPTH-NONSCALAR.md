@@ -1,7 +1,7 @@
 ---
 id: LANG-NATIVE-CALLABLE-ANSWER-ALIAS-DEPTH-NONSCALAR
 title: "The alias-depth refusal added by THROUGH-ALIASES fires on any recursive callable whose codomain is spelled through more than eight bare aliases, even when the chain ends in an ordinary data type that never mints an answer site. Programs that native-built before the landing are now refused. Stop refusing non-scalar chains"
-status: ready
+status: active
 owner: verify
 size: S
 tier: T2

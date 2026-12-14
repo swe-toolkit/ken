@@ -1,7 +1,7 @@
 ---
 id: RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER
 title: "After SPECIALIZATION-LOWERING, supervisor refuses at the template ledger: a checked recursive template carried only by a superseded body is not represented by any executable unit. Represent it"
-status: ready
+status: active
 owner: runtime
 size: M
 tier: T1
