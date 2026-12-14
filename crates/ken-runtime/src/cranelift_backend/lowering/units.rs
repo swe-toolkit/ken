@@ -2053,7 +2053,11 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
 /// one here would put a second copy in a file where the two can disagree.
 ///
 /// ⚠ **Scope, stated rather than left to be discovered.** The ledger is opened
-/// and closed by `define_unit_bodies`, the sole production body-emission route.
+/// by `define_unit_bodies` and closed by `close_continuation_claim_ledger`,
+/// after every generated Function (unit bodies, specialization bodies,
+/// generated contexts, response owners and the adapter) has been lowered.
+/// Each obligation is keyed by the emitted Function's typed scope, so a body
+/// lowered by N generated contexts owes N calls.
 /// It is live production code on the lane it guards, not a test hook.
 #[derive(Debug, Default)]
 pub(in crate::cranelift_backend) struct CheckedCallLedger {
@@ -2101,7 +2105,40 @@ impl CheckedCallLedger {
                     }
                     // Repeating the same marker on exclusive paths in the
                     // finished function does not mint a second obligation.
-                    let key = (unit.function(), *call_template_id);
+                    let key = (GraftedSpineFunctionScope::Predeclared(unit.function()), *call_template_id);
+                    ledger.planned.insert(key);
+                    ledger.carriers.entry(key).or_default().insert(origin);
+                    represented.insert(*call_template_id);
+                }
+            }
+        }
+        // A template-only body is lowered only by the generated contexts that
+        // supersede it. Each context is its own Function and owes its own
+        // checked call, keyed by its typed generated-unit scope.
+        let template_only = plan.template_only_worker_bodies()?;
+        let units = plan.emittable_units()?;
+        for context in plan.continuation_contexts()? {
+            let body = context.worker_body_origin();
+            if !template_only.contains(&body) {
+                continue;
+            }
+            let owner = context.raw_owner();
+            let [unit] = units.iter().filter(|u| u.function() == owner).collect::<Vec<_>>()[..] else {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "a generated context's raw owner does not name exactly one emittable unit".to_string()));
+            };
+            if unit.body_occurrence() != body {
+                return Err(backend_module(LoweringCause::PlannerInvariant,
+                    "a generated context's raw owner lowers another body".to_string()));
+            }
+            let function = GraftedSpineFunctionScope::ContinuationContext(context.id());
+            for origin in plan.emission_source_origins(owner, body)? {
+                if let RuntimeExpr::CheckedRecursiveInvocation { call_template_id, .. } = plan.source_occurrence(origin)? {
+                    if !templates.contains(call_template_id) {
+                        return Err(backend_module(LoweringCause::PlannerInvariant,
+                            "unplanned checked recursive template in one generated context".to_string()));
+                    }
+                    let key = (function, *call_template_id);
                     ledger.planned.insert(key);
                     ledger.carriers.entry(key).or_default().insert(origin);
                     represented.insert(*call_template_id);
@@ -2119,7 +2156,7 @@ impl CheckedCallLedger {
     /// exists, so a template reaches this set only once its call is real.
     pub(in crate::cranelift_backend) fn record_emitted(
         &mut self,
-        owner: PredeclaredFunctionId,
+        owner: GraftedSpineFunctionScope,
         call_template_id: u64,
         inst: cranelift_codegen::ir::Inst,
         record: CheckedCallRecord,
@@ -2176,7 +2213,7 @@ impl CheckedCallLedger {
     /// than mirrored here, so the two cannot drift.
     pub(in crate::cranelift_backend) fn close(
         self,
-        consumed: &BTreeSet<(PredeclaredFunctionId, u64)>,
+        consumed: &BTreeSet<RecursiveCallKey>,
     ) -> Result<(), CraneliftBackendError> {
         let emitted = self.emitted.keys().copied().collect::<BTreeSet<_>>();
         for (name, set) in [("consumed", consumed), ("emitted", &emitted)] {
@@ -11161,18 +11198,16 @@ pub(super) fn close_continuation_claim_ledger(
         &compiler.static_transition_plan,
         &compiler.lowered_construct_origins,
     )?;
-    // Generated functions after define_unit_bodies can still enter an arm.
-    // Recheck the exact witnesses before closing the whole artifact.
-    for (key, carriers) in std::mem::take(&mut compiler.checked_call_unselected) {
-        if candidates.branch_closeout.dead_producers(&compiler.static_transition_plan, &carriers)?
-            != carriers
-        {
-            return Err(backend_module(LoweringCause::PlannerInvariant, format!(
-                "checked recursive template {key:?} was dispositioned statically unselected \
-                 but a later pass reached its arm"
-            )));
-        }
-    }
+    // D5 closeout over every pass that can emit a checked call: unit bodies,
+    // specialization bodies, generated contexts, response owners and the adapter.
+    let consumed = compiler.recursive_call_markers.first.keys().copied().collect();
+    let mut ledger = compiler.checked_call_ledger.take().ok_or_else(|| {
+        backend_module(LoweringCause::PlannerInvariant,
+            "the checked call ledger went missing".to_string())
+    })?;
+    ledger.disposition_statically_unselected(
+        &consumed, &candidates.branch_closeout, &compiler.static_transition_plan)?;
+    ledger.close(&consumed)?;
     #[cfg(test)]
     D1_LAST_DISPOSITIONS.with(|cell| {
         *cell.borrow_mut() = candidates.dispositions().values().copied().fold(
@@ -11506,29 +11541,13 @@ pub(super) fn define_unit_bodies<M: Module>(
             }
         }
     }
-    // ⛔ The continuation ledger is NOT closed here. `D5a` checkpoint 2 moved
-    // its lifetime out to the orchestration in `core.rs`, because two more
-    // passes after this one declare, claim and emit causal calls and closing
-    // here reported their tokens absent before they could exist.
-    // `D5` closeout, before the artifact is published: planned = consumed =
-    // emitted, and every emitted actual callee equals its exact resolved
-    // target. ⛔ `consumed` is the affine machinery's OWN set, passed in rather
-    // than mirrored, so the two cannot drift apart.
-    let consumed = compiler.recursive_call_markers.first.keys().copied().collect();
-    let mut ledger = compiler.checked_call_ledger.take().ok_or_else(|| {
-        backend_module(
-            LoweringCause::PlannerInvariant,
-            "the checked call ledger went missing".to_string(),
-        )
-    })?;
-    if let Some(candidates) = compiler.continuation_candidates.as_ref() {
-        compiler.checked_call_unselected = ledger.disposition_statically_unselected(
-            &consumed,
-            &candidates.branch_closeout,
-            &compiler.static_transition_plan,
-        )?;
-    }
-    ledger.close(&consumed)?;
+    // ⛔ Neither the continuation ledger nor the `D5` checked-call ledger is
+    // closed here. `D5a` checkpoint 2 moved the continuation ledger's lifetime
+    // out to the orchestration in `core.rs`, because two more passes after this
+    // one declare, claim and emit causal calls. The checked-call ledger follows
+    // it: generated contexts are staged after this pass and owe checked calls
+    // for the template-only bodies they lower, so `close_continuation_claim_ledger`
+    // runs the `D5` closeout once every generated Function has been lowered.
     root_result.ok_or_else(|| {
         backend_module(
             LoweringCause::PlannerInvariant,

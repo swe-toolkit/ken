@@ -360,13 +360,18 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
-/// (Architect evt_4hvek1mkz8mft). MEASURED: exit 1 with the ledger diagnostic
-/// and no artifact. CLAIMED: the CLI build passes the C4 planning refusal.
-/// THE GAP: the ledger refuses before unit definition, so this row cannot
-/// witness the worker template choice, CASL lexical shift, or native parity.
+/// Transition sentinel, retired by the WP that owns the checked-marker
+/// transplant refusal. MEASURED: exit 1 with that refusal as the first error,
+/// and no artifact. CLAIMED: the CLI build passes the C4 planning refusal and
+/// the checked-template ledger's open, which now represents template 24
+/// (carried only by template-only body 3237) once per generated context that
+/// lowers it (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER, Architect
+/// evt_4ypsry4skvbt1). THE GAP: the refusal fires while unit bodies are
+/// defined, before the generated contexts and the ledger's close run, so this
+/// row witnesses neither the per-context checked calls nor the close, the
+/// CASL lexical shift, or native parity.
 #[test]
-fn supervisor_native_build_moves_past_worker_disposition() {
+fn supervisor_native_build_moves_past_the_template_ledger() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -388,8 +393,8 @@ fn supervisor_native_build_moves_past_worker_disposition() {
         first_error,
         concat!(
             "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
-            "Cranelift backend failure: module operation failed: the checked recursive ",
-            "templates represented by unit bodies do not equal the planned ones"
+            "unsupported runtime-IR lowering: OrientedSubcontinuationPlanV1: ",
+            "recursive invocation marker was transplanted to another callee"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);
