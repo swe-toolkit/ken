@@ -3637,7 +3637,7 @@ struct Lowering<'a> {
     checked_call_token_events: Option<FrameEvents<ContinuationCallIdentity>>,
     active_subcontinuation_frame: Option<u64>,
     recursive_call_markers: RecursiveCallMarkers,
-    pending_recursive_call: Option<CheckedRecursiveInvocationInstance>,
+    pending_recursive_call: Option<PendingCheckedRecursiveCall>,
     pending_computational_ih_call: Option<PendingCheckedIhCall>,
     active_recursive_invocations: Vec<CheckedRecursiveInvocationInstance>,
     next_recursive_invocation_instance: u64,
@@ -3969,6 +3969,15 @@ struct CheckedRecursiveInvocationInstance {
     invocation_instance_id: u64,
     semantic_depth: usize,
     dynamic_splice_edge: Option<DynamicSpliceEdgeId>,
+}
+/// The pending checked recursive marker and the call it belongs to.
+/// `reference` is the `DeclarationRef` occurrence at child 0 of the marked
+/// `Call`, which is child 0 of the marker. A call nested in that call's
+/// arguments is lowered first and carries a different reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PendingCheckedRecursiveCall {
+    instance: CheckedRecursiveInvocationInstance,
+    reference: StaticOriginId,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct DynamicSpliceEdgeId(u64);
@@ -13606,6 +13615,7 @@ impl<'a> Lowering<'a> {
     fn enter_checked_recursive_invocation(
         &mut self,
         builder: &FunctionBuilder<'_>,
+        marker_origin: StaticOriginId,
         call_template_id: u64,
         body: &RuntimeExpr,
     ) -> Result<CheckedRecursiveInvocationInstance, CraneliftBackendError> {
@@ -13639,6 +13649,8 @@ impl<'a> Lowering<'a> {
                 "recursive invocation marker callee or arity is stale",
             ));
         }
+        let call_origin = self.static_transition_plan.child_static_origin(marker_origin, 0)?;
+        let reference = self.static_transition_plan.child_static_origin(call_origin, 0)?;
         let owner = self.checked_call_function()?;
         self.recursive_call_markers.record(
             (owner, call_template_id),
@@ -13655,7 +13667,7 @@ impl<'a> Lowering<'a> {
             .next_recursive_invocation_instance
             .checked_add(1)
             .expect("compiler-private recursive invocation identity exhausted");
-        self.pending_recursive_call = Some(instance);
+        self.pending_recursive_call = Some(PendingCheckedRecursiveCall { instance, reference });
         self.active_recursive_invocations.push(instance);
         Ok(instance)
     }
@@ -13664,7 +13676,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         instance: CheckedRecursiveInvocationInstance,
     ) -> Result<(), CraneliftBackendError> {
-        if self.pending_recursive_call == Some(instance) {
+        if self.pending_recursive_call.map(|pending| pending.instance) == Some(instance) {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "OrientedSubcontinuationPlanV1",
                 "recursive invocation marker was not consumed by its call",
@@ -14260,11 +14272,20 @@ impl<'a> Lowering<'a> {
 
     fn consume_checked_recursive_invocation_call(
         &mut self,
+        reference: StaticOriginId,
         symbol: &RuntimeSymbol,
     ) -> Result<Option<CheckedRecursiveInvocationInstance>, CraneliftBackendError> {
-        let Some(instance) = self.pending_recursive_call.take() else {
+        let Some(pending) = self.pending_recursive_call else {
             return Ok(None);
         };
+        // A call nested in the marked call's arguments is lowered first and
+        // carries its own `DeclarationRef` occurrence. It is not the marked
+        // call, so the marker stays pending for the call it belongs to.
+        if pending.reference != reference {
+            return Ok(None);
+        }
+        self.pending_recursive_call = None;
+        let instance = pending.instance;
         let InvocationTemplateRef::SameSccCall(call_template_id) = instance.source else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "OrientedSubcontinuationPlanV1",

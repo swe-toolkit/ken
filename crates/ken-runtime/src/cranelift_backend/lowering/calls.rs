@@ -1678,21 +1678,23 @@ impl<'a> Lowering<'a> {
         ) -> Result<LoweringOperand, CraneliftBackendError> {
             // ⛔⛔ **The pending checked-recursion marker is CONSUMED here.**
             //
-            // `call_declaration_closure_unit` is the only consumer. A branch
-            // that returns before consuming the marker would leave it set —
-            // to be picked up by whatever call came next, which
-            // `consume_checked_recursive_invocation_call` would then report as a
-            // marker "transplanted to another callee". That is a silent
-            // mis-attribution, not a missing feature. ⇒ Taking it here is not
-            // optional bookkeeping; it is what keeps the diversion from corrupting
-            // an unrelated call site.
+            // `call_declaration_closure_unit` is the only consumer, and it
+            // consumes only for the marked call: the pending marker is keyed on
+            // the `DeclarationRef` occurrence of its own call, and `reference`
+            // is this call's. Every argument is lowered before this point, so a
+            // call nested in the marked call's arguments arrives first with a
+            // different reference and leaves the marker pending for its owner.
+            // If the owner call is never reached, the marker is still pending
+            // when its seat leaves it, and the leave refuses ("not consumed by
+            // its call"). A matching reference whose symbol is not the planned
+            // callee is still a marker "transplanted to another callee".
             //
             // `D5` replaces `D4`'s conservative refusal of a present marker with
             // the split-domain validation below. The marker remains **validation
             // authority only**: nothing it carries becomes a runtime operand, an
             // identity word, a selector, a capsule, a capture, an alternate ABI, a
             // copied body, or a fallback.
-            let checked = self.consume_checked_recursive_invocation_call(symbol)?;
+            let checked = self.consume_checked_recursive_invocation_call(reference, symbol)?;
             // The declared arity, checked against the call before anything is
             // emitted. The descriptor rejects a mismatched slice too, but it can
             // only say "the frame is missing an input"; this says which call.

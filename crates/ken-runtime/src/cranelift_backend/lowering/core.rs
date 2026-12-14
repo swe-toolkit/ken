@@ -4174,7 +4174,7 @@ impl<'a> Lowering<'a> {
                 body,
                 ..
             } => {
-                let instance = self.enter_checked_recursive_invocation(builder, *call_template_id, body)?;
+                let instance = self.enter_checked_recursive_invocation(builder, static_origin, *call_template_id, body)?;
                 let body = self.child_occurrence(static_origin, 0, body)?;
                 let result = self.lower_computational_producer_expr(
                     builder,
@@ -18349,8 +18349,12 @@ impl<'a> Lowering<'a> {
                 body,
                 ..
             } => {
-                let instance =
-                    self.enter_checked_recursive_invocation(builder, *call_template_id, body)?;
+                let instance = self.enter_checked_recursive_invocation(
+                    builder,
+                    static_origin,
+                    *call_template_id,
+                    body,
+                )?;
                 let body = self.child_occurrence(static_origin, 0, body)?;
                 let result = self.lower_expr(builder, body, env);
                 let left = self.leave_checked_recursive_invocation(instance);
