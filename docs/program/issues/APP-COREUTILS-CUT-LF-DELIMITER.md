@@ -1,7 +1,7 @@
 ---
 id: APP-COREUTILS-CUT-LF-DELIMITER
 title: "examples/cut accepts LF as its delimiter and prints every line unchanged, exit 0, where LC_ALL=C cut prints the selected lines. Refuse an LF delimiter with exit 2"
-status: ready
+status: active
 owner: ergo
 size: S
 tier: T2
