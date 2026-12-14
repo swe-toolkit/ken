@@ -42,6 +42,20 @@
 //!   through `const K (a : Type) : Type = N9` (or `C9`), a nine-alias chain:
 //!   the alias walk keeps the applied term, and the weak-head machine
 //!   unfolds `K` with its argument, then walks the bare chain.
+//! - **Match-spelled answer.** W1S_MATCH_ANS_TRUE types `f` as `Ans True`
+//!   through `fn Ans (b : Bool) : Type = match b { ... }`, and
+//!   W1S_MATCH_ANS_CONST as `AnsN` through a closed `match True { ... }`.
+//!   The answer-head reducer takes the iota step of a closed match, so each
+//!   decides to Nat and resolves its own site. D_MATCH_CONST spells data `D`
+//!   through a closed match; it decides to `D`, mints nothing and still
+//!   builds.
+//! - **Stuck match.** NAT_STUCK_BINDER and D_STUCK_BINDER type a recursor's
+//!   codomain as `NB b` (or `DD b`), a match on the callable's own binder
+//!   `b`. The head is undecided, and an undecided head may be scalar, so it
+//!   must not ride the root site (q1/q2 trapped there with a malformed
+//!   ExitCode before the closed match was decided). Native-build refuses
+//!   both by name, whether the match would give a scalar or not; `ken run`
+//!   is unchanged.
 //! - **ExitCode helper.** EC1's codomain is ExitCode. It mints no site of its
 //!   own and resolves the root site, which stays the unique root authority.
 //! - **Control.** S15 has its IH slot call outside the scrutinee.
@@ -210,6 +224,60 @@ fn applied_alias_over_a_nine_alias_chain_matches_interpreter() {
         (fixture!("d_applied_chain9"), [8, 7]),
     ] {
         assert_exec_matches_run(label, source, expected);
+    }
+}
+
+/// Require that `ken run` exits with the pinned codes and that native-build
+/// refuses `source` by the named diagnostic, so no native binary can trap.
+fn assert_run_and_build_refused(label: &str, source: &str, expected: [i32; 2], name: &str) {
+    let (root, built) = native_build(source);
+    let stderr = String::from_utf8_lossy(&built.stderr);
+    assert!(
+        !built.status.success() && stderr.contains(&format!("[{name}]")),
+        "{label}: native-build must refuse by [{name}]: {built:?}"
+    );
+    assert!(
+        !root.path().join("artifacts/ken-starter").exists(),
+        "{label}: a refused build must leave no native binary"
+    );
+    for (args, expected) in [(&[][..], expected[0]), (&["x"][..], expected[1])] {
+        let mut run_args = vec!["run", "main.ken"];
+        if !args.is_empty() {
+            run_args.push("--");
+            run_args.extend_from_slice(args);
+        }
+        let interpreted = ken(root.path(), &run_args);
+        assert_eq!(
+            interpreted.status.code(),
+            Some(expected),
+            "{label} {args:?}: ken run: {interpreted:?}"
+        );
+    }
+}
+
+#[test]
+fn closed_match_spelled_answer_kind_matches_interpreter() {
+    for (label, source) in [
+        fixture!("w1s_match_ans_true"),
+        fixture!("w1s_match_ans_const"),
+    ] {
+        assert_exec_matches_run(label, source, [10, 11]);
+    }
+}
+
+#[test]
+fn closed_match_spelled_non_scalar_codomain_matches_interpreter() {
+    let (label, source) = fixture!("d_match_const");
+    assert_exec_matches_run(label, source, [8, 7]);
+}
+
+#[test]
+fn stuck_match_spelled_answer_is_refused_by_name() {
+    for ((label, source), expected) in [
+        (fixture!("nat_stuck_binder"), [11, 12]),
+        (fixture!("d_stuck_binder"), [7, 8]),
+    ] {
+        assert_run_and_build_refused(label, source, expected, "native_join_plan_answer_undecided");
     }
 }
 

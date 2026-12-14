@@ -6152,44 +6152,80 @@ pub(crate) fn checked_pi_codomain_through_aliases(
 
 /// What a checked type's weak head is after unfolding transparent constants
 /// other than `keep`, bare or applied, and passing them their arguments.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CheckedTypeWhnfHead {
     /// An inductive former, `keep`, or a constant with no transparent body
     /// (opaque, primitive or missing).
     Symbol(StableSymbol),
     /// A variable bound outside the type: a binder of the callable itself.
     Variable,
-    /// A Pi, a sort, an unapplied lambda, or any other non-symbol head.
-    Other,
+    /// A head known not to be a scalar answer: a Pi, a sort, or a lambda
+    /// with no argument pending. It may ride the root site.
+    NonScalar,
+    /// Any other head, which this reducer does not decide (a stuck `elim`,
+    /// or a form it does not reduce). It must never ride the root site.
+    Undecided,
 }
 
 /// Head-only call-by-name weak-head reduction. No term is rebuilt; arguments
 /// travel as closures. A bare constant (no argument pending) unfolds to a closed
 /// body, so the next state is a function of its symbol; a repeated bare symbol
-/// is a cycle and fails closed (None). More than eight applied constant
-/// unfoldings also fail closed: with arguments pending the state is not a
-/// function of the symbol, and no exact termination measure is used for them.
+/// in one frame is a cycle and fails closed (None). More than eight applied
+/// constant unfoldings also fail closed. An `elim` reduces its scrutinee in a
+/// new frame; a saturated constructor of the eliminated family selects its
+/// method, applied to the fields and then to one opaque placeholder per
+/// induction-hypothesis binder. Any other scrutinee head, a forced placeholder,
+/// or exhausted step fuel is Undecided.
 pub(crate) fn checked_type_whnf_head(
     semantic: &CheckedCoreSemanticInputs,
     checked_type: &[u8],
     keep: &StableSymbol,
 ) -> Result<Option<CheckedTypeWhnfHead>, String> {
     #[derive(Clone)]
-    struct Closure {
-        term: Vec<u8>,
-        env: std::rc::Rc<Vec<Closure>>,
+    enum Closure {
+        Term {
+            term: Vec<u8>,
+            env: std::rc::Rc<Vec<Closure>>,
+        },
+        /// An induction hypothesis of an iota step, deliberately not rebuilt.
+        Hypothesis,
     }
+    /// An `elim` whose scrutinee is being reduced.
+    struct Frame {
+        family: StableSymbol,
+        methods: Vec<Vec<u8>>,
+        env: std::rc::Rc<Vec<Closure>>,
+        stack: Vec<Closure>,
+        bare: BTreeSet<StableSymbol>,
+    }
+    const STEP_FUEL: usize = 1 << 16;
+    let undecided = || Ok(Some(CheckedTypeWhnfHead::Undecided));
     let mut term = checked_type.to_vec();
     let mut env: std::rc::Rc<Vec<Closure>> = std::rc::Rc::new(Vec::new()); // [0] innermost
     let mut stack: Vec<Closure> = Vec::new(); // last = next argument
-    let mut bare = std::collections::BTreeSet::new();
+    let mut bare = BTreeSet::new();
+    let mut frames: Vec<Frame> = Vec::new();
     let mut applied = 0usize;
+    let mut steps = 0usize;
+    // A terminal head inside a frame is a stuck scrutinee.
+    let finish = |frames: &Vec<Frame>, head| {
+        Ok(Some(if frames.is_empty() {
+            head
+        } else {
+            CheckedTypeWhnfHead::Undecided
+        }))
+    };
     loop {
+        steps += 1;
+        if steps > STEP_FUEL {
+            return undecided();
+        }
         let mut cursor = CanonicalCursor::new(&term);
         match cursor.read_tag()?.as_str() {
             "app" => {
                 let function = capture_canonical_term(&mut cursor)?;
                 let argument = capture_canonical_term(&mut cursor)?;
-                stack.push(Closure {
+                stack.push(Closure::Term {
                     term: argument,
                     env: env.clone(),
                 });
@@ -6197,7 +6233,7 @@ pub(crate) fn checked_type_whnf_head(
             }
             "lam" => {
                 let Some(argument) = stack.pop() else {
-                    return Ok(Some(CheckedTypeWhnfHead::Other));
+                    return finish(&frames, CheckedTypeWhnfHead::NonScalar);
                 };
                 skip_term(&mut cursor)?; // domain
                 let body = capture_canonical_term(&mut cursor)?;
@@ -6211,20 +6247,26 @@ pub(crate) fn checked_type_whnf_head(
                 let raw = cursor.read_u64()?;
                 let index = usize::try_from(raw)
                     .map_err(|_| format!("variable index {raw} does not fit usize"))?;
-                let Some(bound) = env.get(index).cloned() else {
-                    return Ok(Some(CheckedTypeWhnfHead::Variable));
-                };
-                term = bound.term;
-                env = bound.env;
+                match env.get(index).cloned() {
+                    None => return finish(&frames, CheckedTypeWhnfHead::Variable),
+                    Some(Closure::Hypothesis) => return undecided(),
+                    Some(Closure::Term {
+                        term: bound,
+                        env: bound_env,
+                    }) => {
+                        term = bound;
+                        env = bound_env;
+                    }
+                }
             }
             "const" => {
                 let symbol = decode_stable_symbol(&mut cursor)?;
                 skip_levels(&mut cursor)?;
                 if symbol == *keep {
-                    return Ok(Some(CheckedTypeWhnfHead::Symbol(symbol)));
+                    return finish(&frames, CheckedTypeWhnfHead::Symbol(symbol));
                 }
                 let Some(body) = delivered_transparent_body(semantic, &symbol)? else {
-                    return Ok(Some(CheckedTypeWhnfHead::Symbol(symbol)));
+                    return finish(&frames, CheckedTypeWhnfHead::Symbol(symbol));
                 };
                 if stack.is_empty() {
                     // Bare: the body is closed and no argument is pending, so the
@@ -6243,10 +6285,71 @@ pub(crate) fn checked_type_whnf_head(
                 env = std::rc::Rc::new(Vec::new()); // a declaration body is closed
             }
             "ind_former" => {
-                return decode_stable_symbol(&mut cursor)
-                    .map(|symbol| Some(CheckedTypeWhnfHead::Symbol(symbol)));
+                let symbol = decode_stable_symbol(&mut cursor)?;
+                return finish(&frames, CheckedTypeWhnfHead::Symbol(symbol));
             }
-            _ => return Ok(Some(CheckedTypeWhnfHead::Other)),
+            // An allowed inventory: only these known non-scalar forms (and an
+            // unapplied lambda, above) may ride the root site.
+            "pi" | "type" | "omega" => {
+                return finish(&frames, CheckedTypeWhnfHead::NonScalar);
+            }
+            "elim" => {
+                let family = decode_stable_symbol(&mut cursor)?;
+                skip_levels(&mut cursor)?;
+                skip_terms(&mut cursor)?; // parameters
+                skip_term(&mut cursor)?; // motive
+                let methods = capture_canonical_terms(&mut cursor)?;
+                skip_terms(&mut cursor)?; // indices
+                let scrutinee = capture_canonical_term(&mut cursor)?;
+                frames.push(Frame {
+                    family,
+                    methods,
+                    env: env.clone(),
+                    stack: std::mem::take(&mut stack),
+                    bare: std::mem::take(&mut bare),
+                });
+                term = scrutinee; // same scope as the elim
+            }
+            "constructor_ref" => {
+                // Encoded as tag, global, levels; the levels are not needed.
+                let constructor = decode_stable_symbol(&mut cursor)?;
+                let Some(frame) = frames.pop() else {
+                    return undecided();
+                };
+                let Some(data) = semantic.data_metadata.get(&frame.family) else {
+                    return undecided();
+                };
+                let Some(k) = data
+                    .constructors
+                    .iter()
+                    .position(|c| c.symbol == constructor)
+                else {
+                    return undecided();
+                };
+                let shape = &data.constructors[k];
+                // The IH binder count is only trusted where checked metadata
+                // agrees with the kernel's recursive shapes, and support
+                // evidence binders are not modelled here: fail closed.
+                if !matches!(shape.lowerability, LowerabilityStatus::Supported)
+                    || !shape.support_evidence.is_empty()
+                    || frame.methods.len() != data.constructors.len()
+                    || stack.len() != data.parameter_count + shape.argument_count
+                {
+                    return undecided();
+                }
+                let mut spine = std::mem::take(&mut stack);
+                spine.reverse(); // argument order
+                let fields = spine.split_off(data.parameter_count);
+                let hypotheses = shape.recursive_positions.len() + shape.lifted_ih_positions.len();
+                stack = frame.stack;
+                stack.extend(std::iter::repeat(Closure::Hypothesis).take(hypotheses));
+                stack.extend(fields.into_iter().rev()); // first field on top
+                term = frame.methods[k].clone();
+                env = frame.env;
+                bare = frame.bare;
+            }
+            // Anything else is undecided and fails closed.
+            _ => return undecided(),
         }
     }
 }
@@ -6918,6 +7021,198 @@ mod tests {
             "weak head of K Type with K := \\a. K a",
             Box::new(move || checked_type_whnf_head(&s, &term, &kp).unwrap().is_none()),
         );
+    }
+
+    #[test]
+    fn type_head_admits_only_known_non_scalar_forms_and_decides_a_closed_match() {
+        let keep = decl_symbol("keep");
+        let names = [
+            "B", "True", "False", "N", "Z", "S", "Box", "MkBox", "X", "Unknown", "U", "UC", "V",
+            "VC",
+        ];
+        let symbols: Vec<StableSymbol> = names.iter().map(|name| decl_symbol(name)).collect();
+        let id = |name: &str| GlobalId(names.iter().position(|n| *n == name).unwrap() as u32 + 1);
+        let sym = |name: &str| symbols[id(name).0 as usize - 1].clone();
+        let entries: Vec<(GlobalId, StableSymbol)> =
+            names.iter().map(|name| (id(name), sym(name))).collect();
+        let table = table_many(&entries);
+        let ctor = |name: &str, argument_count: usize, recursive: Vec<usize>| ConstructorMetadata {
+            symbol: sym(name),
+            argument_count,
+            target_index_count: 0,
+            recursive_positions: recursive,
+            lifted_ih_positions: Vec::new(),
+            binder_ih_positions: Vec::new(),
+            support_evidence: Vec::new(),
+            lowerability: LowerabilityStatus::Supported,
+        };
+        let data = |parameter_count: usize, constructors: Vec<ConstructorMetadata>| DataMetadata {
+            parameter_count,
+            index_count: 0,
+            constructors,
+            eliminator: LowerabilityStatus::Supported,
+            lowerability: LowerabilityStatus::Supported,
+        };
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        semantic.data_metadata.insert(
+            sym("B"),
+            data(0, vec![ctor("True", 0, vec![]), ctor("False", 0, vec![])]),
+        );
+        semantic.data_metadata.insert(
+            sym("N"),
+            data(0, vec![ctor("Z", 0, vec![]), ctor("S", 1, vec![0])]),
+        );
+        semantic
+            .data_metadata
+            .insert(sym("Box"), data(1, vec![ctor("MkBox", 2, vec![])]));
+        // Shaped like `B`'s True, but its checked metadata is not trusted: an
+        // unsupported constructor, or one carrying support evidence.
+        let unsupported = ConstructorMetadata {
+            lowerability: LowerabilityStatus::Unsupported {
+                reason: "kernel recursive shapes disagree".to_string(),
+            },
+            ..ctor("UC", 0, vec![])
+        };
+        semantic
+            .data_metadata
+            .insert(sym("U"), data(0, vec![unsupported]));
+        let evidence = ConstructorMetadata {
+            support_evidence: vec![SupportEvidence {
+                source_position: 0,
+                direct_leaf: true,
+            }],
+            ..ctor("VC", 0, vec![])
+        };
+        semantic
+            .data_metadata
+            .insert(sym("V"), data(0, vec![evidence]));
+        let head = |term: &Term| {
+            let bytes = canonical_term_bytes(term, &table).unwrap();
+            checked_type_whnf_head(&semantic, &bytes, &keep).unwrap()
+        };
+        let ty = Term::Type(Level::zero());
+        let former = |name: &str| Term::IndFormer {
+            id: id(name),
+            level_args: Vec::new(),
+        };
+        let constructor = |name: &str| Term::Constructor {
+            id: id(name),
+            level_args: Vec::new(),
+        };
+        let app = |f: Term, a: Term| Term::App(Box::new(f), Box::new(a));
+        let lam = |body: Term| Term::lam(ty.clone(), body);
+        let elim = |family: &str, params: Vec<Term>, methods: Vec<Term>, scrut: Term| Term::Elim {
+            fam: id(family),
+            level_args: Vec::new(),
+            params,
+            motive: Box::new(lam(ty.clone())),
+            methods,
+            indices: Vec::new(),
+            scrut: Box::new(scrut),
+        };
+        let x = || Some(CheckedTypeWhnfHead::Symbol(sym("X")));
+        let non_scalar = || Some(CheckedTypeWhnfHead::NonScalar);
+        let undecided = || Some(CheckedTypeWhnfHead::Undecided);
+        let pi = || Term::pi(ty.clone(), ty.clone());
+        let by_bool = |scrut: Term| elim("B", vec![], vec![former("X"), pi()], scrut);
+        let by_nat = |suc: Term, scrut: Term| elim("N", vec![], vec![pi(), suc], scrut);
+        let boxed = |method: Term| {
+            let scrut = app(
+                app(app(constructor("MkBox"), ty.clone()), former("X")),
+                pi(),
+            );
+            elim("Box", vec![ty.clone()], vec![method], scrut)
+        };
+        let cases: Vec<(&str, Term, Option<CheckedTypeWhnfHead>)> = vec![
+            // The allowed inventory: a Pi, either sort, and an unapplied lambda.
+            ("pi", pi(), non_scalar()),
+            ("type", ty.clone(), non_scalar()),
+            ("omega", Term::Omega(Level::zero()), non_scalar()),
+            ("unapplied lam", lam(Term::Var(0)), non_scalar()),
+            // A closed match selects the method of its constructor.
+            ("match True", by_bool(constructor("True")), x()),
+            ("match False", by_bool(constructor("False")), non_scalar()),
+            // Pending arguments follow the fields and hypotheses.
+            (
+                "match True applied",
+                app(
+                    elim(
+                        "B",
+                        vec![],
+                        vec![lam(Term::Var(0)), pi()],
+                        constructor("True"),
+                    ),
+                    former("X"),
+                ),
+                x(),
+            ),
+            // Parameters are dropped; the first field binds first.
+            ("first field", boxed(lam(lam(Term::Var(1)))), x()),
+            ("second field", boxed(lam(lam(Term::Var(0)))), non_scalar()),
+            // The hypothesis binder follows the field; forcing it is undecided.
+            (
+                "suc ignores ih",
+                by_nat(
+                    lam(lam(former("X"))),
+                    app(constructor("S"), constructor("Z")),
+                ),
+                x(),
+            ),
+            (
+                "suc forces ih",
+                by_nat(
+                    lam(lam(Term::Var(0))),
+                    app(constructor("S"), constructor("Z")),
+                ),
+                undecided(),
+            ),
+            // Not reducible here: an open scrutinee, an under-applied
+            // constructor, a family without checked metadata, a stuck former.
+            ("open match", by_bool(Term::Var(0)), undecided()),
+            (
+                "unsaturated suc",
+                by_nat(lam(lam(former("X"))), constructor("S")),
+                undecided(),
+            ),
+            (
+                "no metadata",
+                elim("Unknown", vec![], vec![former("X")], constructor("True")),
+                undecided(),
+            ),
+            ("former scrutinee", by_bool(former("X")), undecided()),
+            // Each would select the method `X` if its guard were absent.
+            (
+                "unsupported constructor",
+                elim("U", vec![], vec![former("X")], constructor("UC")),
+                undecided(),
+            ),
+            (
+                "support evidence",
+                elim("V", vec![], vec![former("X")], constructor("VC")),
+                undecided(),
+            ),
+            (
+                "method count",
+                elim("B", vec![], vec![former("X")], constructor("True")),
+                undecided(),
+            ),
+        ];
+        for (label, term, expected) in cases {
+            assert_eq!(head(&term), expected, "{label}");
+        }
+
+        // `(\x. x x) (\x. x x)` has no weak head: only the step fuel stops it.
+        let omega = lam(app(Term::Var(0), Term::Var(0)));
+        let bytes = canonical_term_bytes(&app(omega.clone(), omega), &table).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let (s, kp) = (semantic.clone(), keep.clone());
+        std::thread::spawn(move || {
+            let _ = sender.send(checked_type_whnf_head(&s, &bytes, &kp).unwrap());
+        });
+        let looping = receiver
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("a non-terminating head must exhaust the step fuel within 30s");
+        assert_eq!(looping, undecided(), "exhausted fuel");
     }
 
     #[test]

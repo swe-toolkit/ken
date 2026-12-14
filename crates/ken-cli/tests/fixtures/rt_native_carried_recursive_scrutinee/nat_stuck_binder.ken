@@ -1,0 +1,10 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+fn nargs (input : ProcessInput) : Nat = match input {
+  MkProcessInput arguments _environment _cwd |-> match arguments { Nil |-> Zero; Cons _ _ |-> Suc Zero } }
+fn code (n0 : Nat) : UInt8 = match n0 { Zero |-> (10 : UInt8); Suc n1 |-> match n1 { Zero |-> (11 : UInt8); Suc _ |-> (12 : UInt8) } }
+fn NB (b : Bool) : Type = match b { True |-> Nat; False |-> Nat }
+fn walk (b : Bool) (n : Nat) (x : NB b) : NB b = match n { Zero |-> x; Suc k |-> walk b k x }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code (walk True (Suc (nargs input)) (Suc (nargs input)))))

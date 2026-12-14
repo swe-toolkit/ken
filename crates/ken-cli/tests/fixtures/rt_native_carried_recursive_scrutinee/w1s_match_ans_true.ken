@@ -1,0 +1,17 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+fn code (n0 : Nat) : UInt8 =
+  match n0 { Zero |-> (10 : UInt8); Suc n1 |-> match n1 { Zero |-> (11 : UInt8); Suc n2 |-> match n2 { Zero |-> (12 : UInt8); Suc n3 |-> match n3 { Zero |-> (13 : UInt8); Suc n4 |-> match n4 { Zero |-> (14 : UInt8); Suc n5 |-> match n5 { Zero |-> (15 : UInt8); Suc n6 |-> match n6 { Zero |-> (16 : UInt8); Suc n7 |-> match n7 { Zero |-> (17 : UInt8); Suc n8 |-> match n8 { Zero |-> (18 : UInt8); Suc n9 |-> match n9 { Zero |-> (19 : UInt8); Suc n10 |-> match n10 { Zero |-> (20 : UInt8); Suc n11 |-> match n11 { Zero |-> (21 : UInt8); Suc n12 |-> match n12 { Zero |-> (22 : UInt8); Suc n13 |-> match n13 { Zero |-> (23 : UInt8); Suc n14 |-> match n14 { Zero |-> (24 : UInt8); Suc n15 |-> match n15 { Zero |-> (25 : UInt8); Suc n16 |-> match n16 { Zero |-> (26 : UInt8); Suc n17 |-> match n17 { Zero |-> (27 : UInt8); Suc n18 |-> match n18 { Zero |-> (28 : UInt8); Suc n19 |-> match n19 { Zero |-> (29 : UInt8); Suc n20 |-> match n20 { Zero |-> (30 : UInt8); Suc n21 |-> match n21 { Zero |-> (31 : UInt8); Suc n22 |-> match n22 { Zero |-> (32 : UInt8); Suc n23 |-> match n23 { Zero |-> (33 : UInt8); Suc n24 |-> match n24 { Zero |-> (34 : UInt8); Suc n25 |-> match n25 { Zero |-> (35 : UInt8); Suc n26 |-> match n26 { Zero |-> (36 : UInt8); Suc n27 |-> match n27 { Zero |-> (37 : UInt8); Suc n28 |-> match n28 { Zero |-> (38 : UInt8); Suc n29 |-> match n29 { Zero |-> (39 : UInt8); Suc n30 |-> match n30 { Zero |-> (40 : UInt8); Suc n31 |-> match n31 { Zero |-> (41 : UInt8); Suc n32 |-> match n32 { Zero |-> (42 : UInt8); Suc n33 |-> match n33 { Zero |-> (43 : UInt8); Suc n34 |-> match n34 { Zero |-> (44 : UInt8); Suc n35 |-> match n35 { Zero |-> (45 : UInt8); Suc n36 |-> match n36 { Zero |-> (46 : UInt8); Suc n37 |-> match n37 { Zero |-> (47 : UInt8); Suc n38 |-> match n38 { Zero |-> (48 : UInt8); Suc n39 |-> match n39 { Zero |-> (49 : UInt8); Suc _z |-> (50 : UInt8) } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } } }
+fn add (x : Nat) (y : Nat) : Nat = match x { Zero |-> y; Suc x2 |-> Suc (add x2 y) }
+fn Ans (b : Bool) : Type = match b { True |-> Nat; False |-> Bool }
+data M : Type where { Leaf : Nat -> M; Wrap : M -> M; Node : M -> List M -> M }
+fn nargs (input : ProcessInput) : Nat = match input {
+  MkProcessInput arguments _environment _cwd |-> match arguments { Nil |-> Zero; Cons _ _ |-> Suc Zero } }
+fn wraps (n : Nat) (m : M) : M = match n { Zero |-> m; Suc k |-> Wrap (wraps k m) }
+fn pick (input : ProcessInput) : M = match nargs input {
+  Zero |-> Wrap (Node (Leaf (Suc Zero)) (Nil M));
+  Suc _ |-> Wrap (Wrap (Node (Wrap (Leaf (Suc (Suc Zero)))) (Cons M (Leaf Zero) (Nil M)))) }
+fn f (m : M) : Ans True = match m { Leaf n |-> Suc n; Wrap u |-> match f u { Zero |-> Suc Zero; Suc _ |-> Zero }; Node a _ks |-> Suc (f a) }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code (f (wraps (Suc (nargs input)) (Leaf Zero)))))
