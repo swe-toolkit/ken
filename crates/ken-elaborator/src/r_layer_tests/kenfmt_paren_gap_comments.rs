@@ -5,7 +5,9 @@
 //! ruling (A) `evt_6vzwanz562zb0`). LANG-KENFMT-INTERIOR-COMMENT-LOSS extends
 //! the oracle to the interior and declaration-level gaps, checks that each
 //! comment keeps its neighbouring tokens, and retires the refused inventory
-//! (Architect AC-0 `evt_2p68gy2ewg8a9`).
+//! (Architect AC-0 `evt_2p68gy2ewg8a9`). LANG-KENFMT-STACKED-COMMENT-FIXED-POINT
+//! adds gaps holding two same-line comments to the oracle, and named rows for
+//! the repros (Architect AC-0 `evt_2kz644khh8cdm`).
 
 use ken_elaborator::error::ElabError;
 use ken_elaborator::format_ken_md;
@@ -255,13 +257,26 @@ const DECLARATION_GAPS: &[(&str, &str, &str)] = &[
 /// How a generated comment sits in its gap. `Block` and `Line` follow the
 /// token before the gap on its line, so they attach as trailing comments;
 /// `OwnLine` is a block comment on a line of its own, so it attaches as an
-/// interstitial or leading comment.
+/// interstitial or leading comment. `BlockBlock` and `BlockLine` put two
+/// comments in the gap, both on the line of the token before it: a block
+/// comment followed by a second block comment or by a line comment, so both
+/// attach as trailing comments (LANG-KENFMT-STACKED-COMMENT-FIXED-POINT).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommentKind {
     Block,
     Line,
     OwnLine,
+    BlockBlock,
+    BlockLine,
 }
+
+const COMMENT_KINDS: [CommentKind; 5] = [
+    CommentKind::Block,
+    CommentKind::Line,
+    CommentKind::OwnLine,
+    CommentKind::BlockBlock,
+    CommentKind::BlockLine,
+];
 
 /// Every boundary between consecutive tokens inside the seed's range, as the
 /// byte offset of the end of the token before it, and the two tokens' text.
@@ -286,19 +301,15 @@ fn gaps(seed: &Seed) -> Vec<(usize, String, String)> {
         .collect()
 }
 
-fn comment_text(kind: CommentKind, name: &str) -> String {
-    match kind {
-        CommentKind::Block => format!("{{- {name} -}}"),
-        CommentKind::Line => format!("-- {name}"),
-        CommentKind::OwnLine => format!("{{- {name} -}}"),
-    }
-}
-
+/// The text a generated comment adds to its gap. The second comment of a
+/// two-comment kind is named after the first with a `b` suffix.
 fn insertion(kind: CommentKind, name: &str) -> String {
     match kind {
-        CommentKind::Block => format!(" {} ", comment_text(kind, name)),
-        CommentKind::Line => format!(" {}\n      ", comment_text(kind, name)),
-        CommentKind::OwnLine => format!("\n      {}\n      ", comment_text(kind, name)),
+        CommentKind::Block => format!(" {{- {name} -}} "),
+        CommentKind::Line => format!(" -- {name}\n      "),
+        CommentKind::OwnLine => format!("\n      {{- {name} -}}\n      "),
+        CommentKind::BlockBlock => format!(" {{- {name} -}} {{- {name}b -}} "),
+        CommentKind::BlockLine => format!(" {{- {name} -}} -- {name}b\n      "),
     }
 }
 
@@ -384,18 +395,19 @@ fn formats_keeping_comments(input: &str) -> Option<String> {
 }
 
 /// The generated comment-bearing oracle (PAREN-GAP AC-0 section 3; interior
-/// AC-1 and AC-2).
+/// AC-1 and AC-2; stacked-comment AC-1 and AC-2).
 ///
 /// Promise class: durable invariant. Comments kept as a multiset, each
 /// between its input neighbours, and the output a fixed point hold under any
 /// layout change that keeps comments where they were written. MEASURED: for
 /// each seed, each token gap commented alone with each `CommentKind` (a
-/// same-line block comment, a same-line line comment, and an own-line block
-/// comment), and every gap commented at once with each kind. CLAIMED: no
-/// comment in a seed gap is lost, moved across a token, or left unsettled by
-/// `ken fmt`. GAP: positions are the seeds' token gaps only, one comment per
-/// gap; two trailing comments in one gap are a known residual outside this
-/// oracle.
+/// same-line block comment, a same-line line comment, an own-line block
+/// comment, and two same-line comments: block then block, block then line),
+/// and every gap commented at once with each kind. CLAIMED: no comment in a
+/// seed gap is lost, moved across a token, or left unsettled by `ken fmt`.
+/// GAP: positions are the seeds' token gaps only, and the two-comment kinds
+/// are the only multi-comment gaps; an own-line comment followed by a
+/// same-line one, or three comments in a gap, are not generated.
 #[test]
 fn generated_comment_bearing_inputs_keep_every_comment_in_place() {
     let seeds = seeds();
@@ -412,7 +424,7 @@ fn generated_comment_bearing_inputs_keep_every_comment_in_place() {
                     *matched += 1;
                 }
             }
-            for kind in [CommentKind::Block, CommentKind::Line, CommentKind::OwnLine] {
+            for kind in COMMENT_KINDS {
                 inputs += 1;
                 let input = with_comments(
                     &seed.source,
@@ -426,7 +438,7 @@ fn generated_comment_bearing_inputs_keep_every_comment_in_place() {
                 }
             }
         }
-        for kind in [CommentKind::Block, CommentKind::Line, CommentKind::OwnLine] {
+        for kind in COMMENT_KINDS {
             inputs += 1;
             let comments: Vec<_> = seed_gaps
                 .iter()
@@ -539,4 +551,66 @@ fn comment_guard_reports_the_offset_in_the_callers_file_at_every_cli_entry() {
         formatted.contains(lost),
         "ignore fence fallback kept the comment:\n{formatted}"
     );
+}
+
+/// LANG-KENFMT-STACKED-COMMENT-FIXED-POINT AC-1 named rows: a trailing
+/// comment followed by a second comment on the same line. The frame's fn
+/// repro, its lambda repro (block then line comment), the two inputs that
+/// already failed at `6b12cce6f` (a paren gap and a declaration-name gap),
+/// and two further shapes from the Adversary report (a body gap and a lambda
+/// tail). Each expected output is the Architect AC-0 placement
+/// (`evt_2kz644khh8cdm`): the second comment stays on the first comment's
+/// line, two spaces after it, and one hard line follows.
+///
+/// Promise class: transition sentinel for stacked trailing-comment layout.
+/// The bytes are this WP's ruled placement, not a contract; the rows retire
+/// on a framed change to trailing-comment placement. MEASURED: each row
+/// formats to these bytes, keeps both comments between their input tokens,
+/// and a second pass is byte-identical. CLAIMED: two same-line comments in
+/// one gap format to a fixed point with the second kept on the first's
+/// line. GAP: the bytes also pin incidental layout (indent, where the
+/// enclosing groups break), and the rows are short, so the 96-column fit of
+/// a joined comment line is not exercised.
+const STACKED: &[(&str, &str, &str)] = &[
+    (
+        "fn_block_block",
+        "fn f (x : T) : T = {- c1 -} {- c2 -}\n  x\n",
+        "fn f (x : T) : T =  {- c1 -}  {- c2 -}\n  x\n",
+    ),
+    (
+        "lambda_block_line",
+        "const a : T =\n  wrap (λx. {- c1 -} -- c2\n  x)\n",
+        "const a : T =\n  wrap\n    (λx.  {- c1 -}  -- c2\n      x)\n",
+    ),
+    (
+        "paren_gap_6b12cce6f",
+        "const a : T =\n  wrap ( {- cz -} {- cy -} b c)\n",
+        "const a : T =\n  wrap\n    (  {- cz -}  {- cy -}\n    b c)\n",
+    ),
+    (
+        "declaration_name_6b12cce6f",
+        "const {- cz -} {- cy -} a : T = b\n",
+        "const  {- cz -}  {- cy -}\n a\n    : T =\n  b\n",
+    ),
+    (
+        "body_gap",
+        "const a : T = {- cz -} {- cy -} b\n",
+        "const a : T =  {- cz -}  {- cy -}\n  b\n",
+    ),
+    (
+        "lambda_tail",
+        "const a : T =\n  (λx. x {- c1 -} {- c2 -})\n",
+        "const a : T =\n  (λx. x  {- c1 -}  {- c2 -}\n  )\n",
+    ),
+];
+
+#[test]
+fn stacked_same_line_comments_stay_on_one_line_and_reach_a_fixed_point() {
+    for (label, input, expected) in STACKED {
+        if let Some(failure) = formats_keeping_comments(input) {
+            panic!("{label}: {failure}\n{input}");
+        }
+        let first = format_ken(input).expect("formats");
+        assert_eq!(first, *expected, "{label}: layout\n{input}");
+    }
 }

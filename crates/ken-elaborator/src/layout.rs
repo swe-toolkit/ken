@@ -2161,6 +2161,10 @@ impl<'a> LayoutPrinter<'a> {
         owner: &Span,
         keep: impl Fn(&CommentAttachment) -> bool,
     ) {
+        // Consecutive trailing comments in one gap share their code line:
+        // a later one can only be `Trailing` if no newline separates it from
+        // the previous token, so the earlier one ended on that same line.
+        let mut after_trailing = false;
         for attachment in self
             .source
             .comment_attachments()
@@ -2179,11 +2183,19 @@ impl<'a> LayoutPrinter<'a> {
                 .to_owned();
             match attachment.placement {
                 CommentPlacement::Trailing => {
+                    // Keep a second same-line comment on that line. Its two
+                    // separating spaces must follow the first comment, not
+                    // open the fresh line the first comment's hard line began.
+                    if after_trailing && matches!(docs.last(), Some(Doc::HardLine)) {
+                        docs.pop();
+                    }
                     docs.push(Doc::text("  "));
                     docs.push(Doc::text(text));
                     docs.push(Doc::hard_line());
+                    after_trailing = true;
                 }
                 CommentPlacement::Leading | CommentPlacement::Interstitial => {
+                    after_trailing = false;
                     if !docs.last().is_some_and(|doc| matches!(doc, Doc::HardLine)) {
                         docs.push(Doc::hard_line());
                     }
