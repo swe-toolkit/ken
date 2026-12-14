@@ -988,3 +988,153 @@ fn one_specialization_bracket_moves_past_worker_disposition() {
     );
     assert_specialized_template_carriage(label, &observed.template_only_overrides);
 }
+
+/// `run_actions` takes a static closure argument `next`, is called with two
+/// different closures, and builds two capturing closures, both passed to the
+/// recursive `after`: `λ_. next MkUnit`, and a closure whose body performs a
+/// bracketed effect and recurses in its continuation. Each capturing closure
+/// is specialized once per declaration copy, so each copy has two sibling
+/// capturing specializations with the same scope context. The bracket body and
+/// its continuation are template-only worker bodies the declaration copy
+/// overrides, selected only by continuations emitted under the bracketing
+/// sibling's own `ClosureArgument` root.
+const SAME_SCOPE_SIBLING_TEMPLATE: &str = r#"program capabilities FS AFull, RootExecution Allow
+
+import Capability.Process.Exit (host_bind, host_pure)
+
+import Capability.System.Buffer (BufferHandle, thaw)
+
+import Capability.System.Resource
+  (ResourceBodyResult,
+    ResourceBodyOk,
+    ResourceBodyErr,
+    ResourceBracketResult,
+    ResourceBracketOk,
+    withBuffer)
+
+proc after
+      (xs : List Unit) (k : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match xs {
+    Nil ↦ k MkUnit;
+    Cons _ r ↦ after r k
+  }
+
+proc run_actions
+      (actions : List Unit) (flag : Bool) (next : Unit → HostIO AFull ExitCode)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match actions {
+    Nil ↦ next MkUnit;
+    Cons _ rest ↦
+      match flag {
+        True ↦
+          after
+            rest
+            (λ_.
+              host_bind
+                AFull
+                (Result ResourceError (ResourceBracketResult Unit Unit))
+                ExitCode
+                (withBuffer
+                  AFull
+                  Unit
+                  Unit
+                  (16 : Int)
+                  (λbuffer.
+                    host_bind
+                      AFull
+                      (Result ResourceError BufferSpan)
+                      (ResourceBodyResult Unit Unit)
+                      (thaw AFull buffer (2 : Int) (bytes_encode "hello"))
+                      (λanswer.
+                        match answer {
+                          Ok _ ↦ host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyOk Unit Unit MkUnit);
+                          Err _ ↦
+                            host_pure AFull (ResourceBodyResult Unit Unit) (ResourceBodyErr Unit Unit MkUnit)
+                        })))
+                (λ_. run_actions rest flag next));
+        False ↦ after rest (λ_. next MkUnit)
+      }
+  }
+
+proc main
+      (input : ProcessInput) (_caps : ProgramCaps AFull)
+    : HostIO AFull ExitCode
+    visits [FS] =
+  match input {
+    MkProcessInput arguments _ _ ↦
+      match arguments {
+        Nil ↦
+          run_actions
+            (Cons Unit MkUnit (Nil Unit))
+            True
+            (λ_. host_pure AFull ExitCode ExitCode.Success);
+        Cons _ _ ↦
+          run_actions
+            (Cons Unit MkUnit (Nil Unit))
+            False
+            (λ_. host_pure AFull ExitCode (ExitCode.Failure (1 : UInt8)))
+      }
+  }
+"#;
+
+/// The C4 refusal for a template-only override no selecting continuation of
+/// the emission covers (Architect evt_1ex0p5wjccphz).
+const UNCOVERED_TEMPLATE_REFUSAL: &str = concat!(
+    "a capturing closure in decl:native-program::run_actions is specialized for a ",
+    "closure argument, and its worker body is template-only, and no continuation ",
+    "specialization this emission owns selects it; a closure-argument worker does not ",
+    "compose with that yet"
+);
+
+// Durable invariant (the C4 coverage relation, Architect evt_1ex0p5wjccphz),
+// observed through its refusal; it changes only with that ruling. MEASURED:
+// the code and refusal of the SAME_SCOPE_SIBLING_TEMPLATE build, the families
+// and boundary environment reads refused, and the post-override recorder.
+// CLAIMED: a template-only body selected only under a capturing
+// specialization's own root covers that specialization alone. It does not
+// cover the declaration copy that encloses it (coverage runs from the
+// enclosing copy to its capturing closures, never back), nor a sibling
+// capturing specialization of the same copy, whose scope context is the same
+// but whose root is neither its own nor that copy's. Both are overrides of
+// the bracket body and its continuation here, so the planning-side validator
+// refuses them, before override setup and with no owner family refused. A
+// relation that admitted any root sharing the queried specialization's scope
+// context covers both and passes C4. Retention of the narrow rule's two
+// covering roots is observed elsewhere: the enclosing copy's root on
+// line_service (the m-root mutation reddens it) and a declaration copy's own
+// root on the two-specialization fixtures. THE GAP: the refusal names
+// neither the specialization nor the body, so this row cannot tell which
+// uncovered pair the validator met first: the declaration copy's or the
+// sibling's. A diagnostic probe measured the population: eight uncovered
+// pairs, both template bodies under each of the two declaration copies and
+// the two sibling copies, while each of the two bracketing specializations
+// covers both bodies under its own root.
+#[test]
+fn template_selected_under_a_capturing_sibling_covers_neither_its_scope_nor_a_sibling() {
+    let label = "same-scope sibling template";
+    let observed = build_source(label, SAME_SCOPE_SIBLING_TEMPLATE, false);
+    assert_eq!(observed.code, "N0001", "{label}: {}", observed.refusal);
+    assert_eq!(
+        observed.refusal,
+        format!("{CLOSURE_ARGUMENT_REFUSAL_PREFIX}{UNCOVERED_TEMPLATE_REFUSAL}"),
+        "{label}"
+    );
+    assert!(
+        observed.families.is_empty(),
+        "{label}: a closure-argument owner family refused first: {:?}",
+        observed.families
+    );
+    assert!(
+        observed.environment_refusals.is_empty(),
+        "{label}: a boundary environment read refused first: {:?}",
+        observed.environment_refusals
+    );
+    assert!(
+        observed.template_only_overrides.is_empty(),
+        "{label}: override setup ran, so the validator admitted an uncovered template: {:?}",
+        observed.template_only_overrides
+    );
+}
