@@ -763,7 +763,8 @@ impl PerformedScrutinee<'_> {
         if constructor.symbol != self.spine.vis || args.len() < 2 {
             return None;
         }
-        decode_checked_host_operation(args[args.len() - 2], self.spine, self.root).ok()
+        let entry = host_operation_entry(&args, self.spine, self.root).ok()?;
+        decode_checked_host_operation(args[args.len() - 2], &entry, self.spine, self.root).ok()
     }
 
     fn bracket_head(&self, mut term: &CheckedCoreBodyTerm) -> bool {
@@ -5436,6 +5437,7 @@ fn lower_checked_host_computation(
             }
             let operation_term = args[args.len() - 2];
             let continuation = args[args.len() - 1];
+            let entry = host_operation_entry(&args, spine, root)?;
             let continuation_body = if let CheckedCoreBodyTerm::Lambda { body, .. } = continuation {
                 lower_checked_host_computation(
                     body,
@@ -5575,7 +5577,7 @@ fn lower_checked_host_computation(
                 )?;
                 apply_runtime_callee(shift_runtime_vars(callee, 1, 0), vec![RuntimeExpr::Var(0)])
             };
-            let decoded = match select_checked_host_operation(operation_term, spine, root, true)? {
+            let decoded = match select_checked_host_operation(operation_term, &entry, spine, root, true)? {
                 CheckedHostOperationSelection::Static(decoded) => decoded,
                 CheckedHostOperationSelection::RuntimeSelected => {
                     let operation = lower_body_term_inner(
@@ -5593,6 +5595,7 @@ fn lower_checked_host_computation(
                         semantic,
                         spine,
                         root,
+                        &entry,
                     );
                 }
             };
@@ -5809,16 +5812,61 @@ enum CheckedHostOperationSelection<'a> {
     RuntimeSelected,
 }
 
+/// The layer at which a Vis node's checked operation enters host decoding,
+/// read from the Vis node's own checked operation family E (its first family
+/// parameter), never from the operation term's spelling.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HostOperationEntry {
+    /// E is the HostIO coproduct (or anything not positively identified as a
+    /// leaf family): the existing three-layer decode, unchanged.
+    HostIo,
+    /// E is exactly one leaf host family (inductive head, no unfolding): the
+    /// operation is a constructor of that family with no coproduct injection.
+    Leaf(StableSymbol),
+}
+
+fn host_operation_entry(
+    vis_args: &[&CheckedCoreBodyTerm],
+    spine: &CheckedHostSpineV1,
+    root: &StableSymbol,
+) -> Result<HostOperationEntry, ErasureError> {
+    let Some(CheckedCoreBodyTerm::ErasedConstructorArgument { term }) = vis_args.first().copied()
+    else {
+        return Ok(HostOperationEntry::HostIo);
+    };
+    let head = checked_core::checked_type_rigid_family_head(term).map_err(|reason| {
+        expression_lowering_error(root, "malformed_checked_declaration_body", reason)
+    })?;
+    Ok(match head {
+        Some(family)
+            if family == spine.fs_family
+                || family == spine.console_family
+                || family == spine.clock_family
+                || family == spine.entropy_family =>
+        {
+            HostOperationEntry::Leaf(family)
+        }
+        _ => HostOperationEntry::HostIo,
+    })
+}
+
 fn select_checked_host_operation<'a>(
     term: &'a CheckedCoreBodyTerm,
+    entry: &HostOperationEntry,
     spine: &CheckedHostSpineV1,
     root: &StableSymbol,
     allow_runtime_selected: bool,
 ) -> Result<CheckedHostOperationSelection<'a>, ErasureError> {
-    match decode_checked_host_operation(term, spine, root) {
+    match decode_checked_host_operation(term, entry, spine, root) {
         Ok(decoded) => Ok(CheckedHostOperationSelection::Static(decoded)),
         Err(_error)
-            if allow_runtime_selected && matches!(term, CheckedCoreBodyTerm::Variable { .. }) =>
+            if allow_runtime_selected
+                && match entry {
+                    HostOperationEntry::HostIo => runtime_selected_operation_term(term, spine),
+                    HostOperationEntry::Leaf(_) => {
+                        matches!(term, CheckedCoreBodyTerm::Variable { .. })
+                    }
+                } =>
         {
             Ok(CheckedHostOperationSelection::RuntimeSelected)
         }
@@ -5826,11 +5874,40 @@ fn select_checked_host_operation<'a>(
     }
 }
 
-fn decode_checked_host_operation<'a>(
+/// Whether a checked HostIO operation term that static decoding refused is
+/// runtime-selected: a neutral variable, or a checked coproduct injection with
+/// the spine's exact identity whose payload is itself runtime-selected, along
+/// the fixed topology `lower_runtime_selected_host_operation` eliminates --
+/// HostIO (FS | ambient), ambient (Console | tail), tail (Clock | Entropy).
+/// A constructor of any other identity, an injection past the tail, or any
+/// other term shape is not, so its static refusal stands.
+fn runtime_selected_operation_term(term: &CheckedCoreBodyTerm, spine: &CheckedHostSpineV1) -> bool {
+    fn layer(term: &CheckedCoreBodyTerm, spine: &CheckedHostSpineV1, depth: u8) -> bool {
+        if matches!(term, CheckedCoreBodyTerm::Variable { .. }) {
+            return true;
+        }
+        let Some((constructor, args)) = constructor_application_spine(term) else {
+            return false;
+        };
+        let Some(payload) = args.last().copied() else {
+            return false;
+        };
+        if constructor.symbol == spine.in_r && depth < 2 {
+            layer(payload, spine, depth + 1)
+        } else if constructor.symbol == spine.in_l || constructor.symbol == spine.in_r {
+            matches!(payload, CheckedCoreBodyTerm::Variable { .. })
+        } else {
+            false
+        }
+    }
+    layer(term, spine, 0)
+}
+
+fn decode_hostio_coproduct_leaf<'a>(
     term: &'a CheckedCoreBodyTerm,
     spine: &CheckedHostSpineV1,
     root: &StableSymbol,
-) -> Result<DecodedCheckedHostOperation<'a>, ErasureError> {
+) -> Result<&'a CheckedCoreBodyTerm, ErasureError> {
     let (outer, outer_args) = constructor_application_spine(term).ok_or_else(|| {
         expression_lowering_error(
             root,
@@ -5904,6 +5981,19 @@ fn decode_checked_host_operation<'a>(
     .ok_or_else(|| {
         expression_lowering_error(root, "host_coproduct_arity", "coproduct arm is empty")
     })?;
+    Ok(leaf)
+}
+
+fn decode_checked_host_operation<'a>(
+    term: &'a CheckedCoreBodyTerm,
+    entry: &HostOperationEntry,
+    spine: &CheckedHostSpineV1,
+    root: &StableSymbol,
+) -> Result<DecodedCheckedHostOperation<'a>, ErasureError> {
+    let leaf = match entry {
+        HostOperationEntry::HostIo => decode_hostio_coproduct_leaf(term, spine, root)?,
+        HostOperationEntry::Leaf(_) => term,
+    };
     let (constructor, args) = constructor_application_spine(leaf).ok_or_else(|| {
         expression_lowering_error(
             root,
@@ -5937,6 +6027,15 @@ fn decode_checked_host_operation<'a>(
             "host operation constructor belongs to the wrong checked family",
         ));
     }
+    if let HostOperationEntry::Leaf(family) = entry {
+        if &constructor.family_symbol != family {
+            return Err(expression_lowering_error(
+                root,
+                "host_operation_family_identity",
+                "host operation constructor is not in the checked Vis operation family",
+            ));
+        }
+    }
     let expected = constructor.family_parameter_count + constructor.argument_count;
     if args.len() != expected {
         return Err(expression_lowering_error(
@@ -5962,6 +6061,7 @@ fn lower_runtime_selected_host_operation(
     semantic: &checked_core::CheckedCoreSemanticInputs,
     spine: &CheckedHostSpineV1,
     root: &StableSymbol,
+    entry: &HostOperationEntry,
 ) -> Result<RuntimeExpr, ErasureError> {
     let leaf_dispatch = |family: &StableSymbol,
                          operation_expr: RuntimeExpr,
@@ -6074,6 +6174,12 @@ fn lower_runtime_selected_host_operation(
             borrowed_lane: BorrowedLaneAdmission::ByCaseFamily,
         })
     };
+
+    // A leaf-family Vis carries a bare value of that family: dispatch its
+    // constructors directly, with no coproduct case binder above the leaf.
+    if let HostOperationEntry::Leaf(family) = entry {
+        return leaf_dispatch(family, operation, 0);
+    }
 
     // Each nested coproduct Match adds one case binder before its leaf.
     let hostio_leaf_depth = 1;
@@ -10366,13 +10472,18 @@ mod px7l_tests {
         let owner = StableSymbol::declaration("d7-1b-arity", &[], "main");
         let spine = spine();
         let mut plans = ih_call_plans(&owner, source_arguments);
+        // A checked Vis carries its operation family E as canonical bytes;
+        // the host decode entry reads E's rigid head (here the HostIO
+        // coproduct, so the three-layer entry).
         let term = apply_constructor(
             checked_core::CheckedCoreConstructorView {
                 symbol: spine.vis.clone(),
                 ..constructor_view(&family("ITree"), "Vis", 2, 2)
             },
             vec![
-                erased(),
+                CheckedCoreBodyTerm::ErasedConstructorArgument {
+                    term: hostio_operation_family_bytes(),
+                },
                 erased(),
                 host_vis_operation(&spine),
                 ih_application(source_arguments),
@@ -11214,6 +11325,22 @@ mod px7l_tests {
         CheckedCoreBodyTerm::ErasedConstructorArgument { term: Vec::new() }
     }
 
+    /// Canonical checked bytes of `Coproduct _ _` over the fixture's
+    /// Coproduct family: the head `checked_type_rigid_family_head` reads.
+    fn hostio_operation_family_bytes() -> Vec<u8> {
+        let tag = |out: &mut Vec<u8>, tag: &str| {
+            out.extend_from_slice(&(tag.len() as u64).to_be_bytes());
+            out.extend_from_slice(tag.as_bytes());
+        };
+        let mut out = Vec::new();
+        tag(&mut out, "app");
+        tag(&mut out, "app");
+        tag(&mut out, "ind_former");
+        out.extend_from_slice(&checked_core::canonical_symbol_bytes(&family("Coproduct")));
+        out.extend_from_slice(&0u64.to_be_bytes());
+        out
+    }
+
     fn static_fs_read(spine: &CheckedHostSpineV1) -> CheckedCoreBodyTerm {
         let read = constructor_view(&spine.fs_family, "ReadFile", 1, 2);
         let leaf = apply_constructor(
@@ -11550,21 +11677,236 @@ mod px7l_tests {
         let root = family("main");
         let dynamic = CheckedCoreBodyTerm::Variable { de_bruijn_index: 2 };
         assert!(matches!(
-            select_checked_host_operation(&dynamic, &spine, &root, true).unwrap(),
+            select_checked_host_operation(&dynamic, &HostOperationEntry::HostIo, &spine, &root, true).unwrap(),
             CheckedHostOperationSelection::RuntimeSelected
         ));
         assert_eq!(
-            lane(select_checked_host_operation(&dynamic, &spine, &root, false).unwrap_err()),
+            lane(select_checked_host_operation(&dynamic, &HostOperationEntry::HostIo, &spine, &root, false).unwrap_err()),
             "host_coproduct_shape"
         );
 
         let static_read = static_fs_read(&spine);
         let CheckedHostOperationSelection::Static(decoded) =
-            select_checked_host_operation(&static_read, &spine, &root, false).unwrap()
+            select_checked_host_operation(&static_read, &HostOperationEntry::HostIo, &spine, &root, false).unwrap()
         else {
             panic!("visible constructor spine must retain the static path")
         };
         assert_eq!(decoded.operation, ken_host::HostOpV1::FsReadFile);
+    }
+
+    fn coproduct_injection(symbol: &StableSymbol, payload: CheckedCoreBodyTerm) -> CheckedCoreBodyTerm {
+        let name = symbol.components.last().cloned().unwrap_or_default();
+        apply_constructor(
+            checked_core::CheckedCoreConstructorView {
+                symbol: symbol.clone(),
+                ..constructor_view(&family("Coproduct"), &name, 2, 1)
+            },
+            vec![erased(), erased(), payload],
+        )
+    }
+
+    fn neutral(index: usize) -> CheckedCoreBodyTerm {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index: index }
+    }
+
+    // Durable invariant (36 §2.4, 42 §3): a neutral operation under the
+    // checked effect-injection wrappers is runtime-selected along the fixed
+    // HostIO, ambient and tail topology, and nothing else is. MEASURED: each
+    // admitted wrapping selects RuntimeSelected; a foreign constructor keeps
+    // its identity refusal and an injection past the tail keeps its refusal.
+    // CLAIMED: the runtime eliminator dispatches every admitted term. THE GAP:
+    // the payload's runtime value is not inspected here.
+    #[test]
+    fn wrapped_neutral_operation_is_runtime_selected_along_the_spine_only() {
+        let spine = spine();
+        let root = family("main");
+        let runtime = |term: &CheckedCoreBodyTerm| {
+            matches!(
+                select_checked_host_operation(term, &HostOperationEntry::HostIo, &spine, &root, true),
+                Ok(CheckedHostOperationSelection::RuntimeSelected)
+            )
+        };
+
+        // (a) The s23 shape: HostIO InR over the ambient operation binder.
+        let ambient = coproduct_injection(&spine.in_r, neutral(2));
+        // (b) The deepest admitted wrapping: HostIO, ambient, tail.
+        let tail = coproduct_injection(
+            &spine.in_r,
+            coproduct_injection(&spine.in_r, coproduct_injection(&spine.in_l, neutral(0))),
+        );
+        // (c) A left injection over a neutral operation.
+        let left = coproduct_injection(&spine.in_l, neutral(0));
+        // P-tail-right: the Entropy arm, HostIO, ambient and tail right.
+        let tail_right = coproduct_injection(
+            &spine.in_r,
+            coproduct_injection(&spine.in_r, coproduct_injection(&spine.in_r, neutral(0))),
+        );
+        // Observed together, so a guard regression names every admitted shape.
+        assert_eq!(
+            [runtime(&ambient), runtime(&tail), runtime(&left), runtime(&tail_right)],
+            [true, true, true, true],
+            "(a) InR (Var 2), (b) InR (InR (InL (Var 0))), (c) InL (Var 0), \
+             P-tail-right InR (InR (InR (Var 0))) are runtime-selected"
+        );
+        assert_eq!(
+            lane(select_checked_host_operation(&ambient, &HostOperationEntry::HostIo, &spine, &root, false).unwrap_err()),
+            "host_coproduct_shape",
+            "InR (Var 2) keeps its static shape refusal when not allowed"
+        );
+
+        // (d) A foreign constructor at the ambient layer keeps identity refusal.
+        let foreign = StableSymbol::constructor(&family("Foreign"), "Foreign");
+        let wrapped_foreign = coproduct_injection(&spine.in_r, coproduct_injection(&foreign, neutral(0)));
+        assert_eq!(
+            lane(select_checked_host_operation(&wrapped_foreign, &HostOperationEntry::HostIo, &spine, &root, true).unwrap_err()),
+            "host_coproduct_identity"
+        );
+
+        // (e) An injection past the tail is not admitted.
+        let past_tail = coproduct_injection(
+            &spine.in_r,
+            coproduct_injection(
+                &spine.in_r,
+                coproduct_injection(&spine.in_r, coproduct_injection(&spine.in_r, neutral(0))),
+            ),
+        );
+        assert!(
+            select_checked_host_operation(&past_tail, &HostOperationEntry::HostIo, &spine, &root, true).is_err(),
+            "InR (InR (InR (InR (Var 0)))) stays refused"
+        );
+    }
+
+    // Durable invariant (36 §2.4, 42 §3): the HostIO-entry runtime-selected
+    // guard admits exactly the neutral operations reached along the HostIO
+    // spine. MEASURED: all seven spine wrappings (bare; InL or InR at the HostIO
+    // layer; InR then InL or InR at the ambient layer; InR, InR then InL or InR
+    // at the tail layer) select RuntimeSelected, and four off-spine wrappings
+    // (past the tail, or a left injection not directly over the operation)
+    // refuse. Each shape is named, so dropping or widening one arm names it.
+    // CLAIMED: the guard's admitted set is the spine topology. THE GAP:
+    // synthetic terms; the payload's runtime value is not inspected here.
+    #[test]
+    fn every_spine_wrapping_of_a_neutral_operation_is_admitted_and_no_other() {
+        let spine = spine();
+        let root = family("main");
+        let runtime_selected = |term: &CheckedCoreBodyTerm| {
+            matches!(
+                select_checked_host_operation(term, &HostOperationEntry::HostIo, &spine, &root, true),
+                Ok(CheckedHostOperationSelection::RuntimeSelected)
+            )
+        };
+        let accepted = |term: &CheckedCoreBodyTerm| {
+            select_checked_host_operation(term, &HostOperationEntry::HostIo, &spine, &root, true).is_ok()
+        };
+        let inl = |payload| coproduct_injection(&spine.in_l, payload);
+        let inr = |payload| coproduct_injection(&spine.in_r, payload);
+        let admitted = [
+            ("Var", neutral(0)),
+            ("InL (Var)", inl(neutral(0))),
+            ("InR (Var)", inr(neutral(2))),
+            ("InR (InL (Var))", inr(inl(neutral(0)))),
+            ("InR (InR (Var))", inr(inr(neutral(1)))),
+            ("InR (InR (InL (Var)))", inr(inr(inl(neutral(0))))),
+            ("InR (InR (InR (Var)))", inr(inr(inr(neutral(0))))),
+        ];
+        let not_runtime_selected = admitted
+            .iter()
+            .filter(|(_, term)| !runtime_selected(term))
+            .map(|(shape, _)| *shape)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            not_runtime_selected,
+            Vec::<&str>::new(),
+            "every spine wrapping of a neutral operation is runtime-selected"
+        );
+        let off_spine = [
+            ("InR (InR (InR (InR (Var))))", inr(inr(inr(inr(neutral(0)))))),
+            ("InR (InR (InR (InL (Var))))", inr(inr(inr(inl(neutral(0)))))),
+            ("InL (InL (Var))", inl(inl(neutral(0)))),
+            ("InL (InR (Var))", inl(inr(neutral(0)))),
+        ];
+        let accepted_off_spine = off_spine
+            .iter()
+            .filter(|(_, term)| accepted(term))
+            .map(|(shape, _)| *shape)
+            .collect::<Vec<_>>();
+        assert_eq!(accepted_off_spine, Vec::<&str>::new(), "off-spine wrappings stay refused");
+    }
+
+    /// The bare, uninjected FS read inside the fixture's `static_fs_read`.
+    fn uninjected_fs_read(spine: &CheckedHostSpineV1) -> CheckedCoreBodyTerm {
+        let injected = static_fs_read(spine);
+        let (_, args) = constructor_application_spine(&injected)
+            .expect("the fixture FS read is a checked InL application");
+        (*args.last().expect("InL carries its payload")).clone()
+    }
+
+    // Durable invariant (36 §2.4, 42 §3): every non-Console leaf host family
+    // enters host decoding at its own leaf. P-leaf-fs, P-leaf-clock and
+    // P-leaf-entropy. MEASURED, per family F in {FS, Clock, Entropy}: (1) a
+    // Vis whose first argument carries E = F's checked inductive-former bytes
+    // has entry Leaf(F); (2) an uninjected admitted F operation decodes under
+    // Leaf(F) to its expected host operation. The Console rows are in
+    // `leaf_vis_family_enters_host_decode_at_its_own_family`. CLAIMED: the
+    // leaf entry covers the whole four-family population. THE GAP: synthetic
+    // checked terms; no source program in the WP reaches a non-Console leaf.
+    #[test]
+    fn non_console_leaf_vis_families_enter_and_decode_at_their_own_leaf() {
+        let mut spine = spine();
+        let root = family("member");
+        let wall_now = constructor_view(&spine.clock_family, "WallNow", 0, 0);
+        let random_bytes = constructor_view(&spine.entropy_family, "RandomBytes", 0, 1);
+        spine
+            .operations
+            .insert(wall_now.symbol.clone(), ken_host::HostOpV1::ClockWallNow);
+        spine
+            .operations
+            .insert(random_bytes.symbol.clone(), ken_host::HostOpV1::EntropyRandomBytes);
+        let rows = [
+            ("P-leaf-fs", spine.fs_family.clone(), uninjected_fs_read(&spine), ken_host::HostOpV1::FsReadFile),
+            (
+                "P-leaf-clock",
+                spine.clock_family.clone(),
+                apply_constructor(wall_now, Vec::new()),
+                ken_host::HostOpV1::ClockWallNow,
+            ),
+            (
+                "P-leaf-entropy",
+                spine.entropy_family.clone(),
+                apply_constructor(random_bytes, vec![neutral(0)]),
+                ken_host::HostOpV1::EntropyRandomBytes,
+            ),
+        ];
+        // Each row is observed at both steps before asserting, so a regression
+        // names every family and step it breaks rather than the first.
+        let mut failures = Vec::new();
+        for (row, leaf_family, operation, expected) in rows {
+            let leaf = HostOperationEntry::Leaf(leaf_family.clone());
+            let e = CheckedCoreBodyTerm::ErasedConstructorArgument {
+                term: super::selected_host_binder_depth_tests::leaf_family_type_bytes(&leaf_family),
+            };
+            let continuation = neutral(0);
+            match host_operation_entry(&[&e, &operation, &continuation], &spine, &root) {
+                Ok(entry) if entry == leaf => {}
+                other => failures.push(format!("{row} step 1: E = {leaf_family} gave {other:?}")),
+            }
+            match decode_checked_host_operation(&operation, &leaf, &spine, &root) {
+                Ok(decoded) if decoded.operation == expected => {}
+                Ok(decoded) => failures.push(format!("{row} step 2: decoded {:?}", decoded.operation)),
+                Err(error) => failures.push(format!("{row} step 2: {error:?}")),
+            }
+            match select_checked_host_operation(&operation, &leaf, &spine, &root, true) {
+                Ok(CheckedHostOperationSelection::Static(selected)) if selected.operation == expected => {}
+                Ok(CheckedHostOperationSelection::Static(selected)) => {
+                    failures.push(format!("{row} step 2: selected Static {:?}", selected.operation))
+                }
+                Ok(CheckedHostOperationSelection::RuntimeSelected) => {
+                    failures.push(format!("{row} step 2: selected RuntimeSelected"))
+                }
+                Err(error) => failures.push(format!("{row} step 2: selection {error:?}")),
+            }
+        }
+        assert_eq!(failures, Vec::<String>::new(), "every non-Console leaf family enters and decodes at its own leaf");
     }
 
     #[test]
@@ -11686,7 +12028,7 @@ mod px7l_tests {
         unknown.operations.clear();
         assert_eq!(
             lane(
-                decode_checked_host_operation(&static_fs_read(&unknown), &unknown, &root)
+                decode_checked_host_operation(&static_fs_read(&unknown), &HostOperationEntry::HostIo, &unknown, &root)
                     .unwrap_err()
             ),
             "unknown_host_operation_identity"
@@ -11697,6 +12039,7 @@ mod px7l_tests {
             lane(
                 decode_checked_host_operation(
                     &static_fs_read_with_leaf_family(&wrong_family, &wrong_family.console_family,),
+                    &HostOperationEntry::HostIo,
                     &wrong_family,
                     &root,
                 )
@@ -11710,6 +12053,7 @@ mod px7l_tests {
             lane(
                 decode_checked_host_operation(
                     &CheckedCoreBodyTerm::Variable { de_bruijn_index: 7 },
+                    &HostOperationEntry::HostIo,
                     &malformed,
                     &root,
                 )
