@@ -454,6 +454,26 @@ fn family_type_bytes(family: &StableSymbol, apps: usize) -> Vec<u8> {
     out
 }
 
+/// Complete canonical checked bytes of `term`, encoded by the checked-core
+/// encoder with `GlobalId(i)` naming `symbols[i]`.
+pub(super) fn checked_type_bytes(term: &ken_kernel::Term, symbols: &[&StableSymbol]) -> Vec<u8> {
+    let mut table = checked_core::StableSymbolTable::new();
+    for (index, symbol) in symbols.iter().enumerate() {
+        table.insert_global(ken_kernel::GlobalId(index as u32), (*symbol).clone());
+    }
+    checked_core::canonical_term_bytes(term, &table).expect("the checked type encodes")
+}
+
+/// The inductive former `GlobalId(index)`, with no level arguments.
+pub(super) fn ind_former(index: u32) -> ken_kernel::Term {
+    ken_kernel::Term::indformer(ken_kernel::GlobalId(index), Vec::new())
+}
+
+/// The checked type of a bare leaf family `family`.
+pub(super) fn leaf_family_type_bytes(family: &StableSymbol) -> Vec<u8> {
+    checked_type_bytes(&ind_former(0), &[family])
+}
+
 fn lowering_lane(error: ErasureError) -> String {
     match error {
         ErasureError::ExpressionLowering { lane, .. } => lane.to_string(),
@@ -617,4 +637,94 @@ fn leaf_vis_family_enters_host_decode_at_its_own_family() {
         host_operation_entry(&[], spine, &root).unwrap(),
         HostOperationEntry::HostIo
     );
+}
+
+/// Promise class: durable invariant (36 §2.4, 42 §3). MEASURED: for every one
+/// of the four leaf host families F in the checked spine, a Vis whose checked
+/// operation family E is bare F enters at `Leaf(F)`; F's own constructor
+/// decodes statically to its host operation there; each other leaf family's
+/// constructor refuses on Vis family identity; and a neutral operation lowers
+/// to one Match over exactly F's constructors. CLAIMED: the leaf entry holds
+/// for the whole four-family population the classifier names, not only for
+/// Console. THE GAP: synthetic checked terms over a one-constructor fixture
+/// per family; the s23 CLI row is the Console source witness.
+#[test]
+fn every_leaf_host_family_enters_decode_at_its_own_leaf() {
+    let fixture = selected_host_fixture();
+    let SelectedHostFixture { semantic, spine, .. } = &fixture;
+    let root = StableSymbol::declaration("selected-host-depth", &[], "leaf");
+    let var = |index| CheckedCoreBodyTerm::Variable { de_bruijn_index: index };
+    let leaves = [
+        (&spine.fs_family, &fixture.fs_op),
+        (&spine.console_family, &fixture.console_op),
+        (&spine.clock_family, &fixture.clock_op),
+        (&spine.entropy_family, &fixture.entropy_op),
+    ];
+    let bare = |family: &StableSymbol, op: &StableSymbol| {
+        let arguments = semantic.data_metadata[family].constructors[0].argument_count;
+        leaf_application(
+            leaf_constructor_view(op, family, arguments),
+            (0..arguments).map(var).collect(),
+        )
+    };
+    for (family, op) in leaves {
+        let entry = HostOperationEntry::Leaf(family.clone());
+        let e = CheckedCoreBodyTerm::ErasedConstructorArgument {
+            term: leaf_family_type_bytes(family),
+        };
+        assert_eq!(
+            host_operation_entry(&[&e], spine, &root).unwrap(),
+            entry,
+            "a bare {family} E enters at the {family} leaf"
+        );
+
+        match select_checked_host_operation(&bare(family, op), &entry, spine, &root, true) {
+            Ok(CheckedHostOperationSelection::Static(decoded)) => {
+                assert_eq!(decoded.operation, spine.operations[op], "{op} under Leaf({family})")
+            }
+            other => panic!("bare {op} must decode statically under Leaf({family}), got {:?}", other.err()),
+        }
+
+        for (other_family, other_op) in leaves {
+            if other_family == family {
+                continue;
+            }
+            assert_eq!(
+                lowering_lane(
+                    select_checked_host_operation(&bare(other_family, other_op), &entry, spine, &root, true)
+                        .err()
+                        .unwrap_or_else(|| panic!("{other_op} is not in the checked {family} Vis family")),
+                ),
+                "host_operation_family_identity",
+                "{other_op} under Leaf({family})"
+            );
+        }
+
+        assert!(matches!(
+            select_checked_host_operation(&var(2), &entry, spine, &root, true),
+            Ok(CheckedHostOperationSelection::RuntimeSelected)
+        ));
+        let ir = lower_runtime_selected_host_operation(
+            RuntimeExpr::Var(2),
+            RuntimeExpr::Var(1),
+            semantic,
+            spine,
+            &root,
+            &entry,
+        )
+        .unwrap_or_else(|error| panic!("Leaf({family}) runtime-selected lowering: {error:?}"));
+        let RuntimeExpr::Match { scrutinee, cases, .. } = &ir else {
+            panic!("Leaf({family}) dispatch must be one Match, got {ir:?}")
+        };
+        assert!(matches!(scrutinee.as_ref(), RuntimeExpr::Var(2)));
+        assert_eq!(
+            cases.iter().map(|case| case.constructor.to_string()).collect::<Vec<_>>(),
+            semantic.data_metadata[family]
+                .constructors
+                .iter()
+                .map(|constructor| constructor.symbol.to_string())
+                .collect::<Vec<_>>(),
+            "Leaf({family}) dispatches exactly its own constructors"
+        );
+    }
 }

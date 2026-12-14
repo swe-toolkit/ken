@@ -11663,11 +11663,17 @@ mod px7l_tests {
         );
         // (c) A left injection over a neutral operation.
         let left = coproduct_injection(&spine.in_l, neutral(0));
+        // P-tail-right: the Entropy arm, HostIO, ambient and tail right.
+        let tail_right = coproduct_injection(
+            &spine.in_r,
+            coproduct_injection(&spine.in_r, coproduct_injection(&spine.in_r, neutral(0))),
+        );
         // Observed together, so a guard regression names every admitted shape.
         assert_eq!(
-            [runtime(&ambient), runtime(&tail), runtime(&left)],
-            [true, true, true],
-            "(a) InR (Var 2), (b) InR (InR (InL (Var 0))), (c) InL (Var 0) are runtime-selected"
+            [runtime(&ambient), runtime(&tail), runtime(&left), runtime(&tail_right)],
+            [true, true, true, true],
+            "(a) InR (Var 2), (b) InR (InR (InL (Var 0))), (c) InL (Var 0), \
+             P-tail-right InR (InR (InR (Var 0))) are runtime-selected"
         );
         assert_eq!(
             lane(select_checked_host_operation(&ambient, &HostOperationEntry::HostIo, &spine, &root, false).unwrap_err()),
@@ -11695,6 +11701,139 @@ mod px7l_tests {
             select_checked_host_operation(&past_tail, &HostOperationEntry::HostIo, &spine, &root, true).is_err(),
             "InR (InR (InR (InR (Var 0)))) stays refused"
         );
+    }
+
+    // Durable invariant (36 §2.4, 42 §3): the HostIO-entry runtime-selected
+    // guard admits exactly the neutral operations reached along the HostIO
+    // spine. MEASURED: all seven spine wrappings (bare; InL or InR at the HostIO
+    // layer; InR then InL or InR at the ambient layer; InR, InR then InL or InR
+    // at the tail layer) select RuntimeSelected, and four off-spine wrappings
+    // (past the tail, or a left injection not directly over the operation)
+    // refuse. Each shape is named, so dropping or widening one arm names it.
+    // CLAIMED: the guard's admitted set is the spine topology. THE GAP:
+    // synthetic terms; the payload's runtime value is not inspected here.
+    #[test]
+    fn every_spine_wrapping_of_a_neutral_operation_is_admitted_and_no_other() {
+        let spine = spine();
+        let root = family("main");
+        let runtime_selected = |term: &CheckedCoreBodyTerm| {
+            matches!(
+                select_checked_host_operation(term, &HostOperationEntry::HostIo, &spine, &root, true),
+                Ok(CheckedHostOperationSelection::RuntimeSelected)
+            )
+        };
+        let accepted = |term: &CheckedCoreBodyTerm| {
+            select_checked_host_operation(term, &HostOperationEntry::HostIo, &spine, &root, true).is_ok()
+        };
+        let inl = |payload| coproduct_injection(&spine.in_l, payload);
+        let inr = |payload| coproduct_injection(&spine.in_r, payload);
+        let admitted = [
+            ("Var", neutral(0)),
+            ("InL (Var)", inl(neutral(0))),
+            ("InR (Var)", inr(neutral(2))),
+            ("InR (InL (Var))", inr(inl(neutral(0)))),
+            ("InR (InR (Var))", inr(inr(neutral(1)))),
+            ("InR (InR (InL (Var)))", inr(inr(inl(neutral(0))))),
+            ("InR (InR (InR (Var)))", inr(inr(inr(neutral(0))))),
+        ];
+        let not_runtime_selected = admitted
+            .iter()
+            .filter(|(_, term)| !runtime_selected(term))
+            .map(|(shape, _)| *shape)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            not_runtime_selected,
+            Vec::<&str>::new(),
+            "every spine wrapping of a neutral operation is runtime-selected"
+        );
+        let off_spine = [
+            ("InR (InR (InR (InR (Var))))", inr(inr(inr(inr(neutral(0)))))),
+            ("InR (InR (InR (InL (Var))))", inr(inr(inr(inl(neutral(0)))))),
+            ("InL (InL (Var))", inl(inl(neutral(0)))),
+            ("InL (InR (Var))", inl(inr(neutral(0)))),
+        ];
+        let accepted_off_spine = off_spine
+            .iter()
+            .filter(|(_, term)| accepted(term))
+            .map(|(shape, _)| *shape)
+            .collect::<Vec<_>>();
+        assert_eq!(accepted_off_spine, Vec::<&str>::new(), "off-spine wrappings stay refused");
+    }
+
+    /// The bare, uninjected FS read inside the fixture's `static_fs_read`.
+    fn uninjected_fs_read(spine: &CheckedHostSpineV1) -> CheckedCoreBodyTerm {
+        let injected = static_fs_read(spine);
+        let (_, args) = constructor_application_spine(&injected)
+            .expect("the fixture FS read is a checked InL application");
+        (*args.last().expect("InL carries its payload")).clone()
+    }
+
+    // Durable invariant (36 §2.4, 42 §3): every non-Console leaf host family
+    // enters host decoding at its own leaf. P-leaf-fs, P-leaf-clock and
+    // P-leaf-entropy. MEASURED, per family F in {FS, Clock, Entropy}: (1) a
+    // Vis whose first argument carries E = F's checked inductive-former bytes
+    // has entry Leaf(F); (2) an uninjected admitted F operation decodes under
+    // Leaf(F) to its expected host operation. The Console rows are in
+    // `leaf_vis_family_enters_host_decode_at_its_own_family`. CLAIMED: the
+    // leaf entry covers the whole four-family population. THE GAP: synthetic
+    // checked terms; no source program in the WP reaches a non-Console leaf.
+    #[test]
+    fn non_console_leaf_vis_families_enter_and_decode_at_their_own_leaf() {
+        let mut spine = spine();
+        let root = family("member");
+        let wall_now = constructor_view(&spine.clock_family, "WallNow", 0, 0);
+        let random_bytes = constructor_view(&spine.entropy_family, "RandomBytes", 0, 1);
+        spine
+            .operations
+            .insert(wall_now.symbol.clone(), ken_host::HostOpV1::ClockWallNow);
+        spine
+            .operations
+            .insert(random_bytes.symbol.clone(), ken_host::HostOpV1::EntropyRandomBytes);
+        let rows = [
+            ("P-leaf-fs", spine.fs_family.clone(), uninjected_fs_read(&spine), ken_host::HostOpV1::FsReadFile),
+            (
+                "P-leaf-clock",
+                spine.clock_family.clone(),
+                apply_constructor(wall_now, Vec::new()),
+                ken_host::HostOpV1::ClockWallNow,
+            ),
+            (
+                "P-leaf-entropy",
+                spine.entropy_family.clone(),
+                apply_constructor(random_bytes, vec![neutral(0)]),
+                ken_host::HostOpV1::EntropyRandomBytes,
+            ),
+        ];
+        // Each row is observed at both steps before asserting, so a regression
+        // names every family and step it breaks rather than the first.
+        let mut failures = Vec::new();
+        for (row, leaf_family, operation, expected) in rows {
+            let leaf = HostOperationEntry::Leaf(leaf_family.clone());
+            let e = CheckedCoreBodyTerm::ErasedConstructorArgument {
+                term: super::selected_host_binder_depth_tests::leaf_family_type_bytes(&leaf_family),
+            };
+            let continuation = neutral(0);
+            match host_operation_entry(&[&e, &operation, &continuation], &spine, &root) {
+                Ok(entry) if entry == leaf => {}
+                other => failures.push(format!("{row} step 1: E = {leaf_family} gave {other:?}")),
+            }
+            match decode_checked_host_operation(&operation, &leaf, &spine, &root) {
+                Ok(decoded) if decoded.operation == expected => {}
+                Ok(decoded) => failures.push(format!("{row} step 2: decoded {:?}", decoded.operation)),
+                Err(error) => failures.push(format!("{row} step 2: {error:?}")),
+            }
+            match select_checked_host_operation(&operation, &leaf, &spine, &root, true) {
+                Ok(CheckedHostOperationSelection::Static(selected)) if selected.operation == expected => {}
+                Ok(CheckedHostOperationSelection::Static(selected)) => {
+                    failures.push(format!("{row} step 2: selected Static {:?}", selected.operation))
+                }
+                Ok(CheckedHostOperationSelection::RuntimeSelected) => {
+                    failures.push(format!("{row} step 2: selected RuntimeSelected"))
+                }
+                Err(error) => failures.push(format!("{row} step 2: selection {error:?}")),
+            }
+        }
+        assert_eq!(failures, Vec::<String>::new(), "every non-Console leaf family enters and decodes at its own leaf");
     }
 
     #[test]
