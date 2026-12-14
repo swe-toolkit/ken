@@ -9,6 +9,8 @@ ken run examples/cut/cut.ken -- [-d C] -f LIST FILE
 `FILE` is relative to that root. For each line of the file, `cut` prints the
 fields that `LIST` selects, joined by the delimiter, and one LF, as
 `LC_ALL=C cut -d C -f LIST` does. The delimiter `C` is one byte, TAB by default.
+An LF delimiter is refused with exit 2, where GNU instead treats the whole
+input as one record whose fields are its lines.
 `-d` and `-f` may come in either order, each once, before `FILE`.
 
 `LIST` is comma-separated items: `N` selects field `N`, `N-M` fields `N` through
@@ -31,7 +33,7 @@ order, and keeps it when `sel` accepts its index.
 
 - **0:** The fields were printed.
 - **1:** The file could not be opened or read. Stderr names it as given.
-- **2:** Invalid invocation, a delimiter that is not one byte, an invalid
+- **2:** Invalid invocation, a delimiter that is not one byte or is LF, an invalid
   `LIST`, or a field number above 100000. `LIST` is invalid if it is empty or
   has an empty item, a field number 0, an item with no number, such as `-`, or a
   decreasing range.

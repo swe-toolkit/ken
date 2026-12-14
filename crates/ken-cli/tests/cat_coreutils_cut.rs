@@ -213,9 +213,12 @@ fn invalid_field_lists_and_delimiters_exit_2() {
     let at = run(&[("input", input)], &["-d", ",", "-f", "100000", "input"]);
     assert_eq!((at.code, at.stdout.as_slice()), (0, &b"\n"[..]));
 
-    for delimiter in ["", ",,"] {
+    // An LF delimiter is refused rather than given GNU's whole-input record
+    // model, in which the fields are the lines.
+    for delimiter in ["", ",,", "\n"] {
         let ran = run(&[("input", input)], &["-d", delimiter, "-f", "1", "input"]);
         assert_eq!(ran.code, 2, "{delimiter:?}");
+        assert!(ran.stdout.is_empty(), "{delimiter:?}");
         assert_eq!(
             ran.stderr,
             format!("invalid delimiter: {delimiter}\n").into_bytes()

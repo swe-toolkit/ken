@@ -41,7 +41,8 @@ import Data.Text.Lines (fields, is_newline, join_fields, lines, split_fields)
 -- selects, joined by the delimiter C, TAB by default. LIST is comma-separated
 -- items N, N-M, N- and -M, which become the predicate on field indices that
 -- Data.Text.Lines.fields takes: field number N is index N - 1. A line with no
--- delimiter prints unchanged. The file is read whole and split with lines.
+-- delimiter prints unchanged. The file is read whole and split with lines, so
+-- an LF delimiter is refused.
 proc main
       (input : ProcessInput) (caps : ProgramCaps APartial)
     : HostIO APartial ExitCode
@@ -138,7 +139,11 @@ fn delimiter_byte (delimiter : Option Bytes) : Result Bytes UInt8 =
         Nil ↦ Err Bytes UInt8 (bytes_concat (t "invalid delimiter: ") raw);
         Cons d more ↦
           match more {
-            Nil ↦ Ok Bytes UInt8 d;
+            Nil ↦
+              match is_newline d {
+                True ↦ Err Bytes UInt8 (bytes_concat (t "invalid delimiter: ") raw);
+                False ↦ Ok Bytes UInt8 d
+              };
             Cons _ _ ↦ Err Bytes UInt8 (bytes_concat (t "invalid delimiter: ") raw)
           }
       }
