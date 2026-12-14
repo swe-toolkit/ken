@@ -1261,16 +1261,95 @@ wait_for_green_checks() {
   done
 }
 
+# A pull_request run tests the merge ref GitHub held when it dispatched the
+# run (GITHUB_SHA), not the one the API reports later. A reopen while the ref
+# is stale, or a PR opened while it is stale, starts a run against the old base
+# even when the next poll of the API already shows the fresh ref
+# (evt_2hj60rcpadv6y). Waiting on that run spends a full CI cycle on a result
+# classify_tested_run will then call stale.
+#
+# So read what the latest run tested, from the ci-tested-tree record its first
+# job uploads, and compare its first parent with the fresh merge ref's first
+# parent ($pr_merge_parent, set by wait_for_current_pr_merge_ref). Returns 1
+# only when a still-running latest run has a readable record of another base;
+# the caller then reopens for a run of the fresh ref. Sets dispatched_run_id
+# and dispatched_base.
+#
+# This decides only which run the publisher waits on. classify_tested_run reads
+# the same record after the run completes and stays the merge authority. So
+# every case this cannot decide returns 0 and waits as before:
+#   - no run yet: wait_for_green_checks already polls a PR with no checks;
+#   - a completed run: waiting costs nothing, and a green run on an older base
+#     may still merge through stale_base_disjoint;
+#   - no readable record after PUBLISHER_TESTED_REF_POLLS polls, taken
+#     PUBLISHER_MERGE_REF_POLL_S apart (five minutes by default), for example
+#     a run that failed before recording: the CI wait reports the red.
+PUBLISHER_TESTED_REF_POLLS="${PUBLISHER_TESTED_REF_POLLS:-20}"
+dispatched_run_id=""
+dispatched_base=""
+
+latest_run_tests_fresh_ref() {
+  local attempt=0 latest status dir
+  dispatched_run_id=""
+  dispatched_base=""
+  case "$PUBLISHER_TESTED_REF_POLLS" in ''|*[!0-9]*|0)
+    die "PUBLISHER_TESTED_REF_POLLS must be a positive whole number" ;;
+  esac
+
+  while [ "$attempt" -lt "$PUBLISHER_TESTED_REF_POLLS" ]; do
+    attempt=$((attempt + 1))
+    latest="$(list_ci_runs_for_head 2>/dev/null | jq -c 'last // empty' 2>/dev/null)" || latest=""
+    [ -n "$latest" ] || return 0
+    dispatched_run_id="$(printf '%s\n' "$latest" | jq -r '.id')"
+    status="$(printf '%s\n' "$latest" | jq -r '.status')"
+    case "$dispatched_run_id" in ''|*[!0-9]*) dispatched_run_id=""; return 0 ;; esac
+    [ "$status" != completed ] || return 0
+
+    dir="$(mktemp -d)" || dir=""
+    if [ -n "$dir" ] &&
+       gh run download "$dispatched_run_id" -n ci-tested-tree -D "$dir" >/dev/null 2>&1 &&
+       dispatched_base="$(jq -er --argjson run "$dispatched_run_id" --argjson pr "$pr_number" \
+         --arg head "$head_sha" '
+           select(.run_id == $run and .pr_number == $pr and .head_sha == $head
+                  and (.base_sha | test("^[0-9a-f]{40}$")))
+           | .base_sha' "$dir/record.json" 2>/dev/null)"; then
+      rm -rf "$dir"
+      if [ "$dispatched_base" = "$pr_merge_parent" ]; then
+        printf 'Publisher gate: CI run %s tested first parent %s, as the fresh merge ref has.\n' \
+          "$dispatched_run_id" "$dispatched_base"
+        return 0
+      fi
+      return 1
+    fi
+    [ -z "$dir" ] || rm -rf "$dir"
+    dispatched_base=""
+    [ "$attempt" -lt "$PUBLISHER_TESTED_REF_POLLS" ] || break
+    sleep "$PUBLISHER_MERGE_REF_POLL_S"
+  done
+  printf 'Publisher gate: no readable tested-tree record for CI run %s after %s polls; waiting on it. classify_tested_run decides the merge.\n' \
+    "$dispatched_run_id" "$PUBLISHER_TESTED_REF_POLLS" >&2
+  return 0
+}
+
 # A stale PR merge ref is detected and retriggered before the first CI wait,
-# and again after every close/reopen. The post-run artifact gate remains the
-# authority for which CI result may authorize a merge.
+# and again after every close/reopen. A running CI run dispatched against an
+# older merge ref is retriggered too (latest_run_tests_fresh_ref). The
+# post-run artifact gate remains the authority for which CI result may
+# authorize a merge.
 wait_for_pr_ci() {
   local wait_seconds="$1" latest_run
-  while ! wait_for_current_pr_merge_ref; do
-    printf 'Publisher gate: stale or unavailable PR merge ref detected before the CI wait; requesting a fresh ref.\n' >&2
-    latest_run="$(list_ci_runs_for_head 2>/dev/null | jq -r 'map(.id) | max // 0')" || latest_run=0
-    case "$latest_run" in ''|*[!0-9]*) latest_run=0 ;; esac
-    retrigger_ci_by_reopen "$latest_run"
+  while :; do
+    if ! wait_for_current_pr_merge_ref; then
+      printf 'Publisher gate: stale or unavailable PR merge ref detected before the CI wait; requesting a fresh ref.\n' >&2
+      latest_run="$(list_ci_runs_for_head 2>/dev/null | jq -r 'map(.id) | max // 0')" || latest_run=0
+      case "$latest_run" in ''|*[!0-9]*) latest_run=0 ;; esac
+      retrigger_ci_by_reopen "$latest_run"
+      continue
+    fi
+    latest_run_tests_fresh_ref && break
+    printf 'Publisher gate: CI run %s is testing first parent %s, but the fresh merge ref has %s; reopening for a run of the fresh ref.\n' \
+      "$dispatched_run_id" "$dispatched_base" "$pr_merge_parent" >&2
+    retrigger_ci_by_reopen "$dispatched_run_id"
   done
   printf 'Waiting %ss before polling PR #%s checks.\n' "$wait_seconds" "$pr_number"
   sleep "$wait_seconds"

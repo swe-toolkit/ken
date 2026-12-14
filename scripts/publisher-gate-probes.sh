@@ -133,7 +133,8 @@ drop_superseded_run_checks|probe 17 (an older CI run's checks are dropped; the l
 pending_check_runs_state|probe 15 (running, finished and failed runs behind a pending check)
 wait_for_green_checks|probes 15 and 21 (stuck checks are bounded; PR merge-ref freshness precedes the CI wait)
 wait_for_current_pr_merge_ref|probe 21 (freshly fetched main matches the PR merge ref's first parent, or the bounded poll refuses)
-wait_for_pr_ci|probe 21 (a stale ref is reopened before any CI wait; a current ref proceeds)
+wait_for_pr_ci|probes 21 and 22 (a stale ref is reopened before any CI wait; a current ref proceeds; a running run dispatched on a stale ref is replaced)
+latest_run_tests_fresh_ref|probe 22 (the latest run's record names the fresh first parent, or it is replaced; completed and record-less runs are waited on)
 sync_primary_checkout|EXCLUDED: writes to the real primary checkout at /workspaces/ken, unsafe to drive here
 "
 declared_cov="$(printf '%s' "$COVERAGE" | sed '/^$/d' | cut -d'|' -f1 | sort -u)"
@@ -1117,6 +1118,145 @@ if grep -q 'REF_CURRENT' <<<"$out" && grep -q 'CI_WAIT_REACHED' <<<"$out" &&
   ok "a current merge ref proceeds to CI without reopening"
 else
   bad "a current merge ref did not proceed directly: $out"
+fi
+
+
+head_ "Probe 22 -- never wait on a run dispatched against a stale merge ref"
+# The Adversary's #6040 gap (evt_2hj60rcpadv6y). A pull_request run tests the
+# merge ref GitHub held at dispatch. A reopen while the ref is stale starts a
+# run of the old base, and a later poll of the API sees the fresh ref anyway.
+# Everything runs for real except gh and the CI wait itself: the stubbed reopen
+# appends a run whose record names the first parent of the merge ref the API
+# held AT THAT MOMENT, so the stale dispatch is manufactured by the stub's
+# state, not asserted by it. The CI-wait stub reports which run it would wait
+# on and the base that run tested.
+build_sandbox
+DISPATCH_STUB='
+  refresh_gh_token() { :; }
+  sleep() { :; }
+  head_branch=candidate
+  max_retriggers=3
+  retriggers=0
+  PUBLISHER_MERGE_REF_POLLS=3
+  PUBLISHER_MERGE_REF_POLL_S=0
+  PUBLISHER_TESTED_REF_POLLS="${D_RECORD_POLLS:-3}"
+  D=$KEN_PROBE_CTL/dispatch
+  mkdir -p "$D"
+  STALE_PARENT=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+  FRESH_PARENT="$(git rev-parse origin/main)"
+  STALE_REF=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  FRESH_REF=ffffffffffffffffffffffffffffffffffffffff
+  # How many more API reads report the stale ref before it turns fresh.
+  printf "%s\n" "${D_STALE_READS:-0}" > "$D/stale_reads"
+  # The run GitHub dispatched before the publisher started.
+  case "${D_FIRST_BASE:-stale}" in stale) b=$STALE_PARENT ;; *) b=$FRESH_PARENT ;; esac
+  jq -n --arg b "$b" --arg st "${D_FIRST_STATUS:-in_progress}" \
+    "[{id: 500, base: \$b, status: \$st}]" > "$D/runs"
+  : > "$D/events"
+  current_ref() {
+    local n; n="$(cat "$D/stale_reads")"
+    if [ "$n" -gt 0 ]; then printf "%s\n" "$STALE_REF"; else printf "%s\n" "$FRESH_REF"; fi
+  }
+  gh() {
+    case "$1 $2" in
+      "api repos/{owner}/{repo}/pulls/9001")
+        current_ref
+        n="$(cat "$D/stale_reads")"; [ "$n" -le 0 ] || echo $((n - 1)) > "$D/stale_reads" ;;
+      "api repos/{owner}/{repo}/commits/$STALE_REF") printf "%s\n" "$STALE_PARENT" ;;
+      "api repos/{owner}/{repo}/commits/$FRESH_REF") printf "%s\n" "$FRESH_PARENT" ;;
+      "pr close") echo close >> "$D/events" ;;
+      "pr reopen")
+        if [ "$(current_ref)" = "$STALE_REF" ]; then b=$STALE_PARENT; else b=$FRESH_PARENT; fi
+        jq --arg b "$b" ". + [{id: ((map(.id) | max) + 1), base: \$b, status: \"in_progress\"}]" \
+          "$D/runs" > "$D/runs.new" && mv "$D/runs.new" "$D/runs"
+        echo "reopen dispatched base=$b" >> "$D/events" ;;
+      "run download")
+        [ -z "${D_NOART:-}" ] || return 1
+        b="$(jq -r --argjson id "$3" ".[] | select(.id == \$id) | .base" "$D/runs")"
+        mkdir -p "$7"
+        jq -n --argjson run "$3" --arg head "$head_sha" --arg b "$b" \
+          "{schema: 2, event: \"pull_request\", run_id: \$run, pr_number: 9001,
+            head_sha: \$head, merge_head_sha: \$head, base_sha: \$b}" > "$7/record.json" ;;
+      *)
+        case "$2" in
+          *"/actions/workflows/ci.yml/runs?"*)
+            jq --arg sha "$head_sha" "{workflow_runs: [.[] | {id, status,
+                conclusion: null, event: \"pull_request\", head_sha: \$sha,
+                head_branch: \"candidate\", path: \".github/workflows/ci.yml\",
+                head_repository: {full_name: \"o/r\"}, repository: {full_name: \"o/r\"},
+                pull_requests: [{number: 9001}]}]}" "$D/runs" ;;
+          *) echo "unexpected gh call: $*" >&2; return 9 ;;
+        esac ;;
+    esac
+  }
+  wait_for_green_checks() {
+    jq -r --arg fresh "$FRESH_PARENT" \
+      "last | \"CI_WAIT run=\(.id) tested=\(if .base == \$fresh then \"fresh\" else \"stale\" end)\"" "$D/runs"
+  }
+'
+dispatch_case() {
+  run_gate "$DISPATCH_STUB"'
+  wait_for_pr_ci 0
+  echo "REOPENS=$(grep -c "^reopen" "$D/events")"
+  echo "STALE_DISPATCHES=$(grep -c "^reopen dispatched base=$STALE_PARENT" "$D/events")"'
+}
+
+# The AC row. The API reports the stale ref for three pre-wait polls and the
+# first poll after the reopen, then the fresh ref. The reopen therefore
+# dispatches run 501 against the stale base.
+out="$(D_STALE_READS=4 dispatch_case)"
+if grep -q 'STALE_DISPATCHES=1' <<<"$out"; then
+  ok "positive control: the first reopen dispatched a run against the stale ref"
+else
+  bad "positive control FAILED: no stale dispatch was manufactured, so the row proves nothing: $out"
+fi
+if grep -q 'CI_WAIT run=[0-9]* tested=fresh' <<<"$out" && ! grep -q 'tested=stale' <<<"$out"; then
+  ok "a reopen dispatched on a stale ref is not waited on; the run waited on tested the fresh ref"
+else
+  bad "waited on a run dispatched against the stale merge ref: $out"
+fi
+if grep -q 'CI run 501 is testing first parent' <<<"$out" && grep -q 'REOPENS=2' <<<"$out"; then
+  ok "the stale-dispatched run is named and reopened once more, within the retrigger budget"
+else
+  bad "expected one further reopen naming run 501: $out"
+fi
+
+# The pre-wait shape: the PR was opened while its ref was stale, and the API
+# shows the fresh ref by the time the publisher first looks.
+out="$(D_STALE_READS=0 dispatch_case)"
+if grep -q 'CI_WAIT run=501 tested=fresh' <<<"$out" && grep -q 'REOPENS=1' <<<"$out"; then
+  ok "a run dispatched at PR open against a stale ref is replaced before the CI wait"
+else
+  bad "waited on the run dispatched at open against a stale ref: $out"
+fi
+
+# Controls: what is not a stale dispatch must still wait without a reopen.
+out="$(D_FIRST_BASE=fresh dispatch_case)"
+if grep -q 'CI_WAIT run=500 tested=fresh' <<<"$out" && grep -q 'REOPENS=0' <<<"$out"; then
+  ok "control: a running run of the fresh ref is waited on without a reopen"
+else
+  bad "a run of the fresh ref was not waited on directly: $out"
+fi
+out="$(D_FIRST_STATUS=completed dispatch_case)"
+if grep -q 'CI_WAIT run=500 tested=stale' <<<"$out" && grep -q 'REOPENS=0' <<<"$out"; then
+  ok "a completed run is left to the tested-base gate (the disjoint merge may still use it)"
+else
+  bad "a completed run was reopened before the tested-base gate saw it: $out"
+fi
+out="$(D_NOART=1 D_RECORD_POLLS=2 dispatch_case)"
+if grep -q 'CI_WAIT run=500' <<<"$out" && grep -q 'REOPENS=0' <<<"$out" &&
+   grep -q 'no readable tested-tree record for CI run 500 after 2 polls' <<<"$out"; then
+  ok "a run with no readable record is waited on after a bounded poll, and says so"
+else
+  bad "an unreadable record did not fall back to the bounded wait: $out"
+fi
+out="$(PUBLISHER_TESTED_REF_POLLS=0 run_gate "$DISPATCH_STUB"'
+  PUBLISHER_TESTED_REF_POLLS=0
+  latest_run_tests_fresh_ref; echo RC=$?')"
+if grep -q 'must be a positive whole number' <<<"$out" && ! grep -q 'RC=0' <<<"$out"; then
+  ok "a zero PUBLISHER_TESTED_REF_POLLS refuses"
+else
+  bad "a zero record poll count was accepted: $out"
 fi
 
 printf '\n=== %s passed, %s failed\n' "$pass" "$fail"
