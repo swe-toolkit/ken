@@ -80,3 +80,17 @@ first. Out of scope: the pre-existing List-field IH elaborator panic at
   to the Architect; do not widen the unfolding.
 - The repair needs a change to the root-site fallback in `lowering/`
   beyond what AC-0 rules.
+
+## Residual
+
+Architect `evt_4f9tp0h9e3ejb`, verbatim: "A non-root callable can still
+have a scalar runtime meaning and mint no site in two ways: an applied
+or opaque alias, measured per section 3; a polymorphic codomain
+variable, e.g. `(a : Type) -> ... -> a` instantiated at Nat. In both
+cases the answer kind is a property of the instantiation, which neither
+the producer nor lowering carries. Closing that is a design WP, not a
+backstop in this one."
+
+Measured (verify-implementer `evt_1r3xaq94hr340`): the `Id Nat` probe
+runs 10/11 and native traps 1/1, unchanged from base. Carried by
+`LANG-NATIVE-CALLABLE-ANSWER-KIND-BY-INSTANTIATION`.
