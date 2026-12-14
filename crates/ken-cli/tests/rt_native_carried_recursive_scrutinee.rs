@@ -24,16 +24,24 @@
 //!   through `const N : Type = Nat` and N19_BOOL_ALIAS the Bool codomain
 //!   through `const B : Type = Bool`. The answer kind is chosen from the
 //!   alias-resolved codomain, so each still resolves its own site.
-//!   W1S_ALIAS_CHAIN8 spells it through a chain of eight bare aliases and
-//!   resolves; W1S_ALIAS_CHAIN9 uses nine, exceeds the unfolding bound and
-//!   is refused by name, not read through the root's ExitCode site. Two
+//!   W1S_ALIAS_CHAIN8 and W1S_ALIAS_CHAIN9 spell it through chains of eight
+//!   and nine bare aliases. Bare aliases unfold until a symbol repeats (a
+//!   cycle), not to a step count, so both resolve their own site. Two
 //!   controls already resolved before the repair: the aliased self-call
 //!   outside the scrutinee, and an aliased wrapper over an unaliased
 //!   recursor.
+//! - **Non-scalar alias chains.** D_ALIAS_CHAIN9 (`flip : Nat -> D -> C9`
+//!   over nine aliases of data `D`) and W1S_WRAPS_CHAIN9 (only `wraps`
+//!   spelled through nine aliases of `M`) mint no answer site and must not
+//!   be refused for their alias depth.
 //! - **Applied-alias answer kind.** W1S_ID_NAT spells the Nat codomain as
 //!   `Id Nat` through `const Id (a : Type) : Type = a`. The answer kind is
 //!   chosen from the codomain's weak head after the applied alias is
 //!   unfolded with its argument, so it resolves its own site.
+//!   W1S_APPLIED_CHAIN9 and D_APPLIED_CHAIN9 spell the codomain as `K Nat`
+//!   through `const K (a : Type) : Type = N9` (or `C9`), a nine-alias chain:
+//!   the alias walk keeps the applied term, and the weak-head machine
+//!   unfolds `K` with its argument, then walks the bare chain.
 //! - **ExitCode helper.** EC1's codomain is ExitCode. It mints no site of its
 //!   own and resolves the root site, which stays the unique root authority.
 //! - **Control.** S15 has its IH slot call outside the scrutinee.
@@ -180,14 +188,29 @@ fn applied_alias_answer_kind_matches_interpreter() {
 }
 
 #[test]
-fn alias_chain_beyond_the_unfolding_bound_is_refused_by_name() {
-    let (_, source) = fixture!("w1s_alias_chain9");
-    let (_root, built) = native_build(source);
-    let stderr = String::from_utf8_lossy(&built.stderr);
-    assert!(
-        !built.status.success() && stderr.contains("[native_join_plan_answer_alias_depth]"),
-        "an unresolved alias-spelled answer must be refused by name: {built:?}"
-    );
+fn alias_chain_of_nine_matches_interpreter() {
+    let (label, source) = fixture!("w1s_alias_chain9");
+    assert_exec_matches_run(label, source, [10, 11]);
+}
+
+#[test]
+fn non_scalar_alias_chains_of_nine_match_interpreter() {
+    for ((label, source), expected) in [
+        (fixture!("d_alias_chain9"), [8, 7]),
+        (fixture!("w1s_wraps_chain9"), [10, 11]),
+    ] {
+        assert_exec_matches_run(label, source, expected);
+    }
+}
+
+#[test]
+fn applied_alias_over_a_nine_alias_chain_matches_interpreter() {
+    for ((label, source), expected) in [
+        (fixture!("w1s_applied_chain9"), [10, 11]),
+        (fixture!("d_applied_chain9"), [8, 7]),
+    ] {
+        assert_exec_matches_run(label, source, expected);
+    }
 }
 
 #[test]

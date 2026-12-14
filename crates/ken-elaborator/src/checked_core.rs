@@ -6092,12 +6092,13 @@ pub(crate) fn checked_pi_domains(
 
 /// A bare transparent constant other than `keep` (an alias such as
 /// `const Next : Type = A -> B -> HostIO a T`), unfolded once to its delivered
-/// body. Applied, opaque and missing constants are not aliases here.
+/// body, with the alias's symbol. Applied, opaque and missing constants are not
+/// aliases here.
 fn unfold_bare_type_alias(
     semantic: &CheckedCoreSemanticInputs,
     term: &[u8],
     keep: &StableSymbol,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<(StableSymbol, Vec<u8>)>, String> {
     let mut cursor = CanonicalCursor::new(term);
     if cursor.read_tag()? != "const" {
         return Ok(None);
@@ -6107,12 +6108,12 @@ fn unfold_bare_type_alias(
     if symbol == *keep || cursor.remaining() != 0 {
         return Ok(None);
     }
-    delivered_transparent_body(semantic, &symbol)
+    Ok(delivered_transparent_body(semantic, &symbol)?.map(|body| (symbol, body)))
 }
 
 /// `checked_pi_codomain`, seeing through bare transparent type aliases where a
-/// Pi binder or the result is expected. `keep` is never unfolded. More than
-/// eight unfoldings fail closed.
+/// Pi binder or the result is expected. `keep` is never unfolded. A repeated
+/// alias (a cycle) fails closed.
 pub(crate) fn checked_pi_codomain_through_aliases(
     semantic: &CheckedCoreSemanticInputs,
     checked_type: &[u8],
@@ -6121,11 +6122,12 @@ pub(crate) fn checked_pi_codomain_through_aliases(
 ) -> Result<Option<Vec<u8>>, String> {
     let mut current = checked_type.to_vec();
     let mut peeled = 0usize;
-    let mut unfolded = 0usize;
+    // An unfolded bare alias is closed, so a repeated symbol is a repeated state:
+    // a genuine cycle. No checked package has one; fail closed if it does.
+    let mut unfolded = std::collections::BTreeSet::new();
     loop {
-        if let Some(body) = unfold_bare_type_alias(semantic, &current, keep)? {
-            unfolded += 1;
-            if unfolded > 8 {
+        if let Some((symbol, body)) = unfold_bare_type_alias(semantic, &current, keep)? {
+            if !unfolded.insert(symbol) {
                 return Ok(None);
             }
             current = body;
@@ -6161,7 +6163,11 @@ pub(crate) enum CheckedTypeWhnfHead {
 }
 
 /// Head-only call-by-name weak-head reduction. No term is rebuilt; arguments
-/// travel as closures. More than eight constant unfoldings fail closed (None).
+/// travel as closures. A bare constant (no argument pending) unfolds to a closed
+/// body, so the next state is a function of its symbol; a repeated bare symbol
+/// is a cycle and fails closed (None). More than eight applied constant
+/// unfoldings also fail closed: with arguments pending the state is not a
+/// function of the symbol, and no exact termination measure is used for them.
 pub(crate) fn checked_type_whnf_head(
     semantic: &CheckedCoreSemanticInputs,
     checked_type: &[u8],
@@ -6175,7 +6181,8 @@ pub(crate) fn checked_type_whnf_head(
     let mut term = checked_type.to_vec();
     let mut env: std::rc::Rc<Vec<Closure>> = std::rc::Rc::new(Vec::new()); // [0] innermost
     let mut stack: Vec<Closure> = Vec::new(); // last = next argument
-    let mut unfolded = 0usize;
+    let mut bare = std::collections::BTreeSet::new();
+    let mut applied = 0usize;
     loop {
         let mut cursor = CanonicalCursor::new(&term);
         match cursor.read_tag()?.as_str() {
@@ -6219,9 +6226,18 @@ pub(crate) fn checked_type_whnf_head(
                 let Some(body) = delivered_transparent_body(semantic, &symbol)? else {
                     return Ok(Some(CheckedTypeWhnfHead::Symbol(symbol)));
                 };
-                unfolded += 1;
-                if unfolded > 8 {
-                    return Ok(None);
+                if stack.is_empty() {
+                    // Bare: the body is closed and no argument is pending, so the
+                    // state after this step is a function of `symbol` alone. A
+                    // repeat is a cycle.
+                    if !bare.insert(symbol.clone()) {
+                        return Ok(None);
+                    }
+                } else {
+                    applied += 1;
+                    if applied > 8 {
+                        return Ok(None);
+                    }
                 }
                 term = body;
                 env = std::rc::Rc::new(Vec::new()); // a declaration body is closed
@@ -6815,6 +6831,92 @@ mod tests {
         assert_eq!(
             canonical_next_pi_domain(&saturated, &levels, &[&argument]).unwrap(),
             None,
+        );
+    }
+
+    /// A transparent `C1` whose body is `const C1` is a cycle no checked
+    /// package contains. Both type-head helpers must refuse it (None) rather
+    /// than loop: the alias walk on its repeated bare symbol, the weak-head
+    /// machine on its repeated bare symbol. `K := \a. K a`, applied, is the
+    /// weak-head machine's remaining bounded arm and must also refuse.
+    /// Each call runs on a worker with a deadline, so a hang fails the test.
+    #[test]
+    fn type_head_helpers_refuse_a_transparent_cycle() {
+        let c1 = decl_symbol("C1");
+        let k = decl_symbol("K");
+        let keep = decl_symbol("keep");
+        let table = table_many(&[(GlobalId(1), c1.clone()), (GlobalId(2), k.clone())]);
+        let ty = Term::Type(Level::zero());
+        let c1_ref = Term::Const {
+            id: GlobalId(1),
+            level_args: Vec::new(),
+        };
+        let k_ref = Term::Const {
+            id: GlobalId(2),
+            level_args: Vec::new(),
+        };
+        let mut semantic = CheckedCoreSemanticInputs::default();
+        for (symbol, decl) in [
+            (
+                c1.clone(),
+                Decl::Transparent {
+                    id: GlobalId(1),
+                    level_params: Vec::new(),
+                    ty: ty.clone(),
+                    body: c1_ref.clone(),
+                },
+            ),
+            (
+                k.clone(),
+                Decl::Transparent {
+                    id: GlobalId(2),
+                    level_params: Vec::new(),
+                    ty: Term::pi(ty.clone(), ty.clone()),
+                    body: Term::lam(
+                        ty.clone(),
+                        Term::App(Box::new(k_ref.clone()), Box::new(Term::Var(0))),
+                    ),
+                },
+            ),
+        ] {
+            semantic.symbols.insert(symbol.clone());
+            semantic
+                .declarations
+                .insert(symbol, canonical_decl_bytes(&decl, &table).unwrap());
+        }
+        let bare = canonical_term_bytes(&c1_ref, &table).unwrap();
+        let applied =
+            canonical_term_bytes(&Term::App(Box::new(k_ref), Box::new(ty.clone())), &table)
+                .unwrap();
+
+        let within_deadline = |label: &'static str, call: Box<dyn FnOnce() -> bool + Send>| {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(call());
+            });
+            let refused = receiver
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap_or_else(|_| panic!("{label}: did not return within 30s"));
+            assert!(refused, "{label}: a transparent cycle must be refused (None)");
+        };
+        let (s, kp, term) = (semantic.clone(), keep.clone(), bare.clone());
+        within_deadline(
+            "alias walk over C1 := C1",
+            Box::new(move || {
+                checked_pi_codomain_through_aliases(&s, &term, 0, &kp)
+                    .unwrap()
+                    .is_none()
+            }),
+        );
+        let (s, kp, term) = (semantic.clone(), keep.clone(), bare);
+        within_deadline(
+            "weak head of C1 := C1",
+            Box::new(move || checked_type_whnf_head(&s, &term, &kp).unwrap().is_none()),
+        );
+        let (s, kp, term) = (semantic, keep, applied);
+        within_deadline(
+            "weak head of K Type with K := \\a. K a",
+            Box::new(move || checked_type_whnf_head(&s, &term, &kp).unwrap().is_none()),
         );
     }
 

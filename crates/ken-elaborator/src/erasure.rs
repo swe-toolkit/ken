@@ -2526,7 +2526,7 @@ impl NativeJoinPlanCollector {
         else {
             if spelled.is_some() {
                 // The spelled type has all `binders` Pis, so the helper's None
-                // can only be its own eight-unfolding fail-closed bound.
+                // can only be its own fail-closed refusal of an alias cycle.
                 return Err(expression_lowering_error(
                     owner,
                     "native_join_plan_answer_alias_depth",

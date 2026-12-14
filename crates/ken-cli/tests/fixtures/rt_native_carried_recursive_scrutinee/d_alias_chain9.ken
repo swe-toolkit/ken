@@ -1,0 +1,19 @@
+program capabilities FS AFull
+import Capability.Process.Exit (host_pure)
+data D : Type where { A : D; B : D }
+const C1 : Type = D
+const C2 : Type = C1
+const C3 : Type = C2
+const C4 : Type = C3
+const C5 : Type = C4
+const C6 : Type = C5
+const C7 : Type = C6
+const C8 : Type = C7
+const C9 : Type = C8
+fn nargs (input : ProcessInput) : Nat = match input {
+  MkProcessInput arguments _environment _cwd |-> match arguments { Nil |-> Zero; Cons _ _ |-> Suc Zero } }
+fn code (d : D) : UInt8 = match d { A |-> (7 : UInt8); B |-> (8 : UInt8) }
+fn flip (n : Nat) (d : D) : C9 = match n { Zero |-> d; Suc k |-> match flip k d { A |-> B; B |-> A } }
+proc main (input : ProcessInput) (_caps : ProgramCaps AFull)
+  : HostIO AFull ExitCode visits [FS] =
+  host_pure AFull ExitCode (ExitCode.Failure (code (flip (Suc (nargs input)) A)))
