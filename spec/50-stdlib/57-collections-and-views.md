@@ -490,6 +490,151 @@ sortedness past skipped elements and shows that no later retained element
 can precede an earlier retained one under `le`. The proof needs no change to
 `Derived`, the kernel, or the surface language.
 
+### 3.10 Comparing two sorted inputs
+
+`Algorithm.Sorting.SortedCompare` supplies the two-input walk for `comm`.
+It lives in `catalog/packages/Algorithm/Sorting/SortedCompare.ken.md`,
+with no dependency on `MergeSort` or `Dedup` in either direction. The
+`LC_ALL=C comm` client uses `bytes_ord_leq`, the same order as `sort`.
+Reading files, splitting records, checking input order, selecting columns
+and laying out output are client responsibilities. The public function and
+law signatures below omit their bodies.
+
+```ken
+pub data Compared (a : Type) : Type where {
+  FirstOnly : a → Compared a;
+  SecondOnly : a → Compared a;
+  InBoth : a → a → Compared a
+}
+
+export FirstOnly, SecondOnly, InBoth
+
+pub fn sorted_compare (a : Type) (le : a → a → Bool)
+    (xs : List a) (ys : List a) : List (Compared a)
+
+pub fn compared_first (a : Type) (rows : List (Compared a)) : List a
+pub fn compared_second (a : Type) (rows : List (Compared a)) : List a
+pub fn compared_common (a : Type) (rows : List (Compared a)) : List a
+pub fn compared_value (a : Type) (row : Compared a) : a
+```
+
+If the first input is empty, emit a `SecondOnly` row for each remaining
+second-input value, in order. If the second input is empty, emit a
+`FirstOnly` row for each remaining first-input value, in order. With two
+heads `x` and `y`, emit one row and continue as follows:
+
+| Comparison | Row | Advance |
+| --- | --- | --- |
+| `le x y = False` | `SecondOnly y` | Second input only |
+| `le x y = True` and `le y x = True` | `InBoth x y` | Both inputs |
+| `le x y = True` and `le y x = False` | `FirstOnly x` | First input only |
+
+The common test is `eq_from_ord a le x y` (§3.5). Each common row consumes
+one occurrence from each input, so duplicates pair one for one rather than
+being collapsed into a set. The walk is total for arbitrary finite lists
+and Bool comparators; it does not check or repair sortedness. Each row
+consumes at least one input element, decreasing the total remaining length.
+
+The list projections preserve row order:
+
+- `compared_first` takes `x` from `FirstOnly x` and `InBoth x y` and drops
+  `SecondOnly` rows.
+- `compared_second` takes `y` from `SecondOnly y` and `InBoth x y` and drops
+  `FirstOnly` rows.
+- `compared_common` takes `x` from `InBoth x y` and drops both single-side
+  variants.
+
+`compared_value` returns the sole payload of a single-side row and `x` for
+`InBoth x y`. Common rows keep both payloads because equivalent keys need
+not identify equal records. Choosing the first payload as the row value
+must not lose the second payload needed to reconstruct its input. With
+`bytes_ord_leq`, equivalence does imply equal byte values.
+
+For the catalog child, use the structural recursion pattern of
+`merge`/`merge_into`: on `Cons x xt` the outer walk passes
+`sorted_compare a le xt` to the inner walk as a continuation
+`rest : List a → List (Compared a)`. The inner walk descends on the second
+list for `SecondOnly`; after `InBoth` it continues with `rest yt`, and after
+`FirstOnly` with `rest (Cons a y yt)`, where `yt` is the second tail. Each
+recursive definition thus descends structurally on one list. Reuse the
+pattern, not the MergeSort module. In the catalog source, lead with
+`sorted_compare` and the laws; put the projections and private tail helpers
+later.
+
+#### Completion laws
+
+The following three public theorems are required for completion. Reuse
+`is_sorted`, `eq_from_ord`, `count` and `map` from `Data.Collections.Derived`,
+`min` from `Data.Numeric.Nat.Order`, and `And` from `Core.Logic.Conjunction`.
+The totality and transitivity premises have the same types as in
+`merge_sort_agrees`.
+
+```ken
+pub theorem sorted_compare_recovers
+      (a : Type)
+      (le : a → a → Bool)
+      (xs : List a)
+      (ys : List a)
+    : And
+        (Equal (List a) (compared_first a (sorted_compare a le xs ys)) xs)
+        (Equal (List a) (compared_second a (sorted_compare a le xs ys)) ys)
+
+pub theorem sorted_compare_common_count
+      (a : Type)
+      (le : a → a → Bool)
+      (transitive : (x : a)
+        → (y : a)
+        → (z : a)
+        → Equal Bool (le x y) True
+        → Equal Bool (le y z) True
+        → Equal Bool (le x z) True)
+      (xs : List a)
+      (ys : List a)
+      (sx : is_sorted a le xs)
+      (sy : is_sorted a le ys)
+      (v : a)
+    : Equal Nat
+        (count a (eq_from_ord a le) v (compared_common a (sorted_compare a le xs ys)))
+        (min (count a (eq_from_ord a le) v xs) (count a (eq_from_ord a le) v ys))
+
+pub theorem sorted_compare_sorted
+      (a : Type)
+      (le : a → a → Bool)
+      (total : (x : a) → (y : a) → IsTrue (bool_or (le x y) (le y x)))
+      (transitive : (x : a)
+        → (y : a)
+        → (z : a)
+        → Equal Bool (le x y) True
+        → Equal Bool (le y z) True
+        → Equal Bool (le x z) True)
+      (xs : List a)
+      (ys : List a)
+      (sx : is_sorted a le xs)
+      (sy : is_sorted a le ys)
+    : is_sorted a le (map (Compared a) a (compared_value a) (sorted_compare a le xs ys))
+```
+
+- `sorted_compare_recovers` lets clients reconstruct both inputs exactly,
+  including payloads, duplicate occurrences and input order. Neither
+  sortedness nor comparator laws are premises.
+- `sorted_compare_common_count` lets clients count paired occurrences using
+  the walk's `eq_from_ord` test. It needs sorted inputs and
+  transitivity, not totality. On `FirstOnly x`, the failed `le y x` test
+  rules out equivalence to the second head `y`. For any later second-input
+  value `z`, sortedness and transitivity give `le y z`; `le z x` would
+  then imply the same failed direction. On `SecondOnly y`, `le x y`
+  fails at the heads, and for any later first-input value `z`, `le x z`
+  likewise rules out `le z y`.
+- `sorted_compare_sorted` lets a client use the row values in output order
+  as a sorted list. After `SecondOnly y`, the next row value may be `x`:
+  totality gives `le y x` from the failed `le x y` test. After `InBoth x y`,
+  the next row value may be the next second-input head `y'`: transitivity
+  combines `le x y` with `le y y'` to put `x` before it.
+
+The catalog child must prove these laws without adding a trusted identity,
+byte primitive or class. The comparison and laws are generic; they do not
+inspect byte representations.
+
 ## 4. D3 — The view abstraction
 
 ### 4.1 Fork C — the name: family `view`, flagship `lens`
