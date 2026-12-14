@@ -66,9 +66,13 @@ fn producer_invocation_marker_preserves_argument_lowering_error() {
     let mut lowering = super::constructors::bare_carrier_test_lowering(&seed, plan);
     lowering.declarations = declarations;
     lowering.oriented_subcontinuation_plan = Some(d5_plan());
-    // This is a lowering-seam test: the unit ID keys marker bookkeeping;
-    // argument lowering refuses before any call to that unit can be emitted.
+    // This is a lowering-seam test: the typed generated-unit scope keys
+    // marker bookkeeping, and `defining_unit` stays the raw provenance.
+    // Argument lowering refuses before any call to that unit can be emitted.
     lowering.defining_unit = Some(PredeclaredFunctionId::for_test(0));
+    lowering.function_local.grafted_spine_scope = Some(
+        GraftedSpineFunctionScope::Predeclared(PredeclaredFunctionId::for_test(0)),
+    );
     let declaration_body = lowering
         .retained_body_occurrence(declaration_origin)
         .expect("retained D5 body");
