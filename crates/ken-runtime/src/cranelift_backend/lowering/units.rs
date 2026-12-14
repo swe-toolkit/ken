@@ -3753,7 +3753,7 @@ pub(super) fn lower_continuation_selected_case_body(
     if case.constructor == compiler.process_symbols.itree_vis
         && compiler
             .static_transition_plan
-            .pending_result_validated_owner(frame_occurrence.static_origin)?
+            .pending_result_validated_owner(frame_occurrence.static_origin, compiler.defining_emission_owner)?
     {
         let owner = compiler.defining_emission_owner.ok_or_else(|| {
             backend_module(

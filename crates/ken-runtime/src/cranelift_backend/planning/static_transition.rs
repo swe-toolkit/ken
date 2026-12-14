@@ -580,8 +580,13 @@ pub(in crate::cranelift_backend) struct StaticTransitionPlan<'src> {
     /// Checked role identities, carried from the input of this plan rather than
     /// rediscovered from constructor symbol spellings by its consumers.
     process_symbols: crate::NativeProcessSymbols,
-    /// Read-only selected pending-call admission; no emitter reads it yet.
-    selected_pending_calls: BTreeMap<StaticOriginId, selected_pending_calls::PendingCallAdmission>,
+    /// Read-only selected pending-call admission, one per emission owner that
+    /// lowers the producer: a closure-argument specialization's copy of an
+    /// eliminator is admitted under its own `ClosureArgument(S)` owner.
+    selected_pending_calls: BTreeMap<
+        (ContinuationEmissionOwner, StaticOriginId),
+        selected_pending_calls::PendingCallAdmission,
+    >,
     host_carried_recursors: BTreeSet<CarriedRecursorKey>,
     /// Candidates the route authority kept inline, with the fact that did it.
     host_route_inline_reasons: BTreeMap<CarriedRecursorKey, carried_recursor::HostRouteInlineReason>,
