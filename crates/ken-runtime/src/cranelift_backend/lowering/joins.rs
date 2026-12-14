@@ -40,6 +40,9 @@ pub(super) enum UnselectedRootSeat {
     MatchCloseout,
     KnownBoolIf,
     LetAfterTrap,
+    /// A carried source Match case the planner's closed producer set
+    /// eliminated. Unmeasured for call settlement, like LetAfterTrap.
+    CarriedCaseEliminated,
 }
 
 // LetAfterTrap is unmeasured and must not authorize call settlement.
