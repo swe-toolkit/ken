@@ -153,37 +153,6 @@ fn fmt_reports_each_failed_path_and_delegates_formatter_errors_to_e() {
     assert_codes(&run(&["fmt", &malformed]), &["E0001"]);
 }
 
-/// LANG-KENFMT-PAREN-GAP-COMMENT-LOSS, Steward ruling (A): `ken fmt` refuses
-/// a unit whose output would lose a comment, at both formatting entries the
-/// CLI calls, and leaves the file untouched. The lambda-interior gap is a
-/// shape the formatter still cannot keep a comment in.
-///
-/// Promise class: normative compatibility vector for the E0090 ledger
-/// identity; durable invariant for "the file is not written". MEASURED: the
-/// coded refusal and the unchanged bytes for one `.ken` and one `.ken.md`.
-/// CLAIMED: no CLI formatting entry writes a comment-losing output. GAP: one
-/// losing shape per entry.
-#[test]
-fn fmt_refuses_a_comment_losing_output_at_both_entries_and_writes_nothing() {
-    let dir = tempfile::tempdir().expect("private temp directory");
-    let unit = "const a : T =\n  wrap (λx. {- n -} x)\n";
-    let plain = write_source(dir.path(), "lossy.ken", unit);
-    let literate = write_source(
-        dir.path(),
-        "lossy.ken.md",
-        &format!("Prose.\n\n```ken\n{unit}```\n"),
-    );
-    for path in [&plain, &literate] {
-        let before = fs::read(path).expect("read fixture");
-        assert_codes(&run(&["fmt", path]), &["E0090"]);
-        assert_eq!(
-            fs::read(path).expect("reread fixture"),
-            before,
-            "{path} was written"
-        );
-    }
-}
-
 #[test]
 fn wrapped_carriers_keep_e_and_x_and_admitted_program_statuses_are_uncoded() {
     let dir = tempfile::Builder::new()

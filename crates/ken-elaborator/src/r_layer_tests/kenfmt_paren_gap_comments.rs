@@ -2,11 +2,14 @@
 //! parentheses survives `ken fmt`, and a generated comment-bearing oracle
 //! checks every token gap of a seed family that the fixed-point formatter
 //! corpus cannot contain (Architect AC-0 `evt_6xrnsnf7nj8yv`, Steward scope
-//! ruling (A) `evt_6vzwanz562zb0`).
+//! ruling (A) `evt_6vzwanz562zb0`). LANG-KENFMT-INTERIOR-COMMENT-LOSS extends
+//! the oracle to the interior and declaration-level gaps, checks that each
+//! comment keeps its neighbouring tokens, and retires the refused inventory
+//! (Architect AC-0 `evt_2p68gy2ewg8a9`).
 
 use ken_elaborator::error::ElabError;
 use ken_elaborator::format_ken_md;
-use ken_elaborator::layout::format_ken;
+use ken_elaborator::layout::{comment_trivia, format_ken, DROP_FOR_GUARD_TEST};
 use ken_elaborator::lossless::parse_lossless;
 
 use super::formatter_corpus::comment_texts;
@@ -100,65 +103,142 @@ fn paren_gap_comments_land_inside_their_parens_and_controls_are_unchanged() {
     }
 }
 
-/// The ten generator seeds of the AC-0 ruling. Together they reach both
-/// callers of `with_source_parens`, every reconstructed printer (application,
-/// lambda, let, arrow, match), nested parens, head flattening and the broken
-/// over-width form.
-fn seeds() -> Vec<String> {
+/// One generator seed: a whole unit, and the byte range whose token gaps the
+/// generator comments. An expression seed comments only the gaps of its body;
+/// a declaration seed comments every gap of the unit.
+struct Seed {
+    name: &'static str,
+    source: String,
+    range: std::ops::Range<usize>,
+}
+
+fn expression_seed(name: &'static str, body: &str) -> Seed {
+    Seed {
+        name,
+        source: unit(body),
+        range: PREFIX.len()..PREFIX.len() + body.len(),
+    }
+}
+
+fn declaration_seed(name: &'static str, source: &str) -> Seed {
+    Seed {
+        name,
+        source: source.to_owned(),
+        range: 0..source.len(),
+    }
+}
+
+/// The generator seeds.
+///
+/// - The ten expression seeds of the PAREN-GAP AC-0 ruling. Together they
+///   reach both callers of `with_source_parens`, every reconstructed printer
+///   (application, lambda, let, arrow, match), nested parens, head flattening
+///   and the broken over-width form.
+/// - Four let seeds at the body root for the interior WP's let rulings: the
+///   frame's keyword-crossing `in|y` input, and the three joints a merged
+///   nested let re-spells (`in let`, the `;` where a shadowed name splits the
+///   merge, and the closing paren after the inner body).
+/// - The seven declaration seeds of the interior AC-0 ruling, whose ruled
+///   gaps are `DECLARATION_GAPS`.
+/// - An instance field whose value is a match, so the braces nested in a
+///   token-sliced block item reach `doc_token_slice`'s brace arm.
+/// - Seeds for the forms the interior frame left unmeasured: module, a
+///   `where` block on a prop, an effect row, a record, and signature clauses.
+fn seeds() -> Vec<Seed> {
     vec![
-        "wrap b c".to_owned(),
-        "wrap (b c)".to_owned(),
-        "(b c)".to_owned(),
-        "wrap ((b c))".to_owned(),
-        "f ((g x) y)".to_owned(),
-        format!(
-            "wrap ({} {} {})",
-            "b".repeat(38),
-            "c".repeat(42),
-            "d".repeat(20)
+        expression_seed("app", "wrap b c"),
+        expression_seed("app_paren", "wrap (b c)"),
+        expression_seed("root_paren", "(b c)"),
+        expression_seed("nested_paren", "wrap ((b c))"),
+        expression_seed("head_paren", "f ((g x) y)"),
+        expression_seed(
+            "over_width",
+            &format!(
+                "wrap ({} {} {})",
+                "b".repeat(38),
+                "c".repeat(42),
+                "d".repeat(20)
+            ),
         ),
-        "wrap (λx. x)".to_owned(),
-        "wrap (let y = b in y)".to_owned(),
-        "wrap (b → c)".to_owned(),
-        "wrap (match b { Nil ↦ c; Cons x r ↦ x })".to_owned(),
+        expression_seed("lambda", "wrap (λx. x)"),
+        expression_seed("let", "wrap (let y = b in y)"),
+        expression_seed("arrow", "wrap (b → c)"),
+        expression_seed("match", "wrap (match b { Nil ↦ c; Cons x r ↦ x })"),
+        expression_seed("root_let", "let y = b in y"),
+        expression_seed("nested_let", "let x = b in let y = c in y"),
+        expression_seed("shadowed_let", "let x = b in let y = c; x = y in x"),
+        expression_seed("paren_nested_let", "let x = b in (let y = c in y)"),
+        declaration_seed("fn", "fn f (x : T) : T =\n  g x\n"),
+        declaration_seed("const", "const a : T =\n  wrap b\n"),
+        declaration_seed("data", "data D = A | B\n"),
+        declaration_seed("dataw", "data D : Type where {\n  A : D;\n  B : D\n}\n"),
+        declaration_seed("class", "class C (a : Type) {\n  p : Omega\n}\n"),
+        declaration_seed(
+            "instance",
+            "instance C T {\n  eq = e ;\n  sound = Axiom\n}\n",
+        ),
+        declaration_seed(
+            "theorem",
+            "theorem t (x : T) : P x =\n  match x { Lo ↦ Proved ; Hi ↦ Proved }\n",
+        ),
+        declaration_seed(
+            "instance_nested_match",
+            "instance C T {\n  eq = match x {\n    A ↦ b;\n    B ↦ c\n  }\n}\n",
+        ),
+        declaration_seed("module", "module M {\n  const a : T = b\n}\n"),
+        declaration_seed(
+            "prop_where",
+            "prop P (a : Type) : Ω where {\n  p : P a\n}\n",
+        ),
+        declaration_seed(
+            "effect_row",
+            "proc greet (name : String) : IO Unit visits [Console] = print_line name\n",
+        ),
+        declaration_seed("record", "record Point {\n  x : Int, y : Int\n}\n"),
+        declaration_seed(
+            "signature_clauses",
+            "fn incr (n : Nat) requires P n ensures Q n : Nat = Suc n\n",
+        ),
     ]
 }
 
-/// Interior gaps that still lose their comment after this WP: the loss is in
-/// the lambda, let, arrow and match printers, not in the parens, and is
-/// owed by LANG-KENFMT-INTERIOR-COMMENT-LOSS. Each row is (seed index, token
-/// before the gap, token after it). The comment guard refuses each of them.
-/// The first ten rows are the AC-0 ruling's inventory. The `c|;` row is the
-/// one lexed-token gap the ruling's hand count joined (`c;`); it loses its
-/// comment on base at the body root too, in the match printer.
+/// The declaration-level gaps of the interior AC-0 ruling, as (seed, token
+/// before the gap, token after it). Each row must name exactly one generated
+/// gap, so the generator's population contains every ruled gap; the generator
+/// then checks each with a block and with a line comment (24 gaps, 48
+/// inputs), alongside every other gap of the same seeds.
 ///
-/// Promise class: transition sentinel. Each row goes red with "delete this
-/// row" when its gap starts keeping the comment, and the interior WP retires
-/// the inventory. MEASURED: a commented row returns `FormatterCommentLoss`
-/// naming the inserted comment at its inserted offset. CLAIMED: `ken fmt`
-/// refuses rather than silently deleting the comment. GAP: only these seeds'
-/// shapes are measured.
-const REFUSED: &[(usize, &str, &str)] = &[
-    (6, ".", "x"),
-    (7, "let", "y"),
-    (7, "=", "b"),
-    (8, "b", "→"),
-    (8, "→", "c"),
-    (9, "{", "Nil"),
-    (9, "↦", "c"),
-    (9, "c", ";"),
-    (9, ";", "Cons"),
-    (9, "↦", "x"),
-    (9, "x", "}"),
+/// Promise class: normative compatibility vector for the generator's
+/// population: the rows are the ruled gaps, not a count derived from the
+/// seeds. MEASURED: each row matches one lexed gap of its seed. CLAIMED: the
+/// generated oracle reaches every ruled declaration gap. GAP: none beyond the
+/// seeds' own shapes.
+const DECLARATION_GAPS: &[(&str, &str, &str)] = &[
+    ("fn", "f", "("),
+    ("fn", ")", ":"),
+    ("fn", "=", "g"),
+    ("const", "a", ":"),
+    ("const", "=", "wrap"),
+    ("data", "=", "A"),
+    ("data", "A", "|"),
+    ("data", "|", "B"),
+    ("dataw", "D", ":"),
+    ("dataw", "Type", "where"),
+    ("dataw", "{", "A"),
+    ("dataw", "D", ";"),
+    ("dataw", ";", "B"),
+    ("dataw", "D", "}"),
+    ("class", "C", "("),
+    ("class", "{", "p"),
+    ("class", "Omega", "}"),
+    ("instance", "{", "eq"),
+    ("instance", "e", ";"),
+    ("instance", ";", "sound"),
+    ("instance", "Axiom", "}"),
+    ("theorem", "t", "("),
+    ("theorem", ")", ":"),
+    ("theorem", "=", "match"),
 ];
-
-/// Seeds whose every-gap input keeps every comment but is not a fixed point.
-/// The let seed's `b|in` and `in|y` comments together break the let printer's
-/// layout on base at the body root as well; owed by
-/// LANG-KENFMT-INTERIOR-COMMENT-LOSS. Promise class: transition sentinel, as
-/// for `REFUSED`; a row that formats to a fixed point fails with "delete this
-/// row".
-const NOT_FIXED_POINT: &[(usize, CommentKind)] = &[(7, CommentKind::Block), (7, CommentKind::Line)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommentKind {
@@ -166,20 +246,18 @@ enum CommentKind {
     Line,
 }
 
-/// Every boundary between consecutive tokens of `body`, as the byte offset in
-/// `unit(body)` of the end of the token before it, and the two tokens' text.
-fn gaps(body: &str) -> Vec<(usize, String, String)> {
-    let source = unit(body);
-    let parsed = parse_lossless(&source).expect("seed parses");
-    let body_tokens: Vec<_> = parsed
+/// Every boundary between consecutive tokens inside the seed's range, as the
+/// byte offset of the end of the token before it, and the two tokens' text.
+fn gaps(seed: &Seed) -> Vec<(usize, String, String)> {
+    let source = &seed.source;
+    let parsed = parse_lossless(source).expect("seed parses");
+    let tokens: Vec<_> = parsed
         .tokens()
         .iter()
-        .filter(|token| {
-            token.span.start >= PREFIX.len() && token.span.end <= PREFIX.len() + body.len()
-        })
+        .filter(|token| token.span.start >= seed.range.start && token.span.end <= seed.range.end)
         .map(|token| (token.span.start, token.span.end))
         .collect();
-    body_tokens
+    tokens
         .windows(2)
         .map(|pair| {
             (
@@ -216,9 +294,43 @@ fn with_comments(source: &str, comments: &[(usize, String)]) -> String {
     out
 }
 
-/// The oracle's property for an input that must format: `format_ken` is Ok,
-/// the output keeps the input's comment texts as a multiset, and a second
-/// pass is byte-identical. Returns a failure description, or `None`.
+/// Each comment of `source` with the significant tokens immediately before
+/// and after it, sorted. Tokens compare by kind and payload (`Token`'s
+/// equality, which ignores spans), so a respelling-free layout change keeps
+/// the list equal and a comment that moves across a token changes it.
+fn comment_neighbours(source: &str) -> Vec<(String, String, String)> {
+    let parsed = parse_lossless(source).expect("source must parse");
+    let tokens = parsed.tokens();
+    let mut neighbours: Vec<_> = comment_trivia(source, parsed.as_ref())
+        .into_iter()
+        .map(|(text, start)| {
+            let end = start + text.len();
+            let before = tokens
+                .iter()
+                .rev()
+                .find(|token| token.span.end <= start)
+                .map_or_else(
+                    || "start of unit".to_owned(),
+                    |token| format!("{:?}", token.kind),
+                );
+            let after = tokens
+                .iter()
+                .find(|token| token.span.start >= end)
+                .map_or_else(
+                    || "end of unit".to_owned(),
+                    |token| format!("{:?}", token.kind),
+                );
+            (text, before, after)
+        })
+        .collect();
+    neighbours.sort_unstable();
+    neighbours
+}
+
+/// The oracle's property: `format_ken` is Ok, the output's comment texts
+/// equal the input's as a multiset, each comment sits between the same two
+/// tokens as in the input, and a second pass is byte-identical. Returns a
+/// failure description, or `None`.
 fn formats_keeping_comments(input: &str) -> Option<String> {
     let first = match format_ken(input) {
         Ok(first) => first,
@@ -228,7 +340,21 @@ fn formats_keeping_comments(input: &str) -> Option<String> {
     let kept = comment_texts(&first);
     if original != kept {
         return Some(format!(
-            "comment texts differ: input {original:?}, output {kept:?}"
+            "comment texts differ: input {original:?}, output {kept:?}\n---\n{first}"
+        ));
+    }
+    let original = comment_neighbours(input);
+    let kept = comment_neighbours(&first);
+    if original != kept {
+        let moved: Vec<_> = original
+            .iter()
+            .zip(&kept)
+            .filter(|(input, output)| input != output)
+            .map(|(input, output)| format!("{input:?} became {output:?}"))
+            .collect();
+        return Some(format!(
+            "a comment changed its neighbouring tokens: {}\n---\n{first}",
+            moved.join("; ")
         ));
     }
     match format_ken(&first) {
@@ -238,104 +364,69 @@ fn formats_keeping_comments(input: &str) -> Option<String> {
     }
 }
 
-/// The generated comment-bearing oracle (AC-0 section 3, AC-2).
+/// The generated comment-bearing oracle (PAREN-GAP AC-0 section 3; interior
+/// AC-1 and AC-2).
 ///
-/// Promise class: durable invariant for every generated input outside
-/// `REFUSED` (comments kept as a multiset, output a fixed point, which holds
-/// under any layout change that keeps comments); transition sentinel for the
-/// `REFUSED` rows. MEASURED: for each seed, each token gap commented alone
-/// with a block and with a line comment, and per seed every non-refused gap
-/// commented at once with each kind. CLAIMED: no comment in a seed gap is
-/// lost unseen. GAP: positions are the ten seeds' token gaps only.
+/// Promise class: durable invariant. Comments kept as a multiset, each
+/// between its input neighbours, and the output a fixed point hold under any
+/// layout change that keeps comments where they were written. MEASURED: for
+/// each seed, each token gap commented alone with a block and with a line
+/// comment, and every gap commented at once with each kind. CLAIMED: no
+/// comment in a seed gap is lost, moved across a token, or left unsettled by
+/// `ken fmt`. GAP: positions are the seeds' token gaps only, one comment per
+/// gap; two trailing comments in one gap are a known residual outside this
+/// oracle.
 #[test]
-fn generated_comment_bearing_inputs_keep_every_comment_or_are_refused() {
+fn generated_comment_bearing_inputs_keep_every_comment_in_place() {
     let seeds = seeds();
     let mut failures = Vec::new();
-    let mut matched_refusals = vec![0usize; REFUSED.len()];
+    let mut matched_rows = vec![0usize; DECLARATION_GAPS.len()];
     let mut inputs = 0usize;
-    for (seed_index, body) in seeds.iter().enumerate() {
-        let source = unit(body);
-        let seed_gaps = gaps(body);
-        assert!(
-            !seed_gaps.is_empty(),
-            "seed {seed_index} `{body}` has no token gap"
-        );
-        let mut all_gaps = Vec::new();
+    for seed in &seeds {
+        let name = seed.name;
+        let seed_gaps = gaps(seed);
+        assert!(!seed_gaps.is_empty(), "seed {name} has no token gap");
         for (gap_index, (offset, before, after)) in seed_gaps.iter().enumerate() {
-            let refused = REFUSED.iter().position(|row| {
-                row.0 == seed_index && row.1 == before.as_str() && row.2 == after.as_str()
-            });
-            if let Some(row) = refused {
-                matched_refusals[row] += 1;
-            } else {
-                all_gaps.push((*offset, gap_index));
+            for (row, matched) in DECLARATION_GAPS.iter().zip(matched_rows.iter_mut()) {
+                if (row.0, row.1, row.2) == (name, before.as_str(), after.as_str()) {
+                    *matched += 1;
+                }
             }
             for kind in [CommentKind::Block, CommentKind::Line] {
                 inputs += 1;
-                let name = format!("c{gap_index}");
-                let input = with_comments(&source, &[(*offset, insertion(kind, &name))]);
-                let label = format!(
-                    "seed {seed_index} `{body}`, gap {gap_index} `{before}|{after}`, {kind:?}"
+                let input = with_comments(
+                    &seed.source,
+                    &[(*offset, insertion(kind, &format!("c{gap_index}")))],
                 );
-                match refused {
-                    None => {
-                        if let Some(failure) = formats_keeping_comments(&input) {
-                            failures.push(format!("{label}: {failure}\n{input}"));
-                        }
-                    }
-                    Some(_) => {
-                        let comment = comment_text(kind, &name);
-                        let comment_start = offset + 1;
-                        match format_ken(&input) {
-                            Err(ElabError::FormatterCommentLoss {
-                                comment: named,
-                                span,
-                            }) if named == comment
-                                && span.start == comment_start
-                                && span.end == comment_start + comment.len() => {}
-                            Err(error) => failures.push(format!(
-                                "{label}: refused row returned {error:?}, expected \
-                                 FormatterCommentLoss for {comment:?} at {comment_start}\n{input}"
-                            )),
-                            Ok(_) if formats_keeping_comments(&input).is_none() => {
-                                failures.push(format!(
-                                    "{label}: keeps its comment now; delete this row from REFUSED"
-                                ))
-                            }
-                            Ok(output) => failures.push(format!(
-                                "{label}: lost its comment without a refusal\n{input}---\n{output}"
-                            )),
-                        }
-                    }
+                if let Some(failure) = formats_keeping_comments(&input) {
+                    failures.push(format!(
+                        "seed {name}, gap {gap_index} `{before}|{after}`, {kind:?}: \
+                         {failure}\n{input}"
+                    ));
                 }
             }
         }
         for kind in [CommentKind::Block, CommentKind::Line] {
             inputs += 1;
-            let comments: Vec<_> = all_gaps
+            let comments: Vec<_> = seed_gaps
                 .iter()
-                .map(|(offset, gap_index)| (*offset, insertion(kind, &format!("c{gap_index}"))))
+                .enumerate()
+                .map(|(gap_index, (offset, _, _))| {
+                    (*offset, insertion(kind, &format!("c{gap_index}")))
+                })
                 .collect();
-            let input = with_comments(&source, &comments);
-            let label = format!("seed {seed_index} `{body}`, every non-refused gap, {kind:?}");
-            let failure = formats_keeping_comments(&input);
-            if NOT_FIXED_POINT.contains(&(seed_index, kind)) {
-                match failure {
-                    None => failures.push(format!(
-                        "{label}: is a fixed point now; delete this row from NOT_FIXED_POINT"
-                    )),
-                    Some(failure) if failure.starts_with("not a fixed point") => {}
-                    Some(failure) => failures.push(format!("{label}: {failure}\n{input}")),
-                }
-            } else if let Some(failure) = failure {
-                failures.push(format!("{label}: {failure}\n{input}"));
+            let input = with_comments(&seed.source, &comments);
+            if let Some(failure) = formats_keeping_comments(&input) {
+                failures.push(format!(
+                    "seed {name}, every gap, {kind:?}: {failure}\n{input}"
+                ));
             }
         }
     }
-    for (row, count) in REFUSED.iter().zip(&matched_refusals) {
+    for (row, count) in DECLARATION_GAPS.iter().zip(&matched_rows) {
         assert_eq!(
             *count, 1,
-            "REFUSED row {row:?} must name exactly one generated gap; it names {count}"
+            "DECLARATION_GAPS row {row:?} must name exactly one generated gap; it names {count}"
         );
     }
     assert!(
@@ -346,6 +437,24 @@ fn generated_comment_bearing_inputs_keep_every_comment_or_are_refused() {
     );
 }
 
+/// Sets the test-only fault injection in `format_ken` for its lifetime, and
+/// clears it on drop, so a failing assert cannot leak the switch into a
+/// later test on a reused thread.
+struct DropForGuardTest;
+
+impl DropForGuardTest {
+    fn set(text: &'static str) -> Self {
+        DROP_FOR_GUARD_TEST.with(|cell| cell.set(Some(text)));
+        Self
+    }
+}
+
+impl Drop for DropForGuardTest {
+    fn drop(&mut self) {
+        DROP_FOR_GUARD_TEST.with(|cell| cell.set(None));
+    }
+}
+
 /// The guard's error points into the caller's file at both CLI entries: the
 /// `.ken` entry maps through the formatter's raw-format-character rewrite,
 /// and the `.ken.md` entry rebases a fence body's offset into the document.
@@ -353,14 +462,31 @@ fn generated_comment_bearing_inputs_keep_every_comment_or_are_refused() {
 /// which keeps every comment.
 ///
 /// Promise class: durable invariant. MEASURED: the refused comment's span in
-/// each entry's own input coordinates. CLAIMED: the reported offset names
-/// the comment in the user's file. GAP: one refused shape per entry.
+/// each entry's own input coordinates, and the `ignore` fence's fallback
+/// output. CLAIMED: the reported offset names the comment in the user's
+/// file. GAP: every measured shape now keeps its comments, so the refusal is
+/// driven by test-only fault injection (`DROP_FOR_GUARD_TEST` removes the
+/// comment from the formatted output before the guard runs); a real
+/// comment-losing printer path is not exercised.
 #[test]
 fn comment_guard_reports_the_offset_in_the_callers_file_at_every_cli_entry() {
     let lost = "{- n -}";
     let body = format!("wrap (λx. {lost} x)");
-
     let rewritten = format!("const s : String = \"\u{200b}\"\n{}", unit(&body));
+    let fenced = unit(&body);
+    let document = format!("Prose.\n\n```ken\n{fenced}```\n");
+    let ignored = format!("Prose.\n\n```ken ignore\n{fenced}```\n");
+
+    // Without the injection every input formats and keeps the comment, so
+    // the refusals below come from the injection alone.
+    for input in [&rewritten, &fenced] {
+        let formatted = format_ken(input).expect("formats without the injection");
+        assert!(formatted.contains(lost), "comment kept:\n{formatted}");
+    }
+    assert!(format_ken_md(&document).expect("formats").contains(lost));
+
+    let _drop = DropForGuardTest::set(lost);
+
     let start = rewritten.find(lost).expect("comment present");
     match format_ken(&rewritten) {
         Err(ElabError::FormatterCommentLoss { comment, span }) => {
@@ -370,8 +496,6 @@ fn comment_guard_reports_the_offset_in_the_callers_file_at_every_cli_entry() {
         other => panic!("raw-format-character unit was not refused: {other:?}"),
     }
 
-    let fenced = unit(&body);
-    let document = format!("Prose.\n\n```ken\n{fenced}```\n");
     let start = document.find(lost).expect("comment present");
     match format_ken_md(&document) {
         Err(ElabError::FormatterCommentLoss { comment, span }) => {
@@ -381,7 +505,15 @@ fn comment_guard_reports_the_offset_in_the_callers_file_at_every_cli_entry() {
         other => panic!("ken fence was not refused: {other:?}"),
     }
 
-    let ignored = format!("Prose.\n\n```ken ignore\n{fenced}```\n");
+    // The injection is still set, so the fence body is refused and the
+    // `ignore` fence takes its fallback rather than the formatter's output.
+    assert!(
+        matches!(
+            format_ken(&fenced),
+            Err(ElabError::FormatterCommentLoss { .. })
+        ),
+        "the ignore fence's body is refused, so the fallback is what runs"
+    );
     let formatted = format_ken_md(&ignored).expect("ignore fence falls back");
     assert!(
         formatted.contains(lost),
