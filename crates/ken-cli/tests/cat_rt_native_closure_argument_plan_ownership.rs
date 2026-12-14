@@ -25,6 +25,7 @@ use ken_runtime::boundary_resource_profile::{
 use ken_runtime::{
     AggregateOwnershipMeetRefusalObservation, BoundaryEnvironmentOwnerRefusalObservation,
     ClosureArgumentResponseRowObservation, StaticFormalRunObservation,
+    TemplateOnlyOverrideObservation,
 };
 
 const LSCA_REFUSAL: &str = concat!(
@@ -135,6 +136,7 @@ struct Observed {
     meet_refusals: Vec<AggregateOwnershipMeetRefusalObservation>,
     /// Boundary closure environment reads refused for a replaced declaration.
     environment_refusals: Vec<BoundaryEnvironmentOwnerRefusalObservation>,
+    template_only_overrides: Vec<TemplateOnlyOverrideObservation>,
 }
 
 /// Build `example` in process, as `ken native-build` does for an isolated
@@ -193,12 +195,16 @@ fn build_source_with(
                         (run(), Vec::new())
                     }
                 };
+                let (observed, template_only_overrides) =
+                    ken_runtime::with_template_only_override_observations(|| {
+                        if suppress_reissue {
+                            ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
+                        } else {
+                            windowed()
+                        }
+                    });
                 let (((((built, families), rows), runs), environment_refusals), meet_refusals) =
-                    if suppress_reissue {
-                        ken_runtime::with_suppressed_closure_argument_continuation_reissue(windowed)
-                    } else {
-                        windowed()
-                    };
+                    observed;
                 let (refusal, code) = match built {
                     Ok(_) => panic!("{example}: the native build was expected to refuse"),
                     Err(error) => (error.to_string(), error.code().as_str().to_owned()),
@@ -216,6 +222,7 @@ fn build_source_with(
                     rows,
                     meet_refusals,
                     environment_refusals,
+                    template_only_overrides,
                 }
             })
             .unwrap()
@@ -252,6 +259,16 @@ fn expected_run(run: &StaticFormalRunObservation) -> Vec<u32> {
     let preceding: u32 = run.arguments[..index].iter().map(|&(_, captures)| captures).sum();
     let start = run.entry_parameters + run.first_run_ordinal + preceding;
     (start..start + run.arguments[index].1).collect()
+}
+
+fn assert_specialized_template_carriage(label: &str, records: &[TemplateOnlyOverrideObservation]) {
+    eprintln!("{label}: {} template-only overrides: {records:?}", records.len());
+    for row in records {
+        assert!(
+            row.installed_is_specialized && !row.installed_is_raw && row.specialized_differs_from_raw,
+            "{label}: the function-local map must carry the specialized template, not the raw one: {row:?}"
+        );
+    }
 }
 
 fn assert_moved(example: &str, next: Next) {
@@ -294,6 +311,7 @@ fn assert_moved(example: &str, next: Next) {
             );
             assert_eq!(reissued.code, code, "{example}: {}", reissued.refusal);
             assert_eq!(reissued.refusal, refusal, "{example}");
+            assert_specialized_template_carriage(example, &reissued.template_only_overrides);
             assert!(
                 reissued.families.is_empty(),
                 "{example}: a closure-argument family refused before {refusal:?}: {:?}",
@@ -374,6 +392,7 @@ fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
 // sets and the covered template-only overrides pass planning. THE GAP: the
 // ledger refuses before unit definition; this does not exercise native unit
 // lowering or prove which worker template a lowering consumer would read.
+// The post-override recorder has no rows: the ledger precedes override setup.
 // The CASL m4 window recorded zero shifts: the ledger refused before the
 // lexical claim consumer. SUPERSEDED-BODY-TEMPLATE-LEDGER inherits that gap.
 #[test]
@@ -681,7 +700,8 @@ fn aggregate_ownership_meet_guard_folds_agreeing_owners_under_one_root() {
 // define_unit_body for its CA unit. The diagnostic probe located the refusal
 // at lower_expr's LexicalClosure arm (core.rs:18699 on the C4 base), passing
 // closure origin 1032 to refuse_unspliced_capturing_worker. THE GAP: the test
-// itself pins the text, not its producer, and does not exercise native parity.
+// itself pins the text, not its producer. The map readback pins carriage only:
+// it does not show later consumption of either template or native parity.
 // The CASL m4 window recorded zero shifts before the value-position refusal;
 // entry into define_unit_body alone does not reach the lexical claim consumer.
 #[test]
@@ -708,4 +728,11 @@ fn one_specialization_bracket_moves_past_worker_disposition() {
         "{label}: a boundary environment read refused first: {:?}",
         observed.environment_refusals
     );
+    assert_eq!(
+        observed.template_only_overrides.len(),
+        2,
+        "{label}: both measured D0 template-only bodies must reach override setup: {:?}",
+        observed.template_only_overrides
+    );
+    assert_specialized_template_carriage(label, &observed.template_only_overrides);
 }

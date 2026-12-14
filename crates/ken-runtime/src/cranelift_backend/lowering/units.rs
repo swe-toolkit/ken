@@ -1701,6 +1701,52 @@ pub(in crate::cranelift_backend) struct WorkerTemplate {
     pub(in crate::cranelift_backend) offsets: Vec<u32>,
 }
 
+/// The installed function-local template compared with both descriptor sources.
+/// Records carriage before lowering consumes the template.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TemplateOnlyOverrideObservation {
+    pub body: u32,
+    pub installed_is_specialized: bool,
+    pub installed_is_raw: bool,
+    pub specialized_differs_from_raw: bool,
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+thread_local! {
+    static TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS:
+        std::cell::RefCell<Option<Vec<TemplateOnlyOverrideObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Collect post-override template observations on the current thread.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub fn with_template_only_override_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<TemplateOnlyOverrideObservation>) {
+    struct Restore(Option<Vec<TemplateOnlyOverrideObservation>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS.with(|cell| *cell.borrow_mut() = self.0.take());
+        }
+    }
+    let prior = TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS.with(|cell| cell.replace(Some(Vec::new())));
+    let _restore = Restore(prior);
+    let result = operation();
+    let observed = TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS
+        .with(|cell| cell.replace(None).expect("template override recorder was installed"));
+    (result, observed)
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn same_template(a: &WorkerTemplate, b: &WorkerTemplate) -> bool {
+    a.origin == b.origin
+        && a.call_site_origin == b.call_site_origin
+        && a.header == b.header
+        && a.slots == b.slots
+        && a.offsets == b.offsets
+}
+
 impl WorkerTargets {
     /// Declare every projected target **into one generated function**, and
     /// hand back that function's own `DeclaredUnitCall`s.
@@ -1805,6 +1851,34 @@ impl WorkerTargets {
                 offsets: target.offsets.clone(),
             });
         }
+        // Read back the map seeded by the raw templates and updated above.
+        // Observing the insertion operand would miss an omitted insert.
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS.with(|cell| -> Result<(), CraneliftBackendError> {
+            let mut recording = cell.borrow_mut();
+            let Some(records) = recording.as_mut() else {
+                return Ok(());
+            };
+            for (body, worker) in plan.closure_argument_worker_overrides(specialization)? {
+                if !template_only.contains(&body) {
+                    continue;
+                }
+                let function = plan.closure_argument_function(worker)?;
+                let specialized = self.specialized_templates.get(&function);
+                let installed = local.worker_templates.get(&body);
+                let raw = self.templates.get(&body);
+                records.push(TemplateOnlyOverrideObservation {
+                    body: body.ticket_body_ordinal(),
+                    installed_is_specialized: installed
+                        .zip(specialized)
+                        .is_some_and(|(i, s)| same_template(i, s)),
+                    installed_is_raw: installed.zip(raw).is_some_and(|(i, r)| same_template(i, r)),
+                    specialized_differs_from_raw: specialized
+                        .is_some_and(|s| raw.is_none_or(|r| !same_template(s, r))),
+                });
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 

@@ -47,6 +47,8 @@ pub use artifact::{with_scalar_join_feedback_attempts, ScalarJoinFeedbackObserva
 pub(crate) mod compiled;
 mod grafted_spine_control_graph;
 mod lowering;
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub use lowering::units::{with_template_only_override_observations, TemplateOnlyOverrideObservation};
 pub(crate) mod planning;
 
 #[cfg(feature = "px8-ds-test-support")]
