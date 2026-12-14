@@ -360,17 +360,13 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel for RT-NATIVE-LINE-SERVICE-CLOSURE-ARGUMENT; retire it
-/// when closure-argument specializations own the plans a declaration owns
-/// today. MEASURED: the native build gets past the captured static-formal
-/// guard, then refuses with no artifacts when boundary-continuation result
-/// authorization reads a proof owned by run_actions, which the
-/// specializations replaced. CLAIMED: the closures capturing run_actions'
-/// static closure argument are emitted per specialization. GAP: returned-Vis
-/// settlement runs after this refusal and is not reached here. This pins the
-/// first refusal only, not native parity.
+/// Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
+/// (Architect evt_4hvek1mkz8mft). MEASURED: exit 1 with the ledger diagnostic
+/// and no artifact. CLAIMED: the CLI build passes the C4 planning refusal.
+/// THE GAP: the ledger refuses before unit definition, so this row cannot
+/// witness the worker template choice, CASL lexical shift, or native parity.
 #[test]
-fn supervisor_native_build_refuses_closure_argument_owned_plan() {
+fn supervisor_native_build_moves_past_worker_disposition() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -391,10 +387,9 @@ fn supervisor_native_build_refuses_closure_argument_owned_plan() {
     assert_eq!(
         first_error,
         concat!(
-            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: ClosureArgument: ",
-            "an occurrence in decl:native-program::run_actions has a plan owned per ",
-            "declaration, which a closure-argument specialization does not own"
+            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
+            "Cranelift backend failure: module operation failed: the checked recursive ",
+            "templates represented by unit bodies do not equal the planned ones"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);

@@ -1861,30 +1861,73 @@ mod tests {
         )
     }
 
-    // Transition sentinel: HOSTIO's per-emitter ownership supersedes R4
-    // when it admits this continuation composition.
-    fn assert_r4_for_owner_fixture(unresolved_call: bool, lexical_seed: bool) {
-        let (root, declaration) = closure_argument_owner_fixture(true, unresolved_call, lexical_seed);
+    /// Durable invariant: a continuation in a declaration that closure-argument
+    /// specializations replace is owned by those specializations, never by the
+    /// replaced declaration. Retires the R4 sentinel these rows held until
+    /// RT-NATIVE-CLOSURE-ARGUMENT-SPECIALIZATION-LOWERING removed the
+    /// continuation-lowering refusal.
+    ///
+    /// MEASURED: the fixture plans; the replaced declaration is a static
+    /// declaration and not an executable unit; every specialization replaces it;
+    /// and the emission roots of the continuation calls are exactly the
+    /// executable closure-argument specializations. CLAIMED: no emission of the
+    /// replaced declaration's continuation is planned under the declaration,
+    /// which no unit defines. THE GAP: planning only; native lowering of these
+    /// calls is not exercised here.
+    fn assert_continuation_owned_per_specialization(lexical_seed: bool) {
+        let (root, declaration) = closure_argument_owner_fixture(true, false, lexical_seed);
+        let plan = plan_closure_argument_owner_fixture(&root, &declaration)
+            .expect("a re-issued continuation plans under its specializations");
+        let units = plan.executable_units().unwrap();
+        let specializations = units.iter().filter_map(|unit| match unit.definition() {
+            AbiUnitDefinition::ClosureArgumentSpecialization { specialization } => Some(specialization),
+            _ => None,
+        }).collect::<BTreeSet<_>>();
+        let replaced = specializations.iter()
+            .map(|id| plan.closure_argument_specialization(*id).unwrap().original_owner)
+            .collect::<BTreeSet<_>>();
+        let [replaced]: [PredeclaredFunctionId; 1] = replaced.into_iter().collect::<Vec<_>>().try_into()
+            .expect("every specialization replaces the one declaration");
+        assert!(plan.closure_arguments.static_declarations.contains(&replaced));
+        assert!(units.iter().all(|unit| unit.function() != replaced), "the replaced declaration is not emitted");
+        let roots = plan.continuation_call_identities().unwrap().iter()
+            .map(|call| plan.continuation_emission_root(call.emission_owner()).unwrap())
+            .collect::<BTreeSet<_>>();
+        assert!(!roots.is_empty(), "the fixture re-issues a continuation");
+        assert_eq!(
+            roots,
+            specializations.into_iter().map(ContinuationEmissionOwner::ClosureArgument).collect::<BTreeSet<_>>(),
+        );
+    }
+
+    #[test]
+    fn o1_continuation_is_owned_per_closure_argument_specialization() {
+        assert_continuation_owned_per_specialization(false);
+    }
+
+    #[test]
+    fn o1_lexical_seed_continuation_is_owned_per_closure_argument_specialization() {
+        assert_continuation_owned_per_specialization(true);
+    }
+
+    /// Transition sentinel for R2, named for its boundary: a call of the
+    /// declaration whose closure parameter is not a static lexical closure
+    /// refuses specialization. Retire it when such an argument is specialized.
+    /// MEASURED: the unresolved-call fixture refuses with exactly R2. CLAIMED:
+    /// R2 is the first refusal now that R4 no longer precedes it. THE GAP: one
+    /// non-closure argument shape (a Bool literal).
+    #[test]
+    fn o1_unresolved_call_refuses_with_r2() {
+        let (root, declaration) = closure_argument_owner_fixture(true, true, false);
         let error = match plan_closure_argument_owner_fixture(&root, &declaration) {
-            Ok(plan) => panic!("un-emitted declaration still owns a continuation: {:?}", plan.continuation_call_identities().unwrap().iter().map(|call| call.emission_owner()).collect::<BTreeSet<_>>()),
+            Ok(_) => panic!("a non-closure argument to the closure parameter planned"),
             Err(error) => error,
         };
         let expected = crate::cranelift_backend::surface::unsupported(
             LoweringCause::Fragment, "ClosureArgument",
-            "an occurrence in decl:fixture::d2 has a plan owned per declaration, which a closure-argument specialization does not own",
+            "the argument at parameter 1 of decl:fixture::d2 is not a static lexical closure",
         );
         assert_eq!(format!("{error:?}"), format!("{expected:?}"));
-    }
-
-    #[test]
-    fn o1_continuation_owner_refuses_with_r4_before_r2() {
-        assert_r4_for_owner_fixture(false, false);
-        assert_r4_for_owner_fixture(true, false);
-    }
-
-    #[test]
-    fn o1_lexical_seed_refuses_with_r4() {
-        assert_r4_for_owner_fixture(false, true);
     }
 
     #[test]

@@ -42,6 +42,11 @@ default = []
 # COMMAND, not an enumeration:
 #   scripts/ken-cargo check -p ken-runtime --lib --features px8-ds-test-support
 px8-ds-test-support = ["checked-ih-realization-observation"]
+# CASL AC-2 m4 window (`with_closure_argument_lexical_index_shift`): a test-only
+# lexical index shift. Its only declared enabler is ken-cli's
+# `[dev-dependencies]` entry (Architect evt_mw7hatr628j9); no default or
+# `[dependencies]` path enables it.
+casl-closure-argument-lexical-shift = ["px8-ds-test-support"]
 r3-4b-observation = []
 dasm-c2-observation = []
 checked-ih-realization-observation = []

@@ -47,6 +47,8 @@ pub use artifact::{with_scalar_join_feedback_attempts, ScalarJoinFeedbackObserva
 pub(crate) mod compiled;
 mod grafted_spine_control_graph;
 mod lowering;
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub use lowering::units::{with_template_only_override_observations, TemplateOnlyOverrideObservation};
 pub(crate) mod planning;
 
 #[cfg(feature = "px8-ds-test-support")]
@@ -102,6 +104,8 @@ pub use lowering::units::{
     RetainedUnitCallTargetMutation,
     StaticResponseCallerRetargetMutation, StaticResponseOwnerBodyMutation,
 };
+#[cfg(feature = "casl-closure-argument-lexical-shift")]
+pub use lowering::with_closure_argument_lexical_index_shift;
 #[cfg(feature = "px8-ds-test-support")]
 pub use lowering::{
     with_residual_lowering_counters, ResidualLoweringCounters,
@@ -179,6 +183,7 @@ pub use planning::{
     ProducerAlternativeReaderNegativeObservation,
     with_pending_checked_ret_sink_applications,
     with_closure_argument_owner_refusal_families,
+    with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
     with_suppressed_closure_argument_continuation_reissue,
     with_aggregate_ownership_meet_root_companion,
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,

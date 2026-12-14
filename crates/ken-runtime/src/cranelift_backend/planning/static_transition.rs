@@ -27,6 +27,7 @@ pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFam
 #[cfg(feature = "px8-ds-test-support")]
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,
+    with_boundary_environment_owner_refusal_observations, BoundaryEnvironmentOwnerRefusalObservation,
     with_suppressed_closure_argument_continuation_reissue,
     with_aggregate_ownership_meet_root_companion,
     with_aggregate_ownership_meet_refusal_observations, AggregateOwnershipMeetRefusalObservation,
@@ -908,7 +909,12 @@ fn emission_owners_containing(
             .emission_source_origins(unit.function(), unit.body_occurrence())?
             .contains(&origin)
         {
-            owners.push(ContinuationEmissionOwner::Predeclared(unit.function()));
+            // The owner the unit's body is lowered under (`define_unit_body`):
+            // `ClosureArgument(S)` for a closure-argument unit, otherwise
+            // `Predeclared(function)`. Issuing under the bare function would
+            // leave a closure-argument body's synthesized uses with no record
+            // under the owner it reads them with.
+            owners.push(plan.abi_unit_emission_owner(&unit.definition(), unit.function())?);
         }
     }
     for unit in plan.continuation_units()? {

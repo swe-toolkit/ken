@@ -1680,6 +1680,9 @@ pub(in crate::cranelift_backend) struct WorkerTargets {
     /// their own function. They share a body origin with the raw worker, so
     /// an emission selects them by its own specialization, never by origin.
     specialized: BTreeMap<PredeclaredFunctionId, ResolvedUnitTarget>,
+    /// Template contracts of capturing-closure workers of closure-argument
+    /// specializations, executable or not, by function.
+    specialized_templates: BTreeMap<PredeclaredFunctionId, WorkerTemplate>,
 }
 
 /// **`D5a` checkpoint 1 -- one raw worker body's descriptor contract.**
@@ -1696,6 +1699,52 @@ pub(in crate::cranelift_backend) struct WorkerTemplate {
     pub(in crate::cranelift_backend) header: AbiFrameHeader,
     pub(in crate::cranelift_backend) slots: Vec<AbiSlot>,
     pub(in crate::cranelift_backend) offsets: Vec<u32>,
+}
+
+/// The installed function-local template compared with both descriptor sources.
+/// Records carriage before lowering consumes the template.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TemplateOnlyOverrideObservation {
+    pub body: u32,
+    pub installed_is_specialized: bool,
+    pub installed_is_raw: bool,
+    pub specialized_differs_from_raw: bool,
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+thread_local! {
+    static TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS:
+        std::cell::RefCell<Option<Vec<TemplateOnlyOverrideObservation>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Collect post-override template observations on the current thread.
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+pub fn with_template_only_override_observations<T>(
+    operation: impl FnOnce() -> T,
+) -> (T, Vec<TemplateOnlyOverrideObservation>) {
+    struct Restore(Option<Vec<TemplateOnlyOverrideObservation>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS.with(|cell| *cell.borrow_mut() = self.0.take());
+        }
+    }
+    let prior = TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS.with(|cell| cell.replace(Some(Vec::new())));
+    let _restore = Restore(prior);
+    let result = operation();
+    let observed = TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS
+        .with(|cell| cell.replace(None).expect("template override recorder was installed"));
+    (result, observed)
+}
+
+#[cfg(any(test, feature = "px8-ds-test-support"))]
+fn same_template(a: &WorkerTemplate, b: &WorkerTemplate) -> bool {
+    a.origin == b.origin
+        && a.call_site_origin == b.call_site_origin
+        && a.header == b.header
+        && a.slots == b.slots
+        && a.offsets == b.offsets
 }
 
 impl WorkerTargets {
@@ -1748,8 +1797,32 @@ impl WorkerTargets {
         let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = definition else {
             return Ok(());
         };
+        let template_only = plan.closure_argument_template_overrides(specialization)?;
         for (body, worker) in plan.closure_argument_worker_overrides(specialization)? {
             let function = plan.closure_argument_function(worker)?;
+            if template_only.contains(&body) {
+                let template = self.specialized_templates.get(&function).ok_or_else(|| {
+                    backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "a template-only capturing closure worker has no template".to_string(),
+                    )
+                })?;
+                if template.origin != body {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "a capturing closure worker names another body".to_string(),
+                    ));
+                }
+                if local.worker_calls.contains_key(&body) || local.raw_worker_calls.contains_key(&body) {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "a template-only capturing closure body has a callable worker in this function"
+                            .to_string(),
+                    ));
+                }
+                local.worker_templates.insert(body, template.clone());
+                continue;
+            }
             let target = self.specialized.get(&function).ok_or_else(|| backend_module(
                 LoweringCause::PlannerInvariant,
                 "a capturing closure worker has no declared function".to_string(),
@@ -1778,6 +1851,34 @@ impl WorkerTargets {
                 offsets: target.offsets.clone(),
             });
         }
+        // Read back the map seeded by the raw templates and updated above.
+        // Observing the insertion operand would miss an omitted insert.
+        #[cfg(any(test, feature = "px8-ds-test-support"))]
+        TEMPLATE_ONLY_OVERRIDE_OBSERVATIONS.with(|cell| -> Result<(), CraneliftBackendError> {
+            let mut recording = cell.borrow_mut();
+            let Some(records) = recording.as_mut() else {
+                return Ok(());
+            };
+            for (body, worker) in plan.closure_argument_worker_overrides(specialization)? {
+                if !template_only.contains(&body) {
+                    continue;
+                }
+                let function = plan.closure_argument_function(worker)?;
+                let specialized = self.specialized_templates.get(&function);
+                let installed = local.worker_templates.get(&body);
+                let raw = self.templates.get(&body);
+                records.push(TemplateOnlyOverrideObservation {
+                    body: body.ticket_body_ordinal(),
+                    installed_is_specialized: installed
+                        .zip(specialized)
+                        .is_some_and(|(i, s)| same_template(i, s)),
+                    installed_is_raw: installed.zip(raw).is_some_and(|(i, r)| same_template(i, r)),
+                    specialized_differs_from_raw: specialized
+                        .is_some_and(|s| raw.is_none_or(|r| !same_template(s, r))),
+                });
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -1795,6 +1896,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     bundle: &UnitBundle,
 ) -> Result<WorkerTargets, CraneliftBackendError> {
     let mut templates: BTreeMap<StaticOriginId, WorkerTemplate> = BTreeMap::new();
+    let mut specialized_templates = BTreeMap::new();
     // The TEMPLATE population is every emittable unit -- `D5a` checkpoint 1
     // keeps the raw worker's descriptor and source binding whether or not it
     // still receives a `Function`.
@@ -1816,9 +1918,29 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
     #[cfg(not(test))]
     let template_population = plan.emittable_units()?;
     for unit in template_population {
-        // A specialized declaration is a call target by function identity,
-        // not a lexical worker template keyed by the shared body origin.
-        if matches!(unit.definition(), AbiUnitDefinition::ClosureArgumentSpecialization { .. }) {
+        if let AbiUnitDefinition::ClosureArgumentSpecialization { specialization } = unit.definition() {
+            // Capturing workers have their own template contract, not the
+            // raw worker's contract at the shared body origin.
+            if !matches!(
+                plan.closure_argument_specialization(specialization)?.scope,
+                crate::cranelift_backend::planning::ClosureArgumentScope::Declaration
+            ) {
+                let (offsets, frame_bytes) = unit.slot_offsets()?;
+                if frame_bytes != unit.header().frame_bytes {
+                    return Err(backend_module(
+                        LoweringCause::PlannerInvariant,
+                        "worker template frame size disagrees with its slot run".to_string(),
+                    ));
+                }
+                let origin = unit.body_occurrence();
+                specialized_templates.insert(unit.function(), WorkerTemplate {
+                    origin,
+                    call_site_origin: origin,
+                    header: unit.header(),
+                    slots: unit.slots().to_vec(),
+                    offsets,
+                });
+            }
             continue;
         }
         let (offsets, frame_bytes) = unit.slot_offsets()?;
@@ -1904,6 +2026,7 @@ pub(in crate::cranelift_backend) fn resolve_worker_targets(
         by_origin,
         templates,
         specialized,
+        specialized_templates,
     })
 }
 
@@ -11681,7 +11804,12 @@ fn define_unit_body<M: Module>(
     if super::d8j_mutation() == super::D8jMutation::ClaimInNonVerifyingPass {
         function_local.verifies_recorded_discharges = false;
     }
-
+    // The emission owner this body is defined under, from the planner's one
+    // authority: `ClosureArgument(S)` for a closure-argument unit, whose
+    // re-issued records are keyed to S, otherwise `Predeclared(unit.function)`.
+    let emission_owner = compiler
+        .static_transition_plan
+        .abi_unit_emission_owner(&unit.definition, unit.function)?;
     function_local.grafted_spine_scope =
         Some(GraftedSpineFunctionScope::Predeclared(unit.function));
     let declared_calls = call_edges.declare_in_func(unit.function, module, &mut func)?;
@@ -11690,7 +11818,7 @@ fn define_unit_body<M: Module>(
     // `Function`; never passed across functions.
     function_local.continuation_calls = match compiler.continuation_claims.as_ref() {
         Some(ledger) => ledger.declare_owned_in_func(
-            ContinuationEmissionOwner::Predeclared(unit.function),
+            emission_owner,
             module,
             &mut func,
             &compiler.static_transition_plan,
@@ -11711,9 +11839,7 @@ fn define_unit_body<M: Module>(
     // consumer, or reads an owner back off anything it emitted.
     let result_edges = compiler
         .static_transition_plan
-        .continuation_result_edges_owned_by(ContinuationEmissionOwner::Predeclared(
-            unit.function,
-        ))?;
+        .continuation_result_edges_owned_by(emission_owner)?;
     // `D3`: the owner operand for the claim, supplied independently of any
     // token -- this is the ordinary producer unit currently being defined.
     #[cfg(test)]
@@ -11727,7 +11853,7 @@ fn define_unit_body<M: Module>(
     // ordinary predeclared unit body emits as itself.
     let ambient = AmbientBodyAuthority::bind_body(
         compiler,
-        ContinuationEmissionOwner::Predeclared(unit.function),
+        emission_owner,
         unit.function,
     );
     #[cfg(test)]
@@ -12146,7 +12272,7 @@ fn define_unit_body<M: Module>(
         let lowered = compiler.lower_expr(&mut builder, body, &env);
         compiler.bracket_clause_body = previous_clause_body;
         let lowered = lowered?;
-        compiler.validate_join_plan_consumption(unit.function, unit.body_occurrence)?;
+        compiler.validate_join_plan_consumption(unit.function, emission_owner, unit.body_occurrence)?;
         let (result, outcome) = if is_root {
             let lowered = match lowered {
                 LoweringOperand::Residual(residual) => LoweringOperand::Carried(
@@ -12363,7 +12489,7 @@ fn define_unit_body<M: Module>(
     // `D8j` — same placement in the ordinary unit-body pass. ⛔ Both passes
     // gate, because a composed discharge can be claimed in either.
     compiler.verify_recorded_composed_discharges(&func, bundle)?;
-    compiler.verify_recorded_k_transfer_discharges(&func, bundle, ContinuationEmissionOwner::Predeclared(unit.function))?;
+    compiler.verify_recorded_k_transfer_discharges(&func, bundle, emission_owner)?;
     #[cfg(test)]
     crate::cranelift_backend::lowering::record_d8j_discharged(
         compiler.function_local.composed_discharges.keys().cloned(),
@@ -12374,7 +12500,7 @@ fn define_unit_body<M: Module>(
     if let Some(ledger) = compiler.continuation_claims.as_mut() {
         ledger.record_composed(
             compiler.function_local.composed_discharges.keys().cloned(),
-            ContinuationEmissionOwner::Predeclared(unit.function),
+            emission_owner,
         )?;
         let k_identities = compiler
             .function_local
@@ -12382,7 +12508,7 @@ fn define_unit_body<M: Module>(
             .values()
             .cloned()
             .collect::<BTreeSet<ContinuationCallIdentity>>();
-        ledger.record_k_transfers(&k_identities, ContinuationEmissionOwner::Predeclared(unit.function))?;
+        ledger.record_k_transfers(&k_identities, emission_owner)?;
     }
     token_scope.close(compiler, &func)?;
     // `4b` closeout control: verify this function's emissions but never
