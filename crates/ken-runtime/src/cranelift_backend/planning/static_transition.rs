@@ -23,7 +23,7 @@ mod carried_recursor;
 pub(in crate::cranelift_backend) use carried_recursor::CarriedRecursorKey;
 mod closure;
 mod closure_arguments;
-pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFamily, ClosureArgumentScope, PlannedClosureArgumentSpecialization};
+pub(in crate::cranelift_backend) use closure_arguments::{ClosureArgumentOwnerFamily, ClosureArgumentScope, ClosureArgumentSpecializationId, PlannedClosureArgumentSpecialization};
 #[cfg(feature = "px8-ds-test-support")]
 pub use closure_arguments::{
     with_closure_argument_owner_refusal_families,

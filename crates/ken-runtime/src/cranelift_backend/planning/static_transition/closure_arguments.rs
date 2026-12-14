@@ -1622,16 +1622,32 @@ impl StaticTransitionPlan<'_> {
         owner: ContinuationEmissionOwner,
         seat: StaticOriginId,
     ) -> Result<Vec<super::continuations::ClosureCaptureWord>, CraneliftBackendError> {
+        Ok(self.closure_capture_words_and_worker(owner, seat)?.1)
+    }
+
+    /// [`Self::closure_capture_words`] together with the capturing worker
+    /// whose ABI they are, from the one root and `workers` branch, so the
+    /// words and the worker a boundary environment records cannot disagree
+    /// (Architect evt_4nbwj150b7532, 3c). `None` exactly when the words are
+    /// the literal captures.
+    pub(in crate::cranelift_backend) fn closure_capture_words_and_worker(
+        &self,
+        owner: ContinuationEmissionOwner,
+        seat: StaticOriginId,
+    ) -> Result<
+        (Option<ClosureArgumentSpecializationId>, Vec<super::continuations::ClosureCaptureWord>),
+        CraneliftBackendError,
+    > {
         use super::continuations::{ClosureCaptureSlot, ClosureCaptureWord};
         let root = match self.continuation_emission_root(owner)? {
             ContinuationEmissionOwner::ClosureArgument(root) => Some(root),
             _ => None,
         };
-        let (_, slots) = super::continuations::closure_capture_slots(self, root, seat)?;
-        Ok(slots.into_iter().map(|slot| match slot {
+        let (worker, slots) = super::continuations::closure_capture_slots(self, root, seat)?;
+        Ok((worker, slots.into_iter().map(|slot| match slot {
             ClosureCaptureSlot::Literal { origin, .. } => ClosureCaptureWord::Occurrence(origin),
             ClosureCaptureSlot::Run { source, .. } => ClosureCaptureWord::StaticArgumentRun(source),
-        }).collect())
+        }).collect()))
     }
 
     /// The named refusal for a reader of a worker capture list that has no
@@ -2172,8 +2188,21 @@ impl StaticTransitionPlan<'_> {
         function: PredeclaredFunctionId,
         closure_origin: StaticOriginId,
     ) -> Result<bool, CraneliftBackendError> {
-        Ok(self.closure_argument_scope_of(function)?.is_some_and(|context| {
-            self.closure_arguments.workers.contains_key(&(context, closure_origin))
+        Ok(self.capturing_worker_of(function, closure_origin)?.is_some())
+    }
+
+    /// The capturing-closure worker the emission `function` constructs at
+    /// `closure_origin`, the single authority for that fact (Architect
+    /// evt_4nbwj150b7532, 3a). A closure value built there names this worker
+    /// as its code, so an emission that receives the value calls it without
+    /// an override entry of its own.
+    pub(in crate::cranelift_backend) fn capturing_worker_of(
+        &self,
+        function: PredeclaredFunctionId,
+        closure_origin: StaticOriginId,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        Ok(self.closure_argument_scope_of(function)?.and_then(|context| {
+            self.closure_arguments.workers.get(&(context, closure_origin)).copied()
         }))
     }
 

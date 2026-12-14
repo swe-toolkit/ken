@@ -953,6 +953,7 @@ impl<'a> Lowering<'a> {
                     params,
                     body,
                     boundary_environment: Some(record),
+                    worker,
                 } => {
                     let environment = self
                         .static_transition_plan
@@ -965,6 +966,7 @@ impl<'a> Lowering<'a> {
                     })?;
                     if environment.owner() != owner
                         || environment.body_origin() != *body
+                        || environment.worker() != *worker
                         || environment.params() != params
                         || environment.capture_words().len() != captures.len()
                     {
@@ -2211,11 +2213,13 @@ impl<'a> Lowering<'a> {
                     params,
                     body,
                     boundary_environment: Some(record),
+                    worker,
                 } => {
                     let environment = self
                         .static_transition_plan
                         .boundary_closure_environment_by_record(*record)?;
                     if environment.body_origin() != *body
+                        || environment.worker() != *worker
                         || environment.params() != params
                         || environment.capture_words().len() != captures.len()
                     {

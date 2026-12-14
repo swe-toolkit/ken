@@ -180,6 +180,10 @@ fn rt_seed_direct_words_take() -> Vec<RtSeedDirectWord> {
 /// captures. `has_static_slot` is whether any capture was replaced.
 pub(super) struct SplicedClosureCaptures {
     pub(super) operands: Vec<LoweringOperand>,
+    /// The source occurrence each operand stands at, beside it: a dynamic
+    /// capture's own occurrence, or, for every word of a static run, the
+    /// occurrence of the static capture the run replaces.
+    pub(super) origins: Vec<StaticOriginId>,
     pub(super) has_static_slot: bool,
 }
 
@@ -3727,6 +3731,7 @@ impl<'a> Lowering<'a> {
             params,
             body,
             boundary_environment,
+            worker,
         } = residual
         else {
             return Err(unsupported(LoweringCause::Fragment,
@@ -3735,6 +3740,7 @@ impl<'a> Lowering<'a> {
             ));
         };
         Self::refuse_unrouted_boundary_environment(boundary_environment.is_some())?;
+        Self::refuse_unrouted_closure_worker(*worker)?;
         let mut call_env = args
             .iter()
             .enumerate()
@@ -6790,6 +6796,7 @@ impl<'a> Lowering<'a> {
             captures,
             params,
             body,
+            worker: None,
             ..
         }) = k
         else {
@@ -6928,6 +6935,7 @@ impl<'a> Lowering<'a> {
                 params,
                 body,
                 boundary_environment,
+                worker,
             }) => {
                 if params.len() != args.len() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -6965,6 +6973,7 @@ impl<'a> Lowering<'a> {
                     this.invoke_specialized_closure(
                         builder,
                         boundary_environment,
+                        worker,
                         body,
                         &call_inputs,
                     )
@@ -7213,6 +7222,7 @@ impl<'a> Lowering<'a> {
                     params,
                     body,
                     boundary_environment,
+                    worker,
                 } = base
                 else {
                     return Err(unsupported(LoweringCause::Fragment,
@@ -7255,6 +7265,7 @@ impl<'a> Lowering<'a> {
                     this.invoke_specialized_closure(
                         builder,
                         boundary_environment,
+                        worker,
                         body,
                         &call_inputs,
                     )
@@ -11950,13 +11961,14 @@ impl<'a> Lowering<'a> {
                 "the ruled recursive position names no field of the planned producer constructor",
             )
         })?;
-        let (selected_captures, selected_body, selected_arity, selected_environment) = match selected {
+        let (selected_captures, selected_body, selected_arity, selected_environment, selected_worker) = match selected {
             LoweringOperand::Specialized(Lowered::Closure {
                 captures,
                 params,
                 body,
                 boundary_environment,
-            }) => (captures, *body, params.len(), *boundary_environment),
+                worker,
+            }) => (captures, *body, params.len(), *boundary_environment, *worker),
             LoweringOperand::Specialized(_) | LoweringOperand::Carried(_) => {
                 return Err(unsupported(LoweringCause::PlannerInvariant,
                     "ContinuationSpecialization",
@@ -11986,6 +11998,15 @@ impl<'a> Lowering<'a> {
                      continuation's selected worker names body {:?}",
                     unit.worker_body_origin()
                 ),
+            ));
+        }
+        // A closure naming a capturing worker carries that worker's ABI, so it
+        // fills only a continuation whose key describes the same worker.
+        if selected_worker != unit.worker_capturing_specialization() {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
+                "ContinuationSpecialization",
+                "the ruled recursive field's capturing closure worker disagrees with this \
+                 continuation's selected worker",
             ));
         }
         if selected_arity != unit.worker_declared_arity() as usize {
@@ -14310,10 +14331,11 @@ impl<'a> Lowering<'a> {
     /// source of that fact, and any other static binding still refuses as a
     /// value through `value_at`.
     ///
-    /// Only the binder path calls this. Every other construction site that
-    /// lowers captures as values refuses a capturing worker by name through
-    /// [`Self::refuse_unspliced_capturing_worker`], reading the same
-    /// `constructs_capturing_worker` fact.
+    /// Every lexical closure construction site splices through this: the
+    /// binder, the value arm, the immediately applied callee and the
+    /// match-case closure (Architect evt_4nbwj150b7532, 1 and 3e). A site
+    /// that builds a closure value also names the worker
+    /// ([`Self::spliced_closure_worker`]).
     pub(super) fn lower_spliced_closure_captures(
         &mut self,
         builder: &mut FunctionBuilder<'_>,
@@ -14326,7 +14348,9 @@ impl<'a> Lowering<'a> {
             None => false,
         };
         let mut operands = Vec::with_capacity(captures.len());
+        let mut origins = Vec::with_capacity(captures.len());
         let mut static_runs = Vec::new();
+        let mut static_origins = Vec::new();
         for (position, capture) in captures.iter().enumerate() {
             let capture = self.child_occurrence(static_origin, 1 + position, capture)?;
             if let RuntimeExpr::Var(index) = capture.expr {
@@ -14334,47 +14358,42 @@ impl<'a> Lowering<'a> {
                     .filter(|_| capturing_worker)
                 {
                     static_runs.extend(worker.captures.iter().cloned());
+                    static_origins.extend(worker.captures.iter().map(|_| capture.static_origin));
                     continue;
                 }
             }
             operands.push(self.lower_expr(builder, capture, env)?);
+            origins.push(capture.static_origin);
         }
         let has_static_slot = operands.len() != captures.len();
         operands.extend(static_runs);
-        Ok(SplicedClosureCaptures { operands, has_static_slot })
+        origins.extend(static_origins);
+        Ok(SplicedClosureCaptures { operands, origins, has_static_slot })
     }
 
-    /// **The named refusal of every lexical closure construction site that
-    /// lowers its captures as values.**
+    /// The capturing worker a lexical closure built off the binder path names
+    /// as its code, checked against the splice that produced its captures.
     ///
-    /// Only a binder takes the static capture splice
-    /// ([`Self::lower_spliced_closure_captures`]). A closure built anywhere
-    /// else whose captures include a static formal of this emission, which is
-    /// exactly a capturing worker the planner issued for it, refuses here by
-    /// name before any capture is lowered, so none reaches `value_at`. A
-    /// closure value names its code by body origin and crosses a unit
-    /// boundary through a schema with one slot per source capture, and neither
-    /// can carry a static formal's capture run (Architect evt_7vvb04jn6qsrj).
-    /// `constructs_capturing_worker` is the same single admission source the
-    /// binder path reads.
-    pub(super) fn refuse_unspliced_capturing_worker(
+    /// A capturing worker's ABI is the dynamic captures followed by its static
+    /// arguments' runs, so its closure value exists only when the splice found
+    /// a static slot. A worker without one, or a static slot without a worker,
+    /// has no consistent capture run and refuses.
+    pub(super) fn spliced_closure_worker(
         &self,
         closure_origin: StaticOriginId,
-    ) -> Result<(), CraneliftBackendError> {
-        let Some(unit) = self.defining_unit else {
-            return Ok(());
+        spliced: &SplicedClosureCaptures,
+    ) -> Result<Option<ClosureArgumentSpecializationId>, CraneliftBackendError> {
+        let worker = match self.defining_unit {
+            Some(unit) => self.static_transition_plan.capturing_worker_of(unit, closure_origin)?,
+            None => None,
         };
-        if self
-            .static_transition_plan
-            .constructs_capturing_worker(unit, closure_origin)?
-        {
-            return Err(unsupported(
-                LoweringCause::Fragment,
+        if worker.is_some() != spliced.has_static_slot {
+            return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ClosureArgument",
-                "a closure capturing a static closure argument is not admitted",
+                "a capturing closure worker's static capture run disagrees with the static slots its closure spliced",
             ));
         }
-        Ok(())
+        Ok(worker)
     }
 
     /// **`D2` -- the binder-lowering helper.** Lowers a `Let`'s bound value
@@ -14426,6 +14445,7 @@ impl<'a> Lowering<'a> {
         let SplicedClosureCaptures {
             operands: lowered_captures,
             has_static_slot,
+            ..
         } = self.lower_spliced_closure_captures(builder, static_origin, captures, env)?;
 
         // Exhaustive classification, completed before anything is selected.
@@ -14472,6 +14492,10 @@ impl<'a> Lowering<'a> {
                     params: params.clone(),
                     body: body.static_origin,
                     boundary_environment,
+                    // No static slot was spliced on this branch, so the
+                    // capture run is the source closure's and the code is the
+                    // body's own unit.
+                    worker: None,
                 }),
             ));
         }
@@ -15150,7 +15174,7 @@ impl<'a> Lowering<'a> {
             );
         }
         let LoweringOperand::Specialized(Lowered::Closure {
-            captures, body, boundary_environment, ..
+            captures, body, boundary_environment, worker, ..
         }) = child else {
             return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "a creation-site residual has no literal lexical-closure capture run"));
         };
@@ -15174,6 +15198,7 @@ impl<'a> Lowering<'a> {
             || unit.recursive_position() as usize != position
             || unit.emission_owner() != owner
             || unit.worker_body_origin() != *body
+            || unit.worker_capturing_specialization() != *worker
         {
             return Err(unsupported(LoweringCause::PlannerInvariant, "RecursiveResidual", "the context and its specialization disagree on the creation field"));
         }
@@ -15744,7 +15769,7 @@ impl<'a> Lowering<'a> {
             return Ok(None);
         };
 
-        let Lowered::Closure { captures, .. } = lowered else {
+        let Lowered::Closure { captures, worker, .. } = lowered else {
             return Err(unsupported(LoweringCause::PlannerInvariant,
                 "ComputationalMatch",
                 format!(
@@ -15757,6 +15782,8 @@ impl<'a> Lowering<'a> {
             ));
         };
 
+        // The binding below routes to the raw worker.
+        Self::refuse_unrouted_closure_worker(*worker)?;
         #[cfg(test)]
         d8d_record_binding();
         let worker = target.worker();
@@ -17896,7 +17923,6 @@ impl<'a> Lowering<'a> {
                 body: closure_body,
             } = body.expr
             {
-                self.refuse_unspliced_capturing_worker(body.static_origin)?;
                 if params.len() != args.len() {
                     return Err(unsupported(LoweringCause::Fragment,
                         "Match",
@@ -17949,34 +17975,33 @@ impl<'a> Lowering<'a> {
                         )),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                inputs.extend(
-                    captures
-                        .iter()
-                        .enumerate()
-                        .map(|(position, capture)| {
-                            let capture = self.child_occurrence(
-                                body.static_origin,
-                                1 + position,
-                                capture,
-                            )?;
-                            let lowered = self.lower_expr(builder, capture, &case_env)?;
-                            self.carry_call_input(
-                                builder,
-                                capture.static_origin,
-                                lowered,
-                                #[cfg(test)]
-                                GeneratedUnitCallInputCaller::StaticMatchCaseCapture,
-                                #[cfg(test)]
-                                callee,
-                            )
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
+                // The static capture splice (Architect evt_4nbwj150b7532, 3e).
+                // The call stays body-keyed: this emission's override table
+                // already maps a capturing worker's body to its worker.
+                let spliced = self.lower_spliced_closure_captures(
+                    builder,
+                    body.static_origin,
+                    captures,
+                    &case_env,
+                )?;
+                for (capture, origin) in spliced.operands.into_iter().zip(spliced.origins) {
+                    let carried = self.carry_call_input(
+                        builder,
+                        origin,
+                        capture,
+                        #[cfg(test)]
+                        GeneratedUnitCallInputCaller::StaticMatchCaseCapture,
+                        #[cfg(test)]
+                        callee,
+                    )?;
+                    inputs.push(carried);
+                }
                 #[cfg(any(test, feature = "checked-ih-realization-observation"))]
                 record_checked_ih_realization_observation(
                     CheckedIhRealizationObservation::StaticMatchCaseCallAbi {
                         matched_field_count: args.len(),
-                        capture_count: captures.len(),
+                        // The call ABI's capture suffix, spliced.
+                        capture_count: inputs.len().saturating_sub(args.len()),
                         matched_field_prefix_in_source_order: inputs
                             .iter()
                             .take(args.len())
@@ -18685,6 +18710,8 @@ impl<'a> Lowering<'a> {
                     params: params.clone(),
                     body: body.static_origin,
                     boundary_environment: None,
+                    // Seed captures are ground values, never a static run.
+                    worker: None,
                 }))
             }
             // D7, site 2 of 3.
@@ -18699,17 +18726,20 @@ impl<'a> Lowering<'a> {
                 params,
                 body,
             } => {
-                self.refuse_unspliced_capturing_worker(static_origin)?;
                 let body = self.child_occurrence(static_origin, 0, body)?;
-                let captures = captures
-                    .iter()
-                    .enumerate()
-                    .map(|(position, capture)| {
-                        let capture = self.child_occurrence(static_origin, 1 + position, capture)?;
-                        self.lower_expr(builder, capture, env)
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                self.finish_lowered_lexical_closure(static_origin, body.static_origin, params, captures)
+                // The static capture splice, then the worker it is the ABI of
+                // (Architect evt_4nbwj150b7532, 3e). Without a capturing
+                // worker the splice lowers every capture as a value, exactly
+                // as before, and the worker is `None`.
+                let spliced = self.lower_spliced_closure_captures(builder, static_origin, captures, env)?;
+                let worker = self.spliced_closure_worker(static_origin, &spliced)?;
+                self.finish_lowered_lexical_closure(
+                    static_origin,
+                    body.static_origin,
+                    params,
+                    spliced.operands,
+                    worker,
+                )
             }
             RuntimeExpr::DeclarationRef { symbol } => {
                 self.lower_declaration_ref(builder, static_origin, symbol)
@@ -18765,6 +18795,7 @@ impl<'a> Lowering<'a> {
         body_origin: StaticOriginId,
         params: &[String],
         captures: Vec<LoweringOperand>,
+        worker: Option<ClosureArgumentSpecializationId>,
     ) -> Result<LoweringOperand, CraneliftBackendError> {
         #[cfg(feature = "px8-ds-test-support")]
         super::record_returned_vis_lexical_captures(
@@ -18817,6 +18848,7 @@ impl<'a> Lowering<'a> {
             params: params.to_vec(),
             body: body_origin,
             boundary_environment,
+            worker,
         }))
     }
 
@@ -19010,7 +19042,6 @@ impl<'a> Lowering<'a> {
                 body,
             } = callee.expr
             {
-                self.refuse_unspliced_capturing_worker(callee.static_origin)?;
                 if params.len() != args.len() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
                         "Call",
@@ -19053,29 +19084,22 @@ impl<'a> Lowering<'a> {
                     )?;
                     inputs.push(carried);
                 }
-                inputs.extend(
-                    captures
-                        .iter()
-                        .enumerate()
-                        .map(|(position, capture)| {
-                            let capture = self.child_occurrence(
-                                closure_origin,
-                                1 + position,
-                                capture,
-                            )?;
-                            let lowered = self.lower_expr(builder, capture, env)?;
-                            self.carry_call_input(
-                                builder,
-                                capture.static_origin,
-                                lowered,
-                                #[cfg(test)]
-                                GeneratedUnitCallInputCaller::SourceLexicalClosureCapture,
-                                #[cfg(test)]
-                                callee_body_origin,
-                            )
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
+                // The static capture splice (Architect evt_4nbwj150b7532, 3e).
+                // The call stays body-keyed: this emission's override table
+                // already maps a capturing worker's body to its worker.
+                let spliced = self.lower_spliced_closure_captures(builder, closure_origin, captures, env)?;
+                for (capture, origin) in spliced.operands.into_iter().zip(spliced.origins) {
+                    let carried = self.carry_call_input(
+                        builder,
+                        origin,
+                        capture,
+                        #[cfg(test)]
+                        GeneratedUnitCallInputCaller::SourceLexicalClosureCapture,
+                        #[cfg(test)]
+                        callee_body_origin,
+                    )?;
+                    inputs.push(carried);
+                }
                 let body = self
                     .child_occurrence(closure_origin, 0, body)?
                     .static_origin;
@@ -19124,6 +19148,7 @@ impl<'a> Lowering<'a> {
                 params,
                 body,
                 boundary_environment,
+                worker,
             }) => {
                 let mut call_inputs = Vec::with_capacity(args.len());
                 for (position, arg) in args.iter().enumerate() {
@@ -19164,6 +19189,7 @@ impl<'a> Lowering<'a> {
                     this.invoke_specialized_closure(
                         builder,
                         boundary_environment,
+                        worker,
                         body,
                         &call_inputs,
                     )
@@ -19272,6 +19298,7 @@ impl<'a> Lowering<'a> {
                     params,
                     body,
                     boundary_environment,
+                    worker,
                 } = base
                 else {
                     return Err(unsupported(LoweringCause::Fragment,
@@ -19282,6 +19309,7 @@ impl<'a> Lowering<'a> {
                 Self::refuse_unrouted_boundary_environment(
                     boundary_environment.is_some(),
                 )?;
+                Self::refuse_unrouted_closure_worker(worker)?;
                 let mut call_inputs = args
                     .iter()
                     .enumerate()

@@ -794,6 +794,7 @@ fn mutate_checked_ih_generated_entry_capsule_binding(
                     params: Vec::new(),
                     body: pending.application_origin,
                     boundary_environment: None,
+                    worker: None,
                 },
             ));
         }
@@ -5821,6 +5822,7 @@ eliminated_origin: static_origin,
                 params,
                 body,
                 boundary_environment,
+                worker,
             } => {
                 if params.len() != args.len() {
                     return Err(unsupported(LoweringCause::PlannerInvariant,
@@ -5832,12 +5834,16 @@ eliminated_origin: static_origin,
                         ),
                     ));
                 }
-                if let Some(environment) = boundary_environment {
+                // A boundary closure, or one naming its capturing worker, is
+                // called through its own target; neither runs the body in
+                // place.
+                if boundary_environment.is_some() || worker.is_some() {
                     let mut inputs = args;
                     inputs.extend(captures);
-                    let called = self.call_boundary_closure_environment(
+                    let called = self.invoke_specialized_closure(
                         builder,
-                        environment,
+                        boundary_environment,
+                        worker,
                         body,
                         &inputs,
                     )?;
@@ -6316,7 +6322,7 @@ recursive_position={:?} returned[{}] still_installed_top={:?}",
                         params,
                         body,
                         boundary_environment,
-                        ..
+                        worker,
                     } = base
                     else {
                         return Err(unsupported(LoweringCause::Fragment,
@@ -6325,6 +6331,7 @@ recursive_position={:?} returned[{}] still_installed_top={:?}",
                         ));
                     };
                     Self::refuse_unrouted_boundary_environment(boundary_environment.is_some())?;
+                    Self::refuse_unrouted_closure_worker(worker)?;
                     if params.len() != args.len() {
                         return Err(unsupported(LoweringCause::PlannerInvariant,
                             "ComputationalMatch",
