@@ -1,7 +1,7 @@
 ---
 id: SPEC-DATA-TEXT-TRANSLATE
 title: "The coreutils tr client needs byte translation, deletion and squeezing over a chunked stream, and no spec chapter contracts them. Contract the three operations with Completion laws, including that chunked squeeze equals whole-input squeeze"
-status: ready
+status: merged
 owner: spec
 size: M
 tier: T1
