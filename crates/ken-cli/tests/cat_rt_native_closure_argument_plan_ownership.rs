@@ -21,6 +21,9 @@
 //! its coverage admits a capturing-closure specialization's templates under
 //! the enclosing declaration copy (Architect evt_1ex0p5wjccphz), and stops at
 //! the checked recursive template ledger, as supervisor does.
+//! RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER moves both past the ledger's open
+//! (Architect evt_4ypsry4skvbt1); both then stop at the checked-marker
+//! transplant refusal while unit bodies are defined.
 
 #![cfg(target_os = "linux")]
 
@@ -383,16 +386,19 @@ fn closure_argument_owner(owner: &str) -> Option<u32> {
         .ok()
 }
 
-/// The checked recursive template ledger's refusal, which line_service reaches
-/// once C4 covers its capturing-closure templates under the enclosing
-/// declaration copy (Architect evt_1ex0p5wjccphz).
-fn checked_template_ledger_refusal() -> Next {
+/// The checked-marker transplant refusal, which line_service and supervisor
+/// reach once the checked recursive template ledger represents each
+/// template-only body's templates per generated context
+/// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER, Architect evt_4ypsry4skvbt1).
+/// It is raised while unit bodies are defined, before any generated context
+/// is lowered and before the ledger closes.
+fn checked_marker_transplant_refusal() -> Next {
     Next::Exact {
         code: "N0003",
         refusal: concat!(
-            "ObjectEmission/checked_process_object: Cranelift backend failure: ",
-            "module operation failed: the checked recursive templates represented ",
-            "by unit bodies do not equal the planned ones"
+            "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
+            "OrientedSubcontinuationPlanV1: recursive invocation marker was ",
+            "transplanted to another callee"
         )
         .into(),
     }
@@ -494,8 +500,8 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
     }
 }
 
-// Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
-// (Architect evt_4hvek1mkz8mft), as on supervisor. MEASURED: the refusal, its
+// Transition sentinel, retired by the WP that owns the checked-marker
+// transplant refusal, as on supervisor. MEASURED: the refusal, its
 // code, the absence of the C4 refusal and the plan families recorded while
 // line_service builds, with and without the continuation re-issue, the entry
 // positions each static formal `next` projects to, and the pending-call
@@ -506,43 +512,35 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
 // (RT-NATIVE-CLOSURE-ARGUMENT-PENDING-ADMISSION-OWNERSHIP), and C4 covers each
 // capturing-closure specialization's template-only overrides under its
 // enclosing declaration copy (Architect evt_1ex0p5wjccphz), so no
-// closure-argument family refuses and the build reaches the checked recursive
-// template ledger. The static formal crosses as its capture run. The admission
-// assertions are a durable invariant, labelled at
-// `assert_admitted_per_specialization`. THE GAP: the ledger refuses before
-// unit definition, so native lowering of the specializations is not exercised
-// here. The diagnostic probe measured its population: planned templates 32
-// and 33 occur only in template-only body 4001, whose units are not
-// executable. The post-override recorder has no rows and the CASL m4 window
-// recorded zero shifts: the ledger precedes both.
+// closure-argument family refuses, and the checked recursive template ledger
+// opens with templates 32 and 33 of template-only body 4001 represented once
+// per generated context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER). The
+// static formal crosses as its capture run. The admission assertions are a
+// durable invariant, labelled at `assert_admitted_per_specialization`. THE
+// GAP: the transplant refusal fires while unit bodies are defined, before any
+// generated context is lowered and before the ledger closes, so neither the
+// per-context checked calls, the close, nor native lowering of the
+// specializations is exercised here.
 #[test]
 fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
-    let observed = assert_moved("line_service", checked_template_ledger_refusal());
+    let observed = assert_moved("line_service", checked_marker_transplant_refusal());
     assert_not_applicable_per_specialization("line_service", &observed);
 }
 
-// Transition sentinel; SUPERSEDED-BODY-TEMPLATE-LEDGER owns the next move
-// (Architect evt_4hvek1mkz8mft). MEASURED: no prior family or C4 refusal;
-// exact N0003 from CheckedCallLedger::open. CLAIMED: the producer alternative
-// sets and the covered template-only overrides pass planning. THE GAP: the
-// ledger refuses before unit definition; this does not exercise native unit
-// lowering or prove which worker template a lowering consumer would read.
-// The post-override recorder has no rows: the ledger precedes override setup.
-// The CASL m4 window recorded zero shifts: the ledger refused before the
-// lexical claim consumer. SUPERSEDED-BODY-TEMPLATE-LEDGER inherits that gap.
+// Transition sentinel, retired by the WP that owns the checked-marker
+// transplant refusal. MEASURED: no prior family or C4 refusal; exact N0003
+// transplant refusal from consume_checked_recursive_invocation_call.
+// CLAIMED: the producer alternative sets and the covered template-only
+// overrides pass planning, and the checked recursive template ledger opens
+// with template 24 of template-only body 3237 represented once per generated
+// context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER). THE GAP: the refusal
+// fires while unit bodies are defined, before any generated context is
+// lowered and before the ledger closes; this does not exercise the
+// per-context checked calls, the close, native unit lowering, or prove which
+// worker template a lowering consumer would read.
 #[test]
 fn supervisor_refusal_moves_past_producer_alternative_sets() {
-    assert_moved(
-        "supervisor",
-        Next::Exact {
-            code: "N0003",
-            refusal: concat!(
-                "ObjectEmission/checked_process_object: Cranelift backend failure: ",
-                "module operation failed: the checked recursive templates represented ",
-                "by unit bodies do not equal the planned ones"
-            ).into(),
-        },
-    );
+    assert_moved("supervisor", checked_marker_transplant_refusal());
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and
