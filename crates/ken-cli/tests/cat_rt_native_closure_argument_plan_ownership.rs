@@ -22,8 +22,11 @@
 //! the enclosing declaration copy (Architect evt_1ex0p5wjccphz), and stops at
 //! the checked recursive template ledger, as supervisor does.
 //! RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER moves both past the ledger's open
-//! (Architect evt_4ypsry4skvbt1); both then stop at the checked-marker
-//! transplant refusal while unit bodies are defined.
+//! (Architect evt_4ypsry4skvbt1). RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT keys a
+//! pending checked recursive marker on its own call's reference (Architect
+//! evt_76enpz9bcrwwg), which moves both past the transplant refusal; both then
+//! stop at the missing `int_to_uint16_raw` primitive while unit bodies are
+//! defined.
 
 #![cfg(target_os = "linux")]
 
@@ -386,19 +389,19 @@ fn closure_argument_owner(owner: &str) -> Option<u32> {
         .ok()
 }
 
-/// The checked-marker transplant refusal, which line_service and supervisor
-/// reach once the checked recursive template ledger represents each
-/// template-only body's templates per generated context
-/// (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER, Architect evt_4ypsry4skvbt1).
-/// It is raised while unit bodies are defined, before any generated context
-/// is lowered and before the ledger closes.
-fn checked_marker_transplant_refusal() -> Next {
+/// The missing fixed-width conversion primitive refusal, which line_service
+/// and supervisor reach once a pending checked recursive marker is consumed
+/// only by its own call (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect
+/// evt_76enpz9bcrwwg). It is raised while unit bodies are defined, before any
+/// generated context is lowered and before the ledger closes; the successor
+/// RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES owns it.
+fn fixed_width_conversion_primitive_refusal() -> Next {
     Next::Exact {
-        code: "N0003",
+        code: "N0001",
         refusal: concat!(
             "ObjectEmission/checked_process_object: unsupported runtime-IR lowering: ",
-            "OrientedSubcontinuationPlanV1: recursive invocation marker was ",
-            "transplanted to another callee"
+            "PrimitiveCall: primitive int_to_uint16_raw is not in the supported ",
+            "native set"
         )
         .into(),
     }
@@ -500,8 +503,9 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
     }
 }
 
-// Transition sentinel, retired by the WP that owns the checked-marker
-// transplant refusal, as on supervisor. MEASURED: the refusal, its
+// Transition sentinel, retired by RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES,
+// the WP that owns the missing fixed-width conversion primitive, as on
+// supervisor. MEASURED: the refusal, its
 // code, the absence of the C4 refusal and the plan families recorded while
 // line_service builds, with and without the continuation re-issue, the entry
 // positions each static formal `next` projects to, and the pending-call
@@ -514,33 +518,40 @@ fn assert_not_applicable_per_specialization(label: &str, observed: &Observed) {
 // enclosing declaration copy (Architect evt_1ex0p5wjccphz), so no
 // closure-argument family refuses, and the checked recursive template ledger
 // opens with templates 32 and 33 of template-only body 4001 represented once
-// per generated context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER). The
-// static formal crosses as its capture run. The admission assertions are a
-// durable invariant, labelled at `assert_admitted_per_specialization`. THE
-// GAP: the transplant refusal fires while unit bodies are defined, before any
-// generated context is lowered and before the ledger closes, so neither the
-// per-context checked calls, the close, nor native lowering of the
-// specializations is exercised here.
+// per generated context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), and each
+// `serve_loop` marker is consumed by its own call, not a nested argument call
+// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT). The static formal crosses as its
+// capture run. The admission assertions are a durable invariant, labelled at
+// `assert_admitted_per_specialization`. THE GAP: the primitive refusal fires
+// while unit bodies are defined, before any generated context is lowered and
+// before the ledger closes, so neither the per-context checked calls, the
+// close, nor native lowering of the specializations is exercised here; and
+// the refusal alone cannot tell a marker consumed by its own call from one
+// that was never pending.
 #[test]
 fn line_service_refusal_moves_past_closure_argument_continuation_lowering() {
-    let observed = assert_moved("line_service", checked_marker_transplant_refusal());
+    let observed = assert_moved("line_service", fixed_width_conversion_primitive_refusal());
     assert_not_applicable_per_specialization("line_service", &observed);
 }
 
-// Transition sentinel, retired by the WP that owns the checked-marker
-// transplant refusal. MEASURED: no prior family or C4 refusal; exact N0003
-// transplant refusal from consume_checked_recursive_invocation_call.
-// CLAIMED: the producer alternative sets and the covered template-only
-// overrides pass planning, and the checked recursive template ledger opens
-// with template 24 of template-only body 3237 represented once per generated
-// context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER). THE GAP: the refusal
-// fires while unit bodies are defined, before any generated context is
-// lowered and before the ledger closes; this does not exercise the
+// Transition sentinel, retired by RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES,
+// the WP that owns the missing fixed-width conversion primitive. MEASURED: no
+// prior family or C4 refusal; exact N0001 `int_to_uint16_raw` primitive
+// refusal. CLAIMED: the producer alternative sets and the covered
+// template-only overrides pass planning, the checked recursive template
+// ledger opens with template 24 of template-only body 3237 represented once
+// per generated context (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER), and the
+// `run_actions` template 23 marker is consumed by its own call, not the nested
+// `list_append` argument call (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT). THE
+// GAP: the refusal fires while unit bodies are defined, before any generated
+// context is lowered and before the ledger closes; this does not exercise the
 // per-context checked calls, the close, native unit lowering, or prove which
-// worker template a lowering consumer would read.
+// worker template a lowering consumer would read, and the refusal alone
+// cannot tell a marker consumed by its own call from one that was never
+// pending.
 #[test]
 fn supervisor_refusal_moves_past_producer_alternative_sets() {
-    assert_moved("supervisor", checked_marker_transplant_refusal());
+    assert_moved("supervisor", fixed_width_conversion_primitive_refusal());
 }
 
 /// One declaration, `run_actions`, takes a static closure argument `next` and

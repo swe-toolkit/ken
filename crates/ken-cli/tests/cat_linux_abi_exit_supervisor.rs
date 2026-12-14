@@ -360,18 +360,20 @@ fn supervisor_rejects_missing_argv0_and_a_trailing_separator() {
     }
 }
 
-/// Transition sentinel, retired by the WP that owns the checked-marker
-/// transplant refusal. MEASURED: exit 1 with that refusal as the first error,
-/// and no artifact. CLAIMED: the CLI build passes the C4 planning refusal and
-/// the checked-template ledger's open, which now represents template 24
-/// (carried only by template-only body 3237) once per generated context that
-/// lowers it (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER, Architect
-/// evt_4ypsry4skvbt1). THE GAP: the refusal fires while unit bodies are
-/// defined, before the generated contexts and the ledger's close run, so this
-/// row witnesses neither the per-context checked calls nor the close, the
-/// CASL lexical shift, or native parity.
+/// Transition sentinel, retired by RT-NATIVE-FIXED-WIDTH-CONVERSION-PRIMITIVES,
+/// the WP that owns the missing fixed-width conversion primitive. MEASURED:
+/// exit 1 with the `int_to_uint16_raw` primitive refusal as the first error,
+/// and no artifact. CLAIMED: the CLI build passes the C4 planning refusal, the
+/// checked-template ledger's open (RT-NATIVE-SUPERSEDED-BODY-TEMPLATE-LEDGER),
+/// and the checked recursive marker of `run_actions` template 23, which a
+/// nested `list_append` argument call no longer consumes
+/// (RT-NATIVE-RECURSIVE-MARKER-TRANSPLANT, Architect evt_76enpz9bcrwwg). THE
+/// GAP: the refusal fires while unit bodies are defined, before the generated
+/// contexts and the ledger's close run, so this row witnesses neither the
+/// per-context checked calls nor the close, the CASL lexical shift, or native
+/// parity.
 #[test]
-fn supervisor_native_build_moves_past_the_template_ledger() {
+fn supervisor_native_build_stops_at_the_fixed_width_conversion_primitive() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile.json");
     fs::write(&profile, PROFILE).unwrap();
@@ -392,9 +394,9 @@ fn supervisor_native_build_moves_past_the_template_ledger() {
     assert_eq!(
         first_error,
         concat!(
-            "error[N0003]: ken native-build: ObjectEmission/checked_process_object: ",
-            "unsupported runtime-IR lowering: OrientedSubcontinuationPlanV1: ",
-            "recursive invocation marker was transplanted to another callee"
+            "error[N0001]: ken native-build: ObjectEmission/checked_process_object: ",
+            "unsupported runtime-IR lowering: PrimitiveCall: ",
+            "primitive int_to_uint16_raw is not in the supported native set"
         )
     );
     assert_eq!(fs::read_dir(out.path()).unwrap().count(), 0);

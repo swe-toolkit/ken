@@ -3514,8 +3514,12 @@ eliminated_origin: static_origin,
                 body,
                 ..
             } => {
-                let instance =
-                    self.enter_checked_recursive_invocation(builder, call_template_id, &body)?;
+                let instance = self.enter_checked_recursive_invocation(
+                    builder,
+                    static_origin,
+                    call_template_id,
+                    &body,
+                )?;
                 control.continuation =
                     SourceContinuation::CheckedRecursiveInvocationReturn {
                         instance,
