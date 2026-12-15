@@ -6,7 +6,7 @@ owner: foundation
 size: S
 tier: T2
 gate: architect
-depends_on: []
+depends_on: [LANG-INSTANCE-HEAD-INDEX-SORT]
 blocks: [APP-COREUTILS-TSORT]
 github: null
 origin: "Architect ruling evt_5q0twye3n90tg item 2 (APP-COREUTILS-TSORT AC-0): a catalog addition in the module that owns Fin; a tool-local instance is refused by the orphan rule. Steward-framed, 2026-12-15."
@@ -42,7 +42,16 @@ Vector's trust delta at zero.
 - **AC-0. Elaboration preflight.** Every instance head on main today is
   closed or type-parameterised, and this one has a `Nat` index. Before
   writing the proofs, compile a minimal instance and report whether its
-  head elaborates. If it does not, stop (see below).
+  head elaborates. If it does not, stop (see below). **Stopped
+  2026-12-15** (evt_14h1n05mtj4g0): the head is refused with K0004
+  because head variables are bound at `Type0`. Restart when
+  LANG-INSTANCE-HEAD-INDEX-SORT lands.
+- **AC-0b. Import trust, on restart.** Importing `DecEq` from
+  LawfulClasses, which declares four `ord_int_*` axioms, may move a
+  consumer's trusted-base comparison, such as
+  `lang_sibling_goal_refinement_match_frame.rs:46` ("Vector law adds no
+  trust"). This is unmeasured. Measure it before writing the proofs, and
+  stop if it moves.
 - **AC-1.** The instance is checked in Vector with zero postulates. A
   catalog test applies `eq` to `FZero`/`FZero`, `FZero`/`FSuc` and
   `FSuc`/`FSuc` at `n = 3`, and calls `sound` and `complete` on a
