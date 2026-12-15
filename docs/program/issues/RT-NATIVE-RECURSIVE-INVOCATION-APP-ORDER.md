@@ -1,77 +1,92 @@
 ---
 id: RT-NATIVE-RECURSIVE-INVOCATION-APP-ORDER
-title: "The recursive-invocation collector numbers an Application's function before its argument, while erasure lowers the argument first, so a recursive call in a non-Const function position takes the argument's template. Number occurrences in erasure's order and assert every supplied template is consumed once"
+title: "Recursive-invocation templates are matched to their consume site by traversal ordinal, and erasure's order differs by arm and route, so a recursive call can take another occurrence's template. Key each template by its checked node identity and refuse a template that is never consumed"
 status: ready
 owner: verify
-size: S
-tier: T2
+size: M
+tier: T1
 gate: architect
 depends_on: [RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING]
 blocks: []
 github: null
-origin: "Post-merge Adversary finding on RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING 832303f3d (evt_5wnhd8dq1w03r): the sibling route of the Elim order fix. Measured product defect. Steward-framed, 2026-12-15."
+origin: "Post-merge Adversary finding on RT-NATIVE-RECURSIVE-INVOCATION-TEMPLATE-BINDING 832303f3d (evt_5wnhd8dq1w03r). Recut 2026-12-15 on Architect AC-0 ruling evt_654ywg9gn1zd1: the ordinal-order fix cannot close the class. Steward-framed."
 ---
 
-# Recursive-invocation ordinals follow erasure's Application order
+# Recursive-invocation templates are keyed by checked node identity
 
 ## Objective
 
-The collector assigns recursive-invocation ordinals in the order
-erasure consumes them on every route. Erasure's finish refuses a
-supplied template that was never consumed.
+Erasure finds a recursive call's template by the call's checked node,
+not by the order it visits nodes in. Every supplied template is
+consumed exactly once, or the build refuses.
 
-## Settled inputs (main `832303f3d`)
+## Settled inputs (Architect `evt_654ywg9gn1zd1`, main `cbbea6c87`)
 
-- **The two orders.** The collector visits `Term::App` function first,
-  then argument (`crates/ken-elaborator/src/compiler_driver.rs` about
-  :1675). `lower_body_term_with_plans` lowers the argument before the
-  function (`crates/ken-elaborator/src/erasure.rs` about :4409-4424).
-  TEMPLATE-BINDING aligned only the Elim route (scrutinee before
-  branches, about :1656).
-- **Reproduction** (Adversary, evt_5wnhd8dq1w03r, repro c). Take the
-  ping/pong program of `rt_native_recursive_invocation_template_binding.rs`
-  and change ping's `Suc` arm to
+- **Why ordinals fail.** Erasure's application order depends on the
+  arm that takes the node. The recursive, direct and constructor arms
+  use index order. The generic `Application` arm (`erasure.rs`
+  :4395-4449) lowers right to left, and a Const spine reaches it when
+  its declaration is missing or its lambda-peel count differs. The
+  `Term` plane the collector walks does not carry that count. The
+  host route's `Vis` lowering takes the continuation before the
+  operation (:5494, then :5631/:5691), and its plan-free
+  `lower_body_term_inner` (:7024) never consumes a template. The
+  collector also seeds type positions and erased arguments, which
+  erasure never lowers.
+- **The pattern to copy.** `CheckedCoreConstructorView.checked_node_id`
+  (`checked_core.rs:303`, stamped :3746) is consumed by
+  `(owner, node_id)` in `consume_bracket_constructor`
+  (`erasure.rs:2003-2030`).
+- **Reproduction** (Adversary repro c, `evt_5wnhd8dq1w03r`): ping's
+  `Suc` arm becomes
   `let f = match m { Zero ↦ \h. h ; Suc k ↦ \h. host_bind … (\done. ping k) } in f (pong m)`.
   `ken run` exits 0. `native-build` refuses with E0079
-  `checked_recursive_invocation_mismatch` ("binding is stale"), because
-  ordinal 0 goes to `ping k` but is consumed at `pong m`. Collecting
-  argument first for an App whose spine head is not a Const removed the
-  mismatch, and the probe reached the next refusal, N0001 Closure. Both
-  landed suites stayed green (template_binding 2/2, tree_mirror 15/15).
-- **Silent twin.** With the same callee in both positions, the ordinals
-  swap and the binding check passes. Today the Closure refusal stops the
-  build. Once closures lower natively, this becomes a silent template
-  misbinding.
-- **No consumption check.** `finish` ignores `_recursive_invocations`
-  (erasure.rs about :2763), unlike the IH slot seeds.
+  `checked_recursive_invocation_mismatch`.
+- **Consume sites.** `erasure.rs:4127` is in
+  `lower_body_term_with_plans`, and `:5756` is in
+  `lower_checked_host_computation`.
 
 ## Acceptance
 
-- **AC-1.** Pins in `crates/ken-cli/tests`:
-  - repro c no longer refuses with `checked_recursive_invocation_mismatch`.
-    The first refusal it reaches is pinned by name;
-  - a same-callee twin asserts each recursive occurrence's bound template
-    by ordinal, not only that the build passes the binding check.
-- **AC-2.** `finish` refuses a supplied recursive template that was not
-  consumed exactly once.
-- **AC-3.** Mutations:
-  - restoring function-first App collection turns the repro-c row red on
-    its refusal-name assertion;
-  - dropping the AC-2 check turns a row with an extra collector ordinal
-    red.
-  Both restore green. Every new test file has its
-  `scripts/ci-read-sets.tsv` row. CI is green.
+- **AC-0.** Before the refusal lands, count the native-built corpus
+  programs that have a recursive call in an erased argument, a type
+  position or a host operation argument. Those programs would newly
+  refuse under AC-3. Post the count, and the Architect's per-route
+  ruling on whether plan-free host operation lowering must consume,
+  on the WP thread.
+- **AC-1.** A checked preorder node id is stamped on
+  `CheckedCoreRecursiveCallView` and carried in
+  `CheckedRecursiveInvocationSeed` in place of `occurrence_ordinal`.
+  `recursive_invocations` and `consume_recursive_invocation` (:2168)
+  are keyed on `(owner, node_id)`. The existing callee, group, SCC,
+  arity and duplicate checks stay.
+- **AC-2.** The computational-IH call family
+  (`compiler_driver.rs:2157-2166`) is re-keyed the same way, or the WP
+  thread records an Architect ruling that it is out of scope.
+- **AC-3.** `validate_total_computational_ih_seed_consumption` (:2130)
+  refuses `checked_recursive_invocation_unconsumed` when a supplied
+  template was not consumed (code in the ruling). It goes there, not
+  in the infallible `finish`.
+- **AC-4.** Pins in `crates/ken-cli/tests`:
+  - repro c gets past `checked_recursive_invocation_mismatch`, and the
+    first refusal it reaches is pinned by name;
+  - a same-callee twin asserts each occurrence's bound
+    `call_template_id` against the template stamped at its checked
+    node. Pass or fail of the native build does not count;
+  - a constructor applied to `(ping a) (pong b)` binds each template
+    to its own call.
+- **AC-5.** Mutations: re-keying the lookup on traversal order turns
+  the twin row red, and dropping the AC-3 check turns an
+  unconsumed-template row red. Both restore green. Every new test file
+  has its `scripts/ci-read-sets.tsv` row. CI is green.
 
 ## Stop conditions
 
-- Another route that reaches `consume_recursive_invocation` (erasure.rs
-  about :4127 and :5756) has a third order that one collector order
-  cannot match. Stop and report it for an Architect ruling.
+- AC-0 finds native-built corpus programs that would newly refuse.
+  Report the count before AC-3 lands.
 - The fix changes the kernel or the trusted base.
 
-Checks: 7 fired: the Elim fix's criterion was re-run on the sibling
-routes. App is argument-first in erasure, which the repro confirms. Let
-is zeta-reduced before collection (probes a and b match `ken run`).
-QuotElim has no CheckedCoreBodyTerm form. 4 fired: the cited anchors
-exist at `832303f3d`: the App arm at about :1675, the argument lowering
-at about :4409 and the ignored `_recursive_invocations` in `finish`.
+Checks: 7 fired: this recut follows the Architect's enumeration of
+every arm and both routes; the earlier order-swap frame closed one
+arm and broke the constructor sibling. 6 fired: the population count
+is AC-0, ahead of the new refusal.
