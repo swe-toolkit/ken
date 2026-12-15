@@ -1537,7 +1537,7 @@ impl<'a> Lowering<'a> {
                 if capture.ordinal as usize != index {
                     return Err(refuse("a bracket K capture is out of declared order"));
                 }
-                let slot = self.resolve_direct_emission_claim(
+                let destination = self.resolve_direct_emission_claim(
                     &capture.requested_source_slot(),
                     ContinuationAvailabilityViews {
                         direct_emission: Some(claim), context_capture: None,
@@ -1545,19 +1545,19 @@ impl<'a> Lowering<'a> {
                     owner,
                     seat,
                 )?;
-                let lexical = matches!(claim, ContinuationEnvironmentClaim::CurrentLexical { .. });
-                if slots.insert((lexical, slot), capture.coordinate)
+                #[cfg(feature = "px8-ds-test-support")]
+                self.record_direct_emission_census("bracket", claim, destination);
+                if slots.insert(destination, capture.coordinate)
                     .is_some_and(|seen| seen != capture.coordinate)
                 {
                     return Err(refuse("two bracket K coordinates claim one slot in the same environment"));
                 }
-                let operand = if lexical {
-                    env.get(slot as usize)
+                let operand = match destination {
+                    CheckedIhTransportInputDestination::LexicalEnvironment(slot) => env.get(slot as usize)
                         .ok_or_else(|| refuse("a bracket K capture lies outside S's lexical environment"))?
-                        .value_at("a bracket settlement K capture")?
-                } else {
-                    self.function_local.defining_abi_operands.get(slot as usize)
-                        .ok_or_else(|| refuse("a bracket K capture lies outside S's entry frame"))?
+                        .value_at("a bracket settlement K capture")?,
+                    CheckedIhTransportInputDestination::EntryFrame(slot) => self.function_local.defining_abi_operands.get(slot as usize)
+                        .ok_or_else(|| refuse("a bracket K capture lies outside S's entry frame"))?,
                 };
                 inputs.push(operand.clone());
             }
