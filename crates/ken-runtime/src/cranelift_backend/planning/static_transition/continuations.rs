@@ -9727,6 +9727,28 @@ pub(in crate::cranelift_backend) mod tests {
     #[allow(unused_imports)]
     use crate::{RuntimeComputationalMatchCase, RuntimeMatchCase, RuntimeTrap, RuntimeTrapCode, RuntimeValue};
 
+    // CAPACITY step 7, item 3(a): the provenance check on a source-iterated,
+    // single-valued raw-owner record. Promise class: durable invariant -- a
+    // record whose raw owner is the lowered body's is admitted, any other
+    // refuses, and the check never selects among records.
+    // MEASURED: the check's verdict on synthetic owners. CLAIMED: every
+    // lowering read of case_emissions, host_effect_seats and Source
+    // aggregate_ownership passes through it with the body raw owner installed
+    // by bind_body. GAP: a body bound outside the five bind_body sites would
+    // read with no body raw owner; production refuses that, unit-test
+    // harnesses that bind no body admit it.
+    #[test]
+    fn raw_owner_record_admits_the_lowered_body_owner_and_refuses_another() {
+        let p = |n| super::super::units::PredeclaredFunctionId(n);
+        StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), Some(p(40))).unwrap();
+        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, Some(p(40)), Some(p(82)))
+            .unwrap_err();
+        assert!(error.to_string().contains("names raw owner Some(PredeclaredFunctionId(40))"), "{error}");
+        let error = StaticTransitionPlan::check_raw_owner_record("table", 7, None, Some(p(82)))
+            .unwrap_err();
+        assert!(error.to_string().contains("but the body being lowered is"), "{error}");
+    }
+
     pub(in crate::cranelift_backend) fn statically_unselected_if_fixture() -> RuntimeExpr {
         let ret = |value: i64| RuntimeExpr::Construct {
             constructor: "ctor:prelude::ITree::Ret".into(),
