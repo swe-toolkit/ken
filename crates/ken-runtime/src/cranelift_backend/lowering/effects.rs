@@ -4356,7 +4356,7 @@ impl<'a> Lowering<'a> {
         } else { false };
         match self
             .static_transition_plan
-            .response_disposition_at_effect(static_origin, self.emitting_function_owner)?
+            .response_disposition_at_effect(static_origin)
         {
             // A shared handler Effect is compiler control only in a function
             // whose incoming callers are all retargeted to its response owner.
