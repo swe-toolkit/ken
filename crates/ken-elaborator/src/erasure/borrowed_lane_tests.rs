@@ -22,7 +22,7 @@ fn emitted_lane(
             .collect(),
         motive: vec![],
         indices: vec![],
-        scrutinee: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }),
+        scrutinee: Box::new(CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }),
         branches: vec![],
         computational_recursive_hypotheses: false,
         convoy_erased_proof_binder: false,

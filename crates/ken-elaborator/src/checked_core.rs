@@ -440,6 +440,9 @@ pub struct CheckedCorePrimitiveApplicationView {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedCoreRecursiveCallView {
+    /// Decoder-only identity of this recursive `const` reference in the
+    /// checked body's canonical preorder. Not encoded or included in its hash.
+    pub checked_node_id: Option<u32>,
     pub symbol: StableSymbol,
     pub level_args: Vec<CheckedCoreLevelView>,
     pub group_symbol: StableSymbol,
@@ -546,6 +549,9 @@ pub enum CheckedCoreDictionaryFieldValue {
 pub enum CheckedCoreBodyTerm {
     Variable {
         de_bruijn_index: usize,
+        /// Decoder-only identity of this variable in the checked body's
+        /// canonical preorder. Not encoded or included in its hash.
+        checked_node_id: Option<u32>,
     },
     IntegerLiteral {
         value: BigInt,
@@ -1898,7 +1904,7 @@ pub(crate) fn runtime_body_references_outer_binder_range(
     local_depth: usize,
 ) -> bool {
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index } => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
             (local_depth + start..local_depth + end).contains(de_bruijn_index)
         }
         CheckedCoreBodyTerm::IntegerLiteral { .. }
@@ -3491,9 +3497,9 @@ fn decode_supported_body_term_after_tag(
     let collapsed_sigma =
         node_id.is_some_and(|id| plan.is_some_and(|ctx| ctx.plan.collapsed_sigmas.contains(&id)));
     let children = match tag.as_str() {
-        "var" => return decode_body_var(cursor, owner),
+        "var" => return decode_body_var(cursor, owner, node_id),
         "int_lit" => return decode_body_int_lit(cursor, owner),
-        "const" => return decode_body_const(cursor, semantic, selection, owner),
+        "const" => return decode_body_const(cursor, semantic, selection, owner, node_id),
         "constructor_ref" => return decode_body_constructor_ref(cursor, semantic, owner, node_id),
         "elim" => {
             return decode_supported_match_view(
@@ -3645,13 +3651,17 @@ enum BodySecondChild {
 fn decode_body_var(
     cursor: &mut CanonicalCursor<'_>,
     owner: &StableSymbol,
+    checked_node_id: Option<u32>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
     let raw = cursor
         .read_u64()
         .map_err(|reason| malformed_body(owner, reason))?;
     let de_bruijn_index = usize::try_from(raw)
         .map_err(|_| malformed_body(owner, format!("variable index {raw} does not fit usize")))?;
-    Ok(CheckedCoreBodyTerm::Variable { de_bruijn_index })
+    Ok(CheckedCoreBodyTerm::Variable {
+        de_bruijn_index,
+        checked_node_id,
+    })
 }
 
 #[inline(never)]
@@ -3675,6 +3685,7 @@ fn decode_body_const(
     semantic: &CheckedCoreSemanticInputs,
     selection: &CheckedCoreBodyViewSelection,
     owner: &StableSymbol,
+    node_id: Option<u32>,
 ) -> Result<CheckedCoreBodyTerm, CheckedCoreBodyViewError> {
     let symbol = decode_stable_symbol(cursor).map_err(|reason| malformed_body(owner, reason))?;
     let level_args = decode_levels(cursor).map_err(|reason| malformed_body(owner, reason))?;
@@ -3702,13 +3713,10 @@ fn decode_body_const(
             }
         };
     }
-    if &symbol == owner {
-        return checked_recursive_call_view(semantic, selection, owner, symbol, level_args)
-            .map(CheckedCoreBodyTerm::RecursiveDeclarationCall);
-    }
-    if is_same_recursive_group_reference(semantic, owner, &symbol) {
-        return checked_recursive_call_view(semantic, selection, owner, symbol, level_args)
-            .map(CheckedCoreBodyTerm::RecursiveDeclarationCall);
+    if &symbol == owner || is_same_recursive_group_reference(semantic, owner, &symbol) {
+        let mut view = checked_recursive_call_view(semantic, selection, owner, symbol, level_args)?;
+        view.checked_node_id = node_id;
+        return Ok(CheckedCoreBodyTerm::RecursiveDeclarationCall(view));
     }
     if !selection.reachable_declarations.contains(&symbol) {
         if selection.external_symbols.contains(&symbol) {
@@ -3998,6 +4006,7 @@ fn checked_recursive_call_view(
         });
     }
     Ok(CheckedCoreRecursiveCallView {
+        checked_node_id: None,
         symbol: referenced,
         level_args,
         group_symbol: group_symbol.clone(),
@@ -4419,7 +4428,7 @@ fn decode_structural_sigma_projection(
         return Ok(None);
     };
     let ty = match &base {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index } => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
             type_context.get(*de_bruijn_index).cloned()
         }
         CheckedCoreBodyTerm::DirectDeclarationCall { symbol, .. } => {
@@ -4560,7 +4569,7 @@ fn record_symbol_for_projection_base(
     type_context: &[Vec<u8>],
 ) -> Result<StableSymbol, CheckedCoreBodyViewError> {
     match base {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index } => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
             let ty = type_context.get(*de_bruijn_index).ok_or_else(|| {
                 CheckedCoreBodyViewError::UnsupportedRecordProjectionShape {
                     symbol: owner.clone(),
@@ -8462,14 +8471,14 @@ mod tests {
                             );
                             assert_eq!(
                                 argument.as_ref(),
-                                &CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }
+                                &CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }
                             );
                         }
                         other => panic!("expected helper application, got {other:?}"),
                     }
                     assert_eq!(
                         body.as_ref(),
-                        &CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }
+                        &CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, checked_node_id: None }
                     );
                 }
                 other => panic!("expected let body, got {other:?}"),
@@ -9658,7 +9667,7 @@ mod tests {
                 field,
                 value,
             } if field.name == "runtime_payload"
-                && matches!(value.as_ref(), CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 })
+                && matches!(value.as_ref(), CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, .. })
         ));
         assert!(matches!(
             &construction.fields[1],
@@ -9705,7 +9714,7 @@ mod tests {
         assert!(projection.skipped_fields.is_empty());
         assert!(matches!(
             projection.base.as_ref(),
-            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0 }
+            CheckedCoreBodyTerm::Variable { de_bruijn_index: 0, .. }
         ));
     }
 

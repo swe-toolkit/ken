@@ -525,7 +525,7 @@ fn leaf_vis_family_enters_host_decode_at_its_own_family() {
     } = &fixture;
     let root = StableSymbol::declaration("selected-host-depth", &[], "cntn");
     let console = HostOperationEntry::Leaf(spine.console_family.clone());
-    let var = |index| CheckedCoreBodyTerm::Variable { de_bruijn_index: index };
+    let var = |index| CheckedCoreBodyTerm::Variable { de_bruijn_index: index, checked_node_id: None };
     let bare_write = leaf_application(
         leaf_constructor_view(&write, &spine.console_family, 2),
         vec![var(0), var(1)],
@@ -653,7 +653,7 @@ fn every_leaf_host_family_enters_decode_at_its_own_leaf() {
     let fixture = selected_host_fixture();
     let SelectedHostFixture { semantic, spine, .. } = &fixture;
     let root = StableSymbol::declaration("selected-host-depth", &[], "leaf");
-    let var = |index| CheckedCoreBodyTerm::Variable { de_bruijn_index: index };
+    let var = |index| CheckedCoreBodyTerm::Variable { de_bruijn_index: index, checked_node_id: None };
     let leaves = [
         (&spine.fs_family, &fixture.fs_op),
         (&spine.console_family, &fixture.console_op),

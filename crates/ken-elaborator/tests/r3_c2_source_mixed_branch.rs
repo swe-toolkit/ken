@@ -107,7 +107,7 @@ fn decl_symbol(package: &str, name: &str) -> StableSymbol {
 
 fn collect_variables(term: &CheckedCoreBodyTerm, depth: usize, out: &mut Vec<usize>) {
     match term {
-        CheckedCoreBodyTerm::Variable { de_bruijn_index } => {
+        CheckedCoreBodyTerm::Variable { de_bruijn_index, .. } => {
             if *de_bruijn_index >= depth {
                 out.push(*de_bruijn_index - depth);
             }
