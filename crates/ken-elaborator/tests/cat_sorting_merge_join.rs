@@ -3,6 +3,9 @@
 //!
 //! The release-shape case and its one-for-one twin restate the contract's
 //! worked input: `a b b c` against `b b d`, here `0 1 1 2` against `1 1 3`.
+//! The seed `conformance/stdlib/collections/seed-merge-join.md` is run as
+//! written: each case's Ken fence is selected by the case's own heading,
+//! never by position in the file.
 //! The mutation controls derive every mutant from the shipped package source
 //! through the parser's declaration spans.
 
@@ -11,10 +14,11 @@ use std::path::PathBuf;
 
 use ken_elaborator::parser::parse_decls;
 use ken_elaborator::{extract_ken_md, Decl as SourceDecl, ElabEnv, ElabError};
-use ken_kernel::{Decl, Term};
+use ken_kernel::{Decl, KernelError, Term};
 
 const MODULE: &str = "Algorithm.Sorting.MergeJoin";
 const PACKAGE: &str = include_str!("../../../catalog/packages/Algorithm/Sorting/MergeJoin.ken.md");
+const SEED: &str = include_str!("../../../conformance/stdlib/collections/seed-merge-join.md");
 const PUBLIC: [&str; 8] = [
     "merge_join",
     "compared_first_only",
@@ -259,6 +263,30 @@ fn cites(env: &ElabEnv, client: &str, law: &str) {
         pending.extend(term.children());
     }
     panic!("{client} must cite the owned {law} Const");
+}
+
+/// The single Ken fence of the seed case whose heading is `name`.
+fn case(name: &str) -> &'static str {
+    let marker = format!("\n## stdlib/collections/{name}\n");
+    let start = SEED
+        .find(&marker)
+        .unwrap_or_else(|| panic!("seed has a `{name}` case"))
+        + marker.len();
+    let section = match SEED[start..].find("\n## ") {
+        Some(end) => &SEED[start..start + end],
+        None => &SEED[start..],
+    };
+    let blocks: Vec<&'static str> = section
+        .split("\n```ken\n")
+        .skip(1)
+        .map(|part| {
+            part.split_once("\n```")
+                .expect("Ken fence has closing delimiter")
+                .0
+        })
+        .collect();
+    assert_eq!(blocks.len(), 1, "case {name} carries one Ken fence");
+    blocks[0]
 }
 
 fn refuses_closing_refl(env: &mut ElabEnv, source: &str, label: &str) {
@@ -603,6 +631,72 @@ fn release_shape_one_for_one_twin_refuses_at_closing_refl() {
     env.elaborate_file(&format!("{SHAPE_IMPORTS}{SHAPE_ACCEPTED}"))
         .expect("accepted case elaborates before the twin");
     refuses_closing_refl(&mut env, SHAPE_ONE_FOR_ONE_TWIN, "one-for-one twin");
+}
+
+/// Source: seed case `merge-join-cross-product`. Promise class: durable
+/// invariant.
+/// MEASURED: the case's fence elaborates as written after the module loads,
+/// closing its exact seven-row list with `Refl`, the input product of four,
+/// the joined count equal to that product, and the §3.10 walk's joined
+/// count of two on the same inputs.
+/// CLAIMED: equal-key runs join as the full cross product, ordered by first
+/// record and then by second record, with both payloads kept; the one-for-one
+/// walk on the same inputs differs in exactly that count.
+/// THE GAP: closed conversion on one input does not establish the general
+/// laws; the open clients and mutation controls check those. A reordered,
+/// lost or extra row, or a wrong payload, is breaking.
+#[test]
+fn seed_cross_product_case_accepts() {
+    let mut env = loaded();
+    env.elaborate_file(case("merge-join-cross-product"))
+        .expect("seed accepted case elaborates as written");
+    for check in [
+        "rows_in_order",
+        "product_is_four",
+        "join_has_input_product",
+        "one_for_one_has_two",
+    ] {
+        assert!(env.globals.contains_key(check), "{check} is checked");
+    }
+}
+
+/// Source: seed case `merge-join-refuses-one-for-one`. Promise class:
+/// durable invariant.
+/// MEASURED: the twin is appended to the shared block and elaborated in a
+/// fresh environment, as the seed directs; the kernel rejects it with a type
+/// mismatch whose span covers the twin's own closing `Proved` and lies
+/// inside the twin's declaration.
+/// CLAIMED: a one-for-one joined count of two cannot equal the input product
+/// of four; the refusal is about rows, not import, parsing, evaluation or
+/// termination.
+/// THE GAP: the refusal is located by span and kind, and the span is past the
+/// whole shared block, so a failure in the accepted block or in an import
+/// does not satisfy it. Accepting the twin is breaking.
+#[test]
+fn seed_one_for_one_twin_refuses_at_closing_proved() {
+    let shared = case("merge-join-cross-product");
+    let twin = case("merge-join-refuses-one-for-one");
+    let source = format!("{shared}\n\n{twin}");
+    let claim = source.len() - twin.len();
+    let proof = source.rfind("Proved").expect("twin's own proof term");
+    assert!(claim < proof, "the closing Proved is the twin's");
+    let mut env = loaded();
+    match env
+        .elaborate_file(&source)
+        .expect_err("one-for-one twin must be refused")
+    {
+        ElabError::KernelRejected {
+            error: KernelError::TypeMismatch { .. },
+            span,
+        } if claim <= span.start
+            && span.start <= proof
+            && proof + "Proved".len() <= span.end
+            && span.end <= source.len() =>
+        {
+            eprintln!("one-for-one seed twin: kernel type mismatch at {span:?}");
+        }
+        other => panic!("one-for-one seed twin must refuse at its Proved: {other:?}"),
+    }
 }
 
 /// Source: the frame's AC-1, first mutation. Promise class: durable
