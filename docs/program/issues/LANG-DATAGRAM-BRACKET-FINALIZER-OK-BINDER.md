@@ -37,6 +37,23 @@ and reports its next first error, or exits equal to `ken run`.
 The bracket-region pass, or the normalization step that produces this
 shape, with rows. No kernel, surface or trusted-base change.
 
+**AC-0 ruled** (Architect `evt_31pedby21x65x`, measured on `2f5285800`).
+The binder is the `Completed` method of the `Nonblocking` Elim in
+`with_socket_accept_nonblocking`. Normalization and the example are
+correct, and the repair is in the bracket recognizer. A response of type
+`Result E (Nonblocking (Resource K))` delivers along `[Ok, Completed]`.
+The two non-delivering arms, `Err` and `Ok`→`WouldBlock`, hold no
+finalizer. The recognizer keys on checked ids, and
+`PrivateNetAcceptNonblocking` joins the acquire list. Both halves ride
+this WP on the Language ring (Steward `evt_41amke2m96p5h`):
+
+- **A, the collector.** `bracket_regions.rs`.
+- **B, the static region builder.** `build_bracket_static_regions` in
+  `ken-runtime`. Its `body_entry` is the `Completed` arm, and
+  `WouldBlock` is treated like `acquire_error`.
+
+Shape 1 stays byte-identical.
+
 ## Acceptance
 
 - **AC-0 (D0, Architect, before code).** On the CONVOY landing,
@@ -50,6 +67,12 @@ shape, with rows. No kernel, surface or trusted-base change.
   and its next first error is named. Reverting the repair brings
   E0084 back; restore it byte-identically. A finalizer whose operand
   is bound by anything other than an acquire Ok arm still refuses.
+  Per the ruling, AC-1 also requires:
+  - a shape-1 control (blocking `with_socket_accept`) whose regions and
+    markers are byte-identical before and after;
+  - a finalizer in the `WouldBlock` arm that refuses;
+  - a `Completed` binder of a `Nonblocking` match that does not
+    scrutinize the acquire's Ok binder, which is not a region key.
 - **AC-2.** Each touched package target passes by name. Every new test
   file has its `scripts/ci-read-sets.tsv` row. CI is green.
 
@@ -58,6 +81,9 @@ shape, with rows. No kernel, surface or trusted-base change.
 - The first refusal at main is not E0084 at `idle_events`: report it
   and stop.
 - The repair needs a kernel, surface or runtime representation change.
+- The delivering path needs to be deeper than `[Ok, Completed]`.
+- `Err` or `WouldBlock` does not normalize to a direct `Ret`.
+- Any shape-1 region or marker changes.
 
 Checks: 5 fired: the refusal is carried as prior evidence only, so
 AC-0 re-measures it on the landed base before any ruling. 8 fired: the
